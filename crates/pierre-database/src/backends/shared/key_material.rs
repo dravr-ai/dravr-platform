@@ -293,6 +293,12 @@ pub enum StoredSecretKind {
     /// `firebase_identity_deletions.sealed_token`: a deleted account's
     /// provider refresh token (Apple's) whose revocation is queued for retry
     PendingRevocationToken,
+    /// `calendar_sources.access_token` (carnet#2035)
+    CalendarAccessToken,
+    /// `calendar_sources.refresh_token`
+    CalendarRefreshToken,
+    /// `calendar_sources.link_url`: a subscription link is a credential
+    CalendarLinkUrl,
 }
 
 impl StoredSecretKind {
@@ -316,6 +322,9 @@ impl StoredSecretKind {
             Self::A2aPushAuthCredentials => "a2a_push_auth_credentials",
             Self::FederatedRefreshToken => "federated_refresh_token",
             Self::PendingRevocationToken => "pending_revocation_token",
+            Self::CalendarAccessToken => "calendar_access_token",
+            Self::CalendarRefreshToken => "calendar_refresh_token",
+            Self::CalendarLinkUrl => "calendar_link_url",
         }
     }
 
@@ -337,6 +346,9 @@ impl StoredSecretKind {
             Self::A2aPushToken | Self::A2aPushAuthCredentials => "a2a_push_notification_configs",
             Self::FederatedRefreshToken => "user_federated_identities",
             Self::PendingRevocationToken => "firebase_identity_deletions",
+            Self::CalendarAccessToken | Self::CalendarRefreshToken | Self::CalendarLinkUrl => {
+                "calendar_sources"
+            }
         }
     }
 
@@ -344,8 +356,10 @@ impl StoredSecretKind {
     #[must_use]
     pub const fn column(self) -> &'static str {
         match self {
-            Self::OAuthAccessToken => "access_token",
-            Self::OAuthRefreshToken | Self::FederatedRefreshToken => "refresh_token",
+            Self::OAuthAccessToken | Self::CalendarAccessToken => "access_token",
+            Self::OAuthRefreshToken | Self::FederatedRefreshToken | Self::CalendarRefreshToken => {
+                "refresh_token"
+            }
             Self::RsaPrivateKey => "private_key_pem",
             Self::TenantOAuthClientSecret | Self::StravaPoolClientSecret => {
                 "client_secret_encrypted"
@@ -360,6 +374,7 @@ impl StoredSecretKind {
             Self::A2aPushToken => "token",
             Self::A2aPushAuthCredentials => "auth_credentials",
             Self::PendingRevocationToken => "sealed_token",
+            Self::CalendarLinkUrl => "link_url",
         }
     }
 
@@ -389,7 +404,10 @@ impl StoredSecretKind {
             | Self::StravaPoolClientSecret
             | Self::LlmApiKey
             | Self::FederatedRefreshToken
-            | Self::PendingRevocationToken => false,
+            | Self::PendingRevocationToken
+            | Self::CalendarAccessToken
+            | Self::CalendarRefreshToken
+            | Self::CalendarLinkUrl => false,
         }
     }
 }
@@ -405,7 +423,7 @@ fn carries_version_tag(stored: &str) -> bool {
 impl StoredSecretKind {
     /// Every stored kind: the closed list the rotation sweep, its counts and
     /// the carnet#703 mint guard iterate.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 19] = [
         Self::OAuthAccessToken,
         Self::OAuthRefreshToken,
         Self::RsaPrivateKey,
@@ -422,6 +440,9 @@ impl StoredSecretKind {
         Self::A2aPushAuthCredentials,
         Self::FederatedRefreshToken,
         Self::PendingRevocationToken,
+        Self::CalendarAccessToken,
+        Self::CalendarRefreshToken,
+        Self::CalendarLinkUrl,
     ];
 
     /// The AAD one stored row of this kind is sealed under, from that row's
@@ -503,6 +524,9 @@ impl StoredSecretKind {
             Self::PendingRevocationToken => {
                 Ok(pending_revocation_token_aad(part(1, "kind")?, row_key))
             }
+            Self::CalendarAccessToken | Self::CalendarRefreshToken | Self::CalendarLinkUrl => Ok(
+                calendar_source_aad(self, part(0, "tenant_id")?, part(1, "user_id")?, row_key),
+            ),
         }
     }
 }
@@ -552,6 +576,24 @@ pub fn federated_refresh_token_aad(provider: &str, subject: &str, user_id: &str)
 #[must_use]
 pub fn pending_revocation_token_aad(kind: &str, key: &str) -> String {
     format!("firebase_identity_deletions|{kind}|{key}|sealed_token")
+}
+
+/// The AAD a calendar source's credential of `kind` is sealed under.
+///
+/// It binds the tenant, the athlete, the row and the column, so no token or
+/// link opens in another athlete's row, another source's or another column
+/// (carnet#2035).
+#[must_use]
+pub fn calendar_source_aad(
+    kind: StoredSecretKind,
+    tenant_id: &str,
+    user_id: &str,
+    source_id: &str,
+) -> String {
+    format!(
+        "calendar_sources|{tenant_id}|{user_id}|{source_id}|{}",
+        kind.column()
+    )
 }
 
 /// The AAD a Strava pool app's client secret is bound to.

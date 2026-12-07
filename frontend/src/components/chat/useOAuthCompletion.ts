@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ProvidersStatusResponse } from '@pierre/shared-types';
-import { QUERY_KEYS, providerName } from '@pierre/shared-constants';
+import { CALENDAR_SOURCE_PROVIDER_PREFIX, QUERY_KEYS, providerName } from '@pierre/shared-constants';
 import type { OAuthNotification } from './types';
 import { OAUTH_RESULT_FRESH_MS, OAUTH_RESULT_KEY } from '../../utils/oauthReturn';
 
@@ -36,10 +36,14 @@ export function useOAuthCompletion(onSelectConversation: (id: string | null) => 
     const extractOAuthData = () => {
       const stored = localStorage.getItem(OAUTH_RESULT_KEY);
       if (!stored) return null;
-      localStorage.removeItem(OAUTH_RESULT_KEY);
 
       try {
         const result = JSON.parse(stored);
+        // A calendar connect settles in Settings → Agendas, which reads it there (carnet#2035).
+        if (typeof result.provider === 'string' && result.provider.startsWith(CALENDAR_SOURCE_PROVIDER_PREFIX)) {
+          return null;
+        }
+        localStorage.removeItem(OAUTH_RESULT_KEY);
         const fiveMinutesAgo = Date.now() - OAUTH_RESULT_FRESH_MS;
 
         if (result.type === 'oauth_completed' && result.success && result.timestamp > fiveMinutesAgo) {
@@ -50,7 +54,8 @@ export function useOAuthCompletion(onSelectConversation: (id: string | null) => 
           sessionStorage.removeItem('pierre_oauth_conversation');
         }
       } catch {
-        // Ignore parse errors
+        // An unreadable result describes nothing: drop it.
+        localStorage.removeItem(OAUTH_RESULT_KEY);
       }
       return null;
     };

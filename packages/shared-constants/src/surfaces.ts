@@ -184,6 +184,7 @@ export type SettingsPaneId =
   | 'profile'
   | 'physiology'
   | 'connections'
+  | 'agendas'
   | 'gear'
   | 'tokens'
   | 'api-keys'
@@ -248,6 +249,15 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     id: 'connections',
     nameKey: 'settingsTabs.connections',
     hintKey: 'settingsTabs.connectionsHint',
+    flag: null,
+  },
+  {
+    // The calendars Dravr reads when it plans (inside the pane, behind the
+    // calendar_sources flag) and the plan calendar it writes to (carnet#2035,
+    // carnet#1393). Listed for everyone: the plan-calendar choice is not flagged.
+    id: 'agendas',
+    nameKey: 'settingsTabs.agendas',
+    hintKey: 'settingsTabs.agendasHint',
     flag: null,
   },
   {
@@ -329,6 +339,7 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
  */
 export const ADMIN_HIDDEN_PANES: ReadonlySet<SettingsPaneId> = new Set([
   'connections',
+  'agendas',
   'physiology',
   'gear',
   'about',

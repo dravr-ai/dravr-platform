@@ -16,6 +16,8 @@ export type { FeatureFlagMap, KnownFeatureFlag, MeFeaturesResponse };
 export const FEATURE_KEYS = {
   apiTokens: 'api_tokens',
   billingHeader: 'billing_header',
+  /** The calendars Dravr reads: Agendas' « Dravr lit » and the strip (carnet#2035). Ships dark. */
+  calendarSources: 'calendar_sources',
   routeKmMarkers: 'route_km_markers',
   /** What's new: Home's question, the page, the Settings choice (carnet#2016). Ships dark. */
   whatsNew: 'whats_new',
@@ -32,6 +34,7 @@ export const FEATURE_KEYS = {
 export const FALLBACK_FEATURE_FLAGS: FeatureFlagMap = {
   [FEATURE_KEYS.apiTokens]: false,
   [FEATURE_KEYS.billingHeader]: false,
+  [FEATURE_KEYS.calendarSources]: false,
   [FEATURE_KEYS.routeKmMarkers]: false,
   [FEATURE_KEYS.whatsNew]: false,
 };

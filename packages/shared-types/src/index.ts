@@ -851,3 +851,16 @@ export type {
   WhatsNewPostsPage,
   ListWhatsNewPostsParams,
 } from './whats-new';
+export type {
+  CalendarSourceKind,
+  CalendarSourceStatus,
+  CalendarSourceCalendar,
+  CalendarSource,
+  CalendarSourcesResponse,
+  CalendarConnectResponse,
+  CalendarSelectionRequest,
+  CalendarDigestEntry,
+  CalendarDigestDay,
+  CalendarDigestFailure,
+  CalendarDigest,
+} from './calendar-sources';

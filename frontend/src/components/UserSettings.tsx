@@ -65,6 +65,8 @@ import { LanguageSwitcher } from './LanguageSwitcher';
 import UnitsSettings from './settings/UnitsSettings';
 import RoutinesSettings from './settings/RoutinesSettings';
 import PreferredCalendarSettings from './settings/PreferredCalendarSettings';
+import CalendarSourcesSettings from './settings/CalendarSourcesSettings';
+import { usePreferredCalendar } from '../hooks/usePreferredCalendar';
 import WorkoutCreditSettings from './settings/WorkoutCreditSettings';
 import {
   alwaysAllowedClients,
@@ -213,6 +215,8 @@ export default function UserSettings({
     .map((provider) => provider.provider)
     .sort()
     .join(',');
+  // Whether there is a plan calendar to choose: Agendas' « Dravr écrit » shows only then.
+  const preferredCalendar = usePreferredCalendar(connectedProviders);
 
   // The history the athlete imported from each export, shown on its card.
   const { data: importsOverview } = useQuery({
@@ -658,9 +662,6 @@ export default function UserSettings({
                 </div>
               )}
 
-              {/* Which connected calendar the plan goes on (carnet#1393) */}
-              <PreferredCalendarSettings connected={connectedProviders} />
-
               {/* Whether Dravr credits itself on the workouts it writes (carnet#2019) */}
               <WorkoutCreditSettings />
 
@@ -827,6 +828,18 @@ export default function UserSettings({
         )}
 
         {activeTab === 'physiology' && <PhysiologySettings />}
+
+        {/* Agendas: what Dravr reads to plan (behind its flag) and where it writes the plan (carnet#2035, carnet#1393) */}
+        {activeTab === 'agendas' && (
+          <>
+            {featureFlags[FEATURE_KEYS.calendarSources] && <CalendarSourcesSettings />}
+            {preferredCalendar.visible && (
+              <Section title={t('settings.agendasWriteTitle')}>
+                <PreferredCalendarSettings connected={connectedProviders} />
+              </Section>
+            )}
+          </>
+        )}
 
         {activeTab === 'gear' && <GearSettings />}
 

@@ -64,6 +64,7 @@ use uuid::Uuid;
 
 use crate::admin_ops::{ActingOn, WithdrawnAdminCredentials};
 use crate::analytics::evict_user_email;
+use crate::calendar_sources::{withdraw_all_grants, GOOGLE_REVOKE_ENDPOINT};
 use crate::firebase_identity_outbox;
 use crate::oauth_flow::OAuthService;
 use crate::product_update_contacts::ProductUpdateContacts;
@@ -636,6 +637,9 @@ pub async fn remove_user(
             .collect();
         firebase_identity_outbox::apple_revocations_to_queue(apple, &answered, Timestamp::now())
     });
+    // The calendars Dravr reads are not fitness grants: their rows go with the
+    // account, and their Google grants are withdrawn first (carnet#2035).
+    withdraw_all_grants(repos, GOOGLE_REVOKE_ENDPOINT, user_id).await;
 
     let firebase = identities.firebase;
     let firebase_project = firebase.map(|deleter| deleter.project_id().to_owned());

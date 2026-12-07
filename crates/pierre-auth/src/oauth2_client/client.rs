@@ -301,6 +301,63 @@ impl OAuth2Client {
         Ok(Self::token_from_response(response))
     }
 
+    /// Spend a refresh token for a new access token (RFC 6749 §6).
+    ///
+    /// A provider that rotates refresh tokens answers with a new one, which
+    /// the caller stores before anything else uses the old; one that does not
+    /// (Google) answers without, and the stored one stays good.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::auth_invalid`] when the provider refuses the grant
+    /// (`invalid_grant`: revoked, expired or already spent), so the caller
+    /// asks the athlete to reconnect; an external service error otherwise.
+    pub async fn refresh_access_token(
+        &self,
+        refresh_token: &SecretString,
+    ) -> AppResult<OAuth2Token> {
+        let params = [
+            ("client_id", self.config.client_id.as_str()),
+            ("client_secret", self.config.client_secret.expose_secret()),
+            ("refresh_token", refresh_token.expose_secret()),
+            ("grant_type", "refresh_token"),
+        ];
+
+        let http_response = self
+            .client
+            .post(&self.config.token_url)
+            .form(&params)
+            .send()
+            .await
+            .map_err(|e| {
+                AppError::external_service("oauth", format!("Failed to send refresh request: {e}"))
+            })?;
+
+        let status = http_response.status();
+        let body = http_response.text().await.map_err(|e| {
+            AppError::external_service(
+                "oauth",
+                format!("Failed to read refresh response body: {e}"),
+            )
+        })?;
+
+        if !status.is_success() {
+            return Err(refresh_refusal(status, &body));
+        }
+
+        let response: TokenResponse = serde_json::from_str(&body).map_err(|e| {
+            AppError::external_service(
+                "oauth",
+                format!(
+                    "Failed to parse refresh response ({} bytes): {e}",
+                    body.len()
+                ),
+            )
+        })?;
+
+        Ok(Self::token_from_response(response))
+    }
+
     #[must_use]
     fn token_from_response(response: TokenResponse) -> OAuth2Token {
         let expires_at = response.expires_in.map(|seconds| {
@@ -390,6 +447,23 @@ fn code_exchange_refusal(status: StatusCode, body: &str) -> AppError {
         AppError::external_service(
             "oauth",
             format!("Token endpoint returned HTTP {status}: {body}"),
+        )
+    }
+}
+
+/// The error for a refresh the token endpoint refused: a refused grant is
+/// the athlete's to renew, anything else the provider's.
+fn refresh_refusal(status: StatusCode, body: &str) -> AppError {
+    let refused_grant = serde_json::from_str::<Value>(body)
+        .is_ok_and(|v| v.get("error").and_then(Value::as_str) == Some("invalid_grant"));
+    if refused_grant {
+        AppError::auth_invalid(format!(
+            "OAuth token endpoint refused the refresh token: HTTP {status}"
+        ))
+    } else {
+        AppError::external_service(
+            "oauth",
+            format!("Token endpoint returned HTTP {status} to a refresh"),
         )
     }
 }

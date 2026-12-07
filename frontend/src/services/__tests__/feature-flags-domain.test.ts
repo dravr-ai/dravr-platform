@@ -64,6 +64,7 @@ describe('shared featureFlags domain', () => {
     expect(mergeFeatureFlags({ api_tokens: true })).toEqual({
       api_tokens: true,
       billing_header: false,
+      calendar_sources: false,
       route_km_markers: false,
       whats_new: false,
     })
@@ -75,6 +76,7 @@ describe('shared featureFlags domain', () => {
     expect(mergeFeatureFlags(undefined)).toEqual({
       api_tokens: false,
       billing_header: false,
+      calendar_sources: false,
       route_km_markers: false,
       whats_new: false,
     })

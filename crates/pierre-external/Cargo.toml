@@ -11,11 +11,14 @@ repository = "https://github.com/dravr-ai/scriptcurator-platform"
 publish = false
 
 [dependencies]
+dravr-tronc = { workspace = true }
 pierre-core = { version = "0.3.0", path = "../pierre-core", features = ["http-client"] }
 schemars = "1.2"
 secrecy = { workspace = true }
 serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 tokio = { version = "1.54", features = ["sync"] }
+urlencoding = "2.1"
 
 [dev-dependencies]
 # The USDA detail-shape tests stand up a local HTTP fixture and drive the

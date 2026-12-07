@@ -22,6 +22,7 @@ use pierre_config::admin_types::{
     ConfigOverride, ConfigScope, ConfigValidationError, ResetConfigRequest, ResetConfigResponse,
     UpdateConfigRequest, UpdateConfigResponse, ValidateConfigRequest, ValidateConfigResponse,
 };
+use pierre_config::calendar_sources::register_calendar_sources;
 use pierre_config::nutrition_params::register_nutrition;
 use pierre_config::sciotte_reads::register_sciotte_reads;
 use pierre_config::tid_cuts::register_tid_cuts;
@@ -263,6 +264,9 @@ impl AdminConfigService {
 
         // Provider data retention, one default plus per-provider days — see pierre_config::activity_retention
         register_activity_retention(&mut defs);
+
+        // How far ahead Dravr reads an athlete's calendars — see pierre_config::calendar_sources
+        register_calendar_sources(&mut defs);
 
         // How often the coach reacts to a synced workout, and whether that replaces the digest — see pierre_config::activity_landed
         register_activity_landed(&mut defs);

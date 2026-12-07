@@ -64,6 +64,8 @@ pub mod athlete_notice_claims;
 pub mod athlete_places;
 /// Repository trait and shared body for the calendar an athlete chose for Dravr's pushes (carnet#1393).
 pub mod calendar_preferences;
+/// Repository trait and shared body for the personal calendars an athlete lets Dravr read (carnet#2035).
+pub mod calendar_sources;
 /// Repository traits for chat conversation persistence.
 pub mod chat;
 /// A conversation archived by `/reset` and reactivated: its statements and the bodies behind them.
@@ -401,6 +403,10 @@ pub use athlete_places::{
     AthletePlace, AthletePlaceRepository, CachedRowsStamp, PlaceNameSource, PlaceRun,
 };
 pub use calendar_preferences::{CalendarPreference, CalendarPreferenceRepository};
+pub use calendar_sources::{
+    CalendarCredentials, CalendarSource, CalendarSourceKind, CalendarSourceRepository,
+    CalendarSourceStatus, NewCalendarSource,
+};
 pub use chat::*;
 pub use chat_member_rows::{
     DurableRows, MemberReplay, ReadableReads, RowRead, WindowCount, AUTHOR_READ_PREFIX,

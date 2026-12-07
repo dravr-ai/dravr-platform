@@ -40,6 +40,7 @@ analytics-posthog = []
 pierre-core = { version = "0.3.0", path = "../pierre-core", features = ["http-client"] }
 pierre-agui = { version = "0.3.0", path = "../pierre-agui", optional = true }
 pierre-auth = { version = "0.3.0", path = "../pierre-auth" }
+pierre-external = { version = "0.3.0", path = "../pierre-external" }
 pierre-database = { version = "0.3.0", path = "../pierre-database" }
 pierre-cache = { version = "0.3.0", path = "../pierre-cache" }
 pierre-config = { version = "0.3.0", path = "../pierre-config" }

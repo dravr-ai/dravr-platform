@@ -56,6 +56,8 @@ pub mod athlete_notice_claims;
 pub mod athlete_places;
 /// The calendar an athlete chose for Dravr's pushes (Postgres)
 pub mod calendar_preferences;
+/// The personal calendars an athlete lets Dravr read (Postgres, carnet#2035)
+pub mod calendar_sources;
 /// Chat repository implementation
 pub mod chat;
 /// The check-in's tap answers (`PostgreSQL`)

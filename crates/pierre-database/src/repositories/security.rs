@@ -232,7 +232,8 @@ pub(crate) const COUNT_ENCRYPTED_ROWS_SQL: &str = r"
                  + (SELECT COUNT(*) FROM user_oauth_app_credentials)
                  + (SELECT COUNT(*) FROM a2a_push_notification_configs)
                  + (SELECT COUNT(*) FROM user_federated_identities WHERE refresh_token IS NOT NULL)
-                 + (SELECT COUNT(*) FROM firebase_identity_deletions WHERE sealed_token IS NOT NULL) AS encrypted_rows
+                 + (SELECT COUNT(*) FROM firebase_identity_deletions WHERE sealed_token IS NOT NULL)
+                 + (SELECT COUNT(*) FROM calendar_sources) AS encrypted_rows
             ";
 
 /// Replace a system secret only while it holds the expected value.
@@ -455,6 +456,45 @@ pub(crate) const fn sweep_sql(kind: StoredSecretKind) -> SweepSql {
             count: "SELECT COUNT(*) AS n FROM firebase_identity_deletions \
                     WHERE sealed_token IS NOT NULL AND sealed_token LIKE $1 \
                     AND CAST($2 AS BOOLEAN) IS NOT NULL",
+        },
+        StoredSecretKind::CalendarAccessToken => SweepSql {
+            // Keyed by the source's id; its AAD takes the row's tenant and
+            // athlete (carnet#2035). Sealed from the first write, so an
+            // untagged value never counts as version 1.
+            select: "SELECT id AS row_key, tenant_id AS p1, CAST(user_id AS TEXT) AS p2, \
+                     CAST(NULL AS TEXT) AS p3, access_token AS sealed FROM calendar_sources \
+                     WHERE access_token IS NOT NULL AND access_token NOT LIKE $1 AND id > $2 \
+                     ORDER BY id LIMIT $3",
+            reseal: "UPDATE calendar_sources SET access_token = $1 \
+                     WHERE id = $2 AND access_token = $3 AND tenant_id = $4",
+            count: "SELECT COUNT(*) AS n FROM calendar_sources \
+                    WHERE access_token IS NOT NULL AND access_token LIKE $1 AND CAST($2 AS BOOLEAN) IS NOT NULL",
+        },
+        StoredSecretKind::CalendarRefreshToken => SweepSql {
+            // Keyed by the source's id; its AAD takes the row's tenant and
+            // athlete (carnet#2035). Sealed from the first write, so an
+            // untagged value never counts as version 1.
+            select: "SELECT id AS row_key, tenant_id AS p1, CAST(user_id AS TEXT) AS p2, \
+                     CAST(NULL AS TEXT) AS p3, refresh_token AS sealed FROM calendar_sources \
+                     WHERE refresh_token IS NOT NULL AND refresh_token NOT LIKE $1 AND id > $2 \
+                     ORDER BY id LIMIT $3",
+            reseal: "UPDATE calendar_sources SET refresh_token = $1 \
+                     WHERE id = $2 AND refresh_token = $3 AND tenant_id = $4",
+            count: "SELECT COUNT(*) AS n FROM calendar_sources \
+                    WHERE refresh_token IS NOT NULL AND refresh_token LIKE $1 AND CAST($2 AS BOOLEAN) IS NOT NULL",
+        },
+        StoredSecretKind::CalendarLinkUrl => SweepSql {
+            // Keyed by the source's id; its AAD takes the row's tenant and
+            // athlete (carnet#2035). Sealed from the first write, so an
+            // untagged value never counts as version 1.
+            select: "SELECT id AS row_key, tenant_id AS p1, CAST(user_id AS TEXT) AS p2, \
+                     CAST(NULL AS TEXT) AS p3, link_url AS sealed FROM calendar_sources \
+                     WHERE link_url IS NOT NULL AND link_url NOT LIKE $1 AND id > $2 \
+                     ORDER BY id LIMIT $3",
+            reseal: "UPDATE calendar_sources SET link_url = $1 \
+                     WHERE id = $2 AND link_url = $3 AND tenant_id = $4",
+            count: "SELECT COUNT(*) AS n FROM calendar_sources \
+                    WHERE link_url IS NOT NULL AND link_url LIKE $1 AND CAST($2 AS BOOLEAN) IS NOT NULL",
         },
     }
 }

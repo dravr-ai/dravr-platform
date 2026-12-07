@@ -40,6 +40,8 @@ export const usageApi = pierreApi.usage;
 export const billingApi = pierreApi.billing;
 // What's new: the email choice, Home's one question, and the published posts (carnet#2016).
 export const whatsNewApi = pierreApi.whatsNew;
+// The calendars Dravr reads when it plans: connect, list, choose, disconnect (carnet#2035).
+export const calendarSourcesApi = pierreApi.calendarSources;
 
 // The athlete's own training data for the Home page: recent activities, one
 // activity's route, and the plan for today.

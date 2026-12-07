@@ -32,6 +32,8 @@ pub mod agent_session;
 pub(crate) mod ai_consent;
 /// Re-auth recovery: short-circuit a turn with a hosted-login URL.
 pub mod auth_recovery;
+/// The sender's calendars for the turn, placed like the clock (carnet#2035)
+pub(crate) mod calendar_context;
 /// Whether a turn's message is the athlete's own ask for data (capability
 /// recovery's ungrounded trigger).
 mod capability_ask;

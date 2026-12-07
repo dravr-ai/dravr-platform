@@ -36,6 +36,7 @@ describe('createFeatureFlagsHook', () => {
     expect(result.current.flags).toEqual({
       api_tokens: false,
       billing_header: false,
+      calendar_sources: false,
       route_km_markers: false,
       whats_new: false,
     });
@@ -90,6 +91,7 @@ describe('createFeatureFlagsHook', () => {
     expect(result.current.flags).toEqual({
       api_tokens: false,
       billing_header: false,
+      calendar_sources: false,
       route_km_markers: false,
       whats_new: false,
     });

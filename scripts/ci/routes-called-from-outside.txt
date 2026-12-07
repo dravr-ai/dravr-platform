@@ -38,6 +38,7 @@
 /oauth2/login/apple             The browser, from the Apple button of the server-rendered /oauth2/login page (the server builds the URL)
 /oauth2/login/apple/callback    Apple: the return URL registered on the Services ID, reached by Apple's form POST
 /oauth2/login/apple/notifications  Apple: the server-to-server notification endpoint registered on the Services ID
+/api/calendar-sources/callback/{kind}  Google (later Microsoft): the redirect URI registered for calendar connects (carnet#2035)
 
 # --- Webhooks other parties post to
 /webhooks/whoop                             WHOOP: its push endpoint

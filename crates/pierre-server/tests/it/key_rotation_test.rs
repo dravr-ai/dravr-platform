@@ -28,6 +28,7 @@ use pierre_database::backends::shared::key_material::StoredSecretKind;
 use pierre_database::backends::shared::keyring::{KeyFamily, SealDomain};
 use pierre_database::backends::{SecurityRepository, UpsertChannelConfigParams};
 use pierre_database::repositories::{AccountDeletionPlan, DeletionActor, QueuedAppleRevocations};
+use pierre_database::repositories::{CalendarCredentials, CalendarSourceKind, NewCalendarSource};
 use pierre_database::RepositoryRegistry;
 use pierre_test_support::db::create_test_db_with_key;
 use secrecy::{ExposeSecret, SecretString};
@@ -386,6 +387,36 @@ async fn adoption_sweeps_every_row_to_the_primary_then_disables_the_old_key() {
         CHANNEL_CONFIG,
     )
     .await;
+    // A calendar source's tokens, sealed under an AAD bound to its tenant,
+    // athlete and row, which the sweep rebuilds from the row (carnet#2035).
+    let (calendar_user, _, calendar_tenant) = common::create_test_user_with_plan(
+        &booted.database,
+        "keyset-calendar@example.com",
+        "starter",
+    )
+    .await
+    .unwrap();
+    let calendar_tokens = CalendarCredentials {
+        access_token: Some(SecretString::from("calendar-access")),
+        refresh_token: Some(SecretString::from("calendar-refresh")),
+        ..CalendarCredentials::default()
+    };
+    let calendar_source = repos
+        .calendar_sources
+        .connect_calendar_source(
+            calendar_tenant,
+            calendar_user,
+            &NewCalendarSource {
+                kind: CalendarSourceKind::Google,
+                account_id: "keyset-google-sub",
+                account_hint: "keyset-calendar@example.com",
+                credentials: &calendar_tokens,
+                selected_calendars: &[],
+            },
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
     assert!(
         stored_pool_secret(&booted.database)
             .await
@@ -453,6 +484,45 @@ async fn adoption_sweeps_every_row_to_the_primary_then_disables_the_old_key() {
             &Value::from(CHANNEL_API_KEY)
         ),
         "bug: the swept channel secrets do not open to what was stored"
+    );
+    for (column, sql) in [
+        (
+            "access_token",
+            "SELECT access_token AS v FROM calendar_sources WHERE id = $1",
+        ),
+        (
+            "refresh_token",
+            "SELECT refresh_token AS v FROM calendar_sources WHERE id = $1",
+        ),
+    ] {
+        assert!(
+            sql_text(&legacy.database, sql, &calendar_source)
+                .await
+                .starts_with("v2:"),
+            "bug: the sweep did not re-seal the calendar source's {column} under v2"
+        );
+    }
+    let swept = repos_of(&legacy)
+        .calendar_sources
+        .get_calendar_source(calendar_tenant, calendar_user, &calendar_source)
+        .await
+        .unwrap()
+        .expect("the calendar source is stored");
+    assert_eq!(
+        (
+            swept
+                .credentials
+                .access_token
+                .as_ref()
+                .map(ExposeSecret::expose_secret),
+            swept
+                .credentials
+                .refresh_token
+                .as_ref()
+                .map(ExposeSecret::expose_secret),
+        ),
+        (Some("calendar-access"), Some("calendar-refresh")),
+        "bug: the swept calendar tokens do not open under their row's AAD"
     );
     let pem = legacy
         .security()
@@ -617,6 +687,42 @@ async fn a_reseal_reaches_a_row_only_under_its_own_tenant() {
         })
         .await
         .unwrap();
+    // A Google account (access and refresh token) and a subscription link
+    // (its URL): one row of each calendar kind (carnet#2035).
+    let google_tokens = CalendarCredentials {
+        access_token: Some(SecretString::from("calendar-access")),
+        refresh_token: Some(SecretString::from("calendar-refresh")),
+        ..CalendarCredentials::default()
+    };
+    let link = CalendarCredentials {
+        link_url: Some(SecretString::from("https://calendar.example.com/club.ics")),
+        ..CalendarCredentials::default()
+    };
+    for (kind, account_id, credentials) in [
+        (
+            CalendarSourceKind::Google,
+            "keyset-google-sub",
+            &google_tokens,
+        ),
+        (CalendarSourceKind::Link, "keyset-link-digest", &link),
+    ] {
+        repos
+            .calendar_sources
+            .connect_calendar_source(
+                tenant_id,
+                user_id,
+                &NewCalendarSource {
+                    kind,
+                    account_id,
+                    account_hint: "keyset@example.com",
+                    credentials,
+                    selected_calendars: &[],
+                },
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+    }
     let security = booted.security();
 
     for kind in [
@@ -625,6 +731,9 @@ async fn a_reseal_reaches_a_row_only_under_its_own_tenant() {
         StoredSecretKind::TenantOAuthClientSecret,
         StoredSecretKind::LlmApiKey,
         StoredSecretKind::MessagingBotToken,
+        StoredSecretKind::CalendarAccessToken,
+        StoredSecretKind::CalendarRefreshToken,
+        StoredSecretKind::CalendarLinkUrl,
     ] {
         let rows = security
             .sealed_rows_not_under(kind, 2, "", 10)

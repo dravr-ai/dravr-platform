@@ -79,6 +79,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::break_nudge_events;
+use crate::calendar_sources::{withdraw_all_grants, GOOGLE_REVOKE_ENDPOINT};
 use crate::provider_revocation::DisconnectReason;
 use crate::user_removal::{
     self, DisconnectedProvider, HeldProvider, Interruption, ProviderDisconnector,
@@ -402,6 +403,10 @@ pub async fn reset_account(
             }
         };
     }
+    // The calendars Dravr reads are wiped with the account's rows; their
+    // Google grants are withdrawn first, since nothing could revoke them after
+    // (carnet#2035). Best-effort, as in a deletion.
+    withdraw_all_grants(repos, GOOGLE_REVOKE_ENDPOINT, user_id).await;
 
     report.archive_erased = match eraser.erase(user_id).await {
         Ok(removed) => removed,

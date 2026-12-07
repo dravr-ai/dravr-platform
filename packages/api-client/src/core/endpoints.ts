@@ -658,6 +658,20 @@ export const ENDPOINTS = {
     /** Effective feature flags for the calling user, plus the known-flag registry */
     ME: '/api/me/features',
   },
+  // ==================== CALENDAR SOURCES ====================
+  /** The calendars Dravr reads when it plans: connected accounts and the calendars that count (carnet#2035) */
+  CALENDAR_SOURCES: {
+    /** The athlete's sources and their calendars, read live (`GET`) */
+    LIST: '/api/me/calendar-sources',
+    /** Where to send the athlete to connect a `kind` account (`GET`, `?return_to=` for the iPhone app) */
+    CONNECT: (kind: string) => `/api/me/calendar-sources/connect/${encodeURIComponent(kind)}`,
+    /** Which of a source's calendars count (`PUT`, body `{ calendars }`) */
+    SELECTION: (id: string) => `/api/me/calendar-sources/${encodeURIComponent(id)}/selection`,
+    /** What Dravr sees over the next days, read live (`GET`) */
+    DIGEST: '/api/me/calendar-sources/digest',
+    /** Forget a source and withdraw its grant (`DELETE`) */
+    SOURCE: (id: string) => `/api/me/calendar-sources/${encodeURIComponent(id)}`,
+  },
   // ==================== WHAT'S NEW ====================
   /** Product updates: the email choice, Home's one question, and the published posts (carnet#2015, #2016) */
   WHATS_NEW: {

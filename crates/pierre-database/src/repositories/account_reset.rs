@@ -281,6 +281,7 @@ account_reset_tables!(
     "routine_runs" where "CAST(owner_user_id AS TEXT) = $1",
     "routines" where "CAST(owner_user_id AS TEXT) = $1 OR (scope = 'athlete' AND scope_ref = $1)",
     "calendar_preferences",
+    "calendar_sources",
     "coach_data_reads",
     "peer_data_reads",
     "user_agent_preferences",

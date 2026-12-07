@@ -40,6 +40,12 @@ pub enum FeatureKey {
     /// Disabled by default until paid plans go live; admins flip on once a
     /// tenant is wired to a billing provider.
     BillingHeader,
+    /// Calendar sources: the athlete's own Google calendars Dravr reads when it
+    /// plans — the Agendas pane's « Dravr lit », « Ce que voit Dravr » and the
+    /// 14-day summary in their turns (carnet#2035). Disabled by default while
+    /// the alpha cohort tries it and Google verifies the calendar scopes; the
+    /// plan-calendar choice in the same pane is not behind it.
+    CalendarSources,
     /// Arm persona notification-policy enforcement: a push whose tier falls
     /// above the user's persona floor is persisted for the weekly digest
     /// instead of delivered. Disabled by default — the gate runs in shadow
@@ -70,6 +76,7 @@ impl FeatureKey {
     pub const ALL: &'static [Self] = &[
         Self::ApiTokens,
         Self::BillingHeader,
+        Self::CalendarSources,
         Self::PersonaNotificationPolicy,
         Self::ProviderExposureNotice,
         Self::RouteKmMarkers,
@@ -83,6 +90,7 @@ impl FeatureKey {
         match self {
             Self::ApiTokens => "api_tokens",
             Self::BillingHeader => "billing_header",
+            Self::CalendarSources => "calendar_sources",
             Self::PersonaNotificationPolicy => "persona_notification_policy",
             Self::ProviderExposureNotice => "provider_exposure_notice",
             Self::RouteKmMarkers => "route_km_markers",
@@ -97,6 +105,7 @@ impl FeatureKey {
         match self {
             Self::ApiTokens
             | Self::BillingHeader
+            | Self::CalendarSources
             | Self::PersonaNotificationPolicy
             | Self::ProviderExposureNotice
             | Self::RouteKmMarkers
@@ -113,6 +122,9 @@ impl FeatureKey {
             }
             Self::BillingHeader => {
                 "Show the Current Plan / upgrade card on the Usage screen."
+            }
+            Self::CalendarSources => {
+                "Let the athlete connect their Google calendars, show « Ce que voit Dravr » in Agendas, and give their turns the 14-day calendar summary."
             }
             Self::PersonaNotificationPolicy => {
                 "Enforce the persona push-tier floor (gated pushes are persisted and rolled into the weekly digest instead of delivered)."
@@ -156,6 +168,7 @@ impl FromStr for FeatureKey {
         match s {
             "api_tokens" => Ok(Self::ApiTokens),
             "billing_header" => Ok(Self::BillingHeader),
+            "calendar_sources" => Ok(Self::CalendarSources),
             "persona_notification_policy" => Ok(Self::PersonaNotificationPolicy),
             "provider_exposure_notice" => Ok(Self::ProviderExposureNotice),
             "route_km_markers" => Ok(Self::RouteKmMarkers),

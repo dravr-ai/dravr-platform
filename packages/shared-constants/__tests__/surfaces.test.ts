@@ -19,6 +19,7 @@ const PANE_ROUTES: ReadonlyArray<[SettingsPaneId, string]> = [
   ['profile', 'settings/profile'],
   ['physiology', 'settings/physiology'],
   ['connections', 'settings/connections'],
+  ['agendas', 'settings/agendas'],
   ['gear', 'settings/gear'],
   ['tokens', 'settings/tokens'],
   ['api-keys', 'settings/api-keys'],

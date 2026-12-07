@@ -33,6 +33,7 @@ use crate::turn::TurnInput;
 use crate::{call_type_for_profile, ChatPipelineContext};
 use embacle_tool_host::ToolSession;
 
+use super::calendar_context::inject_calendar;
 use super::capability_retry::DispatchedSurface;
 use super::clean_room::WriterTurn;
 use super::compaction::apply_tier1_compaction;
@@ -390,6 +391,12 @@ pub(crate) async fn dispatch_llm_with_tools(
         guided_flow_active,
     };
     inject_routines(&routines_for, llm_messages).await;
+
+    // Stage 12a.2: What Dravr sees of the sender's calendars (carnet#2035),
+    // placed like the clock and for its reasons: busy and titled in their own
+    // conversation, busy only in a room, nothing on a coach's seat. Sent only
+    // once the platform contract teaches the calendar block.
+    inject_calendar(ctx, input, seat, llm_messages).await;
 
     // Stage 12b: Later-turn activity grounding. On any turn past the first,
     // a plan/analysis/recommendation ask must be answered from the athlete's

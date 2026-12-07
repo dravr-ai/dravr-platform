@@ -1,4 +1,4 @@
-// ABOUTME: External API client modules (USDA FoodData Central)
+// ABOUTME: External API client modules (USDA FoodData Central, Google Calendar)
 // ABOUTME: Provides nutritional data integration and caching
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -7,6 +7,9 @@
 //! External API Clients
 //!
 //! This module contains clients for external APIs used by the pierre MCP server.
+
+/// Read-only Google Calendar: an athlete's calendars and the events of a window (carnet#2035)
+pub mod google_calendar;
 
 /// USDA FoodData Central API client for nutritional data
 pub mod usda_client;

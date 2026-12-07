@@ -5,7 +5,7 @@
 // ABOUTME: The order, names and hints come from @pierre/shared-constants, the one pane declaration
 
 import type { ReactNode } from 'react';
-import { Activity, Footprints } from 'lucide-react';
+import { Activity, CalendarDays, Footprints } from 'lucide-react';
 import { SETTINGS_PANES, type SettingsPaneId } from '@pierre/shared-constants';
 
 /** One settings section the athlete can open. */
@@ -41,6 +41,7 @@ const PANE_ICONS: Record<SettingsPaneId, ReactNode> = {
       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.141 0M1.394 9.393c5.857-5.857 15.355-5.857 21.213 0" />
     </svg>
   ),
+  agendas: <CalendarDays className="w-5 h-5" aria-hidden="true" />,
   gear: <Footprints className="w-5 h-5" aria-hidden="true" />,
   tokens: (
     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">

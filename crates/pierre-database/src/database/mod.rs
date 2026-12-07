@@ -52,6 +52,8 @@ pub mod athlete_notice_claims;
 pub mod athlete_places;
 /// The calendar an athlete chose for Dravr's pushes (`SQLite`)
 pub mod calendar_preferences;
+/// The personal calendars an athlete lets Dravr read (`SQLite`, carnet#2035)
+pub mod calendar_sources;
 /// Chat conversation and message storage
 pub mod chat;
 /// The check-in's tap answers (`SQLite`)

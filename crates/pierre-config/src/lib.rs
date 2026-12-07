@@ -33,6 +33,8 @@ pub mod agent_recommendations;
 pub mod api_providers;
 /// Cache and rate limiting configuration (Redis, TTLs, rate limits)
 pub mod cache;
+/// How far ahead Dravr reads an athlete's calendars (carnet#2035)
+pub mod calendar_sources;
 /// Configuration parameter catalog and schema definitions
 pub mod catalog;
 /// The messaging channel credentials the environment names, captured at startup

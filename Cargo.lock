@@ -4242,12 +4242,14 @@ name = "pierre-external"
 version = "0.3.0"
 dependencies = [
  "axum",
+ "dravr-tronc",
  "pierre-core",
  "schemars 1.2.3",
  "secrecy",
  "serde",
  "serde_json",
  "tokio",
+ "urlencoding",
 ]
 
 [[package]]
@@ -4765,6 +4767,7 @@ dependencies = [
  "pierre-core",
  "pierre-database",
  "pierre-email",
+ "pierre-external",
  "pierre-fitness-compute",
  "pierre-groups",
  "pierre-llm",

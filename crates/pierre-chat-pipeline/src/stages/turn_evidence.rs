@@ -7,6 +7,7 @@
 use pierre_core::models::groups::{GROUP_CONTEXT_FOOTER, GROUP_CONTEXT_HEADER};
 use pierre_llm::ChatMessage;
 
+use super::calendar_context::CALENDAR_CONTEXT_LEAD;
 use super::peer_grounding::PEER_GROUNDING_LEAD;
 use super::platform_markers::{TEXT_TOOL_RESULT_FRAME, TOOL_RESULT_FRAME};
 use super::prefetch::{REFRESH_GROUNDING_LEAD, STARTUP_GROUNDING_LEAD};
@@ -44,6 +45,7 @@ pub(super) fn collect_turn_evidence(llm_messages: &[ChatMessage]) -> String {
             || content.contains(STARTUP_GROUNDING_LEAD)
             || content.contains(REFRESH_GROUNDING_LEAD)
             || content.contains(PEER_GROUNDING_LEAD)
+            || content.contains(CALENDAR_CONTEXT_LEAD)
         {
             evidence.push_str(content);
             evidence.push('\n');

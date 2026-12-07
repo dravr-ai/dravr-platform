@@ -249,6 +249,7 @@ export type {
 // history needs, where a refused grant goes, and what a failed sign-in moves
 // on to: the sign-in extension's step, then the OAuth
 export {
+  CALENDAR_SOURCE_PROVIDER_PREFIX,
   OAUTH_NO_SEAT,
   cardForSlug,
   cardStatus,

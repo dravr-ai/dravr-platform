@@ -274,6 +274,9 @@ import { createI18nApi } from './domains/i18n';
 export { createUsageApi } from './domains/usage';
 export type { UsageApi, LimitCheckResult, UsageStatusResponse } from './domains/usage';
 import { createUsageApi } from './domains/usage';
+export { createCalendarSourcesApi } from './domains/calendarSources';
+export type { CalendarSourcesApi } from './domains/calendarSources';
+import { createCalendarSourcesApi } from './domains/calendarSources';
 export { createWhatsNewApi } from './domains/whatsNew';
 export type { WhatsNewApi } from './domains/whatsNew';
 import { createWhatsNewApi } from './domains/whatsNew';
@@ -343,6 +346,8 @@ export interface PierreApiService {
   i18n: ReturnType<typeof createI18nApi>;
   /** The calling user's quota counters, read by the chat banner and the settings usage cards */
   usage: ReturnType<typeof createUsageApi>;
+  /** The calendars Dravr reads when it plans: connect, list, choose, disconnect */
+  calendarSources: ReturnType<typeof createCalendarSourcesApi>;
   /** What's new: the email choice, Home's one question, and the published posts */
   whatsNew: ReturnType<typeof createWhatsNewApi>;
   /** Subscription, invoices, plans, the quota snapshot, hosted checkout and portal */
@@ -396,6 +401,7 @@ export function createPierreApi(adapter: PlatformAdapter): PierreApiService {
     personas: createPersonasApi(axios),
     i18n: createI18nApi(axios),
     usage: createUsageApi(axios),
+    calendarSources: createCalendarSourcesApi(axios),
     whatsNew: createWhatsNewApi(axios),
     billing: createBillingApi(axios),
     axios,

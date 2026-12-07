@@ -57,9 +57,9 @@ use crate::routes::routines;
 use crate::routes::user_routines::UserRoutinesRoutes;
 use crate::routes::{
     agent_proposals, agent_write, calendar_preference::CalendarPreferenceRoutes,
-    check_in::CheckInRoutes, coach_access::CoachAccessRoutes, coach_replies::CoachReplyRoutes,
-    onboarding::OnboardingRoutes, session_landings::internal_landing_routes, viz::VizRoutes,
-    whats_new::WhatsNewRoutes,
+    calendar_sources::CalendarSourceRoutes, check_in::CheckInRoutes,
+    coach_access::CoachAccessRoutes, coach_replies::CoachReplyRoutes, onboarding::OnboardingRoutes,
+    session_landings::internal_landing_routes, viz::VizRoutes, whats_new::WhatsNewRoutes,
 };
 #[cfg(feature = "client-settings")]
 use crate::routes::{
@@ -783,6 +783,8 @@ impl ProviderToolRouter {
         let app = app.merge(CheckInAnswerRoutes::routes(Arc::clone(resources)));
         // The calendar Dravr's pushes go to: chosen in Connections settings.
         let app = app.merge(CalendarPreferenceRoutes::routes(Arc::clone(resources)));
+        // The calendars Dravr reads, and their provider callback (dark behind its flag).
+        let app = app.merge(CalendarSourceRoutes::routes(Arc::clone(resources)));
         // What's New: the email choice, its ask, and the posts (dark behind its flag).
         let app = app.merge(WhatsNewRoutes::routes(Arc::clone(resources)));
         // A coach's own coach-access request, decided in the admin console.

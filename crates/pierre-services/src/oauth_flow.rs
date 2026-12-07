@@ -65,7 +65,7 @@ pub struct AuthUrlOptions<'a> {
 /// It names nothing — not the user, not the return URL — because it travels
 /// in the provider's authorize URL and our callback's request logs; the
 /// server-side row keyed by it holds the rest.
-fn opaque_state() -> String {
+pub(crate) fn opaque_state() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
 

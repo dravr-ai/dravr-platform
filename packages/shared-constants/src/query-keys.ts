@@ -50,6 +50,10 @@ export const QUERY_KEYS = {
     checkIn: () => ['user-check-in'] as const,
     /** The calendar Dravr's plan and workout pushes go to (carnet#1393). */
     preferredCalendar: () => ['user-preferred-calendar'] as const,
+    /** The calendars Dravr reads: connected sources and their calendars (carnet#2035) */
+    calendarSources: () => ['user-calendar-sources'] as const,
+    /** What Dravr sees of those calendars over the next days (carnet#2035) */
+    calendarDigest: () => ['user-calendar-digest'] as const,
     /** The athlete's feedback thread with the Dravr team (carnet#1235). */
     feedbackThread: () => ['user-feedback-thread'] as const,
     /** The team's replies in that thread the athlete has not opened (carnet#1392). */

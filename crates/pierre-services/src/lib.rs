@@ -39,6 +39,10 @@ pub mod api_key_cleanup;
 pub mod archetype_aggregation;
 /// Adopting the activity cache into the activity store, once per environment (carnet#1482)
 pub mod cache_adoption;
+/// What Dravr sees of an athlete's calendars over the next days, read live (carnet#2035)
+pub mod calendar_digest;
+/// The personal calendars an athlete lets Dravr read: connect and token refresh (carnet#2035)
+pub mod calendar_sources;
 /// Who reads what is said in a conversation: the one room classifier (carnet#1422)
 pub mod call_room;
 /// Coach-access requests: a coach asks, an admin grants or declines (carnet#738)

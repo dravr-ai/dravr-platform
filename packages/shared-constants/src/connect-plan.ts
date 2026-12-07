@@ -154,13 +154,20 @@ export function credentialFallbackOnRefusal(provider: string): SciotteTarget | n
 }
 
 /**
+ * The prefix of a calendar connect's `provider` on its return
+ * (`calendar_google`): a calendar is not a fitness provider, and its return
+ * settles in Settings → Agendas, refused or not (carnet#2035).
+ */
+export const CALENDAR_SOURCE_PROVIDER_PREFIX = 'calendar_' as const;
+
+/**
  * Whether a refused authorization of `provider`, started from a card, goes
  * straight back to that card: Strava's opens its sign-in, Garmin's shows the
  * card's "try again". Any other refusal stays on the callback page, which
  * gives its reason.
  */
 export function refusalReturnsToCard(provider: string): boolean {
-  return provider === 'strava' || provider === 'garmin';
+  return provider === 'strava' || provider === 'garmin' || provider.startsWith(CALENDAR_SOURCE_PROVIDER_PREFIX);
 }
 
 /**
