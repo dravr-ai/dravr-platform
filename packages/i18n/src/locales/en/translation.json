@@ -3090,7 +3090,11 @@
   "humanCoach": {
     "attached": "Human coach attached",
     "attachedBadge": "Coach attached",
-    "calendarWriteStep": "On {{platform}}, {{coach}} must also be your human coach there: open intervals.icu/athletes, click {{coach}} and pick the Coach role, not Follower.",
+    "calendarWriteStep": "On {{platform}}, {{coach}} must also be your human coach there: open intervals.icu/athletes, click {{coach}} and pick the Coach role, not Follower. Then, under Settings → Apps, set “Who can access your data using apps” to “Your coaches”.",
+    "offRoster": {
+      "appAccessCoach": "Your {2} roster no longer lists {0}, so their link in {1} ended. {2} lists an athlete there only while their “Who can access your data using apps”, under Settings → Apps, is set to “Your coaches”. Ask {0} to check it, and link them again once they are back on your roster.",
+      "appAccessMember": "{0}'s {2} roster no longer lists you, so your workouts are no longer read through their account in {1}. {2} lists you there only while “Who can access your data using apps”, under Settings → Apps, is set to “Your coaches”. Set it, then ask {0} to link you again, or connect {2} yourself."
+    },
     "cardDescription": "Dravr reads your athletes' training, drafts plans you publish, and answers with you in their group.",
     "coach": "Coach",
     "coachCall": {
@@ -4909,7 +4913,8 @@
       "weekly_prompt": "Weekly check-in. Read my last seven days from my connected services (workouts, sleep, recovery) and write me a short review: how the week compared with my usual week (volume, consistency, the kinds of sessions), quoting only figures you actually fetched, and one thing to focus on this week. Describe load against my usual level, never as a risk. If I have an active training plan, say whether this week's sessions should change; if I don't, advise what shape this week should take. End by asking me how I'm feeling going into the week. No headings, under 140 words."
     },
     "activity_landed": {
-      "prompt": "My workout from {0} just synced (activity {1} on {2}). Read it with its details and write me a short reaction: one or two concrete observations, quoting only figures you actually fetched, and what it means for my next sessions. Describe load against my usual level, never as a risk."
+      "prompt": "My workout from {0} just synced (activity {1} on {2}). Read it with its details and write me a short reaction: one or two concrete observations, quoting only figures you actually fetched, and what it means for my next sessions. Describe load against my usual level, never as a risk.",
+      "light_prompt": "My workout from {0} just synced. What Dravr read from it: {1}. React in one or two sentences, quoting only these figures. Describe load against my usual level, never as a risk."
     },
     "morning_brief": {
       "links": "Open in To handle:",
@@ -5408,7 +5413,8 @@
         "checkIn": "Check-in",
         "morningBrief": "Morning brief",
         "untitled": "Untitled routine",
-        "baselineNudge": "Unusual breaks"
+        "baselineNudge": "Unusual breaks",
+        "reactions": "Reactions to your workouts"
       },
       "about": {
         "checkIn": "A short note on your recent training, in your own thread.",
@@ -5416,7 +5422,8 @@
         "athlete": "About {{name}}",
         "roster": "About your athletes",
         "formerAthlete": "About an athlete no longer on your roster",
-        "baselineNudge": "Tells you when a break is longer than usual for you, from your last 8 weeks of sessions."
+        "baselineNudge": "Tells you when a break is longer than usual for you, from your last 8 weeks of sessions.",
+        "reactions": "A short note when a workout syncs. Key sessions are long, hard, races, or far off your plan."
       },
       "state": {
         "active": "Active",
@@ -5611,7 +5618,12 @@
     "checkInWeekly": "Every Monday",
     "checkInOff": "Never — I'll start the conversation",
     "checkInSaveFailed": "Your check-in choice could not be saved. Try again.",
-    "selectCheckIn": "Choose how often your agent checks in"
+    "selectCheckIn": "Choose how often your agent checks in",
+    "reactionsEvery": "Every activity",
+    "reactionsKey": "Key sessions only",
+    "reactionsOff": "Off",
+    "selectReactions": "Choose which workouts your agent reacts to",
+    "reactionsSaveFailed": "Your reactions choice could not be saved. Try again."
   },
   "settingsErr": {
     "connectFailed": "Failed to connect",

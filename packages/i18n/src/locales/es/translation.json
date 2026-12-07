@@ -3090,7 +3090,11 @@
   "humanCoach": {
     "attached": "Coach humano asignado",
     "attachedBadge": "Coach asignado",
-    "calendarWriteStep": "En {{platform}}, {{coach}} también debe ser allí tu coach humano: abre intervals.icu/athletes, haz clic en {{coach}} y elige el rol Coach, no Follower.",
+    "calendarWriteStep": "En {{platform}}, {{coach}} también debe ser allí tu coach humano: abre intervals.icu/athletes, haz clic en {{coach}} y elige el rol Coach, no Follower. Después, en Settings → Apps, pon «Who can access your data using apps» en «Your coaches».",
+    "offRoster": {
+      "appAccessCoach": "{0} ya no figura en tu lista de atletas de {2}, así que el vínculo en {1} ha terminado. {2} solo mantiene a un atleta en esa lista mientras su «Who can access your data using apps», en Settings → Apps, esté en «Your coaches». Pide a {0} que lo revise y vuelve a crear el vínculo cuando {0} esté de nuevo en tu lista.",
+      "appAccessMember": "Ya no figuras en la lista de atletas de {2} de {0}, así que tus entrenamientos ya no se leen a través de su cuenta en {1}. {2} solo te mantiene en esa lista mientras «Who can access your data using apps», en Settings → Apps, esté en «Your coaches». Ajústalo y luego pide a {0} que vuelva a vincularte, o conecta {2} por tu cuenta."
+    },
     "cardDescription": "Dravr lee el entrenamiento de tus atletas, prepara planes que tú publicas y responde contigo en su grupo.",
     "coach": "Coach",
     "coachCall": {
@@ -4909,7 +4913,8 @@
       "weekly_prompt": "Seguimiento semanal. Lee mis últimos siete días en mis servicios conectados (entrenamientos, sueño, recuperación) y escríbeme un repaso corto: cómo fue la semana frente a mi semana habitual (volumen, constancia, tipos de sesiones), citando solo cifras que hayas obtenido de verdad, y una cosa en la que centrarme esta semana. Describe la carga frente a mi nivel habitual, nunca como un riesgo. Si tengo un plan de entrenamiento activo, di si las sesiones de esta semana deberían cambiar; si no lo tengo, aconséjame qué forma debería tener esta semana. Termina preguntándome cómo me siento al empezar la semana. Sin títulos, menos de 140 palabras."
     },
     "activity_landed": {
-      "prompt": "Mi entrenamiento del {0} acaba de sincronizarse (actividad {1} en {2}). Léelo con sus detalles y escríbeme una reacción corta: una o dos observaciones concretas, citando solo cifras que hayas obtenido de verdad, y qué significa para mis próximas sesiones. Describe la carga frente a mi nivel habitual, nunca como un riesgo."
+      "prompt": "Mi entrenamiento del {0} acaba de sincronizarse (actividad {1} en {2}). Léelo con sus detalles y escríbeme una reacción corta: una o dos observaciones concretas, citando solo cifras que hayas obtenido de verdad, y qué significa para mis próximas sesiones. Describe la carga frente a mi nivel habitual, nunca como un riesgo.",
+      "light_prompt": "Mi entrenamiento de {0} se acaba de sincronizar. Lo que Dravr leyó de él: {1}. Reacciona en una o dos frases, citando solo estas cifras. Describe la carga frente a mi nivel habitual, nunca como un riesgo."
     },
     "morning_brief": {
       "links": "Abrir en Por atender:",
@@ -5408,7 +5413,8 @@
         "checkIn": "Seguimiento",
         "morningBrief": "Resumen de la mañana",
         "untitled": "Rutina sin título",
-        "baselineNudge": "Pausas inusuales"
+        "baselineNudge": "Pausas inusuales",
+        "reactions": "Reacciones a tus entrenamientos"
       },
       "about": {
         "checkIn": "Una nota corta sobre tu entrenamiento reciente, en tu propio hilo.",
@@ -5416,7 +5422,8 @@
         "athlete": "Sobre {{name}}",
         "roster": "Sobre tus atletas",
         "formerAthlete": "Sobre un atleta que ya no está en tu lista",
-        "baselineNudge": "Te avisa cuando una pausa es más larga de lo habitual para ti, a partir de tus últimas 8 semanas de sesiones."
+        "baselineNudge": "Te avisa cuando una pausa es más larga de lo habitual para ti, a partir de tus últimas 8 semanas de sesiones.",
+        "reactions": "Una nota corta cuando se sincroniza un entrenamiento. Las sesiones clave son largas, intensas, carreras o muy alejadas de tu plan."
       },
       "state": {
         "active": "Activa",
@@ -5611,7 +5618,12 @@
     "checkInWeekly": "Cada lunes",
     "checkInOff": "Nunca — empiezo yo la conversación",
     "checkInSaveFailed": "No se pudo guardar tu elección. Inténtalo de nuevo.",
-    "selectCheckIn": "Elegir cada cuánto te escribe tu agente"
+    "selectCheckIn": "Elegir cada cuánto te escribe tu agente",
+    "reactionsEvery": "Cada actividad",
+    "reactionsKey": "Solo sesiones clave",
+    "reactionsOff": "Desactivadas",
+    "selectReactions": "Elegir a qué entrenamientos reacciona tu agente",
+    "reactionsSaveFailed": "No se pudo guardar tu elección. Inténtalo de nuevo."
   },
   "settingsErr": {
     "connectFailed": "No se pudo conectar con",

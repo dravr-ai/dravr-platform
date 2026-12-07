@@ -3090,7 +3090,11 @@
   "humanCoach": {
     "attached": "Treinador humano associado",
     "attachedBadge": "Coach associado",
-    "calendarWriteStep": "No {{platform}}, {{coach}} também tem de ser lá o teu treinador humano: abre intervals.icu/athletes, clica em {{coach}} e escolhe o papel Coach, não Follower.",
+    "calendarWriteStep": "No {{platform}}, {{coach}} também tem de ser lá o teu treinador humano: abre intervals.icu/athletes, clica em {{coach}} e escolhe o papel Coach, não Follower. Depois, em Settings → Apps, define «Who can access your data using apps» como «Your coaches».",
+    "offRoster": {
+      "appAccessCoach": "{0} já não consta da tua lista de atletas do {2}, por isso a ligação em {1} terminou. O {2} só mantém um atleta nessa lista enquanto o seu «Who can access your data using apps», em Settings → Apps, estiver definido como «Your coaches». Pede a {0} para o verificar e volta a fazer a ligação quando {0} regressar à tua lista.",
+      "appAccessMember": "Já não constas da lista de atletas do {2} de {0}, por isso os teus treinos deixaram de ser lidos através dessa conta em {1}. O {2} só te mantém nessa lista enquanto «Who can access your data using apps», em Settings → Apps, estiver definido como «Your coaches». Define-o e depois pede a {0} para voltar a fazer a ligação, ou liga o {2} por conta própria."
+    },
     "cardDescription": "O Dravr lê o treino dos teus atletas, prepara planos que tu publicas e responde contigo no grupo deles.",
     "coach": "Coach",
     "coachCall": {
@@ -4909,7 +4913,8 @@
       "weekly_prompt": "Acompanhamento semanal. Lê os meus últimos sete dias nos meus serviços ligados (treinos, sono, recuperação) e escreve-me um balanço curto: como correu a semana face à minha semana habitual (volume, regularidade, tipos de sessões), citando só números que obtiveste de facto, e uma coisa em que me concentrar esta semana. Descreve a carga face ao meu nível habitual, nunca como um risco. Se eu tiver um plano de treino ativo, diz se as sessões desta semana devem mudar; se não tiver, aconselha-me sobre a forma que esta semana deve ter. Termina a perguntar-me como me sinto ao começar a semana. Sem títulos, menos de 140 palavras."
     },
     "activity_landed": {
-      "prompt": "O meu treino de {0} acabou de sincronizar (atividade {1} em {2}). Lê-o com os seus detalhes e escreve-me uma reação curta: uma ou duas observações concretas, citando só números que obtiveste de facto, e o que significa para as minhas próximas sessões. Descreve a carga face ao meu nível habitual, nunca como um risco."
+      "prompt": "O meu treino de {0} acabou de sincronizar (atividade {1} em {2}). Lê-o com os seus detalhes e escreve-me uma reação curta: uma ou duas observações concretas, citando só números que obtiveste de facto, e o que significa para as minhas próximas sessões. Descreve a carga face ao meu nível habitual, nunca como um risco.",
+      "light_prompt": "O meu treino de {0} acabou de sincronizar. O que o Dravr leu dele: {1}. Reage em uma ou duas frases, citando só estes números. Descreve a carga face ao meu nível habitual, nunca como um risco."
     },
     "morning_brief": {
       "links": "Abrir em A tratar:",
@@ -5408,7 +5413,8 @@
         "checkIn": "Acompanhamento",
         "morningBrief": "Resumo da manhã",
         "untitled": "Rotina sem título",
-        "baselineNudge": "Pausas invulgares"
+        "baselineNudge": "Pausas invulgares",
+        "reactions": "Reações aos teus treinos"
       },
       "about": {
         "checkIn": "Uma nota curta sobre o teu treino recente, na tua própria conversa.",
@@ -5416,7 +5422,8 @@
         "athlete": "Sobre {{name}}",
         "roster": "Sobre os teus atletas",
         "formerAthlete": "Sobre um atleta que já não está na tua lista",
-        "baselineNudge": "Avisa-te quando uma pausa é mais longa do que o habitual para ti, a partir das tuas últimas 8 semanas de sessões."
+        "baselineNudge": "Avisa-te quando uma pausa é mais longa do que o habitual para ti, a partir das tuas últimas 8 semanas de sessões.",
+        "reactions": "Uma nota curta quando um treino sincroniza. As sessões-chave são longas, intensas, provas ou muito fora do teu plano."
       },
       "state": {
         "active": "Ativa",
@@ -5611,7 +5618,12 @@
     "checkInWeekly": "Todas as segundas",
     "checkInOff": "Nunca — sou eu que começo a conversa",
     "checkInSaveFailed": "Não foi possível guardar a tua escolha. Tenta de novo.",
-    "selectCheckIn": "Escolher com que frequência o teu agente dá notícias"
+    "selectCheckIn": "Escolher com que frequência o teu agente dá notícias",
+    "reactionsEvery": "Cada atividade",
+    "reactionsKey": "Só sessões-chave",
+    "reactionsOff": "Desativadas",
+    "selectReactions": "Escolher a que treinos o teu agente reage",
+    "reactionsSaveFailed": "Não foi possível guardar a tua escolha. Tenta de novo."
   },
   "settingsErr": {
     "connectFailed": "Não foi possível ligar a",

@@ -3090,7 +3090,11 @@
   "humanCoach": {
     "attached": "Menschlicher Coach zugeordnet",
     "attachedBadge": "Coach zugewiesen",
-    "calendarWriteStep": "Auf {{platform}} muss {{coach}} auch dein menschlicher Coach sein: Öffne intervals.icu/athletes, klicke auf {{coach}} und wähle die Rolle Coach, nicht Follower.",
+    "calendarWriteStep": "Auf {{platform}} muss {{coach}} auch dein menschlicher Coach sein: Öffne intervals.icu/athletes, klicke auf {{coach}} und wähle die Rolle Coach, nicht Follower. Stelle danach unter Settings → Apps „Who can access your data using apps“ auf „Your coaches“.",
+    "offRoster": {
+      "appAccessCoach": "{0} steht nicht mehr in deinem {2}-Kader, deshalb wurde die Verknüpfung in {1} beendet. {2} führt {0} dort nur, solange „Who can access your data using apps“ bei {0} unter Settings → Apps auf „Your coaches“ steht. Bitte {0}, das zu prüfen, und verknüpfe erneut, sobald {0} wieder dabei ist.",
+      "appAccessMember": "Du stehst nicht mehr im {2}-Kader von {0}, deshalb werden deine Einheiten in {1} nicht mehr über dieses Konto gelesen. {2} führt dich dort nur, solange „Who can access your data using apps“ unter Settings → Apps auf „Your coaches“ steht. Stelle es ein und bitte {0} dann, dich erneut zu verknüpfen, oder verbinde {2} selbst."
+    },
     "cardDescription": "Dravr liest das Training deiner Athleten, entwirft Pläne, die du veröffentlichst, und antwortet mit dir in ihrer Gruppe.",
     "coach": "Coach",
     "coachCall": {
@@ -4909,7 +4913,8 @@
       "weekly_prompt": "Wochen-Check-in. Lies meine letzten sieben Tage aus meinen verbundenen Diensten (Einheiten, Schlaf, Erholung) und schreib mir einen kurzen Rückblick: wie die Woche im Vergleich zu meiner üblichen Woche war (Umfang, Regelmäßigkeit, Art der Einheiten), nur mit Zahlen, die du wirklich abgerufen hast, und eine Sache, auf die ich mich diese Woche konzentrieren sollte. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko. Wenn ich einen aktiven Trainingsplan habe, sag, ob sich die Einheiten dieser Woche ändern sollten; wenn nicht, rate mir, welche Form diese Woche haben sollte. Frag mich zum Schluss, wie es mir zum Start in die Woche geht. Keine Überschriften, unter 140 Wörtern."
     },
     "activity_landed": {
-      "prompt": "Meine Einheit vom {0} wurde gerade synchronisiert (Aktivität {1} auf {2}). Lies sie mit ihren Details und schreib mir eine kurze Reaktion: eine oder zwei konkrete Beobachtungen, nur mit Zahlen, die du wirklich abgerufen hast, und was sie für meine nächsten Einheiten bedeutet. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko."
+      "prompt": "Meine Einheit vom {0} wurde gerade synchronisiert (Aktivität {1} auf {2}). Lies sie mit ihren Details und schreib mir eine kurze Reaktion: eine oder zwei konkrete Beobachtungen, nur mit Zahlen, die du wirklich abgerufen hast, und was sie für meine nächsten Einheiten bedeutet. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko.",
+      "light_prompt": "Mein Training von {0} wurde gerade synchronisiert. Was Dravr daraus gelesen hat: {1}. Reagiere in ein oder zwei Sätzen und nenne nur diese Zahlen. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko."
     },
     "morning_brief": {
       "links": "In Zu erledigen öffnen:",
@@ -5408,7 +5413,8 @@
         "checkIn": "Check-in",
         "morningBrief": "Morgen-Briefing",
         "untitled": "Routine ohne Titel",
-        "baselineNudge": "Ungewöhnliche Pausen"
+        "baselineNudge": "Ungewöhnliche Pausen",
+        "reactions": "Reaktionen auf deine Trainings"
       },
       "about": {
         "checkIn": "Eine kurze Notiz zu deinem letzten Training, in deiner eigenen Unterhaltung.",
@@ -5416,7 +5422,8 @@
         "athlete": "Über {{name}}",
         "roster": "Über deine Athleten",
         "formerAthlete": "Über einen Athleten, der nicht mehr auf deiner Liste ist",
-        "baselineNudge": "Sagt dir Bescheid, wenn eine Pause länger ist als für dich üblich, anhand deiner Einheiten der letzten 8 Wochen."
+        "baselineNudge": "Sagt dir Bescheid, wenn eine Pause länger ist als für dich üblich, anhand deiner Einheiten der letzten 8 Wochen.",
+        "reactions": "Eine kurze Notiz, wenn ein Training synchronisiert wird. Schlüsseleinheiten sind lang, hart, Wettkämpfe oder weit weg von deinem Plan."
       },
       "state": {
         "active": "Aktiv",
@@ -5611,7 +5618,12 @@
     "checkInWeekly": "Jeden Montag",
     "checkInOff": "Nie — ich beginne das Gespräch",
     "checkInSaveFailed": "Deine Auswahl konnte nicht gespeichert werden. Versuch es erneut.",
-    "selectCheckIn": "Wählen, wie oft sich dein Agent meldet"
+    "selectCheckIn": "Wählen, wie oft sich dein Agent meldet",
+    "reactionsEvery": "Jede Aktivität",
+    "reactionsKey": "Nur Schlüsseleinheiten",
+    "reactionsOff": "Aus",
+    "selectReactions": "Wählen, auf welche Trainings dein Agent reagiert",
+    "reactionsSaveFailed": "Deine Auswahl konnte nicht gespeichert werden. Versuch es erneut."
   },
   "settingsErr": {
     "connectFailed": "Keine Verbindung zu",

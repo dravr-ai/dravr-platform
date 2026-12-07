@@ -3090,7 +3090,11 @@
   "humanCoach": {
     "attached": "Coach humain rattaché",
     "attachedBadge": "Coach rattaché",
-    "calendarWriteStep": "Sur {{platform}}, {{coach}} doit aussi y être ton coach humain : ouvre intervals.icu/athletes, clique sur {{coach}} et choisis le rôle Coach, pas Follower.",
+    "calendarWriteStep": "Sur {{platform}}, {{coach}} doit aussi y être ton coach humain : ouvre intervals.icu/athletes, clique sur {{coach}} et choisis le rôle Coach, pas Follower. Ensuite, dans Settings → Apps, règle « Who can access your data using apps » sur « Your coaches ».",
+    "offRoster": {
+      "appAccessCoach": "{0} ne figure plus dans ton effectif {2}, la liaison dans {1} a donc pris fin. {2} ne garde un athlète dans ton effectif que si son réglage « Who can access your data using apps », dans Settings → Apps, est sur « Your coaches ». Demande à {0} de le vérifier, puis refais la liaison quand {0} y sera de retour.",
+      "appAccessMember": "Tu ne figures plus dans l'effectif {2} de {0} : tes séances ne sont plus lues via son compte dans {1}. {2} ne t'y garde que si « Who can access your data using apps », dans Settings → Apps, est réglé sur « Your coaches ». Règle-le, puis demande à {0} de refaire la liaison, ou connecte {2} toi-même."
+    },
     "cardDescription": "Dravr lit l'entraînement de tes athlètes, prépare des plans que tu publies et répond avec toi dans leur groupe.",
     "coach": "Coach",
     "coachCall": {
@@ -4909,7 +4913,8 @@
       "weekly_prompt": "Point de la semaine. Lis mes sept derniers jours dans mes services connectés (séances, sommeil, récupération) et écris-moi un court bilan : comment la semaine se compare à ma semaine habituelle (volume, régularité, types de séances), avec uniquement des chiffres que tu as vraiment récupérés, et une chose sur laquelle me concentrer cette semaine. Décris la charge par rapport à mon niveau habituel, jamais comme un risque. Si j'ai un plan d'entraînement actif, dis si les séances de cette semaine doivent changer ; sinon, conseille-moi sur la forme à donner à cette semaine. Termine en me demandant comment je me sens en abordant la semaine. Pas de titres, moins de 140 mots."
     },
     "activity_landed": {
-      "prompt": "Ma séance du {0} vient de se synchroniser (activité {1} sur {2}). Lis-la avec ses détails et écris-moi une courte réaction : une ou deux observations concrètes, avec uniquement des chiffres que tu as vraiment récupérés, et ce que ça veut dire pour mes prochaines séances. Décris la charge par rapport à mon niveau habituel, jamais comme un risque."
+      "prompt": "Ma séance du {0} vient de se synchroniser (activité {1} sur {2}). Lis-la avec ses détails et écris-moi une courte réaction : une ou deux observations concrètes, avec uniquement des chiffres que tu as vraiment récupérés, et ce que ça veut dire pour mes prochaines séances. Décris la charge par rapport à mon niveau habituel, jamais comme un risque.",
+      "light_prompt": "Ma séance de {0} vient de se synchroniser. Ce que Dravr en a lu : {1}. Réagis en une ou deux phrases, en ne citant que ces chiffres. Décris la charge par rapport à mon niveau habituel, jamais comme un risque."
     },
     "morning_brief": {
       "links": "Ouvrir dans À traiter :",
@@ -5408,7 +5413,8 @@
         "checkIn": "Point régulier",
         "morningBrief": "Brief du matin",
         "untitled": "Routine sans titre",
-        "baselineNudge": "Pauses inhabituelles"
+        "baselineNudge": "Pauses inhabituelles",
+        "reactions": "Réactions à tes séances"
       },
       "about": {
         "checkIn": "Un court mot sur ton entraînement récent, dans ton propre fil.",
@@ -5416,7 +5422,8 @@
         "athlete": "Au sujet de {{name}}",
         "roster": "Au sujet de tes athlètes",
         "formerAthlete": "Au sujet d’un athlète qui n’est plus dans ta liste",
-        "baselineNudge": "Te prévient quand une pause est plus longue que d’habitude pour toi, à partir de tes 8 dernières semaines de séances."
+        "baselineNudge": "Te prévient quand une pause est plus longue que d’habitude pour toi, à partir de tes 8 dernières semaines de séances.",
+        "reactions": "Un court mot quand une séance se synchronise. Les séances clés : longues, intenses, courses, ou loin de ton plan."
       },
       "state": {
         "active": "Active",
@@ -5611,7 +5618,12 @@
     "checkInWeekly": "Chaque lundi",
     "checkInOff": "Jamais — c'est moi qui lance la conversation",
     "checkInSaveFailed": "Ton choix n'a pas pu être enregistré. Réessaie.",
-    "selectCheckIn": "Choisir le rythme des points de ton agent"
+    "selectCheckIn": "Choisir le rythme des points de ton agent",
+    "reactionsEvery": "Chaque activité",
+    "reactionsKey": "Séances clés seulement",
+    "reactionsOff": "Désactivées",
+    "selectReactions": "Choisir les séances auxquelles ton agent réagit",
+    "reactionsSaveFailed": "Ton choix n'a pas pu être enregistré. Réessaie."
   },
   "settingsErr": {
     "connectFailed": "Impossible de se connecter à",
