@@ -25,6 +25,10 @@ use pierre_tool_runtime::chat_catalogue::{HeldWrites, TurnReaders};
 /// The names are sorted, and `readers` is an input of the tool index too, so
 /// the block moves only when the index does and is byte-stable for as long
 /// as the topic holds them: it sits in the cached head.
+///
+/// LIMITATION(registre#2041): `render_held_writes` sends the athlete to a new
+/// topic (« + », `/reset`) or to their own conversation with Dravr instead of
+/// the write coming back in the conversation where it was asked.
 #[must_use]
 pub(crate) fn render_held_writes(held: &HeldWrites, readers: TurnReaders) -> String {
     if held.is_empty() {

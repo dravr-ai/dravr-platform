@@ -444,6 +444,12 @@ pub fn after_member_read_refusal(
 /// where no athlete could pass ([`MemberReads::takes_a_named_write`]), and a
 /// tier that lists its tools once learns of a read made mid-turn here, from
 /// the reason this refusal names (call 25).
+///
+/// LIMITATION(registre#2041): `after_member_read_athlete_refusal` sends the
+/// caller to another thread or a new topic instead of making the write
+/// available again where it was asked. Replayed rows older than read records
+/// hold these writes until a divider, which neither the coach workspace pane
+/// nor a plan thread can write.
 #[must_use]
 pub(crate) fn after_member_read_athlete_refusal(
     registry: &ToolRegistry,
@@ -575,6 +581,9 @@ pub(crate) const MEMBER_READ_ERROR_CODE: &str = "member_read_withheld";
 
 /// What the model reads when it calls a write to the caller's own account on
 /// a turn that read another member's data.
+///
+/// LIMITATION(registre#2041): `after_member_read_message` sends the caller to
+/// a new topic instead of making the write available again where it was asked.
 fn after_member_read_message(tool_name: &str) -> String {
     format!(
         "'{tool_name}' is not available on this turn: this conversation read another \
