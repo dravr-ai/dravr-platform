@@ -538,6 +538,15 @@ export { parseUnitPreferences } from './units.js';
 export type { WorkoutPreferences, WorkoutPreferencesUpdate } from './workout-preferences.js';
 export { DEFAULT_WORKOUT_PREFERENCES, parseWorkoutPreferences } from './workout-preferences.js';
 
+// Which of the athlete's workouts the agent reacts to: every activity, key sessions only (the default) or off (carnet#2022)
+export type { ReactionChoice, ReactionPreferences } from './reaction-preferences.js';
+export {
+  DEFAULT_REACTION_CHOICE,
+  REACTION_CHOICES,
+  isReactionChoice,
+  parseReactionPreferences,
+} from './reaction-preferences.js';
+
 // The athlete's physiology: each anchor per sport family with its range, source, date and confidence (carnet#1516)
 export type {
   AnchorConfidence,

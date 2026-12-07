@@ -497,6 +497,8 @@ export const ENDPOINTS = {
     UNITS: '/api/me/units',
     /** What the athlete chose about the workouts Dravr writes — whether Dravr credits itself in their names (`GET`, `PUT`) */
     WORKOUT_PREFERENCES: '/api/me/workout-preferences',
+    /** Which of the athlete's workouts the agent reacts to — every activity, key sessions only (the default) or off (`GET`, `PUT`) */
+    REACTIONS: '/api/me/reactions',
     /** The athlete's own anchors per sport family, with range, source and date (`GET`, `?locale=`) */
     PHYSIOLOGY: '/api/me/physiology',
     /** Set (`PUT`) one of the athlete's own anchors, answered as the read is (`?locale=`) */

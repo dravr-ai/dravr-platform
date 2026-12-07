@@ -11,6 +11,7 @@ import {
   parsePhysiologyResponse,
   parseUnitPreferences,
   parseWorkoutPreferences,
+  parseReactionPreferences,
   parsePreferredCalendar,
   parseCheckInPreference,
   parseActivityDetailResponse,
@@ -37,6 +38,8 @@ import {
   type UnitPreferences,
   type WorkoutPreferences,
   type WorkoutPreferencesUpdate,
+  type ReactionChoice,
+  type ReactionPreferences,
   type PreferredCalendar,
   type UnitSystem,
   type CheckInCadence,
@@ -321,6 +324,21 @@ export function createAthleteApi(axios: AxiosInstance) {
     async updateWorkoutPreferences(change: WorkoutPreferencesUpdate): Promise<WorkoutPreferences> {
       const response = await axios.put<unknown>(ENDPOINTS.ATHLETE.WORKOUT_PREFERENCES, change);
       return requireShape(parseWorkoutPreferences(response.data), ENDPOINTS.ATHLETE.WORKOUT_PREFERENCES);
+    },
+
+    /**
+     * Which of the athlete's workouts the agent reacts to when one syncs. An
+     * athlete who chose nothing reads key sessions only.
+     */
+    async getReactionPreferences(): Promise<ReactionPreferences> {
+      const response = await axios.get<unknown>(ENDPOINTS.ATHLETE.REACTIONS);
+      return requireShape(parseReactionPreferences(response.data), ENDPOINTS.ATHLETE.REACTIONS);
+    },
+
+    /** Store which workouts the agent reacts to — `off` included — and answer as the read does. */
+    async updateReactionPreferences(reactions: ReactionChoice): Promise<ReactionPreferences> {
+      const response = await axios.put<unknown>(ENDPOINTS.ATHLETE.REACTIONS, { reactions });
+      return requireShape(parseReactionPreferences(response.data), ENDPOINTS.ATHLETE.REACTIONS);
     },
 
     /**

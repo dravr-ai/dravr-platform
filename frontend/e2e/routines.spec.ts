@@ -202,4 +202,14 @@ test.describe('Routines in Settings', () => {
     await expect(page.getByTestId('routines-empty-link')).toHaveAttribute('href', '#home');
     await expect(page.getByTestId('routines-active-count')).toHaveCount(0);
   });
+
+  test('chooses which workouts get a reaction, key sessions until chosen (carnet#2022)', async ({ page }) => {
+    await mockRoutines(page, builtInRoutines());
+    await openRoutines(page);
+    const select = page.getByTestId('reactions-settings-select');
+    await expect(select).toHaveValue('key');
+    await select.selectOption('every');
+    await expect(select).toHaveValue('every');
+    await expect(page.getByTestId('routine-state-reactions')).toHaveAttribute('data-on', 'true');
+  });
 });

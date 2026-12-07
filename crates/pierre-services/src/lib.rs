@@ -223,6 +223,9 @@ pub mod default_agent;
 /// (carnet#1097).
 pub mod team_rules;
 
+/// Whether a session that just landed is worth a reaction (carnet#2022)
+pub mod key_session;
+
 /// The one write path of every provider's activities: kept in the activity store (carnet#1482)
 pub mod live_activities;
 

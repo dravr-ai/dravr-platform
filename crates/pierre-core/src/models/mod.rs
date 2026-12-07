@@ -72,6 +72,8 @@ pub mod platform_post;
 /// gear, all-time records, best efforts, weight (provider context).
 pub mod provider_context;
 mod provider_thresholds;
+/// Which of the athlete's workouts the agent reacts to when one syncs (carnet#2022).
+mod reaction_choice;
 /// Where an activity's route geometry came from (summary polyline or streams).
 pub mod route_geometry;
 pub mod routine;
@@ -162,6 +164,7 @@ pub use athlete::{ActiveStreak, Athlete, PeriodTotals, Stats};
 pub use delegated_connection::{
     DelegatedConnection, DelegationEndReason, DelegationStatus, RosterAccess, RosterAthlete,
 };
+pub use reaction_choice::ReactionChoice;
 pub use units::UnitSystem;
 
 // Places of activities (carnet#1484)

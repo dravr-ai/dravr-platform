@@ -471,12 +471,14 @@ async fn activities_land_in_the_cache_and_a_resend_replaces_the_row() {
 #[cfg(feature = "client-messaging")]
 #[tokio::test]
 async fn a_pushed_new_activity_lands_once() {
+    use crate::helpers::garmin_consent::give_garmin_ai_consent;
     use crate::messaging_fixtures::{seed_conversation, CapturingChannel, FakeResolver};
     use crate::recording_post::RecordingPost;
     use crate::routine_harness::QueuedWakes;
-    use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT;
+    use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ACTIVITY_LANDED_LIGHT_PROMPT;
     use pierre_core::admin::scope::AdminScope;
     use pierre_core::models::messaging::ChannelType;
+    use pierre_core::models::ReactionChoice;
     use pierre_core::models::SUPPORTED_LOCALES;
     use pierre_mcp_server::services::routine_engine::RoutineEngine;
     use pierre_services::live_activities::WriteOrigin;
@@ -485,13 +487,25 @@ async fn a_pushed_new_activity_lands_once() {
     let (user_id, tenant_id) = seed_athlete(&resources).await;
     for locale in SUPPORTED_LOCALES {
         resources.mcp.messaging_strings_registry.update(
-            KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT,
+            KEY_PLATFORM_POST_ACTIVITY_LANDED_LIGHT_PROMPT,
             locale,
-            "My workout {1} on {2} just synced.".to_owned(),
+            "My workout from {0} just synced: {1}.".to_owned(),
             String::new(),
         );
     }
     seed_conversation(&resources.agent.database, &user_id.to_string(), tenant_id).await;
+    // A reaction to every workout: an hour's ride is no key session
+    // (carnet#2022), and this test pins the landing, not the choice.
+    resources
+        .common
+        .repos
+        .reaction_preferences
+        .set_reactions(user_id, ReactionChoice::Every)
+        .await
+        .unwrap();
+    // The reaction reads the pushed ride as a model would, so only under the
+    // athlete's Garmin AI consent (carnet#2022).
+    give_garmin_ai_consent(&resources.common.repos, user_id, tenant_id).await;
     let post = Arc::new(RecordingPost::posting(true));
     resources
         .mcp
@@ -548,8 +562,8 @@ async fn a_pushed_new_activity_lands_once() {
         "bug: a pushed new ride must land once: {asked:?}"
     );
     assert!(
-        asked[0].prompt.contains("920002 on garmin"),
-        "bug: the landing must name the pushed ride: {}",
+        asked[0].prompt.contains("duration 1:00:00"),
+        "bug: the landing must carry the pushed ride's figures: {}",
         asked[0].prompt
     );
     // In-process, the landing ran on the drain tracker the push awaited, and

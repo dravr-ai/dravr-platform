@@ -27,13 +27,14 @@ use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
+use pierre_chat_pipeline::hooks::ToolOffer;
 use pierre_config::activity_landed::{LandingDigest, CATEGORY, DIGEST_KEY, FREQUENCY_KEY};
 use pierre_config::admin_types::{ConfigScope, ResetConfigRequest, UpdateConfigRequest};
-use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT;
+use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ACTIVITY_LANDED_LIGHT_PROMPT;
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{
-    Activity, ActivityBuilder, AddMessageParams, CheckInCadence, SportType, TenantId, User,
-    SUPPORTED_LOCALES,
+    Activity, ActivityBuilder, AddMessageParams, CheckInCadence, ReactionChoice, SportType,
+    TenantId, User, SUPPORTED_LOCALES,
 };
 use pierre_core::transport::TransportPolicy;
 use pierre_mcp_server::config::admin::UpdateConfigContext;
@@ -49,6 +50,7 @@ use serde_json::{json, Value};
 use tokio::time::sleep;
 use uuid::Uuid;
 
+use crate::helpers::garmin_consent::give_garmin_ai_consent;
 use crate::messaging_fixtures;
 use messaging_fixtures::{
     backdate_session, seed_channel_link, seed_conversation, seed_session, seed_user,
@@ -59,8 +61,9 @@ use crate::recording_post;
 use crate::routine_harness::QueuedWakes;
 use recording_post::{Asked, RecordingPost};
 
-/// The landing instruction, as the copy reads once it lands in contremaitre.
-const INSTRUCTION: &str = "My workout from {0} just synced (activity {1} on {2}).";
+/// The light landing instruction, as the copy reads once it lands in
+/// contremaitre: `{1}` is what Dravr read of the workout (carnet#2022).
+const INSTRUCTION: &str = "My workout from {0} just synced. What Dravr read from it: {1}.";
 
 struct Fixture {
     resources: Arc<ServerContext>,
@@ -71,7 +74,8 @@ struct Fixture {
 
 impl Fixture {
     /// Land `session` for `user_id` at `now`, and what the built-in reaction
-    /// did.
+    /// did. The workout is stored first, as the live write that lands it
+    /// stores it.
     async fn land(
         &self,
         user_id: Uuid,
@@ -79,6 +83,27 @@ impl Fixture {
         session: LandedSession,
         now: Timestamp,
     ) -> Landed {
+        let repos = &self.resources.common.repos;
+        let workout = ActivityBuilder::new(
+            &session.activity_id,
+            "Ride",
+            session.sport.clone(),
+            session.start,
+            u64::try_from(session.moving.num_seconds()).unwrap_or(3_600),
+            &session.provider,
+        )
+        .distance_meters(30_000.0)
+        .build();
+        repos
+            .activity_cache
+            .upsert_activities(
+                user_id,
+                &tenant_id,
+                &session.provider,
+                slice::from_ref(&workout),
+            )
+            .await
+            .unwrap();
         self.engine
             .land(user_id, tenant_id, session, now)
             .await
@@ -115,7 +140,7 @@ async fn fixture(post: RecordingPost) -> Fixture {
 fn set_instruction(resources: &ServerContext, text: &str) {
     for locale in SUPPORTED_LOCALES {
         resources.mcp.messaging_strings_registry.update(
-            KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT,
+            KEY_PLATFORM_POST_ACTIVITY_LANDED_LIGHT_PROMPT,
             locale,
             text.to_owned(),
             String::new(),
@@ -124,9 +149,18 @@ fn set_instruction(resources: &ServerContext, text: &str) {
 }
 
 /// An athlete in their own tenant with an in-app thread, the coach thread a
-/// landing post lands in. Returns the athlete and the thread's id.
+/// landing post lands in. Returns the athlete and the thread's id. They
+/// asked for a reaction to every workout: these tests pin the reaction's own
+/// rules, not which workouts are key (carnet#2022).
 async fn athlete(fx: &Fixture) -> (Uuid, TenantId, String) {
     let (user_id, tenant_id) = seed_user(&fx.resources.agent.database).await;
+    fx.resources
+        .common
+        .repos
+        .reaction_preferences
+        .set_reactions(user_id, ReactionChoice::Every)
+        .await
+        .unwrap();
     let thread = seed_conversation(
         &fx.resources.agent.database,
         &user_id.to_string(),
@@ -293,9 +327,22 @@ async fn a_served_window_landing_posts_once_in_the_coach_thread() {
         "bug: the post must be made for the app"
     );
     assert!(
-        asked[0].prompt.contains("activity s-today on strava"),
-        "bug: the instruction must name the landed workout: {}",
+        asked[0].prompt.contains("duration 1:00:00") && asked[0].prompt.contains("distance 30"),
+        "bug: the instruction must carry the landed workout's figures: {}",
         asked[0].prompt
+    );
+    assert_eq!(
+        asked[0].tools,
+        ToolOffer::None,
+        "bug: the light reaction offered its turn a tool"
+    );
+    assert!(
+        asked[0]
+            .appendix
+            .as_deref()
+            .is_some_and(|line| line.contains("1 h 00")),
+        "bug: the post does not end on the workout's data line: {:?}",
+        asked[0].appendix
     );
 
     serve(&fx, user_id, tenant_id, "strava", &[today.clone(), older]).await;
@@ -326,6 +373,9 @@ async fn a_served_window_landing_posts_once_in_the_coach_thread() {
 async fn per_day_posts_once_a_day_however_the_landings_race() {
     let fx = fixture(RecordingPost::posting(true)).await;
     let (user_id, tenant_id, _) = athlete(&fx).await;
+    // The reaction reads a Garmin ride only under the athlete's Garmin AI
+    // consent (carnet#2022): given, both landings race for the day's claim.
+    give_garmin_ai_consent(&fx.resources.common.repos, user_id, tenant_id).await;
     // Noon on the athlete's (UTC) clock, so the day's later landing stays
     // inside the same local day whenever the test runs.
     let now = noon_today();
@@ -587,32 +637,45 @@ async fn first_data_and_a_stale_workout_post_nothing() {
     assert!(asked_for(&fx, user_id).is_empty(), "bug: neither may post");
 }
 
-/// `off` is a real answer; an athlete who never chose a cadence is posted to.
+/// The reactions choice alone decides (carnet#2022): an athlete whose
+/// check-in cadence is off still gets the reaction they asked for, and one
+/// who turned reactions off gets none whatever their cadence.
 #[tokio::test]
-async fn cadence_off_holds_the_post_and_no_choice_posts() {
+async fn reactions_follow_their_own_choice_whatever_the_check_in_cadence() {
     let fx = fixture(RecordingPost::posting(true)).await;
-    let (off, off_tenant, _) = athlete(&fx).await;
-    let (never_chose, never_tenant, _) = athlete(&fx).await;
-    fx.resources
-        .common
-        .repos
+    let (no_check_ins, no_check_ins_tenant, _) = athlete(&fx).await;
+    let (no_reactions, no_reactions_tenant, _) = athlete(&fx).await;
+    let repos = &fx.resources.common.repos;
+    repos
         .check_in_preferences
-        .set_check_in_cadence(off_tenant, off, CheckInCadence::Off, Timestamp::now())
+        .set_check_in_cadence(
+            no_check_ins_tenant,
+            no_check_ins,
+            CheckInCadence::Off,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    repos
+        .reaction_preferences
+        .set_reactions(no_reactions, ReactionChoice::Off)
         .await
         .unwrap();
     let now = Timestamp::now();
     let session = landed("s1", "strava", now - Elapsed::hours(1));
-    assert_eq!(
-        fx.land(off, off_tenant, session.clone(), now).await,
-        Landed::Skipped(SkipReason::CadenceOff),
-        "bug: cadence off must hold the post"
-    );
     assert!(
         matches!(
-            fx.land(never_chose, never_tenant, session, now).await,
+            fx.land(no_check_ins, no_check_ins_tenant, session.clone(), now)
+                .await,
             Landed::Posted(..)
         ),
-        "bug: an athlete who never chose a cadence is posted to"
+        "bug: an athlete with check-ins off lost the reactions they asked for"
+    );
+    assert_eq!(
+        fx.land(no_reactions, no_reactions_tenant, session, now)
+            .await,
+        Landed::Skipped(SkipReason::ReactionsOff),
+        "bug: an athlete who turned reactions off got one"
     );
 }
 
@@ -714,6 +777,13 @@ async fn whatsapp_dm(
 async fn an_open_dm_gets_the_post_and_the_app_none() {
     let fx = fixture(RecordingPost::posting(true)).await;
     let (user_id, tenant_id) = seed_user(&fx.resources.agent.database).await;
+    fx.resources
+        .common
+        .repos
+        .reaction_preferences
+        .set_reactions(user_id, ReactionChoice::Every)
+        .await
+        .unwrap();
     let now = Timestamp::now();
     let dm = whatsapp_dm(&fx, user_id, tenant_id, now - Elapsed::hours(3)).await;
 
@@ -1083,4 +1153,148 @@ mod push {
             "bug: a post beside a kept digest pushed as well, so the athlete is told twice"
         );
     }
+}
+
+/// Store a ride of `id` on strava that started at `start` and lasted
+/// `minutes`, and the landing it makes.
+async fn stored_ride(
+    fx: &Fixture,
+    (user_id, tenant_id): (Uuid, TenantId),
+    id: &str,
+    start: Timestamp,
+    minutes: i64,
+) -> LandedSession {
+    let seconds = u64::try_from(minutes * 60).unwrap();
+    let workout = ActivityBuilder::new(id, "Ride", SportType::Ride, start, seconds, "strava")
+        .distance_meters(30_000.0)
+        .build();
+    fx.resources
+        .common
+        .repos
+        .activity_cache
+        .upsert_activities(user_id, &tenant_id, "strava", slice::from_ref(&workout))
+        .await
+        .unwrap();
+    LandedSession {
+        moving: Elapsed::minutes(minutes),
+        found: start + Elapsed::minutes(minutes),
+        ..landed(id, "strava", start)
+    }
+}
+
+/// carnet#2022: under key sessions only, the default choice, an hour's ride
+/// gets no reaction and a two-hour ride gets one; an athlete who turned
+/// reactions off gets none.
+#[tokio::test]
+async fn only_key_sessions_get_a_reaction_unless_the_athlete_asks_otherwise() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let now = noon_today();
+    let (user_id, tenant_id, _) = athlete(&fx).await;
+    fx.resources
+        .common
+        .repos
+        .reaction_preferences
+        .set_reactions(user_id, ReactionChoice::Key)
+        .await
+        .unwrap();
+
+    let hour = stored_ride(
+        &fx,
+        (user_id, tenant_id),
+        "hour",
+        now - Elapsed::hours(3),
+        60,
+    )
+    .await;
+    assert_eq!(
+        fx.engine.land(user_id, tenant_id, hour, now).await.reaction,
+        Landed::Skipped(SkipReason::NotKey),
+        "bug: an hour's easy ride got a reaction under key sessions only"
+    );
+    let long = stored_ride(
+        &fx,
+        (user_id, tenant_id),
+        "long",
+        now - Elapsed::hours(3),
+        120,
+    )
+    .await;
+    assert!(
+        matches!(
+            fx.engine.land(user_id, tenant_id, long, now).await.reaction,
+            Landed::Posted(..)
+        ),
+        "bug: a two-hour ride, a key session, got no reaction"
+    );
+    assert_eq!(
+        asked_for(&fx, user_id).len(),
+        1,
+        "bug: other than one reaction was asked"
+    );
+
+    let (quiet, quiet_tenant, _) = athlete(&fx).await;
+    fx.resources
+        .common
+        .repos
+        .reaction_preferences
+        .set_reactions(quiet, ReactionChoice::Off)
+        .await
+        .unwrap();
+    let long = stored_ride(
+        &fx,
+        (quiet, quiet_tenant),
+        "long",
+        now - Elapsed::hours(3),
+        120,
+    )
+    .await;
+    assert_eq!(
+        fx.engine
+            .land(quiet, quiet_tenant, long, now)
+            .await
+            .reaction,
+        Landed::Skipped(SkipReason::ReactionsOff),
+        "bug: an athlete who turned reactions off got one"
+    );
+    assert!(
+        asked_for(&fx, quiet).is_empty(),
+        "bug: a reaction turn ran with reactions off"
+    );
+}
+
+/// carnet#2022: the light reaction reads the workout as a tool would, under
+/// the athlete's AI consents. A Garmin ride they have not consented to hand
+/// to AI gets no reaction and no model call; once they consent, the next one
+/// does.
+#[tokio::test]
+async fn a_workout_the_athletes_consent_keeps_from_the_agent_gets_no_reaction() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let now = noon_today();
+    let (user_id, tenant_id, _) = athlete(&fx).await;
+
+    let withheld = landed("g-withheld", "garmin", now - Elapsed::hours(3));
+    assert_eq!(
+        fx.land(user_id, tenant_id, withheld, now).await,
+        Landed::Skipped(SkipReason::NothingAttempted),
+        "bug: a Garmin ride without the athlete's Garmin AI consent was read for a reaction"
+    );
+    assert!(
+        asked_for(&fx, user_id).is_empty(),
+        "bug: a model was asked about a workout the athlete's consent keeps from it"
+    );
+
+    give_garmin_ai_consent(&fx.resources.common.repos, user_id, tenant_id).await;
+    let consented = landed("g-consented", "garmin", now - Elapsed::hours(2));
+    assert!(
+        matches!(
+            fx.land(user_id, tenant_id, consented, now).await,
+            Landed::Posted(..)
+        ),
+        "bug: a Garmin ride under the athlete's Garmin AI consent got no reaction"
+    );
+    assert_eq!(
+        asked_for(&fx, user_id).len(),
+        1,
+        "bug: other than one reaction was asked"
+    );
 }

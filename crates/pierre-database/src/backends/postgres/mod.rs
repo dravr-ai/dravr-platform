@@ -231,6 +231,8 @@ pub mod user_physiological_profiles;
 pub mod user_preferences;
 /// Per-user rate-limit exemption table (`Postgres`) backing `UserRateLimitOverrideRepository`.
 pub mod user_rate_limit_overrides;
+/// Per-user reaction choice (`Postgres`) backing `ReactionPreferencesRepository`.
+pub mod user_reaction_preferences;
 /// Per-user admin tier override table (`Postgres`) backing `UserTierOverrideRepository`.
 pub mod user_tier_overrides;
 /// Per-user admin tool override table (`Postgres`) backing `UserToolOverrideRepository`.

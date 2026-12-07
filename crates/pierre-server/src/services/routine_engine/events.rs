@@ -61,7 +61,7 @@ use pierre_core::models::{
     ActivityFilter, LeftOut, Routine, RoutineKind, RoutineScope, RoutineState, RoutineTrigger,
     RunOutcome, TenantId, TriggerKind,
 };
-use pierre_core::models::{User, UserStatus};
+use pierre_core::models::{ReactionChoice, User, UserStatus};
 use pierre_database::repositories::{NewBuiltinRoutine, NewRoutineRun, NextFiring, WhoseActivity};
 use pierre_services::coach_roster::session_shown_to_coach;
 use pierre_services::coach_sharing::sharing_coaches;
@@ -76,12 +76,13 @@ use super::report::{
 use super::{HoldReason, RoutineEngine, WakeOutcome};
 use crate::mcp::resources::ServerContext;
 use crate::services::activity_landed_post::{
-    self, active_zone, cadence_is_off, landing_digest, run_landing, Landed, LandingGround,
-    SkipReason, LANDED_FRESH_FOR,
+    self, active_zone, landing_digest, run_landing, Landed, LandingGround, SkipReason,
+    LANDED_FRESH_FOR,
 };
 use crate::services::check_in_post::RoutinePoster;
 use crate::services::coach_routine::{run_coach_landing, CoachLanding};
 use crate::services::custom_routine::{run_custom_routine, CustomRun, LandedFiring};
+use crate::services::landing_read::{read_session, SessionRead};
 use crate::services::post_delivery::{Destination, PostAthlete};
 use crate::services::routine_change_offer::{self, ChangeOffer};
 use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
@@ -692,8 +693,12 @@ impl RoutineEngine {
         if superseded {
             return Landed::Skipped(SkipReason::Superseded);
         }
-        if cadence_is_off(resources, athlete).await {
-            return Landed::Skipped(SkipReason::CadenceOff);
+        let Some(choice) = reaction_choice(resources, athlete).await else {
+            return Landed::Skipped(SkipReason::NothingAttempted);
+        };
+        if choice == ReactionChoice::Off {
+            activity_landed_post::report_choice_skipped(athlete, SkipReason::ReactionsOff);
+            return Landed::Skipped(SkipReason::ReactionsOff);
         }
         match activity_landed_post::covered(resources, athlete, landing.session, now).await {
             Ok(false) => {}
@@ -703,7 +708,28 @@ impl RoutineEngine {
                 return Landed::Skipped(SkipReason::NothingAttempted);
             }
         }
-        self.gate_and_react(landing, athlete, ground, &routine)
+        // What the light reaction is written from, and whether the workout
+        // is a key session (carnet#2022). A workout not stored, or one the
+        // athlete's provider terms or AI consents keep from the agent, gets
+        // no reaction.
+        // Boxed: the read and its scopes would otherwise size every landing's
+        // future past what a caller should hold on its stack.
+        let Some(read) = Box::pin(read_session(
+            resources,
+            athlete,
+            landing.session,
+            landing.zone,
+            now,
+        ))
+        .await
+        else {
+            return Landed::Skipped(SkipReason::NothingAttempted);
+        };
+        if choice == ReactionChoice::Key && read.key.is_none() {
+            activity_landed_post::report_choice_skipped(athlete, SkipReason::NotKey);
+            return Landed::Skipped(SkipReason::NotKey);
+        }
+        self.gate_and_react(landing, athlete, ground, &routine, &read)
             .await
     }
 
@@ -715,6 +741,7 @@ impl RoutineEngine {
         athlete: PostAthlete,
         ground: LandingGround,
         routine: &Routine,
+        read: &SessionRead,
     ) -> Landed {
         let Landing {
             resources,
@@ -753,7 +780,7 @@ impl RoutineEngine {
             athlete,
             zone,
             ground.destination,
-            session,
+            (session, read),
             now,
         )
         .await;
@@ -862,6 +889,27 @@ async fn coach_claims<'a>(
             if refusal == ClaimRefusal::Failed {
                 held(resources, routine, HoldReason::Unattempted, now).await;
             }
+            None
+        }
+    }
+}
+
+/// The athlete's choice of which workouts get a reaction. `None` (logged)
+/// when it is unreadable: the post is held, since `off` may be what it says.
+async fn reaction_choice(
+    resources: &ServerContext,
+    athlete: PostAthlete,
+) -> Option<ReactionChoice> {
+    match resources
+        .common
+        .repos
+        .reaction_preferences
+        .get_reactions(athlete.user_id)
+        .await
+    {
+        Ok(choice) => Some(choice),
+        Err(e) => {
+            warn!(error = %e, "Landing post: the athlete's reactions choice is unreadable; holding the post");
             None
         }
     }

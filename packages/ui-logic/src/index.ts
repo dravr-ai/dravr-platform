@@ -468,6 +468,13 @@ export {
 } from './unitsHook';
 // The athlete's workout preferences: whether Dravr credits itself in the workouts it writes (carnet#2019).
 export { type UseWorkoutPreferencesResult, createWorkoutPreferencesHook } from './workoutPreferencesHook';
+// Which of the athlete's workouts the agent reacts to: every activity, key sessions only or off (carnet#2022).
+export {
+  type UseReactionPreferencesResult,
+  REACTION_KEYS,
+  REACTION_OPTIONS,
+  createReactionPreferencesHook,
+} from './reactionPreferencesHook';
 // Settings › Physiology: the read of the athlete's anchors and the facts under each one (carnet#1516).
 export { type PhysiologyPlatform, createPhysiologyHook, physiologyAnchorFacts } from './physiology';
 // Setting one anchor, the athlete's own or a coached athlete's from Group info (carnet#1561).

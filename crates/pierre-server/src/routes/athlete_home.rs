@@ -98,6 +98,9 @@
 //! - `GET`/`PUT /api/me/workout-preferences` — the athlete's choices about
 //!   the workouts Dravr writes to a provider calendar: whether Dravr credits
 //!   itself in their names, on until turned off (see [`workout_preferences`]).
+//! - `GET`/`PUT /api/me/reactions` — which of the athlete's workouts the
+//!   agent reacts to when one syncs: every activity, key sessions only (the
+//!   default) or off, chosen in Settings (carnet#2022).
 //! - `GET /api/me/physiology?locale=xx` — the athlete's own anchors per sport
 //!   family, each with its range, source and date, worded as the envelope
 //!   notice words an anchor.
@@ -114,6 +117,8 @@ pub mod home_preferences;
 /// The athlete's own anchors per sport family, as Settings shows and sets
 /// them; the coach's view of one athlete's reads and words them the same way.
 pub(crate) mod physiology;
+/// Which of the athlete's workouts the agent reacts to when one syncs.
+mod reactions;
 /// The background refresh of stale provider heads Home starts.
 mod stale_refresh;
 /// Today: the day shown, its sessions, its timeline and the sync state.
@@ -573,6 +578,10 @@ pub fn athlete_home_routes() -> Router<Arc<ServerContext>> {
             "/api/me/workout-preferences",
             get(workout_preferences::get_workout_preferences)
                 .put(workout_preferences::put_workout_preferences),
+        )
+        .route(
+            "/api/me/reactions",
+            get(reactions::get_reactions).put(reactions::put_reactions),
         )
         .route("/api/me/physiology", get(physiology::get_physiology));
     // The edit saves through the physiology writer, which `tools-config`

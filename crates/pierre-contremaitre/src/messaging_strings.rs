@@ -664,10 +664,13 @@ pub const KEY_NOTIFICATION_COACH_DIGEST_TITLE: &str = "humanCoach.digest.push_ti
 /// Key: the digest push body. `{0}` = how many proposals wait.
 pub const KEY_NOTIFICATION_COACH_DIGEST_BODY: &str = "humanCoach.digest.push_body";
 
-/// Key: the instruction for the coach's reaction to a workout a live sync
-/// just landed (carnet#1486). `{0}` = the workout's local start
-/// (`YYYY-MM-DD HH:MM`), `{1}` = its activity id, `{2}` = its provider key.
-pub const KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT: &str = "platform_post.activity_landed.prompt";
+/// Key: the instruction for the agent's light reaction to a landed workout.
+///
+/// Written from what the platform read, with no tool (carnet#2022). `{0}` =
+/// the workout's local start (`YYYY-MM-DD HH:MM`), `{1}` = what Dravr read of
+/// it.
+pub const KEY_PLATFORM_POST_ACTIVITY_LANDED_LIGHT_PROMPT: &str =
+    "platform_post.activity_landed.light_prompt";
 
 /// Key: the instruction a routine built with the agent runs on
 /// (carnet#1793). `{0}` = the instruction its owner agreed with the agent.

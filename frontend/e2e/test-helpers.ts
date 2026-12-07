@@ -334,6 +334,19 @@ export async function applyTestStubs(page: Page) {
       body: JSON.stringify(workoutPreferences),
     });
   });
+  // Which workouts the agent reacts to (carnet#2022): key sessions until a
+  // PUT chooses otherwise; a PUT answers with what it stored, as the server does.
+  let reactions = { reactions: 'key' };
+  await page.route('**/api/me/reactions', async (route) => {
+    if (route.request().method() === 'PUT') {
+      reactions = route.request().postDataJSON() as typeof reactions;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(reactions),
+    });
+  });
   // The Routines section of Settings (carnet#1793): no routine until a spec
   // serves its own list with `mockRoutines`.
   await page.route('**/api/routines', async (route) => {

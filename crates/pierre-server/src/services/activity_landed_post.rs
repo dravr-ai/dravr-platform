@@ -14,10 +14,13 @@
 //! [`SessionLandedRouter`](crate::services::session_landed::SessionLandedRouter).
 //! The engine decides whether the reaction runs
 //! ([`crate::services::routine_engine::RoutineEngine::land`]); this module is
-//! what it runs. The post is one ordinary verified pipeline turn
-//! ([`PlatformPost`](crate::services::platform_post::PlatformPost)), so it is
-//! grounded or withheld like the check-in and spends the athlete's budget. It
-//! may suggest, never act ([`PostAccess::SuggestOnly`]): nobody is typing.
+//! what it runs. The post is a verified pipeline turn
+//! ([`PlatformPost`](crate::services::platform_post::PlatformPost)) in a
+//! light format (carnet#2022): it runs no tool, the platform reads the
+//! workout through the athlete's terms and hands the model those figures
+//! ([`crate::services::landing_read`]), and the post ends on the workout's
+//! data line. It may suggest, never act ([`PostAccess::SuggestOnly`]):
+//! nobody is typing.
 //!
 //! ## What the engine checks first, cheap first, no model call before the claim
 //!
@@ -29,18 +32,22 @@
 //!    goes to the digest.
 //! 3. No routine the athlete built posted for this activity: one that did
 //!    replaces the reaction.
-//! 4. Their check-in cadence is not `off` (never chosen posts,
-//!    [`cadence_is_off`]).
+//! 4. Their reactions choice is not `off` (carnet#2022). It alone decides:
+//!    the check-in cadence governs check-ins only.
 //! 5. No other unprompted post covered the workout already ([`covered`]).
-//! 6. Their quiet hours for coach notifications do not cover the moment, and
-//!    they did not write to the coach lately in the thread or the DM the post
-//!    could land in. Either skips the landing; nothing is deferred.
+//! 6. The workout is stored and the athlete's provider terms and AI consents
+//!    let the agent read it; under the default choice, key sessions only, it
+//!    is a key session ([`pierre_services::key_session`]). A skip by the
+//!    choice is reported as `coach.activity_landed_skipped`.
+//! 7. The gates every unprompted post passes: silence, quiet hours, a
+//!    conversation where it would land, a rest after withheld turns. Any of
+//!    them skips the landing; nothing is deferred.
 //!
 //! ## What [`run_landing`] does
 //!
-//! 7. `activity_landed.frequency` and `.digest` are read for the athlete,
+//! 8. `activity_landed.frequency` and `.digest` are read for the athlete,
 //!    user → tenant → system-wide → default, once per landing.
-//! 8. The claim: under `per_day` the day's one row, under `per_ride` one row
+//! 9. The claim: under `per_day` the day's one row, under `per_ride` one row
 //!    per `<provider>:<activity_id>`. Neither is held by the daily cap; a
 //!    stored post counts toward it for every other sender.
 //!
@@ -58,19 +65,22 @@ use dravr_tronc::dates::civil_clock::LOCAL_MINUTE;
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
 use pierre_chat_pipeline::hooks::{ReplyAdmission, StoredAs, ToolOffer};
 use pierre_config::activity_landed::{LandingDigest, LandingFrequency, DIGEST_KEY, FREQUENCY_KEY};
-use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT;
+use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ACTIVITY_LANDED_LIGHT_PROMPT;
 use pierre_core::errors::AppResult;
-use pierre_core::models::{CheckInCadence, PostPurpose, UserStatus};
+use pierre_core::models::{PostPurpose, UserStatus};
 use pierre_runtime_context::{AdminConfigLookup, ConfigLookupScope};
+use pierre_services::key_session::KeyReason;
 use pierre_services::live_activities::LandedSession;
 use pierre_services::personal_thread::find_personal_thread;
+use pierre_services::units::resolve_user_units;
 use tracing::{info, warn};
 
 use crate::mcp::resources::ServerContext;
 use crate::services::check_in_post::RoutinePoster;
+use crate::services::landing_read::{facts, worded_line, SessionRead};
 use crate::services::platform_post::{PostAccess, PostSurface};
 use crate::services::post_delivery::{
-    post_to_one, Destination, LandedPush, PostAthlete, PostIntent, POST_CLAIM_LEASE,
+    post_to_one, Destination, IntentFindings, LandedPush, PostAthlete, PostIntent, POST_CLAIM_LEASE,
 };
 use crate::services::routine_engine::HoldReason;
 
@@ -113,8 +123,6 @@ pub enum SkipReason {
     Stale,
     /// The account is not active, or unreadable.
     Inactive,
-    /// The athlete's check-in cadence is `off`.
-    CadenceOff,
     /// The athlete wrote to the coach lately, where the post could land.
     MidConversation,
     /// The athlete's quiet hours cover the moment.
@@ -136,6 +144,11 @@ pub enum SkipReason {
     /// The reaction's last turns were withheld one after another: it rests a
     /// week (carnet#2021).
     Resting,
+    /// The athlete asked for key sessions only and this workout is not one
+    /// (carnet#2022).
+    NotKey,
+    /// The athlete turned reactions off (carnet#2022).
+    ReactionsOff,
 }
 
 impl SkipReason {
@@ -146,7 +159,6 @@ impl SkipReason {
             Self::FirstData => "first_data",
             Self::Stale => "stale",
             Self::Inactive => "inactive",
-            Self::CadenceOff => "cadence_off",
             Self::MidConversation => "mid_conversation",
             Self::QuietHours => "quiet_hours",
             Self::Claimed => "claimed",
@@ -156,6 +168,8 @@ impl SkipReason {
             Self::Covered => "covered",
             Self::Silent => "silent",
             Self::Resting => "resting",
+            Self::NotKey => "not_key",
+            Self::ReactionsOff => "reactions_off",
         }
     }
 
@@ -313,7 +327,7 @@ pub(crate) async fn run_landing(
     athlete: PostAthlete,
     zone: &Zone,
     destination: Destination,
-    session: &LandedSession,
+    (session, read): (&LandedSession, &SessionRead),
     now: Timestamp,
 ) -> LandingRun {
     let no_turn = |landed| LandingRun {
@@ -333,7 +347,17 @@ pub(crate) async fn run_landing(
         return no_turn(Landed::Skipped(SkipReason::Claimed));
     };
     let start = zone.format_with(session.start, &LOCAL_MINUTE);
-    let prompt = |locale: &str| landing_prompt(resources, locale, &start, session);
+    let units = resolve_user_units(
+        resources.common.repos.unit_preferences.as_ref(),
+        athlete.user_id,
+    )
+    .await;
+    // The turn is written from what the platform read, with no tool; the
+    // workout's data line ends the post as read (carnet#2022).
+    let line = |locale: &str| worded_line(&read.activity, locale, units);
+    let prompt =
+        |locale: &str| light_prompt(resources, locale, &start, &facts(read, locale, units));
+    let appendix = |locale: &str| line(locale);
     let outcome = post_to_one(
         resources,
         poster.post,
@@ -345,7 +369,10 @@ pub(crate) async fn run_landing(
             purpose: PostPurpose::ActivityLanded,
             // Nobody is typing: the turn reads the workout and writes nothing.
             access: PostAccess::SuggestOnly,
-            findings: None,
+            findings: Some(IntentFindings {
+                appendix: &appendix,
+                provenance: &read.provenance,
+            }),
             // A kept digest already tells the athlete about the workout; a
             // post that replaces it pushes in its place, its first line shown.
             push: if config.digest == LandingDigest::ReplaceDigest {
@@ -354,7 +381,7 @@ pub(crate) async fn run_landing(
                 LandedPush::Silent
             },
             admission: ReplyAdmission::Grounded,
-            tools: ToolOffer::Offered,
+            tools: ToolOffer::None,
             stored_as: StoredAs::Turn,
             closing: None,
         },
@@ -362,7 +389,7 @@ pub(crate) async fn run_landing(
     .await;
     match outcome.map(|(surface, end)| (surface, end.stored())) {
         Some((surface, true)) => {
-            report_landed(athlete, surface, true);
+            report_landed(athlete, surface, true, read.key);
             mark_posted(resources, athlete, &claim, now).await;
             LandingRun {
                 landed: Landed::Posted(surface, config.digest),
@@ -370,7 +397,7 @@ pub(crate) async fn run_landing(
             }
         }
         Some((surface, false)) => {
-            report_landed(athlete, surface, false);
+            report_landed(athlete, surface, false, read.key);
             LandingRun {
                 landed: Landed::Withheld,
                 surface: Some(surface),
@@ -400,24 +427,6 @@ pub(crate) async fn active_zone(resources: &ServerContext, athlete: PostAthlete)
         Err(e) => {
             warn!(error = %e, "Landing post: the athlete's account is unreadable");
             None
-        }
-    }
-}
-
-/// Whether the athlete chose no check-ins. Never chosen posts (OQ2); an
-/// unreadable choice holds the post (logged), since `off` may be what it says.
-pub(crate) async fn cadence_is_off(resources: &ServerContext, athlete: PostAthlete) -> bool {
-    match resources
-        .common
-        .repos
-        .check_in_preferences
-        .check_in_cadence(athlete.tenant_id, athlete.user_id)
-        .await
-    {
-        Ok(cadence) => cadence == Some(CheckInCadence::Off),
-        Err(e) => {
-            warn!(error = %e, "Landing post: the check-in cadence is unreadable; holding the post");
-            true
         }
     }
 }
@@ -579,19 +588,19 @@ async fn release(resources: &ServerContext, athlete: PostAthlete, claim: &Claim)
     }
 }
 
-/// The landing's instruction in `locale`: the workout's local start, its id
-/// and its provider, never its name (athlete text, read fenced through the
-/// tool result). `None` (logged) when the catalogue does not carry it.
-fn landing_prompt(
+/// The light reaction's instruction in `locale`: the workout's local start
+/// and what the platform read of it, never its name (athlete text). `None`
+/// (logged) when the catalogue does not carry it.
+fn light_prompt(
     resources: &ServerContext,
     locale: &str,
     start: &str,
-    session: &LandedSession,
+    facts: &str,
 ) -> Option<String> {
     let prompt = resources.mcp.messaging_strings_registry.render(
-        KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT,
+        KEY_PLATFORM_POST_ACTIVITY_LANDED_LIGHT_PROMPT,
         locale,
-        &[start, &session.activity_id, &session.provider],
+        &[start, facts],
     );
     if prompt.trim().is_empty() {
         warn!(
@@ -605,7 +614,12 @@ fn landing_prompt(
 
 /// Report one landing post: where it was posted, and whether the agent's
 /// reply grounded in the athlete's data and was stored.
-fn report_landed(athlete: PostAthlete, surface: PostSurface, grounded: bool) {
+fn report_landed(
+    athlete: PostAthlete,
+    surface: PostSurface,
+    grounded: bool,
+    key: Option<KeyReason>,
+) {
     info!(
         target: "notify",
         event = "coach.activity_landed",
@@ -613,7 +627,22 @@ fn report_landed(athlete: PostAthlete, surface: PostSurface, grounded: bool) {
         tenant_id = %athlete.tenant_id,
         destination = %surface.destination(),
         grounded,
+        mode = "light",
+        key_reason = key.map_or("none", KeyReason::as_str),
         "coach reaction to a synced workout"
+    );
+}
+
+/// Report a landing the athlete's reactions choice left without a reaction
+/// (carnet#2022): `reason` is `not_key` or `reactions_off`.
+pub(crate) fn report_choice_skipped(athlete: PostAthlete, reason: SkipReason) {
+    info!(
+        target: "notify",
+        event = "coach.activity_landed_skipped",
+        user_id = %athlete.user_id,
+        tenant_id = %athlete.tenant_id,
+        reason = reason.as_str(),
+        "no reaction to a synced workout: the athlete's reactions choice"
     );
 }
 

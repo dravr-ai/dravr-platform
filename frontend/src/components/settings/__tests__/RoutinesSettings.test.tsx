@@ -3,6 +3,7 @@
 
 // ABOUTME: Pins the Routines section — every routine drawn from its controls, pause and resume, the limit's refusal said, the edit sheet's one change, and a built-in never offered a delete (carnet#1793)
 // ABOUTME: The check-in keeps its cadence choice here: stored, never read as on for one who never chose, and a refused save said (carnet#831)
+// ABOUTME: The reactions choice too: key sessions until chosen, every choice stored, a refused save said and rolled back (carnet#2022)
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -12,25 +13,40 @@ import { i18n } from '@pierre/i18n';
 import type {
   CheckInCadence,
   CheckInPreference,
+  ReactionChoice,
+  ReactionPreferences,
   RoutineItem,
   RoutineList,
   RoutineRemoval,
   RoutineUpdate,
 } from '@pierre/shared-types';
-import { ROUTINE_BUILT_IN_NAME_KEY, ROUTINE_KEYS, routineLastRunWords, routineWhenWords } from '@pierre/ui-logic';
+import {
+  REACTION_KEYS,
+  ROUTINE_BUILT_IN_NAME_KEY,
+  ROUTINE_KEYS,
+  routineLastRunWords,
+  routineWhenWords,
+} from '@pierre/ui-logic';
 import { ToastProvider } from '../../ui';
 import RoutinesSettings from '../RoutinesSettings';
 
 const api = vi.hoisted(() => ({
   getCheckIn: vi.fn<() => Promise<CheckInPreference>>(),
   updateCheckIn: vi.fn<(cadence: CheckInCadence) => Promise<CheckInPreference>>(),
+  getReactionPreferences: vi.fn<() => Promise<ReactionPreferences>>(),
+  updateReactionPreferences: vi.fn<(reactions: ReactionChoice) => Promise<ReactionPreferences>>(),
   list: vi.fn<() => Promise<RoutineList>>(),
   update: vi.fn<(id: string, update: RoutineUpdate) => Promise<RoutineItem>>(),
   remove: vi.fn<(id: string) => Promise<RoutineRemoval>>(),
 }));
 
 vi.mock('../../../services/api', () => ({
-  athleteApi: { getCheckIn: api.getCheckIn, updateCheckIn: api.updateCheckIn },
+  athleteApi: {
+    getCheckIn: api.getCheckIn,
+    updateCheckIn: api.updateCheckIn,
+    getReactionPreferences: api.getReactionPreferences,
+    updateReactionPreferences: api.updateReactionPreferences,
+  },
   routinesApi: { list: api.list, update: api.update, remove: api.remove },
 }));
 
@@ -118,6 +134,7 @@ function renderSection() {
 beforeEach(() => {
   vi.clearAllMocks();
   api.getCheckIn.mockResolvedValue({ cadence: 'three_per_week' });
+  api.getReactionPreferences.mockResolvedValue({ reactions: 'key' });
   api.list.mockResolvedValue(listOf([checkIn, brief, routine()]));
 });
 
@@ -547,5 +564,70 @@ describe('RoutinesSettings — the check-in choice', () => {
     await userEvent.selectOptions(select(), 'daily');
     expect(await screen.findByText(tr('settings.checkInSaveFailed'))).toBeInTheDocument();
     await waitFor(() => expect(select()).toHaveValue('weekly'));
+  });
+});
+
+describe('RoutinesSettings — the reactions choice', () => {
+  const select = () => screen.getByRole('combobox', { name: tr(REACTION_KEYS.select) });
+
+  it('sits right after the check-in, with its name and what it does', async () => {
+    renderSection();
+    const row = screen.getByTestId('reactions-settings');
+    expect(within(row).getByRole('heading', { level: 3 })).toHaveTextContent(tr(REACTION_KEYS.name));
+    expect(row).toHaveTextContent(tr(REACTION_KEYS.about));
+    expect(screen.getByTestId('check-in-settings').nextElementSibling).toBe(row);
+    await waitFor(() => expect(select()).toBeEnabled());
+  });
+
+  it('offers every activity, key sessions and off, and shows key sessions for an athlete who chose nothing', async () => {
+    renderSection();
+    await waitFor(() => expect(select()).toBeEnabled());
+    expect(select()).toHaveValue('key');
+    expect(within(select()).getAllByRole('option').map((option) => option.getAttribute('value'))).toEqual([
+      'every',
+      'key',
+      'off',
+    ]);
+    expect(within(select()).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      tr('settings.reactionsEvery'),
+      tr('settings.reactionsKey'),
+      tr('settings.reactionsOff'),
+    ]);
+    expect(screen.getByTestId('routine-state-reactions')).toHaveTextContent(tr(ROUTINE_KEYS.stateActive));
+  });
+
+  it('is disabled until the server answers', () => {
+    api.getReactionPreferences.mockImplementation(() => new Promise<ReactionPreferences>(() => {}));
+    renderSection();
+    expect(select()).toBeDisabled();
+    expect(screen.queryByTestId('routine-state-reactions')).not.toBeInTheDocument();
+  });
+
+  it('stores a choice', async () => {
+    api.updateReactionPreferences.mockResolvedValue({ reactions: 'every' });
+    renderSection();
+    await waitFor(() => expect(select()).toBeEnabled());
+    await userEvent.selectOptions(select(), 'every');
+    expect(api.updateReactionPreferences).toHaveBeenCalledWith('every');
+    await waitFor(() => expect(select()).toHaveValue('every'));
+    expect(screen.queryByText(tr(REACTION_KEYS.saveFailed))).not.toBeInTheDocument();
+  });
+
+  it('shows a stored off as off', async () => {
+    api.getReactionPreferences.mockResolvedValue({ reactions: 'off' });
+    renderSection();
+    await waitFor(() => expect(select()).toBeEnabled());
+    expect(select()).toHaveValue('off');
+    expect(screen.getByTestId('routine-state-reactions')).toHaveTextContent(tr(ROUTINE_KEYS.stateOff));
+  });
+
+  it('says so when a choice could not be saved, and keeps what the server holds', async () => {
+    api.getReactionPreferences.mockResolvedValue({ reactions: 'every' });
+    api.updateReactionPreferences.mockRejectedValue(new Error('offline'));
+    renderSection();
+    await waitFor(() => expect(select()).toBeEnabled());
+    await userEvent.selectOptions(select(), 'off');
+    expect(await screen.findByText(tr(REACTION_KEYS.saveFailed))).toBeInTheDocument();
+    await waitFor(() => expect(select()).toHaveValue('every'));
   });
 });

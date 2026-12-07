@@ -36,18 +36,18 @@ use crate::repositories::{
     PlanChangeEventRepository, PlatformPostClaimRepository, PlaybookRepository,
     PreApprovedEmailRepository, PrescribedWorkoutRepository, ProductUpdatesRepository,
     ProfileRepository, ProviderConnectionRepository, ProviderDataRepository, PushedDataRepository,
-    RecipeRepository, RecoveryRepository, ResumableTurnRepository, RouteSummaryRepository,
-    RoutineConsentRepository, RoutineRepository, RoutineRunRepository, SecurityRepository,
-    SeederRepository, SessionLandingJobRepository, SessionRefreshTokenRepository,
-    ShortLinkRepository, SignupCodeRepository, SignupCohortRepository, SleepRepository,
-    StoreListingsRepository, StravaSeatReclaimWarningRepository, SubscriptionsRepository,
-    SyncCursorRepository, SystemSettingsRepository, TenantRepository, ToolSelectionRepository,
-    TrainingHistoryRepository, TrainingPlanRepository, UnitPreferencesRepository,
-    UploadedActivityFileRepository, UsageCounterRepository, UsageRepository,
-    UseCaseExposureRepository, UserExportBundleRepository, UserExportRepository,
-    UserInvitationRepository, UserMcpTokenRepository, UserOnboardingRepository,
-    UserPhysiologicalProfileRepository, UserRateLimitOverrideRepository, UserRepository,
-    UserTierOverrideRepository, UserToolOverrideRepository, WeatherCacheRepository,
+    ReactionPreferencesRepository, RecipeRepository, RecoveryRepository, ResumableTurnRepository,
+    RouteSummaryRepository, RoutineConsentRepository, RoutineRepository, RoutineRunRepository,
+    SecurityRepository, SeederRepository, SessionLandingJobRepository,
+    SessionRefreshTokenRepository, ShortLinkRepository, SignupCodeRepository,
+    SignupCohortRepository, SleepRepository, StoreListingsRepository,
+    StravaSeatReclaimWarningRepository, SubscriptionsRepository, SyncCursorRepository,
+    SystemSettingsRepository, TenantRepository, ToolSelectionRepository, TrainingHistoryRepository,
+    TrainingPlanRepository, UnitPreferencesRepository, UploadedActivityFileRepository,
+    UsageCounterRepository, UsageRepository, UseCaseExposureRepository, UserExportBundleRepository,
+    UserExportRepository, UserInvitationRepository, UserMcpTokenRepository,
+    UserOnboardingRepository, UserPhysiologicalProfileRepository, UserRateLimitOverrideRepository,
+    UserRepository, UserTierOverrideRepository, UserToolOverrideRepository, WeatherCacheRepository,
     WebsiteSignInTokenRepository, WhatsNewPostsRepository, WorkerRunRepository,
     WorkoutPreferencesRepository, WorkoutTemplateRepository,
 };
@@ -285,6 +285,9 @@ pub struct RepositoryRegistry {
     /// Per-user choices about the workouts Dravr writes to a provider calendar;
     /// the Dravr credit on when none (carnet#2019)
     pub workout_preferences: Arc<dyn WorkoutPreferencesRepository>,
+    /// Which of the athlete's workouts the agent reacts to when one syncs;
+    /// key sessions only when none (carnet#2022)
+    pub reaction_preferences: Arc<dyn ReactionPreferencesRepository>,
     /// The athlete's gear ledger: declared shoes and per-activity attribution
     pub athlete_gear: Arc<dyn AthleteGearRepository>,
     /// Per-user admin tool override. Row presence force-enables/disables a
@@ -477,6 +480,7 @@ impl RepositoryRegistry {
             user_export: db.clone(),
             unit_preferences: db.clone(),
             workout_preferences: db.clone(),
+            reaction_preferences: db.clone(),
             athlete_gear: db.clone(),
             user_tool_overrides: db.clone(),
             activity_cache: db.clone(),
@@ -611,6 +615,7 @@ impl RepositoryRegistry {
             user_export: db.clone(),
             unit_preferences: db.clone(),
             workout_preferences: db.clone(),
+            reaction_preferences: db.clone(),
             athlete_gear: db.clone(),
             user_tool_overrides: db.clone(),
             activity_cache: db.clone(),

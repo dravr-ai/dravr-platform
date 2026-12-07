@@ -273,6 +273,7 @@ account_reset_tables!(
     "user_home_preferences",
     "product_update_preferences",
     "user_workout_preferences",
+    "user_reaction_preferences",
     "user_check_in_preferences",
     "check_in_answers",
     "notification_doors",

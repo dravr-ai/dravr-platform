@@ -231,6 +231,8 @@ pub mod user_physiological_profiles;
 pub mod user_preferences;
 /// Per-user rate-limit exemption table (`SQLite`) backing `UserRateLimitOverrideRepository`.
 pub mod user_rate_limit_overrides;
+/// Per-user reaction choice (`SQLite`) backing `ReactionPreferencesRepository`.
+pub mod user_reaction_preferences;
 /// Per-user admin tier override table (`SQLite`) backing `UserTierOverrideRepository`.
 pub mod user_tier_overrides;
 /// Per-user admin tool override table (`SQLite`) backing `UserToolOverrideRepository`.

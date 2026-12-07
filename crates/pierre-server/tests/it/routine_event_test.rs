@@ -23,15 +23,16 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use dravr_tronc::dates::{Elapsed, Timestamp};
+use pierre_chat_pipeline::hooks::ToolOffer;
 use pierre_config::activity_landed::{LandingDigest, DIGEST_KEY};
 use pierre_config::admin_types::ConfigScope;
 use pierre_contremaitre::messaging_strings::{
-    KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT, KEY_PLATFORM_POST_ROUTINE_EVENT_PROMPT,
+    KEY_PLATFORM_POST_ACTIVITY_LANDED_LIGHT_PROMPT, KEY_PLATFORM_POST_ROUTINE_EVENT_PROMPT,
 };
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{
-    ActivityFilter, AddMessageParams, CheckInCadence, CustomDraft, PostPurpose, Routine,
-    RoutineKind, RoutineScope, RoutineState, RunOutcome, SportFamily, SportType, TenantId,
+    ActivityBuilder, ActivityFilter, AddMessageParams, CustomDraft, PostPurpose, ReactionChoice,
+    Routine, RoutineKind, RoutineScope, RoutineState, RunOutcome, SportFamily, SportType, TenantId,
     SUPPORTED_LOCALES,
 };
 use pierre_core::transport::TransportPolicy;
@@ -42,7 +43,7 @@ use pierre_mcp_server::services::platform_post::{
     PlatformPost, PlatformPostRequest, PostAccess, PostSurface, PostedReply, Unposted,
 };
 use pierre_mcp_server::services::routine_engine::{
-    HoldReason, RoutineEngine, WakeOutcome, ATHLETE_DAILY_CAP,
+    HoldReason, LandingReport, RoutineEngine, WakeOutcome, ATHLETE_DAILY_CAP,
 };
 use pierre_mcp_server::services::routine_waker::Wake;
 use pierre_services::live_activities::LandedSession;
@@ -59,7 +60,7 @@ use crate::routine_harness::QueuedWakes;
 
 /// The reaction's instruction, registered whatever the pinned catalogue
 /// words it as.
-const REACTION: &str = "REACTION to {1} on {2}, started {0}.";
+const REACTION: &str = "REACTION started {0}: {1}.";
 
 /// The wrapper a routine's instruction runs inside when an activity fired it.
 const WRAPPER: &str = "ROUTINE after {2} on {3}, started {1}: «{0}»";
@@ -100,7 +101,7 @@ async fn desk(routine: RecordingPost, reaction: RecordingPost) -> Desk {
     let resources = common::create_test_server_resources().await.unwrap();
     for locale in SUPPORTED_LOCALES {
         for (key, text) in [
-            (KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT, REACTION),
+            (KEY_PLATFORM_POST_ACTIVITY_LANDED_LIGHT_PROMPT, REACTION),
             (KEY_PLATFORM_POST_ROUTINE_EVENT_PROMPT, WRAPPER),
         ] {
             resources.mcp.messaging_strings_registry.update(
@@ -134,11 +135,47 @@ async fn posting_desk() -> Desk {
 }
 
 impl Desk {
+    /// Land `session` for `user_id` at `now`. The workout is stored first,
+    /// as the live write that lands it stores it.
+    async fn land(
+        &self,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        session: LandedSession,
+        now: Timestamp,
+    ) -> LandingReport {
+        let repos = &self.resources.common.repos;
+        let workout = ActivityBuilder::new(
+            &session.activity_id,
+            "Workout",
+            session.sport.clone(),
+            session.start,
+            u64::try_from(session.moving.num_seconds()).unwrap_or(3_600),
+            &session.provider,
+        )
+        .build();
+        repos
+            .activity_cache
+            .upsert_activities(user_id, &tenant_id, &session.provider, &[workout])
+            .await
+            .unwrap();
+        self.engine.land(user_id, tenant_id, session, now).await
+    }
+
     /// An athlete in their own tenant with an in-app thread, the coach
     /// thread a post lands in. The athlete, their tenant and the thread's id.
     async fn athlete(&self) -> (Uuid, TenantId, String) {
         let db = &self.resources.agent.database;
         let (user_id, tenant_id) = seed_user(db).await;
+        // A reaction to every workout: these tests pin what an activity
+        // fires, not which workouts are key (carnet#2022).
+        self.resources
+            .common
+            .repos
+            .reaction_preferences
+            .set_reactions(user_id, ReactionChoice::Every)
+            .await
+            .unwrap();
         let thread = seed_conversation(db, &user_id.to_string(), tenant_id).await;
         (user_id, tenant_id, thread)
     }
@@ -291,11 +328,8 @@ async fn a_ride_that_matches_fires_the_routine_once_however_often_it_lands() {
     let now = Timestamp::now();
     let ride = landed("r1", SportType::Ride, 120, now);
 
-    let first = desk
-        .engine
-        .land(user_id, tenant_id, ride.clone(), now)
-        .await;
-    let again = desk.engine.land(user_id, tenant_id, ride, now).await;
+    let first = desk.land(user_id, tenant_id, ride.clone(), now).await;
+    let again = desk.land(user_id, tenant_id, ride, now).await;
 
     assert_eq!(
         first.routines,
@@ -350,7 +384,6 @@ async fn a_run_does_not_fire_a_routine_about_rides() {
     let now = Timestamp::now();
 
     let run = desk
-        .engine
         .land(
             user_id,
             tenant_id,
@@ -359,7 +392,6 @@ async fn a_run_does_not_fire_a_routine_about_rides() {
         )
         .await;
     let short = desk
-        .engine
         .land(
             user_id,
             tenant_id,
@@ -398,7 +430,6 @@ async fn a_routine_that_posts_replaces_the_built_in_reaction_for_that_ride() {
     let now = Timestamp::now();
 
     let report = desk
-        .engine
         .land(
             user_id,
             tenant_id,
@@ -441,7 +472,6 @@ async fn a_routine_with_nothing_to_report_leaves_the_built_in_reaction_to_post()
     let now = Timestamp::now();
 
     let report = desk
-        .engine
         .land(
             user_id,
             tenant_id,
@@ -499,7 +529,6 @@ async fn an_event_routine_past_the_daily_cap_is_held_and_the_reaction_still_post
     }
 
     let report = desk
-        .engine
         .land(
             user_id,
             tenant_id,
@@ -595,7 +624,7 @@ async fn a_post_that_read_the_workout_swallows_its_reaction() {
         )
         .await;
 
-        let report = desk.engine.land(user_id, tenant_id, session, now).await;
+        let report = desk.land(user_id, tenant_id, session, now).await;
 
         assert_eq!(
             report.reaction,
@@ -651,7 +680,6 @@ async fn a_post_that_could_not_read_the_workout_leaves_its_reaction() {
         seed_post(&desk, (user_id, tenant_id), purpose, claimed, true).await;
 
         let report = desk
-            .engine
             .land(
                 user_id,
                 tenant_id,
@@ -679,7 +707,6 @@ async fn an_event_routine_skips_mid_conversation_and_is_never_queued() {
     let now = Timestamp::now() + Elapsed::minutes(10);
 
     let report = desk
-        .engine
         .land(
             user_id,
             tenant_id,
@@ -725,7 +752,6 @@ async fn an_event_routine_skips_mid_conversation_and_is_never_queued() {
     // Forty minutes after they wrote, the next ride fires both paths again.
     let later = now + Elapsed::minutes(30);
     let next = desk
-        .engine
         .land(
             user_id,
             tenant_id,
@@ -793,7 +819,6 @@ async fn the_landing_reaction_runs_read_only() {
     let now = Timestamp::now();
 
     let report = desk
-        .engine
         .land(
             user_id,
             tenant_id,
@@ -819,9 +844,14 @@ async fn the_landing_reaction_runs_read_only() {
         "bug: the reaction did not land in the athlete's thread"
     );
     assert!(
-        turns[0].prompt.contains("r1 on strava"),
-        "bug: the reaction does not name the workout that landed: {}",
+        turns[0].prompt.contains("duration 1:00:00"),
+        "bug: the reaction is not written from the workout that landed: {}",
         turns[0].prompt
+    );
+    assert_eq!(
+        turns[0].tools,
+        ToolOffer::None,
+        "bug: the light reaction offered its turn a tool (carnet#2022)"
     );
 }
 
@@ -853,7 +883,6 @@ async fn an_athlete_writing_in_another_thread_still_gets_the_reaction() {
     );
 
     let report = desk
-        .engine
         .land(
             user_id,
             tenant_id,
@@ -888,7 +917,6 @@ async fn a_first_landing_creates_the_reactions_routine_and_a_second_creates_no_o
     let now = noon_today();
 
     let first = desk
-        .engine
         .land(
             user_id,
             tenant_id,
@@ -901,7 +929,6 @@ async fn a_first_landing_creates_the_reactions_routine_and_a_second_creates_no_o
         .await
         .expect("bug: the first landing created no reaction routine");
     let second = desk
-        .engine
         .land(
             user_id,
             tenant_id,
@@ -1011,7 +1038,6 @@ async fn a_paused_reaction_posts_nothing_and_the_athletes_routine_still_fires() 
         .after(user_id, tenant_id, Some(SportFamily::Cycling), None)
         .await;
     let first = desk
-        .engine
         .land(
             user_id,
             tenant_id,
@@ -1031,7 +1057,6 @@ async fn a_paused_reaction_posts_nothing_and_the_athletes_routine_still_fires() 
     pause_row(&desk, &reaction).await;
 
     let paused = desk
-        .engine
         .land(
             user_id,
             tenant_id,
@@ -1056,7 +1081,6 @@ async fn a_paused_reaction_posts_nothing_and_the_athletes_routine_still_fires() 
     );
 
     let ride = desk
-        .engine
         .land(
             user_id,
             tenant_id,
@@ -1105,11 +1129,8 @@ async fn a_second_landing_the_cap_would_hold_still_stands_the_reaction_down() {
     }
     let ride = landed("r1", SportType::Ride, 60, now);
 
-    let first = desk
-        .engine
-        .land(user_id, tenant_id, ride.clone(), now)
-        .await;
-    let second = desk.engine.land(user_id, tenant_id, ride, now).await;
+    let first = desk.land(user_id, tenant_id, ride.clone(), now).await;
+    let second = desk.land(user_id, tenant_id, ride, now).await;
 
     assert_eq!(
         first.routines,
@@ -1163,10 +1184,7 @@ async fn a_routine_a_gate_held_keeps_no_claim_on_that_ride() {
     }
     let ride = landed("r1", SportType::Ride, 60, now);
 
-    let held = desk
-        .engine
-        .land(user_id, tenant_id, ride.clone(), now)
-        .await;
+    let held = desk.land(user_id, tenant_id, ride.clone(), now).await;
 
     assert_eq!(
         held.routines,
@@ -1181,7 +1199,7 @@ async fn a_routine_a_gate_held_keeps_no_claim_on_that_ride() {
     // The next local day the cap is open again: the same ride, landing again
     // inside its two days, finds no claim of the held firing in its way.
     let tomorrow = now + Elapsed::days(1);
-    let again = desk.engine.land(user_id, tenant_id, ride, tomorrow).await;
+    let again = desk.land(user_id, tenant_id, ride, tomorrow).await;
     assert_eq!(
         again.routines,
         [(routine.id, WakeOutcome::Posted(PostSurface::InApp))],
@@ -1207,10 +1225,9 @@ async fn a_held_routine_fires_for_the_same_ride_before_its_claim_would_lapse() {
     let ride = landed("r1", SportType::Ride, 60, mid_conversation);
 
     let held = desk
-        .engine
         .land(user_id, tenant_id, ride.clone(), mid_conversation)
         .await;
-    let again = desk.engine.land(user_id, tenant_id, ride, quiet).await;
+    let again = desk.land(user_id, tenant_id, ride, quiet).await;
 
     assert_eq!(
         held.routines,
@@ -1250,7 +1267,6 @@ async fn a_routines_post_replaces_the_digest_unless_the_setting_keeps_it() {
     let ride = landed("r1", SportType::Ride, 60, now);
 
     let report = desk
-        .engine
         .land(replaced, replaced_tenant, ride.clone(), now)
         .await;
     assert_eq!(
@@ -1266,7 +1282,7 @@ async fn a_routines_post_replaces_the_digest_unless_the_setting_keeps_it() {
         "bug: under replace_digest the routine's post left the digest to go beside it"
     );
 
-    let report = desk.engine.land(kept, kept_tenant, ride, now).await;
+    let report = desk.land(kept, kept_tenant, ride, now).await;
     assert_eq!(
         report.routine_post,
         Some(LandingDigest::KeepDigest),
@@ -1280,7 +1296,7 @@ async fn a_routines_post_replaces_the_digest_unless_the_setting_keeps_it() {
 
 /// Only a stored post replaces the digest. A routine that was held, had
 /// nothing to report or was withheld replaces nothing: with no reaction
-/// posting either (the cadence is off), the digest goes.
+/// posting either (the athlete turned reactions off), the digest goes.
 #[tokio::test]
 async fn a_routine_that_posts_nothing_leaves_the_digest_to_go() {
     let now = Timestamp::now();
@@ -1297,12 +1313,11 @@ async fn a_routine_that_posts_nothing_leaves_the_digest_to_go() {
         desk.resources
             .common
             .repos
-            .check_in_preferences
-            .set_check_in_cadence(tenant_id, user_id, CheckInCadence::Off, now)
+            .reaction_preferences
+            .set_reactions(user_id, ReactionChoice::Off)
             .await
             .unwrap();
         let report = desk
-            .engine
             .land(
                 user_id,
                 tenant_id,
@@ -1318,7 +1333,7 @@ async fn a_routine_that_posts_nothing_leaves_the_digest_to_go() {
             ),
             (
                 [(routine.id, expected)].as_slice(),
-                Landed::Skipped(SkipReason::CadenceOff),
+                Landed::Skipped(SkipReason::ReactionsOff),
                 None
             ),
             "bug: a routine that stored no post is reported as having posted"
@@ -1335,7 +1350,6 @@ async fn a_routine_that_posts_nothing_leaves_the_digest_to_go() {
     desk.writes(user_id, tenant_id, &thread).await;
     let later = Timestamp::now() + Elapsed::minutes(10);
     let report = desk
-        .engine
         .land(
             user_id,
             tenant_id,
@@ -1369,7 +1383,7 @@ async fn an_activity_fired_routine_is_offered_on_its_sixth_post() {
     for back in (0..=5).rev() {
         let at = now - Elapsed::days(back);
         let ride = landed(&format!("ride-{back}"), SportType::Ride, 60, at);
-        let report = desk.engine.land(user_id, tenant_id, ride, at).await;
+        let report = desk.land(user_id, tenant_id, ride, at).await;
         assert_eq!(
             report.routines,
             [(routine.id, WakeOutcome::Posted(PostSurface::InApp))],

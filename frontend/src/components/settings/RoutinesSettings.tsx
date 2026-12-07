@@ -3,15 +3,24 @@
 
 // ABOUTME: The Routines section of Settings — every routine a user has, built in or built with the agent: when it runs (on a schedule or after an activity), what it does, its last run, pause and edit (carnet#1793)
 // ABOUTME: Routines are made in chat, so there is no create form; the check-in keeps its cadence choice here, the one writer of that row
+// ABOUTME: Which workouts the agent reacts to when one syncs is chosen here too: every activity, key sessions only (the default) or off (carnet#2022)
 // ABOUTME: A routine a human coach built says who it is about (an athlete by name, their roster), never what that athlete shares (carnet#1886)
 // ABOUTME: The unusual-break routine is a consent: it is paused and deleted here, never resumed, and an athlete without one is pointed to their agent (carnet#1793)
 
 import { useState } from 'react';
 import { clsx } from 'clsx';
 import { useTranslation } from '@pierre/i18n';
-import { isCheckInCadence, type RoutineItem, type RoutineList } from '@pierre/shared-types';
+import {
+  DEFAULT_REACTION_CHOICE,
+  isCheckInCadence,
+  isReactionChoice,
+  type RoutineItem,
+  type RoutineList,
+} from '@pierre/shared-types';
 import {
   CHECK_IN_OPTIONS,
+  REACTION_KEYS,
+  REACTION_OPTIONS,
   ROUTINE_BUILT_IN_ABOUT_KEY,
   ROUTINE_BUILT_IN_NAME_KEY,
   ROUTINE_KEYS,
@@ -29,6 +38,7 @@ import {
   routineZones,
 } from '@pierre/ui-logic';
 import { useCheckIn } from '../../hooks/useCheckIn';
+import { useReactionPreferences } from '../../hooks/useReactionPreferences';
 import { useRoutines, useUpdateRoutine } from '../../hooks/useRoutines';
 import { Alert, Button, Section, Select, Switch, useErrorToast } from '../ui';
 import RoutineEditor from './RoutineEditor';
@@ -92,6 +102,52 @@ function CheckInRow({ routine, now }: { routine: RoutineItem | undefined; now: n
           aria-label={t('settings.selectCheckIn')}
           disabled={preference === null || checkIn.isUpdating}
           options={CHECK_IN_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }))}
+        />
+      </div>
+    </li>
+  );
+}
+
+/**
+ * Which of the athlete's workouts the agent reacts to when one syncs: every
+ * activity, key sessions only, or none. The choice is the only control the
+ * landing reaction has, so its row carries it in place of a pause and an
+ * edit, and it is drawn whether or not a reaction ever ran.
+ */
+function ReactionsRow() {
+  const { t } = useTranslation();
+  const reactions = useReactionPreferences();
+  const preferences = reactions.preferences;
+  const choice = preferences?.reactions ?? DEFAULT_REACTION_CHOICE;
+  const on = choice !== 'off';
+
+  return (
+    <li className={ROW} data-testid="reactions-settings">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+          <h3 className="m-0 font-sans text-sm font-medium tracking-normal text-on-surface">{t(REACTION_KEYS.name)}</h3>
+          {preferences !== null && (
+            <StateWord on={on} word={t(on ? ROUTINE_KEYS.stateActive : ROUTINE_KEYS.stateOff)} testId="routine-state-reactions" />
+          )}
+        </div>
+        <p className="m-0 mt-1 max-w-prose text-sm text-on-surface-variant">{t(REACTION_KEYS.about)}</p>
+        {reactions.saveFailed && (
+          <p role="alert" className="m-0 mt-1.5 text-xs text-error">
+            {t(REACTION_KEYS.saveFailed)}
+          </p>
+        )}
+      </div>
+      <div className="w-full shrink-0 sm:w-80">
+        <Select
+          size="sm"
+          data-testid="reactions-settings-select"
+          value={choice}
+          onChange={(event) => {
+            if (isReactionChoice(event.target.value)) reactions.update(event.target.value);
+          }}
+          aria-label={t(REACTION_KEYS.select)}
+          disabled={preferences === null || reactions.isUpdating}
+          options={REACTION_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }))}
         />
       </div>
     </li>
@@ -220,9 +276,10 @@ function RoutineRow({
 }
 
 /**
- * Every routine the user has. The check-in comes first and is always there;
- * then the brief, for a coach; then the ones built with the agent, with
- * where the user stands against the limit on active ones. A user with none
+ * Every routine the user has. The check-in comes first and is always there,
+ * then the choice of which workouts get a reaction; then the brief, for a
+ * coach; then the ones built with the agent, with where the user stands
+ * against the limit on active ones. A user with none
  * of their own is told how one is made: by asking in chat, and a coach that
  * one can be about their athletes.
  */
@@ -256,6 +313,7 @@ export default function RoutinesSettings() {
     >
       <ul className="m-0 list-none p-0" data-testid="routines-list">
         <CheckInRow routine={checkIn} now={now} />
+        <ReactionsRow />
         {list !== undefined &&
           rows.map((routine) => (
             <RoutineRow key={routine.id} routine={routine} list={list} now={now} onEdit={() => setEditing(routine.id)} />

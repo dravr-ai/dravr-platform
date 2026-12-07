@@ -323,6 +323,8 @@ pub mod user_preferences;
 pub mod user_profiles;
 /// Repository trait, statements and shared body for per-user rate-limit overrides.
 pub mod user_rate_limit_overrides;
+/// Repository trait and shared body for which of the athlete's workouts the agent reacts to (carnet#2022).
+pub mod user_reaction_preferences;
 /// The rows that block deleting a user, the ones the delete clears itself, and
 /// the conflict a residual reference maps to.
 pub(crate) mod user_references;
@@ -526,6 +528,7 @@ pub use user_onboarding::*;
 pub use user_physiological_profiles::*;
 pub use user_profiles::ProfileRepository;
 pub use user_rate_limit_overrides::*;
+pub use user_reaction_preferences::ReactionPreferencesRepository;
 pub use user_references::{
     UserPurge, DELETION_BLOCKERS_SQL, POSTGRES_ONLY_USER_OWNED_TABLES, POSTGRES_USER_PURGE,
     SQLITE_USER_PURGE,
