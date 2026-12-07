@@ -30717,7 +30717,7 @@
     },
     {
       "name": "record_session_done",
-      "description": "Record a past planned session as done on the athlete's calendar when nothing there paired it: a manual activity with only what a person stated. Never copy figures from another app.",
+      "description": "Record a past planned session as done on the athlete's calendar when nothing there paired it: a manual activity holding only what a person stated, with no figures taken from another app.",
       "inputSchema": {
         "properties": {
           "date": {
@@ -30872,7 +30872,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:48767ccc3c27aa4276ee2243e10983af9fa6ff2542f3f828f751edf88880de35"
+          "def_hash": "sha256:df77a403876bb9d15f822b182679543df2ca59e122c7d5956d79ac14f2003f0c"
         }
       }
     },

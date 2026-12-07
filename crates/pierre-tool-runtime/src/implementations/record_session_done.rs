@@ -139,8 +139,8 @@ impl McpTool<dyn ToolRuntime> for RecordSessionDoneTool {
         answers_with::<RecordSessionDoneResult>(tool_definition(
             "record_session_done",
             "Record a past planned session as done on the athlete's calendar when nothing there \
-             paired it: a manual activity with only what a person stated. Never copy figures \
-             from another app.",
+             paired it: a manual activity holding only what a person stated, with no figures \
+             taken from another app.",
             schema,
             annotations(
                 "Record session as done",

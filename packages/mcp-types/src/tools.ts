@@ -1368,7 +1368,7 @@ export interface RecommendPlanFlavourParams {
 
 
 /**
- * Record a past planned session as done on the athlete's calendar when nothing there paired it: a manual activity with only what a person stated. Never copy figures from another app.
+ * Record a past planned session as done on the athlete's calendar when nothing there paired it: a manual activity holding only what a person stated, with no figures taken from another app.
  */
 export interface RecordSessionDoneParams {
 
