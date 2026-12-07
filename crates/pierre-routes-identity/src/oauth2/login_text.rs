@@ -7,6 +7,7 @@
 use axum::http::{header, HeaderMap, StatusCode};
 use pierre_auth::oauth2_server::first_party::is_first_party;
 use pierre_auth::oauth2_server::models::OAuth2Error;
+use pierre_contremaitre::consent_strings::{KEY_CONSENT_PRIVACY_POLICY, KEY_CONSENT_TERMS};
 use pierre_contremaitre::hosted_strings::KEY_HOSTED_COMMON_SIGN_IN_UNAVAILABLE;
 use pierre_contremaitre::MessagingStringsRegistry;
 use pierre_core::models::{page_locale, supported_ui_locale};
@@ -50,6 +51,11 @@ pub struct LoginPageLabels {
     pub or: String,
     /// "Continue with Google"
     pub google: String,
+    /// The privacy policy link at the foot of the page, worded as the
+    /// consent screen words it
+    pub privacy_policy: String,
+    /// The terms link beside it
+    pub terms: String,
 }
 
 impl LoginPageLabels {
@@ -64,6 +70,8 @@ impl LoginPageLabels {
             password_label: strings.get(KEY_PASSWORD, locale),
             or: strings.get(KEY_OR, locale),
             google: strings.get(KEY_GOOGLE, locale),
+            privacy_policy: strings.get(KEY_CONSENT_PRIVACY_POLICY, locale),
+            terms: strings.get(KEY_CONSENT_TERMS, locale),
         }
     }
 }
@@ -189,6 +197,8 @@ mod tests {
                 KEY_PASSWORD,
                 KEY_OR,
                 KEY_GOOGLE,
+                KEY_CONSENT_PRIVACY_POLICY,
+                KEY_CONSENT_TERMS,
                 KEY_FAILED,
                 KEY_INVALID_CREDENTIALS,
                 KEY_BACK,

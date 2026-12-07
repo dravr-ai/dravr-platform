@@ -308,6 +308,11 @@ impl OAuth2Routes {
                 "{{T_PASSWORD}}",
                 &escape_html_attribute(&labels.password_label),
             )
+            .replace(
+                "{{T_PRIVACY_POLICY}}",
+                &escape_html_attribute(&labels.privacy_policy),
+            )
+            .replace("{{T_TERMS}}", &escape_html_attribute(&labels.terms))
             .replace("{{CLIENT_ID}}", &escape_html_attribute(params.client_id))
             .replace(
                 "{{REDIRECT_URI}}",

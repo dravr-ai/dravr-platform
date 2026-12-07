@@ -19,6 +19,7 @@ use crate::common::offline_provider_registry;
 use crate::helpers::axum_test::AxumTestRequest;
 use pierre_contremaitre::consent_strings::health_field_keys;
 use pierre_contremaitre::consent_strings::KEY_CONSENT_STANDING_POLICY;
+use pierre_contremaitre::consent_strings::{KEY_CONSENT_PRIVACY_POLICY, KEY_CONSENT_TERMS};
 use pierre_contremaitre::MessagingStringsRegistry;
 use pierre_core::html::escape_html_attribute;
 use pierre_core::models::SUPPORTED_LOCALES;
@@ -62,6 +63,8 @@ fn test_oauth_login_template_exists() {
         "{{DEFAULT_EMAIL}}",
         "{{DEFAULT_PASSWORD}}",
         "{{GOOGLE_SIGN_IN}}",
+        "{{T_PRIVACY_POLICY}}",
+        "{{T_TERMS}}",
     ];
 
     for placeholder in &required_placeholders {
@@ -1539,4 +1542,38 @@ fn the_consent_sheet_draws_the_grant_picker_on_the_page_tokens() {
         frame.contains("border: 1px solid var(--ghost-border);")
             && frame.contains("text-align: left;")
     );
+}
+
+/// The sign-in page links the privacy policy and the terms at its foot, in
+/// every locale, worded and addressed as the consent screen's (App Store
+/// guideline 5.1.1(i): an account sign-in links its privacy policy).
+#[tokio::test]
+async fn the_login_page_links_the_privacy_policy_and_terms_in_every_locale() {
+    common::init_server_config();
+
+    for locale in SUPPORTED_LOCALES {
+        let labels = LoginPageLabels::new(&STRINGS, locale);
+        let html = OAuth2Routes::generate_login_html(pierre_routes_identity::LoginHtmlParams {
+            labels: &labels,
+            ..google_login_params(None)
+        });
+        let privacy = escape_html_attribute(&STRINGS.get(KEY_CONSENT_PRIVACY_POLICY, locale));
+        let terms = escape_html_attribute(&STRINGS.get(KEY_CONSENT_TERMS, locale));
+        assert!(!privacy.is_empty() && !terms.is_empty(), "{locale}");
+        assert!(
+            html.contains(&format!(
+                "<a href=\"https://dravr.ai/privacy\">{privacy}</a>"
+            )),
+            "{locale}: {html}"
+        );
+        assert!(
+            html.contains(&format!("<a href=\"https://dravr.ai/terms\">{terms}</a>")),
+            "{locale}: {html}"
+        );
+        assert!(
+            !html.contains("{{"),
+            "{locale}: every placeholder is filled"
+        );
+        assert!(!html.contains("oauth.consent"), "{locale}: no raw key");
+    }
 }
