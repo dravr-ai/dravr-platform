@@ -921,6 +921,15 @@
     "analyticsConsentPolicyLink": "Cómo usamos las estadísticas de uso",
     "signupCodeAcceptedConfirmEmailReview": "Código aceptado. Confirma tu correo electrónico; después, un administrador aprobará tu cuenta."
   },
+  "legal": {
+    "acceptLabel": "Acepto los <terms>Términos</terms> y la <privacy>Política de privacidad</privacy>, y confirmo que tengo 16 años o más.",
+    "gateTitle": "Antes de continuar",
+    "gateIntro": "Para usar Dravr, lee sus Términos y su Política de privacidad y acéptalos.",
+    "gateUpdatedIntro": "Los Términos o la Política de privacidad de Dravr han cambiado. Léelos y acéptalos para seguir usando Dravr.",
+    "acceptButton": "Aceptar y continuar",
+    "acceptRequired": "Marca la casilla para continuar.",
+    "acceptFailed": "No se pudo guardar tu aceptación. Inténtalo de nuevo."
+  },
   "chat": {
     "aboutThisClaim": "Sobre esta afirmación",
     "activityCountLabel": "Número de actividades",
@@ -3085,6 +3094,16 @@
     "garminRelayConsent": {
       "title": "Entrenamientos de Garmin a través de {0}",
       "intro": "Si registras tus entrenamientos con un reloj o un ciclocomputador Garmin, {0} los envía a Dravr. Igual que con una conexión de Garmin, Dravr te pide permiso antes de que un agente de IA los lea. {0} se conecta en cualquier caso."
+    },
+    "legalAccept": {
+      "title": "Antes de continuar",
+      "intro": "Para usar Dravr, lee sus Términos y su Política de privacidad y acéptalos.",
+      "updatedIntro": "Los Términos o la Política de privacidad de Dravr han cambiado. Léelos y acéptalos para seguir usando Dravr.",
+      "label": "Acepto los {0} y la {1}, y confirmo que tengo 16 años o más.",
+      "terms": "Términos",
+      "privacy": "Política de privacidad",
+      "submit": "Aceptar y continuar",
+      "required": "Marca la casilla para continuar."
     }
   },
   "humanCoach": {

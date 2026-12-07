@@ -921,6 +921,15 @@
     "analyticsConsentPolicyLink": "Wie wir Nutzungsstatistiken verwenden",
     "signupCodeAcceptedConfirmEmailReview": "Code akzeptiert. Bestätige deine E-Mail-Adresse; danach gibt ein Administrator dein Konto frei."
   },
+  "legal": {
+    "acceptLabel": "Ich stimme den <terms>Nutzungsbedingungen</terms> und der <privacy>Datenschutzerklärung</privacy> zu und bestätige, dass ich mindestens 16 Jahre alt bin.",
+    "gateTitle": "Bevor du fortfährst",
+    "gateIntro": "Um Dravr zu nutzen, lies die Nutzungsbedingungen und die Datenschutzerklärung und stimme ihnen zu.",
+    "gateUpdatedIntro": "Die Nutzungsbedingungen oder die Datenschutzerklärung von Dravr haben sich geändert. Lies sie und stimme zu, um Dravr weiter zu nutzen.",
+    "acceptButton": "Zustimmen und fortfahren",
+    "acceptRequired": "Setze das Häkchen, um fortzufahren.",
+    "acceptFailed": "Deine Zustimmung konnte nicht gespeichert werden. Versuche es erneut."
+  },
   "chat": {
     "aboutThisClaim": "Zu dieser Aussage",
     "activityCountLabel": "Anzahl der Aktivitäten",
@@ -3085,6 +3094,16 @@
     "garminRelayConsent": {
       "title": "Garmin-Trainings über {0}",
       "intro": "Wenn du deine Trainings mit einer Uhr oder einem Fahrradcomputer von Garmin aufzeichnest, gibt {0} sie an Dravr weiter. Wie bei einer Garmin-Verbindung fragt Dravr dich um Erlaubnis, bevor ein KI-Agent sie liest. {0} wird in jedem Fall verbunden."
+    },
+    "legalAccept": {
+      "title": "Bevor du fortfährst",
+      "intro": "Um Dravr zu nutzen, lies die Nutzungsbedingungen und die Datenschutzerklärung und stimme ihnen zu.",
+      "updatedIntro": "Die Nutzungsbedingungen oder die Datenschutzerklärung von Dravr haben sich geändert. Lies sie und stimme zu, um Dravr weiter zu nutzen.",
+      "label": "Ich stimme den {0} und der {1} zu und bestätige, dass ich mindestens 16 Jahre alt bin.",
+      "terms": "Nutzungsbedingungen",
+      "privacy": "Datenschutzerklärung",
+      "submit": "Zustimmen und fortfahren",
+      "required": "Setze das Häkchen, um fortzufahren."
     }
   },
   "humanCoach": {

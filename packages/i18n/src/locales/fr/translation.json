@@ -921,6 +921,15 @@
     "analyticsConsentPolicyLink": "Comment on utilise les statistiques d'utilisation",
     "signupCodeAcceptedConfirmEmailReview": "Code accepté. Confirme ton adresse e-mail ; un administrateur approuvera ensuite ton compte."
   },
+  "legal": {
+    "acceptLabel": "J'accepte les <terms>Conditions d'utilisation</terms> et la <privacy>Politique de confidentialité</privacy>, et je confirme avoir 16 ans ou plus.",
+    "gateTitle": "Avant de continuer",
+    "gateIntro": "Pour utiliser Dravr, lisez ses Conditions d'utilisation et sa Politique de confidentialité, puis acceptez-les.",
+    "gateUpdatedIntro": "Les Conditions d'utilisation ou la Politique de confidentialité de Dravr ont changé. Lisez-les et acceptez-les pour continuer à utiliser Dravr.",
+    "acceptButton": "Accepter et continuer",
+    "acceptRequired": "Cochez la case pour continuer.",
+    "acceptFailed": "Votre accord n'a pas pu être enregistré. Réessayez."
+  },
   "chat": {
     "aboutThisClaim": "À propos de cette affirmation",
     "activityCountLabel": "Nombre d’activités",
@@ -3085,6 +3094,16 @@
     "garminRelayConsent": {
       "title": "Entraînements Garmin via {0}",
       "intro": "Si tu enregistres tes entraînements avec une montre ou un compteur de vélo Garmin, {0} les transmet à Dravr. Comme pour une connexion Garmin, Dravr te demande ton accord avant qu’un agent IA les lise. {0} se connecte dans tous les cas."
+    },
+    "legalAccept": {
+      "title": "Avant de continuer",
+      "intro": "Pour utiliser Dravr, lisez ses Conditions d'utilisation et sa Politique de confidentialité, puis acceptez-les.",
+      "updatedIntro": "Les Conditions d'utilisation ou la Politique de confidentialité de Dravr ont changé. Lisez-les et acceptez-les pour continuer à utiliser Dravr.",
+      "label": "J'accepte les {0} et la {1}, et je confirme avoir 16 ans ou plus.",
+      "terms": "Conditions d'utilisation",
+      "privacy": "Politique de confidentialité",
+      "submit": "Accepter et continuer",
+      "required": "Cochez la case pour continuer."
     }
   },
   "humanCoach": {

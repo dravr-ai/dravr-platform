@@ -478,6 +478,14 @@ hosted.intervals.saveFailed
 hosted.intervals.storageNote
 hosted.intervals.tombstoned
 hosted.intervals.unavailable
+hosted.legalAccept.intro
+hosted.legalAccept.label
+hosted.legalAccept.privacy
+hosted.legalAccept.required
+hosted.legalAccept.submit
+hosted.legalAccept.terms
+hosted.legalAccept.title
+hosted.legalAccept.updatedIntro
 hosted.login.dataAvailable
 hosted.login.pageTitle
 hosted.picker.backToProviders

@@ -921,6 +921,15 @@
     "analyticsConsentPolicyLink": "How we use usage analytics",
     "signupCodeAcceptedConfirmEmailReview": "Code accepted. Confirm your email address; an administrator will then approve your account."
   },
+  "legal": {
+    "acceptLabel": "I agree to the <terms>Terms</terms> and the <privacy>Privacy Policy</privacy>, and I confirm I am 16 or older.",
+    "gateTitle": "Before you continue",
+    "gateIntro": "To use Dravr, read its Terms and Privacy Policy and agree to them.",
+    "gateUpdatedIntro": "Dravr's Terms or Privacy Policy have changed. Read them and agree to keep using Dravr.",
+    "acceptButton": "Agree and continue",
+    "acceptRequired": "Tick the box to continue.",
+    "acceptFailed": "Your agreement could not be saved. Try again."
+  },
   "chat": {
     "aboutThisClaim": "About this claim",
     "activityCountLabel": "Activity count",
@@ -3085,6 +3094,16 @@
     "garminRelayConsent": {
       "title": "Garmin workouts through {0}",
       "intro": "If you record with a Garmin watch or bike computer, {0} passes those workouts on to Dravr. As with a Garmin connection, Dravr asks for your OK before an AI agent reads them. {0} connects either way."
+    },
+    "legalAccept": {
+      "title": "Before you continue",
+      "intro": "To use Dravr, read its Terms and Privacy Policy and agree to them.",
+      "updatedIntro": "Dravr's Terms or Privacy Policy have changed. Read them and agree to keep using Dravr.",
+      "label": "I agree to the {0} and the {1}, and I confirm I am 16 or older.",
+      "terms": "Terms",
+      "privacy": "Privacy Policy",
+      "submit": "Agree and continue",
+      "required": "Tick the box to continue."
     }
   },
   "humanCoach": {
