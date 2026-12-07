@@ -5546,7 +5546,7 @@
       }
     },
     "silence": {
-      "reminder": "Tu n’as pas écrit à Dravr depuis une semaine : tes routines se mettront en pause dans une semaine si tu ne réponds pas. Envoie n’importe quel message pour les garder."
+      "reminder": "Tu n’as pas écrit à Dravr depuis une semaine : tes routines se mettront bientôt en pause si tu ne réponds pas. Envoie n’importe quel message pour les garder."
     }
   },
   "settings": {
