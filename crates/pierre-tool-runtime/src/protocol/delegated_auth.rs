@@ -34,6 +34,12 @@
 //! coach proposes it again and the member confirms. The link is left
 //! standing, so the coach and the member see why on the link itself.
 //!
+//! On a platform whose roster gates reads
+//! ([`CoachPlatform::roster_gates_reads`]: Intervals.icu, where the athlete
+//! lets their coaches' apps reach their data), a link also reads only while
+//! the coach's roster lists its athlete. A roster that no longer does, read
+//! once more live, ends the link as every live roster read does.
+//!
 //! None of these refusals is the member's authentication failure: signing in
 //! again leaves a coach account a coach account, and a link's reader cannot
 //! renew the coach's credential. So none carries the reconnect tag that would
@@ -45,18 +51,20 @@ use std::sync::Arc;
 
 use dravr_tronc::dates::Timestamp;
 use futures_util::future::BoxFuture;
-use pierre_core::errors::AppError;
+use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
     ConnectionType, DelegatedConnection, DelegationEndReason, ProviderAccountRole,
-    ProviderConnection, TenantId,
+    ProviderConnection, RosterAthlete, TenantId,
 };
 use pierre_core::untrusted::display_line;
 use pierre_groups::delegation::{DelegationStore, UnbackedLink};
 use pierre_providers::delegation::{is_athlete_off_roster, is_coach_credential_expired};
 use pierre_providers::sciotte_error::is_coach_account_refusal;
 use pierre_providers::CoreFitnessProvider;
-use pierre_services::coach_platform::{coach_platform, CoachPlatform};
-use pierre_services::delegated_connections::{end_off_roster, person_name, unbound_link_reason};
+use pierre_services::coach_platform::{check_roster_transport, coach_platform, CoachPlatform};
+use pierre_services::delegated_connections::{
+    coach_roster_entry, end_off_roster, person_name, unbound_link_reason,
+};
 use pierre_services::delegated_read::{member_read, CoachRead, CoachReadRefusal, MemberRead};
 use pierre_services::trainingpeaks_accounts::{record_trainingpeaks_role, EmailBinding};
 use serde_json::Value;
@@ -64,7 +72,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::protocol::auth::AuthService;
-use crate::protocol::coach_calendar::CoachSeat;
+use crate::protocol::coach_calendar::{delegation_services, failed_in_storage, CoachSeat};
 use crate::protocol::reauth_notice::flag_needs_reauth;
 use crate::protocol::types::{UniversalResponse, META_OWN_CALENDAR_REFUSED};
 
@@ -120,6 +128,33 @@ fn link_unreadable(brand: &str) -> UniversalResponse {
         "The athlete's {brand} link through their coach could not be read just now because \
          of a temporary failure on our side; a later request retries it."
     ))
+}
+
+/// What `link`'s read answers when checking the coach's roster failed with
+/// `error`: refused as unreadable just now on a failure of Dravr's own
+/// storage ([`failed_in_storage`]); `None`, the read going ahead to meet the
+/// failure again, on one of the platform's.
+fn unchecked_roster_answer(
+    platform: &dyn CoachPlatform,
+    link: &DelegatedConnection,
+    error: &AppError,
+) -> Option<Box<UniversalResponse>> {
+    if failed_in_storage(error) {
+        warn!(
+            link_id = %link.id,
+            provider = %link.provider,
+            error = %error,
+            "Delegated read refused: the coach's roster could not be checked just now"
+        );
+        return Some(Box::new(link_unreadable(platform.brand())));
+    }
+    warn!(
+        link_id = %link.id,
+        provider = %link.provider,
+        error = %error,
+        "Delegated read goes ahead: the platform could not serve the coach's roster"
+    );
+    None
 }
 
 /// What a linked member's read answers while the roster athlete the link
@@ -227,7 +262,12 @@ impl AuthService {
                 Ok(MemberRead::Refused { link, refusal }) => {
                     Some(Err(self.refused_read(platform, &link, refusal).await))
                 }
-                Ok(MemberRead::ThroughCoach(read)) => Some(self.serve_through_coach(*read).await),
+                Ok(MemberRead::ThroughCoach(read)) => {
+                    if let Some(refused) = self.unlisted_link_refusal(platform, &read).await {
+                        return Some(Err(refused));
+                    }
+                    Some(self.serve_through_coach(*read).await)
+                }
                 Err(e) => {
                     warn!(
                         user_id = %user_id,
@@ -272,6 +312,68 @@ impl AuthService {
                 None
             }
         }
+    }
+
+    /// What `read` answers instead of reading, on a platform whose roster
+    /// gates reads ([`CoachPlatform::roster_gates_reads`]), when the coach's
+    /// roster no longer lists the link's athlete; `None` when the read goes
+    /// ahead.
+    ///
+    /// The roster is read once more, live, before the athlete counts as off
+    /// it ([`coach_roster_entry`]), and that live read ends the link and
+    /// tells both sides as every live roster read does. It is read under the
+    /// link's coach tenant, never the request's. A roster the platform cannot
+    /// serve shows nothing either way, so the read goes ahead and meets the
+    /// same failure, which it reacts to: a dead coach key flags the coach. A
+    /// failure of Dravr's own storage ([`failed_in_storage`]) refuses the read
+    /// as unreadable just now, as a failed read decision does.
+    async fn unlisted_link_refusal(
+        &self,
+        platform: &dyn CoachPlatform,
+        read: &CoachRead,
+    ) -> Option<Box<UniversalResponse>> {
+        if !platform.roster_gates_reads() {
+            return None;
+        }
+        let link = &read.link;
+        match self.link_roster_entry(platform, read).await {
+            Ok(Some(_)) => None,
+            Ok(None) => {
+                info!(
+                    link_id = %link.id,
+                    user_id = %link.member_user_id,
+                    provider = %link.provider,
+                    "Delegated read refused: the coach's roster no longer lists its athlete"
+                );
+                Some(Box::new(link_ended(platform.brand())))
+            }
+            Err(e) => unchecked_roster_answer(platform, link, &e),
+        }
+    }
+
+    /// The coach's `platform` roster entry for `read`'s athlete, read under
+    /// the link's coach tenant once the roster may be read for the call
+    /// running ([`check_roster_transport`]); `None` when the roster, read
+    /// once more live, no longer lists the athlete.
+    ///
+    /// # Errors
+    ///
+    /// Returns the transport refusal, or the [`coach_roster_entry`] errors.
+    async fn link_roster_entry(
+        &self,
+        platform: &dyn CoachPlatform,
+        read: &CoachRead,
+    ) -> AppResult<Option<RosterAthlete>> {
+        check_roster_transport(self.runtime().provider_registry(), platform)?;
+        coach_roster_entry(
+            delegation_services(self.runtime().as_ref()),
+            platform,
+            read.link.coach_user_id,
+            read.coach_tenant,
+            &read.link.provider_athlete_id,
+            |_| true,
+        )
+        .await
     }
 
     /// Build the provider that reads `read`'s member through the coach's own

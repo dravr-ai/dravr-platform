@@ -1621,6 +1621,50 @@ async fn an_athlete_off_the_coachs_roster_is_refused_and_the_live_read_ends_the_
     );
 }
 
+/// An athlete who lets the coach in after a refusal is written at once: the
+/// cached roster that left them out is read once more, live, before it
+/// refuses, never served for its ten minutes.
+#[tokio::test]
+async fn an_athlete_who_lets_the_coach_in_is_written_without_waiting_out_the_cached_roster() {
+    let w = World::new().await;
+    let rory = w
+        .own_athlete(
+            "Rory Returning",
+            "i791",
+            None,
+            true,
+            API_KEY_TOKEN_TYPE,
+            true,
+        )
+        .await;
+    w.plan(rory, TransportPolicy::AnyTransport).await;
+
+    let (refusal, refused) = w
+        .in_dm(&PushTrainingPlanTool, json!({ "athlete": "Rory" }))
+        .await;
+    assert!(refused, "{refusal}");
+    assert_eq!(reason(&refusal), "athlete_not_on_roster", "{refusal}");
+    assert!(
+        w.api.event_calls().is_empty(),
+        "bug: the calendar of an athlete off the roster was written: {:?}",
+        w.api.event_calls()
+    );
+    let reads = w.api.roster_reads();
+
+    // The athlete lets the coach's apps reach their data on Intervals.icu.
+    w.list_on_roster("i791", "i791@calendar-write.test", Some(json!("WRITE")));
+    let (report, refused) = w
+        .in_dm(&PushTrainingPlanTool, json!({ "athlete": "Rory" }))
+        .await;
+    assert!(!refused, "bug: the cached roster still refused: {report}");
+    assert_eq!(w.live(rory).await.len(), 3, "{report}");
+    assert_eq!(
+        w.api.roster_reads(),
+        reads + 1,
+        "the cached roster that left the athlete out was read again, live, once"
+    );
+}
+
 #[tokio::test]
 async fn a_write_the_platform_refuses_is_named_and_the_link_survives() {
     let w = World::new().await;

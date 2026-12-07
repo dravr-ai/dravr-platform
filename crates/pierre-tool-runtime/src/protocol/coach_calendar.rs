@@ -44,8 +44,9 @@
 //!    relationship (`calendar_write`, [`member_consents`]);
 //! 3. the platform's roster lists the athlete with the coach's account as
 //!    their coach ([`RosterAccess::Coach`]), read under the coach's tenant,
-//!    never the request's or the athlete's. Access the platform did not
-//!    report is read once more, live, before it is refused as unknown.
+//!    never the request's or the athlete's. A cached roster that does not
+//!    list the athlete, or does not report their access, is read once more,
+//!    live, before the write is refused.
 //!
 //! The platform enforces its own permission on every write too, so a stale
 //! reading here can only refuse: a write the platform turns down is
@@ -59,9 +60,15 @@
 //! reaches the athlete, with no consent of its own: the athlete shares their
 //! training with the coach (`coach_sharing_consent`, which the plan scope
 //! holds too), and the platform enforces its own read permission on the read.
-//! The reader is the coach's, not the athlete's, so the platform shows it
-//! what it hides from the athlete, labelled. The read's refusal ends a link
-//! whose athlete left the coach's roster as every read through a link does.
+//! On a platform whose roster gates reads
+//! ([`CoachPlatform::roster_gates_reads`]: Intervals.icu, where the athlete
+//! lets their coaches' apps in), the roster must list the athlete first, as
+//! for a write but with any access; a roster the platform cannot serve
+//! decides nothing, since the read meets the same failure, while a failure of
+//! Dravr's own storage refuses the read ([`failed_in_storage`]). The reader
+//! is the coach's, not the athlete's, so the platform shows it what it hides
+//! from the athlete, labelled. The read's refusal ends a link whose athlete
+//! left the coach's roster as every read through a link does.
 //!
 //! [`ProviderCapabilities::supports_coach_calendar_write`]: pierre_providers::spi::ProviderCapabilities::supports_coach_calendar_write
 //! [`ProviderCapabilities::supports_planned_workouts`]: pierre_providers::spi::ProviderCapabilities::supports_planned_workouts
@@ -69,9 +76,9 @@
 use std::cmp::Reverse;
 use std::sync::Arc;
 
-use pierre_core::errors::AppResult;
+use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::groups::CoachingGroup;
-use pierre_core::models::{DelegatedConnection, RosterAccess, TenantId};
+use pierre_core::models::{DelegatedConnection, RosterAccess, RosterAthlete, TenantId};
 use pierre_database::RepositoryRegistry;
 use pierre_providers::ai_scope::AiGovernedProvider;
 use pierre_providers::{CoreFitnessProvider, OAuth2Credentials};
@@ -80,11 +87,13 @@ use pierre_services::coach_platform::{
     check_roster_transport, coach_platform, with_request_budget, CoachPlatform,
 };
 use pierre_services::delegated_connections::{
-    coach_roster, coach_session_state, CoachSession, DelegationServices,
+    coach_roster_entry, coach_session_state, CoachSession, DelegationServices,
 };
 use pierre_services::delegated_read::{member_read, CoachReadRefusal, MemberRead};
 use pierre_services::delegation_refusal::Refusal;
 use tracing::info;
+#[cfg(feature = "tools-data")]
+use tracing::warn;
 use uuid::Uuid;
 
 use crate::protocol::auth::AuthService;
@@ -156,6 +165,21 @@ pub fn delegation_services(runtime: &dyn ToolRuntime) -> DelegationServices<'_> 
         notifications,
         purge: runtime.provider_purge(),
     }
+}
+
+/// Whether `error`, met checking the coach's roster before a read the roster
+/// gates ([`CoachPlatform::roster_gates_reads`]), is a failure of Dravr's own
+/// storage (its database or its activity store) rather than the platform's.
+///
+/// The read is refused on it: nothing shows the read through the coach's key
+/// would meet it too, and a live read may already have found the athlete off
+/// the roster when ending the links it dropped failed. A failure of the
+/// platform (a dead key, an outage) lets the read go ahead to meet it again.
+pub(crate) const fn failed_in_storage(error: &AppError) -> bool {
+    matches!(
+        error.code,
+        ErrorCode::DatabaseError | ErrorCode::StorageError
+    )
 }
 
 /// A refusal named `reason`, worded `message`.
@@ -276,6 +300,7 @@ impl AuthService {
                 requester,
                 &reach.athlete_id,
                 reach.seat.coach_tenant,
+                Access::Write,
             )
             .await?
         {
@@ -456,19 +481,24 @@ impl AuthService {
         }))
     }
 
-    /// Whether `coach` coaches the athlete `athlete_id` on `platform`, by
-    /// the coach's roster read under `coach_tenant`, the tenant the coach's
-    /// credential was read under.
+    /// Whether `coach`'s access to the athlete `athlete_id` on `platform`
+    /// serves `access`, by the coach's roster read under `coach_tenant`, the
+    /// tenant the coach's credential was read under.
     ///
-    /// A roster that reports no access for the athlete is read once more,
-    /// live, before the access is refused as unknown: it is never taken for
-    /// a follower's.
+    /// The roster must list the athlete: one served from the cache that does
+    /// not is read once more, live, before it answers
+    /// ([`coach_roster_entry`]). A write needs the coach's account to be the
+    /// athlete's coach; access the platform did not report is read again,
+    /// live, then refused as unknown, never taken for a follower's. A read
+    /// needs only the athlete listed with an access other than none: the
+    /// platform enforces its own read permission on the read.
     async fn coach_access(
         &self,
         platform: &dyn CoachPlatform,
         coach: Uuid,
         athlete_id: &str,
         coach_tenant: TenantId,
+        access: Access,
     ) -> AppResult<Result<(), CoachCalendarRefusal>> {
         let brand = platform.brand();
         let step = platform
@@ -476,61 +506,68 @@ impl AuthService {
             .map_or_else(String::new, |step| format!(" {step}"));
         check_roster_transport(self.runtime().provider_registry(), platform)?;
         let services = delegation_services(self.runtime().as_ref());
-        for refresh in [false, true] {
-            let roster = coach_roster(services, platform, coach, coach_tenant, refresh).await?;
-            let Some(entry) = roster.iter().find(|athlete| athlete.id == athlete_id) else {
-                return Ok(Err(refused(
-                    Refusal::AthleteNotOnRoster.as_str(),
-                    format!(
-                        "This athlete is not on your {brand} roster, so their calendar is not \
-                         yours to write.{step}"
-                    ),
-                )));
-            };
-            match entry.access {
-                Some(RosterAccess::Coach) => return Ok(Ok(())),
-                Some(RosterAccess::Follower) => {
-                    return Ok(Err(refused(
-                        "coach_follower",
-                        format!(
-                            "On {brand} you follow this athlete rather than coach them, so \
-                             {brand} does not let you write their calendar.{step}"
-                        ),
-                    )));
-                }
-                Some(RosterAccess::NoAccess) => {
-                    return Ok(Err(refused(
-                        Refusal::AthleteNoAccess.as_str(),
-                        format!(
-                            "{brand} gives your account no access to this athlete, so their \
-                             calendar is not written.{step}"
-                        ),
-                    )));
-                }
-                None => {}
-            }
+        let settles: fn(&RosterAthlete) -> bool = match access {
+            Access::Write => |athlete| athlete.access.is_some(),
+            #[cfg(feature = "tools-data")]
+            Access::Read => |_| true,
+        };
+        let Some(entry) =
+            coach_roster_entry(services, platform, coach, coach_tenant, athlete_id, settles)
+                .await?
+        else {
+            return Ok(Err(refused(
+                Refusal::AthleteNotOnRoster.as_str(),
+                format!(
+                    "This athlete is not on your {brand} roster, so their calendar is not yours \
+                     to {}.{step}",
+                    access.infinitive()
+                ),
+            )));
+        };
+        match (entry.access, access) {
+            (Some(RosterAccess::NoAccess), _) => Ok(Err(refused(
+                Refusal::AthleteNoAccess.as_str(),
+                format!(
+                    "{brand} gives your account no access to this athlete, so their calendar is \
+                     not {}.{step}",
+                    access.participle()
+                ),
+            ))),
+            (Some(RosterAccess::Follower), Access::Write) => Ok(Err(refused(
+                "coach_follower",
+                format!(
+                    "On {brand} you follow this athlete rather than coach them, so {brand} does \
+                     not let you write their calendar.{step}"
+                ),
+            ))),
+            (None, Access::Write) => Ok(Err(refused(
+                "coach_access_unknown",
+                format!(
+                    "{brand} did not say what access your account has to this athlete, so their \
+                     calendar is not written."
+                ),
+            ))),
+            // A coach writes and reads; any other listed access reads.
+            _ => Ok(Ok(())),
         }
-        Ok(Err(refused(
-            "coach_access_unknown",
-            format!(
-                "{brand} did not say what access your account has to this athlete, so their \
-                 calendar is not written."
-            ),
-        )))
     }
 
     /// The reader `requester`, a human coach, reads `athlete`'s planned
     /// calendar on `backend` with, or why they may not.
     ///
-    /// `athlete_tenant` is the athlete's home tenant. Nothing provider-side
-    /// is read here: the platform enforces its own read permission on the
-    /// read itself, and the caller reacts to its refusal
+    /// `athlete_tenant` is the athlete's home tenant. The only provider-side
+    /// read here is the coach's roster, on a platform whose roster gates
+    /// reads; a roster the platform cannot serve refuses nothing, and a
+    /// failure of Dravr's own storage while checking it is returned
+    /// ([`failed_in_storage`]). The platform enforces its own read permission
+    /// on the read itself, and the caller reacts to its refusal
     /// ([`Self::react_to_coach_refusal`]). The reader is wrapped in the
     /// transport gate the athlete's own read goes through.
     ///
     /// # Errors
     ///
-    /// Returns a repository error, or the error of building the reader.
+    /// Returns a repository or storage error, the roster check's included, or
+    /// the error of building the reader.
     #[cfg(feature = "tools-data")]
     pub(crate) async fn coach_planned_reader(
         &self,
@@ -568,6 +605,31 @@ impl AuthService {
             Ok(reach) => reach,
             Err(refusal) => return Ok(Err(refusal)),
         };
+        if platform.roster_gates_reads() {
+            match self
+                .coach_access(
+                    platform,
+                    requester,
+                    &reach.athlete_id,
+                    reach.seat.coach_tenant,
+                    Access::Read,
+                )
+                .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(refusal)) => return Ok(Err(refusal)),
+                Err(e) if failed_in_storage(&e) => return Err(e),
+                // A roster the platform could not serve shows nothing either
+                // way: the read meets the same failure and reacts to it, as a
+                // dead coach key flagging the coach.
+                Err(e) => warn!(
+                    coach_user_id = %requester,
+                    provider = platform.backend(),
+                    error = %e,
+                    "Coach planned read goes ahead: the platform could not serve the coach's roster"
+                ),
+            }
+        }
         // No consent of its own: the athlete shares their training with this
         // coach (`coach_sharing_consent`), which the reach and the plan scope
         // both held. `calendar_write` (a write) and `wellness_read` (health
@@ -729,7 +791,6 @@ fn unreadable_link(
 
 #[cfg(test)]
 mod tests {
-    use pierre_core::models::RosterAthlete;
     use pierre_services::trainingpeaks_accounts::EmailBinding;
 
     use super::*;
@@ -800,6 +861,31 @@ mod tests {
                 .contains("Settings, Data providers, then Intervals.icu"),
             "the refusal names where to link the coach's own account: {}",
             words.message
+        );
+    }
+
+    #[test]
+    fn only_a_failure_of_dravrs_own_storage_closes_the_roster_gate() {
+        assert!(
+            failed_in_storage(&AppError::database("connection reset")),
+            "bug: a database failure lets a read the roster gates go ahead unchecked"
+        );
+        assert!(
+            failed_in_storage(&AppError::new(
+                ErrorCode::StorageError,
+                "activity store unreachable"
+            )),
+            "bug: an activity-store failure lets a read the roster gates go ahead unchecked"
+        );
+        // The platform's own failures, which the read through the same key
+        // meets again: the dead key it flags the coach for, an outage.
+        assert!(
+            !failed_in_storage(&Refusal::ReconnectNeeded.error(None)),
+            "bug: a dead coach key keeps the read from flagging the coach"
+        );
+        assert!(
+            !failed_in_storage(&AppError::external_service("intervals_icu", "HTTP 503")),
+            "bug: a platform outage is taken for Dravr's own failure"
         );
     }
 

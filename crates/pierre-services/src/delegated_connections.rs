@@ -51,7 +51,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use dravr_tronc::dates::Timestamp;
-use pierre_cache::{Cache, CacheKey, CacheResource};
+use pierre_cache::Cache;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::groups::CoachingGroup;
 use pierre_core::models::{
@@ -71,13 +71,16 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::coach_consents::{link_offer, require_app_for_grant, set_coach_consents, ConsentChange};
-use crate::coach_platform::{coach_platform, CoachPlatform, RosterRead};
+use crate::coach_platform::{coach_platform, CoachPlatform};
 use crate::delegated_link_states::{assess, shares_with_coach, Assessed, LinkState};
 use crate::delegated_read::{holds_own_connection, own_platform_ids, OwnLogins};
 use crate::delegation_refusal::Refusal;
 use crate::provider_connected::{self, ConnectVia, ProviderConnected};
 use crate::provider_notice::notice_in_force;
 use crate::trainingpeaks_accounts::{email_binding, link_binding, EmailBinding};
+
+mod roster;
+pub use roster::{coach_roster, coach_roster_entry, forget_coach_roster, roster_cache_key};
 
 /// One athlete on the coach's roster, as the linking picker shows it.
 #[derive(Debug, Clone)]
@@ -134,133 +137,6 @@ pub fn person_name(user: &User) -> String {
         .filter(|name| !name.is_empty())
         .unwrap_or(&user.email)
         .to_owned()
-}
-
-/// The athletes on the coach's `platform` roster, read through the coach's
-/// own stored credential in `coach_tenant`.
-///
-/// Refused, with its reason, until the coach has a live connection of their
-/// own whose account the platform accepts for a roster
-/// ([`CoachPlatform::read_roster`]: a coach account whose email is the
-/// coach's verified Dravr email) and has accepted the platform's current
-/// notice where one is in force. The roster is cached for ten minutes per
-/// coach, tenant and platform, and served from the cache only once the
-/// platform says nothing is left to learn by reading it live
-/// ([`CoachPlatform::serves_cached_roster`]). `refresh` reads it live too.
-/// Only a roster read through a bound account is cached; the cache is
-/// dropped whenever the coach's credential is stored anew or cleared
-/// ([`forget_coach_roster`]).
-///
-/// A live read also ends every live link, proposed or confirmed, the coach
-/// holds on the platform for an athlete the roster no longer lists, telling
-/// both sides as [`end_off_roster`] does, before the roster is returned: what
-/// the coach reads and what the member is asked agree. A roster served from
-/// the cache ends nothing.
-///
-/// # Errors
-///
-/// Returns an invalid-input error carrying the refusal reason, the provider
-/// error when the roster cannot be read, or a repository error.
-pub async fn coach_roster(
-    services: DelegationServices<'_>,
-    platform: &dyn CoachPlatform,
-    coach_user_id: Uuid,
-    coach_tenant: TenantId,
-    refresh: bool,
-) -> AppResult<Vec<RosterAthlete>> {
-    let repos = services.repos;
-    let (token, recorded_role) =
-        coach_session(repos, platform, coach_user_id, coach_tenant).await?;
-    let key = roster_cache_key(coach_user_id, coach_tenant, platform.backend());
-    if !refresh && platform.serves_cached_roster(recorded_role) {
-        match services.cache.get::<Vec<RosterAthlete>>(&key).await {
-            Ok(Some(athletes)) => return Ok(athletes),
-            Ok(None) => {}
-            Err(e) => warn!(
-                user_id = %coach_user_id,
-                provider = platform.backend(),
-                error = %e,
-                "Coach roster cache read failed; reading the roster live"
-            ),
-        }
-    }
-
-    let athletes = platform
-        .read_roster(RosterRead {
-            repos,
-            purge: services.purge.as_ref(),
-            registry: services.registry,
-            coach_user_id,
-            coach_tenant,
-            token: &token,
-            recorded_role,
-        })
-        .await?;
-    end_off_coach_roster(
-        repos,
-        services.purge,
-        services.notifications,
-        platform,
-        coach_user_id,
-        coach_tenant,
-        &athletes,
-    )
-    .await?;
-    if let Err(e) = services
-        .cache
-        .set(
-            &key,
-            &athletes,
-            CacheResource::ProviderRoster.recommended_ttl(),
-        )
-        .await
-    {
-        warn!(
-            user_id = %coach_user_id,
-            provider = platform.backend(),
-            error = %e,
-            "Coach roster cache write failed; the next read goes live"
-        );
-    }
-    Ok(athletes)
-}
-
-/// The key the coach's `backend` roster is cached under in `coach_tenant`.
-#[must_use]
-pub fn roster_cache_key(coach_user_id: Uuid, coach_tenant: TenantId, backend: &str) -> CacheKey {
-    CacheKey::new(
-        coach_tenant,
-        coach_user_id,
-        backend.to_owned(),
-        CacheResource::ProviderRoster,
-    )
-}
-
-/// Drop the roster cached for `coach_user_id`'s `backend` credential in
-/// `coach_tenant`.
-///
-/// Called when the credential it was read through was stored anew (another
-/// login or key, possibly to another account) or cleared.
-///
-/// Best-effort: a failure is logged, and the stale roster ages out with its
-/// ten-minute lifetime.
-pub async fn forget_coach_roster(
-    cache: &Cache,
-    coach_user_id: Uuid,
-    coach_tenant: TenantId,
-    backend: &str,
-) {
-    if let Err(e) = cache
-        .invalidate(&roster_cache_key(coach_user_id, coach_tenant, backend))
-        .await
-    {
-        warn!(
-            user_id = %coach_user_id,
-            provider = backend,
-            error = %e,
-            "Coach roster cache could not be dropped; it ages out on its own"
-        );
-    }
 }
 
 /// The coach's stored `platform` credential, once every precondition the
@@ -578,8 +454,16 @@ pub async fn propose(
     {
         return Err(AppError::not_found("Group member"));
     }
-    let roster = coach_roster(services, platform, coach_user_id, coach_tenant, false).await?;
-    let Some(entry) = roster.into_iter().find(|a| a.id == athlete) else {
+    let Some(entry) = coach_roster_entry(
+        services,
+        platform,
+        coach_user_id,
+        coach_tenant,
+        athlete,
+        |_| true,
+    )
+    .await?
+    else {
         return Err(Refusal::AthleteNotOnRoster.error(Some(platform)));
     };
     // A sharing member's own session carrying the roster athlete's id is

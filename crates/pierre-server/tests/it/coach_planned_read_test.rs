@@ -86,6 +86,8 @@ struct Hit {
 #[derive(Clone, Default)]
 struct Api {
     hits: Arc<Mutex<Vec<Hit>>>,
+    /// The athlete ids the coach's roster lists beside the coach's own.
+    roster: Arc<Mutex<Vec<String>>>,
     /// Athletes the coach's key may no longer read: their calendar answers
     /// 403, as Intervals.icu answers for an athlete off the coach's roster.
     off_roster: Arc<Mutex<HashSet<String>>>,
@@ -129,6 +131,25 @@ impl Api {
             .filter(|h| h.path.starts_with("/api/v1/athlete/"))
             .collect()
     }
+
+    /// List `athlete` on the coach's roster, as an athlete who lets the
+    /// coach's apps reach their data is listed.
+    fn list(&self, athlete: &str) {
+        self.roster.lock().unwrap().push(athlete.to_owned());
+    }
+
+    /// Leave `athlete` off the coach's roster, as Intervals.icu leaves an
+    /// athlete who keeps app access to themselves.
+    fn unlist(&self, athlete: &str) {
+        self.roster.lock().unwrap().retain(|id| id != athlete);
+    }
+
+    fn roster_reads(&self) -> usize {
+        self.hits()
+            .iter()
+            .filter(|h| h.path == "/api/v1/athletes")
+            .count()
+    }
 }
 
 type Answer = (StatusCode, Json<Value>);
@@ -148,6 +169,24 @@ fn calendar() -> Value {
         { "id": 46, "category": "WORKOUT", "name": "Coach draft", "type": "Ride",
           "hide_from_athlete": true, "start_date_local": "2026-10-01T00:00:00" }
     ])
+}
+
+/// The coach's roster: their own entry, whose email binds the key to the
+/// coach, and each athlete listed, with Coach access.
+async fn athletes_route(State(api): State<Api>, headers: HeaderMap) -> Answer {
+    if !api.record("/api/v1/athletes".to_owned(), &headers) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({})));
+    }
+    let mut roster = vec![json!({ "id": COACH_ATHLETE, "name": "Casey", "email": COACH_EMAIL })];
+    roster.extend(api.roster.lock().unwrap().iter().map(|athlete| {
+        json!({
+            "id": athlete,
+            "name": "Roster Name",
+            "email": format!("{athlete}@planned-read.test"),
+            "icu_permission": "WRITE",
+        })
+    }));
+    (StatusCode::OK, Json(Value::Array(roster)))
 }
 
 async fn events_route(
@@ -199,6 +238,7 @@ async fn activities_route(
 
 async fn spawn_api(api: Api) -> String {
     let app = Router::new()
+        .route("/api/v1/athletes", get(athletes_route))
         .route("/api/v1/athlete/{athlete}/events", get(events_route))
         .route(
             "/api/v1/athlete/{athlete}/activities",
@@ -386,12 +426,13 @@ impl World {
             .unwrap();
     }
 
-    /// A member of the coach's group named `name`, sharing with the coach
-    /// and linked as roster athlete `athlete` through the coach's key, with
-    /// calendar writes left off.
+    /// A member of the coach's group named `name`, sharing with the coach,
+    /// on the coach's roster and linked as roster athlete `athlete` through
+    /// the coach's key, with calendar writes left off.
     async fn athlete(&self, name: &str, athlete: &str) -> Person {
         let member = person(&self.res, &format!("{athlete}@planned-read.test"), name).await;
         self.join(&self.group, member, true).await;
+        self.api.list(athlete);
         self.link(self.coach, &self.group, member, athlete).await;
         member
     }
@@ -745,6 +786,102 @@ async fn an_athlete_off_the_coachs_roster_ends_the_link_on_the_read() {
     assert!(w.api.calendar_calls().is_empty(), "{:?}", w.api.hits());
 }
 
+/// An athlete who keeps app access to themselves on Intervals.icu drops off
+/// the coach's roster while their calendar still answers the coach's key: the
+/// read is refused before any call, and the live roster read ends the link.
+#[tokio::test]
+async fn a_linked_athlete_the_roster_no_longer_lists_is_not_read_and_the_link_ends() {
+    let w = World::new().await;
+    let gale = w.athlete("Gale Gone", "i241").await;
+    w.api.unlist("i241");
+
+    let (refusal, refused) = w.coach_reads("Gale").await;
+    assert!(refused, "{refusal}");
+    assert_eq!(reason(&refusal), "athlete_not_on_roster", "{refusal}");
+    assert!(
+        error_text(&refusal).contains("not yours to read"),
+        "{refusal}"
+    );
+    assert!(
+        w.api.calendar_calls().is_empty(),
+        "bug: a calendar the roster no longer lists was read: {:?}",
+        w.api.hits()
+    );
+    assert!(
+        !w.linked(gale).await,
+        "the live roster read ends a link whose athlete it no longer lists"
+    );
+}
+
+/// The athlete's own read through their link is gated the same way: the
+/// coach's key reads nothing of an athlete its roster no longer lists.
+#[tokio::test]
+async fn an_athletes_own_read_through_a_link_the_roster_no_longer_lists_ends_it() {
+    let w = World::new().await;
+    let gale = w.athlete("Gale Gone", "i242").await;
+    w.api.unlist("i242");
+
+    let (refusal, refused) = w
+        .call(
+            gale,
+            json!({ "start_date": "2026-09-28", "end_date": "2026-10-04" }),
+        )
+        .await;
+    assert!(refused, "{refusal}");
+    assert!(
+        refusal.to_string().contains("has ended"),
+        "the athlete is told the link ended: {refusal}"
+    );
+    assert!(
+        w.api.calendar_calls().is_empty(),
+        "bug: a calendar the roster no longer lists was read: {:?}",
+        w.api.hits()
+    );
+    assert!(
+        !w.linked(gale).await,
+        "bug: the live roster read left standing a link whose athlete it no longer lists"
+    );
+}
+
+/// An athlete who connects Intervals.icu themselves but keeps app access to
+/// themselves is off the coach's roster, so the coach's key reads nothing of
+/// theirs. Once they let the coach's apps in, the next read goes through at
+/// once: the cached roster that left them out is read again, live, never
+/// served for its ten minutes.
+#[tokio::test]
+async fn an_own_connection_athlete_off_the_roster_is_read_once_they_let_the_coach_in() {
+    let w = World::new().await;
+    own_connection(&w, "Rory Offroster", "i233", true).await;
+    w.api.unlist("i233");
+
+    let (refusal, refused) = w.coach_reads("Rory").await;
+    assert!(refused, "{refusal}");
+    assert_eq!(reason(&refusal), "athlete_not_on_roster", "{refusal}");
+    assert!(
+        w.api.calendar_calls().is_empty(),
+        "bug: a calendar the roster does not list was read: {:?}",
+        w.api.hits()
+    );
+    let reads = w.api.roster_reads();
+    assert!(reads > 0, "the refusal came from the roster");
+
+    w.api.list("i233");
+    let (payload, refused) = w.coach_reads("Rory").await;
+    assert!(!refused, "bug: the cached roster still refused: {payload}");
+    assert!(
+        read(&payload).contains(&workout(
+            "2026-10-01",
+            "Hidden from athlete: Coach draft",
+            Some("i102")
+        )),
+        "the coach's key reads the calendar once the roster lists the athlete: {payload}"
+    );
+    assert!(
+        w.api.roster_reads() > reads,
+        "the cached roster that left the athlete out was read again, live"
+    );
+}
+
 #[tokio::test]
 async fn a_dead_coach_key_flags_the_coach_and_the_next_read_names_the_reconnect() {
     let w = World::new().await;
@@ -783,11 +920,13 @@ async fn a_dead_coach_key_flags_the_coach_and_the_next_read_names_the_reconnect(
 // ════════════════════════════════════════════════════════════════════════
 
 /// A coached member who connects Intervals.icu with a key of their own, as
-/// account `athlete`: no link, and no calendar-write consent.
+/// account `athlete`, on the coach's roster: no link, and no calendar-write
+/// consent.
 async fn own_connection(w: &World, name: &str, athlete: &str, shares: bool) -> Person {
     let member = person(&w.res, &format!("{athlete}@planned-read.test"), name).await;
     w.join(&w.group, member, shares).await;
     connect_intervals(w.repos(), member, &format!("{athlete}-own-key"), athlete).await;
+    w.api.list(athlete);
     member
 }
 

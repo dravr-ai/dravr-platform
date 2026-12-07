@@ -132,6 +132,15 @@ pub trait CoachPlatform: Send + Sync {
         false
     }
 
+    /// Whether the coach's credential reads an athlete only while the
+    /// coach's roster lists them, so every read through it checks the roster
+    /// first ([`crate::delegated_connections::coach_roster_entry`]). Where
+    /// the roster is the only place an athlete's leave shows, a read the
+    /// platform still answers proves nothing. None does unless it says so.
+    fn roster_gates_reads(&self) -> bool {
+        false
+    }
+
     /// What the athlete does on the platform to make the coach's account
     /// their coach, in words a refusal ends with; `None` where the platform
     /// names no such step.
@@ -306,8 +315,18 @@ impl CoachPlatform for IntervalsIcuPlatform {
         true
     }
 
+    // An athlete lets their coaches' apps reach their data on Intervals.icu
+    // (Settings, Apps, "Who can access your data using apps"; "Only
+    // yourself" by default). The roster a coach's key lists leaves out every
+    // athlete who has not, while reads at those athletes' paths still answer.
+    fn roster_gates_reads(&self) -> bool {
+        true
+    }
+
     // Intervals.icu has no API that makes a coach: the athlete picks the
     // Coach role for the coach on their Athletes page (Follower only reads).
+    // LIMITATION(registre#2037): `coach_access_step` names the Coach role only, never the
+    // app-access setting that keeps an athlete off the roster a coach's key lists.
     fn coach_access_step(&self) -> Option<String> {
         Some(
             "On Intervals.icu, the athlete opens intervals.icu/athletes, clicks you and picks \
