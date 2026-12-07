@@ -20,6 +20,7 @@ import {
   describeApiError,
   isSignInPhaseLive,
   refusalReason,
+  signInAnswerLost,
   signInTurnedDown,
   useAbortOnClose,
   useSignInAttempt,
@@ -36,6 +37,8 @@ import {
   SCIOTTE_LOGIN_FLOW_EXPIRED,
   SCIOTTE_LOGIN_PRESETS,
   SCIOTTE_NUMBER_MATCH_REPOLL_MS,
+  SCIOTTE_RESUME_WINDOW_MS,
+  SCIOTTE_STEP_IN_PROGRESS,
   SCIOTTE_ANOTHER_WAY_OPTION,
   loginIdentifierField,
   providerGlyphInk,
@@ -44,6 +47,7 @@ import {
 } from '@pierre/shared-constants';
 import type { BrowserSigninCatalog, SciotteLoginResponse, SciotteTarget } from '@pierre/shared-types';
 import { parseLinkToken } from '../utils/tokenLink';
+import { holdReload } from '../utils/reloadHold';
 
 /** The takeover's viewer (ADR-034): loaded only when a robot check parks a sign-in. */
 const TakeoverViewer = lazy(() => import('./takeover/TakeoverViewer'));
@@ -480,6 +484,11 @@ export default function SciotteLoginModal({
   // The athlete asked to leave the number match for another method; it is
   // sent once no poll is in flight, since a poll holds the flow meanwhile.
   const [anotherWayAsked, setAnotherWayAsked] = useState(false);
+  // A phone-wait step lost its answer (the phone dropped the request when
+  // the athlete left the tab to approve): the window looks again, each loss
+  // a new token, until SCIOTTE_RESUME_WINDOW_MS after the first.
+  const [resumeLook, setResumeLook] = useState<number | null>(null);
+  const resume = useRef({ since: null as number | null, looks: 0 });
 
   // 2FA option selection
   const handleSelectTwoFactor = useCallback(
@@ -493,6 +502,8 @@ export default function SciotteLoginModal({
       const signal = beginRequest();
       try {
         const data = await oauthApi.sciotteSelect2FA(optionId, { signal, attemptId: attemptId() });
+        resume.current.since = null;
+        setResumeLook(null);
 
         if (data.status === 'connected') {
           setPhase('success');
@@ -522,6 +533,8 @@ export default function SciotteLoginModal({
             ? t('shell.sciotteTapMatchingNumber')
             : t('shell.sciotteApproveOnPhone'));
           if (optionId === 'poll') setPollRound((round) => round + 1);
+          // A prompt still showing no number has no poll of its own.
+          if (optionId === 'poll' && !isRealNumber) setResumeLook((resume.current.looks += 1));
         } else {
           // The provider's refusal is in its own words and in English; the
           // modal words it in the user's language, as the hosted pages do.
@@ -530,6 +543,17 @@ export default function SciotteLoginModal({
         }
       } catch (err) {
         if (signal.aborted) return;
+        // The step waits on the athlete's phone, and its answer was lost on
+        // the way, not refused: it may still run on the server, or have
+        // ended there. The window stays where it is and looks again.
+        const waitsOnPhone = optionId === 'poll' || optionId === 'app';
+        if (waitsOnPhone && signInAnswerLost(err, SCIOTTE_STEP_IN_PROGRESS)) {
+          const since = (resume.current.since ??= Date.now());
+          if (Date.now() - since < SCIOTTE_RESUME_WINDOW_MS) {
+            setResumeLook((resume.current.looks += 1));
+            return;
+          }
+        }
         setError(continuationError(err));
         setPhase('error');
       } finally {
@@ -559,6 +583,50 @@ export default function SciotteLoginModal({
     );
     return () => clearTimeout(timer);
   }, [phase, matchNumber, pollRound, anotherWayAsked]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The window is open on a phone wait. A closed window keeps its last
+  // phase until it opens again, and has nothing to look for.
+  const waitingOnPhone = isOpen && (phase === 'number-match' || phase === 'waiting-approval');
+
+  // Look again after a lost answer: SCIOTTE_NUMBER_MATCH_REPOLL_MS later, or
+  // at once when the athlete comes back to the tab, since a hidden tab's
+  // timers barely run. One look per loss; its own answer or loss decides
+  // what follows.
+  useEffect(() => {
+    if (resumeLook === null || !waitingOnPhone) return undefined;
+    let sent = false;
+    const look = () => {
+      if (sent) return;
+      sent = true;
+      void handleSelectTwoFactor('poll');
+    };
+    const timer = setTimeout(look, SCIOTTE_NUMBER_MATCH_REPOLL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') look();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [resumeLook, waitingOnPhone]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Outside the phone wait nothing is left to look again for.
+  useEffect(() => {
+    if (waitingOnPhone) return;
+    resume.current.since = null;
+    setResumeLook(null);
+  }, [waitingOnPhone]);
+
+  // A sign-in running or parked on the server, or in the extension's tab,
+  // belongs to this page: a new
+  // build waits for it rather than reloading under it. So does the failure
+  // it ended on, which offers the athlete another way in: a reload would
+  // close the window and take the offer with it.
+  useEffect(
+    () => (isOpen && (isSignInPhaseLive(phase) || phase === 'browser' || phase === 'error') ? holdReload() : undefined),
+    [isOpen, phase]
+  );
 
   // Another method, once asked for: sent when no poll is in flight. A poll
   // holds the flow while it looks, so a step sent beside it would be refused;

@@ -11,6 +11,7 @@ import userEvent from '@testing-library/user-event';
 import ServiceWorkerUpdatePrompt from '../ServiceWorkerUpdatePrompt';
 import { Input } from '../ui/Input';
 import { typedTextWouldBeLost } from '../../utils/typedText';
+import { holdReload } from '../../utils/reloadHold';
 
 const sw = vi.hoisted(() => ({
   needRefresh: false,
@@ -19,12 +20,20 @@ const sw = vi.hoisted(() => ({
   // What the plugin calls once the new worker controls the page, in every tab
   // that was told a build is waiting — not only the tab that took it.
   onNeedReload: undefined as (() => void) | undefined,
+  // What the plugin calls with the registration once the worker is registered.
+  onRegisteredSW: undefined as
+    | ((scriptUrl: string, registration: ServiceWorkerRegistration | undefined) => void)
+    | undefined,
 }));
 const auth = vi.hoisted(() => ({ isAuthenticated: true }));
 
 vi.mock('virtual:pwa-register/react', () => ({
-  useRegisterSW: (options: { onNeedReload?: () => void }) => {
+  useRegisterSW: (options: {
+    onNeedReload?: () => void;
+    onRegisteredSW?: (scriptUrl: string, registration: ServiceWorkerRegistration | undefined) => void;
+  }) => {
     sw.onNeedReload = options.onNeedReload;
+    sw.onRegisteredSW = options.onRegisteredSW;
     return {
       needRefresh: [sw.needRefresh, sw.setNeedRefresh],
       updateServiceWorker: sw.updateServiceWorker,
@@ -121,6 +130,55 @@ describe('ServiceWorkerUpdatePrompt', () => {
     rerender(<ServiceWorkerUpdatePrompt />);
     expect(sw.updateServiceWorker).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('sw-update-prompt')).toBeNull();
+  });
+
+  // A reload under a provider sign-in parked on a phone prompt ends it: the
+  // athlete would be answering a prompt for a sign-in nobody waits on.
+  it('leaves a waiting build alone during a provider sign-in, and takes it after', () => {
+    sw.needRefresh = true;
+    const release = holdReload();
+    render(<ServiceWorkerUpdatePrompt />);
+    expect(sw.updateServiceWorker).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('sw-update-prompt')).toBeNull();
+
+    act(() => release());
+    expect(sw.updateServiceWorker).toHaveBeenCalledTimes(1);
+    expect(sw.updateServiceWorker).toHaveBeenCalledWith(true);
+  });
+
+  it('does not reload under a provider sign-in when another tab took the build', () => {
+    sw.needRefresh = true;
+    const release = holdReload();
+    render(<ServiceWorkerUpdatePrompt />);
+
+    act(() => sw.onNeedReload?.());
+    expect(reload).not.toHaveBeenCalled();
+
+    act(() => release());
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  // A download cut short as the page loaded left a phone on a twelve-day-old
+  // build for a whole visit (carnet#2030): nothing asked again.
+  it('asks for a newer build each time the athlete comes back to the tab', () => {
+    const update = vi.fn(() => Promise.resolve());
+    render(<ServiceWorkerUpdatePrompt />);
+    sw.onRegisteredSW?.('/sw.js', { update } as unknown as ServiceWorkerRegistration);
+
+    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(update).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks for nothing while the tab is hidden', () => {
+    const update = vi.fn(() => Promise.resolve());
+    render(<ServiceWorkerUpdatePrompt />);
+    sw.onRegisteredSW?.('/sw.js', { update } as unknown as ServiceWorkerRegistration);
+
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(update).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
   });
 
   it('keeps the old build when the athlete answers later', () => {

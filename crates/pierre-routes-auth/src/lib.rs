@@ -146,10 +146,14 @@ mod sciotte_rejection;
 #[cfg(feature = "provider-sciotte")]
 mod sciotte_session_reuse;
 #[cfg(feature = "provider-sciotte")]
+mod sciotte_step_hold;
+#[cfg(feature = "provider-sciotte")]
 mod sciotte_takeover;
 /// The notice precondition a provider sign-in passes
 #[cfg(feature = "provider-sciotte")]
 mod sciotte_terms;
+#[cfg(feature = "provider-sciotte")]
+mod sciotte_two_factor;
 mod short_link;
 #[cfg(feature = "provider-sciotte")]
 pub mod sign_in_follow_up;
@@ -590,7 +594,7 @@ impl AuthRoutes {
             )
             .route(
                 "/api/providers/sciotte/select-2fa",
-                post(sciotte::handle_sciotte_select_2fa),
+                post(sciotte_two_factor::handle_sciotte_select_2fa),
             )
             .route(
                 "/api/providers/sciotte/submit-otp",

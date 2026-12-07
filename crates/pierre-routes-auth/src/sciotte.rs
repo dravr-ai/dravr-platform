@@ -45,6 +45,7 @@ pub(crate) use crate::sciotte_login_step::LoginStep;
 use crate::sciotte_prefetch::spawn_activity_prefetch;
 use crate::sciotte_rejection::{log_sign_in_succeeded, sign_in_refused};
 use crate::sciotte_session_reuse::{stored_session_use, StoredSessionUse};
+use crate::sciotte_step_hold::forget_step;
 use crate::sciotte_takeover::takeover_required;
 use crate::sign_in_follow_up::forget_refusals;
 use crate::sign_in_grant::{connected_response, replace_dead_grant};
@@ -284,7 +285,7 @@ fn login_flow_expired() -> AppError {
 /// failure ends the attempt, and both login UIs send the athlete back to the
 /// credential screen, so the flow is forgotten and the next login does not
 /// inherit an id the service reaps.
-async fn continuation_failure(
+pub(crate) async fn continuation_failure(
     resources: &AuthRoutesContext,
     user_id: Uuid,
     tenant_id: Uuid,
@@ -349,15 +350,6 @@ pub(crate) struct SciotteLoginRequest {
 
 fn default_target() -> String {
     "strava".to_owned()
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct SciotteSelectTwoFactorRequest {
-    pub option_id: String,
-    /// The sign-in window's attempt id, which a cancel names
-    /// (`POST /api/providers/sciotte/cancel`); see [`crate::sciotte_cancel`].
-    #[serde(default)]
-    pub attempt_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -965,6 +957,7 @@ pub(crate) async fn handle_sciotte_login(
     // fresh flow_id for it, and an id inherited from an abandoned 2FA would
     // name a flow the service has already reaped.
     forget_remote_flow(&resources.cache, tenant_id, user_id).await;
+    forget_step(&resources.cache, tenant_id, user_id).await;
 
     let provider = backend;
 
@@ -1040,66 +1033,6 @@ pub(crate) async fn handle_sciotte_login(
             attempt: attempt.as_ref(),
             method: request.method,
             account: &request.email,
-        },
-        link_context.as_ref(),
-    )
-    .await
-}
-
-/// Select a 2FA method for a pending login
-pub(crate) async fn handle_sciotte_select_2fa(
-    State(resources): State<AuthRoutesContext>,
-    headers: HeaderMap,
-    Json(request): Json<SciotteSelectTwoFactorRequest>,
-) -> Result<Response, AppError> {
-    let (user_id, tenant_id, link_context) = authenticate(
-        &resources,
-        &headers,
-        Some("choose a provider sign-in's second factor"),
-    )
-    .await?;
-    let attempt = StepAttempt::of_step(tenant_id, user_id, request.attempt_id.as_deref())?;
-    refuse_cancelled_attempt(&resources.cache, attempt.as_ref()).await?;
-
-    // ADR-021: the parked browser lives on the dedicated service; resume the
-    // flow by its server-minted flow_id, which is also the only thing tying
-    // that browser to this caller (see `require_remote_flow`). The remembered
-    // provider names the platform for a *system* failure alert.
-    let (flow_id, provider) = require_remote_flow(&resources.cache, tenant_id, user_id).await?;
-    let remote = resources.provider_registry.require_sciotte_login_client()?;
-    info!(user_id = %user_id, option = %request.option_id, "Selecting session sign-in 2FA method (remote service)");
-    let result = remote
-        .select_2fa_keyed(
-            &request.option_id,
-            &flow_id,
-            attempt.as_ref().map(StepAttempt::cancel_key),
-        )
-        .await;
-    refuse_cancelled_outcome(&resources.cache, remote, attempt.as_ref(), Some(&flow_id)).await?;
-    let outcome = match result {
-        Ok(outcome) => outcome,
-        Err(e) => {
-            return continuation_failure(
-                &resources,
-                user_id,
-                tenant_id,
-                &provider,
-                "two_factor",
-                &to_app_error(e),
-            )
-            .await;
-        }
-    };
-    remote_login_to_response(
-        outcome,
-        remote,
-        &resources,
-        user_id,
-        tenant_id,
-        LoginStep::Continuation {
-            provider: &provider,
-            attempt: attempt.as_ref(),
-            flow_id: &flow_id,
         },
         link_context.as_ref(),
     )

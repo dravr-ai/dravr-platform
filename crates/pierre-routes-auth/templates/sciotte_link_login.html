@@ -163,6 +163,9 @@
                 // `details.reason` of a sign-in that could not complete for a
                 // reason that is not the athlete's credentials.
                 signInUnavailableReason: "{{SIGN_IN_UNAVAILABLE_REASON}}",
+                // `details.reason` of the refusal a step gets while another
+                // runs on the same sign-in: nothing failed.
+                stepInProgressReason: "{{STEP_IN_PROGRESS_REASON}}",
                 // A failed sign-in may fall back to the provider's OAuth (a
                 // provider with one, a seat free, not a history copy).
                 oauthFallback: {{OAUTH_FALLBACK}},
@@ -559,6 +562,36 @@
                 event.currentTarget.disabled = true;
             });
 
+            // A step that waits on the athlete's phone can lose its answer:
+            // the phone drops the request when they leave for the prompt, or
+            // the step sent before it still runs. The sign-in is not over, so
+            // the page looks again, shortly or when they come back to it.
+            const LOOK_AGAIN_MS = 2000;
+            const LOOK_AGAIN_WINDOW_MS = 6 * 60 * 1000;
+            let answerLostSince = 0;
+            let lookAgainTimer = null;
+
+            function answerLost(optionId, failure) {
+                if (optionId !== 'poll' && optionId !== 'app') return false;
+                const lost = !failure
+                    || failure.reason === CONFIG.stepInProgressReason
+                    || failure.status === 502
+                    || failure.status === 504;
+                if (!lost) return false;
+                if (!answerLostSince) answerLostSince = Date.now();
+                return Date.now() - answerLostSince < LOOK_AGAIN_WINDOW_MS;
+            }
+
+            function lookAgainNow() {
+                clearTimeout(lookAgainTimer);
+                lookAgainTimer = null;
+                selectTwoFactor('poll');
+            }
+
+            document.addEventListener('visibilitychange', () => {
+                if (lookAgainTimer !== null && document.visibilityState === 'visible') lookAgainNow();
+            });
+
             async function selectTwoFactor(optionId) {
                 clearError();
                 if (optionId === 'app') {
@@ -571,8 +604,17 @@
                     const data = await callApi('/api/providers/sciotte/select-2fa', {
                         option_id: optionId,
                     });
+                    answerLostSince = 0;
                     handleLoginResponse(data);
                 } catch (err) {
+                    if (answerLost(optionId, err.failure)) {
+                        clearTimeout(lookAgainTimer);
+                        lookAgainTimer = setTimeout(lookAgainNow, LOOK_AGAIN_MS);
+                        return;
+                    }
+                    // The sign-in ended: the next one's first lost answer
+                    // opens its own window.
+                    answerLostSince = 0;
                     showFailure(err.failure);
                 }
             }

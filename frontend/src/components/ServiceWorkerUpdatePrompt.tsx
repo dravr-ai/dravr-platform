@@ -4,11 +4,15 @@
 // ABOUTME: Takes a waiting build by itself, and asks first only when typed text would be lost
 // ABOUTME: autoUpdate reloaded the tab under whoever was typing, losing the unsent message
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { useTranslation } from '@pierre/i18n';
 import { useAuth } from '../hooks/useAuth';
 import { typedTextWouldBeLost } from '../utils/typedText';
+import { reloadHeld, subscribeReloadHold } from '../utils/reloadHold';
+
+/** How often an open tab asks whether a newer build exists. */
+const UPDATE_CHECK_EVERY_MS = 30 * 60 * 1000;
 
 /**
  * The "a new version is ready" strip, and the rule for when it is needed.
@@ -30,6 +34,17 @@ import { typedTextWouldBeLost } from '../utils/typedText';
  * asks nor reloads over the credentials being typed; the build is taken when
  * the session opens and the form is gone.
  *
+ * A provider sign-in running or parked on the server holds the reload back
+ * the same way, without asking, and so does the failure it ended on, which
+ * offers another way in: the page takes the build once the sign-in has
+ * connected or its window is closed.
+ *
+ * The browser looks for a newer build when the page loads. A download cut
+ * short then (a phone leaving for its Google sign-in) left the old build in
+ * place for the whole visit, twelve days old in the case that showed it
+ * (carnet#2030). So an open tab asks again each time the athlete comes back
+ * to it, and every UPDATE_CHECK_EVERY_MS while it stays open.
+ *
  * A waiting build is shared by every open tab, and the moment one tab takes it
  * the new worker controls them all. A tab holding typed text does not reload
  * under that either: it keeps asking, and its reload button reloads the page
@@ -45,12 +60,17 @@ export default function ServiceWorkerUpdatePrompt() {
   // This tab asked for the build itself, so the reload that follows is wanted
   // whatever is typed: either nothing was, or the athlete pressed reload.
   const takenHere = useRef(false);
+  const held = useSyncExternalStore(subscribeReloadHold, reloadHeld);
+  const registration = useRef<ServiceWorkerRegistration | null>(null);
   const {
     needRefresh: [needRefresh, setNeedRefresh],
     updateServiceWorker,
   } = useRegisterSW({
+    onRegisteredSW(_scriptUrl, registered) {
+      registration.current = registered ?? null;
+    },
     onNeedReload() {
-      if (takenHere.current || !typedTextWouldBeLost()) {
+      if (takenHere.current || !(typedTextWouldBeLost() || reloadHeld())) {
         window.location.reload();
         return;
       }
@@ -71,7 +91,7 @@ export default function ServiceWorkerUpdatePrompt() {
   }, [activatedElsewhere, updateServiceWorker]);
 
   useEffect(() => {
-    if (!needRefresh) {
+    if (!needRefresh || held) {
       setAsking(false);
       return;
     }
@@ -80,7 +100,21 @@ export default function ServiceWorkerUpdatePrompt() {
       return;
     }
     take();
-  }, [needRefresh, isAuthenticated, take]);
+  }, [needRefresh, held, isAuthenticated, take]);
+
+  useEffect(() => {
+    const check = () => {
+      if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+      // A failed check is the next check's to repeat.
+      void registration.current?.update().catch(() => undefined);
+    };
+    const timer = setInterval(check, UPDATE_CHECK_EVERY_MS);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, []);
 
   if (!needRefresh || !asking) {
     return null;

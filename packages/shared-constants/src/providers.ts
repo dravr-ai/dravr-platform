@@ -189,6 +189,21 @@ export const SCIOTTE_CODE_REJECTED = 'code_rejected' as const;
 export const SCIOTTE_NUMBER_MATCH_REPOLL_MS = 2000;
 
 /**
+ * `details.reason` of the `409` a sign-in step gets while another step runs
+ * on the same sign-in: a choice still waiting on the athlete's phone, whose
+ * request the phone dropped. Nothing failed; the window looks again. Mirrors
+ * the server's `STEP_IN_PROGRESS_REASON`.
+ */
+export const SCIOTTE_STEP_IN_PROGRESS = 'sign_in_step_in_progress' as const;
+
+/**
+ * Milliseconds a window keeps looking again after a phone-wait step lost its
+ * answer, counted from the first loss. Longer than the longest step the
+ * server holds (330 s), so the look after it reads how that step ended.
+ */
+export const SCIOTTE_RESUME_WINDOW_MS = 6 * 60 * 1000;
+
+/**
  * The `option_id` that leaves a number-match sign-in for the provider's 2FA
  * chooser, for an athlete whose phone never shows the prompt: the step
  * answers `two_factor_choice` (or `otp_required`) on the same flow. Sent only

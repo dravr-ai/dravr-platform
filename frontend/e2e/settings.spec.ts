@@ -981,6 +981,127 @@ test.describe('Settings Page - User Mode', () => {
     await expect(page.getByTestId('provider-row-sciotte_garmin')).toBeVisible();
   });
 
+  test('a number match whose look gets no answer keeps its number and connects on a later look (carnet#2030)', async ({ page }) => {
+    const testProviders = [
+      {
+        provider: 'sciotte_garmin',
+        display_name: 'Garmin',
+        requires_oauth: false,
+        connected: false,
+        needs_reauth: false,
+        recommended_backend: 'mirror',
+        seats_left: 5,
+        capabilities: ['activities', 'sleep', 'recovery', 'health'],
+        consent_required: false,
+      },
+    ];
+    await loginAndNavigateToSettings(page, false, { providers: testProviders });
+
+    await page.route('**/api/providers/sciotte/login', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ status: 'number_match', number: '93' }),
+      }),
+    );
+    // A phone drops the look while the athlete is in the prompt; the next one
+    // meets the step still running; the one after finds the account connected.
+    let looks = 0;
+    await page.route('**/api/providers/sciotte/select-2fa', async (route) => {
+      looks += 1;
+      if (looks === 1) {
+        await route.abort('connectionfailed');
+      } else if (looks === 2) {
+        await route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            code: 'ResourceLocked',
+            message: 'This sign-in is still being checked. Please wait a moment.',
+            details: { reason: 'sign_in_step_in_progress' },
+          }),
+        });
+      } else {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ status: 'connected', provider: 'sciotte_garmin' }),
+        });
+      }
+    });
+
+    await page.getByRole('button', { name: 'Data Providers' }).click();
+    await page.getByTestId('provider-connect-sciotte_garmin').click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel(/email/i).fill('athlete@example.com');
+    await dialog.getByLabel('Password', { exact: true }).fill('not-a-real-password');
+    await dialog.getByRole('button', { name: 'Log In' }).click();
+
+    await expect(dialog.getByText('93', { exact: true })).toBeVisible();
+    await expect.poll(() => looks, { timeout: 10000 }).toBe(2);
+    await expect(dialog.getByText('93', { exact: true })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Try Again' })).toHaveCount(0);
+
+    // Settings closes the window as soon as the connection lands.
+    await expect(dialog).toBeHidden({ timeout: 10000 });
+    expect(looks).toBe(3);
+  });
+
+  test('a new Strava connection whose Google sign-in lapses offers the OAuth, on a phone (carnet#2030)', async ({ page }) => {
+    const testProviders = [
+      {
+        provider: 'sciotte',
+        display_name: 'Strava',
+        requires_oauth: false,
+        connected: false,
+        needs_reauth: false,
+        recommended_backend: 'mirror',
+        seats_left: 4,
+        capabilities: ['activities'],
+        consent_required: false,
+      },
+    ];
+    await loginAndNavigateToSettings(page, false, { providers: testProviders });
+
+    const logins: Array<Record<string, unknown>> = [];
+    await page.route('**/api/providers/sciotte/login', async (route) => {
+      logins.push(route.request().postDataJSON());
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ status: 'number_match', number: '57' }),
+      });
+    });
+    await page.route('**/api/providers/sciotte/select-2fa', (route) =>
+      route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          code: 'InvalidInput',
+          message: 'Your sign-in expired. Please start again.',
+          details: { reason: 'login_flow_expired' },
+        }),
+      }),
+    );
+
+    await page.getByRole('button', { name: 'Data Providers' }).click();
+    // A phone's width from here on: the window and its failure are what the
+    // athlete sees there.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByTestId('provider-connect-sciotte').click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Continue with Google' }).click();
+    await dialog.getByLabel(/email/i).fill('athlete@example.com');
+    await dialog.getByLabel('Password', { exact: true }).fill('not-a-real-password');
+    await dialog.getByRole('button', { name: 'Log In' }).click();
+
+    // The sign-in ended: its failure offers Strava's own authorization.
+    const offer = dialog.getByTestId('sciotte-oauth-fallback');
+    await expect(offer).toHaveText('Continue with Strava', { timeout: 10000 });
+    await expect(offer).toBeInViewport();
+    expect(logins[0]).toMatchObject({ method: 'google', target: 'strava' });
+  });
+
   test('a TrainingPeaks row read through a coach names the coach and unlinks', async ({ page }) => {
     const testProviders = [
       {

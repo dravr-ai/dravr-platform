@@ -210,6 +210,25 @@ export function refusalReason(err: unknown): string | undefined {
   return typeof reason === 'string' ? reason : undefined;
 }
 
+/** Statuses a hop in front of the API answers when it gave up waiting. */
+const GATEWAY_GAVE_UP = new Set([502, 504]);
+
+/**
+ * Whether a sign-in step that waits on the athlete's phone lost its answer
+ * rather than failed: the request never got one (a phone drops it when the
+ * athlete leaves the tab to approve the prompt), a hop in front of the API
+ * gave up waiting, or the server said another step still runs on the sign-in
+ * (`stepInProgress`, its `details.reason`). The step may still be running, or
+ * have ended, on the server; the window looks again to find out.
+ */
+export function signInAnswerLost(err: unknown, stepInProgress: string): boolean {
+  if (refusalReason(err) === stepInProgress) return true;
+  const status = apiErrorStatus(err);
+  if (status !== undefined) return GATEWAY_GAVE_UP.has(status);
+  const kind = classifyApiError(err).kind;
+  return kind === 'network' || kind === 'timeout' || kind === 'offline';
+}
+
 /**
  * The `details.reason` of a signup code the server will not take
  * (`pierre_services::signup_codes::INVALID_SIGNUP_CODE_REASON`, carnet#1128).

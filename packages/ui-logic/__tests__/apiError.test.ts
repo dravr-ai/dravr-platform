@@ -14,6 +14,7 @@ import {
   describeQuotaRefusal,
   describeSignInFailure,
   refusalReason,
+  signInAnswerLost,
   accountStatusRefusal,
   refusalCode,
   isProviderAuthRefusal,
@@ -435,5 +436,33 @@ describe('provider-auth refusals', () => {
     expect(providerAuthRefusalKey(expired('sciotte_garmin'))).toBe(providerAuthRefusalKey(expired('garmin')));
     expect(providerAuthRefusalKey(expired('strava'))).not.toBe(providerAuthRefusalKey(expired('garmin')));
     expect(providerAuthRefusalKey(responded(403, { code: 'PermissionDenied' }))).toBeUndefined();
+  });
+});
+
+describe('a sign-in step that lost its answer', () => {
+  const RUNNING = 'sign_in_step_in_progress';
+  const refusal = (status: number, reason?: string) => ({
+    response: { status, data: reason ? { details: { reason } } : {} },
+  });
+
+  it('is a request that got no answer at all', () => {
+    expect(signInAnswerLost(new Error('Network Error'), RUNNING)).toBe(true);
+    expect(signInAnswerLost({ code: 'ECONNABORTED' }, RUNNING)).toBe(true);
+  });
+
+  it('is the server saying another step still runs on the sign-in', () => {
+    expect(signInAnswerLost(refusal(409, RUNNING), RUNNING)).toBe(true);
+  });
+
+  it('is a hop in front of the API that gave up waiting', () => {
+    expect(signInAnswerLost(refusal(502), RUNNING)).toBe(true);
+    expect(signInAnswerLost(refusal(504), RUNNING)).toBe(true);
+  });
+
+  it('is never a refusal the server gave', () => {
+    expect(signInAnswerLost(refusal(400, 'login_flow_expired'), RUNNING)).toBe(false);
+    expect(signInAnswerLost(refusal(409, 'login_cancelled'), RUNNING)).toBe(false);
+    expect(signInAnswerLost(refusal(503), RUNNING)).toBe(false);
+    expect(signInAnswerLost(refusal(500), RUNNING)).toBe(false);
   });
 });

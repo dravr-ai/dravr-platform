@@ -23,6 +23,7 @@ use crate::helpers;
 
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -43,6 +44,7 @@ use pierre_routes_auth::{require_remote_flow, AuthRoutes, LOGIN_FLOW_EXPIRED_REA
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio::runtime::Builder;
+use tokio::time;
 use uuid::Uuid;
 
 /// The code the stand-in signs in on.
@@ -54,6 +56,16 @@ const LOST_CODE: &str = "135791";
 
 /// An account the stand-in offers a choice of second factor for.
 const TWO_FACTOR_PREFIX: &str = "two-factor";
+
+/// The choice the stand-in holds open as a phone approval is, for
+/// [`PHONE_WAIT`], before it signs in.
+const PHONE_OPTION: &str = "app";
+
+/// A choice the stand-in refuses, the browser left parked.
+const REFUSED_OPTION: &str = "no-such-option";
+
+/// How long the stand-in holds the phone choice open.
+const PHONE_WAIT: Duration = Duration::from_millis(1500);
 
 /// The session the accepted code signs in to.
 const SESSION: &str = "coros-1504";
@@ -129,8 +141,18 @@ async fn submit_otp(State(seen): State<Seen>, Json(body): Json<Value>) -> Respon
     .into_response()
 }
 
-async fn select_two_factor(State(seen): State<Seen>) -> Response {
+async fn select_two_factor(State(seen): State<Seen>, Json(body): Json<Value>) -> Response {
     note(&seen, "POST /auth/select-2fa");
+    if body["option_id"] == PHONE_OPTION {
+        time::sleep(PHONE_WAIT).await;
+    }
+    if body["option_id"] == REFUSED_OPTION {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid_option", "message": "no such second factor" })),
+        )
+            .into_response();
+    }
     Json(json!({
         "status": "authenticated",
         "session_id": SESSION,
@@ -267,6 +289,16 @@ impl Athlete {
     }
 
     async fn sign_in_by_second_factor(&self) -> (u16, Value) {
+        self.park_on_second_factor().await;
+        self.post(
+            "/api/providers/sciotte/select-2fa",
+            json!({ "option_id": "sms" }),
+        )
+        .await
+    }
+
+    /// Sign in as far as the choice of second factor, which parks the flow.
+    async fn park_on_second_factor(&self) {
         let (status, login) = self
             .post(
                 "/api/providers/sciotte/login",
@@ -280,9 +312,13 @@ impl Athlete {
             .await;
         assert_eq!(status, 200, "{login}");
         assert_eq!(login["status"], "two_factor_choice", "{login}");
+    }
+
+    /// One 2FA step: a choice, or a look (`poll`).
+    async fn second_factor(&self, option_id: &str) -> (u16, Value) {
         self.post(
             "/api/providers/sciotte/select-2fa",
-            json!({ "option_id": "sms" }),
+            json!({ "option_id": option_id }),
         )
         .await
     }
@@ -452,5 +488,107 @@ async fn a_second_factor_choice_reaches_the_sign_in_service() {
             .any(|request| request == "POST /auth/select-2fa"),
         "the choice never reached the read service: {:?}",
         read_seen.lock().unwrap()
+    );
+}
+
+/// How many of `seen` are 2FA steps.
+fn second_factor_steps(seen: &Seen) -> usize {
+    let seen = seen.lock().unwrap();
+    seen.iter()
+        .filter(|request| *request == "POST /auth/select-2fa")
+        .count()
+}
+
+/// A phone drops its request when the athlete leaves the tab to approve the
+/// prompt, and the window looks again while the choice still waits. The
+/// service holds no flow for a second step meanwhile, so that look used to
+/// end the sign-in (carnet#2030): it is refused here, before the service.
+#[tokio::test]
+async fn a_look_sent_while_a_phone_choice_waits_is_told_to_look_again() {
+    let (read_url, _read_seen) = stand_in();
+    let (login_url, login_seen) = stand_in();
+    let athlete = Athlete::new(test_server_config_with_sciotte_planes(
+        &read_url, &login_url,
+    ))
+    .await;
+    athlete.park_on_second_factor().await;
+
+    let look = async {
+        time::sleep(PHONE_WAIT / 3).await;
+        athlete.second_factor("poll").await
+    };
+    let ((choice_status, choice), (look_status, look)) =
+        tokio::join!(athlete.second_factor(PHONE_OPTION), look);
+
+    assert_eq!(look_status, 409, "{look}");
+    assert_eq!(
+        look["details"]["reason"], "sign_in_step_in_progress",
+        "{look}"
+    );
+    assert_eq!(
+        second_factor_steps(&login_seen),
+        1,
+        "the look never reached the service"
+    );
+    assert_eq!(choice_status, 200, "{choice}");
+    assert_eq!(choice["status"], "connected", "{choice}");
+    assert!(athlete.has_coros_session().await, "{choice}");
+}
+
+/// The choice connected while nobody was listening: the flow is forgotten on
+/// success, and the look that follows is told connected, not lapsed.
+#[tokio::test]
+async fn a_look_after_the_choice_connected_is_told_connected() {
+    let (read_url, _read_seen) = stand_in();
+    let (login_url, login_seen) = stand_in();
+    let athlete = Athlete::new(test_server_config_with_sciotte_planes(
+        &read_url, &login_url,
+    ))
+    .await;
+    let (status, signed_in) = athlete.sign_in_by_second_factor().await;
+    assert_eq!(status, 200, "{signed_in}");
+
+    let (status, look) = athlete.second_factor("poll").await;
+
+    assert_eq!(status, 200, "{look}");
+    assert_eq!(look["status"], "connected", "{look}");
+    assert_eq!(look["provider"], signed_in["provider"], "{look}");
+    assert_eq!(
+        second_factor_steps(&login_seen),
+        1,
+        "the look never reached the service"
+    );
+}
+
+/// A step that ends in a refusal is no longer running. The refusal ends the
+/// sign-in, and the service mints the same flow id for the one started after
+/// it: its first step reaches the service instead of being told to look
+/// again until the last one's record lapses.
+#[tokio::test]
+async fn a_refused_choice_does_not_hold_the_next_sign_in_back() {
+    let (read_url, _read_seen) = stand_in();
+    let (login_url, login_seen) = stand_in();
+    let athlete = Athlete::new(test_server_config_with_sciotte_planes(
+        &read_url, &login_url,
+    ))
+    .await;
+    athlete.park_on_second_factor().await;
+
+    let (status, refused) = athlete.second_factor(REFUSED_OPTION).await;
+    assert_ne!(status, 200, "{refused}");
+    assert_ne!(
+        refused["details"]["reason"], "sign_in_step_in_progress",
+        "{refused}"
+    );
+
+    athlete.park_on_second_factor().await;
+    let (status, choice) = athlete.second_factor("sms").await;
+
+    assert_eq!(status, 200, "{choice}");
+    assert_eq!(choice["status"], "connected", "{choice}");
+    assert_eq!(
+        second_factor_steps(&login_seen),
+        2,
+        "both steps reached the service"
     );
 }

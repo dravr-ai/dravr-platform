@@ -4,7 +4,7 @@
 
 // ABOUTME: Runs both hosted sign-in pages' own scripts: a refused code keeps the page on its code step, empty and focused
 // ABOUTME: Pins the inline refusal, a lapsed or challenged sign-in, the pagehide cancel, a Garmin grant's history sign-in, the OAuth fallback, a Garmin sign-in that ends connected,
-// ABOUTME: a number match left for another method once the poll in flight answers, the sign-in extension step every failure leads to, and its browser rule matching the web app's (carnet#1617)
+// ABOUTME: a number match left for another method once the poll in flight answers, a look that gets no answer looked at again, the sign-in extension step every failure leads to, and its browser rule matching the web app's (carnet#1617)
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -151,6 +151,7 @@ function renderPage(page: Page, cards: unknown[] = COROS_CARDS, env: Env = {}): 
     LOGIN_CHALLENGE_REASON: 'login_challenge',
     CODE_REJECTED_REASON: 'code_rejected',
     SIGN_IN_UNAVAILABLE_REASON: 'sign_in_unavailable',
+    STEP_IN_PROGRESS_REASON: 'sign_in_step_in_progress',
     CONSENT_REQUIRED: 'false',
     CONSENT_HIDDEN: ' hidden',
     PROVIDERS_JSON: JSON.stringify(cards),
@@ -436,6 +437,82 @@ describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — a number m
     await vi.waitFor(() => expect(view.visible('phase-success')).toBe(true));
     expect(polls).toEqual(['poll', 'poll']);
   });
+});
+
+describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — a look that gets no answer (carnet#2030)', (page) => {
+  const SELECT = '/api/providers/sciotte/select-2fa';
+  const NUMBER_MATCH = { status: 200, body: { status: 'number_match', number: '57' } };
+  const STEP_RUNNING = { status: 409, body: { details: { reason: 'sign_in_step_in_progress' } } };
+  const LAPSED = { status: 400, body: { details: { reason: 'login_flow_expired' } } };
+
+  function signIn(answer: (look: number) => Answer) {
+    let looks = 0;
+    const view = open(page, {
+      [LOGIN]: [NUMBER_MATCH, NUMBER_MATCH],
+      [SELECT]: () => {
+        looks += 1;
+        return answer(looks);
+      },
+    });
+    const submit = () => {
+      if (page === 'connect_hosted') {
+        (view.document.querySelector('.provider-card') as HTMLButtonElement).click();
+      }
+      (view.byId('email') as HTMLInputElement).value = 'athlete@example.com';
+      (view.byId('password') as HTMLInputElement).value = 'not-a-real-password';
+      view.submit('login-form');
+    };
+    submit();
+    return { view, looks: () => looks, signInAgain: submit };
+  }
+
+  // A phone drops the look when the athlete leaves for Google's prompt, and
+  // the next one can meet the step still running: neither ends the sign-in.
+  it('keeps the number and looks again until the sign-in connects', async () => {
+    const { view, looks } = signIn((look) => {
+      if (look === 1) throw new Error('the phone dropped the request');
+      return look === 2 ? STEP_RUNNING : { status: 200, body: { status: 'connected' } };
+    });
+
+    await vi.waitFor(() => expect(looks()).toBe(2), { timeout: 5000 });
+    expect(view.visible('phase-number-match')).toBe(true);
+    expect(view.visible('phase-error')).toBe(false);
+    await vi.waitFor(() => expect(view.visible('phase-success')).toBe(true), { timeout: 5000 });
+    expect(looks()).toBe(3);
+  }, 15000);
+
+  it('still ends on a refusal the server gave', async () => {
+    const { view, looks } = signIn((look) => {
+      if (look === 1) throw new Error('the phone dropped the request');
+      return LAPSED;
+    });
+
+    await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true), { timeout: 5000 });
+    expect(looks()).toBe(2);
+  }, 15000);
+
+  // The time to look again is counted from a sign-in's own first lost look.
+  // One that ended after a lost look must not leave its clock running for
+  // the sign-in retried on the same page.
+  it('gives a retried sign-in its own time to look again', async () => {
+    const { view, looks, signInAgain } = signIn((look) => {
+      if (look === 1 || look === 3) throw new Error('the phone dropped the request');
+      return look === 2 ? LAPSED : { status: 200, body: { status: 'connected' } };
+    });
+    await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true), { timeout: 5000 });
+
+    // Later than the ended sign-in would have kept looking.
+    const pageDate = dom!.window.Date;
+    const later = pageDate.now() + 7 * 60 * 1000;
+    pageDate.now = () => later;
+    view.byId('retry-btn').click();
+    signInAgain();
+
+    await vi.waitFor(() => expect(looks()).toBe(3), { timeout: 5000 });
+    expect(view.visible('phase-error')).toBe(false);
+    await vi.waitFor(() => expect(view.visible('phase-success')).toBe(true), { timeout: 5000 });
+    expect(looks()).toBe(4);
+  }, 15000);
 });
 
 describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — leaving the page', (page) => {

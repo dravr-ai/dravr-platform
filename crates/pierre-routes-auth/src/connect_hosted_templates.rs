@@ -40,6 +40,7 @@ use crate::sciotte::{
     SIGN_IN_UNAVAILABLE_REASON,
 };
 use crate::sciotte_hosted_templates::{self, ConsentBlock, ShownBoxes};
+use crate::sciotte_step_hold::STEP_IN_PROGRESS_REASON;
 use crate::signin_extension::with_signin_extension;
 
 const CONNECT_TEMPLATE: &str = include_str!("../templates/connect_hosted.html");
@@ -136,6 +137,7 @@ pub(crate) fn render_connect_page(
         .replace("{{LOGIN_CHALLENGE_REASON}}", LOGIN_CHALLENGE_REASON)
         .replace("{{CODE_REJECTED_REASON}}", CODE_REJECTED_REASON)
         .replace("{{SIGN_IN_UNAVAILABLE_REASON}}", SIGN_IN_UNAVAILABLE_REASON)
+        .replace("{{STEP_IN_PROGRESS_REASON}}", STEP_IN_PROGRESS_REASON)
         // The JSON goes in last so an escaped token/channel can never close the
         // script context before it.
         .replace("{{STRINGS_JSON}}", &script_json(&script_strings))

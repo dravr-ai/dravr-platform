@@ -339,6 +339,11 @@ pub enum CacheResource {
     /// a knob this crate has no visibility into — so `recommended_ttl` returns
     /// 0 for it, as it does for [`CacheResource::Custom`].
     SciotteLoginFlow,
+    /// The continuation running on an athlete's parked sign-in, or the
+    /// connection it ended with. Shared rather than process-local because the
+    /// step and the poll that meets it land on whichever pods serve them. TTL
+    /// is caller-specified, so `recommended_ttl` returns 0 for it.
+    SciotteLoginStep,
     /// A sign-in attempt its window cancelled, refused from then on. Shared
     /// rather than process-local because the cancel and the steps it refuses
     /// land on whichever pods serve them. TTL is caller-specified, so
@@ -388,6 +393,7 @@ impl CacheResource {
             Self::DiscoveredRoute { .. } => Duration::from_secs(TTL_DISCOVERED_ROUTE_SECS),
             Self::LastKnownAthleteProfile => Duration::from_secs(TTL_LAST_KNOWN_SECS),
             Self::SciotteLoginFlow
+            | Self::SciotteLoginStep
             | Self::SciotteLoginCancel { .. }
             | Self::SignInRefusals
             | Self::SignInLastRefusal
@@ -419,6 +425,7 @@ impl fmt::Display for CacheResource {
             }
             Self::ProviderRoster => write!(f, "provider_roster_v2"),
             Self::SciotteLoginFlow => write!(f, "sciotte_login_flow"),
+            Self::SciotteLoginStep => write!(f, "sciotte_login_step"),
             Self::SciotteLoginCancel { attempt_id } => {
                 write!(f, "sciotte_login_cancel:{attempt_id}")
             }

@@ -68,6 +68,7 @@ export {
   describeSignInFailure,
   type SignInFailure,
   refusalReason,
+  signInAnswerLost,
   INVALID_SIGNUP_CODE_REASON,
   isInvalidSignupCode,
   COACH_INVITE_NOT_FOR_ACCOUNT_REASON,

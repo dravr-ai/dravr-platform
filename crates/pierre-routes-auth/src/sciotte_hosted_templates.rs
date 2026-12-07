@@ -49,6 +49,7 @@ use crate::sciotte::{
     CODE_REJECTED_REASON, LOGIN_CHALLENGE_REASON, LOGIN_FLOW_EXPIRED_REASON,
     SIGN_IN_UNAVAILABLE_REASON,
 };
+use crate::sciotte_step_hold::STEP_IN_PROGRESS_REASON;
 use crate::signin_extension::with_signin_extension;
 
 const LOGIN_TEMPLATE: &str = include_str!("../templates/sciotte_link_login.html");
@@ -418,6 +419,7 @@ pub(crate) fn render_login_page(strings: &PageStrings<'_>, page: &LoginPage<'_>)
         .replace("{{LOGIN_CHALLENGE_REASON}}", LOGIN_CHALLENGE_REASON)
         .replace("{{CODE_REJECTED_REASON}}", CODE_REJECTED_REASON)
         .replace("{{SIGN_IN_UNAVAILABLE_REASON}}", SIGN_IN_UNAVAILABLE_REASON)
+        .replace("{{STEP_IN_PROGRESS_REASON}}", STEP_IN_PROGRESS_REASON)
         .replace(
             "{{OAUTH_FALLBACK}}",
             if oauth_fallback { "true" } else { "false" },
