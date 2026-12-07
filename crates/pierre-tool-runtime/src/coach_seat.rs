@@ -501,9 +501,9 @@ pub(crate) fn names_an_athlete(args: &Value) -> bool {
 ///
 /// LIMITATION(registre#2033): `offer_after_member_read` withholds free-text
 /// writes to the caller's own account on every turn after a member read
-/// since the newest divider, because every reply re-records the reads; and a
-/// tool withheld here gives the model no refusal to relay, where a dispatch
-/// refusal ([`after_member_read_message`]) names a new topic as the way back.
+/// since the newest divider, because every reply re-records the reads. The
+/// prompt names what it holds
+/// ([`chat_catalogue::held_after_member_reads`](crate::chat_catalogue::held_after_member_reads)).
 #[must_use]
 pub(crate) fn offer_after_member_read(
     registry: &ToolRegistry,

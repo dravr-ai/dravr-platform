@@ -64,6 +64,9 @@ pub(crate) mod group_subject;
 pub(crate) mod guardian_denied;
 /// Admin-configured text guardrails applied to the assistant reply.
 pub(crate) mod guardrails;
+/// The own writes a topic holds after a member read, named for the model
+/// with the way back to them (carnet#2033).
+pub(crate) mod held_writes;
 /// What of a conversation's loaded history a turn may read.
 pub(crate) mod history_scope;
 /// Agent introduction: an agent names itself and its role the first time it

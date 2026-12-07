@@ -32,6 +32,7 @@ use super::super::surface_profile::{ProseFormat, SurfaceProfile};
 use super::super::turn::TurnInput;
 use super::dead_connection::TurnConnections;
 use super::group_subject::TurnStanding;
+use super::held_writes::render_held_writes;
 use super::memory::{append_plan_block, inject_training_plan, PlanShown};
 use super::prompt_builder::{
     build_llm_messages_with_blocks, build_provider_context, render_tool_index, TOOL_BOUNDARY,
@@ -663,28 +664,40 @@ pub(crate) async fn assemble_prompt_and_messages(
     // from the reads the topic carries when the turn starts, its replayed
     // history included; a read made later in the turn is enforced at
     // dispatch, whose refusal names why (carnet#1511 call 25).
+    let offered_to = chat_catalogue::OfferedTo {
+        transport: ai_scope::declared_transport(),
+        grant: &input.grant,
+        role: input.role,
+        readers,
+        // A write that could only act on the sender is withheld once the
+        // turn read another member beyond the room's view, its replayed
+        // history included; one that files a fact, after any member.
+        member_reads: super::group_subject::member_reads(&input.user_id),
+    };
     let tool_names: Vec<String> = chat_catalogue::offered_schemas(
         &ctx.tool_registry,
         tool_seat,
         switched_off,
-        chat_catalogue::OfferedTo {
-            transport: ai_scope::declared_transport(),
-            grant: &input.grant,
-            role: input.role,
-            readers,
-            // A write that could only act on the sender is withheld once the
-            // turn read another member beyond the room's view, its replayed
-            // history included; one that files a fact, after any member.
-            member_reads: super::group_subject::member_reads(&input.user_id),
-        },
+        offered_to,
         &ctx.config,
     )
     .into_iter()
     .map(|s| s.name)
     .collect();
+    // What those reads hold is named beside the index, so the model tells the
+    // athlete why a save is held and how to get it back, rather than that it
+    // has no such tool (carnet#2033).
+    let held = chat_catalogue::held_after_member_reads(
+        &ctx.tool_registry,
+        tool_seat,
+        switched_off,
+        offered_to,
+        &ctx.config,
+    );
     let base_prompt = format!(
-        "{base_prompt}\n\n{TOOL_BOUNDARY}{}",
-        render_tool_index(&tool_names, defer_tools)
+        "{base_prompt}\n\n{TOOL_BOUNDARY}{}{}",
+        render_tool_index(&tool_names, defer_tools),
+        render_held_writes(&held, readers)
     );
 
     // The cache boundary (carnet#1190). Everything above is the same from one

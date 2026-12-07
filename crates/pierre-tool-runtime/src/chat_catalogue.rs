@@ -75,6 +75,9 @@ use crate::tool_access::{self, Caller, CallerRole};
 use crate::tool_selection::ToolSelectionService;
 use dravr_tronc::mcp::canonical::to_canonical_value;
 
+mod held;
+pub use held::{held_after_member_reads, HeldWrites};
+
 /// Hex characters of the SHA-256 kept as the catalogue digest
 const DIGEST_HEX_LEN: usize = 16;
 
