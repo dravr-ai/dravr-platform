@@ -91,7 +91,10 @@ ignore = [
     # 0.30.1. Remove with the platform's move to sqlx 0.9 (carnet#1991).
     #
     # Reviewed: 2026-11-09
-    # Next Review: 2026-12-09
+    # Reviewed: 2026-12-07 — the platform's sqlx 0.9 change is ready but
+    #   cannot build until dravr-barrage releases on sqlx 0.9 (main still pins
+    #   v0.36.1); the assessment above was re-checked against main and holds.
+    # Next Review: 2026-12-23
     "RUSTSEC-2026-0459",
 
     # -------------------------------------------------------------------------
