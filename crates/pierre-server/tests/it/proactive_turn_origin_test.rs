@@ -45,6 +45,8 @@ use pierre_core::llm::{
 };
 use pierre_core::models::{AddMessageParams, ConversationTurnId, TenantId};
 use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_runtime_context::default_admin_config;
+use pierre_services::usage_counter::UsageCounterService;
 
 const MOCK_REPLY: &str = "Voici tes sorties de 2022: trois courses en janvier, deux en février.";
 
@@ -389,5 +391,61 @@ async fn a_platform_turn_reports_its_origin_as_platform() {
     assert!(
         named(&events, "chat.answer_delivered").is_empty(),
         "a withheld reply reached nobody"
+    );
+}
+
+/// The messages `fx`'s athlete has spent of today's allowance.
+async fn spent_today(fx: &Fixture) -> i64 {
+    UsageCounterService::new(
+        fx.resources.common.repos.usage_counters.as_ref(),
+        default_admin_config(),
+    )
+    .get_current(
+        &fx.tenant_id.to_string(),
+        &fx.user_id.to_string(),
+        "daily_messages",
+    )
+    .await
+    .unwrap()
+}
+
+/// carnet#2021: a post the platform composed and withheld reached nobody, so
+/// it spends none of the athlete's allowance; their own turn still does.
+#[tokio::test]
+async fn a_withheld_platform_turn_spends_none_of_the_athletes_allowance() {
+    let fx = setup().await;
+    let ctx = fx.resources.chat_pipeline_context();
+
+    let served = pierre_chat_pipeline::execute(
+        &ctx,
+        request(&fx, TurnOrigin::Platform, "montre-moi mes sorties de 2022"),
+        &web_profile(),
+    )
+    .await
+    .expect("the proactive turn is served");
+    let ServedTurn::Pipeline(envelope) = served else {
+        panic!("a plain-prose turn runs the pipeline");
+    };
+    assert!(
+        !envelope.posted,
+        "test setup bug: nothing of the athlete's grounds the reply, so it should be withheld"
+    );
+    assert_eq!(
+        spent_today(&fx).await,
+        0,
+        "bug: a withheld platform post spent a message of the athlete's allowance"
+    );
+
+    pierre_chat_pipeline::execute(
+        &ctx,
+        request(&fx, TurnOrigin::Athlete, "et en 2023?"),
+        &web_profile(),
+    )
+    .await
+    .expect("the athlete's turn is served");
+    assert_eq!(
+        spent_today(&fx).await,
+        1,
+        "bug: the athlete's own turn no longer spends a message"
     );
 }

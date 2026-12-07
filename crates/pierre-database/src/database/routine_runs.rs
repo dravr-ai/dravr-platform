@@ -14,7 +14,7 @@ use crate::database::Database;
 use crate::repositories::routine_runs::{
     impl_routine_run_repository, NewRoutineRun, RoutineRunRepository, DELETE_QUIET_RUNS_SQL,
     INSERT_ROUTINE_RUN_ITEM_SQL, INSERT_ROUTINE_RUN_SQL, LAST_ROUTINE_RUN_SQL,
-    MARK_LISTED_ACTED_SQL, RECENT_POSTS_SQL,
+    MARK_LISTED_ACTED_SQL, RECENT_POSTS_SQL, RECENT_TURNS_SQL,
 };
 use crate::repositories::uuid_columns::TextUuid;
 

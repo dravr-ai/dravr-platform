@@ -70,7 +70,7 @@ impl RoutineEngine {
             destinations: &[],
         };
         let policy = RoutineKind::BaselineNudge.gates(TriggerKind::Schedule);
-        let caught = match gate(resources, who, policy, now).await {
+        let caught = match gate(resources, routine, who, policy, now).await {
             // A finding the platform starts on its own is never owed the
             // reminder: only what its recipient asked for is.
             Ok(Gate::Open { .. }) => None,

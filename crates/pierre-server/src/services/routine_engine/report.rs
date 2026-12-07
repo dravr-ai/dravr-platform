@@ -95,6 +95,8 @@ pub(super) enum SkipCause {
     /// cause for everything on an athlete's side, so the event cannot tell
     /// an athlete who stopped sharing from one who left or has no data.
     NothingReadable,
+    /// Nothing it reads arrived since its last post (carnet#2021).
+    NothingNew,
 }
 
 impl SkipCause {
@@ -103,6 +105,7 @@ impl SkipCause {
         match self {
             Self::NoData => "no_data",
             Self::NothingReadable => "nothing_readable",
+            Self::NothingNew => "nothing_new",
         }
     }
 }

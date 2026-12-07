@@ -46,6 +46,7 @@ use messaging_fixtures::{
     CapturingChannel, FakeResolver,
 };
 
+use crate::helpers::coach_roster_fixtures::ride_started;
 use crate::helpers::notify_capture::{capture_notify, named};
 use crate::recording_post;
 use crate::routine_harness::{routine_deliveries, run_until, QueuedWakes};
@@ -163,6 +164,26 @@ pub(crate) async fn athlete(
     (user_id, tenant_id)
 }
 
+/// `user_id` trains every morning at 06:00 from day 0 through `days - 1`, so
+/// each check-in has a session since the last one to read (carnet#2021).
+pub(crate) async fn trains_every_morning(
+    fx: &Fixture,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    days: i64,
+) {
+    let rides: Vec<_> = (0..days)
+        .map(|day| ride_started(&format!("morning-{day}"), at(day, 6, 0), 3_600))
+        .collect();
+    fx.resources
+        .common
+        .repos
+        .activity_cache
+        .upsert_activities(user_id, &tenant_id, "strava", &rides)
+        .await
+        .unwrap();
+}
+
 /// `day` days after Monday 2026-10-12, at `hour:minute` UTC.
 pub(crate) fn at(day: i64, hour: u32, minute: u32) -> Timestamp {
     CivilDate::from_ymd(2026, 10, 12)
@@ -251,7 +272,9 @@ async fn each_cadence_posts_on_its_own_mornings() {
     ];
     let mut athletes = Vec::new();
     for cadence in cadences {
-        athletes.push((cadence, athlete(&fx, Some(cadence), None).await.0));
+        let (user_id, tenant_id) = athlete(&fx, Some(cadence), None).await;
+        trains_every_morning(&fx, user_id, tenant_id, 7).await;
+        athletes.push((cadence, user_id));
     }
 
     let delivered = fx.run(at(0, 0, 0), at(7, 0, 0)).await;
@@ -331,7 +354,8 @@ async fn a_check_in_is_due_only_in_the_athletes_morning() {
 #[tokio::test]
 async fn a_check_in_is_claimed_once_per_day_across_deliveries_and_replicas() {
     let fx = fixture(RecordingPost::posting(true)).await;
-    let (user_id, _) = athlete(&fx, Some(CheckInCadence::Daily), None).await;
+    let (user_id, tenant_id) = athlete(&fx, Some(CheckInCadence::Daily), None).await;
+    trains_every_morning(&fx, user_id, tenant_id, 2).await;
     let replica = fx.replica();
     fx.engine.reconcile(at(0, 0, 0)).await.unwrap();
     // The hourly system jobs are due at 08:00 too; the routine's wake is the

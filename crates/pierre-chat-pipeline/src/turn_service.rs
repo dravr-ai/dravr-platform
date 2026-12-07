@@ -671,18 +671,23 @@ async fn execute_turn(
         }
     };
 
-    let quota_tokens = quota_tokens_from_envelope(&envelope, &request.content);
-    increment_usage_counters_scoped(
-        ctx,
-        request.tool_tenant_id,
-        request.user_id,
-        quota_tokens,
-        &UsageIncrementScope {
-            conversation_id: Some(request.conversation_id.as_str()),
-            agent_id: agent_id.as_deref(),
-        },
-    )
-    .await;
+    // A post the platform composed and withheld reached nobody, so it spends
+    // none of the athlete's allowance (carnet#2021); what it cost is still
+    // recorded as the turn's usage. The athlete's own turn always counts.
+    if envelope.posted || request.origin == TurnOrigin::Athlete {
+        let quota_tokens = quota_tokens_from_envelope(&envelope, &request.content);
+        increment_usage_counters_scoped(
+            ctx,
+            request.tool_tenant_id,
+            request.user_id,
+            quota_tokens,
+            &UsageIncrementScope {
+                conversation_id: Some(request.conversation_id.as_str()),
+                agent_id: agent_id.as_deref(),
+            },
+        )
+        .await;
+    }
 
     Ok(ServedTurn::Pipeline(Box::new(envelope)))
 }

@@ -18,10 +18,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use dravr_tronc::dates::{Elapsed, Timestamp};
-use pierre_core::models::{CheckInCadence, PostPurpose, RoutineKind, TenantId};
+use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
+use pierre_core::models::{
+    CheckInCadence, DataSource, DeviceType, PostPurpose, RoutineKind, StoredRecoveryMetrics,
+    TenantId,
+};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_database::backends::factory::DatabaseBackend;
+use pierre_database::repositories::WellnessWriteMode;
 use pierre_mcp_server::services::platform_post::PostAccess;
 use pierre_mcp_server::services::routine_engine::{
     HoldReason, WakeOutcome, ATHLETE_DAILY_CAP, MAX_DEFERRALS,
@@ -32,8 +36,9 @@ use pierre_tool_runtime::runtime::ToolRuntime;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::check_in_post_test::{asked_for, at, athlete, fixture, Fixture};
+use crate::check_in_post_test::{asked_for, at, athlete, fixture, trains_every_morning, Fixture};
 use crate::helpers::cloud_tasks_stub::{cloud_tasks_runner, NamedQueueStub, QueueStub, TARGET};
+use crate::helpers::coach_roster_fixtures::ride_started;
 use crate::messaging_fixtures::seed_conversation;
 use crate::recording_post::RecordingPost;
 
@@ -246,6 +251,7 @@ async fn the_daily_cap_holds_a_routine_past_it() {
 async fn silence_cuts_the_check_in_to_one_in_the_second_week_then_pauses_it() {
     let fx = fixture(RecordingPost::posting(true)).await;
     let (user_id, tenant_id) = athlete(&fx, Some(CheckInCadence::Daily), None).await;
+    trains_every_morning(&fx, user_id, tenant_id, 16).await;
     wrote(&fx, user_id, tenant_id, at(0, 7, 0)).await;
 
     let delivered = fx.run(at(0, 0, 0), at(14, 9, 0)).await;
@@ -315,7 +321,8 @@ async fn joined(fx: &Fixture, user_id: Uuid, at: Timestamp) {
 #[tokio::test]
 async fn an_athlete_who_never_wrote_is_silent_since_their_account_was_made() {
     let fx = fixture(RecordingPost::posting(true)).await;
-    let (user_id, _) = athlete(&fx, Some(CheckInCadence::Daily), None).await;
+    let (user_id, tenant_id) = athlete(&fx, Some(CheckInCadence::Daily), None).await;
+    trains_every_morning(&fx, user_id, tenant_id, 15).await;
     joined(&fx, user_id, at(0, 7, 0)).await;
 
     let delivered = fx.run(at(0, 0, 0), at(14, 9, 0)).await;
@@ -329,6 +336,143 @@ async fn an_athlete_who_never_wrote_is_silent_since_their_account_was_made() {
         delivered.last().map(|(_, outcome)| *outcome),
         Some(WakeOutcome::Held(HoldReason::SilentTwoWeeks)),
         "bug: a check-in went out two weeks after an account that never wrote was made"
+    );
+}
+
+/// carnet#2021: three check-ins withheld in a row rest the routine a week
+/// from the last of them, so no more model calls go to posts nobody reads;
+/// then it tries again.
+#[tokio::test]
+async fn three_withheld_check_ins_rest_the_routine_a_week() {
+    let fx = fixture(RecordingPost::posting(false)).await;
+    let (user_id, _) = athlete(&fx, Some(CheckInCadence::Daily), None).await;
+
+    let delivered = fx.run(at(0, 0, 0), at(3, 9, 0)).await;
+
+    let outcomes: Vec<_> = delivered.iter().map(|(_, outcome)| *outcome).collect();
+    assert!(
+        matches!(
+            outcomes.as_slice(),
+            [
+                WakeOutcome::Withheld(_),
+                WakeOutcome::Withheld(_),
+                WakeOutcome::Withheld(_),
+                WakeOutcome::Held(HoldReason::Resting)
+            ]
+        ),
+        "bug: a fourth check-in ran after three withheld in a row: {outcomes:?}"
+    );
+    assert_eq!(
+        asked_for(&fx, user_id).len(),
+        3,
+        "bug: a resting routine ran a turn"
+    );
+
+    // Day 9's is a week after day 2's, the last withheld: the rest is over.
+    fx.run_to(at(9, 9, 0)).await;
+    assert_eq!(
+        asked_for(&fx, user_id).len(),
+        4,
+        "bug: the routine still rests a week after its last withheld turn"
+    );
+}
+
+/// carnet#2021: a check-in with nothing new since the last one landed runs
+/// no turn: no session, night or recovery day since, and no plan or calendar
+/// that could hold today's session. A session that lands brings it back.
+#[tokio::test]
+async fn a_check_in_with_nothing_new_since_the_last_runs_no_turn() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let (user_id, tenant_id) = athlete(&fx, Some(CheckInCadence::Daily), None).await;
+
+    fx.run(at(0, 0, 0), at(1, 9, 0)).await;
+    assert_eq!(
+        asked_for(&fx, user_id).len(),
+        1,
+        "bug: day 1's check-in ran a turn with nothing new since day 0's"
+    );
+
+    fx.resources
+        .common
+        .repos
+        .activity_cache
+        .upsert_activities(
+            user_id,
+            &tenant_id,
+            "strava",
+            &[ride_started("evening", at(1, 18, 0), 3_600)],
+        )
+        .await
+        .unwrap();
+    fx.run_to(at(2, 9, 0)).await;
+    assert_eq!(
+        asked_for(&fx, user_id).len(),
+        2,
+        "bug: a session since the last check-in did not bring the next one"
+    );
+}
+
+/// carnet#2021: a recovery day dated since the last check-in brings the next
+/// one back, as a session does.
+#[tokio::test]
+async fn a_recovery_day_since_the_last_check_in_brings_the_next() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let (user_id, tenant_id) = athlete(&fx, Some(CheckInCadence::Daily), None).await;
+    fx.run(at(0, 0, 0), at(1, 9, 0)).await;
+    assert_eq!(
+        asked_for(&fx, user_id).len(),
+        1,
+        "test setup bug: day 1 had something new to read"
+    );
+
+    let repos = &fx.resources.common.repos;
+    let source = repos
+        .data_sources
+        .upsert_data_source(
+            &tenant_id,
+            &DataSource {
+                id: String::new(),
+                user_id: user_id.to_string(),
+                provider: "whoop".to_owned(),
+                device_model: None,
+                software_version: None,
+                source: None,
+                device_type: DeviceType::Unknown,
+                original_source_name: None,
+            },
+        )
+        .await
+        .unwrap();
+    let day = StoredRecoveryMetrics {
+        id: format!("whoop-{}", Uuid::new_v4()),
+        user_id: user_id.to_string(),
+        data_source_id: source,
+        date: CivilDate::from_ymd(2026, 10, 14).unwrap(),
+        recovery_score: None,
+        readiness_score: None,
+        hrv_ms: None,
+        hrv_rmssd: None,
+        resting_heart_rate: None,
+        stress_score: None,
+        body_battery: None,
+        spo2: None,
+        respiratory_rate: None,
+        skin_temp_deviation: None,
+        daily_strain: None,
+        athlete_note: None,
+        source_name: "whoop".to_owned(),
+        recorded_at: at(2, 6, 0),
+    };
+    repos
+        .recovery
+        .upsert_recovery_metrics(&tenant_id, &day, WellnessWriteMode::FullDay, at(2, 6, 0))
+        .await
+        .unwrap();
+    fx.run_to(at(2, 9, 0)).await;
+    assert_eq!(
+        asked_for(&fx, user_id).len(),
+        2,
+        "bug: a recovery day since the last check-in did not bring the next one"
     );
 }
 

@@ -56,6 +56,16 @@ pub trait RoutineRunRepository: Send + Sync {
         limit: u32,
     ) -> AppResult<Vec<Timestamp>>;
 
+    /// The routine's newest runs that ran a turn (posted, withheld or empty),
+    /// newest first, at most `limit`. Held and skipped runs ran none and are
+    /// left out, however many there are (carnet#2021).
+    async fn recent_turns(
+        &self,
+        tenant_id: TenantId,
+        routine_id: Uuid,
+        limit: u32,
+    ) -> AppResult<Vec<RoutineRun>>;
+
     /// The routine's runs after `since`, newest first, at most `limit`, each
     /// with the athletes it listed.
     async fn runs_since(
@@ -210,6 +220,14 @@ pub(crate) const LAST_ROUTINE_RUN_SQL: &str = r"
                    missed_off FROM routine_runs
             WHERE tenant_id = $1 AND routine_id = $2
             ORDER BY ran_at_ms DESC LIMIT 1
+            ";
+
+/// The routine's newest runs that ran a turn, `$3` at most.
+pub(crate) const RECENT_TURNS_SQL: &str = r"
+            SELECT slot_ms, ran_at_ms, outcome, items, not_sharing, unreadable, missed_unreadable,
+                   missed_off FROM routine_runs
+            WHERE tenant_id = $1 AND routine_id = $2 AND outcome IN ('posted', 'withheld', 'empty')
+            ORDER BY ran_at_ms DESC LIMIT $3
             ";
 
 /// `$3` the instant posts are counted after, `$4` how many at most.
@@ -475,6 +493,49 @@ macro_rules! impl_routine_run_repository {
                                 "routine_runs.ran_at_ms {ms} is not readable"
                             ))
                         })
+                    })
+                    .collect()
+            }
+
+            async fn recent_turns(
+                &self,
+                tenant_id: TenantId,
+                routine_id: Uuid,
+                limit: u32,
+            ) -> AppResult<Vec<RoutineRun>> {
+                let rows = sqlx::query(RECENT_TURNS_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(routine_id))
+                    .bind(i64::from(limit))
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to read a routine's turns: {e}"))
+                    })?;
+                rows.iter()
+                    .map(|row| {
+                        let column = |name: &str| -> AppResult<i64> {
+                            row.try_get(name).map_err(|e| {
+                                AppError::database(format!(
+                                    "Invalid routine_runs.{name} column: {e}"
+                                ))
+                            })
+                        };
+                        let outcome: String = row.try_get("outcome").map_err(|e| {
+                            AppError::database(format!("Invalid routine_runs.outcome column: {e}"))
+                        })?;
+                        $crate::repositories::routine_runs::routine_run(
+                            &$crate::repositories::routine_runs::RunColumns {
+                                slot_ms: column("slot_ms")?,
+                                ran_at_ms: column("ran_at_ms")?,
+                                outcome,
+                                items: column("items")?,
+                                not_sharing: column("not_sharing")?,
+                                unreadable: column("unreadable")?,
+                                missed_unreadable: column("missed_unreadable")?,
+                                missed_off: column("missed_off")?,
+                            },
+                        )
                     })
                     .collect()
             }

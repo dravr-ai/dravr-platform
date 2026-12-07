@@ -241,6 +241,16 @@ pub(crate) const LATEST_ACTIVITY_START_SQL: &str = r"
     ORDER BY start_date DESC
     LIMIT 1";
 
+/// When a user's most recently stored cached activity was first stored. Read
+/// back and compared in code: `SQLite`'s default stamp is not the text a
+/// bound instant compares with.
+pub(crate) const LATEST_ACTIVITY_STORED_SQL: &str = r"
+    SELECT created_at
+    FROM cached_activities
+    WHERE user_id = $1 AND tenant_id = $2
+    ORDER BY created_at DESC
+    LIMIT 1";
+
 /// Oldest `start_date` a user's cached activities carry under one key: how
 /// far back that key's history reaches.
 pub(crate) const OLDEST_PROVIDER_START_SQL: &str = r"

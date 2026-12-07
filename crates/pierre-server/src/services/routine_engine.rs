@@ -192,6 +192,9 @@ pub enum HoldReason {
     /// The recipient has written nothing for [`SILENCE_PAUSES_AFTER`]:
     /// nothing unprompted reaches them until they write.
     SilentTwoWeeks,
+    /// The routine's last three turns were all withheld: it rests a week
+    /// after the last of them (carnet#2021).
+    Resting,
     /// Nothing could be attempted (no instruction, no thread) inside the window.
     Unattempted,
     /// A detector found something to tell and no sync of the recipient's
@@ -211,6 +214,7 @@ impl HoldReason {
             Self::DailyCap => "daily_cap",
             Self::SilentWeek => "silent_7d",
             Self::SilentTwoWeeks => "silent_14d",
+            Self::Resting => "resting",
             Self::Unattempted => "unattempted",
             Self::DataNotFresh => "data_not_fresh",
         }
@@ -406,7 +410,7 @@ impl RoutineEngine {
             destinations: &[],
         };
         let policy = routine.kind.gates(TriggerKind::Schedule);
-        match gate(&resources, who, policy, now).await? {
+        match gate(&resources, &routine, who, policy, now).await? {
             Gate::Open { remind } => {
                 if let Some(since) = remind {
                     self.remind_silent(&resources, &routine, since, now).await;
@@ -476,6 +480,10 @@ impl RoutineEngine {
                     }
                     CheckInRun::NoData => {
                         skipped = Some(SkipCause::NoData);
+                        WakeOutcome::Skipped
+                    }
+                    CheckInRun::NothingNew => {
+                        skipped = Some(SkipCause::NothingNew);
                         WakeOutcome::Skipped
                     }
                     CheckInRun::Off | CheckInRun::Answered | CheckInRun::AlreadyClaimed => {

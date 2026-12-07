@@ -443,7 +443,7 @@ impl RoutineEngine {
         // claim is released, so nothing of a held firing is left behind: the
         // reaction runs under its own rules, and the routine is owed again
         // should this activity land once the gate is open.
-        match gate(resources, who, policy, now).await {
+        match gate(resources, routine, who, policy, now).await {
             Ok(Gate::Open { remind }) => {
                 if let Some(since) = remind {
                     self.remind_silent(resources, routine, since, now).await;
@@ -730,7 +730,7 @@ impl RoutineEngine {
             destinations: &destinations,
         };
         let policy = routine.kind.gates(TriggerKind::ActivityLanded);
-        match gate(resources, who, policy, now).await {
+        match gate(resources, routine, who, policy, now).await {
             // The reaction is the platform's own initiative: never owed the
             // reminder.
             Ok(Gate::Open { .. }) => {}
@@ -890,7 +890,7 @@ async fn coach_gates(
         destinations: about.destinations,
     };
     let policy = routine.kind.gates(TriggerKind::ActivityLanded).uncapped();
-    match gate(resources, who, policy, now).await {
+    match gate(resources, routine, who, policy, now).await {
         Ok(Gate::Open { remind }) => Ok(remind),
         Ok(Gate::Caught { reason, .. }) => Err(Stopped::Caught(reason)),
         Err(e) => {

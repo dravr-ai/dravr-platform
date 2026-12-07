@@ -31,6 +31,12 @@
 //! data, and with none to read its reply could only be withheld. A plan is
 //! not needed: without one the check-in advises on the day.
 //!
+//! Nor is one with nothing new since the last check-in landed (carnet#2021):
+//! no session stored since, no night started since, no recovery day dated on
+//! or after that check-in's day, and no active plan or calendar-keeping provider that could
+//! hold today's session. Its turn would have read what the last one read, and
+//! been withheld.
+//!
 //! ## Once a day, across replicas
 //!
 //! Before any model call the day is claimed in `platform_post_claims` under
@@ -70,8 +76,10 @@ use pierre_contremaitre::messaging_strings::{
     KEY_PLATFORM_POST_CHECK_IN_WEEKLY_PROMPT,
 };
 use pierre_contremaitre::use_case_catalogue::Predicate;
+use pierre_core::errors::AppResult;
 use pierre_core::models::{CheckInCadence, PostPurpose, TenantId};
 use pierre_services::athlete_state::AthleteState;
+use pierre_services::stored_health::{self, SourceFilter};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
@@ -94,6 +102,10 @@ pub(crate) enum CheckInRun {
     Off,
     /// The athlete has no data for a check-in to read yet.
     NoData,
+    /// Nothing the check-in reads arrived since the last one landed
+    /// (carnet#2021): no model call is spent on a post that would be
+    /// withheld.
+    NothingNew,
     /// The athlete already answered today's check-in with a tap.
     Answered,
     /// Today's check-in was already claimed — posted, withheld, or running.
@@ -143,7 +155,8 @@ pub(crate) async fn run_check_in(
 }
 
 /// Why the day's check-in asks nothing of `athlete`, if it does not: they
-/// already answered it with a tap, or have no data for it to read yet.
+/// already answered it with a tap, have no data for it to read yet, or have
+/// nothing new since the last one.
 async fn nothing_to_ask(
     resources: &ServerContext,
     athlete: PostAthlete,
@@ -151,21 +164,110 @@ async fn nothing_to_ask(
     zone: &Zone,
     now: Timestamp,
 ) -> Option<CheckInRun> {
-    if answered_on(resources, athlete, zone.date_at(now)).await {
-        debug!(
-            cadence = cadence.as_str(),
-            "Check-in skipped: the athlete already answered today's"
-        );
-        return Some(CheckInRun::Answered);
+    let (run, why) = if answered_on(resources, athlete, zone.date_at(now)).await {
+        (CheckInRun::Answered, "the athlete already answered today's")
+    } else if !has_data(resources, athlete.user_id, athlete.tenant_id, now).await {
+        (
+            CheckInRun::NoData,
+            "no activity or recovery data to read yet",
+        )
+    } else if nothing_new(resources, athlete, now).await {
+        (CheckInRun::NothingNew, "nothing new since the last one")
+    } else {
+        return None;
+    };
+    debug!(cadence = cadence.as_str(), "Check-in skipped: {why}");
+    Some(run)
+}
+
+/// Whether the athlete has nothing new for the check-in to read since the
+/// last one landed (carnet#2021): no session stored since, no night started
+/// since, no recovery day dated on or after the last one's UTC day, and nothing that
+/// could hold today's plan, that is no active plan and no connected provider
+/// that keeps a calendar, whose sessions are not stored here.
+///
+/// The first check-in always has something: there is no last one to compare
+/// with. An unreadable source reads as something new (logged): a skip must be
+/// sure.
+async fn nothing_new(resources: &ServerContext, athlete: PostAthlete, now: Timestamp) -> bool {
+    let last = resources
+        .common
+        .repos
+        .platform_post_claims
+        .platform_post_posted_at(
+            athlete.tenant_id,
+            athlete.user_id,
+            PostPurpose::CheckIn.as_str(),
+        )
+        .await;
+    let last = match last {
+        Ok(Some(last)) => last,
+        Ok(None) => return false,
+        Err(e) => {
+            warn!(error = %e, "Check-in: when the last one landed is unreadable");
+            return false;
+        }
+    };
+    match news_since(resources, athlete, last, now).await {
+        Ok(news) => !news,
+        Err(e) => {
+            warn!(error = %e, "Check-in: what arrived since the last one is unreadable");
+            false
+        }
     }
-    if !has_data(resources, athlete.user_id, athlete.tenant_id, now).await {
-        debug!(
-            cadence = cadence.as_str(),
-            "Check-in skipped: no activity or recovery data to read yet"
-        );
-        return Some(CheckInRun::NoData);
+}
+
+/// Whether a session was stored, a night started or a recovery day is dated
+/// since `last`, or a plan or calendar could hold today's session.
+async fn news_since(
+    resources: &ServerContext,
+    athlete: PostAthlete,
+    last: Timestamp,
+    now: Timestamp,
+) -> AppResult<bool> {
+    let repos = &resources.common.repos;
+    let PostAthlete { user_id, tenant_id } = athlete;
+    let (state, _) = AthleteState::read(repos, tenant_id, user_id, now).await?;
+    if state.holds(Predicate::PlanActive) || state.holds(Predicate::CalendarWritable) {
+        return Ok(true);
     }
-    None
+    // When the session was stored, not when it started: a ride under way at
+    // the last check-in, synced after it, is new to the next one.
+    let trained = repos
+        .activity_cache
+        .latest_activity_stored(user_id, &tenant_id)
+        .await?
+        .is_some_and(|stored| stored > last);
+    if trained {
+        return Ok(true);
+    }
+    // Through the merged read every wellness read goes through, across the
+    // athlete's sources.
+    let terms = resources.fitness.provider_registry.as_ref();
+    let slept = stored_health::merged_sleep(
+        repos,
+        terms,
+        user_id,
+        &tenant_id,
+        (last, now),
+        SourceFilter::All,
+        stored_health::as_stored,
+    )
+    .await?;
+    if !slept.records.is_empty() {
+        return Ok(true);
+    }
+    let recovered = stored_health::merged_recovery(
+        repos,
+        terms,
+        user_id,
+        &tenant_id,
+        (last, now),
+        SourceFilter::All,
+        stored_health::as_stored,
+    )
+    .await?;
+    Ok(!recovered.records.is_empty())
 }
 
 /// The cadence the athlete chose, `None` for `off` or no choice;

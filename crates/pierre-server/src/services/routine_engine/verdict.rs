@@ -78,7 +78,7 @@ impl RoutineEngine {
             destinations: &[],
         };
         let policy = RoutineKind::CommitmentVerdict.gates(TriggerKind::Schedule);
-        match gate(resources, who, policy, now).await? {
+        match gate(resources, routine, who, policy, now).await? {
             Gate::Caught { reason, then } => {
                 return match then {
                     WhenCaught::Defer => self.defer(resources, firing, now, reason).await,
