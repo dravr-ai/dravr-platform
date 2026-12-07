@@ -1,5 +1,5 @@
 // ABOUTME: One continuation at a time on a parked sign-in, and what a poll that meets one is told
-// ABOUTME: A poll during a running step is told to look again; one after the step connected is told so
+// ABOUTME: A poll during a running step is told to look again; one after the step ended the sign-in is told how
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -17,9 +17,10 @@
 //!
 //! So each continuation is filed here while it runs. A step that meets one
 //! running is refused before it reaches the service, with a reason that tells
-//! the window to look again. A step that ended connected is filed as such for
-//! a while, because the flow is forgotten on success and the window that
-//! missed the answer would otherwise be told its sign-in lapsed.
+//! the window to look again. A step that ended the sign-in, connected or
+//! turned down by the provider, is filed as such for a while: the flow is
+//! forgotten either way, and the window that missed the answer would
+//! otherwise be told its sign-in lapsed.
 
 use std::time::Duration;
 
@@ -32,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 use uuid::Uuid;
 
-use crate::sciotte::{require_remote_flow, REMOTE_FLOW_KEY_PROVIDER};
+use crate::sciotte::{refused_answer, require_remote_flow, REMOTE_FLOW_KEY_PROVIDER};
 use crate::sign_in_grant::connected_response;
 
 /// `details.reason` of the refusal a step gets while another runs on the same
@@ -43,10 +44,10 @@ pub(crate) const STEP_IN_PROGRESS_REASON: &str = "sign_in_step_in_progress";
 /// filed: the answer still has to be stored after the service gives it.
 const RUNNING_MARGIN: Duration = Duration::from_secs(30);
 
-/// How long a step that ended connected answers a late poll. A window that
+/// How long a step that ended the sign-in answers a late poll. A window that
 /// lost its request looks again when the athlete returns to the tab, well
 /// inside this.
-const CONNECTED_TTL: Duration = Duration::from_secs(600);
+const ENDED_TTL: Duration = Duration::from_secs(600);
 
 /// What is filed for one athlete's sign-in step.
 #[derive(Debug, Serialize, Deserialize)]
@@ -56,6 +57,19 @@ enum StepRecord {
     Running { flow_id: String },
     /// The last step connected `provider`, the backend it was stored under.
     Connected { provider: String },
+    /// The provider turned the last step down, for `reason`.
+    Refused { reason: String },
+}
+
+/// How a step ended.
+pub(crate) enum StepEnd<'a> {
+    /// The account connected to this backend provider.
+    Connected(&'a str),
+    /// The provider turned the sign-in down, for this reason.
+    Refused(&'a str),
+    /// The sign-in is still parked, or over with nothing for a late poll to
+    /// be told beyond what the flow record says.
+    Open,
 }
 
 fn step_key(tenant_id: Uuid, user_id: Uuid) -> CacheKey {
@@ -126,36 +140,57 @@ async fn begin_step(
     Ok(())
 }
 
-/// File how the step that ran on `flow_id` ended: connected to `connected`,
-/// or (`None`) with the sign-in still parked or over, which the flow record
-/// already says.
+/// Whether the step filed as running is the one on `flow_id`.
+async fn runs_on(cache: &Cache, tenant_id: Uuid, user_id: Uuid, flow_id: &str) -> bool {
+    matches!(
+        recall(cache, tenant_id, user_id).await,
+        Some(StepRecord::Running { flow_id: running }) if running == flow_id
+    )
+}
+
+/// File how the step that ran on `flow_id` ended.
 ///
-/// A step that did not connect clears only its own record. The athlete may
+/// A step that left the sign-in open clears only its own record. The athlete may
 /// have started another sign-in while this step ran, and a step of that one
 /// is then what is filed: clearing it would let a look through to the
 /// service while that step still runs, which ends the sign-in.
+///
+/// A refusal is filed only over the step's own record, for the same reason:
+/// the sign-in started since is not the one the provider turned down, and a
+/// look of that one is never answered with this refusal. A connection is
+/// filed whatever is there, since the account is connected whichever sign-in
+/// did it.
 pub(crate) async fn end_step(
     cache: &Cache,
     tenant_id: Uuid,
     user_id: Uuid,
     flow_id: &str,
-    connected: Option<&str>,
+    end: StepEnd<'_>,
 ) {
     let key = step_key(tenant_id, user_id);
-    let filed = if let Some(provider) = connected {
-        let record = StepRecord::Connected {
-            provider: provider.to_owned(),
-        };
-        cache.set(&key, &record, CONNECTED_TTL).await
-    } else {
-        let own = matches!(
-            recall(cache, tenant_id, user_id).await,
-            Some(StepRecord::Running { flow_id: running }) if running == flow_id
-        );
-        if own {
-            cache.invalidate(&key).await
-        } else {
-            Ok(())
+    let filed = match end {
+        StepEnd::Connected(provider) => {
+            let record = StepRecord::Connected {
+                provider: provider.to_owned(),
+            };
+            cache.set(&key, &record, ENDED_TTL).await
+        }
+        StepEnd::Refused(reason) => {
+            if runs_on(cache, tenant_id, user_id, flow_id).await {
+                let record = StepRecord::Refused {
+                    reason: reason.to_owned(),
+                };
+                cache.set(&key, &record, ENDED_TTL).await
+            } else {
+                Ok(())
+            }
+        }
+        StepEnd::Open => {
+            if runs_on(cache, tenant_id, user_id, flow_id).await {
+                cache.invalidate(&key).await
+            } else {
+                Ok(())
+            }
         }
     };
     if let Err(e) = filed {
@@ -179,9 +214,9 @@ pub(crate) enum HeldFlow {
         /// The backend provider the login was started for.
         provider: String,
     },
-    /// No flow is parked because the step before this one connected the
-    /// account; the answer that step gave.
-    AlreadyConnected(Response),
+    /// No flow is parked because the step before this one ended the sign-in;
+    /// the answer that step gave.
+    AlreadyEnded(Response),
 }
 
 /// The caller's parked flow, filed as having a step running on it.
@@ -189,8 +224,10 @@ pub(crate) enum HeldFlow {
 /// # Errors
 ///
 /// The lapsed-sign-in refusal of [`require_remote_flow`] when the caller has
-/// no live flow and no step connected them lately; the `409` of
-/// [`begin_step`] when a step already runs on the flow.
+/// no live flow and no step ended their sign-in lately; the `409` of
+/// [`begin_step`] when a step already runs on the flow; the same `409` when
+/// no flow is left and a step is still filed as running, about to file how
+/// it ended the sign-in.
 pub(crate) async fn hold_flow(
     cache: &Cache,
     tenant_id: Uuid,
@@ -199,10 +236,10 @@ pub(crate) async fn hold_flow(
     let (flow_id, provider) = match require_remote_flow(cache, tenant_id, user_id).await {
         Ok(flow) => flow,
         Err(lapsed) => {
-            return answer_after_connecting(cache, tenant_id, user_id)
+            return answer_after_the_end(cache, tenant_id, user_id)
                 .await
-                .map(HeldFlow::AlreadyConnected)
-                .ok_or(lapsed);
+                .unwrap_or(Err(lapsed))
+                .map(HeldFlow::AlreadyEnded);
         }
     };
     begin_step(cache, tenant_id, user_id, &flow_id).await?;
@@ -210,16 +247,19 @@ pub(crate) async fn hold_flow(
 }
 
 /// The answer to a step that finds no parked flow because the step before it
-/// connected the account: `connected`, as that step answered. `None` when no
-/// step connected lately, and the caller refuses the step as lapsed.
-async fn answer_after_connecting(
+/// ended the sign-in: what that step answered, without the alert and the
+/// follow-up it raised. A step still filed as running has forgotten the flow
+/// and not yet filed its end, so the window is told to look again. `None`
+/// when nothing is filed, and the caller refuses the step as lapsed.
+async fn answer_after_the_end(
     cache: &Cache,
     tenant_id: Uuid,
     user_id: Uuid,
-) -> Option<Response> {
-    match recall(cache, tenant_id, user_id).await {
-        Some(StepRecord::Connected { provider }) => Some(connected_response(&provider, false)),
-        _ => None,
+) -> Option<Result<Response, AppError>> {
+    match recall(cache, tenant_id, user_id).await? {
+        StepRecord::Connected { provider } => Some(Ok(connected_response(&provider, false))),
+        StepRecord::Refused { reason } => Some(Ok(refused_answer(&reason))),
+        StepRecord::Running { .. } => Some(Err(step_in_progress())),
     }
 }
 
@@ -273,17 +313,16 @@ mod tests {
         let (tenant, user) = (Uuid::new_v4(), Uuid::new_v4());
 
         begin_step(&cache, tenant, user, "flow-1").await.unwrap(); // Safe: nothing runs yet
-        end_step(&cache, tenant, user, "flow-1", None).await;
+        end_step(&cache, tenant, user, "flow-1", StepEnd::Open).await;
 
         assert!(
             begin_step(&cache, tenant, user, "flow-1").await.is_ok(),
             "bug: a step that ended still refuses the next"
         );
+        end_step(&cache, tenant, user, "flow-1", StepEnd::Open).await;
         assert!(
-            answer_after_connecting(&cache, tenant, user)
-                .await
-                .is_none(),
-            "bug: a step that did not connect answers connected"
+            answer_after_the_end(&cache, tenant, user).await.is_none(),
+            "bug: a step that left the sign-in open answers for its end"
         );
     }
 
@@ -313,11 +352,55 @@ mod tests {
         begin_step(&cache, tenant, user, "flow-old").await.unwrap(); // Safe: nothing runs yet
         forget_step(&cache, tenant, user).await;
         begin_step(&cache, tenant, user, "flow-new").await.unwrap(); // Safe: the new login forgot the old step
-        end_step(&cache, tenant, user, "flow-old", None).await;
+        end_step(&cache, tenant, user, "flow-old", StepEnd::Open).await;
 
         let look = begin_step(&cache, tenant, user, "flow-new")
             .await
             .expect_err("bug: the old step's end released the step running on the new sign-in");
+        assert_eq!(
+            reason(&look).as_deref(),
+            Some(STEP_IN_PROGRESS_REASON),
+            "bug: the refusal does not tell the window to look again"
+        );
+    }
+
+    /// The provider turned down a step of a sign-in the athlete had already
+    /// started over. The refusal belongs to the abandoned sign-in: the step
+    /// running on the new one stays filed, and no look is told the refusal.
+    #[tokio::test]
+    async fn a_refusal_of_an_abandoned_sign_in_never_answers_the_one_started_since() {
+        let cache = cache().await;
+        let (tenant, user) = (Uuid::new_v4(), Uuid::new_v4());
+
+        begin_step(&cache, tenant, user, "flow-old").await.unwrap(); // Safe: nothing runs yet
+        forget_step(&cache, tenant, user).await;
+        end_step(
+            &cache,
+            tenant,
+            user,
+            "flow-old",
+            StepEnd::Refused("denied on the phone"),
+        )
+        .await;
+        assert!(
+            answer_after_the_end(&cache, tenant, user).await.is_none(),
+            "bug: a refusal of the abandoned sign-in answers a look of the new login"
+        );
+
+        begin_step(&cache, tenant, user, "flow-new").await.unwrap(); // Safe: the new login forgot the old step
+        end_step(
+            &cache,
+            tenant,
+            user,
+            "flow-old",
+            StepEnd::Refused("denied on the phone"),
+        )
+        .await;
+
+        let look = answer_after_the_end(&cache, tenant, user)
+            .await
+            .expect("bug: the old refusal cleared the step running on the new sign-in")
+            .expect_err("bug: the old refusal answers a look of the new sign-in");
         assert_eq!(
             reason(&look).as_deref(),
             Some(STEP_IN_PROGRESS_REASON),
@@ -354,11 +437,19 @@ mod tests {
         let (tenant, user) = (Uuid::new_v4(), Uuid::new_v4());
 
         begin_step(&cache, tenant, user, "flow-1").await.unwrap(); // Safe: nothing runs yet
-        end_step(&cache, tenant, user, "flow-1", Some("sciotte")).await;
+        end_step(
+            &cache,
+            tenant,
+            user,
+            "flow-1",
+            StepEnd::Connected("sciotte"),
+        )
+        .await;
 
-        let answer = answer_after_connecting(&cache, tenant, user)
+        let answer = answer_after_the_end(&cache, tenant, user)
             .await
-            .expect("bug: a step that connected leaves a late poll with no answer");
+            .expect("bug: a step that connected leaves a late poll with no answer")
+            .expect("bug: a step that connected refuses a late poll");
         let body = to_bytes(answer.into_body(), 1024).await.unwrap(); // Safe: a small JSON body
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap(); // Safe: the handler's own JSON
         assert_eq!(
@@ -372,10 +463,68 @@ mod tests {
 
         forget_step(&cache, tenant, user).await;
         assert!(
-            answer_after_connecting(&cache, tenant, user)
-                .await
-                .is_none(),
+            answer_after_the_end(&cache, tenant, user).await.is_none(),
             "bug: a new login still answers the last one's connection"
+        );
+    }
+
+    /// The phone dropped the request of a step the provider then turned
+    /// down. The flow is forgotten with it, and the look that follows is told
+    /// what the provider said, not that the sign-in lapsed.
+    #[tokio::test]
+    async fn a_poll_after_the_step_was_refused_is_told_the_refusal() {
+        let cache = cache().await;
+        let (tenant, user) = (Uuid::new_v4(), Uuid::new_v4());
+
+        begin_step(&cache, tenant, user, "flow-1").await.unwrap(); // Safe: nothing runs yet
+        end_step(
+            &cache,
+            tenant,
+            user,
+            "flow-1",
+            StepEnd::Refused("denied on the phone"),
+        )
+        .await;
+
+        let answer = answer_after_the_end(&cache, tenant, user)
+            .await
+            .expect("bug: a refused step leaves a late poll with no answer")
+            .expect("bug: a refused step answers a late poll with an error");
+        let body = to_bytes(answer.into_body(), 1024).await.unwrap(); // Safe: a small JSON body
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap(); // Safe: the handler's own JSON
+        assert_eq!(
+            body["status"], "failed",
+            "bug: the late poll is not told the sign-in was turned down"
+        );
+        assert_eq!(
+            body["error"], "denied on the phone",
+            "bug: the late poll is told another reason than the step was"
+        );
+
+        forget_step(&cache, tenant, user).await;
+        assert!(
+            answer_after_the_end(&cache, tenant, user).await.is_none(),
+            "bug: a new login still answers the last one's refusal"
+        );
+    }
+
+    /// A step forgets the flow before it files how it ended. A look landing
+    /// in between finds no flow and a step still running: it looks again.
+    #[tokio::test]
+    async fn a_poll_between_the_flow_forgotten_and_the_end_filed_looks_again() {
+        let cache = cache().await;
+        let (tenant, user) = (Uuid::new_v4(), Uuid::new_v4());
+
+        begin_step(&cache, tenant, user, "flow-1").await.unwrap(); // Safe: nothing runs yet
+
+        let look = answer_after_the_end(&cache, tenant, user)
+            .await
+            .expect("bug: a running step leaves a poll with no flow to be told it lapsed")
+            .expect_err("bug: a running step answers a poll as if it had ended");
+        assert_eq!(
+            reason(&look).as_deref(),
+            Some(STEP_IN_PROGRESS_REASON),
+            "bug: the refusal does not tell the window to look again"
         );
     }
 }

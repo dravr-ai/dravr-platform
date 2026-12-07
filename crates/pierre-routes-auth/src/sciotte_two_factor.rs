@@ -17,7 +17,7 @@ use tracing::info;
 use crate::sciotte::{continuation_failure, remote_login_to_response, LoginStep};
 use crate::sciotte_caller::authenticate;
 use crate::sciotte_cancel::{refuse_cancelled_attempt, refuse_cancelled_outcome, StepAttempt};
-use crate::sciotte_step_hold::{end_step, hold_flow, HeldFlow};
+use crate::sciotte_step_hold::{end_step, hold_flow, HeldFlow, StepEnd};
 use crate::AuthRoutesContext;
 
 #[derive(Debug, Deserialize)]
@@ -51,16 +51,24 @@ pub(crate) async fn handle_sciotte_select_2fa(
     //
     // One step at a time on the flow: a poll sent while this one waits on the
     // athlete's phone is told to look again, never sent to the service. The
-    // flow is asked for first: a caller with none is told their sign-in
-    // lapsed whatever else is wrong.
+    // flow is asked for first: a caller with none is told how their sign-in
+    // ended (connected, turned down, still being checked, or lapsed) whatever
+    // else is wrong.
     let (flow_id, provider) = match hold_flow(&resources.cache, tenant_id, user_id).await? {
         HeldFlow::Held { flow_id, provider } => (flow_id, provider),
-        HeldFlow::AlreadyConnected(answer) => return Ok(answer),
+        HeldFlow::AlreadyEnded(answer) => return Ok(answer),
     };
     let remote = match resources.provider_registry.require_sciotte_login_client() {
         Ok(remote) => remote,
         Err(unconfigured) => {
-            end_step(&resources.cache, tenant_id, user_id, &flow_id, None).await;
+            end_step(
+                &resources.cache,
+                tenant_id,
+                user_id,
+                &flow_id,
+                StepEnd::Open,
+            )
+            .await;
             return Err(unconfigured);
         }
     };
@@ -77,11 +85,25 @@ pub(crate) async fn handle_sciotte_select_2fa(
     let outcome = match (cancelled, result) {
         (Ok(()), Ok(outcome)) => outcome,
         (Err(cancelled), _) => {
-            end_step(&resources.cache, tenant_id, user_id, &flow_id, None).await;
+            end_step(
+                &resources.cache,
+                tenant_id,
+                user_id,
+                &flow_id,
+                StepEnd::Open,
+            )
+            .await;
             return Err(cancelled);
         }
         (Ok(()), Err(e)) => {
-            end_step(&resources.cache, tenant_id, user_id, &flow_id, None).await;
+            end_step(
+                &resources.cache,
+                tenant_id,
+                user_id,
+                &flow_id,
+                StepEnd::Open,
+            )
+            .await;
             return continuation_failure(
                 &resources,
                 user_id,
@@ -94,6 +116,10 @@ pub(crate) async fn handle_sciotte_select_2fa(
         }
     };
     let authenticated = matches!(outcome, LoginOutcome::Authenticated { .. });
+    let refused = match &outcome {
+        LoginOutcome::Failed { reason } => Some(reason.clone()),
+        _ => None,
+    };
     let answer = remote_login_to_response(
         outcome,
         remote,
@@ -109,8 +135,13 @@ pub(crate) async fn handle_sciotte_select_2fa(
     )
     .await;
     // A phone that dropped this request looks again on its return: it is
-    // told the account connected, not that the sign-in lapsed.
-    let connected = (authenticated && answer.is_ok()).then_some(provider.as_str());
-    end_step(&resources.cache, tenant_id, user_id, &flow_id, connected).await;
+    // told the account connected, or what the provider said, not that the
+    // sign-in lapsed.
+    let end = match (&refused, authenticated && answer.is_ok()) {
+        (_, true) => StepEnd::Connected(&provider),
+        (Some(reason), false) => StepEnd::Refused(reason),
+        (None, false) => StepEnd::Open,
+    };
+    end_step(&resources.cache, tenant_id, user_id, &flow_id, end).await;
     answer
 }

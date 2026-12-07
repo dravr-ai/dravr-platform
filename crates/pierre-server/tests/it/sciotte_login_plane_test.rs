@@ -64,6 +64,12 @@ const PHONE_OPTION: &str = "app";
 /// A choice the stand-in refuses, the browser left parked.
 const REFUSED_OPTION: &str = "no-such-option";
 
+/// A choice the provider turns down: the stand-in ends the sign-in on it.
+const TURNED_DOWN_OPTION: &str = "turned-down";
+
+/// What the stand-in says the provider turned the sign-in down for.
+const TURNED_DOWN_REASON: &str = "The sign-in was denied on the phone";
+
 /// How long the stand-in holds the phone choice open.
 const PHONE_WAIT: Duration = Duration::from_millis(1500);
 
@@ -145,6 +151,13 @@ async fn select_two_factor(State(seen): State<Seen>, Json(body): Json<Value>) ->
     note(&seen, "POST /auth/select-2fa");
     if body["option_id"] == PHONE_OPTION {
         time::sleep(PHONE_WAIT).await;
+    }
+    if body["option_id"] == TURNED_DOWN_OPTION {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "status": "failed", "reason": TURNED_DOWN_REASON })),
+        )
+            .into_response();
     }
     if body["option_id"] == REFUSED_OPTION {
         return (
@@ -558,6 +571,41 @@ async fn a_look_after_the_choice_connected_is_told_connected() {
         1,
         "the look never reached the service"
     );
+}
+
+/// The provider turned the choice down while nobody was listening. The flow
+/// is forgotten with it, and the look that follows is told what the provider
+/// said, not that the sign-in lapsed; the sign-in started after it is not
+/// answered with the last one's refusal.
+#[tokio::test]
+async fn a_look_after_the_choice_was_turned_down_is_told_so() {
+    let (read_url, _read_seen) = stand_in();
+    let (login_url, login_seen) = stand_in();
+    let athlete = Athlete::new(test_server_config_with_sciotte_planes(
+        &read_url, &login_url,
+    ))
+    .await;
+    athlete.park_on_second_factor().await;
+    let (status, turned_down) = athlete.second_factor(TURNED_DOWN_OPTION).await;
+    assert_eq!(status, 200, "{turned_down}");
+    assert_eq!(turned_down["status"], "failed", "{turned_down}");
+    assert_eq!(turned_down["error"], TURNED_DOWN_REASON, "{turned_down}");
+
+    let (status, look) = athlete.second_factor("poll").await;
+
+    assert_eq!(status, 200, "{look}");
+    assert_eq!(look["status"], "failed", "{look}");
+    assert_eq!(look["error"], TURNED_DOWN_REASON, "{look}");
+    assert_eq!(
+        second_factor_steps(&login_seen),
+        1,
+        "the look never reached the service"
+    );
+
+    athlete.park_on_second_factor().await;
+    let (status, choice) = athlete.second_factor("sms").await;
+    assert_eq!(status, 200, "{choice}");
+    assert_eq!(choice["status"], "connected", "{choice}");
 }
 
 /// A step that ends in a refusal is no longer running. The refusal ends the

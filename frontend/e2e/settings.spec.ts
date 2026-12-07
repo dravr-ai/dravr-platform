@@ -1102,6 +1102,61 @@ test.describe('Settings Page - User Mode', () => {
     expect(logins[0]).toMatchObject({ method: 'google', target: 'strava' });
   });
 
+  test('a Strava sign-in turned down after its look was lost offers the OAuth, on a phone (carnet#2030)', async ({ page }) => {
+    const testProviders = [
+      {
+        provider: 'sciotte',
+        display_name: 'Strava',
+        requires_oauth: false,
+        connected: false,
+        needs_reauth: false,
+        recommended_backend: 'mirror',
+        seats_left: 4,
+        capabilities: ['activities'],
+        consent_required: false,
+      },
+    ];
+    await loginAndNavigateToSettings(page, false, { providers: testProviders });
+
+    await page.route('**/api/providers/sciotte/login', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ status: 'number_match', number: '57' }),
+      }),
+    );
+    // The phone drops the look while the athlete is in Google's prompt, and
+    // Google turns the sign-in down meanwhile: the next look is told so.
+    let looks = 0;
+    await page.route('**/api/providers/sciotte/select-2fa', async (route) => {
+      looks += 1;
+      if (looks === 1) {
+        await route.abort('connectionfailed');
+      } else {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ status: 'failed', error: 'The sign-in was denied on the phone' }),
+        });
+      }
+    });
+
+    await page.getByRole('button', { name: 'Data Providers' }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByTestId('provider-connect-sciotte').click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Continue with Google' }).click();
+    await dialog.getByLabel(/email/i).fill('athlete@example.com');
+    await dialog.getByLabel('Password', { exact: true }).fill('not-a-real-password');
+    await dialog.getByRole('button', { name: 'Log In' }).click();
+
+    const offer = dialog.getByTestId('sciotte-oauth-fallback');
+    await expect(offer).toHaveText('Continue with Strava', { timeout: 15000 });
+    await expect(offer).toBeInViewport();
+    await expect(dialog.getByRole('button', { name: 'Try Again' })).toBeVisible();
+    expect(looks).toBe(2);
+  });
+
   test('a TrainingPeaks row read through a coach names the coach and unlinks', async ({ page }) => {
     const testProviders = [
       {

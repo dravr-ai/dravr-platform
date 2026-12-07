@@ -622,7 +622,7 @@ pub(crate) async fn remote_login_to_response(
             )
             .await;
             report_credential_failed(user_id, tenant_id, provider, SignInFailure::TurnedDown);
-            Ok(Json(serde_json::json!({"status": "failed", "error": reason})).into_response())
+            Ok(refused_answer(&reason))
         }
         LoginOutcome::TakeoverRequired { flow_id, .. } => {
             takeover_required(resources, user_id, tenant_id, step, flow_id, link_context).await
@@ -634,6 +634,11 @@ pub(crate) async fn remote_login_to_response(
             Err(AppError::internal("unsupported session sign-in step"))
         }
     }
+}
+
+/// The answer to a step the provider turned down, in the provider's words.
+pub(crate) fn refused_answer(reason: &str) -> Response {
+    Json(serde_json::json!({"status": "failed", "error": reason})).into_response()
 }
 
 /// A sign-in the service authenticated.
