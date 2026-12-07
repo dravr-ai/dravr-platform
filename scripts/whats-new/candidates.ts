@@ -23,7 +23,10 @@ export interface Commit {
   subject: string;
   body: string;
   files: string[];
-  held_hint?: HeldHint;
+  /** Every held feature whose surface the commit touches; the drafter picks the one the change is about. */
+  held_hints?: HeldHint[];
+  /** The one-time announcement sources the commit adds or changes; their sweep tells the people it concerns in their own thread. */
+  announcement_files?: string[];
 }
 
 /** Conventional types and scopes that never reach a user. */
@@ -65,15 +68,29 @@ export function parseFeaturePhases(text: string): FeaturePhase[] {
   return phases;
 }
 
-/** The feature-phases entry whose `surface:` a changed file is, or sits under; `undefined` if none. */
-export function heldHint(files: string[], phases: FeaturePhase[]): HeldHint | undefined {
-  for (const phase of phases) {
-    const surface = phase.surface.replace(/\/+$/, "");
-    if (files.some((f) => f === surface || f.startsWith(`${surface}/`))) {
-      return { name: phase.name, surface: phase.surface, ...(phase.review_by ? { review_by: phase.review_by } : {}) };
-    }
-  }
-  return undefined;
+/**
+ * Every feature-phases entry whose `surface:` a changed file is, or sits under, in ledger order.
+ * Several entries can share one surface (`feature_flags.rs` hosts every flag), so the first
+ * match alone would often name the wrong feature.
+ */
+export function heldHints(files: string[], phases: FeaturePhase[]): HeldHint[] {
+  return phases
+    .filter((phase) => {
+      const surface = phase.surface.replace(/\/+$/, "");
+      return files.some((f) => f === surface || f.startsWith(`${surface}/`));
+    })
+    .map((phase) => ({ name: phase.name, surface: phase.surface, ...(phase.review_by ? { review_by: phase.review_by } : {}) }));
+}
+
+/**
+ * A one-time announcement's source: the `pierre-cli announce` command, the
+ * `/admin/announcements/*` routes, or the `*_announcement.rs` sweep that words it.
+ */
+const ANNOUNCEMENT_SOURCE = /^crates\/[^/]+\/src\/(?:.+\/)?(?:announce|announcements|\w+_announcement)\.rs$/;
+
+/** The announcement sources a commit changed, in its file order; empty if none. */
+export function announcementFiles(files: string[]): string[] {
+  return files.filter((f) => ANNOUNCEMENT_SOURCE.test(f));
 }
 
 const RS = "\x1e";
@@ -82,7 +99,9 @@ const GS = "\x1d";
 /** `git log` format: record, sha, subject, body, end of message (then `--name-only` files). */
 export const LOG_FORMAT = `${RS}%H${US}%s${US}%b${GS}`;
 
-export function parseLog(raw: string): Omit<Commit, "held_hint">[] {
+type LoggedCommit = Omit<Commit, "held_hints" | "announcement_files">;
+
+export function parseLog(raw: string): LoggedCommit[] {
   return raw
     .split(RS)
     .filter((r) => r.trim() !== "")
@@ -113,13 +132,18 @@ export function writeWatermark(sha: string, path = watermarkPath()): void {
   writeFileSync(path, `${sha}\n`);
 }
 
-/** Keep the user-facing commits and attach held hints. Order is preserved (newest first). */
-export function selectCandidates(commits: Omit<Commit, "held_hint">[], phases: FeaturePhase[]): Commit[] {
+/** Keep the user-facing commits and attach held and announcement hints. Order is preserved (newest first). */
+export function selectCandidates(commits: LoggedCommit[], phases: FeaturePhase[]): Commit[] {
   return commits
     .filter((c) => isUserFacing(c.subject))
     .map((c) => {
-      const hint = heldHint(c.files, phases);
-      return hint ? { ...c, held_hint: hint } : c;
+      const held = heldHints(c.files, phases);
+      const announced = announcementFiles(c.files);
+      return {
+        ...c,
+        ...(held.length > 0 ? { held_hints: held } : {}),
+        ...(announced.length > 0 ? { announcement_files: announced } : {}),
+      };
     });
 }
 

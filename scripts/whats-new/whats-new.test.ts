@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { heldHint, isUserFacing, LOG_FORMAT, parseFeaturePhases, parseLog, readWatermark, selectCandidates, writeWatermark } from "./candidates";
+import { announcementFiles, heldHints, isUserFacing, LOG_FORMAT, parseFeaturePhases, parseLog, readWatermark, selectCandidates, writeWatermark } from "./candidates";
 import { parseNote, setKeys } from "./frontmatter";
 import { broadcastIds, buildBody, callServer, loadPost, resolveAuth, run, slugify, writeBack } from "./publish";
 
@@ -55,11 +55,22 @@ describe("feature-phases", () => {
       { name: "other", surface: "crates/x/", review_by: "2027-01-01" },
     ]);
   });
-  test("names the entry whose surface a file is or sits under", () => {
+  test("names every entry whose surface a file is or sits under", () => {
     const phases = parseFeaturePhases(yaml);
-    expect(heldHint(["crates/pierre-routines/src/flag.rs"], phases)?.name).toBe("routines-about-athletes");
-    expect(heldHint(["crates/x/src/lib.rs"], phases)?.name).toBe("other");
-    expect(heldHint(["crates/xy/lib.rs"], phases)).toBeUndefined();
+    const names = (files: string[]) => heldHints(files, phases).map((h) => h.name);
+    expect(names(["crates/pierre-routines/src/flag.rs"])).toEqual(["routines-about-athletes"]);
+    expect(names(["crates/x/src/lib.rs"])).toEqual(["other"]);
+    expect(names(["crates/xy/lib.rs"])).toEqual([]);
+    expect(names(["crates/x/src/lib.rs", "crates/pierre-routines/src/flag.rs"])).toEqual(["routines-about-athletes", "other"]);
+  });
+  test("names every entry that shares one surface, not only the first", () => {
+    const shared = parseFeaturePhases(`features:
+  - name: first-flag
+    surface: crates/pierre-core/src/feature_flags.rs
+  - name: second-flag
+    surface: crates/pierre-core/src/feature_flags.rs
+`);
+    expect(heldHints(["crates/pierre-core/src/feature_flags.rs"], shared).map((h) => h.name)).toEqual(["first-flag", "second-flag"]);
   });
   test("selectCandidates attaches the hint only to user-facing commits", () => {
     const phases = parseFeaturePhases(yaml);
@@ -71,7 +82,31 @@ describe("feature-phases", () => {
       phases,
     );
     expect(out.map((c) => c.sha)).toEqual(["1"]);
-    expect(out[0].held_hint?.name).toBe("other");
+    expect(out[0].held_hints?.map((h) => h.name)).toEqual(["other"]);
+  });
+  test("names the announcement sources a commit changed, never their tests or look-alikes", () => {
+    const files = [
+      "crates/pierre-cli/src/commands/announce.rs",
+      "crates/pierre-server/src/routes/announcements.rs",
+      "crates/pierre-server/src/services/workout_credit_announcement.rs",
+      "crates/pierre-server/tests/it/workout_credit_announcement_test.rs",
+      "crates/pierre-server/src/services/announcement_helpers.rs",
+      "frontend/src/announcements.rs",
+      "crates/pierre-core/src/models/platform_post.rs",
+    ];
+    expect(announcementFiles(files)).toEqual(files.slice(0, 3));
+    expect(announcementFiles(["crates/x/src/lib.rs"])).toEqual([]);
+  });
+  test("selectCandidates attaches the announcement hint only when a source changed", () => {
+    const out = selectCandidates(
+      [
+        { sha: "1", subject: "feat(calendar): credit", body: "", files: ["crates/pierre-cli/src/commands/announce.rs", "crates/y/src/a.rs"] },
+        { sha: "2", subject: "feat: other", body: "", files: ["crates/y/src/a.rs"] },
+      ],
+      [],
+    );
+    expect(out[0].announcement_files).toEqual(["crates/pierre-cli/src/commands/announce.rs"]);
+    expect(out[1]).toEqual({ sha: "2", subject: "feat: other", body: "", files: ["crates/y/src/a.rs"] });
   });
   test("the watermark round-trips and starts absent", () => {
     const p = join(dir, "state", "watermark");
