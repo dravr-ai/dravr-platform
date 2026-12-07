@@ -323,11 +323,12 @@ async fn a_disconnect_drops_the_session_from_every_read_service() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unreachable_read_service_never_stops_the_others_dropping_the_session() {
     let holder = SessionReader::holding(&["sess-garmin-sharded"]);
+    // The reachable service binds first: a port released before it bound
+    // could be handed to it, and it would then answer for the unreachable
+    // one too and be asked to drop the session twice.
+    let reachable = spawn_session_reader(holder.clone()).await;
     let mut config = test_server_config();
-    config.external_services.sciotte.read_urls = vec![
-        unreachable_url().await,
-        spawn_session_reader(holder.clone()).await,
-    ];
+    config.external_services.sciotte.read_urls = vec![unreachable_url().await, reachable];
     let resources = &create_test_server_resources_with_config(config)
         .await
         .unwrap();
