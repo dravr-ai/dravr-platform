@@ -54,7 +54,7 @@ use pierre_contremaitre::PromptRegistry;
 /// the rules the public output schemas shed for the same policy, now in
 /// `tool_discipline_shared` (1,077 B): estimates and attributions, stale goals
 /// and flavour inputs, envelope findings, coverage, withheld figures and
-/// draft facts — 49,687 B. Raised to 50,400 for the record_session_done rule
+/// draft facts — 49,687 B. Raised to 50,400 for the `record_session_done` rule
 /// its public description shed for the same policy (only what the athlete or
 /// coach stated, never figures from another app): 50,279 B.
 const ALWAYS_ON_CEILING: usize = 50_400;
