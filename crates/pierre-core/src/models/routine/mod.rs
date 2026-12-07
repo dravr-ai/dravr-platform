@@ -46,7 +46,7 @@ mod policy;
 pub use baseline::{BaselineGrant, BREAK_BASELINE_PURPOSE};
 pub use custom::{CustomDraft, CustomRoutine, CustomSettings, DraftRefusal, Review};
 pub use event::{ActivityFilter, EVENT_MIN_MINUTES};
-pub use policy::{ConversationReach, DailyCap, GatePolicy, TriggerKind, WhenCaught};
+pub use policy::{ConversationReach, DailyCap, GatePolicy, Silence, TriggerKind, WhenCaught};
 
 /// The first local hour a routine may fire at. A schedule set earlier fires
 /// at this hour instead: nobody is woken by a coach between midnight and 05:00.

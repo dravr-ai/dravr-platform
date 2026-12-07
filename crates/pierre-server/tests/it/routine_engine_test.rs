@@ -1,4 +1,4 @@
-// ABOUTME: The routine engine's gates and waker: mid-conversation deferral, the daily cap, stale and lost wakes
+// ABOUTME: The routine engine's gates and waker: silence, mid-conversation deferral, the daily cap, stale and lost wakes
 // ABOUTME: Pins ADR-036 — a routine waits for a conversation to end, stops at the cap, and never acts with a write tool
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -234,6 +234,101 @@ async fn the_daily_cap_holds_a_routine_past_it() {
         asked_for(&fx, user_id).len(),
         1,
         "the cap is per local day: Tuesday's goes out"
+    );
+}
+
+/// carnet#2020: an athlete who stopped writing gets one check-in in their
+/// second silent week and none after two, and their next word brings the
+/// check-ins back. They last wrote Monday 07:00, so the 08:00 check-ins of
+/// days 0 to 6 fall inside the first week and day 7's is the second week's
+/// one.
+#[tokio::test]
+async fn silence_cuts_the_check_in_to_one_in_the_second_week_then_pauses_it() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let (user_id, tenant_id) = athlete(&fx, Some(CheckInCadence::Daily), None).await;
+    wrote(&fx, user_id, tenant_id, at(0, 7, 0)).await;
+
+    let delivered = fx.run(at(0, 0, 0), at(14, 9, 0)).await;
+
+    let held: Vec<_> = delivered
+        .iter()
+        .filter_map(|(_, outcome)| match outcome {
+            WakeOutcome::Held(reason) => Some(*reason),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        asked_for(&fx, user_id).len(),
+        8,
+        "bug: a silent athlete did not get days 0 to 6 and exactly one check-in in the second week: {delivered:?}"
+    );
+    assert_eq!(
+        held,
+        [
+            vec![HoldReason::SilentWeek; 6],
+            vec![HoldReason::SilentTwoWeeks]
+        ]
+        .concat(),
+        "bug: days 8 to 13 were not held for the second silent week, or day 14 for two silent weeks"
+    );
+
+    wrote(&fx, user_id, tenant_id, at(15, 7, 0)).await;
+    fx.run_to(at(15, 9, 0)).await;
+    assert_eq!(
+        asked_for(&fx, user_id).len(),
+        9,
+        "bug: the athlete wrote again and the check-in did not come back"
+    );
+}
+
+/// The athlete's account was made at `at`.
+async fn joined(fx: &Fixture, user_id: Uuid, at: Timestamp) {
+    const SQL: &str = "UPDATE users SET created_at = $1 WHERE id = $2";
+    let db = &fx.resources.agent.database;
+    let moved = match db.backend() {
+        DatabaseBackend::SQLite(inner) => sqlx::query(SQL)
+            .bind(at)
+            .bind(user_id.to_string())
+            .execute(inner.pool())
+            .await
+            .unwrap()
+            .rows_affected(),
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(inner) => sqlx::query(SQL)
+            .bind(at)
+            .bind(user_id)
+            .execute(inner.pool())
+            .await
+            .unwrap()
+            .rows_affected(),
+    };
+    assert_eq!(
+        moved, 1,
+        "test setup bug: the athlete's account was not found to move"
+    );
+}
+
+/// carnet#2020: an athlete who never wrote is silent since their account was
+/// made. It was made Monday 07:00, so the 08:00 check-ins of days 0 to 6 fall
+/// inside the first week, day 7's is the second week's one, and day 14's is
+/// past two weeks.
+#[tokio::test]
+async fn an_athlete_who_never_wrote_is_silent_since_their_account_was_made() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let (user_id, _) = athlete(&fx, Some(CheckInCadence::Daily), None).await;
+    joined(&fx, user_id, at(0, 7, 0)).await;
+
+    let delivered = fx.run(at(0, 0, 0), at(14, 9, 0)).await;
+
+    assert_eq!(
+        asked_for(&fx, user_id).len(),
+        8,
+        "bug: an athlete who never wrote was not read as silent since their account was made: {delivered:?}"
+    );
+    assert_eq!(
+        delivered.last().map(|(_, outcome)| *outcome),
+        Some(WakeOutcome::Held(HoldReason::SilentTwoWeeks)),
+        "bug: a check-in went out two weeks after an account that never wrote was made"
     );
 }
 

@@ -130,10 +130,12 @@ pub trait PlatformPostClaimRepository: Send + Sync {
 
     /// How many posts landed for the athlete at or after `since`, of every
     /// subject and of every purpose but
-    /// [`pierre_core::models::PostPurpose::RoutineAboutAthlete`] and
-    /// [`pierre_core::models::PostPurpose::Announcement`] — the count the
+    /// [`pierre_core::models::PostPurpose::RoutineAboutAthlete`],
+    /// [`pierre_core::models::PostPurpose::Announcement`] and
+    /// [`pierre_core::models::PostPurpose::SilenceReminder`] — the count the
     /// routine engine's daily cap reads (ADR-036). An admin's announcement
-    /// is no routine's post, so it never takes a routine's slot for the day.
+    /// and the reminder of a silent spell are no routine's post, so neither
+    /// takes a routine's slot for the day.
     /// A claim taken again on a later day counts once, for the day it last
     /// landed.
     async fn platform_posts_landed_since(
@@ -237,7 +239,7 @@ pub(crate) const UNPOSTED_PLATFORM_POSTS_SQL: &str = r"
 pub(crate) const PLATFORM_POSTS_LANDED_SINCE_SQL: &str = r"
             SELECT COUNT(*) FROM platform_post_claims
             WHERE tenant_id = $1 AND user_id = $2 AND posted_at_ms >= $3
-              AND purpose NOT IN ($4, $5)
+              AND purpose NOT IN ($4, $5, $6)
             ";
 
 pub(crate) const PLATFORM_POST_PURPOSES_CLAIMED_BETWEEN_SQL: &str = r"
@@ -431,6 +433,7 @@ macro_rules! impl_platform_post_claim_repository {
                     .bind(since.epoch_millis())
                     .bind(PostPurpose::RoutineAboutAthlete.as_str())
                     .bind(PostPurpose::Announcement.as_str())
+                    .bind(PostPurpose::SilenceReminder.as_str())
                     .fetch_one(self.pool())
                     .await
                     .map_err(|e| {

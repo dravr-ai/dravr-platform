@@ -1,5 +1,5 @@
 // ABOUTME: The one engine that decides when the platform speaks first: wakes, gates, and fires each routine
-// ABOUTME: Quiet hours, mid-conversation deferral and the daily cap live here once; PlatformPost decides how
+// ABOUTME: Silence, quiet hours, mid-conversation deferral and the daily cap live here once; PlatformPost decides how
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -22,25 +22,32 @@
 //!    makes it stale, and a slot from before the recipient moved zones is
 //!    rescheduled instead of fired. Past its window
 //!    ([`RoutineKind::window`]) the slot is skipped, never sent late.
-//! 2. **Quiet hours.** The rule that holds a coach push holds a routine: the
+//! 2. **Silence** (carnet#2020). Once the recipient has written nothing of
+//!    their own for [`SILENCE_SLOWS_AFTER`], what the platform starts on its
+//!    own goes out only while no unprompted post has reached them since,
+//!    until [`SILENCE_PAUSES_AFTER`], and what they
+//!    asked for goes on, the first of it preceded by a reminder that it will
+//!    pause. Past [`SILENCE_PAUSES_AFTER`] nothing goes out. A firing silence
+//!    catches is held, never deferred: the recipient's next turn ends it.
+//! 3. **Quiet hours.** The rule that holds a coach push holds a routine: the
 //!    firing waits half an hour, for as long as its window lasts.
-//! 3. **Not mid-conversation.** When the recipient wrote anything in the last
+//! 4. **Not mid-conversation.** When the recipient wrote anything in the last
 //!    [`CONVERSATION_QUIET`], on any surface of their own, the firing waits
 //!    [`DEFER_STEP`], at most [`MAX_DEFERRALS`] times, and is then dropped as
 //!    `routine.held`.
-//! 4. **The daily cap.** An athlete receives at most [`ATHLETE_DAILY_CAP`]
+//! 5. **The daily cap.** An athlete receives at most [`ATHLETE_DAILY_CAP`]
 //!    unprompted posts a local day, counted across every sender that posts
 //!    through `PlatformPost`, except a coach's routine an athlete's activity
 //!    fired. Over it, the firing is held.
 //!
-//! Two kinds read before gates 2 to 4: the unusual-break routine, which has
+//! Two kinds read before gates 2 to 5: the unusual-break routine, which has
 //! nothing to say most mornings (the `nudge` child module), and the
 //! commitment verdict, which has something to say only once a window has
 //! closed (the `verdict` child module). The daily cap never holds a verdict.
 //!
 //! A coaching group's weekly digest (the `group` child module) fires on the
 //! group's own clock, not its owner's (the `clock` child module), and passes
-//! none of gates 2 to 4: it speaks to a room and to its managers, and its
+//! none of gates 2 to 5: it speaks to a room and to its managers, and its
 //! Monday daytime window is what keeps it out of the night.
 //!
 //! The gates themselves live in [`crate::services::routine_gates`], and what
@@ -102,10 +109,11 @@ use crate::services::morning_brief::{run_morning_brief, BriefRun};
 use crate::services::platform_post::{PlatformPost, PostSurface};
 use crate::services::post_delivery::PostAthlete;
 use crate::services::routine_change_offer::{self, ChangeOffer};
-use crate::services::routine_gates::{gate, Gate, Recipient};
+use crate::services::routine_gates::{gate, Gate, Recipient, SilentSince};
 use crate::services::routine_waker::{
     CloudTasksWaker, InProcessWaker, RoutineWaker, SystemJob, Wake,
 };
+use crate::services::silence_reminder;
 
 /// The clock a routine's schedule is read on: its owner's, or its group's.
 mod clock;
@@ -138,6 +146,18 @@ use report::{record_run, report_empty, report_fired, report_held, report_skipped
 /// mid-conversation.
 pub const CONVERSATION_QUIET: Elapsed = Elapsed::minutes(30);
 
+/// How long a recipient may write nothing of their own before silence slows
+/// what reaches them (carnet#2020).
+///
+/// Until [`SILENCE_PAUSES_AFTER`], the platform's own posts go out only while
+/// no unprompted post has reached them since, and the posts they asked for
+/// remind them, once, that they will pause.
+pub const SILENCE_SLOWS_AFTER: Elapsed = Elapsed::days(7);
+
+/// How long a recipient may write nothing of their own before every
+/// unprompted post to them pauses, until their next turn (carnet#2020).
+pub const SILENCE_PAUSES_AFTER: Elapsed = Elapsed::days(14);
+
 /// How long a held-back firing waits before it tries again.
 pub const DEFER_STEP: Elapsed = Elapsed::minutes(30);
 
@@ -165,6 +185,13 @@ pub enum HoldReason {
     MidConversation,
     /// The recipient already had their daily cap of unprompted posts.
     DailyCap,
+    /// The recipient has written nothing for [`SILENCE_SLOWS_AFTER`] and an
+    /// unprompted post, of any kind, already reached them in their second
+    /// silent week: a post the platform starts on its own waits for them.
+    SilentWeek,
+    /// The recipient has written nothing for [`SILENCE_PAUSES_AFTER`]:
+    /// nothing unprompted reaches them until they write.
+    SilentTwoWeeks,
     /// Nothing could be attempted (no instruction, no thread) inside the window.
     Unattempted,
     /// A detector found something to tell and no sync of the recipient's
@@ -182,6 +209,8 @@ impl HoldReason {
             Self::QuietHours => "quiet_hours",
             Self::MidConversation => "mid_conversation",
             Self::DailyCap => "daily_cap",
+            Self::SilentWeek => "silent_7d",
+            Self::SilentTwoWeeks => "silent_14d",
             Self::Unattempted => "unattempted",
             Self::DataNotFresh => "data_not_fresh",
         }
@@ -378,7 +407,12 @@ impl RoutineEngine {
         };
         let policy = routine.kind.gates(TriggerKind::Schedule);
         match gate(&resources, who, policy, now).await? {
-            Gate::Open => self.act(&resources, &firing, now).await,
+            Gate::Open { remind } => {
+                if let Some(since) = remind {
+                    self.remind_silent(&resources, &routine, since, now).await;
+                }
+                self.act(&resources, &firing, now).await
+            }
             Gate::Caught {
                 reason,
                 then: WhenCaught::Defer,
@@ -388,6 +422,23 @@ impl RoutineEngine {
                 then: WhenCaught::Skip,
             } => self.hold(&resources, &firing, now, reason).await,
         }
+    }
+
+    /// Remind `routine`'s recipient, once for the silent spell `since` names,
+    /// that what they asked for pauses in a week unless they reply
+    /// (carnet#2020). Best-effort: the firing goes on whatever it did.
+    async fn remind_silent(
+        &self,
+        resources: &ServerContext,
+        routine: &Routine,
+        since: SilentSince,
+        now: Timestamp,
+    ) {
+        let person = PostAthlete {
+            user_id: routine.owner_user_id,
+            tenant_id: routine.tenant_id,
+        };
+        silence_reminder::remind(resources, self.resolver.as_ref(), person, since, now).await;
     }
 
     /// Run the routine's action, record its run, then move it to its next

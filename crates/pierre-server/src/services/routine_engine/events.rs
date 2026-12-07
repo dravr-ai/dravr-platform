@@ -85,7 +85,7 @@ use crate::services::custom_routine::{run_custom_routine, CustomRun, LandedFirin
 use crate::services::post_delivery::{Destination, PostAthlete};
 use crate::services::routine_change_offer::{self, ChangeOffer};
 use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
-use crate::services::routine_gates::{gate, Gate, Recipient};
+use crate::services::routine_gates::{gate, Gate, Recipient, SilentSince};
 
 /// What one landing came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -444,7 +444,11 @@ impl RoutineEngine {
         // reaction runs under its own rules, and the routine is owed again
         // should this activity land once the gate is open.
         match gate(resources, who, policy, now).await {
-            Ok(Gate::Open) => {}
+            Ok(Gate::Open { remind }) => {
+                if let Some(since) = remind {
+                    self.remind_silent(resources, routine, since, now).await;
+                }
+            }
             Ok(Gate::Caught { reason, .. }) => {
                 claim.release().await;
                 return (held(resources, routine, reason, now).await, false);
@@ -616,9 +620,13 @@ impl RoutineEngine {
         about: &About<'_>,
     ) {
         let Landing { session, now, .. } = *landing;
-        let Some((claim, day)) = coach_claims(resources, landing, routine, about).await else {
+        let Some((claim, day, remind)) = coach_claims(resources, landing, routine, about).await
+        else {
             return;
         };
+        if let Some(since) = remind {
+            self.remind_silent(resources, routine, since, now).await;
+        }
         let poster = RoutinePoster {
             post: self.post.as_ref(),
             resolver: self.resolver.as_ref(),
@@ -723,7 +731,9 @@ impl RoutineEngine {
         };
         let policy = routine.kind.gates(TriggerKind::ActivityLanded);
         match gate(resources, who, policy, now).await {
-            Ok(Gate::Open) => {}
+            // The reaction is the platform's own initiative: never owed the
+            // reminder.
+            Ok(Gate::Open { .. }) => {}
             Ok(Gate::Caught { reason, .. }) => {
                 held(resources, routine, reason, now).await;
                 return Landed::Skipped(SkipReason::caught_by(reason));
@@ -815,13 +825,15 @@ fn fires_about(routine: &Routine, athlete: Uuid, session: &LandedSession) -> boo
 /// decides what is left: a landing that came twice, or an activity after the
 /// routine already ran for the athlete that day, leaves nothing new; a gate
 /// that caught it, or a claim that could not be taken, is recorded as held.
-/// Whatever stops it, no claim is left on the activity.
+/// Whatever stops it, no claim is left on the activity. Past the gates, it
+/// also answers the reminder its coach is owed, when they are in their
+/// second silent week ([`Gate::Open`]).
 async fn coach_claims<'a>(
     resources: &'a ServerContext,
     landing: &Landing<'_>,
     routine: &Routine,
     about: &About<'_>,
-) -> Option<(RoutineClaim<'a>, RoutineClaim<'a>)> {
+) -> Option<(RoutineClaim<'a>, RoutineClaim<'a>, Option<SilentSince>)> {
     let Landing { session, now, .. } = *landing;
     let claim = match RoutineClaim::activity_about(resources, routine, session, now).await {
         Ok(claim) => claim,
@@ -832,16 +844,19 @@ async fn coach_claims<'a>(
             return None;
         }
     };
-    if let Some(stopped) = coach_gates(resources, routine, about, now).await {
-        claim.release().await;
-        if let Stopped::Caught(reason) = stopped {
-            held(resources, routine, reason, now).await;
+    let remind = match coach_gates(resources, routine, about, now).await {
+        Ok(remind) => remind,
+        Err(stopped) => {
+            claim.release().await;
+            if let Stopped::Caught(reason) = stopped {
+                held(resources, routine, reason, now).await;
+            }
+            return None;
         }
-        return None;
-    }
+    };
     let athlete = about.access.athlete_user_id;
     match RoutineClaim::day_about(resources, routine, athlete, about.zone, now).await {
-        Ok(day) => Some((claim, day)),
+        Ok(day) => Some((claim, day, remind)),
         Err(refusal) => {
             claim.release().await;
             if refusal == ClaimRefusal::Failed {
@@ -860,13 +875,14 @@ enum Stopped {
     Unreadable,
 }
 
-/// What stops a coach's firing at the gates; `None` when they are open.
+/// What stops a coach's firing at the gates; `Ok` with the reminder the coach
+/// is owed, if any, when they are open.
 async fn coach_gates(
     resources: &ServerContext,
     routine: &Routine,
     about: &About<'_>,
     now: Timestamp,
-) -> Option<Stopped> {
+) -> Result<Option<SilentSince>, Stopped> {
     let who = Recipient {
         tenant_id: routine.tenant_id,
         user_id: routine.owner_user_id,
@@ -875,11 +891,11 @@ async fn coach_gates(
     };
     let policy = routine.kind.gates(TriggerKind::ActivityLanded).uncapped();
     match gate(resources, who, policy, now).await {
-        Ok(Gate::Open) => None,
-        Ok(Gate::Caught { reason, .. }) => Some(Stopped::Caught(reason)),
+        Ok(Gate::Open { remind }) => Ok(remind),
+        Ok(Gate::Caught { reason, .. }) => Err(Stopped::Caught(reason)),
         Err(e) => {
             warn!(error = %e, routine_id = %routine.id, "Landing: a coach routine's gates are unreadable; it did not fire");
-            Some(Stopped::Unreadable)
+            Err(Stopped::Unreadable)
         }
     }
 }

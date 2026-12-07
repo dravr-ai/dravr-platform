@@ -217,10 +217,11 @@ pub use platform_post::PostPurpose;
 pub use routine::{
     ActivityFilter, BaselineGrant, BriefSettings, ConversationReach, CustomDraft, CustomRoutine,
     CustomSettings, DailyCap, DraftRefusal, GatePolicy, LeftOut, Review, Routine, RoutineKind,
-    RoutineRun, RoutineScope, RoutineState, RoutineTrigger, RunOutcome, Schedule, TriggerKind,
-    Weekdays, WhenCaught, BASELINE_NUDGE_HOUR, BREAK_BASELINE_PURPOSE, COMMITMENT_VERDICT_HOUR,
-    EVENT_MIN_MINUTES, GROUP_DIGEST_HOUR, INSTRUCTION_CHARS, MAX_ACTIVE_CUSTOM_ROUTINES,
-    MORNING_BRIEF_HOUR, NO_WAKE_BEFORE_HOUR, ROSTER_ROUTINE_ATHLETES, TITLE_MAX_CHARS,
+    RoutineRun, RoutineScope, RoutineState, RoutineTrigger, RunOutcome, Schedule, Silence,
+    TriggerKind, Weekdays, WhenCaught, BASELINE_NUDGE_HOUR, BREAK_BASELINE_PURPOSE,
+    COMMITMENT_VERDICT_HOUR, EVENT_MIN_MINUTES, GROUP_DIGEST_HOUR, INSTRUCTION_CHARS,
+    MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR, NO_WAKE_BEFORE_HOUR, ROSTER_ROUTINE_ATHLETES,
+    TITLE_MAX_CHARS,
 };
 pub use season::{SeasonConditions, SeasonTopic};
 pub use sport_family::SportFamily;

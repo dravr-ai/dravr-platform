@@ -16,7 +16,9 @@
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_chat_pipeline::hooks::ReplyAdmission;
-use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT;
+use pierre_contremaitre::messaging_strings::{
+    KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT, KEY_ROUTINES_SILENCE_REMINDER,
+};
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{
     CustomDraft, PostPurpose, Routine, RoutineScope, RunOutcome, TenantId, Weekdays,
@@ -33,6 +35,7 @@ use crate::check_in_post_test::{
 };
 use crate::messaging_fixtures::seed_user;
 use crate::recording_post::RecordingPost;
+use crate::routine_engine_test::wrote;
 
 /// The wrapper a routine's instruction runs inside, registered whatever the
 /// pinned catalogue words it as.
@@ -339,6 +342,73 @@ async fn a_custom_routine_over_the_daily_cap_is_held_without_a_model_call() {
         last_outcome(&fx, &routine).await,
         Some(RunOutcome::Held),
         "bug: a held firing left no run for the list to show"
+    );
+}
+
+/// carnet#2020: a routine its owner asked for goes on through their second
+/// silent week, the first post of it preceded by the reminder that it will
+/// pause, said once; after two silent weeks it is held. Their next word ends
+/// the spell, and the next spell is reminded in its own second week.
+#[tokio::test]
+async fn a_silent_owners_routine_reminds_them_once_then_pauses_after_two_weeks() {
+    const REMINDER: &str = "Your routines pause in a week unless you reply.";
+    let fx = desk(RecordingPost::posting(true)).await;
+    for locale in SUPPORTED_LOCALES {
+        fx.resources.mcp.messaging_strings_registry.update(
+            KEY_ROUTINES_SILENCE_REMINDER,
+            locale,
+            REMINDER.to_owned(),
+            String::new(),
+        );
+    }
+    let (user_id, tenant_id) = athlete(&fx, None, None).await;
+    confirm(&fx, user_id, tenant_id, daily(7, HRV), at(0, 0, 0)).await;
+    // They last wrote Monday 06:00: day 7's 07:00 post is the first of the
+    // second silent week, and day 14's is past two.
+    wrote(&fx, user_id, tenant_id, at(0, 6, 0)).await;
+
+    let delivered = fx.run_to(at(14, 8, 0)).await;
+
+    assert_eq!(
+        asked_for(&fx, user_id).len(),
+        14,
+        "bug: a routine its owner asked for stopped inside their second silent week: {delivered:?}"
+    );
+    assert_eq!(
+        outcomes(&delivered).last(),
+        Some(&WakeOutcome::Held(HoldReason::SilentTwoWeeks)),
+        "bug: a routine went on after two silent weeks"
+    );
+    let reminded = fx
+        .resources
+        .common
+        .repos
+        .platform_post_claims
+        .platform_post_posted_at(tenant_id, user_id, PostPurpose::SilenceReminder.as_str())
+        .await
+        .unwrap();
+    assert_eq!(
+        reminded,
+        Some(at(7, 7, 0)),
+        "bug: the reminder was not said with the second week's first post, or was said again later"
+    );
+
+    // They write again on day 15 at 06:00: day 22's 07:00 post is the first
+    // of the new spell's second silent week.
+    wrote(&fx, user_id, tenant_id, at(15, 6, 0)).await;
+    fx.run_to(at(22, 8, 0)).await;
+    let reminded_again = fx
+        .resources
+        .common
+        .repos
+        .platform_post_claims
+        .platform_post_posted_at(tenant_id, user_id, PostPurpose::SilenceReminder.as_str())
+        .await
+        .unwrap();
+    assert_eq!(
+        reminded_again,
+        Some(at(22, 7, 0)),
+        "bug: a silent spell begun after the owner wrote again was not reminded in its second week"
     );
 }
 

@@ -78,11 +78,18 @@ impl RoutineEngine {
             destinations: &[],
         };
         let policy = RoutineKind::CommitmentVerdict.gates(TriggerKind::Schedule);
-        if let Gate::Caught { reason, then } = gate(resources, who, policy, now).await? {
-            return match then {
-                WhenCaught::Defer => self.defer(resources, firing, now, reason).await,
-                WhenCaught::Skip => self.hold(resources, firing, now, reason).await,
-            };
+        match gate(resources, who, policy, now).await? {
+            Gate::Caught { reason, then } => {
+                return match then {
+                    WhenCaught::Defer => self.defer(resources, firing, now, reason).await,
+                    WhenCaught::Skip => self.hold(resources, firing, now, reason).await,
+                };
+            }
+            Gate::Open { remind } => {
+                if let Some(since) = remind {
+                    self.remind_silent(resources, routine, since, now).await;
+                }
+            }
         }
         // Boxed: the provider refresh behind it is as large as a turn.
         let pass = Box::pin(run_commitment_verdict(

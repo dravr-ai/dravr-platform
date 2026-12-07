@@ -1,4 +1,4 @@
-// ABOUTME: The gates every unprompted post passes: quiet hours, a conversation the recipient is in, the daily cap
+// ABOUTME: The gates every unprompted post passes: silence, quiet hours, a conversation the recipient is in, the daily cap
 // ABOUTME: Each reads the firing's own policy, so a scheduled routine waits where one an activity fired is skipped
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -11,15 +11,23 @@
 //! [`pierre_core::models::RoutineKind::gates`]). A gate the policy does not
 //! apply to the firing is not read:
 //!
-//! 1. **Quiet hours.** The rule that holds a coach push holds a post.
-//! 2. **Not mid-conversation.** The recipient wrote within
+//! 1. **Silence** (carnet#2020). The time since the recipient last wrote
+//!    anything of their own, or since their account was made when they never
+//!    did. Past [`SILENCE_PAUSES_AFTER`] every firing is held. Past
+//!    [`SILENCE_SLOWS_AFTER`] a post the platform starts on its own
+//!    ([`Silence::Started`]) goes out only while none has landed since that
+//!    week began, and one the recipient asked for ([`Silence::Asked`]) goes
+//!    out with the reminder that it will pause ([`Gate::Open`]'s `remind`).
+//!    Silence never defers: only the recipient's next turn ends it.
+//! 2. **Quiet hours.** The rule that holds a coach push holds a post.
+//! 3. **Not mid-conversation.** The recipient wrote within
 //!    [`CONVERSATION_QUIET`]: anywhere of their own
 //!    ([`ConversationReach::AnySurface`]), or only in the conversations the
 //!    post could land in ([`ConversationReach::Destinations`], the newest
 //!    [`RECENT_MESSAGES`] of each). The narrower read is the landing
 //!    reaction's: an athlete writing to another agent is not in the
 //!    conversation the reaction would join.
-//! 3. **The daily cap.** At most [`ATHLETE_DAILY_CAP`] unprompted posts a
+//! 4. **The daily cap.** At most [`ATHLETE_DAILY_CAP`] unprompted posts a
 //!    local day, counted across every sender that marks a claim posted,
 //!    except a coach's routine an athlete's activity fired
 //!    ([`pierre_core::models::PostPurpose::RoutineAboutAthlete`]). A firing
@@ -30,14 +38,16 @@
 
 use dravr_tronc::dates::{Timestamp, Zone};
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{ConversationReach, DailyCap, GatePolicy, TenantId, WhenCaught};
+use pierre_core::models::{ConversationReach, DailyCap, GatePolicy, Silence, TenantId, WhenCaught};
 use pierre_core::transport::TransportPolicy;
 use tracing::warn;
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
 use crate::services::post_delivery::coach_quiet_hours;
-use crate::services::routine_engine::{HoldReason, ATHLETE_DAILY_CAP, CONVERSATION_QUIET};
+use crate::services::routine_engine::{
+    HoldReason, ATHLETE_DAILY_CAP, CONVERSATION_QUIET, SILENCE_PAUSES_AFTER, SILENCE_SLOWS_AFTER,
+};
 
 /// The newest messages read per conversation when the conversation gate
 /// reads only where a post could land.
@@ -47,7 +57,13 @@ const RECENT_MESSAGES: i64 = 10;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Gate {
     /// Nothing holds it.
-    Open,
+    Open {
+        /// Set when the recipient asked for the post and is in their second
+        /// silent week: they are owed the reminder that it will pause
+        /// ([`crate::services::silence_reminder::remind`]), before it goes
+        /// out.
+        remind: Option<SilentSince>,
+    },
     /// A gate caught it.
     Caught {
         /// Which gate.
@@ -56,6 +72,12 @@ pub(crate) enum Gate {
         then: WhenCaught,
     },
 }
+
+/// The instant a recipient's silence began: their last turn, or their
+/// account's creation when they never wrote. It names the silent spell, so a
+/// reminder is owed once per spell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SilentSince(pub Timestamp);
 
 /// Whom a firing would post to.
 #[derive(Debug, Clone, Copy)]
@@ -71,18 +93,28 @@ pub(crate) struct Recipient<'r> {
     pub destinations: &'r [&'r str],
 }
 
-/// Quiet hours, then the conversation rule, then the cap, as `policy` says.
+/// Silence, then quiet hours, then the conversation rule, then the cap, as
+/// `policy` says.
 ///
 /// # Errors
 ///
-/// A database error when the recipient's writing or their day's posts cannot
-/// be read, or their local midnight is out of range.
+/// A database error when the recipient's writing, their account or their
+/// posts cannot be read, or their local midnight is out of range.
 pub(crate) async fn gate(
     resources: &ServerContext,
     who: Recipient<'_>,
     policy: GatePolicy,
     now: Timestamp,
 ) -> AppResult<Gate> {
+    let remind = match silence(resources, who, policy.silence, now).await? {
+        Heard::Passes(remind) => remind,
+        Heard::Holds(reason) => {
+            return Ok(Gate::Caught {
+                reason,
+                then: WhenCaught::Skip,
+            })
+        }
+    };
     if let Some(then) = policy.quiet_hours {
         if coach_quiet_hours(resources, who.user_id, who.tenant_id, now, who.zone).await {
             return Ok(Gate::Caught {
@@ -117,7 +149,83 @@ pub(crate) async fn gate(
             });
         }
     }
-    Ok(Gate::Open)
+    Ok(Gate::Open { remind })
+}
+
+/// What the recipient's silence did to one firing.
+enum Heard {
+    /// It passes, owed the reminder that it will pause when set.
+    Passes(Option<SilentSince>),
+    /// It is held, for that reason.
+    Holds(HoldReason),
+}
+
+/// What the recipient's silence does to a firing under `rule`.
+///
+/// A recipient whose account cannot be found in their tenant is not read as
+/// silent: whatever runs the firing finds the account gone.
+async fn silence(
+    resources: &ServerContext,
+    who: Recipient<'_>,
+    rule: Silence,
+    now: Timestamp,
+) -> AppResult<Heard> {
+    if rule == Silence::Exempt {
+        return Ok(Heard::Passes(None));
+    }
+    let Some(since) = silent_since(resources, who).await? else {
+        return Ok(Heard::Passes(None));
+    };
+    let silent = now - since;
+    if silent >= SILENCE_PAUSES_AFTER {
+        return Ok(Heard::Holds(HoldReason::SilentTwoWeeks));
+    }
+    if silent < SILENCE_SLOWS_AFTER {
+        return Ok(Heard::Passes(None));
+    }
+    match rule {
+        Silence::Asked => Ok(Heard::Passes(Some(SilentSince(since)))),
+        Silence::Started => {
+            let landed = resources
+                .common
+                .repos
+                .platform_post_claims
+                .platform_posts_landed_since(
+                    who.tenant_id,
+                    who.user_id,
+                    since + SILENCE_SLOWS_AFTER,
+                )
+                .await?;
+            Ok(if landed == 0 {
+                Heard::Passes(None)
+            } else {
+                Heard::Holds(HoldReason::SilentWeek)
+            })
+        }
+        Silence::Exempt => Ok(Heard::Passes(None)),
+    }
+}
+
+/// When the recipient's silence began: their last turn of their own, or
+/// their account's creation when they never wrote. `None` when the account
+/// is not found in the recipient's tenant.
+async fn silent_since(
+    resources: &ServerContext,
+    who: Recipient<'_>,
+) -> AppResult<Option<Timestamp>> {
+    let repos = &resources.common.repos;
+    if let Some(wrote) = repos
+        .chat
+        .user_last_wrote_at(who.tenant_id, who.user_id)
+        .await?
+    {
+        return Ok(Some(wrote));
+    }
+    Ok(repos
+        .users
+        .get(who.user_id, who.tenant_id)
+        .await?
+        .map(|user| user.created_at))
 }
 
 /// Whether the recipient wrote within [`CONVERSATION_QUIET`], where `reach`

@@ -42,6 +42,12 @@ pub enum PostPurpose {
     /// times the sweep runs; the routine engine's daily cap leaves it out of
     /// its count.
     Announcement,
+    /// The reminder someone who asked for routines gets in their second
+    /// silent week: they pause in a week unless they reply (carnet#2020).
+    /// Claimed under the instant their silence began, so each silent spell
+    /// reminds once; the routine engine's daily cap leaves it out of its
+    /// count, as it does an announcement.
+    SilenceReminder,
 }
 
 impl PostPurpose {
@@ -62,6 +68,7 @@ impl PostPurpose {
             Self::Routine => "routine",
             Self::RoutineAboutAthlete => "routine_about_athlete",
             Self::Announcement => "announcement",
+            Self::SilenceReminder => "silence_reminder",
         }
     }
 }

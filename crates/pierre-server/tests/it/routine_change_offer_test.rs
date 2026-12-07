@@ -33,7 +33,7 @@ use pierre_contremaitre::messaging_strings::{
     KEY_ROUTINES_CHANGE_CARD_DELETED, KEY_ROUTINES_CHANGE_CARD_EXPIRED,
     KEY_ROUTINES_CHANGE_CARD_HOW, KEY_ROUTINES_CHANGE_CARD_HOW_EVENT,
     KEY_ROUTINES_CHANGE_CARD_KEEP, KEY_ROUTINES_CHANGE_CARD_KEPT, KEY_ROUTINES_CHANGE_CARD_LEAD,
-    KEY_ROUTINES_CHANGE_CARD_PAUSE, KEY_ROUTINES_CHANGE_CARD_PAUSED,
+    KEY_ROUTINES_CHANGE_CARD_PAUSE, KEY_ROUTINES_CHANGE_CARD_PAUSED, KEY_ROUTINES_SILENCE_REMINDER,
 };
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{
@@ -94,6 +94,15 @@ const CHANGE_STRINGS: [(&str, usize); 11] = [
 fn word_the_card(res: &ServerContext) {
     let strings = &res.mcp.messaging_strings_registry;
     for locale in SUPPORTED_LOCALES {
+        // The thread these tests read holds the routines' posts alone: the
+        // reminder a silent owner gets (carnet#2020, pinned in
+        // routine_custom_test) is worded as nothing here, so it is never said.
+        strings.update(
+            KEY_ROUTINES_SILENCE_REMINDER,
+            locale,
+            String::new(),
+            String::new(),
+        );
         strings.update(
             KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT,
             locale,
@@ -171,8 +180,18 @@ pub(crate) async fn ran(
 }
 
 /// Record that `routine` posted at 07:00 on each of the `days` before day
-/// zero, the latest the day before it.
+/// zero, the latest the day before it. Its owner last wrote a minute before
+/// the first of them: they answer none, and the owner has not been silent
+/// long enough (carnet#2020) for their routine to pause in the days a test
+/// fires.
 async fn posted_on_the_last(res: &ServerContext, routine: &Routine, days: i64) {
+    wrote_at(
+        res,
+        routine.owner_user_id,
+        routine.tenant_id,
+        day(-days, 7) - Elapsed::minutes(1),
+    )
+    .await;
     for back in 1..=days {
         ran(res, routine, RunOutcome::Posted, day(-back, 7)).await;
     }
@@ -405,6 +424,16 @@ async fn a_message_two_days_after_a_weekly_post_does_not_answer_it() {
         user_id,
         tenant_id,
         day(-21, 7) + Elapsed::days(2),
+    )
+    .await;
+    // They wrote two days after the last post too: it answers nothing either,
+    // and they are not silent long enough (carnet#2020) for the routine to
+    // pause.
+    wrote_at(
+        &fx.resources,
+        user_id,
+        tenant_id,
+        day(-7, 7) + Elapsed::days(2),
     )
     .await;
 
@@ -980,6 +1009,8 @@ async fn the_sixth_post_carries_the_card_after_five_unanswered() {
         true,
     )
     .await;
+    // They last wrote as they set the routine up, before its first post.
+    wrote_at(desk.res(), owner.user, owner.tenant, day(0, 0)).await;
     let (events, _guard) = capture_notify();
 
     for on in 0..5 {

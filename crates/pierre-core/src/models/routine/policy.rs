@@ -1,4 +1,4 @@
-// ABOUTME: The gate policy of each routine kind on each trigger: what quiet hours, a live conversation and the daily cap do to a firing
+// ABOUTME: The gate policy of each routine kind on each trigger: what silence, quiet hours, a live conversation and the daily cap do to a firing
 // ABOUTME: One table read by the engine, so a scheduled routine waits where a routine fired by an activity is skipped
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -6,17 +6,29 @@
 
 //! Per-kind gate policy (ADR-036, carnet#1795).
 //!
-//! Every unprompted post passes the same three gates: the recipient's quiet
-//! hours, whether they are mid-conversation, and their daily cap. What a gate
-//! does to a firing it catches depends on what fired it:
+//! Every unprompted post passes the same four gates: how long the recipient
+//! has been silent, their quiet hours, whether they are mid-conversation, and
+//! their daily cap. What a gate does to a firing it catches depends on what
+//! fired it:
 //!
-//! | Kind (trigger) | Quiet hours | Mid-conversation | Read | Daily cap |
-//! |---|---|---|---|---|
-//! | check-in, morning brief, custom, unusual breaks (schedule) | wait | wait | any surface | held |
-//! | the landing reaction (activity) | skip | skip | where it would land | exempt |
-//! | custom (activity) | skip | skip | where it would land | held |
-//! | a group's weekly digest (schedule) | pass | pass | not read | exempt |
-//! | a commitment verdict (schedule) | wait | wait | any surface | exempt |
+//! | Kind (trigger) | Silence | Quiet hours | Mid-conversation | Read | Daily cap |
+//! |---|---|---|---|---|---|
+//! | check-in, unusual breaks (schedule) | started | wait | wait | any surface | held |
+//! | morning brief, custom (schedule) | asked | wait | wait | any surface | held |
+//! | the landing reaction (activity) | started | skip | skip | where it would land | exempt |
+//! | custom (activity) | asked | skip | skip | where it would land | held |
+//! | a group's weekly digest (schedule) | exempt | pass | pass | not read | exempt |
+//! | a commitment verdict (schedule) | asked | wait | wait | any surface | exempt |
+//!
+//! Silence (carnet#2020) sorts a post by who wanted it. One the platform
+//! starts on its own (a check-in, the reaction to a workout, an unusual-break
+//! finding) goes out in the recipient's second silent week only while no
+//! other unprompted post has reached them since it began, so at most one, and
+//! not at all after. One its recipient asked for (a routine they built, a brief they set
+//! up, a verdict on a commitment they made) keeps going through the second
+//! week, the first of them reminding them it will pause, and pauses after.
+//! The engine reads the weeks ([`crate::models::RoutineKind::silence`] says
+//! which rule a kind follows).
 //!
 //! A group's digest speaks to a room and to its managers, not to one person:
 //! a room has no quiet hours and somebody is always writing in it, and each
@@ -61,9 +73,28 @@ pub enum DailyCap {
     Exempt,
 }
 
+/// Which rule the recipient's silence applies to a firing (carnet#2020).
+///
+/// Silence is the time since the recipient last started a turn of their own:
+/// typed, tapped, or an answer to a post. Their next one ends it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Silence {
+    /// A post the platform starts on its own: at most one unprompted post
+    /// reaches the recipient in their second silent week, none after.
+    Started,
+    /// A post its recipient asked for: it goes on through their second
+    /// silent week, and the first one in it is preceded by a reminder that
+    /// it will pause. None after.
+    Asked,
+    /// Not one person's post: silence is not read.
+    Exempt,
+}
+
 /// What each gate does to one firing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GatePolicy {
+    /// What the recipient's silence does.
+    pub silence: Silence,
     /// What the recipient's quiet hours do; `None` when they are not read:
     /// the gate does not apply to the firing.
     pub quiet_hours: Option<WhenCaught>,
@@ -122,6 +153,22 @@ impl TriggerKind {
 }
 
 impl RoutineKind {
+    /// Which silence rule a firing of this kind follows, whatever fired it.
+    ///
+    /// A check-in, the reaction to a workout and an unusual-break finding
+    /// are the platform's own initiative. A routine built with the agent, a
+    /// morning brief and a verdict on a commitment are what their recipient
+    /// asked for, a coach's routine about their athletes included. A group's
+    /// digest speaks to a room.
+    #[must_use]
+    pub const fn silence(self) -> Silence {
+        match self {
+            Self::CheckIn | Self::ActivityLanded | Self::BaselineNudge => Silence::Started,
+            Self::MorningBrief | Self::Custom | Self::CommitmentVerdict => Silence::Asked,
+            Self::GroupDigest => Silence::Exempt,
+        }
+    }
+
     /// What the gates do to a firing of this kind caused by `trigger`.
     #[must_use]
     pub const fn gates(self, trigger: TriggerKind) -> GatePolicy {
@@ -130,12 +177,14 @@ impl RoutineKind {
                 // It is not one person's post: no gate of its owner applies,
                 // and it counts toward nobody's day.
                 Self::GroupDigest => GatePolicy {
+                    silence: self.silence(),
                     quiet_hours: None,
                     conversation: None,
                     reach: ConversationReach::AnySurface,
                     cap: DailyCap::Exempt,
                 },
                 Self::CommitmentVerdict => GatePolicy {
+                    silence: self.silence(),
                     quiet_hours: Some(WhenCaught::Defer),
                     conversation: Some(WhenCaught::Defer),
                     reach: ConversationReach::AnySurface,
@@ -146,6 +195,7 @@ impl RoutineKind {
                 | Self::Custom
                 | Self::ActivityLanded
                 | Self::BaselineNudge => GatePolicy {
+                    silence: self.silence(),
                     quiet_hours: Some(WhenCaught::Defer),
                     conversation: Some(WhenCaught::Defer),
                     reach: ConversationReach::AnySurface,
@@ -153,6 +203,7 @@ impl RoutineKind {
                 },
             },
             TriggerKind::ActivityLanded => GatePolicy {
+                silence: self.silence(),
                 quiet_hours: Some(WhenCaught::Skip),
                 conversation: Some(WhenCaught::Skip),
                 reach: ConversationReach::Destinations,
@@ -193,13 +244,36 @@ mod tests {
         );
         assert_eq!(
             (
+                about_athletes.silence,
                 about_athletes.quiet_hours,
                 about_athletes.conversation,
                 about_athletes.reach
             ),
-            (own.quiet_hours, own.conversation, own.reach),
-            "bug: lifting the cap changed quiet hours or the conversation rule"
+            (own.silence, own.quiet_hours, own.conversation, own.reach),
+            "bug: lifting the cap changed the silence rule, quiet hours or the conversation rule"
         );
+    }
+
+    #[test]
+    fn silence_sorts_a_post_by_who_wanted_it_whatever_fired_it() {
+        for (kind, rule) in [
+            (RoutineKind::CheckIn, Silence::Started),
+            (RoutineKind::ActivityLanded, Silence::Started),
+            (RoutineKind::BaselineNudge, Silence::Started),
+            (RoutineKind::MorningBrief, Silence::Asked),
+            (RoutineKind::Custom, Silence::Asked),
+            (RoutineKind::CommitmentVerdict, Silence::Asked),
+            (RoutineKind::GroupDigest, Silence::Exempt),
+        ] {
+            for trigger in TriggerKind::ALL {
+                assert_eq!(
+                    kind.gates(trigger).silence,
+                    rule,
+                    "bug: a {kind} fired by {} follows the wrong silence rule",
+                    trigger.as_str()
+                );
+            }
+        }
     }
 
     #[test]

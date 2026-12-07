@@ -224,6 +224,11 @@ pub(crate) mod routine_change_offer;
 #[cfg(feature = "client-messaging")]
 pub(crate) mod routine_gates;
 
+/// The reminder that what someone asked for pauses after two silent weeks
+/// (carnet#2020).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod silence_reminder;
+
 /// The one engine that decides when the platform speaks first (ADR-036).
 #[cfg(feature = "client-messaging")]
 pub mod routine_engine;

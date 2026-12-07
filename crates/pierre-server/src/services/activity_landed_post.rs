@@ -130,6 +130,9 @@ pub enum SkipReason {
     Paused,
     /// Another unprompted post read the workout already (carnet#1998).
     Covered,
+    /// The athlete has written nothing for a week and already had this
+    /// week's one unprompted post, or for two weeks (carnet#2020).
+    Silent,
 }
 
 impl SkipReason {
@@ -148,16 +151,18 @@ impl SkipReason {
             Self::Superseded => "superseded",
             Self::Paused => "paused",
             Self::Covered => "covered",
+            Self::Silent => "silent",
         }
     }
 
-    /// Why a landing the gates caught posted nothing. Only quiet hours and a
-    /// conversation can catch the reaction: it is exempt from the daily cap
-    /// and has no window to miss.
+    /// Why a landing the gates caught posted nothing. Only silence, quiet
+    /// hours and a conversation can catch the reaction: it is exempt from the
+    /// daily cap and has no window to miss.
     pub(crate) const fn caught_by(reason: HoldReason) -> Self {
         match reason {
             HoldReason::QuietHours => Self::QuietHours,
             HoldReason::MidConversation => Self::MidConversation,
+            HoldReason::SilentWeek | HoldReason::SilentTwoWeeks => Self::Silent,
             HoldReason::WindowPassed
             | HoldReason::DailyCap
             | HoldReason::Unattempted

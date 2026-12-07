@@ -71,7 +71,9 @@ impl RoutineEngine {
         };
         let policy = RoutineKind::BaselineNudge.gates(TriggerKind::Schedule);
         let caught = match gate(resources, who, policy, now).await {
-            Ok(Gate::Open) => None,
+            // A finding the platform starts on its own is never owed the
+            // reminder: only what its recipient asked for is.
+            Ok(Gate::Open { .. }) => None,
             Ok(Gate::Caught { reason, then }) => Some((reason, then)),
             Err(e) => {
                 finding.claim.release().await;

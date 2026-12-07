@@ -448,6 +448,21 @@ macro_rules! impl_chat_repository {
                 Ok(written > 0)
             }
 
+            async fn user_last_wrote_at(
+                &self,
+                tenant_id: TenantId,
+                user_id: Uuid,
+            ) -> AppResult<Option<Timestamp>> {
+                sqlx::query_scalar($crate::repositories::chat::USER_LAST_WROTE_SQL)
+                    .bind(tenant_id.to_string())
+                    .bind($ids::bind(user_id))
+                    .fetch_one(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to read when a person last wrote: {e}"))
+                    })
+            }
+
             async fn get_recent_prompt_messages(
                 &self,
                 conversation_id: &str,

@@ -47,6 +47,15 @@ pub(crate) const USER_WROTE_BETWEEN_SQL: &str = r"
       AND (m.author_user_id = $2 OR m.author_user_id IS NULL)
       AND m.created_at > $3 AND m.created_at <= $4";
 
+/// The instant of the newest `user` row `$2` wrote themselves in their own
+/// conversations of the tenant, `NULL` when they never wrote. Authors are
+/// read as [`USER_WROTE_BETWEEN_SQL`] reads them.
+pub(crate) const USER_LAST_WROTE_SQL: &str = r"
+    SELECT MAX(m.created_at) FROM chat_messages m
+    INNER JOIN chat_conversations c ON c.id = m.conversation_id
+    WHERE c.tenant_id = $1 AND c.user_id = $2 AND m.role = 'user'
+      AND (m.author_user_id = $2 OR m.author_user_id IS NULL)";
+
 /// The backfill walk over a tenant's assistant replies, oldest first.
 ///
 /// The cursor is resolved in the same statement: `mark` is the cursor

@@ -478,6 +478,16 @@ pub trait ChatRepository: Send + Sync {
         until: Timestamp,
     ) -> AppResult<bool>;
 
+    /// When `user_id` themselves last wrote anything in a conversation of their own in
+    /// `tenant_id`: typed, a tapped answer, or a message on a messaging DM, all stored as `user`
+    /// rows. `None` when they never wrote. The routine engine reads how long they have been
+    /// silent from it (carnet#2020).
+    async fn user_last_wrote_at(
+        &self,
+        tenant_id: TenantId,
+        user_id: Uuid,
+    ) -> AppResult<Option<Timestamp>>;
+
     /// [`Self::get_recent_messages`] for a turn's prompt, under `replay`: a legacy row about a
     /// group member ([`MessageRecord::about_user_id`]) is returned only when that member is one
     /// the turn may read (carnet#1174), no legacy row at all where the replay takes only recorded
@@ -1152,38 +1162,12 @@ pub(crate) use onboarding_sql::{
     SET_SESSION_ID_SQL,
 };
 
-/// Bind a conversation to a coaching group, or unbind it. A thread bound to
-/// one athlete is never made a room: its replies would reach every member.
-/// `PostgreSQL`'s CHECK refuses that row as well; on `SQLite` this predicate is
-/// the only guard.
-pub(crate) const SET_GROUP_ID_SQL: &str = r"
-    UPDATE chat_conversations
-    SET group_id = $1
-    WHERE id = $2 AND tenant_id = $3
-      AND ($1 IS NULL OR subject_user_id IS NULL)";
-
-/// A user's own active conversation bound to one coaching group in a tenant,
-/// most recently active first.
-pub(crate) const FIND_GROUP_CONVERSATION_SQL: &str = concat!(
-    "SELECT ",
-    conversation_columns!(),
-    " FROM chat_conversations c \
-     WHERE c.user_id = $1 AND c.tenant_id = $2 AND c.group_id = $3 \
-       AND c.archived_at IS NULL \
-     ORDER BY c.updated_at DESC \
-     LIMIT 1"
-);
-
-/// The thread a channel continues when a message names none, newest first.
-pub(crate) const LATEST_CHANNEL_THREAD_SQL: &str = concat!(
-    "SELECT ",
-    conversation_columns!(),
-    " FROM chat_conversations c \
-     WHERE c.user_id = $1 AND c.tenant_id = $2 AND c.channel_type = $3 \
-       AND c.archived_at IS NULL AND c.group_id IS NULL AND c.subject_user_id IS NULL \
-     ORDER BY c.updated_at DESC, c.id DESC \
-     LIMIT 1"
-);
+/// The coaching-group and channel-thread statements: bind a group, find its
+/// thread, and the thread a channel continues.
+pub(crate) mod group_sql;
+pub(crate) use group_sql::{
+    FIND_GROUP_CONVERSATION_SQL, LATEST_CHANNEL_THREAD_SQL, SET_GROUP_ID_SQL,
+};
 
 /// The personal-thread statements: adopt, read and designate it.
 pub(crate) mod personal_sql;
@@ -1193,7 +1177,7 @@ pub(crate) mod personal_sql;
 pub(crate) mod agent_thread_sql;
 pub(crate) use agent_thread_sql::{
     ASSISTANT_MESSAGES_AFTER_SQL, HAS_AGENT_INTRODUCTION_SQL, RECORD_AGENT_INTRODUCTION_SQL,
-    SET_AGENT_ID_SQL, USER_WROTE_BETWEEN_SQL, USER_WROTE_SINCE_SQL,
+    SET_AGENT_ID_SQL, USER_LAST_WROTE_SQL, USER_WROTE_BETWEEN_SQL, USER_WROTE_SINCE_SQL,
 };
 
 /// The read-marker statements: where it may move, whether it covers a row,

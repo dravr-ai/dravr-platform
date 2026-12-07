@@ -777,6 +777,9 @@ pub const KEY_ROUTINES_CARD_EXPIRED: &str = "routines.card.expired";
 /// Key: the answer to a button of a card already answered or replaced. No
 /// placeholders.
 pub const KEY_ROUTINES_CARD_GONE: &str = "routines.card.gone";
+/// Key: the reminder, in someone's second silent week, that the routines they
+/// asked for pause in a week unless they reply (carnet#2020). No placeholders.
+pub const KEY_ROUTINES_SILENCE_REMINDER: &str = "routines.silence.reminder";
 /// Key: the answer to a button pressed outside the conversation the card was
 /// drafted in. No placeholders.
 pub const KEY_ROUTINES_CARD_ELSEWHERE: &str = "routines.card.elsewhere";
