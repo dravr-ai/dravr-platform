@@ -411,6 +411,10 @@ async fn capability_recovery_deps_print_the_size_of_the_transcript_never_its_tex
         seat: TurnSeat::Subject,
         reask_recorder: &recorder,
         verifier_recorder: &recorder,
+        turn_tools: &Tool {
+            function_declarations: Vec::new(),
+        },
+        findings_supplied: false,
     };
     let printed = printed_without(
         &deps,

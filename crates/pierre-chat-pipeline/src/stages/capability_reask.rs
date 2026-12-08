@@ -12,7 +12,9 @@
 use pierre_core::errors::AppError;
 use pierre_core::narration;
 use pierre_llm::call_record::complete_recorded;
-use pierre_llm::{ChatRequest, ChatResponse, FunctionResponse};
+use pierre_llm::{
+    with_uncallable_tools, ChatProvider, ChatRequest, ChatResponse, FunctionResponse,
+};
 use pierre_services::chat_provider_factory::chat_provider_from_resources_arc;
 use pierre_tool_runtime::protocol::provider_helpers::NO_PROVIDER_CONNECTED_TEXT;
 use pierre_tool_runtime::protocol::META_NO_PROVIDER_CONNECTED;
@@ -176,15 +178,15 @@ async fn reask_with(
         return tool_text;
     };
 
-    let messages = repair_messages(
-        deps.llm_messages,
+    let request = repair_request(
+        deps,
+        &provider,
         &result.content,
         &format!(
             "{tool_text}\n\n{instruction}\n\n{}",
             turn_language_directive(deps)
         ),
     );
-    let request = ChatRequest::new(messages).with_model(deps.active_model);
 
     apply_reask_outcome(
         complete_recorded(provider.as_ref(), &request, Some(deps.reask_recorder)).await,
@@ -192,6 +194,32 @@ async fn reask_with(
         result,
     );
     tool_text
+}
+
+/// The request a repair completion sends: the turn's messages with `draft` as
+/// the reply being replaced and `prompt` as the platform's instruction (see
+/// [`repair_messages`]), on the turn's model.
+///
+/// On a provider that takes tools as declarations, the turn's tool block rides
+/// along with no tool callable, so the repair reads the turn's cached tools
+/// and system prompt instead of writing them again (see
+/// [`with_uncallable_tools`] for the messages): sent bare, a repair cached 1%
+/// of its prompt and cost US$0.217, 99% of it cache writes (carnet#2027). A
+/// runtime that takes its tools another way never received the block on the
+/// turn either, so it gets the request without it.
+pub(super) fn repair_request(
+    deps: &CapabilityRecoveryDeps<'_>,
+    provider: &ChatProvider,
+    draft: &str,
+    prompt: &str,
+) -> ChatRequest {
+    let request = ChatRequest::new(repair_messages(deps.llm_messages, draft, prompt))
+        .with_model(deps.active_model);
+    if provider.capabilities().supports_function_calling() {
+        with_uncallable_tools(request, deps.turn_tools)
+    } else {
+        request
+    }
 }
 
 /// Take the re-ask's reply if it is free of capability-failure claims;

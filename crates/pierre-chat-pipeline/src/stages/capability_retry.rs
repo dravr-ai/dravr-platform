@@ -41,7 +41,7 @@ use embacle_tool_host::ToolSession;
 use pierre_contremaitre::messaging_strings::KEY_CAPABILITY_REFUSAL;
 use pierre_core::errors::AppResult;
 use pierre_core::models::TurnOrigin;
-use pierre_llm::{ChatMessage, MessageRole};
+use pierre_llm::{ChatMessage, MessageRole, Tool};
 use pierre_providers::ai_scope;
 use pierre_services::chat_provider_factory::chat_provider_from_resources_arc;
 use pierre_tool_runtime::chat_catalogue::{SwitchedOff, TurnReaders};
@@ -92,6 +92,10 @@ pub(crate) struct DispatchedSurface {
     pub temperature: Option<f32>,
     /// The turn's tool rounds, which the re-ask's rounds join.
     pub tool_rounds: Arc<ChatRepoToolMessageRecorder>,
+    /// The tool block the turn declared, as its calls sent it: a repair
+    /// completion declares it too, so it reads the turn's cached tools and
+    /// system prompt (carnet#2027).
+    pub tools: Tool,
 }
 
 /// Whether `result`'s reply refused for want of a tool the agent may never

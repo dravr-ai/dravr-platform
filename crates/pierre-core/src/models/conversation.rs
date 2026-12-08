@@ -51,6 +51,21 @@ impl TurnOrigin {
     pub const fn persists_user_row(self) -> bool {
         matches!(self, Self::Athlete)
     }
+
+    /// Whether the turn's prompt is the athlete's own words: a message they
+    /// sent, or their earlier question the platform asks again once their
+    /// history has loaded ([`PostPurpose::BackfillComplete`]).
+    ///
+    /// Every other platform prompt is the platform's own instruction for a
+    /// post it started (a check-in, a brief, a reaction), which asks nothing
+    /// on the athlete's behalf (carnet#2027, carnet#2028).
+    #[must_use]
+    pub const fn prompt_is_the_athletes(self) -> bool {
+        matches!(
+            self,
+            Self::Athlete | Self::Platform(PostPurpose::BackfillComplete)
+        )
+    }
 }
 
 /// How the athlete produced the message an [`TurnOrigin::Athlete`] turn answers

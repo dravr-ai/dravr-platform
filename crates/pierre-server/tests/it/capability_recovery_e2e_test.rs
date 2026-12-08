@@ -31,28 +31,35 @@ mod capability_recovery {
     use async_trait::async_trait;
     use axum::http::StatusCode;
     use dravr_tronc::dates::Timestamp;
-    use embacle::types::ToolCallRequest;
+    use embacle::types::{ToolCallRequest, ToolChoice};
     use futures_util::stream;
     use hmac::{Hmac, Mac};
+    use pierre_chat_pipeline::{
+        CommandPersistence, InputSource, PipelineHooks, SurfaceId, SurfaceProfile, SurfaceRequest,
+        TurnOrigin, TurnRequest,
+    };
     use pierre_core::errors::AppError;
     use pierre_core::llm::{
         ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, StreamChunk,
         TokenUsage,
     };
-    use pierre_core::models::ConnectionType;
+    use pierre_core::models::{ConnectionType, ConversationTurnId, PostPurpose};
     use pierre_core::models::{Tenant, TenantId, User, UserStatus, WITHHELD_REPLY_FINISH_REASON};
+    use pierre_core::permissions::scopes::OAuthScope;
     use pierre_core::permissions::UserRole;
+    use pierre_core::transport::Transport;
     use pierre_database::backends::factory::{Database, DatabaseBackend};
     use pierre_database::backends::{
         CreateChannelLinkParams, MessagingRepository, UpsertChannelConfigParams,
     };
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
+    use pierre_providers::ai_scope::Provenance;
     use serde_json::json;
     use serial_test::serial;
     use sha2::Sha256;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use tokio::task::spawn_blocking;
     use tokio::time::sleep;
@@ -472,6 +479,265 @@ mod capability_recovery {
             !reply.contains("problème de connexion"),
             "the fabricated access-failure claim must not survive a working provider, \
              got: {reply:?}"
+        );
+    }
+
+    /// The tool block one completion declared.
+    #[derive(Debug, Clone)]
+    struct Declared {
+        /// The completion was a repair re-ask.
+        reask: bool,
+        /// The names of the tools it declared, in order.
+        tools: Vec<String>,
+        /// It declared them with `tool_choice: none`.
+        none_callable: bool,
+    }
+
+    /// The claim-then-clean shape, counting the re-asks it answers, so a test
+    /// can tell a repaired post from one left as the model wrote it, and
+    /// recording the tool block every completion declared.
+    #[derive(Default)]
+    struct CountingClaimProvider {
+        /// It takes tools as declarations on the request.
+        function_calling: bool,
+        reasks: AtomicUsize,
+        /// Completions whose prompt carried the sender's prefetched activities.
+        loaded: AtomicUsize,
+        /// Every completion's tool block, in call order.
+        declared: Mutex<Vec<Declared>>,
+    }
+
+    #[async_trait]
+    impl LlmProvider for CountingClaimProvider {
+        fn name(&self) -> &'static str {
+            "counting_claim_mock"
+        }
+        fn display_name(&self) -> &'static str {
+            "Counting claim Mock LLM (capability-recovery e2e)"
+        }
+        fn capabilities(&self) -> LlmCapabilities {
+            if self.function_calling {
+                LlmCapabilities::FUNCTION_CALLING | LlmCapabilities::SYSTEM_MESSAGES
+            } else {
+                LlmCapabilities::SYSTEM_MESSAGES
+            }
+        }
+        fn default_model(&self) -> &'static str {
+            "mock-model"
+        }
+        fn available_models(&self) -> &[String] {
+            &[]
+        }
+
+        async fn complete(&self, request: &ChatRequest) -> Result<ChatResponse, AppError> {
+            if request.messages.iter().any(|m| {
+                m.content.contains(STARTUP_GROUNDING_LEAD)
+                    || m.content.contains(REFRESH_GROUNDING_LEAD)
+            }) {
+                self.loaded.fetch_add(1, Ordering::SeqCst);
+            }
+            let is_reask = request
+                .messages
+                .iter()
+                .any(|m| m.content.contains(REASK_MARKER));
+            self.declared.lock().unwrap().push(Declared {
+                reask: is_reask,
+                tools: request
+                    .tools
+                    .iter()
+                    .flatten()
+                    .map(|tool| tool.name.clone())
+                    .collect(),
+                none_callable: matches!(request.tool_choice, Some(ToolChoice::None)),
+            });
+            let content = if is_reask {
+                self.reasks.fetch_add(1, Ordering::SeqCst);
+                CLEAN_REPLY
+            } else {
+                FABRICATED_CLAIM
+            };
+            Ok(ChatResponse {
+                replay_blocks: None,
+                content: content.to_owned(),
+                model: "mock-model".to_owned(),
+                usage: Some(TokenUsage::new(30, 40, 70)),
+                finish_reason: Some("stop".to_owned()),
+                warnings: None,
+                tool_calls: None,
+            })
+        }
+
+        async fn complete_stream(&self, _request: &ChatRequest) -> Result<ChatStream, AppError> {
+            Err(AppError::internal("streaming not used by this test"))
+        }
+
+        async fn health_check(&self) -> Result<bool, AppError> {
+            Ok(true)
+        }
+    }
+
+    /// Run one post the platform composed for an athlete whose provider
+    /// answers, its draft claiming the data is unreachable. Returns the
+    /// repairs that re-asked it with the sender's fetched activities, and the
+    /// completions whose prompt carried the sender's prefetched activities.
+    /// `findings`: the platform wrote the post from findings it supplied.
+    async fn platform_post_repairs(tag: &str, findings: bool) -> (usize, usize) {
+        let mock = Arc::new(CountingClaimProvider::default());
+        run_platform_post(&mock, tag, findings).await;
+        (
+            mock.reasks.load(Ordering::SeqCst),
+            mock.loaded.load(Ordering::SeqCst),
+        )
+    }
+
+    /// The post [`platform_post_repairs`] describes, answered by `mock`.
+    async fn run_platform_post(mock: &Arc<CountingClaimProvider>, tag: &str, findings: bool) {
+        let reader_url = spawn_mock_session_reader().await;
+        let provider: Arc<dyn LlmProvider> = Arc::<CountingClaimProvider>::clone(mock);
+        let resources = create_test_server_resources_with_llm_and_config(
+            provider,
+            test_server_config_with_sciotte(&reader_url),
+        )
+        .await
+        .unwrap();
+        let (user_id, tenant_id) = create_user_with_connection(
+            &resources,
+            &format!("{tag}@example.com"),
+            "sciotte",
+            &ConnectionType::Manual,
+        )
+        .await;
+        seed_sciotte_session(&resources, user_id, tenant_id).await;
+        let conversation = resources
+            .common
+            .repos
+            .chat
+            .create_conversation(
+                &user_id.to_string(),
+                tenant_id,
+                "Brief",
+                "mock-model",
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let hooks = PipelineHooks {
+            supplied_findings: findings.then(Provenance::new),
+            ..PipelineHooks::none()
+        };
+        let request = TurnRequest {
+            origin: TurnOrigin::Platform(PostPurpose::Routine),
+            input_source: InputSource::Typed,
+            conversation_id: conversation.id,
+            user_id,
+            conversation_tenant_id: tenant_id,
+            tool_tenant_id: tenant_id,
+            content: "Morning brief from these lines:\n- Ana: no session in 9 days".to_owned(),
+            turn_id: ConversationTurnId::new(),
+            ambient_context: None,
+            quote: None,
+            channel_type: "web",
+            transport: Transport::WebApp,
+            is_direct_message: true,
+            ambient_group_fallback: false,
+            command_persistence: CommandPersistence::Always,
+            sender_id: None,
+            caller: None,
+            hooks,
+            grant: OAuthScope::self_grant(),
+        };
+        let profile = SurfaceProfile::resolve(&SurfaceRequest {
+            surface: SurfaceId::Web,
+            locale: "fr".to_owned(),
+            transport: None,
+            prose_contract: None,
+        });
+        pierre_chat_pipeline::execute(&resources.chat_pipeline_context(), request, &profile)
+            .await
+            .expect("the post is served");
+    }
+
+    /// carnet#2027: a repair declares the tool block the turn declared, with
+    /// none of it callable, so it reads the turn's cached tools and system
+    /// prompt instead of writing the whole prompt again. A provider that takes
+    /// no declarations gets a repair with none, as its turn had.
+    #[tokio::test]
+    #[serial]
+    async fn a_repair_declares_the_turns_tools_and_may_call_none() {
+        let declaring = Arc::new(CountingClaimProvider {
+            function_calling: true,
+            ..CountingClaimProvider::default()
+        });
+        run_platform_post(&declaring, "declared-repair", false).await;
+        let declared = declaring.declared.lock().unwrap().clone();
+        let turn = declared
+            .iter()
+            .find(|call| !call.reask && !call.tools.is_empty())
+            .expect("test setup bug: the turn declared no tool, so nothing below is checked");
+        assert!(
+            !turn.none_callable,
+            "test setup bug: the turn itself may call none of its tools: {turn:?}"
+        );
+        let repairs: Vec<&Declared> = declared.iter().filter(|call| call.reask).collect();
+        assert!(
+            !repairs.is_empty(),
+            "test setup bug: the post was not repaired, so nothing below is checked: {declared:?}"
+        );
+        for repair in repairs {
+            assert_eq!(
+                repair.tools, turn.tools,
+                "recovery bug: a repair's tool block differs from the turn's, so its cached \
+                 prefix is lost"
+            );
+            assert!(
+                repair.none_callable,
+                "recovery bug: a repair may call the turn's tools"
+            );
+        }
+
+        let bare = Arc::new(CountingClaimProvider::default());
+        run_platform_post(&bare, "bare-repair", false).await;
+        let declared = bare.declared.lock().unwrap().clone();
+        assert!(
+            declared.iter().any(|call| call.reask),
+            "test setup bug: the post was not repaired, so nothing below is checked: {declared:?}"
+        );
+        assert!(
+            declared
+                .iter()
+                .filter(|call| call.reask)
+                .all(|call| call.tools.is_empty() && !call.none_callable),
+            "recovery bug: a provider that takes no tool declarations was sent some on a \
+             repair: {declared:?}"
+        );
+    }
+
+    /// carnet#2028: a post the platform wrote from findings it supplied (a
+    /// roster brief) never reads its sender's own activities: neither into
+    /// its prompt nor into a repair. On a brief they would stand in for the
+    /// athletes'. The same post without findings does both, which proves the
+    /// test can tell the two apart.
+    #[tokio::test]
+    #[serial]
+    async fn a_post_written_from_findings_never_reads_the_senders_activities() {
+        let (repairs, loaded) = platform_post_repairs("unsupplied-post", false).await;
+        assert!(
+            repairs > 0 && loaded > 0,
+            "test setup bug: a platform post over a working provider was not grounded on and \
+             repaired with the sender's activities (repairs {repairs}, loaded {loaded}), so \
+             the findings case below proves nothing"
+        );
+        let (repairs, loaded) = platform_post_repairs("brief-post", true).await;
+        assert_eq!(
+            repairs, 0,
+            "recovery bug: a post written from supplied findings was repaired with the \
+             sender's own activities"
+        );
+        assert_eq!(
+            loaded, 0,
+            "dispatch bug: a post written from supplied findings had the sender's own \
+             activities loaded into its prompt"
         );
     }
 

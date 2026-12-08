@@ -69,9 +69,9 @@ use crate::implementations::athlete_stats::{GetAthleteTool, GetStatsTool};
 use crate::implementations::continuous_series::GetHeartRateSeriesTool;
 use crate::implementations::data_helpers::{
     attach_caveats, backfill_placeholder_message, historical_backfill_fetch_limit,
-    historical_window_read_limit, log_failed_live_read, pagination_has_more, read_paused_note,
-    response_cache_eligible, serve_in_place, serve_refused_read, window_fetch_limit, AskedWindow,
-    PrimaryStandIn, WindowCount, HISTORICAL_COVERAGE_BOUND_SECS,
+    historical_window_read_limit, log_failed_live_read, pagination_has_more, read_completeness,
+    read_paused_note, response_cache_eligible, serve_in_place, serve_refused_read,
+    window_fetch_limit, AskedWindow, PrimaryStandIn, WindowCount, HISTORICAL_COVERAGE_BOUND_SECS,
 };
 use crate::implementations::fitness_support::{
     activity_matches_sport, build_activities_success_response, cache_activities_result,
@@ -956,6 +956,7 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
             };
 
             let provider_filled_page = activities.len() >= fetch_limit;
+            let read_coverage = read_completeness(&activities, fetch_limit, limit, after);
             // Apply sport_type filter server-side before any further work.
             let mut filtered_activities =
                 filter_activities_by_sport_type(activities, sport_type_filter.as_deref());
@@ -1134,11 +1135,7 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
                     stood_in
                         .as_ref()
                         .and_then(PrimaryStandIn::completeness)
-                        .unwrap_or(if provider_filled_page {
-                            Completeness::Incomplete(IncompleteReason::ReadCapped)
-                        } else {
-                            Completeness::Complete
-                        })
+                        .unwrap_or(read_coverage)
                 },
                 merge_report: Some(&merge_report),
             });

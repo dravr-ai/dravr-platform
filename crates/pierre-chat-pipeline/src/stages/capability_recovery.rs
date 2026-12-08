@@ -45,9 +45,10 @@ use dravr_colleur::verify_peer_claims;
 use serde_json::json;
 use tracing::{info, warn};
 
+use super::capability_ask::athlete_asked_for_data;
 use super::capability_reask::{
     reask_over_partial_window, reask_while_unavailable, reask_with_verified_data,
-    reask_without_data,
+    reask_without_data, repair_request,
 };
 use super::capability_retry::{reask_with_every_tool, refused_unseen_tool, DispatchedSurface};
 use super::capability_subject::{
@@ -71,7 +72,7 @@ use pierre_core::narration;
 use pierre_core::uuid_utils::parse_uuid;
 use pierre_llm::call_record::{complete_recorded, LlmCallRecorder};
 use pierre_llm::claim_judge::RecordedJudge;
-use pierre_llm::{ChatMessage, ChatRequest};
+use pierre_llm::{ChatMessage, Tool};
 use pierre_services::chat_provider_factory::chat_provider_from_resources_arc;
 use pierre_tool_runtime::coach_seat::TurnSeat;
 use pierre_tool_runtime::consent_offers::consent_offers_in_payload;
@@ -185,6 +186,13 @@ pub struct CapabilityRecoveryDeps<'a> {
     pub reask_recorder: &'a Arc<dyn LlmCallRecorder>,
     /// Receives every call to the peer-claim verifier.
     pub verifier_recorder: &'a Arc<dyn LlmCallRecorder>,
+    /// The tool block the turn declared, which every repair declares too
+    /// ([`super::capability_reask::repair_request`]).
+    pub turn_tools: &'a Tool,
+    /// The platform composed the turn from findings it read and supplied
+    /// (a morning brief, a routine's post): the post is written from them,
+    /// and its sender's own activities are never fetched to repair it.
+    pub findings_supplied: bool,
 }
 
 impl fmt::Debug for CapabilityRecoveryDeps<'_> {
@@ -200,6 +208,7 @@ impl fmt::Debug for CapabilityRecoveryDeps<'_> {
             .field("locale", &self.locale)
             .field("guided_walk", &self.guided_walk)
             .field("seat", &self.seat)
+            .field("findings_supplied", &self.findings_supplied)
             .finish_non_exhaustive()
     }
 }
@@ -454,110 +463,12 @@ impl RecoveryTrigger {
     }
 }
 
-/// Lowercase substrings that make a turn *look like* a data ask.
-///
-/// This list used to gate whether the athlete's activities were fetched at all,
-/// and in that job it was actively harmful: "Montre-moi l'évolution de mon
-/// volume hebdomadaire sur les 3 derniers mois" matches none of these terms, so
-/// a real Telegram turn reached the model with no activity data and the agent
-/// answered from memory (2026-08-21). Grounding no longer consults it — an agent
-/// that declares an activity window now always gets one.
-///
-/// It survives here because the job is different. Missing a term no longer
-/// starves the model; it only means this best-effort repair pass does not run
-/// on a turn where it might have helped. A lossy trigger for an extra check is
-/// tolerable in a way that a lossy gate on the athlete's own data never was.
-///
-/// No phrasing of a factual correction matches a term here, and none needs to:
-/// a correction is caught by [`RecoveryTrigger::DisputedClaims`], which reads
-/// no vocabulary. Nor is a coachless turn left to this list — it is grounded on
-/// the default activity window before this pass runs (registre#201).
-const DATA_ASK_TERMS: &[&str] = &[
-    // Planning / prescription — needs the real training history to be specific.
-    "plan",
-    "programme",
-    "program",
-    "séance",
-    "seance",
-    "workout",
-    "entraîne",
-    "entraine",
-    "semaine",
-    "week",
-    "taper",
-    "périodis",
-    "periodis",
-    // Analysis / review / comparison — must cite real activities.
-    "analys",
-    "compare",
-    "comparer",
-    "comparaison",
-    "progress",
-    "progrès",
-    "progres",
-    "tendance",
-    "trend",
-    "charge",
-    "training load",
-    "forme",
-    "performance",
-    // Recommendation / guidance grounded in the athlete's data.
-    "recommand",
-    "recommend",
-    "conseil",
-    "suggèr",
-    "sugger",
-    "suggest",
-    "que dois-je",
-    "que faire",
-    "what should i",
-    "how am i",
-    "comment je m",
-    "dois-je",
-    // Temporal + meal + outing words: a "qu'est-ce que je mange/fais
-    // aujourd'hui" or "ma course de ce soir" question must ground in real
-    // recent training (the agent's meal/session advice depends on today's
-    // load). Their absence let the 2026-07-24 agent decline to fetch on a
-    // recommendation turn. Errs toward a wasted fetch, per the contract above.
-    "aujourd'hui",
-    "aujourd hui",
-    "today",
-    "hier",
-    "yesterday",
-    "ce soir",
-    "tonight",
-    "demain",
-    "tomorrow",
-    "cette semaine",
-    "dîner",
-    "diner",
-    "souper",
-    "déjeuner",
-    "dejeuner",
-    "manger",
-    "repas",
-    "course",
-    "sortie",
-    "ravito",
-    "ravitaillement",
-];
-
-/// Whether `message` reads as a request that ought to stand on real activities.
-///
-/// Deliberately a substring test and deliberately incomplete — see
-/// [`DATA_ASK_TERMS`] for why that is acceptable at this call site and was not
-/// at the one it came from.
-fn looks_like_a_data_ask(message: &str) -> bool {
-    let lower = message.to_lowercase();
-    DATA_ASK_TERMS.iter().any(|&term| lower.contains(term))
-}
-
 /// Decide whether this turn needs verification, and say why.
 ///
 /// The structural arm is the load-bearing one. The 2026-08-11 root-cause
 /// review found the model answers data asks with no tool call and no injected
 /// data, then rationalises the gap in whatever words it likes; the words are a
-/// symptom the platform has chased three times. [`looks_like_a_data_ask`] is a
+/// symptom the platform has chased three times. [`athlete_asked_for_data`] is a
 /// deliberately lossy read of the athlete's wording: a turn it flags that
 /// produced neither a tool call nor an injected block is ungrounded by
 /// construction. Turns it misses simply do not get this repair pass — which is
@@ -613,7 +524,15 @@ fn recovery_trigger(
         result.tool_calls_count == 0 && !turn_carries_activity_block(deps.llm_messages);
     // An interview answer is not a data ask, whatever words it uses.
     let interview = deps.guided_walk.filter(|walk| walk.flow.is_interview());
-    if ungrounded_turn && interview.is_none() && looks_like_a_data_ask(&input.content) {
+    // Only the athlete's own words ask for data or push back on a claim. The
+    // instruction the platform wrote for a post it started reads like a data
+    // ask, and re-asked as one it repaired 10 of 26 roster briefs with the
+    // coach's own data (carnet#2028).
+    let athletes_words = input.origin.prompt_is_the_athletes();
+    if ungrounded_turn
+        && interview.is_none()
+        && athlete_asked_for_data(input.origin, &input.content)
+    {
         return Some(RecoveryTrigger::UngroundedDataAsk);
     }
     // The structural arm: no vocabulary, so no phrasing can slip past it. If
@@ -631,7 +550,7 @@ fn recovery_trigger(
         Some(_) => previous_reply_asserted_unsupplied_facts(deps.llm_messages),
         None => previous_reply_asserted_athlete_facts(deps.llm_messages),
     };
-    if ungrounded_turn && asserted {
+    if athletes_words && ungrounded_turn && asserted {
         return Some(RecoveryTrigger::DisputedClaims);
     }
     None
@@ -688,9 +607,9 @@ pub(super) enum VerificationOutcome {
     /// The fetch failed non-auth (backpressure, service fault): the claim may
     /// be an honest outage report, so the reply stands. Already logged.
     Unverifiable,
-    /// Not fetched: the sender is not the turn's subject, so their own
-    /// activities say nothing about it. Nothing was attempted, and nothing
-    /// failed.
+    /// Not fetched: the sender's own activities are not this turn's evidence,
+    /// because the sender is not its subject or the platform wrote the post
+    /// from findings it supplied. Nothing was attempted, and nothing failed.
     NotTheSubject,
     /// The athlete has no provider connected: there is nothing to verify the
     /// claim against, and nothing to reconnect. A "I can't see your data" is
@@ -706,13 +625,20 @@ pub(super) enum VerificationOutcome {
 /// Off the subject's seat it does not run ([`VerificationOutcome::NotTheSubject`]):
 /// a group coach's or an athlete thread's coach's own rides are not the
 /// room's or the athlete's, and a re-ask with them would present them as such
-/// ([`CapabilityRecoveryDeps::seat`]).
+/// ([`CapabilityRecoveryDeps::seat`]). Nor on a post the platform wrote from
+/// findings it supplied ([`CapabilityRecoveryDeps::findings_supplied`]):
+/// the findings are its evidence, and on a roster brief the sender's rides
+/// would stand in for the athletes' (carnet#2028).
 pub(super) async fn run_verification_fetch(
     deps: &CapabilityRecoveryDeps<'_>,
     input: &TurnInput,
 ) -> VerificationOutcome {
-    if !deps.seat.sender_is_subject() {
-        info!(seat = ?deps.seat, "capability_recovery: the sender is not this turn's subject; their activities are not fetched");
+    if !deps.seat.sender_is_subject() || deps.findings_supplied {
+        info!(
+            seat = ?deps.seat,
+            findings_supplied = deps.findings_supplied,
+            "capability_recovery: the sender's activities are not this turn's evidence; not fetched"
+        );
         return VerificationOutcome::NotTheSubject;
     }
     fetch_sender_activities(deps.ctx, input, deps.seat).await
@@ -1033,8 +959,7 @@ pub(super) async fn request_peer_reask(
     draft: &str,
     prompt: &str,
 ) -> Option<String> {
-    let messages = repair_messages(deps.llm_messages, draft, prompt);
-    let request = ChatRequest::new(messages).with_model(deps.active_model);
+    let request = repair_request(deps, provider, draft, prompt);
     for attempt in 0..2u8 {
         match complete_recorded(provider, &request, Some(deps.reask_recorder)).await {
             Ok(reply) if !narration::is_degenerate_reply(&reply.content) => {

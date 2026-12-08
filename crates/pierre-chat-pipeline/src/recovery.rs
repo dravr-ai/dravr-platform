@@ -214,6 +214,8 @@ pub(crate) async fn run_recovery_and_post_process(
             seat,
             reask_recorder: &reask_recorder,
             verifier_recorder: &verifier_recorder,
+            turn_tools: &dispatched.tools,
+            findings_supplied: hooks.supplied_findings.is_some(),
         },
         input,
         dispatched,

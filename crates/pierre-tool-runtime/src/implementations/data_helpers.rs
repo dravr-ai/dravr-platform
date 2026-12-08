@@ -134,6 +134,42 @@ pub const fn pagination_has_more(
     window_total > returned_count || provider_filled_page
 }
 
+/// The coverage of a read that asked the provider for `fetch_limit` rows and
+/// got `page`: short of the ask (`ReadCapped`) only when rows of the asked
+/// window may be left unread.
+///
+/// That happens in two cases: a whole-window read hit the durable row cap
+/// (`fetch_limit` above the display `limit`, carnet#1481), or an `after` was
+/// asked and the oldest row read is still newer than it. A full page for a
+/// "latest N" read is exactly the N that were asked for, so it is complete
+/// (carnet#2027).
+///
+/// Pagination still reports `has_more` on a full page
+/// ([`pagination_has_more`]): there may be older rows, but none the read
+/// asked for.
+#[cfg(feature = "tools-data")]
+#[must_use]
+pub(crate) fn read_completeness(
+    page: &[Activity],
+    fetch_limit: usize,
+    limit: usize,
+    after: Option<i64>,
+) -> Completeness {
+    let filled = page.len() >= fetch_limit;
+    let hit_row_cap = fetch_limit > limit;
+    let short_of_after = after.is_some_and(|after| {
+        page.iter()
+            .map(|activity| activity.start_date().epoch_seconds())
+            .min()
+            .is_none_or(|oldest| oldest > after)
+    });
+    if filled && (hit_row_cap || short_of_after) {
+        Completeness::Incomplete(IncompleteReason::ReadCapped)
+    } else {
+        Completeness::Complete
+    }
+}
+
 /// Whether `provider`'s connection is in an unusable state (`NeedsReauth` /
 /// `Revoked`) and so needs an interactive reconnect.
 ///
@@ -882,6 +918,8 @@ pub fn backfill_placeholder_message(
 mod tests {
     #[cfg(feature = "tools-data")]
     use dravr_tronc::dates::Timestamp;
+    #[cfg(feature = "tools-data")]
+    use pierre_core::models::{Activity, ActivityBuilder, SportType};
 
     #[cfg(feature = "tools-data")]
     use super::read_paused_note;
@@ -997,5 +1035,90 @@ mod tests {
         let text = note["note"].as_str().unwrap_or_default();
         assert!(text.contains("is disconnected"), "{text}");
         assert!(!text.contains(UNREAD_PROVIDER_DIRECTIVE), "{text}");
+    }
+
+    /// Rides starting `days_ago` days before 2026-12-01 06:00 UTC, newest first.
+    #[cfg(feature = "tools-data")]
+    fn rides(days_ago: &[i64]) -> Vec<Activity> {
+        days_ago
+            .iter()
+            .map(|days| {
+                let start = Timestamp::from_epoch_seconds(DEC_1_06H - days * 86_400)
+                    .expect("test bug: the ride's start is a valid instant");
+                ActivityBuilder::new(
+                    format!("r{days}"),
+                    "Ride",
+                    SportType::Ride,
+                    start,
+                    3_600,
+                    "strava",
+                )
+                .build()
+            })
+            .collect()
+    }
+
+    /// 2026-12-01T06:00:00Z.
+    #[cfg(feature = "tools-data")]
+    const DEC_1_06H: i64 = 1_796_104_800;
+
+    /// A "latest five" read (no `after`, no `before`) that returns five rows
+    /// got exactly what it asked for: a full page is not a short window
+    /// (carnet#2027, 42 of 44 re-asked check-ins).
+    #[cfg(feature = "tools-data")]
+    #[test]
+    fn a_full_page_for_the_latest_n_is_complete() {
+        use pierre_core::models::coverage::Completeness;
+
+        let page = rides(&[0, 1, 2, 3, 4]);
+        let completeness = super::read_completeness(&page, 5, 5, None);
+        assert_eq!(
+            completeness,
+            Completeness::Complete,
+            "coverage bug: a latest-5 read that returned 5 rows was marked short"
+        );
+    }
+
+    /// A dated window whose page filled before reaching its `after` may hold
+    /// unread rows: it stays incomplete, and a count over it is re-asked.
+    #[cfg(feature = "tools-data")]
+    #[test]
+    fn a_dated_window_that_stops_short_of_after_stays_incomplete() {
+        use pierre_core::models::coverage::{Completeness, IncompleteReason};
+
+        let page = rides(&[0, 1, 2, 3, 4]);
+        let ten_days_back = DEC_1_06H - 10 * 86_400;
+        assert_eq!(
+            super::read_completeness(&page, 5, 5, Some(ten_days_back)),
+            Completeness::Incomplete(IncompleteReason::ReadCapped),
+            "coverage bug: a page that ended four days into a ten-day window read as complete"
+        );
+        assert_eq!(
+            super::read_completeness(&page, 5, 5, Some(DEC_1_06H - 4 * 86_400)),
+            Completeness::Complete,
+            "coverage bug: a page whose oldest row reaches `after` was marked short"
+        );
+        assert_eq!(
+            super::read_completeness(&page[..3], 5, 5, Some(ten_days_back)),
+            Completeness::Complete,
+            "coverage bug: a page the provider did not fill was marked short"
+        );
+    }
+
+    /// The durable row cap (carnet#1481), in miniature: a whole-window read
+    /// that asked the provider for more rows than it shows (2,000 against a
+    /// display limit of 200 live; 3 against 2 here) and filled them stays
+    /// short, whatever `after` says.
+    #[cfg(feature = "tools-data")]
+    #[test]
+    fn a_whole_window_read_that_hits_the_row_cap_stays_incomplete() {
+        use pierre_core::models::coverage::{Completeness, IncompleteReason};
+
+        let page = rides(&[0, 1, 2]);
+        assert_eq!(
+            super::read_completeness(&page, 3, 2, None),
+            Completeness::Incomplete(IncompleteReason::ReadCapped),
+            "coverage bug: a read that filled the durable row cap read as complete"
+        );
     }
 }

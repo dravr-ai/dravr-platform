@@ -42,10 +42,11 @@ use dravr_colleur::verify_peer_claims;
 use serde_json::json;
 use tracing::{info, warn};
 
+use super::capability_reask::repair_request;
 use super::capability_recovery::{
-    peer_repair_prompt, peers_named_in_reply, reask_reply_is_clean, repair_messages,
-    request_peer_reask, run_verification_fetch, turn_language_directive, CapabilityRecoveryDeps,
-    VerificationOutcome, VERIFICATION_TOOL,
+    peer_repair_prompt, peers_named_in_reply, reask_reply_is_clean, request_peer_reask,
+    run_verification_fetch, turn_language_directive, CapabilityRecoveryDeps, VerificationOutcome,
+    VERIFICATION_TOOL,
 };
 use super::peer_grounding::{
     fetch_peer_activities_outcome, mentioned_peers, PeerFetchOutcome, PeerGroundingBlock,
@@ -59,7 +60,7 @@ use pierre_core::narration;
 use pierre_core::uuid_utils::parse_uuid;
 use pierre_llm::call_record::complete_recorded;
 use pierre_llm::claim_judge::RecordedJudge;
-use pierre_llm::{ChatProvider, ChatRequest, FunctionResponse};
+use pierre_llm::{ChatProvider, FunctionResponse};
 use pierre_services::chat_provider_factory::chat_provider_from_resources_arc;
 use pierre_tool_runtime::tool_loop_io::ToolLoopResult;
 use pierre_tool_runtime::tool_results::format_tool_results_as_text;
@@ -522,15 +523,14 @@ fn subject_reply_accepted(
 }
 
 /// One completion over the turn's messages, the draft being replaced, and
-/// the subject evidence framed as the platform's — see [`repair_messages`].
+/// the subject evidence framed as the platform's — see [`repair_request`].
 async fn complete_subject_reask(
     deps: &CapabilityRecoveryDeps<'_>,
     provider: &ChatProvider,
     draft: &str,
     prompt: &str,
 ) -> Option<String> {
-    let messages = repair_messages(deps.llm_messages, draft, prompt);
-    let request = ChatRequest::new(messages).with_model(deps.active_model);
+    let request = repair_request(deps, provider, draft, prompt);
     match complete_recorded(provider, &request, Some(deps.reask_recorder)).await {
         Ok(reply) => Some(reply.content),
         Err(e) => {

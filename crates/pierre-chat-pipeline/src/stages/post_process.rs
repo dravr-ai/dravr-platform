@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-use pierre_core::models::{AgentRuntimeContext, UnitSystem};
+use pierre_core::models::{AgentRuntimeContext, TurnOrigin, UnitSystem};
 use pierre_database::database::ConversationRecord;
 use pierre_providers::ai_scope;
 use pierre_services::prompt_leak;
@@ -229,9 +229,10 @@ async fn apply_style_stages(
         return content;
     };
     let roster = resolve_roster_scope(ctx, input, &contract.style).await;
+    let post_contract = for_platform_post(input.origin, &contract.style);
     let style = PersonaStyle {
         persona: persona.as_str(),
-        contract: &contract.style,
+        contract: post_contract.as_ref().unwrap_or(&contract.style),
         glossary: &contracts_snapshot.glossary,
     };
     let conformance_violations =
@@ -269,6 +270,26 @@ async fn apply_style_stages(
         roster_data_read,
     )
     .await
+}
+
+/// The persona's contract as it binds a post the platform started, when that
+/// differs from the contract itself.
+///
+/// A post the platform started (a check-in, a reaction, a brief) is a short
+/// note its prompt keeps under about a hundred words with no headings, not a
+/// data report, so it is never asked for the power-athlete's `label: value`
+/// block. Required anyway, the block sent 19 of 20 power-athlete check-ins to
+/// the style editor for a second call (carnet#2027). A turn whose prompt is the
+/// athlete's own words, the backfill re-ask of their earlier question
+/// included, answers them as any reply does. Every other rule binds the post
+/// as it binds a reply.
+fn for_platform_post(origin: TurnOrigin, contract: &StyleContract) -> Option<StyleContract> {
+    (!origin.prompt_is_the_athletes() && contract.require_line_by_line_block).then(|| {
+        StyleContract {
+            require_line_by_line_block: false,
+            ..contract.clone()
+        }
+    })
 }
 
 async fn lift_viz_blocks(
@@ -720,7 +741,10 @@ pub(crate) async fn post_process_assistant_reply(
 
 #[cfg(test)]
 mod tests {
-    use super::withholds_from_group_chat;
+    use dravr_colleur::StyleContract;
+    use pierre_core::models::{PostPurpose, TurnOrigin};
+
+    use super::{for_platform_post, withholds_from_group_chat};
 
     // carnet#1170: only a group-chat reply drawn from members-only data is
     // withheld; the member's own direct message keeps it.
@@ -732,5 +756,51 @@ mod tests {
             "a direct message keeps it"
         );
         assert!(!withholds_from_group_chat(true, false));
+    }
+
+    fn power_athlete() -> StyleContract {
+        StyleContract {
+            require_line_by_line_block: true,
+            forbid_softeners: vec!["nice work".to_owned()],
+            ..StyleContract::default()
+        }
+    }
+
+    /// carnet#2027: a platform post is not asked for the power-athlete's
+    /// `label: value` block, and keeps every other rule of the persona.
+    #[test]
+    fn a_platform_post_is_not_held_to_the_line_by_line_block() {
+        let relaxed =
+            for_platform_post(TurnOrigin::Platform(PostPurpose::CheckIn), &power_athlete())
+                .expect("post-process bug: a platform post kept the line-by-line requirement");
+        assert!(
+            !relaxed.require_line_by_line_block,
+            "post-process bug: a platform post is still asked for the block"
+        );
+        assert_eq!(
+            relaxed.forbid_softeners,
+            vec!["nice work".to_owned()],
+            "post-process bug: relaxing the block dropped another persona rule"
+        );
+    }
+
+    /// A reply to the athlete's own words is held to the whole contract, block
+    /// included: their message, and their earlier question asked again once
+    /// their history loaded.
+    #[test]
+    fn a_reply_to_the_athlete_keeps_the_line_by_line_block() {
+        assert!(
+            for_platform_post(TurnOrigin::Athlete, &power_athlete()).is_none(),
+            "post-process bug: an athlete's reply lost the persona's block requirement"
+        );
+        assert!(
+            for_platform_post(
+                TurnOrigin::Platform(PostPurpose::BackfillComplete),
+                &power_athlete()
+            )
+            .is_none(),
+            "post-process bug: the answer to the athlete's re-asked question lost the \
+             persona's block requirement"
+        );
     }
 }

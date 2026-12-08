@@ -29,7 +29,7 @@ use crate::implementations::activity_detail_promotion::{
 use crate::implementations::activity_list_render::format_activities_as_list;
 use crate::implementations::activity_summary::{detail_json, summary_json, ActivitySummary};
 use crate::implementations::data_helpers::{
-    activity_coverage, pagination_has_more, AskedWindow, WindowCount,
+    activity_coverage, pagination_has_more, read_completeness, AskedWindow, WindowCount,
 };
 use crate::implementations::field_dictionary::served_header;
 use crate::implementations::session_merge_summary::FragmentDedupSummary;
@@ -47,7 +47,7 @@ use pierre_cache::{Cache, CacheKey, CacheResource};
 use pierre_core::ai_policy::ProviderTerms;
 use pierre_core::config::fitness::{DETAIL_WINDOW_DAYS, EXPLICIT_DETAIL_CAP};
 use pierre_core::json_value::to_value_as_written;
-use pierre_core::models::coverage::{Completeness, IncompleteReason};
+use pierre_core::models::coverage::Completeness;
 use pierre_core::models::{Activity, PlaceRef, SportType, TenantId};
 use pierre_database::RepositoryRegistry;
 use pierre_formatters::{format_output, OutputFormat};
@@ -616,13 +616,14 @@ pub(crate) async fn try_get_cached_activities(
             locale: params.locale,
             window,
             asked: params.asked,
-            // The whole window was stored; only a window that filled the
-            // provider's page at fetch time may hold older rows.
-            completeness: if fetched >= params.fetch_limit {
-                Completeness::Incomplete(IncompleteReason::ReadCapped)
-            } else {
-                Completeness::Complete
-            },
+            // The whole window was stored, so it is judged as the live read
+            // that stored it was (`read_completeness`).
+            completeness: read_completeness(
+                &served,
+                params.fetch_limit,
+                params.limit,
+                params.asked.after,
+            ),
             // The slice was merged before it was cached; the grouping that
             // produced it is not stored with it, so no merge note is emitted.
             merge_report: None,

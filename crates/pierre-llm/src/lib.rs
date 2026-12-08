@@ -88,4 +88,5 @@ pub use prompts::{
     get_agent_generation_prompt, get_messaging_context_prompt, get_pierre_system_prompt,
 };
 pub use provider::{ChainTier, ChatProvider};
+pub use tool_bridge::with_uncallable_tools;
 pub use tool_types::{ChatResponseWithTools, Tool};

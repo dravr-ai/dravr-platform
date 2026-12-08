@@ -292,6 +292,7 @@ async fn dispatch_stage(
             readers: args.readers,
             switched_off: args.switched_off,
             defer_tools: args.defer_tools,
+            findings_supplied: args.hooks.supplied_findings.is_some(),
         },
         llm_messages,
         max_iterations,

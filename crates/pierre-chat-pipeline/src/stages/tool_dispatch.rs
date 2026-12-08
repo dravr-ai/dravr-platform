@@ -219,6 +219,10 @@ pub(crate) struct DispatchLlmInputs<'a> {
     /// `chat_catalogue::defers_on` names. The tail re-loads them for a tier
     /// whose model does not defer.
     pub defer_tools: bool,
+    /// The platform composed the turn from findings it read and supplied: they
+    /// are what the post may know, so the sender's own activities are not
+    /// read into its prompt (carnet#2028).
+    pub findings_supplied: bool,
 }
 
 /// What the dispatch stage hands back to the pipeline.
@@ -282,13 +286,17 @@ pub(crate) async fn dispatch_llm_with_tools(
         readers,
         switched_off,
         defer_tools,
+        findings_supplied,
     } = inputs;
     // Whose activities the prefetches may put in front of the model: the
     // sender's, unless the sender is coaching — a group from its coach's
     // seat, or one athlete in their thread.
     // A turn offered no tool reads none either: its prompt holds what the
-    // platform read for it and nothing else (carnet#1886).
-    let prefetches = seat.prefetches_callers_activities();
+    // platform read for it and nothing else (carnet#1886). Nor does a post the
+    // platform wrote from findings it supplied: on a coach's morning brief the
+    // coach's own rides were loaded as the turn's activity data, beside a
+    // roster they are no part of (carnet#2028).
+    let prefetches = seat.prefetches_callers_activities() && !findings_supplied;
     // Stage 9: the turn's tool surface, built once: the executor its calls run
     // through, as the agent answering the turn; the set it offers, which the
     // declarations below and a loopback session's listing both read; and
@@ -659,6 +667,7 @@ pub(crate) async fn dispatch_llm_with_tools(
             max_iterations,
             temperature: agent_ctx.and_then(|c| c.temperature),
             tool_rounds: Arc::clone(&tool_rounds),
+            tools,
         },
         tool_rounds,
         peer_blocks,
