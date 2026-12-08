@@ -5,7 +5,7 @@
 // Copyright (c) 2026 dravr.ai
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import AcceptInvitation from '../AcceptInvitation';
@@ -218,28 +218,53 @@ describe('AcceptInvitation', () => {
     expect(submit).toBeEnabled();
   });
 
-  it('shows no box and sends none when the config could not be read', async () => {
+  it('blocks the form behind an error and a retry when the config could not be read', async () => {
     vi.mocked(authApi.getSignupConfig).mockRejectedValue(new Error('offline'));
-    vi.mocked(invitationsApi.acceptInvitation).mockResolvedValue({
-      user_id: 'user-4',
-      email: 'athlete@example.com',
-      user_status: 'active',
-      message: 'Your account is ready.',
-    });
     renderPage();
 
-    const submit = screen.getByRole('button', { name: 'Create Account' });
     // The form retries the read once before giving up on it.
-    await waitFor(() => expect(submit).toBeEnabled(), { timeout: 4000 });
+    expect(await screen.findByTestId('legal-load-failed', {}, { timeout: 4000 })).toHaveTextContent(
+      "The Terms and Privacy Policy couldn't be loaded, so you can't create an account yet. Try again.",
+    );
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+    const submit = screen.getByRole('button', { name: 'Create Account' });
+    expect(submit).toBeDisabled();
     expect(screen.queryByTestId('legal-acceptance-box')).toBeNull();
+    // A submit that skips the button (a script's requestSubmit) sends nothing either.
     const user = userEvent.setup();
     await user.type(screen.getByLabelText('Password'), 'StrongPass1');
     await user.type(screen.getByLabelText('Confirm Password'), 'StrongPass1');
-    await user.click(submit);
+    await act(async () => {
+      fireEvent.submit(submit.closest('form')!);
+    });
+    expect(invitationsApi.acceptInvitation).not.toHaveBeenCalled();
+  });
 
-    await waitFor(() =>
-      expect(invitationsApi.acceptInvitation).toHaveBeenCalledWith(TOKEN, 'StrongPass1', undefined, false, undefined, undefined),
-    );
+  it('shows the box once a retry reads the config, and submits only once it is ticked', async () => {
+    vi.mocked(authApi.getSignupConfig)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(OPEN_SIGNUP_CONFIG);
+    renderPage();
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Retry' }, { timeout: 4000 }));
+
+    const box = await screen.findByTestId('legal-acceptance-box');
+    expect(screen.queryByTestId('legal-load-failed')).toBeNull();
+    const submit = screen.getByRole('button', { name: 'Create Account' });
+    expect(submit).toBeDisabled();
+    await user.click(box);
+    expect(submit).toBeEnabled();
+  });
+
+  it('holds Create Account while the config is loading', () => {
+    vi.mocked(authApi.getSignupConfig).mockReturnValue(new Promise(() => {}));
+    renderPage();
+
+    expect(screen.getByRole('button', { name: 'Create Account' })).toBeDisabled();
+    expect(screen.queryByTestId('legal-acceptance-box')).toBeNull();
+    expect(screen.queryByTestId('legal-load-failed')).toBeNull();
   });
 
   describe('a team-issued coach-seat link', () => {

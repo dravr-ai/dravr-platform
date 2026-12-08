@@ -1,12 +1,13 @@
 // ABOUTME: The required Terms and Privacy box with the 16+ confirmation, linking the server's own pages (carnet#1081)
 // ABOUTME: Shared by the register form, the invitation form and the accept screen, so all three ask the same thing the same way
+// ABOUTME: Also the error with a retry the two sign-up forms show in its place when the versions could not be read
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
 import type { LegalRequirement } from '@pierre/shared-types';
-import { Trans } from '@pierre/i18n';
-import { Checkbox } from './ui';
+import { Trans, useTranslation } from '@pierre/i18n';
+import { Alert, Button, Checkbox } from './ui';
 
 const LINK =
   'text-primary hover:text-primary-fixed-dim font-medium underline underline-offset-2';
@@ -56,3 +57,26 @@ export default function LegalAcceptanceBox({
   );
 }
 
+
+/**
+ * What a sign-up form shows where the box would be when the server's versions
+ * could not be read: no account can be created without accepting them, so the
+ * form stays blocked until a retry brings them (carnet#1081).
+ */
+export function LegalLoadFailed({ onRetry, retrying }: { onRetry: () => void; retrying: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <Alert
+      tone="error"
+      role="alert"
+      aria-live="polite"
+      className="border px-4 py-3 space-y-3"
+      data-testid="legal-load-failed"
+    >
+      <p>{t('legal.loadFailed')}</p>
+      <Button type="button" variant="secondary" size="sm" loading={retrying} onClick={onRetry}>
+        {t('common.retry')}
+      </Button>
+    </Alert>
+  );
+}

@@ -20,7 +20,7 @@ import { GoogleSignInButton } from './GoogleSignInButton';
 import { TurnstileWidget, type TurnstileWidgetHandle } from './TurnstileWidget';
 import AnalyticsConsentOptIn from './AnalyticsConsentOptIn';
 import ProductUpdatesOptIn from './ProductUpdatesOptIn';
-import LegalAcceptanceBox from './LegalAcceptanceBox';
+import LegalAcceptanceBox, { LegalLoadFailed } from './LegalAcceptanceBox';
 import { isLegalAcceptanceRefusal, legalAcceptanceOf } from '../utils/legalAcceptance';
 import { WHATS_NEW_SIGNUP_OPT_IN } from '../constants/features';
 import { QUERY_KEYS } from '@pierre/shared-constants';
@@ -74,9 +74,8 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
   const [legalAccepted, setLegalAccepted] = useState(false);
   const turnstileRef = useRef<TurnstileWidgetHandle>(null);
 
-  // Whether sign-up is open and which bot check to render. A server that does
-  // not answer this keeps the plain form: it is the one that enforces the
-  // guards, and the form must not vanish because a read failed.
+  // Whether sign-up is open, which bot check to render, and the Terms and
+  // Privacy versions the person accepts.
   const signupConfigQuery = useQuery({
     queryKey: QUERY_KEYS.signup.config(),
     queryFn: () => authApi.getSignupConfig(),
@@ -85,16 +84,23 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
   const signupPaused = signupConfigQuery.data?.open === false;
   const turnstileSiteKey = signupConfigQuery.data?.turnstile_site_key ?? null;
   const awaitingTurnstile = turnstileSiteKey !== null && turnstileToken === null;
-  // The versions and links the legal box shows come from the server. A config
-  // read that failed shows no box and sends none, as the form survives that
-  // read failing: the account is created owing the acceptance, and the accept
-  // screen asks once it signs in.
+  // The versions and links the legal box shows come from the server, and no
+  // account is created without them (carnet#1081): while the config loads the
+  // form waits, and a config that could not be read, or that names no
+  // versions, blocks the submit behind an error and a retry.
   const legalRequirement = signupConfigQuery.data?.legal ?? null;
-  const awaitingLegal = legalRequirement !== null && !legalAccepted;
+  const legalUnavailable = !signupConfigQuery.isPending && legalRequirement === null;
+  const awaitingLegal = legalRequirement === null || !legalAccepted;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+
+    // The disabled button stops a click and an Enter; this stops any other
+    // submit (a script's requestSubmit) from creating an account unaccepted.
+    if (legalRequirement === null || !legalAccepted) {
+      return;
+    }
 
     // Validate passwords match
     if (password !== confirmPassword) {
@@ -128,9 +134,7 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
         turnstile_token: turnstileToken ?? undefined,
         analytics_consent: analyticsConsent,
         ...(WHATS_NEW_SIGNUP_OPT_IN ? { product_updates_email: productUpdatesEmail } : {}),
-        ...(legalRequirement && legalAccepted
-          ? { legal_acceptance: legalAcceptanceOf(legalRequirement, language) }
-          : {}),
+        legal_acceptance: legalAcceptanceOf(legalRequirement, language),
         ...(trimmedCode ? { signup_code: trimmedCode } : {}),
         ...(groupInviteCode ? { group_invite_code: groupInviteCode } : {}),
         ...(signIn ? { sign_in: signIn.request } : {}),
@@ -328,6 +332,12 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
                   requirement={legalRequirement}
                   checked={legalAccepted}
                   onChange={setLegalAccepted}
+                />
+              )}
+              {legalUnavailable && (
+                <LegalLoadFailed
+                  onRetry={() => void signupConfigQuery.refetch()}
+                  retrying={signupConfigQuery.isFetching}
                 />
               )}
 

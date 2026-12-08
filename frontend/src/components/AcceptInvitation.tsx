@@ -13,7 +13,7 @@ import { Button, Input, RevealButton, Alert } from './ui';
 import { DravrLogo } from './DravrLogo';
 import AnalyticsConsentOptIn from './AnalyticsConsentOptIn';
 import ProductUpdatesOptIn from './ProductUpdatesOptIn';
-import LegalAcceptanceBox from './LegalAcceptanceBox';
+import LegalAcceptanceBox, { LegalLoadFailed } from './LegalAcceptanceBox';
 import { isLegalAcceptanceRefusal, legalAcceptanceOf } from '../utils/legalAcceptance';
 import { WHATS_NEW_SIGNUP_OPT_IN } from '../constants/features';
 import { useTranslation } from '@pierre/i18n';
@@ -71,22 +71,29 @@ export default function AcceptInvitation({ token, kind = 'account', onSignIn, on
   const [email, setEmail] = useState('');
 
   // The versions and links the legal box shows, from the same public config
-  // the register form reads (its `open` does not apply to an invitation). A
-  // read that failed shows no box and sends none: the account is created
-  // owing the acceptance, and the accept screen asks once it signs in.
+  // the register form reads (its `open` does not apply to an invitation). No
+  // account is created without them (carnet#1081): while the config loads the
+  // form waits, and a config that could not be read, or that names no
+  // versions, blocks the submit behind an error and a retry.
   const signupConfigQuery = useQuery({
     queryKey: QUERY_KEYS.signup.config(),
     queryFn: () => authApi.getSignupConfig(),
     retry: 1,
   });
   const legalRequirement = signupConfigQuery.data?.legal ?? null;
-  const awaitingLegal = legalRequirement !== null && !legalAccepted;
+  const legalUnavailable = !signupConfigQuery.isPending && legalRequirement === null;
+  const awaitingLegal = legalRequirement === null || !legalAccepted;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     if (!token) {
       setStage('invalid');
+      return;
+    }
+    // The disabled button stops a click and an Enter; this stops any other
+    // submit (a script's requestSubmit) from creating an account unaccepted.
+    if (legalRequirement === null || !legalAccepted) {
       return;
     }
     if (!isPasswordLongEnough(password)) {
@@ -106,7 +113,7 @@ export default function AcceptInvitation({ token, kind = 'account', onSignIn, on
         displayName.trim() || undefined,
         analyticsConsent,
         WHATS_NEW_SIGNUP_OPT_IN ? productUpdatesEmail : undefined,
-        legalRequirement && legalAccepted ? legalAcceptanceOf(legalRequirement, language) : undefined,
+        legalAcceptanceOf(legalRequirement, language),
       );
       setEmail(account.email);
       setStage('accepted');
@@ -277,6 +284,12 @@ export default function AcceptInvitation({ token, kind = 'account', onSignIn, on
                   requirement={legalRequirement}
                   checked={legalAccepted}
                   onChange={setLegalAccepted}
+                />
+              )}
+              {legalUnavailable && (
+                <LegalLoadFailed
+                  onRetry={() => void signupConfigQuery.refetch()}
+                  retrying={signupConfigQuery.isFetching}
                 />
               )}
 

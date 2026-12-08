@@ -1,4 +1,4 @@
-// ABOUTME: Tests the create-account form against the sign-up guards: a paused notice, and the Turnstile token
+// ABOUTME: Tests the create-account form against the sign-up guards: a paused notice, the Turnstile token, the legal config
 // ABOUTME: window.turnstile is a stub, so no Cloudflare script is ever fetched (carnet#1063)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -86,18 +86,55 @@ describe('Register sign-up guards', () => {
     expect(container.querySelector('#email')).toBeNull()
   })
 
-  it('keeps the plain form when the sign-up config cannot be read', async () => {
+  it('blocks sign-up behind an error and a retry when the sign-up config cannot be read', async () => {
     vi.mocked(authApi.getSignupConfig).mockRejectedValue(new Error('404'))
 
     const { container } = renderRegister()
 
     // The read is retried once (a 1 s backoff) before the form gives up on it.
-    await waitFor(() => expect(authApi.getSignupConfig).toHaveBeenCalledTimes(2), { timeout: 3000 })
-    await waitFor(() => expect(submitButton(container)).toBeEnabled())
+    expect(await screen.findByTestId('legal-load-failed', {}, { timeout: 3000 })).toHaveTextContent(
+      "The Terms and Privacy Policy couldn't be loaded, so you can't create an account yet. Try again.",
+    )
+    expect(authApi.getSignupConfig).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+    fillForm(container)
+    expect(submitButton(container)).toBeDisabled()
+    // A submit that skips the button (a script's requestSubmit) sends nothing either.
+    await act(async () => {
+      fireEvent.submit(submitButton(container).form!)
+    })
+    expect(authApi.register).not.toHaveBeenCalled()
     expect(screen.queryByTestId('signup-paused')).toBeNull()
-    expect(screen.queryByTestId('turnstile-widget')).toBeNull()
-    // No versions to name, so no legal box: the account is asked once signed in.
     expect(screen.queryByTestId('legal-acceptance-box')).toBeNull()
+  })
+
+  it('shows the box once a retry reads the config, and submits only once it is ticked', async () => {
+    vi.mocked(authApi.getSignupConfig)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(OPEN_SIGNUP_CONFIG)
+
+    const { container } = renderRegister()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }, { timeout: 3000 }))
+
+    const box = await screen.findByTestId('legal-acceptance-box')
+    expect(screen.queryByTestId('legal-load-failed')).toBeNull()
+    fillForm(container)
+    expect(submitButton(container)).toBeDisabled()
+    fireEvent.click(box)
+    expect(submitButton(container)).toBeEnabled()
+  })
+
+  it('holds submit while the sign-up config is loading', () => {
+    vi.mocked(authApi.getSignupConfig).mockReturnValue(new Promise(() => {}))
+
+    const { container } = renderRegister()
+
+    fillForm(container)
+    expect(submitButton(container)).toBeDisabled()
+    expect(screen.queryByTestId('legal-acceptance-box')).toBeNull()
+    expect(screen.queryByTestId('legal-load-failed')).toBeNull()
   })
 
   it('holds submit until Turnstile passes, then sends its token', async () => {

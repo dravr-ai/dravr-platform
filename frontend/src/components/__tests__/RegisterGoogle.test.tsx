@@ -30,9 +30,9 @@ const { mockAuthStorage } = vi.hoisted(() => ({
 // The HTTP layer, as in Login.test.tsx: AuthProvider's real loginWithFirebase
 // runs and stores the user, only the request is answered here. The real round
 // trip is covered by e2e/sign-in-landing.spec.ts.
-vi.mock('../../services/api', () => ({
+vi.mock('../../services/api', async () => ({
   authApi: {
-    getSignupConfig: vi.fn().mockResolvedValue({ open: true, turnstile_site_key: null }),
+    getSignupConfig: vi.fn().mockResolvedValue((await import('../../test/legalFixtures')).OPEN_SIGNUP_CONFIG),
     register: vi.fn(),
     loginWithFirebase: vi.fn(),
     beginSignIn: vi.fn(),
@@ -156,6 +156,7 @@ describe('Register — Continue with Google', () => {
     await user.type(screen.getByLabelText(/email address/i), 'newcomer@example.com')
     await user.type(screen.getByLabelText(/^password$/i), 'long-enough-1')
     await user.type(screen.getByLabelText(/confirm password/i), 'long-enough-2')
+    await user.click(await screen.findByTestId('legal-acceptance-box'))
     await user.click(screen.getByRole('button', { name: /create account/i }))
     expect(await screen.findByText('Passwords do not match')).toBeInTheDocument()
 
