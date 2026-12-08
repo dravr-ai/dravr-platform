@@ -27,7 +27,7 @@ use crate::legal_gate::{
 use pierre_auth::oauth2_server::models::{
     ValidateRefreshRequest, ValidateRefreshResponse, ValidationStatus,
 };
-use pierre_core::models::{LegalRequirement, TERMS_NOT_ACCEPTED_REASON};
+use pierre_core::models::{LegalRequirement, UserStatus, TERMS_NOT_ACCEPTED_REASON};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_test_support::account::accept_current_terms;
 use secrecy::SecretString;
@@ -184,11 +184,7 @@ async fn a_pending_account_that_owes_is_not_told_to_reauthorize() {
         .common
         .repos
         .users
-        .update_status(
-            athlete.user.id,
-            pierre_core::models::UserStatus::Pending,
-            None,
-        )
+        .update_status(athlete.user.id, UserStatus::Pending, None)
         .await
         .unwrap();
 
