@@ -1,5 +1,5 @@
 // ABOUTME: The sign-in window keeps the show-password eye inside the field, on every branch that asks for a password
-// ABOUTME: And while the login runs it says the wait may take a while, names no budget, and prints its progress line once
+// ABOUTME: And sends its fields as typed, unrewritten by a phone keyboard; while the login runs it says the wait may take a while, names no budget, and prints its progress line once
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -43,6 +43,28 @@ function expectEyeInsideField() {
   expect(wrapper).toContainElement(screen.getByLabelText('Password'));
   expect(eye).toHaveClass('absolute', 'right-2', 'top-1/2', '-translate-y-1/2');
 }
+
+// A phone keyboard rewrites a plain-text field: it capitalizes the first
+// letter, autocorrects and curls quotes. The password is plain text once the
+// eye reveals it, and an identifier field is plain text for a username, so
+// both must reach the provider exactly as typed (carnet#2030).
+describe('SciotteLoginModal — the sign-in fields are sent as typed', () => {
+  it.each<SciotteTarget>(['garmin', 'trainingpeaks', 'coros'])(
+    'the %s fields are not rewritten by a phone keyboard, revealed or not',
+    async (target) => {
+      const user = userEvent.setup();
+      renderModal(target);
+      await user.click(screen.getByRole('button', { name: 'Show password' }));
+      const password = screen.getByLabelText('Password');
+      expect(password).toHaveAttribute('type', 'text');
+      for (const field of [password, document.getElementById('sciotte-email') as HTMLElement]) {
+        expect(field).toHaveAttribute('autocapitalize', 'none');
+        expect(field).toHaveAttribute('autocorrect', 'off');
+        expect(field).toHaveAttribute('spellcheck', 'false');
+      }
+    },
+  );
+});
 
 describe('SciotteLoginModal — the show-password eye', () => {
   it.each<SciotteTarget>(['garmin', 'trainingpeaks', 'coros'])('sits inside the %s password field', (target) => {

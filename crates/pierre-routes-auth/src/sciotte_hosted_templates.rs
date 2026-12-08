@@ -482,6 +482,7 @@ mod tests {
     use pierre_contremaitre::MessagingStringsRegistry;
 
     use super::*;
+    use crate::connect_hosted_templates::render_connect_page;
 
     /// The Strava relay's block, as Strava's sign-in and the picker hold it.
     const STRAVA_RELAY: ConsentBlock = ConsentBlock::GarminRelay {
@@ -678,5 +679,70 @@ mod tests {
             r#"<div class="consent-option">"#,
             "bug: the relay's AI box still to answer is hidden: {relay}"
         );
+    }
+
+    /// The opening tag of the input whose id is `id`.
+    fn input_tag<'html>(html: &'html str, id: &str) -> &'html str {
+        let id_at = html
+            .find(&format!(r#"id="{id}""#))
+            .unwrap_or_else(|| panic!("no element {id} on the page: {html}"));
+        let start = html[..id_at]
+            .rfind('<')
+            .unwrap_or_else(|| panic!("the id {id} sits outside any tag: {html}"));
+        let end = id_at
+            + html[id_at..]
+                .find('>')
+                .unwrap_or_else(|| panic!("the tag carrying {id} never closes: {html}"));
+        let tag = &html[start..=end];
+        assert!(
+            tag.starts_with("<input"),
+            "the id {id} is not on an input: {tag}"
+        );
+        tag
+    }
+
+    /// carnet#2030: a phone keyboard rewrites a plain-text field, and the
+    /// identifier is plain text for a username; the page sends what was typed.
+    #[test]
+    fn the_sign_in_fields_are_sent_as_typed_for_every_identifier() {
+        let registry = MessagingStringsRegistry::new();
+        let strings = PageStrings::new(&registry, "en");
+        // The picker's sign-in form turns its identifier into plain text for a
+        // username provider, so it carries the same attributes.
+        let picker = (
+            "picker",
+            render_connect_page(&strings, "token", "web", &json!([])),
+        );
+        let logins = ["strava", "garmin", "trainingpeaks", "coros"].map(|target| {
+            (
+                target,
+                render_login_page(
+                    &strings,
+                    &LoginPage {
+                        link_token: "token",
+                        target,
+                        channel: "web",
+                        consent_required: false,
+                        consents: &[],
+                        oauth_fallback: false,
+                    },
+                ),
+            )
+        });
+        for (target, html) in iter::once(picker).chain(logins) {
+            for id in ["email", "password"] {
+                let tag = input_tag(&html, id);
+                for attribute in [
+                    r#"autocapitalize="none""#,
+                    r#"autocorrect="off""#,
+                    r#"spellcheck="false""#,
+                ] {
+                    assert!(
+                        tag.contains(attribute),
+                        "bug: the {target} {id} field lets a phone keyboard rewrite it: {tag}"
+                    );
+                }
+            }
+        }
     }
 }

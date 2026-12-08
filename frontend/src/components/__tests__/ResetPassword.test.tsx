@@ -54,6 +54,18 @@ describe('ResetPassword', () => {
       expect(screen.getByLabelText('Confirm new password')).toBeInTheDocument();
     });
 
+    // A revealed password is plain text: a phone keyboard would capitalize
+    // or autocorrect the new password the account then keeps (carnet#2030).
+    it('keeps a phone keyboard from rewriting the new password', () => {
+      renderComponent();
+      for (const label of ['New password', 'Confirm new password']) {
+        const field = screen.getByLabelText(label);
+        expect(field).toHaveAttribute('autocapitalize', 'none');
+        expect(field).toHaveAttribute('autocorrect', 'off');
+        expect(field).toHaveAttribute('spellcheck', 'false');
+      }
+    });
+
     it('should render resend code and back links', () => {
       renderComponent();
       expect(screen.getByRole('button', { name: /resend code/i })).toBeInTheDocument();

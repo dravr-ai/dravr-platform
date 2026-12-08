@@ -52,6 +52,10 @@ import { holdReload } from '../utils/reloadHold';
 /** The takeover's viewer (ADR-034): loaded only when a robot check parks a sign-in. */
 const TakeoverViewer = lazy(() => import('./takeover/TakeoverViewer'));
 
+/** What the athlete types into the provider's sign-in fields is sent as
+ * typed: a phone keyboard neither capitalizes, autocorrects nor curls it. */
+const VERBATIM_ENTRY = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } as const;
+
 // `logging-in` is the credential login, with its elapsed-time copy;
 // `verifying` is a continuation of it (a code, a 2FA pick), which is not;
 // `takeover` is the athlete answering a provider's robot check themselves.
@@ -903,6 +907,7 @@ export default function SciotteLoginModal({
                     className="input-glass w-full"
                     required
                     autoComplete={accountField.autoComplete}
+                    {...VERBATIM_ENTRY}
                     // Focus would scroll the window's body past a notice or
                     // boxes above the field, which are read before it.
                     autoFocus={!notice && !(preset.directCredentials && offersBoxes)}
@@ -921,6 +926,10 @@ export default function SciotteLoginModal({
                       className="input-glass w-full pr-10"
                       required
                       autoComplete="current-password"
+                      // Revealed, the field is plain text: iOS would then
+                      // capitalize, autocorrect and curl the quotes of the
+                      // password the provider is given.
+                      {...VERBATIM_ENTRY}
                       name="password"
                     />
                     <RevealButton

@@ -221,6 +221,7 @@ export default function IntervalsIcuLinkModal({
             autoComplete="off"
             spellCheck={false}
             autoCapitalize="none"
+            autoCorrect="off"
             name="athlete_id"
           />
 
@@ -235,6 +236,7 @@ export default function IntervalsIcuLinkModal({
             autoComplete="off"
             spellCheck={false}
             autoCapitalize="none"
+            autoCorrect="off"
             name="api_key"
             rightIcon={
               <RevealButton

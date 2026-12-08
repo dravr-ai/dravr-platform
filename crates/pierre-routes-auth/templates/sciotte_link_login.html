@@ -37,11 +37,11 @@
             <form id="login-form" novalidate>
                 <div class="field">
                     <label for="email">{{ID_LABEL}}</label>
-                    <input type="{{ID_TYPE}}" id="email" name="email" required autocomplete="{{ID_AUTOCOMPLETE}}" autofocus>
+                    <input type="{{ID_TYPE}}" id="email" name="email" required autocomplete="{{ID_AUTOCOMPLETE}}" autocapitalize="none" autocorrect="off" spellcheck="false" autofocus>
                 </div>
                 <div class="field">
                     <label for="password">{{t:hosted.common.passwordLabel}}</label>
-                    <input type="password" id="password" name="password" required autocomplete="current-password">
+                    <input type="password" id="password" name="password" required autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false">
                 </div>
                 <button type="submit" class="btn btn-primary btn-block" id="submit-login">{{t:hosted.common.logIn}}</button>
             </form>

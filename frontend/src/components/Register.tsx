@@ -238,6 +238,9 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
                   type={showPassword ? 'text' : 'password'}
                   label={t('auth.passwordLabel')}
                   autoComplete="new-password"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   required
                   placeholder={t('auth.newPasswordPlaceholderSignUp')}
                   value={password}
@@ -258,6 +261,9 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
                   type={showPassword ? 'text' : 'password'}
                   label={t('auth.confirmPasswordLabel')}
                   autoComplete="new-password"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   required
                   placeholder={t('auth.confirmPasswordPlaceholder')}
                   value={confirmPassword}

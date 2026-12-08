@@ -140,6 +140,9 @@ export default function ResetPassword({
                   type={showPassword ? 'text' : 'password'}
                   label={t('auth.newPasswordLabel')}
                   autoComplete="new-password"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   required
                   placeholder={t('auth.newPasswordPlaceholderReset')}
                   value={newPassword}
@@ -154,6 +157,9 @@ export default function ResetPassword({
                   type={showPassword ? 'text' : 'password'}
                   label={t('auth.confirmNewPasswordLabel')}
                   autoComplete="new-password"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   required
                   placeholder={t('auth.confirmNewPasswordPlaceholder')}
                   value={confirmPassword}

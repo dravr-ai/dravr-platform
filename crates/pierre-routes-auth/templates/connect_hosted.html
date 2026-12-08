@@ -60,11 +60,11 @@
             <form id="login-form" novalidate>
                 <div class="field">
                     <label for="email" id="email-label">{{t:hosted.common.emailLabel}}</label>
-                    <input type="email" id="email" name="email" required autocomplete="email">
+                    <input type="email" id="email" name="email" required autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false">
                 </div>
                 <div class="field">
                     <label for="password">{{t:hosted.common.passwordLabel}}</label>
-                    <input type="password" id="password" name="password" required autocomplete="current-password">
+                    <input type="password" id="password" name="password" required autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false">
                 </div>
                 <button type="submit" class="btn btn-primary btn-block" id="submit-login">{{t:hosted.common.logIn}}</button>
             </form>
