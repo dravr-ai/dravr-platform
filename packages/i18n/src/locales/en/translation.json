@@ -805,6 +805,7 @@
     "adminWillReview": "An administrator will review your registration",
     "afterApprovalAccess": "Once approved, you can access Dravr's fitness intelligence",
     "alreadyHaveAccount": "Already have an account?",
+    "appleContinueButton": "Continue with Apple",
     "awaitingReview": "Awaiting review",
     "backToSignIn": "Back to sign in",
     "confirmNewPasswordLabel": "Confirm new password",
@@ -4225,6 +4226,8 @@
     "error": {
       "accountGone": "The account you are signed in as no longer exists; sign in again",
       "accountUnavailable": "The account could not be loaded",
+      "appleExpired": "This Apple sign-in expired or was started in another browser. Start again from the app you are connecting.",
+      "appleRefused": "Apple sign-in could not be completed for this account.",
       "awaitsApproval": "Your Dravr account is waiting for approval. Connect this app again once it is approved.",
       "awaitsEmailProof": "Your Dravr account is waiting for you to confirm your email address. Open the confirmation link we emailed you, then connect this app again.",
       "consentExpired": "The consent screen expired or did not come from Dravr; start the connection again",

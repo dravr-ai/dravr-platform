@@ -805,6 +805,7 @@
     "adminWillReview": "Ein Administrator prüft deine Registrierung",
     "afterApprovalAccess": "Nach der Freigabe hast du Zugriff auf die Fitness-Intelligenz von Dravr",
     "alreadyHaveAccount": "Du hast schon ein Konto?",
+    "appleContinueButton": "Mit Apple fortfahren",
     "awaitingReview": "In Prüfung",
     "backToSignIn": "Zurück zur Anmeldung",
     "confirmNewPasswordLabel": "Neues Passwort bestätigen",
@@ -4225,6 +4226,8 @@
     "error": {
       "accountGone": "Das Konto, mit dem Sie angemeldet sind, existiert nicht mehr; melden Sie sich erneut an",
       "accountUnavailable": "Das Konto konnte nicht geladen werden",
+      "appleExpired": "Diese Apple-Anmeldung ist abgelaufen oder wurde in einem anderen Browser gestartet. Beginnen Sie erneut in der App, die Sie verbinden.",
+      "appleRefused": "Die Apple-Anmeldung konnte für dieses Konto nicht abgeschlossen werden.",
       "awaitsApproval": "Ihr Dravr-Konto wartet auf die Freigabe. Verbinden Sie diese App erneut, sobald es freigegeben ist.",
       "awaitsEmailProof": "Ihr Dravr-Konto wartet auf die Bestätigung Ihrer E-Mail-Adresse. Öffnen Sie den Bestätigungslink aus unserer E-Mail und verbinden Sie diese App dann erneut.",
       "consentExpired": "Der Einwilligungsbildschirm ist abgelaufen oder stammt nicht von Dravr; starten Sie die Verbindung erneut",

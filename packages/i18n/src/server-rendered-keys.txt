@@ -1013,6 +1013,8 @@ oauth.consent.useAnotherAccount
 oauth.consent.verified
 oauth.error.accountGone
 oauth.error.accountUnavailable
+oauth.error.appleExpired
+oauth.error.appleRefused
 oauth.error.awaitsApproval
 oauth.error.awaitsEmailProof
 oauth.error.consentExpired

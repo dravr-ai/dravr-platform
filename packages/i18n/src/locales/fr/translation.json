@@ -805,6 +805,7 @@
     "adminWillReview": "Un administrateur va examiner ton inscription",
     "afterApprovalAccess": "Une fois approuvé, tu auras accès à l’intelligence fitness de Dravr",
     "alreadyHaveAccount": "Tu as déjà un compte ?",
+    "appleContinueButton": "Continuer avec Apple",
     "awaitingReview": "En cours d’examen",
     "backToSignIn": "Retour à la connexion",
     "confirmNewPasswordLabel": "Confirme le nouveau mot de passe",
@@ -4225,6 +4226,8 @@
     "error": {
       "accountGone": "Le compte utilisé pour cette session n’existe plus; connectez-vous de nouveau",
       "accountUnavailable": "Le compte n’a pas pu être chargé",
+      "appleExpired": "Cette connexion Apple a expiré ou a été lancée dans un autre navigateur. Recommencez à partir de l’application que vous connectez.",
+      "appleRefused": "La connexion Apple n’a pas pu être effectuée pour ce compte.",
       "awaitsApproval": "Votre compte Dravr est en attente d’approbation. Connectez de nouveau cette application une fois le compte approuvé.",
       "awaitsEmailProof": "Votre compte Dravr attend la confirmation de votre adresse courriel. Ouvrez le lien de confirmation que nous vous avons envoyé par courriel, puis connectez de nouveau cette application.",
       "consentExpired": "L’écran de consentement a expiré ou ne provient pas de Dravr; recommencez la connexion",

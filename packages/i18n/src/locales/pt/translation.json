@@ -805,6 +805,7 @@
     "adminWillReview": "Um administrador vai analisar o teu registo",
     "afterApprovalAccess": "Depois de aprovado, terás acesso à inteligência fitness do Dravr",
     "alreadyHaveAccount": "Já tens conta?",
+    "appleContinueButton": "Continuar com a Apple",
     "awaitingReview": "Em análise",
     "backToSignIn": "Voltar ao início de sessão",
     "confirmNewPasswordLabel": "Confirma a nova palavra-passe",
@@ -4225,6 +4226,8 @@
     "error": {
       "accountGone": "A conta com que iniciou sessão já não existe; inicie sessão novamente",
       "accountUnavailable": "Não foi possível carregar a conta",
+      "appleExpired": "Este início de sessão com a Apple expirou ou foi iniciado noutro navegador. Recomece a partir da aplicação que está a ligar.",
+      "appleRefused": "Não foi possível concluir o início de sessão com a Apple para esta conta.",
       "awaitsApproval": "A sua conta Dravr aguarda aprovação. Ligue novamente esta aplicação quando for aprovada.",
       "awaitsEmailProof": "A sua conta Dravr aguarda a confirmação do seu e-mail. Abra a ligação de confirmação que lhe enviámos e ligue novamente esta aplicação.",
       "consentExpired": "O ecrã de consentimento expirou ou não veio da Dravr; inicie novamente a ligação",
