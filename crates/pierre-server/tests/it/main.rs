@@ -539,6 +539,7 @@ mod llm_health_probe_test;
 mod llm_provider_test;
 mod llm_provider_unreachable_test;
 mod llm_test;
+mod llm_usage_ledger_test;
 mod llm_usage_test;
 mod logging_gcp_test;
 mod login_algorithm_test;

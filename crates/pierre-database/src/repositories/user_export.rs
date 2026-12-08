@@ -779,4 +779,7 @@ pub const NOT_CREDENTIAL_COLUMNS: &[&str] = &[
     // Whether an uploaded file is kept under its keyed name (carnet#1701): a
     // flag the originals bundle reads to name the file, never a key.
     "blob_keyed",
+    // Whether an LLM call ran on the user's own provider key (carnet#2025): a
+    // flag the usage ledger bills by, never the key.
+    "byo_key",
 ];

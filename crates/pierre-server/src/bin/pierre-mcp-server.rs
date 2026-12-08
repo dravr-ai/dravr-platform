@@ -62,7 +62,10 @@ use pierre_services::admin_settings::get_auto_approval_settings;
 use pierre_services::agent_package_repair::repair_stored_flavours;
 #[cfg(feature = "client-messaging")]
 use pierre_services::channel_adapters::ConfigChannelAdapters;
-use pierre_services::chat_provider_factory::{run_boot_llm_probe, spawn_periodic_llm_probe};
+use pierre_services::chat_provider_factory::{
+    record_tier_checks, run_boot_llm_probe, spawn_periodic_llm_probe,
+};
+use pierre_services::llm_usage_recorder::LlmUsageSink;
 use pierre_services::server_lifecycle;
 use secrecy::ExposeSecret;
 
@@ -584,6 +587,9 @@ async fn create_server(
             .install(Arc::clone(signer))?;
     }
 
+    // Wired before any worker or request can start a turn.
+    record_chain_tier_checks(&resources_instance);
+
     let resources =
         spawn_background_workers(resources_instance, &barrage, blobs.ok(), checkpoint_signer);
     run_boot_steps_before_bind(&resources).await;
@@ -736,11 +742,22 @@ async fn probe_llm_before_bind(resources: &ServerContext) {
         &resources.common.config.llm_chain,
         &resources.common.llm_health,
         resources.common.chat_provider.as_ref(),
+        &LlmUsageSink::new(Arc::clone(&resources.common.repos.llm_usage)),
     )
     .await;
 }
 
 /// Spawn background workers (messaging outbound, Discord, Slack), returning shared resources
+/// The chain's own second opinion on a tier that rejected a call is a billed
+/// probe: it writes its row through the usage ledger (carnet#2025).
+fn record_chain_tier_checks(resources: &ServerContext) {
+    if let Some(provider) = resources.common.chat_provider.as_ref() {
+        let usage = LlmUsageSink::new(Arc::clone(&resources.common.repos.llm_usage));
+        let wired = record_tier_checks(provider, &usage);
+        info!(wired, "LLM chain tier checks recorded on the usage ledger");
+    }
+}
+
 fn spawn_background_workers(
     resources_instance: ServerContext,
     barrage: &RecordStores,
@@ -798,6 +815,7 @@ fn spawn_background_workers(
             &resources.common.config.llm_chain,
             Arc::clone(&resources.common.llm_health),
             resources.common.chat_provider.as_ref().map(Arc::clone),
+            LlmUsageSink::new(Arc::clone(&resources.common.repos.llm_usage)),
         );
     }
 

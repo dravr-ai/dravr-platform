@@ -10,6 +10,7 @@
 use embacle::pricing::{calculate_cost, calculate_cost_with_cache};
 use pierre_core::models::usage::InsertLlmUsage;
 use pierre_core::models::ConversationTurnId;
+use pierre_core::models::{TurnOrigin, UsageAttribution};
 use pierre_database::database::repositories::LlmUsageRepository;
 use pierre_test_support::db::create_test_db;
 
@@ -50,6 +51,7 @@ async fn insert_test_usage(db: &dyn LlmUsageRepository, params: &TestUsageParams
         execution_time_ms: Some(500),
         cost_usd: 0.0,
         call_sequence: None,
+        attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     };
     db.insert_llm_usage(&insert).await.unwrap();
 }

@@ -8,7 +8,9 @@
 //!
 //! One row per LLM call, keyed on the turn the call belongs to and typed by
 //! `call_type`, so a turn's cost is the sum of its rows and a side call is
-//! counted apart from the reply it serves. Deliberately fire-and-forget: a
+//! counted apart from the reply it serves. Each row is charged to a bucket, a
+//! purpose and the seat that pays ([`UsageAttribution`], carnet#2025), settled
+//! when the recorder is built. Deliberately fire-and-forget: a
 //! failed usage row is logged, never propagated, because losing an
 //! accounting row is strictly better than failing the athlete's turn over it.
 //!
@@ -30,12 +32,16 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use embacle::pricing::TokenCounts;
 use futures_util::FutureExt;
-use pierre_core::models::usage::InsertLlmUsage;
+use pierre_core::errors::AppResult;
+use pierre_core::models::usage::{InsertLlmUsage, UsageAttribution};
 use pierre_core::models::ConversationTurnId;
 use pierre_database::repositories::LlmUsageRepository;
+use pierre_database::RepositoryRegistry;
 use pierre_llm::call_record::{LlmCallRecord, LlmCallRecorder};
 use tracing::{error, info, warn};
+use uuid::Uuid;
 
+use crate::coach_roster::seat_holder;
 use crate::pricing::GLOBAL_PRICING_REGISTRY;
 
 /// Where `llm_usage` rows go: the repository they are written to.
@@ -59,6 +65,70 @@ impl LlmUsageSink {
     }
 }
 
+/// The user whose seat pays for `user_id`'s LLM usage (carnet#2025).
+///
+/// The coach of the group they joined first among the active groups they are
+/// still a live member of that have one, by the one rule for who coaches a
+/// group ([`holds_coach_seat`](crate::coach_roster::holds_coach_seat)); with
+/// none, `user_id` themselves. Two groups joined at the same instant are
+/// taken in group id order.
+///
+/// `None` when it cannot be read: the row is written without a payer rather
+/// than charged to a guess, and the failure is logged.
+pub async fn usage_payer(repos: &RepositoryRegistry, user_id: Uuid) -> Option<Uuid> {
+    // Pinned to the heap: the coach rule's lookups would otherwise sit inline
+    // in every turn's future, past clippy's `large_futures` budget.
+    match Box::pin(coached_by_first(repos, user_id)).await {
+        Ok(coach) => Some(coach.unwrap_or(user_id)),
+        Err(e) => {
+            warn!(%user_id, error = %e, "whose seat pays for this usage could not be read; the row names no payer");
+            None
+        }
+    }
+}
+
+/// The coach of the first group `user_id` joined that has one, among the
+/// active groups they are still a live member of.
+///
+/// One member list per group serves both the join instant and the seat rule,
+/// so a turn pays one read per group the user is in.
+async fn coached_by_first(repos: &RepositoryRegistry, user_id: Uuid) -> AppResult<Option<Uuid>> {
+    let mut joined = Vec::new();
+    for membership in repos.groups.list_member_groups(user_id).await? {
+        let group = membership.group;
+        let members = repos.groups.list_members(&group.id.to_string()).await?;
+        // A membership that ended between the two reads is no longer one.
+        let Some(joined_at) = members
+            .iter()
+            .find(|member| member.user_id == user_id)
+            .map(|member| member.joined_at)
+        else {
+            continue;
+        };
+        joined.push((joined_at, group, members));
+    }
+    joined.sort_by(|(at, group, _), (other_at, other, _)| {
+        at.cmp(other_at).then_with(|| group.id.cmp(&other.id))
+    });
+    for (_, group, members) in joined {
+        if let Some(coach) = seat_holder(repos, &group, &members).await? {
+            return Ok(Some(coach));
+        }
+    }
+    Ok(None)
+}
+
+/// The attribution of background work of type `call_type` done for
+/// `user_id`, on the platform's own key: charged to the seat paying for their
+/// usage ([`usage_payer`]).
+pub async fn background_charge(
+    repos: &RepositoryRegistry,
+    user_id: Uuid,
+    call_type: &'static str,
+) -> UsageAttribution {
+    UsageAttribution::background(call_type, usage_payer(repos, user_id).await)
+}
+
 /// Per-call sink that persists one `llm_usage` row per LLM invocation.
 #[derive(Debug)]
 pub struct UsageRepoCallRecorder {
@@ -68,10 +138,12 @@ pub struct UsageRepoCallRecorder {
     conversation_id: Option<String>,
     turn_id: ConversationTurnId,
     call_type: &'static str,
+    attribution: UsageAttribution,
 }
 
 impl UsageRepoCallRecorder {
-    /// Build a recorder scoped to a single turn, writing through `sink`.
+    /// Build a recorder scoped to a single turn, writing through `sink`, each
+    /// row charged as `attribution` says.
     #[must_use]
     pub fn new(
         sink: LlmUsageSink,
@@ -80,6 +152,7 @@ impl UsageRepoCallRecorder {
         conversation_id: Option<String>,
         turn_id: ConversationTurnId,
         call_type: &'static str,
+        attribution: UsageAttribution,
     ) -> Self {
         Self {
             sink,
@@ -88,6 +161,7 @@ impl UsageRepoCallRecorder {
             conversation_id,
             turn_id,
             call_type,
+            attribution,
         }
     }
 }
@@ -102,6 +176,7 @@ impl LlmCallRecorder for UsageRepoCallRecorder {
         let turn_id = self.turn_id;
         let base_call_type = self.call_type;
         let call_sequence = record.call_sequence;
+        let attribution = self.attribution;
         let tenant_id_for_cost = self.tenant_id.clone();
         let write = async move {
             // Reasoning tokens are consumed and billed, and every provider that
@@ -200,6 +275,7 @@ impl LlmCallRecorder for UsageRepoCallRecorder {
                 execution_time_ms: Some(record.latency_ms),
                 cost_usd,
                 call_sequence,
+                attribution,
             };
             if let Err(e) = llm_usage.insert_llm_usage(&params).await {
                 warn!("Failed to record per-LLM-call usage: {e}");
@@ -216,6 +292,7 @@ impl LlmCallRecorder for UsageRepoCallRecorder {
 
 #[cfg(test)]
 mod tests {
+    use pierre_core::models::TurnOrigin;
     use pierre_test_support::db::create_test_db;
     use pierre_test_support::log_capture::{capture_events, CapturedEvent, CapturedLog};
 
@@ -245,6 +322,7 @@ mod tests {
             Some("conv-1".to_owned()),
             turn_id,
             "chat",
+            UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         );
         let (log, _guard) = capture_events();
 
@@ -343,6 +421,7 @@ mod tests {
             None,
             ConversationTurnId::new(),
             "chat",
+            UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         );
         let (log, _guard) = capture_events();
         recorder

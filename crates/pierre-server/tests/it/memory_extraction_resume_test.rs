@@ -328,6 +328,7 @@ fn runner(
             playbooks: Arc::clone(&repos.playbooks),
             strategy: advice_strategy(),
         },
+        byo_key: false,
     }
 }
 
@@ -336,6 +337,7 @@ fn request(fx: &Fixture, payload: ExtractionJobPayload) -> SpawnedExtractionRequ
     SpawnedExtractionRequest {
         tenant_id: fx.tenant_id,
         usage_tenant_id: fx.tenant_id,
+        payer_user_id: None,
         payload,
         recorded_at: Timestamp::now(),
     }

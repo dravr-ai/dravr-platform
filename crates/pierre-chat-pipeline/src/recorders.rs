@@ -57,10 +57,13 @@ pub(crate) const PERSONA_REWRITE_CALL_TYPE: &str = "reask_persona_conformance";
 
 /// The `llm_usage` recorder for one of `input`'s LLM calls, typed `call_type`.
 ///
-/// Every row a turn writes shares its conversation tenant, athlete,
-/// conversation and turn id, so the turn's cost is the sum of its rows and a
-/// side call — a re-ask, the claim judge, a summary — is counted apart from the
-/// reply by its type alone.
+/// Every row a turn writes shares its athlete, conversation, turn id and
+/// charge ([`TurnInput::usage`]), so the turn's cost is the sum of its rows
+/// and a side call — a re-ask, the claim judge, a summary — is counted apart
+/// from the reply by its type alone. The rows are written under the athlete's
+/// own tenant, the one their usage counters live under, not the
+/// conversation's: in a shared bot's group room that is the channel's
+/// (carnet#2025).
 pub(crate) fn turn_call_recorder(
     ctx: &ChatPipelineContext,
     input: &TurnInput,
@@ -68,11 +71,12 @@ pub(crate) fn turn_call_recorder(
 ) -> Arc<dyn LlmCallRecorder> {
     Arc::new(UsageRepoCallRecorder::new(
         usage_sink(ctx),
-        input.conversation_tenant_id.to_string(),
+        input.tool_tenant_id.to_string(),
         input.user_id.clone(),
         Some(input.conversation_id.clone()),
         input.turn_id,
         call_type,
+        input.usage,
     ))
 }
 

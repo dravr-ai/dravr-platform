@@ -28,6 +28,7 @@ use pierre_contremaitre::{
     TrainingCatalogueRegistry,
 };
 use pierre_core::models::messaging::{ChannelConfig, ChannelType, MessageContent};
+use pierre_core::models::UsageAttribution;
 use pierre_core::models::{ConversationTurnId, MessageRecord, TenantId, TurnOrigin};
 use pierre_core::transport::TransportPolicy;
 use pierre_llm::call_record::LlmCallRecorder;
@@ -393,6 +394,7 @@ async fn capability_recovery_deps_print_the_size_of_the_transcript_never_its_tex
         None,
         ConversationTurnId::new(),
         "chat",
+        UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     ));
     let messages = [
         ChatMessage::system("sentinel-system-7f3a persona"),

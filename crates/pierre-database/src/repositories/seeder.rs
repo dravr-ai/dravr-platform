@@ -636,8 +636,9 @@ pub(crate) const DELETE_LLM_USAGE_BY_TENANT_SQL: &str =
 pub(crate) const INSERT_LLM_USAGE_SQL: &str = "INSERT INTO llm_usage \
              (id, tenant_id, user_id, conversation_id, provider, model, \
               prompt_tokens, completion_tokens, total_tokens, call_type, \
-              tool_calls_count, execution_time_ms, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)";
+              tool_calls_count, execution_time_ms, created_at, origin, purpose, \
+              payer_user_id, byo_key) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)";
 
 /// Drop a user's synthetic activities.
 pub(crate) const DELETE_SYNTHETIC_BY_USER_SQL: &str =

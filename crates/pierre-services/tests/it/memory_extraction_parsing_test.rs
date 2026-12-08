@@ -815,10 +815,12 @@ async fn a_run_that_landed_three_facts_and_lost_one_records_the_three() {
                 PromptRegistry::new(),
             ))),
         },
+        byo_key: false,
     };
     let job = SpawnedExtractionRequest {
         tenant_id,
         usage_tenant_id: tenant_id,
+        payer_user_id: None,
         payload: ExtractionJobPayload {
             user_id: "athlete-1".to_owned(),
             agent_id: None,

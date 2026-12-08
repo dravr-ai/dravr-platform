@@ -8,7 +8,7 @@ use dravr_tronc::dates::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::models::conversation::ConversationTurnId;
+use crate::models::conversation::{ConversationTurnId, TurnOrigin};
 use crate::models::user::UserTier;
 
 /// A single usage counter record
@@ -230,6 +230,116 @@ pub const TURN_SUMMARY_CALL_TYPE: &str = "turn_summary";
 /// not an LLM call, so every reader that counts calls leaves it out.
 pub const DIRECT_TOOL_CALL_TYPE: &str = "mcp_tool";
 
+/// What a whole turn did, as its [`TURN_SUMMARY_CALL_TYPE`] row records it
+/// ([`InsertLlmUsage::for_turn_summary`]).
+#[derive(Debug, Clone, Copy)]
+pub struct TurnSummary<'tools> {
+    /// JSON-encoded list of the tools the turn ran, in call order.
+    pub tools_called: &'tools str,
+    /// How many tools that list names.
+    pub tool_calls_count: i64,
+    /// The turn's end-to-end time in milliseconds.
+    pub execution_time_ms: i64,
+}
+
+/// Whose request an LLM call served: the bucket its cost is charged to, as the
+/// `llm_usage.origin` column stores it (carnet#2025).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsageOrigin {
+    /// A reply the athlete asked for: a message they sent, a tool their own
+    /// client called.
+    Athlete,
+    /// A post the platform made on its own initiative ([`TurnOrigin::Platform`]):
+    /// a routine, a check-in, a reaction, a brief.
+    Platform,
+    /// A coach at work: a turn they sent from the coach's seat of a group they
+    /// coach or from their thread about one athlete, or a read of another
+    /// person's data their own client made.
+    Coach,
+    /// Work no one waits on: memory extraction, advice capture, outcome
+    /// evaluation, lab reading, an agent proposal, the LLM health probe.
+    Background,
+}
+
+impl UsageOrigin {
+    /// The value the `origin` column stores. Persisted, and named in the
+    /// column's CHECK constraint: never changed.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Athlete => "athlete",
+            Self::Platform => "platform",
+            Self::Coach => "coach",
+            Self::Background => "background",
+        }
+    }
+}
+
+/// Who an `llm_usage` row is charged to and why (carnet#2025): the bucket,
+/// what for, the seat that pays, and whether the call ran on the user's own
+/// provider key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsageAttribution {
+    /// The bucket the call is charged to.
+    pub origin: UsageOrigin,
+    /// What the call was for: the post's purpose
+    /// ([`PostPurpose::as_str`](crate::models::PostPurpose::as_str)) on a
+    /// platform turn, the call type of background work; `None` on a turn the
+    /// athlete or a coach sent.
+    pub purpose: Option<&'static str>,
+    /// The user whose seat pays: the coach of the group the user joined first
+    /// among their live memberships whose group has one, else the user
+    /// themselves; `None` for a call made for no user (the health probe) or
+    /// whose payer could not be read.
+    pub payer_user_id: Option<Uuid>,
+    /// The call ran on the user's or their tenant's own provider key, so the
+    /// platform did not pay for it.
+    pub byo_key: bool,
+}
+
+impl UsageAttribution {
+    /// A turn of `origin`: the athlete's own, or the platform's post for the
+    /// purpose it names.
+    #[must_use]
+    pub const fn for_turn(origin: TurnOrigin, payer_user_id: Option<Uuid>, byo_key: bool) -> Self {
+        let (origin, purpose) = match origin {
+            TurnOrigin::Athlete => (UsageOrigin::Athlete, None),
+            TurnOrigin::Platform(purpose) => (UsageOrigin::Platform, Some(purpose.as_str())),
+        };
+        Self {
+            origin,
+            purpose,
+            payer_user_id,
+            byo_key,
+        }
+    }
+
+    /// The same charge, sent by its user from a coach's seat: a turn they sent
+    /// is coach work. A platform post keeps its own bucket wherever it lands.
+    #[must_use]
+    pub const fn sent_from_coach_seat(self) -> Self {
+        match self.origin {
+            UsageOrigin::Athlete => Self {
+                origin: UsageOrigin::Coach,
+                ..self
+            },
+            UsageOrigin::Platform | UsageOrigin::Coach | UsageOrigin::Background => self,
+        }
+    }
+
+    /// Background work of type `call_type` done for the user whose seat is
+    /// `payer_user_id`, on the platform's own key.
+    #[must_use]
+    pub const fn background(call_type: &'static str, payer_user_id: Option<Uuid>) -> Self {
+        Self {
+            origin: UsageOrigin::Background,
+            purpose: Some(call_type),
+            payer_user_id,
+            byo_key: false,
+        }
+    }
+}
+
 /// Input parameters for inserting a new LLM usage record
 #[derive(Debug)]
 pub struct InsertLlmUsage<'a> {
@@ -286,6 +396,9 @@ pub struct InsertLlmUsage<'a> {
     /// `Some(1)` for the first call, `Some(2)` for the second, etc.
     /// `None` is permitted only during backfill of pre-Phase-1 rows.
     pub call_sequence: Option<i64>,
+    /// Who the row is charged to and why (carnet#2025). Required, so no row
+    /// is written without a bucket.
+    pub attribution: UsageAttribution,
 }
 
 impl<'a> InsertLlmUsage<'a> {
@@ -305,6 +418,7 @@ impl<'a> InsertLlmUsage<'a> {
         tool_name: &'a str,
         tools_called: &'a str,
         execution_time_ms: i64,
+        attribution: UsageAttribution,
     ) -> Self {
         Self {
             tenant_id,
@@ -326,6 +440,7 @@ impl<'a> InsertLlmUsage<'a> {
             execution_time_ms: Some(execution_time_ms),
             cost_usd: 0.0,
             call_sequence: None,
+            attribution,
         }
     }
 
@@ -343,9 +458,8 @@ impl<'a> InsertLlmUsage<'a> {
         user_id: &'a str,
         conversation_id: Option<&'a str>,
         turn_id: ConversationTurnId,
-        tools_called: &'a str,
-        tool_calls_count: i64,
-        execution_time_ms: i64,
+        summary: TurnSummary<'a>,
+        attribution: UsageAttribution,
     ) -> Self {
         Self {
             tenant_id,
@@ -362,11 +476,12 @@ impl<'a> InsertLlmUsage<'a> {
             cached_write_1h_tokens: 0,
             reasoning_tokens: 0,
             call_type: TURN_SUMMARY_CALL_TYPE,
-            tool_calls_count,
-            tools_called,
-            execution_time_ms: Some(execution_time_ms),
+            tool_calls_count: summary.tool_calls_count,
+            tools_called: summary.tools_called,
+            execution_time_ms: Some(summary.execution_time_ms),
             cost_usd: 0.0,
             call_sequence: None,
+            attribution,
         }
     }
 }
@@ -538,4 +653,78 @@ pub struct LlmUsageDailyRow {
     /// Reasoning tokens reported apart from the completion count, billed
     /// at the output rate.
     pub reasoning_tokens: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::PostPurpose;
+
+    /// A typed message is the athlete's, a platform post names its purpose,
+    /// and either keeps the payer and key it was given.
+    #[test]
+    fn a_turn_is_charged_to_the_athlete_or_to_the_post_it_is() {
+        let payer = Uuid::new_v4();
+        assert_eq!(
+            UsageAttribution::for_turn(TurnOrigin::Athlete, Some(payer), true),
+            UsageAttribution {
+                origin: UsageOrigin::Athlete,
+                purpose: None,
+                payer_user_id: Some(payer),
+                byo_key: true,
+            },
+            "bug: a typed message is charged to the athlete with no purpose"
+        );
+        assert_eq!(
+            UsageAttribution::for_turn(
+                TurnOrigin::Platform(PostPurpose::CheckIn),
+                Some(payer),
+                false
+            ),
+            UsageAttribution {
+                origin: UsageOrigin::Platform,
+                purpose: Some("check_in"),
+                payer_user_id: Some(payer),
+                byo_key: false,
+            },
+            "bug: a platform post is charged to the platform under its purpose"
+        );
+    }
+
+    /// The coach's seat turns the athlete's own bucket into the coach's, and
+    /// leaves a platform post where it was.
+    #[test]
+    fn the_coach_seat_moves_only_a_sent_turn() {
+        let sent = UsageAttribution::for_turn(TurnOrigin::Athlete, None, false);
+        assert_eq!(
+            sent.sent_from_coach_seat().origin,
+            UsageOrigin::Coach,
+            "bug: a turn a coach sent from their seat is coach work"
+        );
+        let post = UsageAttribution::for_turn(
+            TurnOrigin::Platform(PostPurpose::RoutineAboutAthlete),
+            None,
+            false,
+        );
+        assert_eq!(
+            post.sent_from_coach_seat(),
+            post,
+            "bug: a platform post in a coach's thread stays the platform's"
+        );
+    }
+
+    /// Background work names its call type and never a user's own key.
+    #[test]
+    fn background_work_is_charged_under_its_call_type() {
+        let attribution = UsageAttribution::background("memory_extraction", None);
+        assert_eq!(
+            (attribution.origin, attribution.purpose),
+            (UsageOrigin::Background, Some("memory_extraction")),
+            "bug: background work is charged to the background bucket under its call type"
+        );
+        assert!(
+            !attribution.byo_key,
+            "bug: background work runs on the platform's key"
+        );
+    }
 }

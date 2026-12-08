@@ -14,6 +14,7 @@
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::models::usage::InsertLlmUsage;
 use pierre_core::models::{ConversationTurnId, TenantId};
+use pierre_core::models::{TurnOrigin, UsageAttribution};
 use pierre_database::repositories::LlmUsageScope;
 use pierre_services::pricing::cost_of_usage_group;
 use pierre_test_support::db::create_test_db;
@@ -53,6 +54,7 @@ async fn aggregates_by_user_isolates_users_in_same_tenant() {
                 execution_time_ms: Some(100),
                 cost_usd: 0.001,
                 call_sequence: None,
+                attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
             };
             repos.llm_usage.insert_llm_usage(&params).await.unwrap();
         }
@@ -110,6 +112,7 @@ async fn daily_series_by_user_filters_to_owner_only() {
             execution_time_ms: Some(50),
             cost_usd: 0.001,
             call_sequence: None,
+            attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         };
         repos.llm_usage.insert_llm_usage(&params).await.unwrap();
     }
@@ -168,6 +171,7 @@ async fn a_long_prompt_rate_model_is_priced_per_call_within_the_scope() {
                     execution_time_ms: Some(100),
                     cost_usd: 0.0,
                     call_sequence: None,
+                    attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
                 })
                 .await
                 .unwrap();

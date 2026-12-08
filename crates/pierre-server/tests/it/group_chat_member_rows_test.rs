@@ -24,6 +24,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use pierre_core::models::PostPurpose;
+use pierre_core::models::UsageAttribution;
 use pierre_core::permissions::scopes::OAuthScope;
 use std::collections::{BTreeSet, HashMap};
 use std::pin::Pin;
@@ -449,6 +451,7 @@ mod turns {
                 // The role the web route resolves for the coach's turn.
                 role: CallerRole::resolve(self.repos(), self.coach.id).await,
                 served_outside: false,
+                usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
             };
             ai_scope::serve_over(
                 Transport::WebApp,
@@ -1038,7 +1041,7 @@ async fn every_round_is_kept_with_every_read_it_made_in_the_link_rows() {
         room.id.clone(),
         coach.clone(),
         tenant,
-        TurnOrigin::Platform,
+        TurnOrigin::Platform(PostPurpose::BackfillComplete),
     );
     recorder
         .record(ToolRoundRecord {

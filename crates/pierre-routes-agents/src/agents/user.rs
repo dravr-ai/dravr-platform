@@ -24,7 +24,8 @@ use pierre_core::models::agents::{
     AgentCategory, AgentHandle, AgentListItem, AgentPrerequisites, ListAgentsFilter,
     UpdateAgentRequest,
 };
-use pierre_core::models::{SportProfile, TenantId};
+use pierre_core::models::{ConversationTurnId, SportProfile, TenantId};
+use pierre_llm::call_record::{complete_recorded, LlmCallRecorder};
 use pierre_llm::{ChatMessage, ChatRequest};
 use pierre_middleware::AuthenticatedUser;
 use pierre_providers::ai_scope;
@@ -36,6 +37,7 @@ use pierre_services::activity_sports::MessagingStringsRegistry;
 use pierre_services::agent_generation::resolve_chat_provider;
 use pierre_services::agent_selection::{record_agent_selection, AgentSelectionSource};
 use pierre_services::agents as agents_service;
+use pierre_services::llm_usage_recorder::{background_charge, LlmUsageSink, UsageRepoCallRecorder};
 use pierre_services::locale::resolve_user_locale;
 use pierre_services::memory_tier::MemoryReach;
 use pierre_services::stored_health;
@@ -483,6 +485,8 @@ pub async fn build_agent_proposal<C: AgentsCtx + MiddlewareCtx + ToolRuntime>(
             use_llm: sport_profile.is_some() || pillar_context.is_some(),
             cold_start,
             reads_memory: reach.reads_memory(),
+            user_id,
+            tenant_id,
         },
         locale,
     )
@@ -652,6 +656,9 @@ fn team_members(
         .collect()
 }
 
+/// `call_type` of the model call that re-ranks the agents a proposal offers.
+const AGENT_PROPOSAL_RERANK_CALL_TYPE: &str = "agent_proposal_rerank";
+
 /// How [`rerank_candidates`] ranks.
 struct RerankOptions {
     /// How many agents the proposal offers.
@@ -665,6 +672,11 @@ struct RerankOptions {
     /// member the Goal rule picked, from the Goal fact, is named to it only
     /// then, and otherwise takes its deterministic reason (carnet#1544).
     reads_memory: bool,
+    /// The athlete the proposal is for: the re-rank's `llm_usage` row names
+    /// them and is charged to the seat paying for their usage (carnet#2025).
+    user_id: Uuid,
+    /// The athlete's own tenant, where that row is written.
+    tenant_id: TenantId,
 }
 
 /// Re-rank `eligible` candidates into the final proposal list, and collect
@@ -679,7 +691,7 @@ struct RerankOptions {
 /// the LLM returns fewer than `max`, the remaining slots are filled
 /// deterministically, members last. Returns `(agent, match_score, reason)`
 /// tuples and the member reasons by id.
-async fn rerank_candidates<C: AgentsCtx>(
+async fn rerank_candidates<C: AgentsCtx + MiddlewareCtx>(
     ctx: &Arc<C>,
     profile: &ProfileView,
     eligible: Vec<(AgentListItem, f32)>,
@@ -734,7 +746,7 @@ async fn rerank_candidates<C: AgentsCtx>(
             &profile.prompt_text,
             &candidates,
             &member_context,
-            options.max,
+            &options,
             locale,
         )
         .await
@@ -791,15 +803,16 @@ async fn rerank_candidates<C: AgentsCtx>(
     (out, member_reasons)
 }
 
-/// Run the LLM re-rank call, returning ordered selections and the member
-/// reasons, or empty on any failure (logged, never propagated — onboarding
-/// falls back deterministically).
-async fn llm_rerank_selections<C: AgentsCtx>(
+/// Run the LLM re-rank call for at most `options.max` agents, returning
+/// ordered selections and the member reasons, or empty on any failure
+/// (logged, never propagated — onboarding falls back deterministically). The
+/// call is background work for the athlete in `options`, recorded as such.
+async fn llm_rerank_selections<C: AgentsCtx + MiddlewareCtx>(
     ctx: &Arc<C>,
     profile_prompt: &str,
     candidates: &[agents_service::ProposalCandidate],
     members: &[team_rules::MemberContext],
-    max: usize,
+    options: &RerankOptions,
     locale: &str,
 ) -> (
     Vec<agents_service::RankedSelection>,
@@ -817,7 +830,7 @@ async fn llm_rerank_selections<C: AgentsCtx>(
     let member_ids: HashSet<String> = members.iter().map(|m| m.id.clone()).collect();
     let user_prompt = format!(
         "{}{}",
-        agents_service::build_rerank_user_prompt(profile_prompt, candidates, max, locale),
+        agents_service::build_rerank_user_prompt(profile_prompt, candidates, options.max, locale),
         team_rules::members_prompt_section(members),
     );
     let rerank_prompt = ctx.agent_rerank_prompt();
@@ -826,9 +839,22 @@ async fn llm_rerank_selections<C: AgentsCtx>(
         ChatMessage::user(&user_prompt),
     ];
 
-    match provider.complete(&ChatRequest::new(messages)).await {
+    let repos = MiddlewareCtx::repos(ctx.as_ref());
+    let usage = LlmUsageSink::new(Arc::clone(&repos.llm_usage));
+    let charge = background_charge(repos, options.user_id, AGENT_PROPOSAL_RERANK_CALL_TYPE).await;
+    let recorder: Arc<dyn LlmCallRecorder> = Arc::new(UsageRepoCallRecorder::new(
+        usage,
+        options.tenant_id.to_string(),
+        options.user_id.to_string(),
+        None,
+        ConversationTurnId::new(),
+        AGENT_PROPOSAL_RERANK_CALL_TYPE,
+        charge,
+    ));
+    let request = ChatRequest::new(messages);
+    match complete_recorded(provider.as_ref(), &request, Some(&recorder)).await {
         Ok(response) => (
-            agents_service::parse_rerank_response(&response.content, &valid_ids, max),
+            agents_service::parse_rerank_response(&response.content, &valid_ids, options.max),
             team_rules::parse_member_reasons(&response.content, &member_ids),
         ),
         Err(e) => {

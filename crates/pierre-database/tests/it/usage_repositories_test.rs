@@ -31,6 +31,7 @@ use pierre_core::models::{
     MonthlyLimitOverride, TenantId, User, WindowUsage, DIRECT_TOOL_CALL_TYPE,
     TURN_SUMMARY_CALL_TYPE,
 };
+use pierre_core::models::{TurnOrigin, UsageAttribution};
 use pierre_database::repositories::UserRateLimitOverride;
 use pierre_database::RepositoryRegistry;
 use pierre_test_support::db::{create_concurrent_test_db, create_test_db};
@@ -563,6 +564,7 @@ fn llm_call<'a>(
         execution_time_ms: Some(320),
         cost_usd: 0.0021,
         call_sequence: Some(seq),
+        attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     }
 }
 
@@ -672,6 +674,7 @@ async fn rows_that_are_no_llm_call_stay_out_of_every_call_count() {
             "get_activities",
             "[\"get_activities\"]",
             40,
+            UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         ))
         .await
         .unwrap();

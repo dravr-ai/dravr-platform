@@ -22,6 +22,7 @@ use embacle::types::{
 use pierre_chat_pipeline::hooks::StoredAs;
 use pierre_chat_pipeline::recorders::ChatRepoToolMessageRecorder;
 use pierre_chat_pipeline::TurnOrigin;
+use pierre_core::models::PostPurpose;
 use pierre_core::models::{CarriedRead, MessageRecord, TenantId};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_llm::{
@@ -185,7 +186,7 @@ impl Thread {
             self.conversation_id.clone(),
             self.user_id.clone(),
             self.tenant_id,
-            TurnOrigin::Platform,
+            TurnOrigin::Platform(PostPurpose::BackfillComplete),
         ));
         let tool_runtime: Arc<dyn ToolRuntime> = self.resources.clone();
         let executor = Arc::new(

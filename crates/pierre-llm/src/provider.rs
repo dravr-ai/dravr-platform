@@ -43,6 +43,7 @@ use super::{
     ChatRequest, ChatResponse, ChatResponseWithTools, ChatStream, EmbacleProvider, LlmCapabilities,
     LlmProvider, Tool, ToolTurnStream,
 };
+use crate::call_record::{complete_recorded, LlmCallRecorder};
 use crate::config::{LlmChain, LlmProviderType};
 use crate::errors::AppError;
 use crate::health::{BootProbe, SkippedTier, TierProbe};
@@ -453,8 +454,13 @@ impl ChatProvider {
     /// the chain, where the strict policy passes such a tier over.
     ///
     /// One billed round-trip per probed tier, so this belongs at startup and
-    /// nowhere periodic.
-    pub async fn probe_and_bench_boot_tiers(&self, per_tier: Duration) -> BootProbe {
+    /// nowhere periodic. Each is handed to `recorder`, so the probe's cost has
+    /// its `llm_usage` row like any other call (carnet#2025).
+    pub async fn probe_and_bench_boot_tiers(
+        &self,
+        per_tier: Duration,
+        recorder: Option<&Arc<dyn LlmCallRecorder>>,
+    ) -> BootProbe {
         let mut boot = BootProbe::default();
         let mut asked = Vec::new();
         for (position, tier) in self.boot_tiers().into_iter().enumerate() {
@@ -468,7 +474,7 @@ impl ChatProvider {
             }
         }
         let answers = future::join_all(asked.iter().map(|(_, tier)| async move {
-            time::timeout(per_tier, tier.answer_alone(&probe_request()))
+            time::timeout(per_tier, tier.answer_alone(&probe_request(), recorder))
                 .await
                 .unwrap_or_else(|_| {
                     ProbeAnswer::Failed(AppError::from(RunnerError::timeout(format!(
@@ -491,14 +497,18 @@ impl ChatProvider {
         boot
     }
 
-    /// One completion from this provider's own runner.
+    /// One completion from this provider's own runner, handed to `recorder`.
     ///
     /// Asked of a tier taken alone ([`Self::chain_tiers`]), so the failure is
     /// that tier's and no other tier answers for it. Goes to the runner
     /// directly, past [`LlmProvider::complete`]'s own dead-tier check: the
     /// probe is that check.
-    async fn answer_alone(&self, request: &ChatRequest) -> ProbeAnswer {
-        match self.inner().complete(request).await {
+    async fn answer_alone(
+        &self,
+        request: &ChatRequest,
+        recorder: Option<&Arc<dyn LlmCallRecorder>>,
+    ) -> ProbeAnswer {
+        match complete_recorded(self.inner(), request, recorder).await {
             Ok(response) if response.content.trim().is_empty() => ProbeAnswer::Empty,
             Ok(response) => ProbeAnswer::Answered(response.model),
             Err(error) => ProbeAnswer::Failed(error),
@@ -512,6 +522,16 @@ impl ChatProvider {
             Self::Embacle(p) => p.tier_bench(),
             Self::Custom(_) => None,
         }
+    }
+
+    /// Record every second opinion this chain asks of a tier that rejected a
+    /// call ([`Self::bench_head_if_dead`], and a call moving past a dead tier)
+    /// on `recorder`: each is a billed completion, so each writes its
+    /// `llm_usage` row. Set once, where the process wires its usage ledger;
+    /// `false` when this is not a chain, or a recorder was set already.
+    pub fn set_bench_check_recorder(&self, recorder: Arc<dyn LlmCallRecorder>) -> bool {
+        self.tier_bench()
+            .is_some_and(|bench| bench.set_check_recorder(recorder))
     }
 
     /// Whether `tier` of this chain is benched: found unable to answer the
@@ -558,9 +578,11 @@ impl ChatProvider {
     /// provider fault — a timeout, an overloaded vendor — says nothing about
     /// the request either way, so the error stands and nothing is benched on
     /// one blip. It costs one probe on `tier` and never spends another
-    /// provider's quota on a request that is wrong.
+    /// provider's quota on a request that is wrong; that probe is recorded on
+    /// the chain's check recorder ([`Self::set_bench_check_recorder`]).
     async fn bench_if_dead(&self, tier: &Self) -> bool {
-        let Some(reason) = tier.answer_alone(&probe_request()).await.death() else {
+        let recorder = self.tier_bench().and_then(TierBench::check_recorder);
+        let Some(reason) = tier.answer_alone(&probe_request(), recorder).await.death() else {
             return false;
         };
         let name = tier.name();
@@ -646,7 +668,11 @@ impl ChatProvider {
     /// (`pierre_services::chat_provider_factory::recover_if_due`), inside the
     /// turn that claimed it. Under a `Healthy` chain a benched tier is asked
     /// again once its [`BENCH_WINDOW`] runs out and a real turn reaches it.
-    pub async fn reprobe_benched_tiers(&self) -> Vec<TierProbe> {
+    /// Each call is handed to `recorder`.
+    pub async fn reprobe_benched_tiers(
+        &self,
+        recorder: Option<&Arc<dyn LlmCallRecorder>>,
+    ) -> Vec<TierProbe> {
         let mut probes = Vec::new();
         if self.tier_bench().is_none_or(TierBench::is_empty) {
             return probes;
@@ -656,7 +682,10 @@ impl ChatProvider {
             if !self.is_tier_benched(name) {
                 continue;
             }
-            let outcome = tier.answer_alone(&probe_request()).await.into_outcome();
+            let outcome = tier
+                .answer_alone(&probe_request(), recorder)
+                .await
+                .into_outcome();
             match &outcome {
                 Ok(_) => self.reinstate_tier(name),
                 Err(reason) => {

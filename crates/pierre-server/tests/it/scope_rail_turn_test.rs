@@ -21,6 +21,7 @@
 #![allow(missing_docs)]
 
 use crate::scope_probes;
+use pierre_core::models::UsageAttribution;
 use pierre_core::permissions::scopes::OAuthScope;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -234,6 +235,7 @@ async fn slack_turn(text: &str, locale: &str) -> ServedTurn {
         grant: OAuthScope::self_grant(),
         role: CallerRole::default(),
         served_outside: false,
+        usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     };
     let profile = SurfaceProfile::resolve(&messaging_surface_request(
         ChannelType::Slack,

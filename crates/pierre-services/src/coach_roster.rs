@@ -55,11 +55,12 @@ use uuid::Uuid;
 use pierre_core::ai_policy::{first_party_only, ProviderTerms};
 use pierre_core::constants::oauth_providers::is_consent_class;
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::groups::{CoachingGroup, GroupMember};
+use pierre_core::models::groups::{CoachingGroup, GroupMember, GroupRole};
 use pierre_core::models::{Activity, TenantId};
 use pierre_database::RepositoryRegistry;
 
 use crate::athlete_display_name::fetch_user_display_name;
+use crate::intake::athlete_steps_waived;
 use crate::provider_notice::ai_consent_withheld;
 
 /// Per-athlete roster lookups (connections, names, cache dates, a row's plan
@@ -162,6 +163,84 @@ pub async fn coaches_group(
         RosterAccess::Granted(groups) => groups.iter().any(|g| g.id.to_string() == group_id),
         RosterAccess::NoCoachAccess(_) | RosterAccess::NotACoach => false,
     })
+}
+
+/// Whether the account coaches: the roster grant (`manages_roster`), or the
+/// coach-only answer recorded at onboarding (it coaches and does not train).
+///
+/// # Errors
+///
+/// Returns the repository error from the user or onboarding lookup.
+async fn account_coaches(repos: &RepositoryRegistry, user_id: Uuid) -> AppResult<bool> {
+    let grant = repos
+        .users
+        .get_global(user_id)
+        .await?
+        .is_some_and(|user| user.manages_roster);
+    if grant {
+        return Ok(true);
+    }
+    let steps = repos
+        .user_onboarding
+        .get_onboarding_steps(&user_id.to_string())
+        .await?;
+    Ok(athlete_steps_waived(&steps))
+}
+
+/// Whether `user_id` holds the coach's seat of `group`, whose live members
+/// are `members`: the one rule for who coaches a group.
+///
+/// The seat is the group's recorded human coach while they hold coach access
+/// ([`coaches_group`]: a coach whose access was taken back is a member there),
+/// or a member who owns it when that owner coaches (`account_coaches`). A
+/// plain athlete who created a group with friends owns it and holds no seat.
+///
+/// # Errors
+///
+/// Returns the repository error from any lookup the rule makes.
+pub async fn holds_coach_seat(
+    repos: &RepositoryRegistry,
+    group: &CoachingGroup,
+    members: &[GroupMember],
+    user_id: Uuid,
+) -> AppResult<bool> {
+    if group.coach_user_id == Some(user_id) {
+        return coaches_group(repos, user_id, &group.id.to_string()).await;
+    }
+    let owns = members
+        .iter()
+        .any(|member| member.user_id == user_id && member.role == GroupRole::Owner);
+    if !owns {
+        return Ok(false);
+    }
+    account_coaches(repos, user_id).await
+}
+
+/// Who holds the coach's seat of `group`, whose live members are `members`.
+///
+/// Asked by [`holds_coach_seat`] of its recorded human coach first, then of
+/// each member who owns it, in the order listed; `None` for a group with no
+/// coach.
+///
+/// # Errors
+///
+/// Returns the repository error from any lookup the rule makes.
+pub(crate) async fn seat_holder(
+    repos: &RepositoryRegistry,
+    group: &CoachingGroup,
+    members: &[GroupMember],
+) -> AppResult<Option<Uuid>> {
+    let owners = members
+        .iter()
+        .filter(|member| member.role == GroupRole::Owner)
+        .map(|member| member.user_id);
+    let candidates: Vec<Uuid> = group.coach_user_id.into_iter().chain(owners).collect();
+    for candidate in candidates {
+        if holds_coach_seat(repos, group, members, candidate).await? {
+            return Ok(Some(candidate));
+        }
+    }
+    Ok(None)
 }
 
 /// A group named on a roster row.

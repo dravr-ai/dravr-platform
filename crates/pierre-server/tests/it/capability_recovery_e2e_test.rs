@@ -1886,7 +1886,9 @@ mod capability_retry {
         ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, MessageRole,
         StreamChunk, TokenUsage,
     };
-    use pierre_core::models::{ConversationTurnId, UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON};
+    use pierre_core::models::{
+        ConversationTurnId, PostPurpose, UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON,
+    };
     use pierre_core::permissions::scopes::OAuthScope;
     use pierre_core::transport::Transport;
     use pierre_llm::config::LlmChain;
@@ -2332,7 +2334,7 @@ mod capability_retry {
         let (model, _envelope) = turn(
             UnseenToolModel::new(FirstPass::Refuses, Retry::Records),
             true,
-            TurnOrigin::Platform,
+            TurnOrigin::Platform(PostPurpose::Routine),
         )
         .await;
 

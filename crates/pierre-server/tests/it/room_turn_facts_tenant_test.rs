@@ -1,5 +1,5 @@
-// ABOUTME: A room turn reads the athlete's facts from their own workspace, not the channel owner's tenant
-// ABOUTME: Drives pierre_chat_pipeline::run with a prompt-recording mock and two distinct tenants (carnet#926)
+// ABOUTME: A room turn reads the athlete's facts, and writes its usage rows, in their own workspace, not the channel owner's tenant
+// ABOUTME: Drives pierre_chat_pipeline::run with a prompt-recording mock and two distinct tenants (carnet#926, carnet#2025)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -11,9 +11,11 @@
 //! the athlete's tools — and their facts — run under their own workspace. The
 //! guided walk stamps its answers there, so stage 7e's OKF bundle has to read
 //! there too, or a room turn coaches without the North Star the athlete just
-//! gave. The model is the one part of the turn that is mocked: it records the
-//! system prompt it was sent.
+//! gave. The turn's `llm_usage` rows are written there as well, the tenant its
+//! usage counters live under (carnet#2025). The model is the one part of the
+//! turn that is mocked: it records the system prompt it was sent.
 
+use pierre_core::models::UsageAttribution;
 use pierre_core::permissions::scopes::OAuthScope;
 use std::sync::{Arc, Mutex};
 
@@ -228,6 +230,7 @@ async fn a_room_turn_carries_the_north_star_stamped_in_the_athletes_own_workspac
                 grant: OAuthScope::self_grant(),
                 role: CallerRole::default(),
                 served_outside: false,
+                usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
             },
             &profile,
             &PipelineHooks::none(),
@@ -245,5 +248,86 @@ async fn a_room_turn_carries_the_north_star_stamped_in_the_athletes_own_workspac
     assert!(
         prompt.contains(NORTH_STAR),
         "a room turn's prompt carries the North Star the athlete gave in their own workspace"
+    );
+}
+
+/// A room turn's `llm_usage` rows are written under the athlete's own tenant,
+/// the one their usage counters live under, never the channel owner's: the
+/// conversation's tenant is the room's, its cost is the athlete's
+/// (carnet#2025).
+#[tokio::test]
+async fn a_room_turns_usage_rows_land_under_the_athletes_own_tenant() {
+    let model = RecordingModel {
+        prompts: Arc::new(Mutex::new(Vec::new())),
+        models: vec![MODEL.to_owned()],
+    };
+    let resources = create_test_server_resources_with_chat_provider(Arc::new(model))
+        .await
+        .unwrap();
+    let (user, _) = create_test_user(&resources.agent.database).await.unwrap();
+    let home = athlete_tenant(&resources, user).await;
+    let channel = channel_tenant(&resources, user).await;
+    let conversation = resources
+        .common
+        .repos
+        .chat
+        .create_conversation(&user.to_string(), channel, "room", MODEL, None, None)
+        .await
+        .unwrap();
+    let ctx = resources.chat_pipeline_context();
+    let profile = SurfaceProfile::resolve(&SurfaceRequest {
+        surface: SurfaceId::Web,
+        locale: "en".to_owned(),
+        transport: None,
+        prose_contract: None,
+    });
+    let turn_id = ConversationTurnId::new();
+
+    Box::pin(ai_scope::serve_over(
+        Transport::WebApp,
+        pierre_chat_pipeline::run(
+            &ctx,
+            TurnInput {
+                origin: TurnOrigin::Athlete,
+                input_source: InputSource::Typed,
+                conversation_id: conversation.id.clone(),
+                user_id: user.to_string(),
+                conversation_tenant_id: channel,
+                tool_tenant_id: home,
+                is_direct_message: false,
+                content: "What should I focus on this week?".to_owned(),
+                turn_id,
+                ambient_context: None,
+                quote: None,
+                quota: QuotaState::Ok,
+                mentioned_agent: None,
+                steps_after: None,
+                grant: OAuthScope::self_grant(),
+                role: CallerRole::default(),
+                served_outside: false,
+                usage: UsageAttribution::for_turn(TurnOrigin::Athlete, Some(user), false),
+            },
+            &profile,
+            &PipelineHooks::none(),
+        ),
+    ))
+    .await
+    .expect("the room turn completes");
+
+    let rows = resources
+        .common
+        .repos
+        .llm_usage
+        .find_llm_usage_by_turn_id(turn_id)
+        .await
+        .unwrap();
+    assert!(
+        !rows.is_empty(),
+        "test setup bug: the room turn reached the model, so it wrote a usage row"
+    );
+    let home_text = home.to_string();
+    assert!(
+        rows.iter().all(|row| row.tenant_id == home_text),
+        "bug: a room turn's usage rows belong to the athlete's tenant {home}, not the channel's {channel}: {rows:?}"
     );
 }

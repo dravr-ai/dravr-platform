@@ -23,12 +23,17 @@
 use std::time::Instant;
 
 use pierre_core::errors::AppResult;
-use pierre_core::models::{CallOutcome, ConversationTurnId, DelegatedRead, InsertLlmUsage};
+use pierre_core::models::{
+    CallOutcome, ConversationTurnId, DelegatedRead, InsertLlmUsage, TurnOrigin, TurnSummary,
+    UsageAttribution,
+};
 use pierre_core::permissions::impersonation::CallerCredential;
 use pierre_core::transport::Transport;
+use pierre_services::llm_usage_recorder::usage_payer;
 use pierre_tool_runtime::context::SUPPORT_SESSION;
 use pierre_tool_runtime::guardian::TurnKey;
 use tracing::warn;
+use uuid::Uuid;
 
 use super::{ServedTurn, TurnRequest};
 use crate::ChatPipelineContext;
@@ -50,6 +55,9 @@ const fn drives_agent_for_outside_caller(transport: Transport) -> bool {
 pub(super) struct OutsideTurn {
     tenant_id: String,
     user_id: String,
+    /// The athlete the turn ran for: their seat pays for its row.
+    athlete: Uuid,
+    origin: TurnOrigin,
     conversation_id: String,
     turn_id: ConversationTurnId,
     transport: Transport,
@@ -99,6 +107,8 @@ impl OutsideTurn {
         Some(Self {
             tenant_id: request.conversation_tenant_id.to_string(),
             user_id: request.user_id.to_string(),
+            athlete: request.user_id,
+            origin: request.origin,
             conversation_id: request.conversation_id.clone(),
             turn_id: request.turn_id,
             transport: request.transport,
@@ -129,14 +139,20 @@ impl OutsideTurn {
         let (outcome, tools) = turn_outcome(served, &ran);
         let tools_called = serde_json::to_string(tools).unwrap_or_else(|_| "[]".to_owned());
         let duration_ms = i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX);
+        // The summary is no LLM call and costs nothing; it is charged like the
+        // turn's own calls all the same, so no row lacks a bucket (carnet#2025).
+        let payer = usage_payer(&ctx.repos, self.athlete).await;
         let usage = InsertLlmUsage::for_turn_summary(
             &self.tenant_id,
             &self.user_id,
             Some(&self.conversation_id),
             self.turn_id,
-            &tools_called,
-            i64::try_from(tools.len()).unwrap_or(i64::MAX),
-            duration_ms,
+            TurnSummary {
+                tools_called: &tools_called,
+                tool_calls_count: i64::try_from(tools.len()).unwrap_or(i64::MAX),
+                execution_time_ms: duration_ms,
+            },
+            UsageAttribution::for_turn(self.origin, payer, false),
         );
         let read = DelegatedRead {
             subject_user_id: Some(&self.user_id),

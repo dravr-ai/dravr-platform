@@ -20,6 +20,8 @@
 
 use crate::common;
 use crate::helpers;
+use pierre_core::models::PostPurpose;
+use pierre_core::models::UsageAttribution;
 use pierre_core::permissions::scopes::OAuthScope;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -279,6 +281,7 @@ async fn post_stored_as(fx: &Fixture, stored_as: StoredAs) -> Option<MessageReco
             tenant_id: fx.tenant_id,
             conversation_id: &fx.conversation_id,
             surface: PostSurface::InApp,
+            purpose: PostPurpose::BackfillComplete,
             locale: "en",
             prompt: INSTRUCTION,
             access: PostAccess::Owner,
@@ -567,6 +570,7 @@ async fn an_athletes_tool_round_is_written_as_it_lands_stamped_with_what_it_read
         grant: OAuthScope::self_grant(),
         role: CallerRole::default(),
         served_outside: false,
+        usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     };
     let profile = SurfaceProfile::resolve(&SurfaceRequest {
         surface: SurfaceId::Web,
@@ -672,7 +676,7 @@ async fn a_platform_reply_stays_unread_and_out_of_the_room() {
         repos.groups.as_ref(),
         &reply("The coach speaks first."),
         fx.tenant_id,
-        TurnOrigin::Platform,
+        TurnOrigin::Platform(PostPurpose::BackfillComplete),
     )
     .await
     .unwrap();
@@ -760,6 +764,7 @@ async fn a_stored_post_ends_on_at_most_three_ranked_use_cases() {
             tenant_id: fx.tenant_id,
             conversation_id: &thread,
             surface: PostSurface::InApp,
+            purpose: PostPurpose::BackfillComplete,
             locale: "en",
             prompt: INSTRUCTION,
             access: PostAccess::Owner,
@@ -911,6 +916,7 @@ async fn post_as_routine(fx: &Fixture) -> Option<MessageRecord> {
             tenant_id: fx.tenant_id,
             conversation_id: &fx.conversation_id,
             surface: PostSurface::InApp,
+            purpose: PostPurpose::BackfillComplete,
             locale: "en",
             prompt: INSTRUCTION,
             access: PostAccess::SuggestOnly,

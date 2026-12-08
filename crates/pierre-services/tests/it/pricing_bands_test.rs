@@ -15,6 +15,7 @@
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::models::usage::{InsertLlmUsage, LlmUsageRecord};
 use pierre_core::models::ConversationTurnId;
+use pierre_core::models::{TurnOrigin, UsageAttribution};
 use pierre_database::repositories::LlmUsageScope;
 use pierre_database::RepositoryRegistry;
 use pierre_services::pricing::{cost_for_record, cost_of_usage_group};
@@ -62,6 +63,7 @@ async fn insert(
             execution_time_ms: Some(100),
             cost_usd: 0.0,
             call_sequence: None,
+            attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         })
         .await
         .unwrap()

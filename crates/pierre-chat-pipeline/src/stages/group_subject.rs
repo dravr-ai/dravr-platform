@@ -26,15 +26,14 @@
 //! A coach-only account invited into someone else's group as an athlete is an
 //! athlete there, and its own data reaches its turns as usual.
 
-use pierre_core::models::groups::GroupRole;
+use pierre_core::models::groups::{CoachingGroup, GroupMember};
 use pierre_core::models::{ConversationSubject, OnboardingState, TenantId};
 use pierre_core::uuid_utils::parse_uuid;
 use pierre_database::database::ConversationRecord;
 use pierre_database::RepositoryRegistry;
 use pierre_providers::ai_scope;
-use pierre_services::coach_roster::coaches_group;
+use pierre_services::coach_roster::holds_coach_seat;
 use pierre_services::coached_athlete::coached_athlete_access;
-use pierre_services::intake::athlete_steps_waived;
 use pierre_tool_runtime::chat_catalogue::TurnReaders;
 use pierre_tool_runtime::coach_seat::{self, TurnSeat};
 use tracing::warn;
@@ -273,14 +272,28 @@ impl CoachSeat {
     }
 }
 
-/// Whether `user_id` holds the coach's seat of `conv`'s group.
+/// Whether `sender` writes in `conv` as a coach rather than as its subject:
+/// from the coach's seat of its group, or in their thread about one athlete
+/// (the seats [`turn_standing`] names [`TurnSeat::Coach`] and
+/// [`TurnSeat::AthleteThread`]). What the turn's usage is charged to reads it
+/// before the pipeline runs (carnet#2025).
+pub(crate) async fn writes_as_coach(
+    repos: &RepositoryRegistry,
+    conv: &ConversationRecord,
+    tenant_id: TenantId,
+    sender: &str,
+) -> bool {
+    conv.subject().is_some() || coach_seat(repos, conv, tenant_id, sender).await.is_some()
+}
+
+/// Whether `user_id` holds the coach's seat of `conv`'s group, by the one
+/// rule for who coaches a group ([`holds_coach_seat`]).
 ///
 /// The seat is the group's recorded human coach while they hold coach access
-/// (the one coach rule, [`coaches_group`]: a coach whose access was taken
-/// back is a member here), or its owner when the owner is a coach: one
-/// holding `manages_roster`, or one who said at onboarding that they coach
-/// and do not train. A plain athlete who created a group with
-/// friends owns it too, and stays its subject.
+/// (a coach whose access was taken back is a member here), or its owner when
+/// the owner is a coach: one holding `manages_roster`, or one who said at
+/// onboarding that they coach and do not train. A plain athlete who created a
+/// group with friends owns it too, and stays its subject.
 ///
 /// Every lookup failure degrades to `None` — the sender stays the subject,
 /// which is what every turn did before this stage existed.
@@ -313,43 +326,24 @@ async fn coach_seat(
             .count(),
     };
 
-    if group.coach_user_id == Some(sender) {
-        return holds_coach_access(repos, sender, group_id)
-            .await
-            .then_some(seat);
-    }
-    let owns = members
-        .iter()
-        .any(|m| m.user_id == sender && m.role == GroupRole::Owner);
-    (owns && is_coach(repos, sender, user_id).await).then_some(seat)
+    seat_held(repos, &group, &members, sender)
+        .await
+        .then_some(seat)
 }
 
-/// Whether the group's recorded coach `sender` still coaches it by the one
-/// coach rule, as the coach tools' gates and the listing's room class read
-/// it: a coach whose coach access was taken back reads the room as any
-/// member does, never from the coach's seat. A failed lookup answers `false`.
-async fn holds_coach_access(repos: &RepositoryRegistry, sender: Uuid, group_id: &str) -> bool {
-    match coaches_group(repos, sender, group_id).await {
+/// Whether `sender` holds the coach's seat of `group` by the one rule
+/// ([`holds_coach_seat`]); a failed lookup answers `false`, and the sender
+/// stays the turn's subject.
+async fn seat_held(
+    repos: &RepositoryRegistry,
+    group: &CoachingGroup,
+    members: &[GroupMember],
+    sender: Uuid,
+) -> bool {
+    match holds_coach_seat(repos, group, members, sender).await {
         Ok(holds) => holds,
         Err(e) => {
-            warn!(group_id, error = %e, "coach access lookup failed; sender stays the turn's subject");
-            false
-        }
-    }
-}
-
-/// Whether the account coaches: the admin grant, or the coach-only answer
-/// recorded at onboarding.
-async fn is_coach(repos: &RepositoryRegistry, sender: Uuid, user_id: &str) -> bool {
-    match repos.users.get_global(sender).await {
-        Ok(Some(user)) if user.manages_roster => return true,
-        Ok(_) => {}
-        Err(e) => warn!(error = %e, "user lookup failed; roster grant treated as absent"),
-    }
-    match repos.user_onboarding.get_onboarding_steps(user_id).await {
-        Ok(steps) => athlete_steps_waived(&steps),
-        Err(e) => {
-            warn!(error = %e, "onboarding step lookup failed; owner treated as an athlete");
+            warn!(group_id = %group.id, error = %e, "coach seat lookup failed; sender stays the turn's subject");
             false
         }
     }

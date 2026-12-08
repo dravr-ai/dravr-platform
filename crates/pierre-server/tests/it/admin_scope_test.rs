@@ -26,6 +26,7 @@ use helpers::axum_test::AxumTestRequest;
 use pierre_core::admin::scope::AdminScope;
 use pierre_core::models::agents::{AgentCategory, AgentVisibility, CreateSystemAgentRequest};
 use pierre_core::models::{ConversationTurnId, InsertLlmUsage, Tenant, TenantId, User, UserStatus};
+use pierre_core::models::{TurnOrigin, UsageAttribution};
 use pierre_core::permissions::UserRole;
 use pierre_core::transport::TransportPolicy;
 use pierre_database::repositories::{
@@ -226,6 +227,7 @@ async fn insert_llm_call(
             execution_time_ms: Some(20),
             cost_usd: 0.0,
             call_sequence: Some(1),
+            attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         })
         .await
         .unwrap();

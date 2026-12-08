@@ -31,7 +31,7 @@ use std::env;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::llm_usage_recorder::{LlmUsageSink, UsageRepoCallRecorder};
+use crate::llm_usage_recorder::{background_charge, LlmUsageSink, UsageRepoCallRecorder};
 use crate::memory_tier::MemoryReach;
 use crate::periodic::spawn_periodic;
 use crate::provider_notice::under_ai_consent;
@@ -419,13 +419,15 @@ async fn run_judge(
         LlmStage::OutcomeEvaluation,
         judge_request(ctx.inputs.judge_prompt, &summary, 0.0),
     );
+    let call_type = LlmStage::OutcomeEvaluation.call_type();
     let recorder: Arc<dyn LlmCallRecorder> = Arc::new(UsageRepoCallRecorder::new(
         ctx.inputs.usage.clone(),
         ctx.tenant_id.to_string(),
         ctx.user_id.to_string(),
         None,
         ConversationTurnId::new(),
-        LlmStage::OutcomeEvaluation.call_type(),
+        call_type,
+        background_charge(ctx.inputs.repos, ctx.user_id, call_type).await,
     ));
     match ask_for_json::<JudgeVerdict>(provider, &request, Some(&recorder)).await {
         Ok(v) => Some(OutcomeLabel::parse_lenient(&v.verdict)),

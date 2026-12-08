@@ -394,6 +394,15 @@ macro_rules! impl_seeder_repository {
                     .bind(record.tool_calls_count)
                     .bind(record.execution_time_ms)
                     .bind(record.created_at)
+                    .bind(record.attribution.origin.as_str())
+                    .bind(record.attribution.purpose)
+                    .bind(
+                        record
+                            .attribution
+                            .payer_user_id
+                            .map(|payer| payer.to_string()),
+                    )
+                    .bind(record.attribution.byo_key)
                     .execute(self.pool())
                     .await
                     .map_err(|e| {

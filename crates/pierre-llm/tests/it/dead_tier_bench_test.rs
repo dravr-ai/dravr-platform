@@ -32,8 +32,7 @@ use tokio::sync::Barrier;
 use crate::chain_guard_lock::fresh_chain_guard;
 
 /// What Anthropic's Messages API answers for a spent credit.
-const SPENT_CREDIT: &str =
-    "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.";
+const SPENT_CREDIT: &str = "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.";
 
 /// A request the vendor is right to reject.
 const MALFORMED: &str = "messages: tool_result block does not match a tool_use id";
@@ -301,7 +300,7 @@ async fn a_tier_benched_at_boot_is_never_asked_by_a_turn() {
     let chain = chain_of(vec![head_tier, second_tier, third_tier]);
 
     let boot = chain
-        .probe_and_bench_boot_tiers(Duration::from_secs(5))
+        .probe_and_bench_boot_tiers(Duration::from_secs(5), None)
         .await;
     assert!(boot.probed[0].outcome.is_err(), "the head failed its probe");
     assert_eq!(head.calls(), 1, "the startup probe asked the head once");
@@ -497,7 +496,7 @@ async fn a_tier_that_faults_at_boot_is_reported_but_not_benched() {
     let chain = chain_of(vec![head_tier, second_tier, third_tier]);
 
     let boot = chain
-        .probe_and_bench_boot_tiers(Duration::from_secs(5))
+        .probe_and_bench_boot_tiers(Duration::from_secs(5), None)
         .await;
 
     assert!(
@@ -550,13 +549,13 @@ async fn a_benched_tier_is_reinstated_when_it_answers_the_probe() {
     let chain = chain_of(vec![head_tier, second_tier]);
 
     assert!(
-        chain.reprobe_benched_tiers().await.is_empty(),
+        chain.reprobe_benched_tiers(None).await.is_empty(),
         "a chain with nothing benched costs no probe"
     );
     assert_eq!(head.calls(), 0);
 
     chain.complete(&question()).await.expect("served");
-    let still_dead = chain.reprobe_benched_tiers().await;
+    let still_dead = chain.reprobe_benched_tiers(None).await;
     assert_eq!(still_dead.len(), 1, "only the benched tier is asked");
     assert_eq!(still_dead[0].provider, "anthropic");
     assert_eq!(still_dead[0].position, 0);
@@ -568,7 +567,7 @@ async fn a_benched_tier_is_reinstated_when_it_answers_the_probe() {
     );
 
     head.dead.store(false, Ordering::SeqCst);
-    let recovered = chain.reprobe_benched_tiers().await;
+    let recovered = chain.reprobe_benched_tiers(None).await;
     assert_eq!(recovered[0].outcome, Ok("anthropic-model".to_owned()));
     assert!(!chain.is_tier_benched("anthropic"));
 

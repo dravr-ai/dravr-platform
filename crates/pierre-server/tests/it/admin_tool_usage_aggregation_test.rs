@@ -16,6 +16,7 @@ use common::{create_test_server_resources, generate_test_token};
 use dravr_tronc::dates::Timestamp;
 use helpers::axum_test::AxumTestRequest;
 use pierre_core::models::{ConversationTurnId, InsertLlmUsage, Tenant, TenantId, User, UserStatus};
+use pierre_core::models::{TurnOrigin, UsageAttribution};
 use pierre_core::permissions::UserRole;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_admin::LlmConsumptionRoutes;
@@ -101,6 +102,7 @@ async fn record_call(
             execution_time_ms: latency,
             cost_usd: 0.0,
             call_sequence: Some(1),
+            attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         })
         .await
         .unwrap();

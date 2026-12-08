@@ -30,9 +30,11 @@
 //! benched, so a healthy chain costs no probe.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
+use crate::call_record::LlmCallRecorder;
 use crate::{ChatMessage, ChatRequest};
 
 /// How long one bench keeps a tier passed over. Three recovery passes: a pass
@@ -62,16 +64,40 @@ pub fn probe_request() -> ChatRequest {
     ChatRequest::new(vec![ChatMessage::user("ping".to_owned())]).with_temperature(0.0)
 }
 
-/// The benched tiers of one chain, each with the reason it gave.
+/// The benched tiers of one chain, each with the reason it gave, and where
+/// the chain records the probe it asks a tier for a second opinion.
 ///
-/// Cloning shares the book: the full chain, each tail and each tier taken
-/// alone hold the same one.
-#[derive(Debug, Clone, Default)]
+/// Cloning shares the book and the recorder: the full chain, each tail and
+/// each tier taken alone hold the same ones.
+#[derive(Clone, Default)]
 pub(crate) struct TierBench {
     benched: Arc<Mutex<HashMap<&'static str, String>>>,
+    /// Set once, where the process wires its usage ledger; unset, a second
+    /// opinion is announced like every call and writes no row.
+    check_recorder: Arc<OnceLock<Arc<dyn LlmCallRecorder>>>,
+}
+
+impl fmt::Debug for TierBench {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TierBench")
+            .field("benched", &self.benched)
+            .field("records_checks", &self.check_recorder.get().is_some())
+            .finish()
+    }
 }
 
 impl TierBench {
+    /// Record every second opinion this chain asks of a tier on `recorder`.
+    /// Returns whether it was not set already: the first one stands.
+    pub(crate) fn set_check_recorder(&self, recorder: Arc<dyn LlmCallRecorder>) -> bool {
+        self.check_recorder.set(recorder).is_ok()
+    }
+
+    /// Where a second opinion is recorded, once one is set.
+    pub(crate) fn check_recorder(&self) -> Option<&Arc<dyn LlmCallRecorder>> {
+        self.check_recorder.get()
+    }
+
     /// Bench `tier` for `reason`. Returns whether it was not benched already.
     pub(crate) fn bench(&self, tier: &'static str, reason: impl Into<String>) -> bool {
         self.book().insert(tier, reason.into()).is_none()
@@ -101,7 +127,44 @@ impl TierBench {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+
     use super::{probe_request, TierBench};
+    use crate::call_record::{LlmCallRecord, LlmCallRecorder};
+
+    /// A recorder the bench only holds: the test reads which one is set.
+    struct Held;
+
+    #[async_trait]
+    impl LlmCallRecorder for Held {
+        async fn record(&self, _: LlmCallRecord) {}
+    }
+
+    /// The tails and lone tiers clone the bench when the chain is built; the
+    /// process sets the recorder later, once its usage ledger is wired.
+    #[test]
+    fn a_clone_made_before_the_recorder_is_set_records_on_it() {
+        let bench = TierBench::default();
+        let tail_view = bench.clone();
+        let recorder: Arc<dyn LlmCallRecorder> = Arc::new(Held);
+
+        assert!(
+            bench.set_check_recorder(Arc::clone(&recorder)),
+            "test setup bug: the first recorder is set"
+        );
+        assert!(
+            !bench.set_check_recorder(Arc::new(Held)),
+            "bug: a second recorder must not replace the first"
+        );
+        assert!(
+            tail_view
+                .check_recorder()
+                .is_some_and(|held| Arc::ptr_eq(held, &recorder)),
+            "bug: a tail records its checks on the recorder set on the chain"
+        );
+    }
 
     #[test]
     fn a_benched_tier_stays_benched_until_reinstated() {

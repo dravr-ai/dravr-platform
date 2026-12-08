@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use pierre_core::models::{
-    CarriedRead, ConversationTurnId, InputSource, RoomQuote, TenantId, TurnOrigin,
+    CarriedRead, ConversationTurnId, InputSource, RoomQuote, TenantId, TurnOrigin, UsageAttribution,
 };
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::TransportPolicy;
@@ -166,6 +166,13 @@ pub struct TurnInput {
     /// spawns runs detached, outside the turn's `serve_over` scope. Such a
     /// turn learns nothing (`may_learn`).
     pub served_outside: bool,
+    /// Who every LLM call of the turn is charged to and why (carnet#2025).
+    ///
+    /// The athlete, the coach's seat or the platform's post, the seat that
+    /// pays, and whether the turn runs on the athlete's own key. Settled once
+    /// by [`crate::turn_service::execute`], so every row the turn writes, its
+    /// side calls' and its learning job's included, says the same.
+    pub usage: UsageAttribution,
 }
 
 // The athlete's message and the room transcript are athlete text: only the
@@ -190,6 +197,7 @@ impl fmt::Debug for TurnInput {
             .field("grant", &self.grant)
             .field("role", &self.role)
             .field("served_outside", &self.served_outside)
+            .field("usage", &self.usage)
             .finish()
     }
 }
@@ -201,7 +209,7 @@ impl TurnInput {
     pub(crate) const fn analytics_origin(&self) -> &'static str {
         match self.origin {
             TurnOrigin::Athlete => self.input_source.as_str(),
-            TurnOrigin::Platform => "platform",
+            TurnOrigin::Platform(_) => "platform",
         }
     }
 
@@ -236,7 +244,9 @@ impl TurnInput {
 
 #[cfg(test)]
 mod tests {
-    use pierre_core::models::{ConversationTurnId, InputSource, TenantId, TurnOrigin};
+    use pierre_core::models::{
+        ConversationTurnId, InputSource, TenantId, TurnOrigin, UsageAttribution,
+    };
     use pierre_core::permissions::scopes::OAuthScope;
     use pierre_tool_runtime::tool_access::CallerRole;
     use uuid::Uuid;
@@ -264,6 +274,7 @@ mod tests {
             grant,
             role: CallerRole::default(),
             served_outside,
+            usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         }
     }
 

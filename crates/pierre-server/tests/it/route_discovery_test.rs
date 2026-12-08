@@ -29,6 +29,7 @@ use pierre_chat_pipeline::stages::viz_route::{read_route_tracks, RouteTracks};
 use pierre_chat_pipeline::{InputSource, QuotaState, TurnInput, TurnOrigin};
 use pierre_core::constants::project;
 use pierre_core::http_client::api_inner_client;
+use pierre_core::models::UsageAttribution;
 use pierre_core::models::{ConversationTurnId, SportType, TenantId};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -1130,6 +1131,7 @@ async fn test_a_composed_route_is_drawn_from_the_ids_a_chat_turn_carries() {
         grant: OAuthScope::self_grant(),
         role: CallerRole::default(),
         served_outside: false,
+        usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     };
     let block = json!({
         "type": "route",

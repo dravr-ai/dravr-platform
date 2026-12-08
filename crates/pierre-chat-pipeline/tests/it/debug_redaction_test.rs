@@ -7,6 +7,7 @@
 //! Each test builds a value with a distinctive sentinel in every hidden field,
 //! formats it with `{:?}` and `{:#?}`, and asserts no sentinel comes out.
 
+use pierre_core::models::UsageAttribution;
 use pierre_core::permissions::scopes::OAuthScope;
 use std::collections::BTreeSet;
 use std::fmt::Debug;
@@ -256,6 +257,7 @@ fn a_turn_input_prints_the_size_of_the_message_never_its_text_or_the_room() {
         grant: OAuthScope::self_grant(),
         role: CallerRole::default(),
         served_outside: false,
+        usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     };
     let printed = printed_without(&input, &["sentinel-message-7f3a", "sentinel-room-7f3a"]);
     assert!(printed.starts_with("TurnInput"), "{printed}");

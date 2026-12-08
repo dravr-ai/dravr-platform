@@ -32,7 +32,7 @@ use pierre_contremaitre::messaging_strings::{
 use pierre_core::models::messaging::{
     ChannelConfig, ChannelType, DeliveryReceipt, MessageContent, OutgoingMessage,
 };
-use pierre_core::models::{AddMessageParams, AnsweringAgent, TenantId};
+use pierre_core::models::{AddMessageParams, AnsweringAgent, PostPurpose, TenantId};
 use pierre_database::RepositoryRegistry;
 use pierre_services::messaging_window::{channel_allows_proactive, session_last_inbound};
 use serde_json::Value;
@@ -60,7 +60,7 @@ use std::sync::Arc;
 /// What `messaging.proactive_held` and a notice's ledger rows call a
 /// backfill-completion notice: the answer to a question a background read
 /// held up, or the one line saying its data landed.
-pub(crate) const PURPOSE_BACKFILL_COMPLETE: &str = "backfill_complete";
+pub(crate) const PURPOSE_BACKFILL_COMPLETE: &str = PostPurpose::BackfillComplete.as_str();
 
 /// What `messaging.proactive_held` and a notice's ledger rows call a
 /// provider-reconnect notice.

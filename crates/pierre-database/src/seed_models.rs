@@ -13,7 +13,7 @@ use dravr_tronc::dates::Timestamp;
 use std::fmt;
 use uuid::Uuid;
 
-use pierre_core::models::TenantId;
+use pierre_core::models::{TenantId, UsageAttribution};
 use pierre_core::permissions::UserRole;
 
 // ================================
@@ -49,6 +49,9 @@ pub struct SeedLlmUsageRecord {
     pub execution_time_ms: i64,
     /// When the call was made
     pub created_at: Timestamp,
+    /// Who the seeded call is charged to and why: every seeded row carries a
+    /// bucket, as every live row does (carnet#2025).
+    pub attribution: UsageAttribution,
 }
 
 // ================================

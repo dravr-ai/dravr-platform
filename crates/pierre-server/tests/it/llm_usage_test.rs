@@ -20,6 +20,7 @@ use embacle::pricing::{
 use pierre_config::admin_types::{ConfigDataType, ConfigScope};
 use pierre_core::models::usage::InsertLlmUsage;
 use pierre_core::models::{ConversationTurnId, Tenant, User};
+use pierre_core::models::{TurnOrigin, UsageAttribution};
 use pierre_database::backends::factory::DatabaseBackend;
 #[cfg(feature = "postgresql")]
 use pierre_mcp_server::config::admin::postgres_manager::PostgresAdminConfigManager;
@@ -54,6 +55,7 @@ async fn test_insert_llm_usage() {
         execution_time_ms: Some(1500),
         cost_usd: 0.0,
         call_sequence: None,
+        attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     };
 
     let record = repos.llm_usage.insert_llm_usage(&params).await.unwrap();
@@ -100,6 +102,7 @@ async fn test_insert_llm_usage_without_conversation() {
         execution_time_ms: None,
         cost_usd: 0.0,
         call_sequence: None,
+        attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     };
 
     let record = repos.llm_usage.insert_llm_usage(&params).await.unwrap();
@@ -137,6 +140,7 @@ async fn test_insert_multiple_llm_usage_records() {
             execution_time_ms: None,
             cost_usd: 0.0,
             call_sequence: None,
+            attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         };
         repos.llm_usage.insert_llm_usage(&params).await.unwrap();
     }
@@ -162,6 +166,7 @@ async fn test_insert_multiple_llm_usage_records() {
         execution_time_ms: None,
         cost_usd: 0.0,
         call_sequence: None,
+        attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     };
     let record = repos.llm_usage.insert_llm_usage(&params).await.unwrap();
     assert_eq!(record.total_tokens, 1000);
@@ -208,6 +213,7 @@ async fn test_find_llm_usage_by_turn_id_returns_all_matching_rows_in_order() {
             execution_time_ms: Some(500 + i),
             cost_usd: 0.0,
             call_sequence: None,
+            attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         };
         repos.llm_usage.insert_llm_usage(&params).await.unwrap();
     }
@@ -233,6 +239,7 @@ async fn test_find_llm_usage_by_turn_id_returns_all_matching_rows_in_order() {
         execution_time_ms: None,
         cost_usd: 0.0,
         call_sequence: None,
+        attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     };
     repos.llm_usage.insert_llm_usage(&other).await.unwrap();
 
@@ -284,6 +291,7 @@ async fn test_llm_usage_cost_and_cache() {
         execution_time_ms: Some(123),
         cost_usd,
         call_sequence: Some(1),
+        attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     };
     let record = repos.llm_usage.insert_llm_usage(&params).await.unwrap();
     assert_eq!(record.cached_tokens, cached);
@@ -588,6 +596,7 @@ async fn cache_write_and_reasoning_counts_survive_a_round_trip() {
         execution_time_ms: Some(13_500),
         cost_usd: 0.0,
         call_sequence: Some(1),
+        attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     };
     repos.llm_usage.insert_llm_usage(&params).await.unwrap();
 
@@ -640,6 +649,7 @@ async fn aggregates_sum_cache_write_and_reasoning_counts() {
             execution_time_ms: Some(10),
             cost_usd: 0.0,
             call_sequence: None,
+            attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         };
         repos.llm_usage.insert_llm_usage(&params).await.unwrap();
     }

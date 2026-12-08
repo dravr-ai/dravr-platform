@@ -37,6 +37,7 @@ mod tool_called_happy_path {
     use pierre_core::models::usage::{InsertLlmUsage, LlmUsageRecord, TURN_SUMMARY_CALL_TYPE};
     use pierre_core::models::ConversationTurnId;
     use pierre_core::models::{Tenant, TenantId, User, UserStatus};
+    use pierre_core::models::{TurnOrigin, UsageAttribution};
     use pierre_mcp_server::mcp::resources::ServerContext;
     use serial_test::serial;
     use std::sync::Arc;
@@ -120,6 +121,7 @@ mod tool_called_happy_path {
             execution_time_ms: Some(2_400),
             cost_usd: 0.0,
             call_sequence: None,
+            attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         };
         resources
             .common

@@ -62,7 +62,7 @@ use pierre_providers::ai_scope;
 use pierre_providers::originals::LAB_DOCUMENT_MEDIA_TYPE;
 use pierre_services::health_records::clinical_write;
 use pierre_services::lab_document_model::{LAB_MODEL_TIMEOUT, LAB_READING_CALL_TYPE};
-use pierre_services::llm_usage_recorder::{LlmUsageSink, UsageRepoCallRecorder};
+use pierre_services::llm_usage_recorder::{background_charge, LlmUsageSink, UsageRepoCallRecorder};
 use pierre_services::provider_notice::under_ai_consent;
 use pierre_services::wellness_store::WellnessStore;
 use serde::Serialize;
@@ -347,13 +347,16 @@ async fn reader_for(
     if !model.is_configured() || !model_may_read(resources, tenant_id, user_id).await {
         return reader;
     }
+    let usage = LlmUsageSink::new(Arc::clone(&resources.common.repos.llm_usage));
+    let charge = background_charge(&resources.common.repos, user_id, LAB_READING_CALL_TYPE).await;
     let recorder: Arc<dyn LlmCallRecorder> = Arc::new(UsageRepoCallRecorder::new(
-        LlmUsageSink::new(Arc::clone(&resources.common.repos.llm_usage)),
+        usage,
         tenant_id.to_string(),
         user_id.to_string(),
         None,
         ConversationTurnId::new(),
         LAB_READING_CALL_TYPE,
+        charge,
     ));
     match model.for_read(Some(recorder)) {
         Some(model) => reader.with_model(model),

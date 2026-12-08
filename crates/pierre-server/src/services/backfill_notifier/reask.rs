@@ -6,7 +6,7 @@
 
 use pierre_chat_pipeline::hooks::{ReplyAdmission, StoredAs, ToolOffer};
 use pierre_contremaitre::messaging_strings::KEY_LIVE_READ_OVERTAKEN;
-use pierre_core::models::TenantId;
+use pierre_core::models::{PostPurpose, TenantId};
 use pierre_core::transport::TransportPolicy;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -180,6 +180,7 @@ impl ServerBackfillNotifier {
                 tenant_id,
                 conversation_id,
                 surface,
+                purpose: PostPurpose::BackfillComplete,
                 locale,
                 prompt: &prompt,
                 // The athlete's own earlier question, answered now.

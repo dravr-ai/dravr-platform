@@ -39,7 +39,7 @@ use pierre_chat_pipeline::{
     ScenePublisher, ServedTurn, SurfaceId, SurfaceProfile, SurfaceRequest, TurnOrigin, TurnRequest,
 };
 use pierre_core::models::messaging::ChannelType;
-use pierre_core::models::{ConversationTurnId, TenantId, CHANNEL_TYPE_WEB};
+use pierre_core::models::{ConversationTurnId, PostPurpose, TenantId, CHANNEL_TYPE_WEB};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
 use pierre_providers::ai_scope::Provenance;
@@ -111,6 +111,9 @@ pub struct PlatformPostRequest<'a> {
     pub conversation_id: &'a str,
     /// The surface that conversation is read on.
     pub surface: PostSurface,
+    /// What the post is for: the turn's LLM calls are charged to the
+    /// platform under it (carnet#2025).
+    pub purpose: PostPurpose,
     /// BCP-47 short locale the post is written in.
     pub locale: &'a str,
     /// The instruction the turn answers — the athlete's own earlier question
@@ -173,6 +176,7 @@ impl fmt::Debug for PlatformPostRequest<'_> {
             .field("tenant_id", &self.tenant_id)
             .field("conversation_id", &self.conversation_id)
             .field("surface", &self.surface)
+            .field("purpose", &self.purpose)
             .field("locale", &self.locale)
             .field("prompt_len", &self.prompt.len())
             .field("access", &self.access)
@@ -294,7 +298,8 @@ impl PlatformPost for PipelinePlatformPost {
         let turn = TurnRequest {
             // The platform composed this prompt; it is never written to the
             // athlete's transcript as though they had sent it — carnet#246.
-            origin: TurnOrigin::Platform,
+            // Its calls are the platform's, under the post's purpose.
+            origin: TurnOrigin::Platform(request.purpose),
             conversation_id: request.conversation_id.to_owned(),
             user_id: request.user_id,
             conversation_tenant_id: request.tenant_id,
@@ -416,6 +421,7 @@ mod tests {
             tenant_id: TenantId::from_uuid(Uuid::nil()),
             conversation_id: "conv-1",
             surface: PostSurface::InApp,
+            purpose: PostPurpose::Routine,
             locale: "en",
             prompt: &prompt,
             access: PostAccess::SuggestOnly,

@@ -30,21 +30,26 @@ use std::sync::Arc;
 
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
-    MessageRecord, TenantId, STOPPED_TURN_FINISH_REASON, UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON,
-    WITHHELD_REPLY_FINISH_REASON,
+    ConversationTurnId, MessageRecord, TenantId, STOPPED_TURN_FINISH_REASON,
+    UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON, WITHHELD_REPLY_FINISH_REASON,
 };
 use pierre_database::repositories::AgentsRepository;
 use pierre_database::RepositoryRegistry;
+use pierre_llm::call_record::{complete_recorded, LlmCallRecorder};
 use pierre_llm::{ChatMessage, ChatProvider, ChatRequest, LlmProvider};
 use pierre_runtime_context::{AdminConfigLookup, ConfigLookupScope};
 use serde::Deserialize;
 use uuid::Uuid;
 
+use crate::llm_usage_recorder::{background_charge, LlmUsageSink, UsageRepoCallRecorder};
 use crate::transcript_reading;
 
 /// Turns read when the caller sets no bound: the last ten carry the athlete's
 /// current concern without dragging the whole thread into the prompt.
 pub const DEFAULT_MAX_MESSAGES: usize = 10;
+
+/// `call_type` of the model call that drafts an agent from a conversation.
+pub(crate) const AGENT_GENERATION_CALL_TYPE: &str = "agent_generation";
 
 /// Admin-config key for the per-user agent cap.
 pub const MAX_AGENTS_PER_USER_KEY: &str = "usage_quotas.max_coaches_per_user";
@@ -214,7 +219,30 @@ pub fn resolve_chat_provider(
     ))
 }
 
-/// Ask the model for the persona an excerpt calls for.
+/// The `llm_usage` recorder of the proposal drafted for `request`'s athlete.
+///
+/// Its row is written under `athlete_tenant`, the athlete's own, as
+/// background work charged to the seat paying for their usage (carnet#2025).
+pub async fn proposal_recorder(
+    repos: &RepositoryRegistry,
+    athlete_tenant: TenantId,
+    request: &ExcerptRequest<'_>,
+) -> Arc<dyn LlmCallRecorder> {
+    let usage = LlmUsageSink::new(Arc::clone(&repos.llm_usage));
+    let attribution = background_charge(repos, request.user_id, AGENT_GENERATION_CALL_TYPE).await;
+    Arc::new(UsageRepoCallRecorder::new(
+        usage,
+        athlete_tenant.to_string(),
+        request.user_id.to_string(),
+        Some(request.conversation_id.to_owned()),
+        ConversationTurnId::new(),
+        AGENT_GENERATION_CALL_TYPE,
+        attribution,
+    ))
+}
+
+/// Ask the model for the persona an excerpt calls for, the call recorded on
+/// `recorder`.
 ///
 /// # Errors
 ///
@@ -225,6 +253,7 @@ pub async fn propose_agent(
     provider: &ChatProvider,
     system_prompt: &str,
     excerpt: &ConversationExcerpt,
+    recorder: &Arc<dyn LlmCallRecorder>,
 ) -> AppResult<AgentProposal> {
     let messages_analyzed = excerpt.lines.len();
     let total_messages = excerpt.total_messages;
@@ -243,7 +272,7 @@ pub async fn propose_agent(
         ChatMessage::system(system_prompt),
         ChatMessage::user(&user_prompt),
     ]);
-    let response = provider.complete(&request).await?;
+    let response = complete_recorded(provider, &request, Some(recorder)).await?;
     if response.content.trim().is_empty() {
         return Err(AppError::internal(
             "Coach generation: the model returned an empty answer",

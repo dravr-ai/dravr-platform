@@ -25,6 +25,7 @@ use embacle::types::{
 use pierre_contremaitre::registry::PromptRegistry;
 use pierre_core::models::usage::LlmUsageRecord;
 use pierre_core::models::{ConversationTurnId, TenantId};
+use pierre_core::models::{TurnOrigin, UsageAttribution};
 use pierre_core::transport::TransportPolicy;
 use pierre_database::repositories::MemoryExtractionJobRow;
 use pierre_database::RepositoryRegistry;
@@ -180,6 +181,7 @@ fn runner(repos: &RepositoryRegistry, usage: LlmUsageSink) -> ExtractionJobRunne
             playbooks: Arc::clone(&repos.playbooks),
             strategy: strategy(),
         },
+        byo_key: false,
     }
 }
 
@@ -219,6 +221,7 @@ async fn memory_extraction_bills_its_own_row_to_the_turn_that_owed_it() {
         &SpawnedExtractionRequest {
             tenant_id,
             usage_tenant_id: tenant_id,
+            payer_user_id: None,
             payload: payload(&user_id, "conv-1", turn),
             recorded_at: Timestamp::now(),
         },
@@ -264,6 +267,7 @@ async fn a_guided_answer_bills_its_extraction_to_the_conversation_tenant() {
         SpawnedExtractionRequest {
             tenant_id: athlete,
             usage_tenant_id: channel,
+            payer_user_id: None,
             payload: payload(&user_id, "room-conv", turn),
             recorded_at: Timestamp::now(),
         },
@@ -357,6 +361,7 @@ async fn advice_capture_bills_its_own_row_to_the_turn_it_read() {
         Some("conv-2".to_owned()),
         turn,
         LlmStage::AdviceCapture.call_type(),
+        UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     ));
     let captured_turn = CapturedTurn {
         tenant_id: tenant_id.to_string(),
@@ -403,6 +408,7 @@ async fn a_reply_the_gate_turns_away_costs_no_call_and_no_row() {
         None,
         turn,
         LlmStage::AdviceCapture.call_type(),
+        UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     ));
     let greeting = CapturedTurn {
         tenant_id: TenantId::generate().to_string(),
@@ -453,6 +459,7 @@ async fn a_job_owing_advice_bills_both_steps_to_the_turn_that_owed_it() {
         &SpawnedExtractionRequest {
             tenant_id: athlete,
             usage_tenant_id: channel,
+            payer_user_id: None,
             payload: ExtractionJobPayload {
                 // Past the recommendation gate, so the capture call is made.
                 assistant_reply:

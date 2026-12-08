@@ -9,6 +9,7 @@
 
 use crate::common;
 use crate::helpers;
+use crate::llm_usage_ledger_test::charges_of;
 use crate::tier_consent_test::allow_memory_to_ai;
 
 use common::{
@@ -833,5 +834,50 @@ async fn the_re_rank_names_a_goal_member_only_under_sensitive_t3() {
     assert_eq!(
         member.reason, WRITTEN,
         "sensitive_t3 given: the model writes the goal member's reason"
+    );
+}
+
+/// The re-rank is a model call the proposal makes for the athlete, with its
+/// own row: background work, charged to the seat paying for their usage and
+/// written under their own tenant (carnet#2025).
+#[tokio::test]
+async fn the_re_rank_writes_a_background_row_for_the_athlete() {
+    let llm = Arc::new(RecordingProvider::answering("[]"));
+    let resources = create_test_server_resources_with_llm(llm.clone())
+        .await
+        .unwrap();
+    let (user_id, tenant, auth) = athlete(&resources).await;
+    rule_agents(&resources, user_id, tenant).await;
+    runner_profile(&resources, user_id, tenant).await;
+
+    proposal(&resources, &auth).await;
+
+    assert!(
+        llm.calls_so_far() > 0,
+        "test setup bug: the sport profile makes the proposal ask the model"
+    );
+    let user = user_id.to_string();
+    let charges = charges_of(&resources.agent.database, &user).await;
+    let rerank: Vec<_> = charges
+        .iter()
+        .filter(|charge| charge.call_type == "agent_proposal_rerank")
+        .collect();
+    let [charge] = rerank.as_slice() else {
+        panic!("bug: one re-rank, one row: {charges:?}");
+    };
+    assert_eq!(
+        (
+            charge.origin.as_deref(),
+            charge.purpose.as_deref(),
+            charge.payer_user_id.as_deref(),
+            charge.tenant_id.clone(),
+        ),
+        (
+            Some("background"),
+            Some("agent_proposal_rerank"),
+            Some(user.as_str()),
+            tenant.to_string(),
+        ),
+        "bug: the re-rank is background work charged to the athlete's seat"
     );
 }

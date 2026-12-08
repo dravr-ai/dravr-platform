@@ -21,6 +21,7 @@
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::{TurnOrigin, UsageAttribution};
 use pierre_database::seed_models::SeedLlmUsageRecord;
 use pierre_database::RepositoryRegistry;
 use pierre_middleware::mask_email;
@@ -113,6 +114,17 @@ const CALL_TYPES: &[CallTypeConfig] = &[
         weight: 20,
     },
 ];
+
+/// Who a seeded `call_type` is charged to: an insight is background work, a
+/// chat turn or a direct tool call is the user's own. Either way the seeded
+/// user's seat pays, on the platform's own key.
+fn seeded_attribution(call_type: &'static str, user_id: Uuid) -> UsageAttribution {
+    if call_type == "insight" {
+        UsageAttribution::background(call_type, Some(user_id))
+    } else {
+        UsageAttribution::for_turn(TurnOrigin::Athlete, Some(user_id), false)
+    }
+}
 
 /// Total weight across all models (for weighted random selection)
 fn total_model_weight() -> u32 {
@@ -309,6 +321,7 @@ async fn seed_llm_usage(
                 tool_calls_count,
                 execution_time_ms,
                 created_at: timestamp,
+                attribution: seeded_attribution(call_type, user_id),
             };
 
             if repos.seeder.seed_insert_llm_usage(&record).await.is_ok() {
@@ -318,4 +331,48 @@ async fn seed_llm_usage(
     }
 
     Ok(total_records)
+}
+
+#[cfg(test)]
+mod tests {
+    use pierre_core::models::UsageOrigin;
+    use uuid::Uuid;
+
+    use super::{seeded_attribution, CALL_TYPES};
+
+    /// Every seeded row is charged as a live one is (carnet#2025): an insight
+    /// as background work typed by its call, a chat turn or a tool call as the
+    /// user's own, each to the seeded user's seat on the platform's key.
+    #[test]
+    fn every_seeded_call_type_is_charged_to_a_bucket_and_the_seeded_seat() {
+        let user = Uuid::new_v4();
+        let charged: Vec<_> = CALL_TYPES
+            .iter()
+            .map(|config| {
+                let charge = seeded_attribution(config.call_type, user);
+                (
+                    config.call_type,
+                    charge.origin,
+                    charge.purpose,
+                    charge.payer_user_id,
+                    charge.byo_key,
+                )
+            })
+            .collect();
+        assert_eq!(
+            charged,
+            vec![
+                ("chat", UsageOrigin::Athlete, None, Some(user), false),
+                (
+                    "insight",
+                    UsageOrigin::Background,
+                    Some("insight"),
+                    Some(user),
+                    false
+                ),
+                ("mcp_tool", UsageOrigin::Athlete, None, Some(user), false),
+            ],
+            "bug: a seeded call is charged to a bucket and a seat, as a live one is"
+        );
+    }
 }

@@ -17,6 +17,7 @@
 use dravr_tronc::dates::Timestamp;
 use pierre_chat_pipeline::stages::viz_route::{read_route_tracks, RouteSubject, RouteTracks};
 use pierre_chat_pipeline::{InputSource, QuotaState, TurnInput, TurnOrigin};
+use pierre_core::models::UsageAttribution;
 use pierre_core::models::{ConnectionType, ConversationTurnId, TimeSeriesData};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
@@ -129,6 +130,7 @@ async fn map_of_the_run(f: &Fixture, conversation: &str, seat: TurnSeat) -> Rout
         grant: OAuthScope::self_grant(),
         role: CallerRole::default(),
         served_outside: false,
+        usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     };
     let block = json!({
         "type": "route",

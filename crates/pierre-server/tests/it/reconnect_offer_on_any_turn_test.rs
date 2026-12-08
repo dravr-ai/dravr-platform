@@ -31,6 +31,8 @@ use pierre_contremaitre::messaging_strings::{
     KEY_PROVIDER_REAUTH_SERVED, KEY_PROVIDER_REAUTH_SERVED_NO_LINK,
 };
 use pierre_core::errors::AppError;
+use pierre_core::models::PostPurpose;
+use pierre_core::models::UsageAttribution;
 use pierre_core::models::{
     ConnectionType, ConversationTurnId, CoverageTarget, GuidedFlow, OnboardingState, Pillar,
     TenantId, UserOAuthToken, MAX_PROBE_ATTEMPTS,
@@ -249,6 +251,7 @@ impl Athlete {
             grant: OAuthScope::self_grant(),
             role: CallerRole::default(),
             served_outside: false,
+            usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         }
     }
 
@@ -569,7 +572,7 @@ async fn a_platform_post_stores_the_sentence() {
     athlete.connect("sciotte_garmin").await;
     athlete.flag("sciotte_garmin").await;
     let mut input = athlete.input();
-    input.origin = TurnOrigin::Platform;
+    input.origin = TurnOrigin::Platform(PostPurpose::CheckIn);
     let hooks = PipelineHooks {
         supplied_findings: Some(Provenance::new()),
         ..PipelineHooks::none()

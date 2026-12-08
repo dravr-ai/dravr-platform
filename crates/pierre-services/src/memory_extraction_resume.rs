@@ -34,9 +34,10 @@ use pierre_database::repositories::{ExtractionJobClaim, JobLease, MemoryExtracti
 use pierre_database::RepositoryRegistry;
 use pierre_llm::ChatProvider;
 use tracing::{info, warn};
+use uuid::Uuid;
 
 use crate::advice_capture::AdviceCaptureStrategy;
-use crate::llm_usage_recorder::LlmUsageSink;
+use crate::llm_usage_recorder::{usage_payer, LlmUsageSink};
 use crate::memory_dedup::DedupConfig;
 use crate::memory_extraction::{
     keep_extraction_lease, run_extraction_job, AdviceSink, ExtractionJobPayload,
@@ -113,6 +114,8 @@ pub async fn resume_extraction_jobs(
         memory_repo: Arc::clone(&repos.memory),
         jobs: Arc::clone(&repos.memory_extraction_jobs),
         usage: LlmUsageSink::new(Arc::clone(&repos.llm_usage)),
+        // The sweep runs on the platform's provider, whoever's turn owed it.
+        byo_key: false,
         dedup,
         system_prompt: system_prompt.to_owned(),
         advice: AdviceSink {
@@ -122,7 +125,7 @@ pub async fn resume_extraction_jobs(
     };
     let runs = claimed
         .into_iter()
-        .map(|row| resume_one(&runner, chat_provider, row));
+        .map(|row| resume_one(repos, &runner, chat_provider, row));
     Ok(join_all(runs).await.into_iter().filter(|ran| *ran).count())
 }
 
@@ -159,6 +162,7 @@ async fn prune_run_ledger(repos: &RepositoryRegistry, now_ms: i64) {
 
 /// Run one claimed row; `true` when the job landed.
 async fn resume_one(
+    repos: &RepositoryRegistry,
     runner: &ExtractionJobRunner,
     chat_provider: &ChatProvider,
     row: MemoryExtractionJobRow,
@@ -177,6 +181,11 @@ async fn resume_one(
         // A row recorded before the column existed bills under the tenant its
         // facts are stamped under, as every extraction did then.
         usage_tenant_id: row.usage_tenant_id.unwrap_or(row.tenant_id),
+        // The row records no payer: read it now, as the turn did.
+        payer_user_id: match Uuid::parse_str(&payload.user_id) {
+            Ok(athlete) => usage_payer(repos, athlete).await,
+            Err(_) => None,
+        },
         payload,
         recorded_at: recorded_at(&row),
     };
@@ -270,7 +279,9 @@ pub fn start_memory_extraction_resume(
     advice_strategy: Arc<dyn AdviceCaptureStrategy>,
 ) {
     let Some(chat_provider) = chat_provider else {
-        info!("memory extraction resume not started: no chat provider is wired, so no owed extraction could run");
+        info!(
+            "memory extraction resume not started: no chat provider is wired, so no owed extraction could run"
+        );
         return;
     };
     let ledger = Arc::clone(&repos.worker_runs);

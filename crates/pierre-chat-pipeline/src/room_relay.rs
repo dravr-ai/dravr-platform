@@ -454,6 +454,7 @@ mod tests {
     use pierre_core::models::groups::{
         CoachConsents, GroupDigestMode, GroupRespondMode, GroupRole,
     };
+    use pierre_core::models::PostPurpose;
 
     use super::*;
 
@@ -465,7 +466,10 @@ mod tests {
             !reply_crosses(TurnOrigin::Athlete, true),
             "bug: a Garmin-derived reply would be posted into the group chat"
         );
-        assert!(!reply_crosses(TurnOrigin::Platform, false));
+        assert!(!reply_crosses(
+            TurnOrigin::Platform(PostPurpose::Routine),
+            false
+        ));
     }
 
     fn group(coach: Option<Uuid>, peer_data_sharing: bool) -> CoachingGroup {

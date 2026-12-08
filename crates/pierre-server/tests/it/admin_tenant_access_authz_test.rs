@@ -21,6 +21,7 @@ use common::{create_test_server_resources, generate_test_token};
 use dravr_tronc::dates::Timestamp;
 use helpers::axum_test::AxumTestRequest;
 use pierre_core::models::{ConversationTurnId, InsertLlmUsage, Tenant, TenantId, User, UserStatus};
+use pierre_core::models::{TurnOrigin, UsageAttribution};
 use pierre_core::permissions::UserRole;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_web_admin::WebAdminRoutes;
@@ -110,6 +111,7 @@ async fn seed_usage(resources: &Arc<ServerContext>, tenant_id: &str, user_id: &s
             execution_time_ms: Some(200),
             cost_usd: 0.0,
             call_sequence: None,
+            attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         };
         resources
             .common

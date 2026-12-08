@@ -28,9 +28,12 @@ use std::collections::BTreeSet;
 use std::future::Future;
 use std::time::Instant;
 
-use pierre_core::models::{CallOutcome, ConversationTurnId, DelegatedRead, InsertLlmUsage};
+use pierre_core::models::{
+    CallOutcome, ConversationTurnId, DelegatedRead, InsertLlmUsage, UsageAttribution, UsageOrigin,
+};
 use pierre_core::transport::Transport;
 use pierre_providers::ai_scope;
+use pierre_services::llm_usage_recorder::usage_payer;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -122,6 +125,18 @@ fn read_subject(call: &OutsideCall<'_>) -> Option<Uuid> {
     }
 }
 
+/// The bucket a call reading `subject` for `requester` is charged to
+/// (carnet#2025): the requester's own when it read only them, a coach's when
+/// it read anyone else, since a peer's in-group sharing never reaches an
+/// outside client (carnet#1511).
+fn call_origin(subject: Option<Uuid>, requester: Uuid) -> UsageOrigin {
+    if subject == Some(requester) {
+        UsageOrigin::Athlete
+    } else {
+        UsageOrigin::Coach
+    }
+}
+
 /// Whether a call over `transport` was made by a client outside Dravr's own
 /// surfaces calling a tool directly: an MCP client or an A2A agent.
 const fn is_direct_outside_call(transport: Option<Transport>) -> bool {
@@ -174,7 +189,15 @@ impl UniversalExecutor {
         };
         let tenant_id = tenant.to_string();
         let user_id = call.parties.requester.to_string();
-        let subject = read_subject(&call).map(|subject| subject.to_string());
+        let read = read_subject(&call);
+        let subject = read.map(|subject| subject.to_string());
+        // Charged to the requester's seat.
+        let attribution = UsageAttribution {
+            origin: call_origin(read, call.parties.requester),
+            purpose: None,
+            payer_user_id: usage_payer(self.resources.repos(), call.parties.requester).await,
+            byo_key: false,
+        };
         let impersonator = self
             .support_session
             .as_ref()
@@ -189,6 +212,7 @@ impl UniversalExecutor {
             call.tool_name,
             &tools_called,
             duration_ms,
+            attribution,
         );
         let read = DelegatedRead {
             subject_user_id: subject.as_deref(),
@@ -291,6 +315,28 @@ mod tests {
             read_subject(&call(caller, caller, false, false, BTreeSet::new())),
             Some(caller),
             "bug: a call that read no one else read the caller's own data"
+        );
+    }
+
+    /// A client reading only its own user's data is that user's request; one
+    /// that read anyone else, named or not, read them as their coach.
+    #[test]
+    fn a_call_reading_someone_else_is_charged_as_coach_work() {
+        let (caller, athlete) = (Uuid::new_v4(), Uuid::new_v4());
+        assert_eq!(
+            call_origin(Some(caller), caller),
+            UsageOrigin::Athlete,
+            "bug: a read of the caller's own data is the athlete's"
+        );
+        assert_eq!(
+            call_origin(Some(athlete), caller),
+            UsageOrigin::Coach,
+            "bug: a read of a coached athlete is coach work"
+        );
+        assert_eq!(
+            call_origin(None, caller),
+            UsageOrigin::Coach,
+            "bug: a read of several members is coach work"
         );
     }
 

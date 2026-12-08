@@ -27,6 +27,7 @@ use pierre_core::models::{
     CallOutcome, ConversationTurnId, DelegatedRead, GrantApproval, InsertLlmUsage, OAuth2Client,
     OAuthClientGrant, OutsideReadKind, Tenant, TenantId,
 };
+use pierre_core::models::{TurnOrigin, UsageAttribution};
 use pierre_core::permissions::impersonation::{CallerCredential, CredentialKind};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
@@ -232,6 +233,7 @@ async fn insert_own_read(f: &Fixture, tenant: &str, user: Uuid, tool: &str) {
         tool,
         &tools_called,
         5,
+        UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     );
     let read = DelegatedRead {
         subject_user_id: Some(&user_id),

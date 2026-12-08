@@ -173,7 +173,7 @@ async fn a_dead_tier_behind_a_live_one_is_reported() {
     );
     assert_eq!(secondary_calls.load(Ordering::SeqCst), 0);
 
-    let boot = chain.probe_and_bench_boot_tiers(PER_TIER).await;
+    let boot = chain.probe_and_bench_boot_tiers(PER_TIER, None).await;
 
     assert_eq!(
         boot.probed.len(),
@@ -240,7 +240,7 @@ async fn a_tier_that_answers_with_nothing_is_not_healthy() {
         Scripted::tier("gemini", LlmProviderType::Gemini, Behaviour::Answers("   "));
     let chain = chain(vec![primary, secondary]);
 
-    let boot = chain.probe_and_bench_boot_tiers(PER_TIER).await;
+    let boot = chain.probe_and_bench_boot_tiers(PER_TIER, None).await;
 
     assert_eq!(
         boot.probed[1].outcome,
@@ -268,7 +268,7 @@ async fn the_boot_probe_never_asks_a_tier_that_starts_a_process() {
     );
     let chain = chain(vec![head, sdk, cli]);
 
-    let boot = chain.probe_and_bench_boot_tiers(PER_TIER).await;
+    let boot = chain.probe_and_bench_boot_tiers(PER_TIER, None).await;
 
     assert_eq!(
         sdk_calls.load(Ordering::SeqCst),
@@ -326,7 +326,7 @@ async fn the_boot_probe_skips_a_tier_of_no_kind() {
     );
     let chain = chain(vec![head, untagged]);
 
-    let boot = chain.probe_and_bench_boot_tiers(PER_TIER).await;
+    let boot = chain.probe_and_bench_boot_tiers(PER_TIER, None).await;
 
     assert_eq!(
         head_calls.load(Ordering::SeqCst),
@@ -362,7 +362,7 @@ async fn an_all_http_chain_where_nothing_answers_boots_unhealthy() {
     );
     let chain = chain(vec![head, gemini]);
 
-    let boot = chain.probe_and_bench_boot_tiers(PER_TIER).await;
+    let boot = chain.probe_and_bench_boot_tiers(PER_TIER, None).await;
 
     let BootVerdict::Unhealthy { error } = boot.verdict() else {
         panic!("every tier was asked and none answered");
@@ -382,7 +382,7 @@ async fn a_solo_provider_is_its_own_only_tier() {
         Behaviour::Answers("pong"),
     );
     let boot = ChatProvider::Embacle(solo)
-        .probe_and_bench_boot_tiers(PER_TIER)
+        .probe_and_bench_boot_tiers(PER_TIER, None)
         .await;
     assert_eq!(
         calls.load(Ordering::SeqCst),
@@ -403,7 +403,7 @@ async fn a_solo_provider_is_its_own_only_tier() {
         Behaviour::Answers("pong"),
     );
     let boot = ChatProvider::Embacle(sdk)
-        .probe_and_bench_boot_tiers(PER_TIER)
+        .probe_and_bench_boot_tiers(PER_TIER, None)
         .await;
     assert_eq!(
         sdk_calls.load(Ordering::SeqCst),
@@ -435,7 +435,7 @@ async fn the_boot_tiers_are_asked_concurrently() {
     let chain = chain(vec![head, gemini]);
 
     let started = Instant::now();
-    let boot = chain.probe_and_bench_boot_tiers(PER_TIER).await;
+    let boot = chain.probe_and_bench_boot_tiers(PER_TIER, None).await;
     let took = started.elapsed();
 
     assert!(
@@ -466,7 +466,7 @@ async fn a_tier_past_its_budget_is_a_timeout_and_is_not_benched() {
 
     let started = Instant::now();
     let boot = chain
-        .probe_and_bench_boot_tiers(Duration::from_millis(50))
+        .probe_and_bench_boot_tiers(Duration::from_millis(50), None)
         .await;
 
     assert!(

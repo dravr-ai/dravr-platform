@@ -31,7 +31,7 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum::Router;
-use pierre_core::models::UserStatus;
+use pierre_core::models::{TurnOrigin, UsageAttribution, UserStatus};
 use pierre_core::permissions::UserRole;
 use pierre_database::seed_models::SeedLlmUsageRecord;
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
@@ -111,6 +111,11 @@ impl Console {
                 tool_calls_count: 0,
                 execution_time_ms: 100,
                 created_at: instant(at),
+                attribution: UsageAttribution::for_turn(
+                    TurnOrigin::Athlete,
+                    Some(account.user_id),
+                    false,
+                ),
             })
             .await
             .unwrap();

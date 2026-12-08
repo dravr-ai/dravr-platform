@@ -326,6 +326,7 @@ fn settle(
 mod tests {
     use pierre_contremaitre::messaging_strings::{MessagingStringsRegistry, KEY_SCOPE_REFUSAL};
     use pierre_core::errors::AppError;
+    use pierre_core::models::PostPurpose;
     use pierre_llm::TokenUsage;
     use pierre_tool_runtime::tool_loop_io::ToolSearchCount;
 
@@ -397,7 +398,12 @@ mod tests {
             asks_again(reply, &refusal(), origin, wrote, discovery)
         };
         assert!(
-            !ask(&refused(), TurnOrigin::Platform, false, &unsearched()),
+            !ask(
+                &refused(),
+                TurnOrigin::Platform(PostPurpose::Routine),
+                false,
+                &unsearched()
+            ),
             "a platform turn has nobody waiting on it"
         );
         assert!(

@@ -32,6 +32,7 @@ use pierre_contremaitre::messaging_strings::{
     MessagingStringsRegistry, KEY_REPLY_GARMIN_ATTRIBUTION, KEY_SCIENCE_CHANGE_TRAINING_LOAD,
 };
 use pierre_core::errors::AppError;
+use pierre_core::models::UsageAttribution;
 use pierre_core::models::{
     Activity, ActivityBuilder, ConversationTurnId, PostPurpose, SportType, Tenant, TenantId, User,
     UserPhysiologicalProfile, UserStatus,
@@ -350,6 +351,7 @@ async fn served_reply_in(
         grant: OAuthScope::self_grant(),
         role: CallerRole::resolve(&resources.common.repos, user_id).await,
         served_outside: false,
+        usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     };
     let profile = SurfaceProfile::resolve(&SurfaceRequest {
         surface: SurfaceId::Web,

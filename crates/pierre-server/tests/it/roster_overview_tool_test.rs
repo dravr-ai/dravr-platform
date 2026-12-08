@@ -33,6 +33,7 @@ mod roster_overview_tests {
     use pierre_core::models::groups::{
         CoachConsents, CoachingGroup, GroupDigestMode, GroupMember, GroupRespondMode, GroupRole,
     };
+    use pierre_core::models::UsageAttribution;
     use pierre_core::models::{
         Activity, ActivityBuilder, ConnectionType, ConversationTurnId, SportType, Tenant, TenantId,
         User, UserStatus,
@@ -475,6 +476,7 @@ mod roster_overview_tests {
             // The role the web route resolves for the coach's turn.
             role: CallerRole::resolve(&resources.common.repos, coach.user).await,
             served_outside: false,
+            usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         };
         let ctx = resources.chat_pipeline_context();
         ai_scope::serve_over(

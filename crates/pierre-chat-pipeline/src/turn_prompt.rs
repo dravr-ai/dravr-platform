@@ -14,6 +14,7 @@ use tracing::warn;
 
 use crate::context::ChatPipelineContext;
 use crate::hooks::PipelineHooks;
+use crate::recorders::usage_sink;
 use crate::room_relay;
 use crate::stages::persistence::{load_stored_question, resolve_turn_prompt};
 use crate::surface_profile::SurfaceProfile;
@@ -107,7 +108,12 @@ fn ask_of(turn_id: ConversationTurnId, origin: TurnOrigin, message_id: &str) -> 
 /// Returns [`ErrorCode::ResourceUnavailable`] naming the provider the probe
 /// found down.
 async fn refuse_when_llm_unhealthy(ctx: &ChatPipelineContext) -> AppResult<()> {
-    recover_if_due(&ctx.llm_health, ctx.chat_provider.as_ref()).await;
+    recover_if_due(
+        &ctx.llm_health,
+        ctx.chat_provider.as_ref(),
+        &usage_sink(ctx),
+    )
+    .await;
     let snapshot = ctx.llm_health.snapshot().await;
     if !matches!(snapshot.status, LlmHealthStatus::Unhealthy) {
         return Ok(());
@@ -130,6 +136,7 @@ async fn refuse_when_llm_unhealthy(ctx: &ChatPipelineContext) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pierre_core::models::PostPurpose;
     use uuid::Uuid;
 
     #[test]
@@ -150,7 +157,7 @@ mod tests {
     fn a_platform_composed_turn_names_no_message() {
         let ask = ask_of(
             ConversationTurnId(Uuid::new_v4()),
-            TurnOrigin::Platform,
+            TurnOrigin::Platform(PostPurpose::CheckIn),
             "draft",
         );
         assert_eq!(

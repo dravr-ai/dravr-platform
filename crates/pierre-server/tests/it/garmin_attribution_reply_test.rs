@@ -41,6 +41,7 @@ use pierre_contremaitre::messaging_strings::{
     MessagingStringsRegistry, KEY_REPLY_GARMIN_ATTRIBUTION,
 };
 use pierre_core::errors::AppError;
+use pierre_core::models::UsageAttribution;
 use pierre_core::models::{
     ActivityBuilder, AddMessageParams, ConnectionType, ConversationSubject, ConversationTurnId,
     SportType, TenantId,
@@ -313,18 +314,20 @@ async fn served_reply(
         grant: OAuthScope::self_grant(),
         role: CallerRole::default(),
         served_outside: false,
+        usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     };
     let ctx = resources.chat_pipeline_context();
     // Tracked the way `turn_service::execute`, the only caller of `run`,
     // tracks every turn (carnet#769), over the web app its profile names
-    // (carnet#724).
-    let envelope = ai_scope::serve_over(
+    // (carnet#724). Pinned to the heap: inline, the turn's future pushes every
+    // test awaiting this helper past clippy's `large_futures` budget.
+    let envelope = Box::pin(ai_scope::serve_over(
         Transport::WebApp,
         ai_scope::tracking(
             Provenance::new(),
             pierre_chat_pipeline::run(&ctx, input, &web_profile(), &PipelineHooks::none()),
         ),
-    )
+    ))
     .await
     .expect("the turn is served");
 

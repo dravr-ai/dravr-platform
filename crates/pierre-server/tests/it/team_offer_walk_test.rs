@@ -16,6 +16,7 @@
 
 use crate::common;
 use crate::helpers;
+use pierre_core::models::UsageAttribution;
 use pierre_core::permissions::scopes::OAuthScope;
 
 use std::sync::Arc;
@@ -253,6 +254,7 @@ impl Fixture {
             grant: OAuthScope::self_grant(),
             role: CallerRole::default(),
             served_outside: false,
+            usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         };
         let profile = SurfaceProfile::resolve(&SurfaceRequest {
             surface: SurfaceId::Web,

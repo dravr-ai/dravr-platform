@@ -386,8 +386,8 @@ pub use subscription::{Subscription, SubscriptionStatus};
 pub use usage::{
     CallOutcome, DelegatedRead, InsertLlmUsage, JwtMonthlyUsage, JwtUsage, LlmUsageAggregateRow,
     LlmUsageDailyRow, LlmUsageRecord, MonthlyLimitOverride, OutsideRead, OutsideReadKind,
-    RequestLog, ToolUsage, UsageCounterRecord, WindowUsage, DIRECT_TOOL_CALL_TYPE,
-    TURN_SUMMARY_CALL_TYPE,
+    RequestLog, ToolUsage, TurnSummary, UsageAttribution, UsageCounterRecord, UsageOrigin,
+    WindowUsage, DIRECT_TOOL_CALL_TYPE, TURN_SUMMARY_CALL_TYPE,
 };
 
 /// An agent package's training artefacts — flavour, skeleton, workouts — beside its prompt

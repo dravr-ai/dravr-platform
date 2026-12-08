@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use pierre_core::models::{TurnOrigin, UsageAttribution};
 use pierre_core::transport::TransportPolicy;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -270,6 +271,7 @@ async fn compaction_cycle_summarizes_persists_and_reconstructs() {
         Some(conversation.id.clone()),
         summary_turn,
         LlmStage::CompactionSummary.call_type(),
+        UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     ));
 
     // --- Act: run the compactor over the assembled prompt. ---

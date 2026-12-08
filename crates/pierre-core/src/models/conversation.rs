@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::models::agents::AgentCategory;
 use crate::models::check_in_answer::CheckInCard;
+use crate::models::platform_post::PostPurpose;
 use crate::models::room_quote::RoomQuote;
 use crate::models::tenant::TenantId;
 use crate::transport::TransportPolicy;
@@ -34,10 +35,13 @@ use crate::transport::TransportPolicy;
 pub enum TurnOrigin {
     /// The athlete sent this message. It is persisted as their turn.
     Athlete,
-    /// The platform composed this prompt — a completed backfill re-asking the
-    /// athlete's own earlier question, say. Nothing is written as the
-    /// athlete's; only the reply is persisted, because the reply is real.
-    Platform,
+    /// The platform composed this prompt, for the purpose it names — a
+    /// completed backfill re-asking the athlete's own earlier question, say.
+    ///
+    /// Nothing is written as the athlete's; only the reply is persisted,
+    /// because the reply is real. The purpose is what the turn's LLM calls are
+    /// charged to in `llm_usage` (carnet#2025).
+    Platform(PostPurpose),
 }
 
 impl TurnOrigin {

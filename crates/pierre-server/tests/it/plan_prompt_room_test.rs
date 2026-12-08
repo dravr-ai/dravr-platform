@@ -21,6 +21,7 @@
 //! prompt it was sent, or calls one tool and then answers in prose.
 
 use crate::helpers;
+use pierre_core::models::UsageAttribution;
 use pierre_core::permissions::scopes::OAuthScope;
 
 use pierre_core::transport::TransportPolicy;
@@ -309,6 +310,7 @@ fn turn(conversation_id: &str, user: Uuid, tenant: TenantId, is_direct_message: 
         grant: OAuthScope::self_grant(),
         role: CallerRole::default(),
         served_outside: false,
+        usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     }
 }
 

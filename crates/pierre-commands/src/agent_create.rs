@@ -30,8 +30,8 @@ use pierre_core::models::agents::{Agent, AgentCategory, CreateAgentRequest};
 use pierre_core::usage_log::{self, LimitHit};
 use pierre_database::repositories::{PendingAgentDraft, AGENT_PROPOSAL_ACTION};
 use pierre_services::agent_generation::{
-    agent_quota, conversation_excerpt, propose_agent, resolve_chat_provider, AgentProposal,
-    ExcerptRequest, DEFAULT_MAX_MESSAGES,
+    agent_quota, conversation_excerpt, proposal_recorder, propose_agent, resolve_chat_provider,
+    AgentProposal, ExcerptRequest, DEFAULT_MAX_MESSAGES,
 };
 use serde::{Deserialize, Serialize};
 use tracing::info;
@@ -163,7 +163,15 @@ async fn propose(ctx: &PlatformCommandContext) -> Result<CommandResponse, AppErr
         )));
     };
     let provider = resolve_chat_provider(ctx.ctx.chat_provider(), ctx.ctx.llm_provider())?;
-    let proposal = propose_agent(&provider, &ctx.ctx.agent_generation_prompt(), &excerpt).await?;
+    // The athlete's own tenant, where every row of their usage is written.
+    let recorder = proposal_recorder(ctx.ctx.repos(), ctx.tenant_id, &request).await;
+    let proposal = propose_agent(
+        &provider,
+        &ctx.ctx.agent_generation_prompt(),
+        &excerpt,
+        &recorder,
+    )
+    .await?;
 
     let tags = proposal.tags.join(", ");
     let body_args = [

@@ -8,7 +8,9 @@
 //!
 //! Each post the platform makes on its own initiative is claimed under its
 //! purpose in `platform_post_claims`, so one definition serves the workers
-//! that take the claim and every reader that asks when that post landed.
+//! that take the claim and every reader that asks when that post landed. The
+//! same purpose is what the post's LLM calls are charged to in `llm_usage`
+//! (carnet#2025), the one post that takes no claim included.
 
 /// What a platform post is for: the key its claim is taken under.
 ///
@@ -48,6 +50,13 @@ pub enum PostPurpose {
     /// reminds once; the routine engine's daily cap leaves it out of its
     /// count, as it does an announcement.
     SilenceReminder,
+    /// The answer to the athlete's own question a background read held up,
+    /// re-asked once its data landed.
+    ///
+    /// Not claimed: the backfill that held the question up answers it once.
+    /// Named so the turn's usage rows and the notices delivering it say what
+    /// it was.
+    BackfillComplete,
 }
 
 impl PostPurpose {
@@ -69,6 +78,7 @@ impl PostPurpose {
             Self::RoutineAboutAthlete => "routine_about_athlete",
             Self::Announcement => "announcement",
             Self::SilenceReminder => "silence_reminder",
+            Self::BackfillComplete => "backfill_complete",
         }
     }
 }

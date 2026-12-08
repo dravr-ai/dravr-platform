@@ -33,6 +33,7 @@ use pierre_core::llm::{
     ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, StreamChunk,
 };
 use pierre_core::models::ConnectionType;
+use pierre_core::models::PostPurpose;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::services::platform_post::{
     PipelinePlatformPost, PlatformPost, PlatformPostRequest, PostAccess, PostSurface,
@@ -191,6 +192,7 @@ async fn a_platform_posts_turn_runs_its_tool_round_in_background() {
             tenant_id,
             conversation_id: &conversation_id,
             surface: PostSurface::InApp,
+            purpose: PostPurpose::Routine,
             locale: "en",
             prompt: "Tell the athlete what their recovery says about this week.",
             access: PostAccess::Owner,

@@ -21,7 +21,7 @@ use common::{create_test_server_resources, create_test_user_with_plan, init_serv
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
 use pierre_auth::auth::{AuthMethod, AuthResult};
 use pierre_core::admin::scope::AdminScope;
-use pierre_core::models::TenantId;
+use pierre_core::models::{TenantId, TurnOrigin, UsageAttribution};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_database::seed_models::SeedLlmUsageRecord;
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -118,6 +118,11 @@ impl AnalyticsFixture {
                     tool_calls_count: 0,
                     execution_time_ms: day.execution_time_ms,
                     created_at,
+                    attribution: UsageAttribution::for_turn(
+                        TurnOrigin::Athlete,
+                        Some(user_id),
+                        false,
+                    ),
                 };
                 resources
                     .common

@@ -86,6 +86,7 @@ mod command_welcome;
 mod frames;
 mod outside_turn;
 mod suggestion_tap;
+mod usage_charge;
 
 use command_welcome::{answering_before, welcome_if_bound};
 use frames::{localized_run, tracked_turn};
@@ -559,9 +560,16 @@ async fn execute_turn(
     }
 
     let mut ctx_for_turn = ctx.clone();
-    if let Some(provider) =
-        byo_provider::resolve_byo_chat_provider(ctx, request.tool_tenant_id, request.user_id).await
-    {
+    let byo_provider =
+        byo_provider::resolve_byo_chat_provider(ctx, request.tool_tenant_id, request.user_id).await;
+    let usage = Box::pin(usage_charge::turn_usage(
+        ctx,
+        &request,
+        conversation.as_ref(),
+        byo_provider.is_some(),
+    ))
+    .await;
+    if let Some(provider) = byo_provider {
         ctx_for_turn.chat_provider = Some(provider);
     }
 
@@ -569,7 +577,8 @@ async fn execute_turn(
     // stored preference: the reply answers in the language of the question
     // (carnet#825), and every platform string this turn renders has to match
     // it. When no local detector can tell, the turn's own provider is asked,
-    // and that call writes its own `llm_usage` row on the turn.
+    // and that call writes its own `llm_usage` row on the turn, under the
+    // athlete's tenant like every other.
     let classifier_provider = chat_provider_from_resources_arc(
         ctx_for_turn.chat_provider.as_ref(),
         ctx_for_turn.llm_provider.as_ref(),
@@ -577,11 +586,12 @@ async fn execute_turn(
     .ok();
     let classification_recorder: Arc<dyn LlmCallRecorder> = Arc::new(UsageRepoCallRecorder::new(
         usage_sink(ctx),
-        request.conversation_tenant_id.to_string(),
+        request.tool_tenant_id.to_string(),
         user_id_str.clone(),
         Some(request.conversation_id.clone()),
         request.turn_id,
         LlmStage::LanguageClassification.call_type(),
+        usage,
     ));
     let classification_prompt = ctx.prompt_registry.language_classification_prompt();
     let classifier = classifier_provider
@@ -636,6 +646,7 @@ async fn execute_turn(
         // Read once, so the turn's catalogue and its calls agree (carnet#1511).
         role: CallerRole::resolve(&ctx.repos, request.user_id).await,
         served_outside: outside,
+        usage,
     };
 
     // Every tool the turn dispatches renders in the language the turn

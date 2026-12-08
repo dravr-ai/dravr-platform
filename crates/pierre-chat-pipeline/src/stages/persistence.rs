@@ -40,7 +40,6 @@
 //! stays unread until the athlete opens the thread, and it is one athlete's
 //! own coaching, never a room's.
 
-use pierre_core::models::AddMessageParams;
 use pierre_core::transport::{Transport, TransportPolicy};
 use pierre_database::database::repositories::ChatRepository;
 use pierre_database::database::{ConversationRecord, MessageRecord};
@@ -55,7 +54,7 @@ use crate::turn_stop::question_blocks;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::groups::{NewGroupTranscriptEntry, TranscriptOrigin, TranscriptSpeaker};
-use pierre_core::models::{CarriedRead, RoomQuote, TenantId, TurnOrigin};
+use pierre_core::models::{AddMessageParams, CarriedRead, RoomQuote, TenantId, TurnOrigin};
 use pierre_core::uuid_utils::parse_uuid;
 use tracing::warn;
 use uuid::Uuid;
@@ -923,7 +922,7 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
 
         use async_trait::async_trait;
-        use pierre_core::models::{ConversationTurnId, InputSource};
+        use pierre_core::models::{ConversationTurnId, InputSource, UsageAttribution};
         use pierre_database::backends::factory::Database;
         use pierre_database::repositories::{ReplyFence, ResumableTurnRow, TurnClaim, TurnLease};
         use pierre_test_support::db::create_test_db;
@@ -1158,6 +1157,7 @@ mod tests {
                 grant: Vec::new(),
                 role: CallerRole::default(),
                 served_outside: false,
+                usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
             }
         }
 

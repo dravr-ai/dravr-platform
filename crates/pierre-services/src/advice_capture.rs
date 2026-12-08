@@ -470,7 +470,7 @@ mod tests {
         ChatRequest as CoreChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider,
         StreamChunk, TokenUsage,
     };
-    use pierre_core::models::ConversationTurnId;
+    use pierre_core::models::{ConversationTurnId, UsageAttribution};
     use pierre_database::RepositoryRegistry;
     use pierre_test_support::db::create_test_db;
 
@@ -579,6 +579,7 @@ mod tests {
             None,
             ConversationTurnId::new(),
             LlmStage::AdviceCapture.call_type(),
+            UsageAttribution::background(LlmStage::AdviceCapture.call_type(), None),
         ))
     }
 

@@ -66,6 +66,7 @@ use pierre_contremaitre::messaging_strings::{
     KEY_ROUTINES_CARD_WHO_ATHLETE, KEY_ROUTINES_CARD_WHO_ROSTER,
 };
 use pierre_core::models::messaging::{ChannelType, MessageContent};
+use pierre_core::models::PostPurpose;
 use pierre_core::models::{
     ActivityFilter, CarriedRead, ConversationSubject, ConversationTurnId, CustomDraft,
     CustomRoutine, Review, Routine, RoutineKind, RoutineScope, RoutineState, RoutineTrigger,
@@ -788,7 +789,7 @@ async fn a_routines_own_turn_cannot_draft_a_routine() {
     run(
         &desk,
         Sent {
-            origin: TurnOrigin::Platform,
+            origin: TurnOrigin::Platform(PostPurpose::Routine),
             ..Sent::by(&owner, "Run my routine now: «Review my week.»")
         },
     )

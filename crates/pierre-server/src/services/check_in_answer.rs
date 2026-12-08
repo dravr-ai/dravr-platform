@@ -52,7 +52,7 @@ use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::groups::CoachingGroup;
 use pierre_core::models::{
     AddMessageParams, CheckInAnswer, CheckInAnswerKind, CheckInCard, CheckInPause, Energy, Legs,
-    PainLevel, PersistedReplyBlock, User,
+    PainLevel, PersistedReplyBlock, PostPurpose, User,
 };
 use pierre_core::transport::TransportPolicy;
 use pierre_database::repositories::{AnswerEdit, CardText, NewCheckInAnswer, StoredCheckInAnswer};
@@ -179,7 +179,7 @@ pub(crate) async fn edit_check_in_answer(
             return Err(AppError::new(
                 ErrorCode::ResourceLocked,
                 "the check-in answer can no longer be changed: its 15 minutes are over",
-            ))
+            ));
         }
         AnswerEdit::NotFound => return Err(AppError::not_found("check-in answer")),
     };
@@ -241,6 +241,8 @@ pub(crate) async fn propose_for_answer(
             tenant_id: athlete.tenant_id,
             conversation_id,
             surface: PostSurface::InApp,
+            // The day's check-in, answered: its proposal is the check-in's.
+            purpose: PostPurpose::CheckIn,
             locale: &locale,
             prompt: &prompt,
             access: PostAccess::SuggestOnly,

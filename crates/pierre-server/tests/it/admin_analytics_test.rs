@@ -22,6 +22,7 @@ use dravr_tronc::dates::Timestamp;
 use helpers::axum_test::AxumTestRequest;
 use pierre_core::models::{AddMessageParams, ConversationTurnId, InsertLlmUsage, TenantId};
 use pierre_core::models::{Tenant, User, UserStatus};
+use pierre_core::models::{TurnOrigin, UsageAttribution};
 use pierre_core::permissions::UserRole;
 use pierre_core::transport::TransportPolicy;
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -169,6 +170,7 @@ async fn seed_llm_usage(
             execution_time_ms: Some(200 + (offset * 50)),
             cost_usd: 0.0,
             call_sequence: None,
+            attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         };
         resources
             .common
@@ -479,6 +481,7 @@ fn priced_call<'a>(
         execution_time_ms: Some(200),
         cost_usd: 0.0,
         call_sequence: Some(1),
+        attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     }
 }
 
@@ -527,6 +530,7 @@ async fn test_recent_activity_cost_is_the_sum_of_every_call_today() -> Result<()
         "get_activities",
         "[\"get_activities\"]",
         40,
+        UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
     ))
     .await?;
     assert!(expected > 0.0, "the seeded models must be priced");
@@ -674,6 +678,7 @@ async fn test_recent_activity_llm_call_carries_cache_tokens() -> Result<()> {
             execution_time_ms: Some(900),
             cost_usd: 0.0,
             call_sequence: None,
+            attribution: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
         })
         .await?;
 

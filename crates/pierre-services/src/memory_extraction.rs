@@ -41,7 +41,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{ConversationTurnId, Pillar, TenantId};
+use pierre_core::models::{ConversationTurnId, Pillar, TenantId, UsageAttribution};
 use pierre_database::repositories::{
     HarnessMemoryRepository, MergeUserFactParams, UpsertUserFactParams,
 };
@@ -55,6 +55,7 @@ use pierre_providers::ai_scope;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 use tracing::{debug, error, info, warn};
+use uuid::Uuid;
 
 use crate::llm_usage_recorder::{LlmUsageSink, UsageRepoCallRecorder};
 use crate::memory_dedup::{
@@ -987,12 +988,15 @@ pub struct ExtractionJobPayload {
 
 impl ExtractionJobPayload {
     /// The `llm_usage` recorder for this job's `stage` call, billed under
-    /// `usage_tenant_id`.
+    /// `usage_tenant_id` as background work charged to `payer`, on the
+    /// athlete's own key when `byo_key` (carnet#2025).
     fn recorder(
         &self,
         usage: &LlmUsageSink,
         usage_tenant_id: TenantId,
         stage: LlmStage,
+        payer: Option<Uuid>,
+        byo_key: bool,
     ) -> Arc<dyn LlmCallRecorder> {
         Arc::new(UsageRepoCallRecorder::new(
             usage.clone(),
@@ -1001,6 +1005,10 @@ impl ExtractionJobPayload {
             self.conversation_id.clone(),
             self.turn_id.unwrap_or_else(ConversationTurnId::nil),
             stage.call_type(),
+            UsageAttribution {
+                byo_key,
+                ..UsageAttribution::background(stage.call_type(), payer)
+            },
         ))
     }
 
@@ -1040,11 +1048,15 @@ impl ExtractionJobPayload {
 pub struct SpawnedExtractionRequest {
     /// Tenant the facts are stamped under.
     pub tenant_id: TenantId,
-    /// Tenant the extraction's `llm_usage` row is billed under: the
-    /// conversation's, so the turn's cost is the sum of rows under one tenant.
-    /// It differs from [`Self::tenant_id`] on a guided answer in a shared
-    /// room, whose facts go to the athlete's own tenant.
+    /// Tenant the extraction's `llm_usage` row is billed under: the athlete's
+    /// own, which every row of the turn is written under (carnet#2025), so the
+    /// turn's cost is the sum of rows under one tenant.
     pub usage_tenant_id: TenantId,
+    /// The seat that pays for the job's calls
+    /// ([`usage_payer`](crate::llm_usage_recorder::usage_payer), carnet#2025):
+    /// the turn's, read once for the turn; the resume sweep reads it again
+    /// when it takes the row over. Not recorded on the job row.
+    pub payer_user_id: Option<Uuid>,
     /// The extraction itself, as the job row records it.
     pub payload: ExtractionJobPayload,
     /// When the turn came to owe the job: the row's creation stamp, and the

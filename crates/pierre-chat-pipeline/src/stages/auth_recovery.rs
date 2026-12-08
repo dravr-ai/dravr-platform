@@ -837,7 +837,7 @@ mod tests {
     use pierre_contremaitre::messaging_strings::{
         MessagingStringsRegistry, KEY_REPLY_GARMIN_ATTRIBUTION,
     };
-    use pierre_core::models::TurnOrigin;
+    use pierre_core::models::{PostPurpose, TurnOrigin};
 
     use super::with_posted_offer;
     use crate::reconnect::ReconnectPrompt;
@@ -859,7 +859,7 @@ mod tests {
         let line = strings.get(KEY_REPLY_GARMIN_ATTRIBUTION, "en");
         let posted = with_posted_offer(
             &strings,
-            TurnOrigin::Platform,
+            TurnOrigin::Platform(PostPurpose::Routine),
             format!("Good week.\n\n{line}"),
             Some(&offer()),
         );

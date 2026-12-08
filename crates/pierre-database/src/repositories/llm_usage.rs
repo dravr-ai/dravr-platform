@@ -113,21 +113,33 @@ macro_rules! llm_usage_read_columns {
     };
 }
 
-/// One LLM call.
+/// The columns every insert writes after [`llm_usage_columns!`]: who the row
+/// is charged to and why (carnet#2025), from the row's
+/// [`UsageAttribution`](pierre_core::models::UsageAttribution).
+macro_rules! llm_usage_attribution_columns {
+    () => {
+        ", origin, purpose, payer_user_id, byo_key"
+    };
+}
+
+/// One LLM call, with its attribution as `$22`..`$25`.
 pub(crate) const INSERT_LLM_USAGE_SQL: &str = concat!(
     "INSERT INTO llm_usage (",
     llm_usage_columns!(),
-    ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)"
+    llm_usage_attribution_columns!(),
+    ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)"
 );
 
 /// An outside caller's read (a direct tool call, an agent turn's summary),
 /// with what it read and through what (carnet#1543): [`INSERT_LLM_USAGE_SQL`]'s
-/// columns, then the five the owner feed reads and the read's outcome.
+/// columns and attribution, then the five the owner feed reads and the read's
+/// outcome.
 pub(crate) const INSERT_DELEGATED_USAGE_SQL: &str = concat!(
     "INSERT INTO llm_usage (",
     llm_usage_columns!(),
+    llm_usage_attribution_columns!(),
     ", subject_user_id, client_id, credential_kind, transport, impersonator_user_id, outcome",
-    ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)"
+    ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)"
 );
 
 /// The athlete's own data read by outside callers under one tenant since `$4`,
@@ -498,6 +510,15 @@ macro_rules! impl_llm_usage_repository {
                     .bind(params.call_sequence.map(call_sequence_column))
                     .bind(now)
                     .bind(params.cached_write_1h_tokens)
+                    .bind(params.attribution.origin.as_str())
+                    .bind(params.attribution.purpose)
+                    .bind(
+                        params
+                            .attribution
+                            .payer_user_id
+                            .map(|payer| payer.to_string()),
+                    )
+                    .bind(params.attribution.byo_key)
                     .execute(self.pool())
                     .await
                     .map_err(|e| AppError::database(format!("Failed to insert LLM usage: {e}")))?;
@@ -557,6 +578,15 @@ macro_rules! impl_llm_usage_repository {
                     .bind(params.call_sequence.map(call_sequence_column))
                     .bind(recorded_at())
                     .bind(params.cached_write_1h_tokens)
+                    .bind(params.attribution.origin.as_str())
+                    .bind(params.attribution.purpose)
+                    .bind(
+                        params
+                            .attribution
+                            .payer_user_id
+                            .map(|payer| payer.to_string()),
+                    )
+                    .bind(params.attribution.byo_key)
                     .bind(read.subject_user_id)
                     .bind(read.client_id)
                     .bind(read.credential)

@@ -27,6 +27,7 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum::Router;
+use pierre_core::models::{TurnOrigin, UsageAttribution};
 use pierre_core::permissions::UserRole;
 use pierre_database::backends::factory::DatabaseBackend;
 use pierre_database::repositories::{AuditOutcome, AuditSource, NewAuditEvent};
@@ -317,6 +318,11 @@ async fn the_dashboard_series_counts_each_call_on_its_utc_day() {
                     tool_calls_count: 0,
                     execution_time_ms: 100,
                     created_at: instant(&at),
+                    attribution: UsageAttribution::for_turn(
+                        TurnOrigin::Athlete,
+                        Some(console.admin.user_id),
+                        false,
+                    ),
                 })
                 .await
                 .unwrap();

@@ -22,6 +22,7 @@
 
 use crate::common;
 use crate::helpers;
+use pierre_core::models::PostPurpose;
 use pierre_core::permissions::scopes::OAuthScope;
 
 use pierre_core::transport::Transport;
@@ -254,7 +255,11 @@ async fn a_platform_turn_writes_no_message_the_athlete_never_sent() {
 
     let served = pierre_chat_pipeline::execute(
         &ctx,
-        request(&fx, TurnOrigin::Platform, "montre-moi mes sorties de 2022"),
+        request(
+            &fx,
+            TurnOrigin::Platform(PostPurpose::BackfillComplete),
+            "montre-moi mes sorties de 2022",
+        ),
         &web_profile(),
     )
     .await
@@ -304,7 +309,7 @@ async fn the_model_still_receives_a_platform_prompt_it_has_no_row_for() {
         &ctx,
         request(
             &fx,
-            TurnOrigin::Platform,
+            TurnOrigin::Platform(PostPurpose::BackfillComplete),
             "montre-moi mes sorties de 2022, l'historique est prêt",
         ),
         &web_profile(),
@@ -377,7 +382,11 @@ async fn a_platform_turn_reports_its_origin_as_platform() {
         &ctx,
         TurnRequest {
             input_source: InputSource::Draft,
-            ..request(&fx, TurnOrigin::Platform, "montre-moi mes sorties de 2022")
+            ..request(
+                &fx,
+                TurnOrigin::Platform(PostPurpose::BackfillComplete),
+                "montre-moi mes sorties de 2022",
+            )
         },
         &web_profile(),
     )
@@ -418,7 +427,11 @@ async fn a_withheld_platform_turn_spends_none_of_the_athletes_allowance() {
 
     let served = pierre_chat_pipeline::execute(
         &ctx,
-        request(&fx, TurnOrigin::Platform, "montre-moi mes sorties de 2022"),
+        request(
+            &fx,
+            TurnOrigin::Platform(PostPurpose::BackfillComplete),
+            "montre-moi mes sorties de 2022",
+        ),
         &web_profile(),
     )
     .await

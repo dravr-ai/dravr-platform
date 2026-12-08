@@ -17,6 +17,7 @@ use pierre_llm::stage::LlmStage;
 use pierre_llm::ChatProvider;
 use tokio::task::JoinHandle;
 use tracing::{debug, error};
+use uuid::Uuid;
 
 use super::ledger::{
     finish_extraction_job, keep_extraction_lease, record_extraction_job, record_extraction_run,
@@ -54,6 +55,10 @@ pub struct ExtractionJobRunner {
     pub jobs: Arc<dyn MemoryExtractionJobRepository>,
     /// Where each LLM call's `llm_usage` row is written.
     pub usage: LlmUsageSink,
+    /// The provider the job runs on is the athlete's own key: a turn's job
+    /// runs on the turn's provider, theirs when they brought one; the resume
+    /// sweep runs on the platform's.
+    pub byo_key: bool,
     /// The de-dup tunables the facts are written under.
     pub dedup: DedupConfig,
     /// The memory-extraction system prompt.
@@ -118,7 +123,8 @@ impl ExtractionJobPayload {
 ///
 /// Each call writes its own `llm_usage` row through the runner's sink, typed
 /// [`LlmStage::MemoryExtraction`] or [`LlmStage::AdviceCapture`], keyed on
-/// the payload's turn and billed under the job's usage tenant.
+/// the payload's turn, billed under the job's usage tenant and charged as
+/// background work to the seat paying for the athlete's usage.
 pub async fn run_extraction_job(
     runner: &ExtractionJobRunner,
     chat_provider: &ChatProvider,
@@ -130,10 +136,13 @@ pub async fn run_extraction_job(
             "memory extraction permits are closed; the process is shutting down",
         )
     })?;
+    let payer = job.payer_user_id;
     let recorder = job.payload.recorder(
         &runner.usage,
         job.usage_tenant_id,
         LlmStage::MemoryExtraction,
+        payer,
+        runner.byo_key,
     );
     let result = extract_and_count(
         runner.memory_repo.as_ref(),
@@ -145,7 +154,7 @@ pub async fn run_extraction_job(
     .await;
     let advice = match &result {
         Ok(run) if run.lost_writes == 0 && job.payload.capture_advice => {
-            Some(capture_owed_advice(runner, chat_provider, job, lease).await)
+            Some(capture_owed_advice(runner, chat_provider, job, lease, payer).await)
         }
         _ => None,
     };
@@ -164,17 +173,22 @@ pub async fn run_extraction_job(
 }
 
 /// The job's advice step: capture the reply's advice and file it while the
-/// job's lease still holds.
+/// job's `lease` still holds, its call charged to `payer`.
 async fn capture_owed_advice(
     runner: &ExtractionJobRunner,
     chat_provider: &ChatProvider,
     job: &SpawnedExtractionRequest,
     lease: Option<&JobLease>,
+    payer: Option<Uuid>,
 ) -> AppResult<usize> {
     let turn = job.payload.captured_turn(job.tenant_id, job.recorded_at);
-    let recorder =
-        job.payload
-            .recorder(&runner.usage, job.usage_tenant_id, LlmStage::AdviceCapture);
+    let recorder = job.payload.recorder(
+        &runner.usage,
+        job.usage_tenant_id,
+        LlmStage::AdviceCapture,
+        payer,
+        runner.byo_key,
+    );
     let jobs = runner.jobs.as_ref();
     let fence = async move {
         let Some(lease) = lease else {
