@@ -421,6 +421,7 @@ hosted.common.emailOrUsernameLabel
 hosted.common.extensionInstalled
 hosted.common.extensionStepBody
 hosted.common.installExtension
+hosted.common.installExtensionFor
 hosted.common.linkedFrom
 hosted.common.loading
 hosted.common.logIn

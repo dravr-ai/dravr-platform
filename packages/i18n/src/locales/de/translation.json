@@ -795,6 +795,7 @@
     "confirmRevokeAlwaysAllowedApp": "Zugriff für „{{app}}“ widerrufen? Sie erlauben sie immer, daher verlängert Dravr ihren Zugriff bei der nächsten Verbindung. Erlauben Sie sie nicht mehr immer, um auch das zu beenden.",
     "signInExtensionStepBody": "Das hat nicht geklappt. Die Dravr-Erweiterung meldet dich auf der Seite von {{provider}} in diesem Browser an und übergibt die Sitzung an Dravr.",
     "installSigninExtension": "Dravr-Erweiterung hinzufügen",
+    "installSigninExtensionFor": "Dravr-Erweiterung für {{browser}} installieren",
     "signinExtensionInstalled": "Ich habe sie hinzugefügt",
     "signInProviderPageStepBody": "Das hat nicht geklappt. Melde dich stattdessen direkt hier in der App auf der Seite von {{provider}} an."
   },
@@ -3024,6 +3025,7 @@
       "extensionStepBody": "Das hat nicht geklappt. Die Dravr-Erweiterung meldet dich auf der Seite von {0} in diesem Browser an und übergibt die Sitzung an Dravr.",
       "signInOnProviderPage": "Auf der Seite von {0} anmelden",
       "installExtension": "Dravr-Erweiterung hinzufügen",
+      "installExtensionFor": "Dravr-Erweiterung für {0} installieren",
       "extensionInstalled": "Ich habe sie hinzugefügt",
       "continueWithProvider": "Weiter mit {0}"
     },

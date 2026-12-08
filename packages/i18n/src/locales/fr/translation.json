@@ -795,6 +795,7 @@
     "confirmRevokeAlwaysAllowedApp": "Révoquer l'accès de « {{app}} » ? Vous l’autorisez toujours : Dravr renouvellera son accès à sa prochaine connexion. Ne l’autorisez plus toujours pour y mettre fin aussi.",
     "signInExtensionStepBody": "Ça n'a pas marché. L'extension Dravr te connecte sur la page de {{provider}}, dans ce navigateur, et transmet la session à Dravr.",
     "installSigninExtension": "Ajouter l'extension Dravr",
+    "installSigninExtensionFor": "Installer l'extension Dravr pour {{browser}}",
     "signinExtensionInstalled": "C'est fait, je l'ai ajoutée",
     "signInProviderPageStepBody": "Ça n'a pas marché. Connecte-toi plutôt sur la page de {{provider}}, directement dans l'app."
   },
@@ -3024,6 +3025,7 @@
       "extensionStepBody": "Ça n'a pas marché. L'extension Dravr te connecte sur la page de {0}, dans ce navigateur, et transmet la session à Dravr.",
       "signInOnProviderPage": "Se connecter sur la page de {0}",
       "installExtension": "Ajouter l'extension Dravr",
+      "installExtensionFor": "Installer l'extension Dravr pour {0}",
       "extensionInstalled": "C'est fait, je l'ai ajoutée",
       "continueWithProvider": "Continuer avec {0}"
     },
