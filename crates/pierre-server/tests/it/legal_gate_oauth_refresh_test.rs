@@ -18,7 +18,7 @@
 //! keeps refreshing (carnet#1884).
 
 use crate::common;
-use crate::helpers::legal_gate::{
+use crate::legal_gate::{
     accepting_athlete, connect, owing_athlete, server_under, Connection, NOTICE_OPEN, NOTICE_OVER,
 };
 
@@ -111,7 +111,10 @@ async fn an_acceptance_of_the_previous_versions_refreshes_until_the_notice_runs_
         .await
         .expect_err("past effective_at the previous acceptance lapsed");
     assert_terms_refusal(&refused);
-    assert!(still_live(&resources, &connection.refresh_token).await);
+    assert!(
+        still_live(&resources, &connection.refresh_token).await,
+        "bug: a lapsed notice refuses the refresh without rotating or revoking the family"
+    );
 
     refresh(&resources, NOTICE_OPEN, &connection)
         .await
@@ -155,7 +158,11 @@ async fn the_first_party_session_refresh_is_not_gated_in_stage_one() {
         .refresh_session(&presented)
         .await
         .expect("Dravr's own app keeps its session until stage 3");
-    assert_eq!(session.login.user.user_id, athlete.user.id.to_string());
+    assert_eq!(
+        session.login.user.user_id,
+        athlete.user.id.to_string(),
+        "bug: the refreshed session is the owing athlete's"
+    );
     let legal = resources
         .common
         .repos

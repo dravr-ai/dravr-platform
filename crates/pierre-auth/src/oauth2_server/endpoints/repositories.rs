@@ -27,14 +27,22 @@ pub struct OAuth2Repositories {
     pub legal_acceptances: Arc<dyn LegalAcceptanceRepository>,
 }
 
-impl From<&RepositoryRegistry> for OAuth2Repositories {
-    fn from(repos: &RepositoryRegistry) -> Self {
+impl OAuth2Repositories {
+    /// The stores `repos` holds, each shared with it.
+    #[must_use]
+    pub fn from_registry(repos: &RepositoryRegistry) -> Self {
         Self {
             oauth2_server: Arc::clone(&repos.oauth2_server),
             tenants: Arc::clone(&repos.tenants),
             users: Arc::clone(&repos.users),
             legal_acceptances: Arc::clone(&repos.legal_acceptances),
         }
+    }
+}
+
+impl From<&RepositoryRegistry> for OAuth2Repositories {
+    fn from(repos: &RepositoryRegistry) -> Self {
+        Self::from_registry(repos)
     }
 }
 

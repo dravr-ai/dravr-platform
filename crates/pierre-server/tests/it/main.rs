@@ -27,6 +27,12 @@ mod recording_post;
 mod routine_harness;
 #[path = "../helpers/scope_probes.rs"]
 mod scope_probes;
+// Athletes who owe the legal acceptance, the bumped requirements a notice
+// window is tested under, and the reads the legal gate suites share
+// (carnet#1081). Loaded here, not through `helpers`, since only this
+// binary's legal gate suites use it.
+#[path = "../helpers/legal_gate.rs"]
+mod legal_gate;
 
 mod a2a_api_key_drop_migration_test;
 mod a2a_client_credentials_token_test;

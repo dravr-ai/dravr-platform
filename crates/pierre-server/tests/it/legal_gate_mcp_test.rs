@@ -22,7 +22,7 @@
 //! refused request still counts as activity for the Strava seat reclaimer.
 
 use crate::common;
-use crate::helpers::legal_gate::{
+use crate::legal_gate::{
     accept_url, accepting_athlete, active_just_now, backdate_last_active, owing_athlete, Athlete,
     NOTICE_OPEN, NOTICE_OVER,
 };
@@ -294,7 +294,11 @@ async fn a_refused_request_still_counts_as_activity() {
             !active_just_now(&resources, athlete.user.id).await,
             "test setup: last_active is a month old"
         );
-        assert_eq!(mcp(&resources, authorization).await.status, refused_with);
+        assert_eq!(
+            mcp(&resources, authorization).await.status,
+            refused_with,
+            "test setup: {credential} of an owing account is refused"
+        );
         assert!(
             active_just_now(&resources, athlete.user.id).await,
             "bug: {credential} refused for the terms is a person in the accept loop, not an idle seat"

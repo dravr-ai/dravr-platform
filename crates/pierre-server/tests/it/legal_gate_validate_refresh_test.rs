@@ -17,7 +17,7 @@
 //! refresh family is not rotated by that refusal.
 
 use crate::common;
-use crate::helpers::legal_gate::{
+use crate::legal_gate::{
     accepting_athlete, connect, expired, owing_athlete, server_under, NOTICE_OPEN, NOTICE_OVER,
 };
 

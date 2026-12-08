@@ -154,14 +154,6 @@ pub struct LegalAcceptance {
     pub accepted_at: Timestamp,
 }
 
-impl LegalAcceptance {
-    /// Whether it accepts the current versions of both documents.
-    #[must_use]
-    pub fn is_current(&self) -> bool {
-        LegalRequirement::CURRENT.is_met_by(self)
-    }
-}
-
 /// What every account must have accepted, as the clients render it, and
 /// from which day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -256,13 +248,6 @@ pub struct LegalStatus {
 }
 
 impl LegalStatus {
-    /// The status, now, of an account whose standing acceptance is
-    /// `accepted`, under the current requirement.
-    #[must_use]
-    pub fn of(accepted: Option<&LegalAcceptance>) -> Self {
-        Self::under(LegalRequirement::CURRENT, accepted, Timestamp::now())
-    }
-
     /// The status at `now` of an account whose standing acceptance is
     /// `accepted`, under `required`.
     #[must_use]
@@ -320,7 +305,7 @@ mod tests {
 
     #[test]
     fn an_account_that_never_accepted_owes_it() {
-        let status = LegalStatus::of(None);
+        let status = LegalStatus::under(LegalRequirement::CURRENT, None, Timestamp::now());
         assert!(status.outstanding, "bug: no acceptance must be outstanding");
         assert!(status.accepted.is_none(), "bug: nothing was accepted");
         assert!(status.blocking, "bug: no acceptance is in force");
@@ -402,8 +387,14 @@ mod tests {
             at("2099-01-15"),
         ))
         .expect("serializes");
-        assert_eq!(status["required"]["effective_at"], "2099-02-01");
-        assert_eq!(status["blocking"], true);
+        assert_eq!(
+            status["required"]["effective_at"], "2099-02-01",
+            "bug: the wire names the day the versions block: {status}"
+        );
+        assert_eq!(
+            status["blocking"], true,
+            "bug: the wire names whether the account is refused: {status}"
+        );
         assert!(
             status["required"].get("previous").is_none(),
             "bug: the previous pair is server-side policy: {status}"
@@ -413,7 +404,8 @@ mod tests {
     #[test]
     fn the_current_versions_settle_it() {
         let current = accepted(TERMS_ACCEPTANCE_VERSION, PRIVACY_ACCEPTANCE_VERSION);
-        let status = LegalStatus::of(Some(&current));
+        let status =
+            LegalStatus::under(LegalRequirement::CURRENT, Some(&current), Timestamp::now());
         assert!(
             !status.outstanding,
             "bug: the current versions were accepted"
@@ -432,7 +424,8 @@ mod tests {
             accepted("2000-01-01", PRIVACY_ACCEPTANCE_VERSION),
             accepted(TERMS_ACCEPTANCE_VERSION, "2000-01-01"),
         ] {
-            let status = LegalStatus::of(Some(&stale));
+            let status =
+                LegalStatus::under(LegalRequirement::CURRENT, Some(&stale), Timestamp::now());
             assert!(
                 status.outstanding,
                 "bug: a stale version must be asked again: {stale:?}"

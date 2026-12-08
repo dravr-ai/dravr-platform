@@ -289,7 +289,7 @@ pub(crate) fn authorization_server(resources: &AuthRoutesContext) -> OAuth2Autho
     let repos = &resources.repos;
     OAuth2AuthorizationServer::from_config(
         &resources.config.oauth2_server,
-        OAuth2Repositories::from(&**repos),
+        OAuth2Repositories::from_registry(repos),
         resources.auth_manager.clone(),
         resources.jwks_manager.clone(),
         resources.config.auth.refresh_token_expiry_days,

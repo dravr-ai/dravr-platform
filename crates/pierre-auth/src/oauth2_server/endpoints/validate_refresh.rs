@@ -135,8 +135,8 @@ impl OAuth2AuthorizationServer {
     /// reason, [`TERMS_NOT_ACCEPTED_REASON`]: the SDK bridge asks this route
     /// after a `/mcp` 401, and a token still valid would otherwise read
     /// `valid` and leave the bridge failing every call until it expires. A
-    /// session ([`Claims::is_session`]) is Dravr's own app, which this gate
-    /// does not cover yet.
+    /// session ([`Claims::is_session`]) is Dravr's own app, which the gate
+    /// passes ([`Credential::legal_gated`]).
     async fn owes_legal_acceptance(&self, user_id: Uuid, claims: &Claims) -> AppResult<bool> {
         if claims.is_session() {
             return Ok(false);

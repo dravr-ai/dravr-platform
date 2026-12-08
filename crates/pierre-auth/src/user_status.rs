@@ -30,10 +30,10 @@
 //!   ([`pierre_core::models::LegalStatus::blocking`]) —
 //!   [`AppError::legal_acceptance_required`] (`ErrorCode::LegalAcceptanceRequired`).
 //!
-//! The legal gate covers credentials one kind at a time: third-party ones
-//! first, Dravr's own sessions later, so a surface is gated only once it can
-//! show the accept screen. Adding a kind is one arm of
-//! [`Credential::legal_gated`].
+//! The legal gate covers a credential kind only once the surface it serves
+//! can show the accept screen: today the third-party credentials, whose
+//! client re-authorizes through the hosted accept page or is told where to
+//! accept. Gating another kind is one arm of [`Credential::legal_gated`].
 
 use std::fmt;
 use std::sync::Arc;
@@ -103,8 +103,8 @@ impl Credential {
     /// The third-party credentials whose client can send the person to accept
     /// (an MCP client re-authorizes through the hosted accept page; a key's
     /// refusal names the web app). Dravr's own sessions, messaging, A2A and
-    /// agent-write are not gated yet: each is added here once its surface
-    /// shows the accept screen.
+    /// agent-write pass: none of their surfaces shows the accept screen to a
+    /// refused credential, so a refusal there would strand the person.
     #[must_use]
     pub const fn legal_gated(self) -> bool {
         match self {
@@ -160,12 +160,6 @@ impl LegalGate {
         self
     }
 
-    /// The requirement the gate holds accounts to.
-    #[must_use]
-    pub const fn requirement(&self) -> LegalRequirement {
-        self.required
-    }
-
     /// Whether `credential`, acting for `user_id`, is refused for want of an
     /// acceptance in force. `false` without a read for a credential the gate
     /// does not cover.
@@ -188,7 +182,7 @@ impl LegalGate {
     /// whose client re-authorizes carries `details.reauthorize`, which the
     /// MCP transport answers with a `401 invalid_token` challenge.
     #[must_use]
-    pub fn refusal(&self, credential: Credential, accept_url: &str) -> AppError {
+    fn refusal(&self, credential: Credential, accept_url: &str) -> AppError {
         let mut refusal = AppError::legal_acceptance_required(self.required, accept_url);
         if credential.reauthorizes() {
             if let Some(details) = refusal
@@ -247,7 +241,10 @@ mod tests {
             Err(ErrorCode::AccountPending),
             "bug: a pending account must be named as one"
         );
-        assert!(enforce_user_status(UserStatus::Active).is_ok());
+        assert!(
+            enforce_user_status(UserStatus::Active).is_ok(),
+            "bug: an active account must pass the status check"
+        );
     }
 
     #[test]
@@ -266,15 +263,26 @@ mod tests {
             Credential::ChannelLink,
             Credential::AgentWrite,
         ] {
-            assert!(!open.legal_gated(), "bug: {open:?} is not gated yet");
+            assert!(
+                !open.legal_gated(),
+                "bug: {open:?} must pass the legal gate"
+            );
         }
     }
 
     #[test]
     fn only_a_delegated_grant_is_sent_to_reauthorize() {
-        assert!(Credential::McpGrant.reauthorizes());
-        assert!(Credential::RefreshGrant.reauthorizes());
-        assert!(!Credential::McpToken.reauthorizes());
-        assert!(!Credential::ApiKey.reauthorizes());
+        for delegated in [Credential::McpGrant, Credential::RefreshGrant] {
+            assert!(
+                delegated.reauthorizes(),
+                "bug: {delegated:?} re-authorizes through the hosted accept page"
+            );
+        }
+        for told in [Credential::McpToken, Credential::ApiKey] {
+            assert!(
+                !told.reauthorizes(),
+                "bug: {told:?} has no authorization to go back to"
+            );
+        }
     }
 }

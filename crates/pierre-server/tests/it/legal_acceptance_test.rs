@@ -43,7 +43,8 @@ use pierre_core::constants::legal::{
 };
 use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
 use pierre_core::models::{
-    LegalAcceptanceSource, LegalAcceptanceSurface, User, UserStatus, LEGAL_ACCEPTANCE_ACTION,
+    LegalAcceptanceSource, LegalAcceptanceSurface, LegalRequirement, User, UserStatus,
+    LEGAL_ACCEPTANCE_ACTION,
 };
 use pierre_database::backends::factory::DatabaseBackend;
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
@@ -232,7 +233,10 @@ async fn a_web_sign_up_records_the_standing_row_and_its_receipt() {
         .await
         .unwrap()
         .expect("bug: the sign-up's acceptance must be stored");
-    assert!(standing.is_current(), "{standing:?}");
+    assert!(
+        LegalRequirement::CURRENT.is_met_by(&standing),
+        "bug: the sign-up must store the current versions: {standing:?}"
+    );
     assert_eq!(
         receipts(&resources, user.id).await,
         vec![current_receipt(

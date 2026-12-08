@@ -19,8 +19,8 @@
 //! Until that day an acceptance of the versions the bump replaced
 //! ([`PREVIOUS_ACCEPTANCE_VERSIONS`]) stays in force. A bump therefore moves
 //! three constants together: the two versions, the previous pair (set to the
-//! versions being replaced), and [`LEGAL_EFFECTIVE_AT`], at least
-//! [`LEGAL_NOTICE_DAYS`] after the bump ships. An account that never accepted
+//! versions being replaced), and [`LEGAL_EFFECTIVE_AT`], at least 30 days
+//! after the bump ships (ChefFamille, carnet#1081). An account that never accepted
 //! any version has no acceptance in force and is refused from the start.
 //!
 //! The values are persisted: every acceptance row and receipt carries the
@@ -42,10 +42,6 @@ pub const PRIVACY_ACCEPTANCE_VERSION: &str = "2026-11-23";
 /// versions were first required (carnet#1081 slice 1), since no earlier
 /// versions were ever accepted.
 pub const LEGAL_EFFECTIVE_AT: &str = "2026-12-08";
-
-/// The notice a version bump gives, in days, before its versions block: the
-/// least gap between the bump shipping and its [`LEGAL_EFFECTIVE_AT`].
-pub const LEGAL_NOTICE_DAYS: u32 = 30;
 
 /// A pair of legal versions an account may have accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
