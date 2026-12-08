@@ -325,10 +325,11 @@ impl OAuth2Routes {
     }
 
     /// Whether a delegated token, presented as `credential`, would be refused
-    /// for want of a legal acceptance where it is served: its account is
-    /// active and has none in force. Such a token reads inactive with
-    /// [`InactiveCause::Unknown`]: nothing was revoked or has expired, and it
-    /// is active again once the person accepts.
+    /// for want of a legal acceptance where it is served.
+    ///
+    /// Its account is active and has none in force. Such a token reads
+    /// inactive with [`InactiveCause::Unknown`]: nothing was revoked or has
+    /// expired, and it is active again once the person accepts.
     async fn owes_legal_acceptance(
         context: &OAuth2Context,
         claims: &Claims,

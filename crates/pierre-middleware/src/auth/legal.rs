@@ -12,10 +12,11 @@ use tracing::warn;
 
 use super::{GrantPolicy, McpAuthMiddleware};
 
-/// The delegated-access endpoint a scoped request is addressed to, which the
-/// legal gate tells apart: a grant refused at `/mcp` is sent to re-authorize
-/// through the hosted accept page, one refused at A2A is told where to
-/// accept, since an agent cannot show that page.
+/// The delegated-access endpoint a scoped request is addressed to.
+///
+/// The legal gate tells them apart: a grant refused at `/mcp` is sent to
+/// re-authorize through the hosted accept page, one refused at A2A is told
+/// where to accept, since an agent cannot show that page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScopedDoor {
     /// The MCP transport, `/mcp`.

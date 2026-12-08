@@ -174,8 +174,9 @@ impl LegalGate {
     }
 
     /// Whether `user`'s `credential` is refused for want of an acceptance in
-    /// force, its status read first: `false` without a read for an account
-    /// that is not active.
+    /// force, its status read first.
+    ///
+    /// `false` without a read for an account that is not active.
     ///
     /// A pending or suspended account is refused for its status where it is
     /// served ([`admit_account`]), and `/oauth2/authorize` refuses it, so a

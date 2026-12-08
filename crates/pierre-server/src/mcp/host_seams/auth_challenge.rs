@@ -95,8 +95,10 @@ pub(super) fn auth_refusal(
 }
 
 /// The `WWW-Authenticate` value refusing a delegated grant whose account has
-/// no legal acceptance in force: `invalid_token` naming why, under Bearer,
-/// and first under `DPoP` for a token presented under it (RFC 9449 §7.1).
+/// no legal acceptance in force.
+///
+/// `invalid_token` naming why, under Bearer, and first under `DPoP` for a
+/// token presented under it (RFC 9449 §7.1).
 fn terms_challenge(resource_url: &str, authorization: &str) -> String {
     let description = format!("error_description=\"{TERMS_NOT_ACCEPTED_CHALLENGE}\"");
     let bearer = www_authenticate_challenge(resource_url, Some("invalid_token"));

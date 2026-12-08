@@ -274,11 +274,11 @@ impl OAuth2AuthorizationServer {
         Err(left_tenant(grant.user_id))
     }
 
-    /// Refuse a refresh for `user_id` of a grant bound to `resource` while
-    /// their account has no acceptance of the Terms of Service and the
-    /// Privacy Policy in force ([`Self::refuses_renewal`]). The refusal is
-    /// noted as activity, as the middleware's is: the client keeps asking
-    /// while the person is sent to accept.
+    /// Refuse a refresh of a grant bound to `resource` while `user_id` has no
+    /// legal acceptance in force ([`Self::refuses_renewal`]).
+    ///
+    /// The refusal is noted as activity, as the middleware's is: the client
+    /// keeps asking while the person is sent to accept.
     ///
     /// # Errors
     /// `invalid_grant` naming [`TERMS_NOT_ACCEPTED_DESCRIPTION`]; nothing is
@@ -311,7 +311,9 @@ impl OAuth2AuthorizationServer {
     }
 
     /// Whether the legal gate refuses to renew `user`'s grant bound to
-    /// `resource`, presented as `credential`; a refusal is noted as activity.
+    /// `resource`, presented as `credential`.
+    ///
+    /// A refusal is noted as activity.
     ///
     /// Status first ([`LegalGate::refuses_account`](crate::user_status::LegalGate::refuses_account)):
     /// a pending or suspended account is never sent to re-authorize, which
