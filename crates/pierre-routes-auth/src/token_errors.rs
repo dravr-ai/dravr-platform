@@ -68,6 +68,7 @@ pub(crate) fn grant_error_response(e: AppError) -> Response {
 mod tests {
     use super::*;
     use axum::body;
+    use pierre_core::models::LegalRequirement;
     use serde_json::{json, Value};
 
     async fn body_of(e: AppError) -> (StatusCode, Value) {
@@ -100,13 +101,6 @@ mod tests {
                 ),
                 "permission_denied",
             ),
-            (
-                AppError::new(
-                    ErrorCode::LegalAcceptanceRequired,
-                    "Accept the Terms and Privacy Policy to continue",
-                ),
-                "legal_acceptance_required",
-            ),
         ] {
             let (status, body) = body_of(error).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -125,5 +119,28 @@ mod tests {
             let (_, body) = body_of(error).await;
             assert!(body.get("reason").is_none(), "{body}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_legal_refusal_is_access_denied_naming_where_to_accept() {
+        let refusal =
+            AppError::legal_acceptance_required(LegalRequirement::CURRENT, "https://app.example");
+        let (status, body) = body_of(refusal).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "bug: an account the gate refused is the caller's, never a server fault"
+        );
+        assert_eq!(
+            body["reason"],
+            json!("legal_acceptance_required"),
+            "bug: the app keeps the session only when it reads why: {body}"
+        );
+        assert!(
+            body["error_description"]
+                .as_str()
+                .is_some_and(|description| description.contains("https://app.example")),
+            "bug: the refusal names where to accept: {body}"
+        );
     }
 }

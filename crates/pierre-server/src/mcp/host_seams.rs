@@ -439,7 +439,7 @@ impl AuthHook<dyn ToolRuntime> for PierreAuthHook {
                 if let Some(caller) = refusal.caller {
                     self.record_refusal(request, caller, None).await;
                 }
-                return Err(auth_refusal(&refusal, resource_url));
+                return Err(auth_refusal(&refusal, resource_url, &auth_header));
             }
         };
         // The usage row an API key's request writes names the tool it

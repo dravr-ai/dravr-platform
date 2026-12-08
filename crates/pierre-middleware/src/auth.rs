@@ -6,8 +6,9 @@
 
 use axum::http::header::AUTHORIZATION;
 use axum::http::HeaderMap;
-use dravr_tronc::dates::{Elapsed, Timestamp};
+use dravr_tronc::dates::Timestamp;
 use futures_util::future::BoxFuture;
+use pierre_auth::activity::note_activity;
 use pierre_auth::admin::jwks::JwksManager;
 use pierre_auth::api_keys::ApiKeyManager;
 use pierre_auth::auth::{AuthManager, AuthMethod, AuthResult, Claims, AGENT_WRITE_TOKEN_KIND};
@@ -51,15 +52,6 @@ use dpop_binding::{jwt_credential, Presented};
 pub use legal::ScopedDoor;
 pub use outcome::AuthRefusal;
 use outcome::{settle, Admitted, Checked, Refused};
-
-/// How stale `users.last_active` may grow before an authenticated request
-/// writes it again, in minutes.
-///
-/// The seat-reclaim sweeper counts idle time in days and the admin views show
-/// "last seen", so five minutes is fine-grained for both while an athlete
-/// whose client calls every second costs one write per window rather than one
-/// per request.
-const LAST_ACTIVE_REFRESH_MINUTES: i64 = 5;
 
 /// What a request path does with the scopes of the credential it accepts.
 ///
@@ -1076,27 +1068,10 @@ impl McpAuthMiddleware {
         &self.auth_manager
     }
 
-    /// Record that `user` is using Dravr.
-    ///
-    /// `users.last_active` is how the admin "last seen" views and the Strava
-    /// seat reclaimer tell an athlete who uses Dravr from one who left, and an
-    /// athlete who only reaches it through an MCP client (a Claude or
-    /// `ChatGPT` connector's `OAuth2` token, or an API key) never logs in again, so
-    /// every request authenticated here is activity. The row is written only
-    /// once the value this authentication already read is older than
-    /// [`LAST_ACTIVE_REFRESH_MINUTES`]. Best-effort, like the usage row: a
-    /// failed write is logged and the request proceeds.
+    /// Record that `user` is using Dravr ([`note_activity`]): every request
+    /// authenticated here is activity.
     async fn note_activity(&self, user: &User) {
-        if Timestamp::now() - user.last_active < Elapsed::minutes(LAST_ACTIVE_REFRESH_MINUTES) {
-            return;
-        }
-        if let Err(e) = self.repos.users.update_last_active(user.id).await {
-            warn!(
-                user_id = %user.id,
-                error = %e,
-                "Failed to update last_active on an authenticated request (activity tracking impacted)"
-            );
-        }
+        note_activity(&*self.repos.users, user).await;
     }
 }
 

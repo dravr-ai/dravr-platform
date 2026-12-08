@@ -1,5 +1,5 @@
 // ABOUTME: The legal gate on the OAuth refresh grant: an account with no acceptance in force gets invalid_grant, nothing rotated
-// ABOUTME: The family is kept so it refreshes again once the athlete accepted; the first-party session refresh is not gated yet (carnet#1081)
+// ABOUTME: The family is kept and refreshes once the athlete accepted; status comes first, and A2A-bound or first-party refreshes pass (carnet#1081)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -14,12 +14,14 @@
 //! client loops: refreshed, refused, refreshed. It is `invalid_grant` naming
 //! the Terms, so the client re-authorizes through the hosted accept page.
 //! Nothing is rotated or revoked: once the athlete accepts, the same refresh
-//! token works again. Only the legal gate: a pending or suspended account
-//! keeps refreshing (carnet#1884).
+//! token works again. Status first: a pending or suspended account keeps
+//! refreshing (carnet#1884). A family bound to the A2A resource refreshes
+//! too: its agent is told at `/a2a` where to accept.
 
 use crate::common;
 use crate::legal_gate::{
-    accepting_athlete, connect, owing_athlete, server_under, Connection, NOTICE_OPEN, NOTICE_OVER,
+    accepting_athlete, active_just_now, backdate_last_active, connect, connect_bound,
+    owing_athlete, server_under, Connection, NOTICE_OPEN, NOTICE_OVER,
 };
 
 use pierre_auth::oauth2_server::endpoints::TERMS_NOT_ACCEPTED_DESCRIPTION;
@@ -173,5 +175,80 @@ async fn the_first_party_session_refresh_is_not_gated_in_stage_one() {
     assert!(
         legal.blocking,
         "test setup: the account is held by the gate: {legal:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_pending_or_suspended_account_that_owes_is_not_sent_to_reauthorize_by_the_refresh() {
+    // carnet#1884 and `admit_account`'s order: the account's status comes
+    // before what it owes. `/oauth2/authorize` refuses a pending or suspended
+    // account, so an invalid_grant here strands the client: it drops the
+    // family, and re-authorizing is refused. `/mcp` answers the same account
+    // 403 with its status, which keeps the connection.
+    for status in [UserStatus::Pending, UserStatus::Suspended] {
+        let resources = common::create_test_server_resources().await.unwrap();
+        let athlete = owing_athlete(&resources, "refresh-held-owing").await;
+        let connection = connect(&resources, &athlete).await;
+        resources
+            .common
+            .repos
+            .users
+            .update_status(athlete.user.id, status, None)
+            .await
+            .unwrap();
+        let answer = refresh(&resources, LegalRequirement::CURRENT, &connection).await;
+        assert!(
+            !matches!(&answer, Err(refused) if refused.error == "invalid_grant"),
+            "bug: a {status:?} account that owes the Terms is sent to re-authorize, which it cannot: {answer:?}"
+        );
+        assert!(
+            still_live(&resources, &connection.refresh_token).await || answer.is_ok(),
+            "bug: the {status:?} account's family must survive the refresh"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_a2a_bound_family_refreshes_while_the_account_owes() {
+    // An agent cannot show the accept page: `/a2a` refuses its calls naming
+    // where to accept, and once the person accepts on the web its grant works
+    // without re-authorizing. Refusing the refresh would strand it instead.
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = owing_athlete(&resources, "refresh-a2a").await;
+    let a2a = resources.common.config.oauth2_server.a2a_resources();
+    let connection = connect_bound(&resources, &athlete, Some(&a2a[0])).await;
+
+    let refreshed = refresh(&resources, LegalRequirement::CURRENT, &connection).await;
+    assert!(
+        refreshed.is_ok(),
+        "bug: an A2A-bound family is not refused for the Terms: {refreshed:?}"
+    );
+
+    // The MCP-bound family of the same account is.
+    let mcp = connect(&resources, &athlete).await;
+    let refused = refresh(&resources, LegalRequirement::CURRENT, &mcp)
+        .await
+        .expect_err("an MCP-bound family of an owing account is refused");
+    assert_terms_refusal(&refused);
+}
+
+#[tokio::test]
+async fn a_refresh_refused_for_the_terms_counts_as_activity() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = owing_athlete(&resources, "refresh-activity").await;
+    let connection = connect(&resources, &athlete).await;
+    backdate_last_active(&resources, athlete.user.id).await;
+    assert!(
+        !active_just_now(&resources, athlete.user.id).await,
+        "test setup: last_active is a month old"
+    );
+
+    let refused = refresh(&resources, LegalRequirement::CURRENT, &connection)
+        .await
+        .expect_err("test setup: an owing account's refresh is refused");
+    assert_terms_refusal(&refused);
+    assert!(
+        active_just_now(&resources, athlete.user.id).await,
+        "bug: a client refused for the Terms is a person in the accept loop, not an idle seat"
     );
 }

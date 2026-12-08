@@ -24,9 +24,10 @@ use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_test_support::account::accept_current_terms;
 use secrecy::{ExposeSecret, SecretString};
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::common::TEST_BCRYPT_COST;
+use crate::common::{self, TEST_BCRYPT_COST};
 
 /// An active athlete owning a tenant.
 pub(crate) struct Athlete {
@@ -99,6 +100,20 @@ pub(crate) const NOTICE_OPEN: LegalRequirement = bumped("2999-01-01");
 
 /// A bump whose notice ran out: only the new versions are in force.
 pub(crate) const NOTICE_OVER: LegalRequirement = bumped("2000-01-01");
+
+/// The web app's origin on [`server_with_web_app`], which a legal refusal
+/// names as where to accept.
+pub(crate) const WEB_APP: &str = "https://app.legal-gate.test";
+
+/// A server whose web app is [`WEB_APP`]: the default test config names
+/// none, so a refusal there names an empty origin no assert can tell apart.
+pub(crate) async fn server_with_web_app() -> Arc<ServerContext> {
+    let mut config = common::test_server_config();
+    config.frontend_url = Some(WEB_APP.to_owned());
+    common::create_test_server_resources_with_config(config)
+        .await
+        .unwrap()
+}
 
 /// Where a legal refusal tells the person to accept: the web app's origin.
 pub(crate) fn accept_url(resources: &ServerContext) -> String {
@@ -183,6 +198,16 @@ pub(crate) struct Connection {
 /// Register a client and run the code exchange for `athlete`: the state
 /// after "Connect" in an MCP client.
 pub(crate) async fn connect(resources: &ServerContext, athlete: &Athlete) -> Connection {
+    connect_bound(resources, athlete, None).await
+}
+
+/// [`connect`], the grant bound to `resource` (RFC 8707): an A2A agent's
+/// connection names the A2A resource.
+pub(crate) async fn connect_bound(
+    resources: &ServerContext,
+    athlete: &Athlete,
+    resource: Option<&str>,
+) -> Connection {
     let registered = ClientRegistrationManager::new(resources.common.repos.oauth2_server.clone())
         .register_client(
             ClientRegistrationRequest {
@@ -210,7 +235,7 @@ pub(crate) async fn connect(resources: &ServerContext, athlete: &Athlete) -> Con
                     general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(VERIFIER.as_bytes())),
                 ),
                 code_challenge_method: Some("S256".to_owned()),
-                resource: None,
+                resource: resource.map(str::to_owned),
                 request_uri: None,
                 authorization_details: None,
                 dpop_jkt: None,
@@ -232,7 +257,7 @@ pub(crate) async fn connect(resources: &ServerContext, athlete: &Athlete) -> Con
             scope: None,
             refresh_token: None,
             code_verifier: Some(VERIFIER.to_owned()),
-            resource: None,
+            resource: resource.map(str::to_owned),
         })
         .await
         .unwrap();

@@ -31,9 +31,15 @@
 //!   [`AppError::legal_acceptance_required`] (`ErrorCode::LegalAcceptanceRequired`).
 //!
 //! The legal gate covers a credential kind only once the surface it serves
-//! can show the accept screen: today the third-party credentials, whose
-//! client re-authorizes through the hosted accept page or is told where to
-//! accept. Gating another kind is one arm of [`Credential::legal_gated`].
+//! can show the accept screen or name where to accept: today the
+//! third-party credentials, whose client re-authorizes through the hosted
+//! accept page or is told where to accept. Gating another kind is one arm of
+//! [`Credential::legal_gated`].
+//!
+//! Renewing a grant reads the account's status before what it owes, as
+//! admission does: a pending or suspended account is never sent to
+//! re-authorize, which `/oauth2/authorize` refuses it (carnet#1884). That
+//! is [`LegalGate::refuses_account`].
 
 use std::fmt;
 use std::sync::Arc;
@@ -100,23 +106,30 @@ impl Credential {
     /// Whether the legal gate refuses this credential while its account has
     /// no acceptance in force.
     ///
-    /// The third-party credentials whose client can send the person to accept
-    /// (an MCP client re-authorizes through the hosted accept page; a key's
-    /// refusal names the web app). Dravr's own sessions, messaging, A2A and
-    /// agent-write pass: none of their surfaces shows the accept screen to a
-    /// refused credential, so a refusal there would strand the person.
+    /// The third-party credentials, whose client can send the person to
+    /// accept: an MCP client re-authorizes through the hosted accept page; an
+    /// A2A agent's, a key's or a personal token's refusal names the web app,
+    /// where the person accepts and the same credential works again. Dravr's
+    /// own sessions, messaging and agent-write pass: their surfaces have no
+    /// way to send a refused person to accept, so a refusal there would
+    /// strand them.
     #[must_use]
     pub const fn legal_gated(self) -> bool {
         match self {
-            Self::McpGrant | Self::McpToken | Self::ApiKey | Self::RefreshGrant => true,
-            Self::Session | Self::A2aGrant | Self::ChannelLink | Self::AgentWrite => false,
+            Self::McpGrant
+            | Self::A2aGrant
+            | Self::McpToken
+            | Self::ApiKey
+            | Self::RefreshGrant => true,
+            Self::Session | Self::ChannelLink | Self::AgentWrite => false,
         }
     }
 
     /// Whether a refusal of this credential sends its client back through
     /// authorization, where the hosted accept page waits: a delegated grant,
-    /// whose client re-authorizes on a `401 invalid_token`. A key or a
-    /// personal token is told where to accept instead.
+    /// whose client re-authorizes on a `401 invalid_token`, from `/mcp` or
+    /// the refresh. An A2A agent, a key or a personal token is told where to
+    /// accept instead: none of their clients can show the accept page.
     #[must_use]
     pub const fn reauthorizes(self) -> bool {
         matches!(self, Self::McpGrant | Self::RefreshGrant)
@@ -160,13 +173,31 @@ impl LegalGate {
         self
     }
 
+    /// Whether `user`'s `credential` is refused for want of an acceptance in
+    /// force, its status read first: `false` without a read for an account
+    /// that is not active.
+    ///
+    /// A pending or suspended account is refused for its status where it is
+    /// served ([`admit_account`]), and `/oauth2/authorize` refuses it, so a
+    /// renewal must never send it to re-authorize for the Terms: its client
+    /// would drop the grant it keeps once reinstated (carnet#1884).
+    ///
+    /// # Errors
+    /// Returns an error when the acceptance cannot be read.
+    pub async fn refuses_account(&self, user: &User, credential: Credential) -> AppResult<bool> {
+        if user.user_status != UserStatus::Active {
+            return Ok(false);
+        }
+        self.refuses(user.id, credential).await
+    }
+
     /// Whether `credential`, acting for `user_id`, is refused for want of an
     /// acceptance in force. `false` without a read for a credential the gate
     /// does not cover.
     ///
     /// # Errors
     /// Returns an error when the acceptance cannot be read.
-    pub async fn refuses(&self, user_id: Uuid, credential: Credential) -> AppResult<bool> {
+    async fn refuses(&self, user_id: Uuid, credential: Credential) -> AppResult<bool> {
         if !credential.legal_gated() {
             return Ok(false);
         }
@@ -251,6 +282,7 @@ mod tests {
     fn stage_one_gates_third_party_credentials_only() {
         for gated in [
             Credential::McpGrant,
+            Credential::A2aGrant,
             Credential::McpToken,
             Credential::ApiKey,
             Credential::RefreshGrant,
@@ -259,7 +291,6 @@ mod tests {
         }
         for open in [
             Credential::Session,
-            Credential::A2aGrant,
             Credential::ChannelLink,
             Credential::AgentWrite,
         ] {
@@ -278,7 +309,11 @@ mod tests {
                 "bug: {delegated:?} re-authorizes through the hosted accept page"
             );
         }
-        for told in [Credential::McpToken, Credential::ApiKey] {
+        for told in [
+            Credential::A2aGrant,
+            Credential::McpToken,
+            Credential::ApiKey,
+        ] {
             assert!(
                 !told.reauthorizes(),
                 "bug: {told:?} has no authorization to go back to"

@@ -1,5 +1,5 @@
 // ABOUTME: The legal gate on /mcp and API keys: a third-party credential whose account has no acceptance in force is refused
-// ABOUTME: A delegated grant gets 401 invalid_token terms_not_accepted; a pmcp_ token or API key a 403 naming where to accept (carnet#1081)
+// ABOUTME: A delegated grant on /mcp gets 401 invalid_token; on /a2a, a pmcp_ token or API key a 403 naming where to accept (carnet#1081)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -12,19 +12,20 @@
 //! An account with no acceptance of the Terms of Service and the Privacy
 //! Policy in force is refused on the credentials a third-party client holds:
 //!
-//! - a delegated OAuth grant on `/mcp`: `401 invalid_token` with
-//!   `error_description="terms_not_accepted"`, so the client refreshes, is
-//!   refused, and re-authorizes through the hosted accept page;
-//! - a personal MCP token (`pmcp_`) or an API key: a 403
-//!   `LegalAcceptanceRequired` naming the web app, where the person accepts.
+//! - a delegated OAuth grant on `/mcp`: `401 invalid_token` with an
+//!   `error_description` saying why, so the client refreshes, is refused,
+//!   and re-authorizes through the hosted accept page;
+//! - a delegated OAuth grant on `/a2a`, a personal MCP token (`pmcp_`) or an
+//!   API key: a 403 `LegalAcceptanceRequired` naming the web app, where the
+//!   person accepts.
 //!
-//! Dravr's own sessions and A2A are not gated yet (stages 2 and 3), and a
-//! refused request still counts as activity for the Strava seat reclaimer.
+//! Dravr's own sessions are not gated in stage 1, and a refused request
+//! still counts as activity for the Strava seat reclaimer.
 
 use crate::common;
 use crate::legal_gate::{
-    accept_url, accepting_athlete, active_just_now, backdate_last_active, owing_athlete, Athlete,
-    NOTICE_OPEN, NOTICE_OVER,
+    accept_url, accepting_athlete, active_just_now, backdate_last_active, owing_athlete,
+    server_with_web_app, Athlete, NOTICE_OPEN, NOTICE_OVER, WEB_APP,
 };
 
 use std::sync::Arc;
@@ -143,7 +144,7 @@ async fn a_delegated_grant_of_an_owing_account_is_sent_to_reauthorize() {
         "bug: the challenge sends the client to refresh: {challenge}"
     );
     assert!(
-        challenge.contains(r#"error_description="terms_not_accepted""#),
+        challenge.contains(r#"error_description="Accept the current Dravr Terms"#),
         "bug: the challenge names why: {challenge}"
     );
     assert!(
@@ -246,7 +247,7 @@ async fn every_third_party_credential_passes_once_the_account_accepted() {
 }
 
 #[tokio::test]
-async fn dravr_own_session_and_a2a_are_not_gated_in_stage_one() {
+async fn dravr_own_session_is_not_gated_in_stage_one() {
     let resources = common::create_test_server_resources().await.unwrap();
     let athlete = owing_athlete(&resources, "mcp-boundary").await;
 
@@ -260,22 +261,96 @@ async fn dravr_own_session_and_a2a_are_not_gated_in_stage_one() {
         "bug: a first-party session is gated in stage 3, not before: {}",
         answer.body
     );
+}
 
+/// `GetExtendedAgentCard` on `/a2a/jsonrpc` under `authorization`.
+async fn a2a(resources: &Arc<ServerContext>, authorization: &str) -> Answer {
     let request = Request::post("/a2a/jsonrpc")
         .header(CONTENT_TYPE, "application/json")
         .header("A2A-Version", "1.0")
-        .header(AUTHORIZATION, delegated(&resources, &athlete))
+        .header(AUTHORIZATION, authorization)
         .body(Body::from(
             json!({"jsonrpc": "2.0", "id": 1, "method": "GetExtendedAgentCard", "params": {}})
                 .to_string(),
         ))
         .unwrap();
-    let answer = send(&resources, request).await;
+    send(resources, request).await
+}
+
+#[tokio::test]
+async fn an_a2a_grant_of_an_owing_account_is_told_where_to_accept() {
+    let resources = server_with_web_app().await;
+    let athlete = owing_athlete(&resources, "a2a-grant").await;
+    let grant = delegated(&resources, &athlete);
+
+    let answer = a2a(&resources, &grant).await;
     assert_eq!(
-        answer.status, 200,
-        "bug: A2A is not gated in stage 1: {}",
+        answer.status, 403,
+        "bug: an agent cannot show the accept page, so it is never sent to re-authorize: {}",
         answer.body
     );
+    assert!(
+        answer.challenge.is_none(),
+        "bug: a 403 carries no challenge that would send the agent to re-authorize: {:?}",
+        answer.challenge
+    );
+    assert_eq!(
+        answer.body["error"]["data"][0]["reason"], "LEGAL_ACCEPTANCE_REQUIRED",
+        "bug: the refusal names its reason: {}",
+        answer.body
+    );
+    let message = answer.body["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains(WEB_APP),
+        "bug: the refusal names where to accept ({WEB_APP}): {}",
+        answer.body
+    );
+
+    // The person accepts on the web; the same grant works, no re-authorizing.
+    accept_current_terms(&resources.common.repos, athlete.user.id)
+        .await
+        .unwrap();
+    let answer = a2a(&resources, &grant).await;
+    assert_eq!(
+        answer.status, 200,
+        "bug: the agent's grant is served once the account accepted: {}",
+        answer.body
+    );
+}
+
+#[tokio::test]
+async fn an_api_key_or_a_personal_token_is_no_credential_at_a2a() {
+    let resources = server_with_web_app().await;
+    for (label, accepted) in [("a2a-keys-owing", false), ("a2a-keys-accepted", true)] {
+        let athlete = owing_athlete(&resources, label).await;
+        if accepted {
+            accept_current_terms(&resources.common.repos, athlete.user.id)
+                .await
+                .unwrap();
+        }
+        for (credential, authorization) in [
+            (
+                "a personal MCP token",
+                personal_token(&resources, &athlete).await,
+            ),
+            (
+                "an API key",
+                format!("Bearer {}", api_key(&resources, &athlete).await),
+            ),
+        ] {
+            let answer = a2a(&resources, &authorization).await;
+            assert_eq!(
+                answer.status, 401,
+                "bug: {credential} authenticates no A2A call, accepted ({accepted}) or not: {}",
+                answer.body
+            );
+            assert_ne!(
+                answer.body["error"]["data"][0]["reason"], "LEGAL_ACCEPTANCE_REQUIRED",
+                "bug: {credential} is refused as a credential before any account is read: {}",
+                answer.body
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -375,10 +450,27 @@ async fn an_acceptance_of_the_previous_versions_holds_until_the_notice_runs_out(
         "{refused}"
     );
 
-    // A2A stays outside the gate whatever the requirement.
+    // A2A holds the same notice: served inside it, told where to accept after.
     let a2a_resources = resources.common.config.oauth2_server.a2a_resources();
     let a2a_resources: Vec<&str> = a2a_resources.iter().map(String::as_str).collect();
-    over.authenticate_scoped_request(Some(&grant), &a2a_resources, ScopedDoor::A2a)
+    open.authenticate_scoped_request(Some(&grant), &a2a_resources, ScopedDoor::A2a)
         .await
-        .expect("A2A is not gated in stage 1");
+        .expect("inside the notice an A2A grant is served");
+    let refused = over
+        .authenticate_scoped_request(Some(&grant), &a2a_resources, ScopedDoor::A2a)
+        .await
+        .expect_err("past effective_at an A2A grant is refused");
+    assert_eq!(
+        refused.code,
+        ErrorCode::LegalAcceptanceRequired,
+        "{refused}"
+    );
+    assert!(
+        refused
+            .details
+            .as_deref()
+            .and_then(|details| details.get("reauthorize"))
+            .is_none(),
+        "bug: an agent is told where to accept, never sent to re-authorize: {refused:?}"
+    );
 }

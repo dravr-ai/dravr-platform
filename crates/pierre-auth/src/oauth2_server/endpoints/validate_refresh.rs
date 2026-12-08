@@ -7,7 +7,7 @@
 use dravr_tronc::dates::Timestamp;
 use jsonwebtoken::dangerous::insecure_decode;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
-use pierre_core::models::TERMS_NOT_ACCEPTED_REASON;
+use pierre_core::models::{User, TERMS_NOT_ACCEPTED_REASON};
 use secrecy::{ExposeSecret, SecretString};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
@@ -64,7 +64,7 @@ impl OAuth2AuthorizationServer {
         };
         // SECURITY: Global lookup — OAuth2 token validation, no tenant context
         match self.users.get_global(user_id).await {
-            Ok(Some(_user)) => match self.refusal_of_live_token(user_id, &claims).await {
+            Ok(Some(user)) => match self.refusal_of_live_token(&user, &claims).await {
                 Ok(None) => Ok(ValidateRefreshResponse {
                     status: ValidationStatus::Valid,
                     expires_in: Some(claims.exp - Timestamp::now().epoch_seconds()),
@@ -95,13 +95,13 @@ impl OAuth2AuthorizationServer {
     /// ([`TERMS_NOT_ACCEPTED_REASON`]).
     async fn refusal_of_live_token(
         &self,
-        user_id: Uuid,
+        user: &User,
         claims: &Claims,
     ) -> AppResult<Option<&'static str>> {
-        if self.access_was_withdrawn(user_id, claims).await? {
+        if self.access_was_withdrawn(user.id, claims).await? {
             return Ok(Some("grant_revoked"));
         }
-        if self.owes_legal_acceptance(user_id, claims).await? {
+        if self.owes_legal_acceptance(user, claims).await? {
             return Ok(Some(TERMS_NOT_ACCEPTED_REASON));
         }
         Ok(None)
@@ -134,14 +134,19 @@ impl OAuth2AuthorizationServer {
     /// as `/mcp` would refuse it (carnet#1081). Answered here with its own
     /// reason, [`TERMS_NOT_ACCEPTED_REASON`]: the SDK bridge asks this route
     /// after a `/mcp` 401, and a token still valid would otherwise read
-    /// `valid` and leave the bridge failing every call until it expires. A
-    /// session ([`Claims::is_session`]) is Dravr's own app, which the gate
-    /// passes ([`Credential::legal_gated`]).
-    async fn owes_legal_acceptance(&self, user_id: Uuid, claims: &Claims) -> AppResult<bool> {
+    /// `valid` and leave the bridge failing every call until it expires.
+    ///
+    /// Read as a renewal of the token's resource ([`Self::refuses_renewal`]):
+    /// a pending or suspended account is not told to re-authorize, and a
+    /// token bound to the A2A resource is not declared dead (its agent is
+    /// told at `/a2a` where to accept). A session ([`Claims::is_session`]) is
+    /// Dravr's own app, which the gate passes ([`Credential::legal_gated`]).
+    async fn owes_legal_acceptance(&self, user: &User, claims: &Claims) -> AppResult<bool> {
         if claims.is_session() {
             return Ok(false);
         }
-        self.legal_gate.refuses(user_id, Credential::McpGrant).await
+        self.refuses_renewal(user, Some(&claims.aud), Credential::McpGrant)
+            .await
     }
 
     /// Create a successful refresh response

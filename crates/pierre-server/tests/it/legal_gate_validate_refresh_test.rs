@@ -14,11 +14,14 @@
 //! `invalid` with reason `terms_not_accepted`, whether it is still live or
 //! expired and presented with its refresh token, so the bridge tells the
 //! person to sign in again and accept instead of reporting an expiry. The
-//! refresh family is not rotated by that refusal.
+//! refresh family is not rotated by that refusal. Status comes first: a
+//! pending or suspended account is never told to re-authorize (carnet#1884);
+//! a token bound to the A2A resource is not declared dead either.
 
 use crate::common;
 use crate::legal_gate::{
-    accepting_athlete, connect, expired, owing_athlete, server_under, NOTICE_OPEN, NOTICE_OVER,
+    accepting_athlete, active_just_now, backdate_last_active, connect, connect_bound, expired,
+    owing_athlete, server_under, NOTICE_OPEN, NOTICE_OVER,
 };
 
 use pierre_auth::oauth2_server::models::{
@@ -167,4 +170,117 @@ async fn a_first_party_session_is_not_gated_in_stage_one() {
         Some(TERMS_NOT_ACCEPTED_REASON),
         "bug: Dravr's own session is gated in stage 3, not before"
     );
+}
+
+#[tokio::test]
+async fn a_pending_account_that_owes_is_not_told_to_reauthorize() {
+    // The bridge clears its credentials on any `invalid` verdict
+    // (`requires_full_reauth`); a pending account cannot re-authorize
+    // (carnet#1884), and `/mcp` answers it 403 pending, keeping the token.
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = owing_athlete(&resources, "validate-pending-owing").await;
+    let connection = connect(&resources, &athlete).await;
+    resources
+        .common
+        .repos
+        .users
+        .update_status(
+            athlete.user.id,
+            pierre_core::models::UserStatus::Pending,
+            None,
+        )
+        .await
+        .unwrap();
+
+    let live = verdict(
+        &resources,
+        LegalRequirement::CURRENT,
+        &connection.access_token,
+        None,
+    )
+    .await;
+    assert_ne!(
+        live.reason.as_deref(),
+        Some(TERMS_NOT_ACCEPTED_REASON),
+        "bug: a pending account's live token is declared dead for the Terms: {:?}",
+        live.status
+    );
+
+    let stale = expired(&resources, &connection.access_token);
+    let refreshed = verdict(
+        &resources,
+        LegalRequirement::CURRENT,
+        &stale,
+        Some(&connection.refresh_token),
+    )
+    .await;
+    assert_ne!(
+        refreshed.reason.as_deref(),
+        Some(TERMS_NOT_ACCEPTED_REASON),
+        "bug: a pending account's refresh is declared dead for the Terms: {:?}",
+        refreshed.status
+    );
+}
+
+#[tokio::test]
+async fn an_a2a_bound_token_is_not_declared_dead_for_the_terms() {
+    // `/a2a` tells the agent where to accept; the token works again once the
+    // person accepted, so it must not read as one to throw away.
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = owing_athlete(&resources, "validate-a2a").await;
+    let a2a = resources.common.config.oauth2_server.a2a_resources();
+    let connection = connect_bound(&resources, &athlete, Some(&a2a[0])).await;
+
+    let live = verdict(
+        &resources,
+        LegalRequirement::CURRENT,
+        &connection.access_token,
+        None,
+    )
+    .await;
+    assert_eq!(live.status, ValidationStatus::Valid, "{:?}", live.reason);
+
+    let stale = expired(&resources, &connection.access_token);
+    let refreshed = verdict(
+        &resources,
+        LegalRequirement::CURRENT,
+        &stale,
+        Some(&connection.refresh_token),
+    )
+    .await;
+    assert_eq!(
+        refreshed.status,
+        ValidationStatus::Refreshed,
+        "{:?}",
+        refreshed.reason
+    );
+}
+
+#[tokio::test]
+async fn a_verdict_refused_for_the_terms_counts_as_activity() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = owing_athlete(&resources, "validate-activity").await;
+    let connection = connect(&resources, &athlete).await;
+    let stale = expired(&resources, &connection.access_token);
+
+    for (path, token, refresh_token) in [
+        ("a live token", connection.access_token.as_str(), None),
+        (
+            "an expired token and its refresh",
+            stale.as_str(),
+            Some(connection.refresh_token.as_str()),
+        ),
+    ] {
+        backdate_last_active(&resources, athlete.user.id).await;
+        assert!(
+            !active_just_now(&resources, athlete.user.id).await,
+            "test setup: last_active is a month old"
+        );
+        let refused = verdict(&resources, LegalRequirement::CURRENT, token, refresh_token).await;
+        assert_terms_refusal(&refused);
+        assert!(
+            active_just_now(&resources, athlete.user.id).await,
+            "bug: {path} refused for the Terms is a person in the accept loop, not an idle seat"
+        );
+    }
 }
