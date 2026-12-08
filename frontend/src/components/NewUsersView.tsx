@@ -7,6 +7,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { formatDate, formatDateTime } from '@pierre/chat-utils';
+import { IDENTITY_PROVIDER_BRAND } from '@pierre/shared-constants';
 import { adminApi } from '../services/api';
 import { newUsersQueryKey, type NewUserCohort, type NewUserRow } from '../services/api/admin';
 import { percentOf, sinceSignup } from '../utils/newUserCohort';
@@ -32,8 +33,8 @@ const STATUS_LABEL: Record<string, string> = {
 
 const SOURCE_LABEL: Record<string, string> = {
   email: 'Email',
-  google: 'Google',
-  apple: 'Apple',
+  google: IDENTITY_PROVIDER_BRAND.google,
+  apple: IDENTITY_PROVIDER_BRAND.apple,
 };
 
 function FunnelTile({

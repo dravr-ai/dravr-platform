@@ -53,6 +53,16 @@ export const PROVIDER_BRAND = {
 } as const;
 
 /**
+ * The accounts an athlete signs in with, to Dravr or to a provider, as their
+ * owners write them. A provider sign-in on one of these is turned down by it
+ * before the provider sees anything, so the failure names it (carnet#2050).
+ */
+export const IDENTITY_PROVIDER_BRAND = {
+  google: 'Google',
+  apple: 'Apple',
+} as const;
+
+/**
  * Garmin Connect named in full, with its mark, as Garmin's API brand
  * guidelines ask of the connect card and button of the official integration:
  * never abbreviated or restyled (carnet#1154). A trademark, so data.

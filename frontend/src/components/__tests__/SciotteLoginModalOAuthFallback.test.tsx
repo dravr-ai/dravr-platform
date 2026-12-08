@@ -160,6 +160,21 @@ describe('SciotteLoginModal — the OAuth a failed sign-in falls back to', () =>
     expect(onFallBackToOAuth).toHaveBeenCalledTimes(1);
   });
 
+  // carnet#2050: Google refused the password, so Strava never saw the sign-in
+  // and the window must not say Strava refused it.
+  it('on a Google sign-in, names Google as the one that turned it down and offers the OAuth', async () => {
+    sciotteLogin.mockResolvedValue({ status: 'failed', error: 'Wrong password' });
+    const onFallBackToOAuth = vi.fn();
+    renderModal(onFallBackToOAuth, 'strava');
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Continue with Google' }));
+    await signIn();
+
+    expect(await screen.findByText(/Google turned the sign-in down: “Wrong password”/)).toBeInTheDocument();
+    expect(screen.queryByText(/Strava turned the sign-in down/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('sciotte-oauth-fallback')).toHaveTextContent('Continue with Strava');
+  });
+
   it('shows the failure when its card offers no OAuth to fall back to', async () => {
     sciotteLogin.mockRejectedValue(refusal('sign_in_unavailable'));
     renderModal(undefined);

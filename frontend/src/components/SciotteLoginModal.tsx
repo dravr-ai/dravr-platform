@@ -32,6 +32,7 @@ import { useTheme } from '../hooks/useTheme';
 import { ALERT_TONE, Button, RevealButton } from './ui';
 import { ProviderNotice } from './ProviderNotice';
 import {
+  IDENTITY_PROVIDER_BRAND,
   SCIOTTE_CODE_REJECTED,
   SCIOTTE_LOGIN_CHALLENGE,
   SCIOTTE_LOGIN_FLOW_EXPIRED,
@@ -333,12 +334,17 @@ export default function SciotteLoginModal({
           setPhase('error');
         }
       } else {
-        // The provider turned the sign-in down: wrong credentials, or an
-        // account it does not know by that email (one signed in to it with
-        // Google or Apple has no password there). The athlete retypes, or
-        // takes the failure's next step: the sign-in extension, then the
-        // card's OAuth where it has one.
-        setError(signInTurnedDown(t, providerLabel, data.error, method === 'email' && !preset.directCredentials));
+        // The sign-in was turned down: wrong credentials, or an account
+        // unknown by that email (one signed in to the provider with Google
+        // or Apple has no password there). On an email sign-in the provider
+        // refused it; on Google or Apple that account refused it before the
+        // provider saw anything, so the failure names it. The athlete
+        // retypes, or takes the failure's next step: the sign-in extension,
+        // then the card's OAuth where it has one.
+        const refusedBy = method === 'email' ? providerLabel : IDENTITY_PROVIDER_BRAND[method];
+        setError(
+          signInTurnedDown(t, providerLabel, refusedBy, data.error, method === 'email' && !preset.directCredentials)
+        );
         setPhase('error');
       }
     },

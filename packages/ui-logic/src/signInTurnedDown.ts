@@ -14,10 +14,15 @@
  * Google and Apple (`offersMethodChoice`) points an email sign-in at them,
  * since an account opened with either has no password at the provider. The
  * card's OAuth, where it has one, is the window's own button.
+ *
+ * `refusedBy` names who turned it down: Google or Apple on those methods,
+ * since the provider never saw a sign-in they refused, the provider itself
+ * on an email sign-in. The advice still names the provider.
  */
 export function signInTurnedDown(
   t: (key: string, params?: Record<string, string>) => string,
   provider: string,
+  refusedBy: string,
   reason: string | null | undefined,
   offersMethodChoice: boolean,
 ): string {
@@ -26,6 +31,6 @@ export function signInTurnedDown(
     : t('shell.sciotteTurnedDownAdvice');
   const quoted = reason?.trim();
   return quoted
-    ? `${t('shell.sciotteTurnedDownReason', { provider, reason: quoted })} ${advice}`
+    ? `${t('shell.sciotteTurnedDownReason', { provider: refusedBy, reason: quoted })} ${advice}`
     : advice;
 }

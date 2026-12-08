@@ -13,20 +13,27 @@ const t = (key: string, params?: Record<string, string>): string =>
 
 describe('signInTurnedDown', () => {
   it("quotes the provider's reason and points an email sign-in at Google and Apple", () => {
-    expect(signInTurnedDown(t, 'Strava', "  Couldn't find this account ", true)).toBe(
+    expect(signInTurnedDown(t, 'Strava', 'Strava', "  Couldn't find this account ", true)).toBe(
       "shell.sciotteTurnedDownReason(provider=Strava,reason=Couldn't find this account) "
         + 'shell.sciotteTurnedDownAdviceMethods(provider=Strava)',
     );
   });
 
   it('gives the plain advice where the window offers no method choice', () => {
-    expect(signInTurnedDown(t, 'Garmin', 'Invalid password', false)).toBe(
+    expect(signInTurnedDown(t, 'Garmin', 'Garmin', 'Invalid password', false)).toBe(
       'shell.sciotteTurnedDownReason(provider=Garmin,reason=Invalid password) shell.sciotteTurnedDownAdvice',
     );
   });
 
+  // carnet#2050: Strava never saw a password Google refused.
+  it('names Google, not the provider, when Google turned the sign-in down', () => {
+    expect(signInTurnedDown(t, 'Strava', 'Google', 'Wrong password', false)).toBe(
+      'shell.sciotteTurnedDownReason(provider=Google,reason=Wrong password) shell.sciotteTurnedDownAdvice',
+    );
+  });
+
   it('keeps the advice alone when the provider gave no reason', () => {
-    expect(signInTurnedDown(t, 'Strava', '   ', true)).toBe('shell.sciotteTurnedDownAdviceMethods(provider=Strava)');
-    expect(signInTurnedDown(t, 'Garmin', null, false)).toBe('shell.sciotteTurnedDownAdvice');
+    expect(signInTurnedDown(t, 'Strava', 'Strava', '   ', true)).toBe('shell.sciotteTurnedDownAdviceMethods(provider=Strava)');
+    expect(signInTurnedDown(t, 'Garmin', 'Garmin', null, false)).toBe('shell.sciotteTurnedDownAdvice');
   });
 });
