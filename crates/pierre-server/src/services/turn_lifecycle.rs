@@ -135,6 +135,7 @@ impl InFlightTurns {
     /// the task has ended and left the tracker, so a caller that has its
     /// result also sees [`Self::len`] without it. `None`, logged, when the
     /// turn panicked or the runtime cancelled it.
+    #[cfg(any(feature = "client-messaging", feature = "client-chat"))]
     pub(crate) async fn run_awaited<F>(&self, turn: F) -> Option<F::Output>
     where
         F: Future + Send + 'static,
@@ -427,6 +428,7 @@ pub fn run_to_exit<T>(runtime: Runtime, main: impl Future<Output = T>) -> T {
 }
 
 #[cfg(test)]
+#[cfg(any(feature = "client-messaging", feature = "client-chat"))]
 mod tests {
     use std::future::Future;
     use std::pin::Pin;
