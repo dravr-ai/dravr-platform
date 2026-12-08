@@ -20,7 +20,7 @@ use crate::common;
 use base64::{engine::general_purpose, Engine as _};
 use pierre_auth::auth::AuthManager;
 use pierre_auth::config::OAuth2ServerConfig;
-use pierre_auth::oauth2_server::endpoints::OAuth2AuthorizationServer;
+use pierre_auth::oauth2_server::endpoints::{OAuth2AuthorizationServer, OAuth2Repositories};
 use pierre_auth::oauth2_server::first_party::{FirstPartyRedirects, CALLBACK_PATH, WEB_CLIENT_ID};
 use pierre_auth::oauth2_server::models::{AuthorizeRejection, AuthorizeRequest};
 use pierre_database::backends::DatabaseProvider;
@@ -48,10 +48,7 @@ async fn server() -> OAuth2AuthorizationServer {
     };
     OAuth2AuthorizationServer::from_config(
         &config,
-        repos.oauth2_server.clone(),
-        repos.tenants.clone(),
-        repos.users.clone(),
-        repos.legal_acceptances.clone(),
+        OAuth2Repositories::from(&**repos),
         Arc::new(AuthManager::new(24)),
         common::get_shared_test_jwks(),
         30,

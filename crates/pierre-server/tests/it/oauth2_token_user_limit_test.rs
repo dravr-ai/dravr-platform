@@ -25,7 +25,7 @@ use jsonwebtoken::dangerous::insecure_decode;
 use jsonwebtoken::{encode, Algorithm, Header};
 use pierre_auth::auth::Claims;
 use pierre_auth::config::RateLimitConfig;
-use pierre_auth::oauth2_server::endpoints::OAuth2AuthorizationServer;
+use pierre_auth::oauth2_server::endpoints::{OAuth2AuthorizationServer, OAuth2Repositories};
 use pierre_auth::oauth2_server::models::AuthorizeRequest;
 use pierre_auth::oauth2_server::rate_limiting::OAuth2RateLimiter;
 use pierre_cache::{Cache, CacheConfig};
@@ -130,10 +130,7 @@ async fn code_for(resources: &Arc<ServerContext>, client_id: &str, user: &User) 
     let repos = &resources.common.repos;
     OAuth2AuthorizationServer::from_config(
         &resources.common.config.oauth2_server,
-        repos.oauth2_server.clone(),
-        repos.tenants.clone(),
-        repos.users.clone(),
-        repos.legal_acceptances.clone(),
+        OAuth2Repositories::from(&**repos),
         resources.auth.auth_manager.clone(),
         resources.auth.jwks_manager.clone(),
         resources.common.config.auth.refresh_token_expiry_days,

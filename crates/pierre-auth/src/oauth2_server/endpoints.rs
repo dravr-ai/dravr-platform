@@ -40,7 +40,6 @@ use pierre_core::models::LegalRequirement;
 use pierre_core::permissions::scopes::{OAuthScope, OFFLINE_ACCESS};
 use pierre_core::redaction;
 use pierre_database::backends::{OAuth2ServerRepository, TenantRepository, UserRepository};
-use pierre_database::repositories::LegalAcceptanceRepository;
 use ring::rand::{SecureRandom, SystemRandom};
 use secrecy::{ExposeSecret, SecretString};
 use std::fmt;
@@ -69,6 +68,9 @@ mod granted_scope;
 /// The resource servers this server mints for, and their builders
 mod resource_servers;
 pub use grant_checks::{TokenGrant, TERMS_NOT_ACCEPTED_DESCRIPTION};
+/// The stores the server reads, one required constructor argument
+mod repositories;
+pub use repositories::OAuth2Repositories;
 mod rotate_refresh;
 pub use first_party_code::RedeemedFirstPartyCode;
 mod validate_refresh;
@@ -186,19 +188,22 @@ impl OAuth2AuthorizationServer {
     /// (`OAuth2ServerConfig::mcp_resources`): the resources a `resource`
     /// parameter may name, and the audiences of the tokens bound to them.
     ///
-    /// `legal_acceptances` is required, never a builder: a server built
-    /// without it would refresh for an account the legal gate refuses.
+    /// `repos` carries the legal acceptances, never a builder: a server built
+    /// without them would refresh for an account the legal gate refuses.
     #[must_use]
     pub fn new(
-        oauth2_server: Arc<dyn OAuth2ServerRepository>,
-        tenants: Arc<dyn TenantRepository>,
-        users: Arc<dyn UserRepository>,
-        legal_acceptances: Arc<dyn LegalAcceptanceRepository>,
+        repos: OAuth2Repositories,
         auth_manager: Arc<AuthManager>,
         jwks_manager: Arc<JwksManager>,
         refresh_token_expiry_days: i64,
         resources: Vec<String>,
     ) -> Self {
+        let OAuth2Repositories {
+            oauth2_server,
+            tenants,
+            users,
+            legal_acceptances,
+        } = repos;
         let client_manager = ClientRegistrationManager::new(oauth2_server.clone()); // Safe: Arc clone for manager construction
 
         Self {
@@ -233,19 +238,13 @@ impl OAuth2AuthorizationServer {
     #[must_use]
     pub fn from_config(
         config: &OAuth2ServerConfig,
-        oauth2_server: Arc<dyn OAuth2ServerRepository>,
-        tenants: Arc<dyn TenantRepository>,
-        users: Arc<dyn UserRepository>,
-        legal_acceptances: Arc<dyn LegalAcceptanceRepository>,
+        repos: OAuth2Repositories,
         auth_manager: Arc<AuthManager>,
         jwks_manager: Arc<JwksManager>,
         refresh_token_expiry_days: i64,
     ) -> Self {
         Self::new(
-            oauth2_server,
-            tenants,
-            users,
-            legal_acceptances,
+            repos,
             auth_manager,
             jwks_manager,
             refresh_token_expiry_days,

@@ -19,7 +19,7 @@ use pierre_auth::{
     auth::AuthManager,
     oauth2_server::{
         client_registration::ClientRegistrationManager,
-        endpoints::OAuth2AuthorizationServer,
+        endpoints::{OAuth2AuthorizationServer, OAuth2Repositories},
         models::{AuthorizeRequest, ClientRegistrationRequest, TokenRequest},
     },
 };
@@ -57,10 +57,7 @@ async fn setup_test_env() -> (
 
     let repos = database.repositories();
     let oauth_server = OAuth2AuthorizationServer::new(
-        repos.oauth2_server.clone(),
-        repos.tenants.clone(),
-        repos.users.clone(),
-        repos.legal_acceptances.clone(),
+        OAuth2Repositories::from(&**repos),
         auth_manager.clone(),
         jwks_manager,
         REFRESH_TOKEN_EXPIRY_DAYS,

@@ -31,7 +31,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use jsonwebtoken::dangerous::insecure_decode;
 use pierre_auth::auth::{Claims, DelegatedGrant};
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
-use pierre_auth::oauth2_server::endpoints::OAuth2AuthorizationServer;
+use pierre_auth::oauth2_server::endpoints::{OAuth2AuthorizationServer, OAuth2Repositories};
 use pierre_auth::oauth2_server::first_party::{MOBILE_CLIENT_ID, WEB_CLIENT_ID};
 use pierre_auth::oauth2_server::grant_standing::GrantStandings;
 use pierre_auth::oauth2_server::models::{
@@ -169,10 +169,7 @@ async fn connect(world: &World) -> Connection {
     let client = register(world).await;
     let server = OAuth2AuthorizationServer::from_config(
         &world.resources.common.config.oauth2_server,
-        world.resources.common.repos.oauth2_server.clone(),
-        world.resources.common.repos.tenants.clone(),
-        world.resources.common.repos.users.clone(),
-        world.resources.common.repos.legal_acceptances.clone(),
+        OAuth2Repositories::from(&*world.resources.common.repos),
         world.resources.auth.auth_manager.clone(),
         world.resources.auth.jwks_manager.clone(),
         30,
@@ -381,10 +378,7 @@ async fn a_code_issued_before_its_grant_was_revoked_is_not_redeemed() {
     let client = &connection.client;
     let server = OAuth2AuthorizationServer::from_config(
         &world.resources.common.config.oauth2_server,
-        world.resources.common.repos.oauth2_server.clone(),
-        world.resources.common.repos.tenants.clone(),
-        world.resources.common.repos.users.clone(),
-        world.resources.common.repos.legal_acceptances.clone(),
+        OAuth2Repositories::from(&*world.resources.common.repos),
         world.resources.auth.auth_manager.clone(),
         world.resources.auth.jwks_manager.clone(),
         30,

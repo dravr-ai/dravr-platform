@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::token_errors::{grant_error_response, oauth2_error};
 use crate::AuthRoutesContext;
-use pierre_auth::oauth2_server::endpoints::OAuth2AuthorizationServer;
+use pierre_auth::oauth2_server::endpoints::{OAuth2AuthorizationServer, OAuth2Repositories};
 use pierre_auth::oauth2_server::first_party::{
     MOBILE_APP_ATTEST_APP_ID, MOBILE_CLIENT_ID, OFFLINE_ACCESS_SCOPE,
 };
@@ -289,10 +289,7 @@ pub(crate) fn authorization_server(resources: &AuthRoutesContext) -> OAuth2Autho
     let repos = &resources.repos;
     OAuth2AuthorizationServer::from_config(
         &resources.config.oauth2_server,
-        repos.oauth2_server.clone(),
-        repos.tenants.clone(),
-        repos.users.clone(),
-        repos.legal_acceptances.clone(),
+        OAuth2Repositories::from(&**repos),
         resources.auth_manager.clone(),
         resources.jwks_manager.clone(),
         resources.config.auth.refresh_token_expiry_days,

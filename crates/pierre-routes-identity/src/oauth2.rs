@@ -25,7 +25,7 @@ use pierre_auth::oauth2_server::{
     authorization_details::athlete_zone,
     client_auth::{is_basic_authorization, resolve_client_credentials},
     client_registration::ClientRegistrationManager,
-    endpoints::{AdminAccess, CheckedAuthorization, OAuth2AuthorizationServer},
+    endpoints::{AdminAccess, CheckedAuthorization, OAuth2AuthorizationServer, OAuth2Repositories},
     first_party::is_first_party,
     models::{
         AuthorizeRequest, ClientRegistrationPayload, OAuth2Error, TokenRequest,
@@ -712,10 +712,12 @@ impl OAuth2Routes {
     fn authorization_server(context: &OAuth2Context) -> OAuth2AuthorizationServer {
         OAuth2AuthorizationServer::from_config(
             &context.config,
-            context.oauth2_server.clone(),
-            context.tenants.clone(),
-            context.users.clone(),
-            context.database.repositories().legal_acceptances.clone(),
+            OAuth2Repositories {
+                oauth2_server: context.oauth2_server.clone(),
+                tenants: context.tenants.clone(),
+                users: context.users.clone(),
+                legal_acceptances: context.database.repositories().legal_acceptances.clone(),
+            },
             context.auth_manager.clone(),
             context.jwks_manager.clone(),
             context.refresh_token_expiry_days,

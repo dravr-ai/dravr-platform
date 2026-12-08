@@ -59,41 +59,52 @@ impl OAuth2AuthorizationServer {
         &self,
         claims: Claims,
     ) -> AppResult<ValidateRefreshResponse> {
-        match Uuid::parse_str(&claims.sub) {
-            // SECURITY: Global lookup — OAuth2 token validation, no tenant context
-            Ok(user_id) => match self.users.get_global(user_id).await {
-                Ok(Some(_user)) => match self.access_was_withdrawn(user_id, &claims).await {
-                    Ok(false) => match self.owes_legal_acceptance(user_id, &claims).await {
-                        Ok(false) => Ok(ValidateRefreshResponse {
-                            status: ValidationStatus::Valid,
-                            expires_in: Some(claims.exp - Timestamp::now().epoch_seconds()),
-                            access_token: None,
-                            refresh_token: None,
-                            token_type: None,
-                            reason: None,
-                            requires_full_reauth: None,
-                            retry_after: None,
-                        }),
-                        Ok(true) => Ok(Self::create_invalid_response(TERMS_NOT_ACCEPTED_REASON)),
-                        Err(e) => {
-                            error!("Database error while validating token: {}", e);
-                            Ok(Self::create_invalid_response("database_error"))
-                        }
-                    },
-                    Ok(true) => Ok(Self::create_invalid_response("grant_revoked")),
-                    Err(e) => {
-                        error!("Database error while validating token: {}", e);
-                        Ok(Self::create_invalid_response("database_error"))
-                    }
-                },
-                Ok(None) => Ok(Self::create_invalid_response("user_not_found")),
+        let Ok(user_id) = Uuid::parse_str(&claims.sub) else {
+            return Ok(Self::create_invalid_response("invalid_user_id"));
+        };
+        // SECURITY: Global lookup — OAuth2 token validation, no tenant context
+        match self.users.get_global(user_id).await {
+            Ok(Some(_user)) => match self.refusal_of_live_token(user_id, &claims).await {
+                Ok(None) => Ok(ValidateRefreshResponse {
+                    status: ValidationStatus::Valid,
+                    expires_in: Some(claims.exp - Timestamp::now().epoch_seconds()),
+                    access_token: None,
+                    refresh_token: None,
+                    token_type: None,
+                    reason: None,
+                    requires_full_reauth: None,
+                    retry_after: None,
+                }),
+                Ok(Some(reason)) => Ok(Self::create_invalid_response(reason)),
                 Err(e) => {
                     error!("Database error while validating token: {}", e);
                     Ok(Self::create_invalid_response("database_error"))
                 }
             },
-            Err(_) => Ok(Self::create_invalid_response("invalid_user_id")),
+            Ok(None) => Ok(Self::create_invalid_response("user_not_found")),
+            Err(e) => {
+                error!("Database error while validating token: {}", e);
+                Ok(Self::create_invalid_response("database_error"))
+            }
         }
+    }
+
+    /// Why `/mcp` would refuse a live token of an existing user, `None` when
+    /// it would serve it: the consent it rides on was withdrawn
+    /// (`grant_revoked`), or its account owes the legal acceptance
+    /// ([`TERMS_NOT_ACCEPTED_REASON`]).
+    async fn refusal_of_live_token(
+        &self,
+        user_id: Uuid,
+        claims: &Claims,
+    ) -> AppResult<Option<&'static str>> {
+        if self.access_was_withdrawn(user_id, claims).await? {
+            return Ok(Some("grant_revoked"));
+        }
+        if self.owes_legal_acceptance(user_id, claims).await? {
+            return Ok(Some(TERMS_NOT_ACCEPTED_REASON));
+        }
+        Ok(None)
     }
 
     /// Whether the athlete withdrew the consent a delegated token rides on, as

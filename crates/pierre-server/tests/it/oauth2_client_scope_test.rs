@@ -26,7 +26,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_auth::auth::AuthManager;
 use pierre_auth::config::OAuth2ServerConfig;
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
-use pierre_auth::oauth2_server::endpoints::OAuth2AuthorizationServer;
+use pierre_auth::oauth2_server::endpoints::{OAuth2AuthorizationServer, OAuth2Repositories};
 use pierre_auth::oauth2_server::models::{
     AuthorizeRequest, ClientRegistrationRequest, ClientRegistrationResponse, OAuth2Client,
     OAuth2RefreshToken, TokenRequest,
@@ -60,10 +60,7 @@ async fn env() -> Env {
     let auth_manager = Arc::new(AuthManager::new(24));
     let repos = database.repositories();
     let server = OAuth2AuthorizationServer::new(
-        repos.oauth2_server.clone(),
-        repos.tenants.clone(),
-        repos.users.clone(),
-        repos.legal_acceptances.clone(),
+        OAuth2Repositories::from(&**repos),
         auth_manager.clone(),
         common::get_shared_test_jwks(),
         30,

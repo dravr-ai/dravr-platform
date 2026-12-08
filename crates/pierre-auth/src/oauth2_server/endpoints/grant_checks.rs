@@ -19,10 +19,11 @@ use crate::rate_limiting::OAuth2Endpoint;
 use crate::user_status::Credential;
 use pierre_core::errors::AppError;
 
-/// The `error_description` of a refresh refused because its account has no
-/// acceptance of the Terms of Service and the Privacy Policy in force
-/// (carnet#1081): `invalid_grant`, so the client sends the athlete through
-/// authorization again, where the hosted accept page asks.
+/// The `error_description` of a refresh refused for want of a legal acceptance.
+///
+/// Its account has no acceptance of the Terms of Service and the Privacy
+/// Policy in force (carnet#1081): `invalid_grant`, so the client sends the
+/// athlete through authorization again, where the hosted accept page asks.
 pub const TERMS_NOT_ACCEPTED_DESCRIPTION: &str = "The athlete must accept Dravr's current Terms of Service and Privacy Policy; authorize this application again";
 
 /// The refusal of a refresh whose account has no legal acceptance in force.

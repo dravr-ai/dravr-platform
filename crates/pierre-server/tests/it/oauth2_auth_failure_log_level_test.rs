@@ -41,7 +41,7 @@ use pierre_auth::auth::AuthManager;
 use pierre_auth::config::OAuth2ServerConfig;
 use pierre_auth::oauth2_client::{OAuth2Client, OAuth2Config};
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
-use pierre_auth::oauth2_server::endpoints::OAuth2AuthorizationServer;
+use pierre_auth::oauth2_server::endpoints::{OAuth2AuthorizationServer, OAuth2Repositories};
 use pierre_auth::oauth2_server::models::{
     AuthorizeRejection, AuthorizeRequest, ClientRegistrationRequest, ClientRegistrationResponse,
     TokenRequest,
@@ -164,10 +164,7 @@ async fn fixture() -> Fixture {
     database.migrate().await.unwrap();
     let repos = database.repositories();
     let server = OAuth2AuthorizationServer::new(
-        repos.oauth2_server.clone(),
-        repos.tenants.clone(),
-        repos.users.clone(),
-        repos.legal_acceptances.clone(),
+        OAuth2Repositories::from(&**repos),
         Arc::new(AuthManager::new(24)),
         get_shared_test_jwks(),
         30,
