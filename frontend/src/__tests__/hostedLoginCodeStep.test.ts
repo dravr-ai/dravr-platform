@@ -150,7 +150,6 @@ function renderPage(page: Page, cards: unknown[] = COROS_CARDS, env: Env = {}): 
     FLOW_EXPIRED_REASON: 'login_flow_expired',
     LOGIN_CHALLENGE_REASON: 'login_challenge',
     CODE_REJECTED_REASON: 'code_rejected',
-    SIGN_IN_UNAVAILABLE_REASON: 'sign_in_unavailable',
     STEP_IN_PROGRESS_REASON: 'sign_in_step_in_progress',
     CONSENT_REQUIRED: 'false',
     CONSENT_HIDDEN: ' hidden',
@@ -661,14 +660,23 @@ describe('connect_hosted — a sign-in-first card falls back to its OAuth (carne
     return view;
   }
 
-  it.each(['sign_in_unavailable', 'login_challenge'])('starts the Strava OAuth when the sign-in answers %s', async (reason) => {
+  it.each([
+    ['sign_in_unavailable', 'hosted.common.signInUnavailable'],
+    ['login_challenge', 'hosted.common.signInChallenged'],
+  ])('says why when the sign-in answers %s, the Strava OAuth beside the retry', async (reason, key) => {
     const view = await signIn(stravaSignInFirst(true), {
       status: 400,
       body: { message: 'server prose', details: { reason } },
     });
 
-    await vi.waitFor(() => expect(view.navigations).toEqual([OAUTH_INIT]));
-    expect(view.visible('phase-error')).toBe(false);
+    await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
+    expect(view.byId('error-message').textContent).toBe(fill(text(key), 'Strava'));
+    expect(view.navigations).toEqual([]);
+    expect(view.visible('error-oauth')).toBe(true);
+    expect(view.visible('retry-btn')).toBe(true);
+
+    view.byId('error-oauth').click();
+    expect(view.navigations).toEqual([OAUTH_INIT]);
   });
 
   it('keeps wrong credentials on the page, for another try, with the OAuth as the next way in', async () => {
@@ -905,13 +913,24 @@ describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — the sign-i
     expect(view.navigations).toEqual([fallbackStart]);
   });
 
-  it('starts the OAuth at once where no extension can run and the sign-in could not complete', async () => {
-    const view = failedSignIn(
-      { status: 400, body: { details: { reason: 'sign_in_unavailable' } } },
-      { userAgent: DESKTOP_SAFARI, oauthFallback: true },
-    );
+  // An athlete in a chat's in-app browser on a phone, whose provider put a
+  // captcha in front of the sign-in, reads why before any provider page: the
+  // failure is said first, the OAuth one tap away.
+  it.each([
+    ['could not complete', 'sign_in_unavailable', 'hosted.common.signInUnavailable', DESKTOP_SAFARI],
+    ['met a challenge', 'login_challenge', 'hosted.common.signInChallenged', IPHONE_CHROME],
+  ])('says why where no extension can run and the sign-in %s, never a silent OAuth start', async (_kind, reason, key, userAgent) => {
+    const view = failedSignIn({ status: 400, body: { details: { reason } } }, { userAgent, oauthFallback: true });
 
-    await vi.waitFor(() => expect(view.navigations).toEqual([fallbackStart]));
+    await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
+    expect(view.byId('error-message').textContent).toBe(named(key));
+    expect(view.navigations).toEqual([]);
+    expect(view.visible('phase-extension')).toBe(false);
+    expect(view.visible('error-oauth')).toBe(true);
+    expect(view.visible('retry-btn')).toBe(true);
+
+    view.byId('error-oauth').click();
+    expect(view.navigations).toEqual([fallbackStart]);
   });
 
   it('goes on to the OAuth once the extension failed, and never offers it again', async () => {

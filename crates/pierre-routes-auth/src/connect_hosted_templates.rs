@@ -35,10 +35,7 @@ use pierre_core::html::{escape_html_attribute, with_hosted_page_css};
 use serde_json::{json, Value};
 
 use crate::hosted_page::{script_json, PageStrings};
-use crate::sciotte::{
-    CODE_REJECTED_REASON, LOGIN_CHALLENGE_REASON, LOGIN_FLOW_EXPIRED_REASON,
-    SIGN_IN_UNAVAILABLE_REASON,
-};
+use crate::sciotte::{CODE_REJECTED_REASON, LOGIN_CHALLENGE_REASON, LOGIN_FLOW_EXPIRED_REASON};
 use crate::sciotte_hosted_templates::{self, ConsentBlock, ShownBoxes};
 use crate::sciotte_step_hold::STEP_IN_PROGRESS_REASON;
 use crate::signin_extension::with_signin_extension;
@@ -136,7 +133,6 @@ pub(crate) fn render_connect_page(
         .replace("{{FLOW_EXPIRED_REASON}}", LOGIN_FLOW_EXPIRED_REASON)
         .replace("{{LOGIN_CHALLENGE_REASON}}", LOGIN_CHALLENGE_REASON)
         .replace("{{CODE_REJECTED_REASON}}", CODE_REJECTED_REASON)
-        .replace("{{SIGN_IN_UNAVAILABLE_REASON}}", SIGN_IN_UNAVAILABLE_REASON)
         .replace("{{STEP_IN_PROGRESS_REASON}}", STEP_IN_PROGRESS_REASON)
         // The JSON goes in last so an escaped token/channel can never close the
         // script context before it.

@@ -248,8 +248,8 @@ struct ConnectProviderCard {
     /// while an OAuth seat is free (the admin's sign-in-first connect order):
     /// a failed sign-in offers the provider's OAuth for `target` after the
     /// sign-in extension step, so no browser dead-ends (carnet#1477,
-    /// carnet#1617). Where no extension can run, a sign-in that cannot
-    /// complete or meets a challenge starts it at once.
+    /// carnet#1617). Where no extension can run, the page says why the
+    /// sign-in failed and offers the OAuth beside the retry.
     oauth_fallback: bool,
     /// The boxes a connect to this card still offers without requiring them,
     /// by key, as `/api/providers` serves its `connect_consents`: Garmin's AI

@@ -160,9 +160,6 @@
                 loginChallengeReason: "{{LOGIN_CHALLENGE_REASON}}",
                 // `reason` of an `otp_required` answer to a refused code.
                 codeRejectedReason: "{{CODE_REJECTED_REASON}}",
-                // `details.reason` of a sign-in that could not complete for a
-                // reason that is not the athlete's credentials.
-                signInUnavailableReason: "{{SIGN_IN_UNAVAILABLE_REASON}}",
                 // `details.reason` of the refusal a step gets while another
                 // runs on the same sign-in: nothing failed.
                 stepInProgressReason: "{{STEP_IN_PROGRESS_REASON}}",
@@ -267,9 +264,10 @@
             // the sign-in extension where this browser can run it and it has
             // not failed already, then the provider's OAuth where the page
             // may fall back to it, the retry always kept. Where no extension
-            // can run, a sign-in that could not complete or met a challenge
-            // starts the OAuth at once. A dead link signs in to
-            // nothing, so it only says so.
+            // can run (a phone, a chat's in-app browser), the failure is shown
+            // with the OAuth beside the retry, never a silent jump to the
+            // provider's page. A dead link signs in to nothing, so it only
+            // says so.
             function showFailure(failure) {
                 const f = failure || {};
                 const text = failureText(f);
@@ -279,11 +277,6 @@
                 }
                 if (extensionBrowser && !extensionTried) {
                     openExtensionStep(text);
-                    return;
-                }
-                if (CONFIG.oauthFallback && !extensionBrowser
-                    && (f.reason === CONFIG.signInUnavailableReason || f.reason === CONFIG.loginChallengeReason)) {
-                    startOAuthFallback();
                     return;
                 }
                 showErrorPhase(text, CONFIG.oauthFallback);
