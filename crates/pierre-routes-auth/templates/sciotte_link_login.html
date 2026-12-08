@@ -120,7 +120,7 @@
             </div>
             <div class="actions">
                 <button type="button" class="btn btn-primary btn-block" id="extension-run" hidden></button>
-                <a class="btn btn-primary btn-block" id="extension-install" target="_blank" rel="noopener noreferrer" hidden>{{t:hosted.common.installExtension}}</a>
+                <a class="btn btn-primary btn-block" id="extension-install" target="_blank" rel="noopener noreferrer" hidden></a>
                 <button type="button" class="btn btn-secondary btn-block" id="extension-installed" hidden>{{t:hosted.common.extensionInstalled}}</button>
                 <button type="button" class="btn btn-secondary btn-block" id="extension-oauth" hidden></button>
                 <button type="button" class="btn btn-tertiary btn-block" id="extension-retry">{{t:hosted.common.tryAgain}}</button>
@@ -308,6 +308,8 @@
             function setExtensionAction(installed) {
                 const install = document.getElementById('extension-install');
                 install.href = CONFIG.extensionStoreUrls[extensionBrowser] || CONFIG.extensionStoreUrls.chrome;
+                // The ask names the browser it is added to: "for Chrome".
+                install.textContent = S.installExtensionFor.split('{0}').join(EXT.browserName(extensionBrowser));
                 document.getElementById('extension-run').hidden = installed !== true;
                 install.hidden = installed !== false;
                 document.getElementById('extension-installed').hidden = installed !== false;

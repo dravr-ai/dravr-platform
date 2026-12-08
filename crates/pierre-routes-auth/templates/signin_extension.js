@@ -34,6 +34,16 @@
         return null;
     }
 
+    // The brand a `browserKind` answer is shown as, never translated: the
+    // install button names the browser the extension is added to. The same
+    // names as `SIGNIN_EXTENSION_BROWSER_NAMES` in connect-plan.ts, repeated
+    // for the reason `browserKind` is; keep the two alike. A page asks only
+    // once `browserKind` named a browser.
+    const BROWSER_NAMES = { chrome: 'Chrome', edge: 'Edge', firefox: 'Firefox' };
+    function browserName(kind) {
+        return BROWSER_NAMES[kind];
+    }
+
     function newSession() {
         if (window.crypto && typeof window.crypto.randomUUID === 'function') {
             return window.crypto.randomUUID();
@@ -146,6 +156,7 @@
 
     window.DravrSigninExtension = {
         browserKind: browserKind,
+        browserName: browserName,
         detect: detect,
         signIn: signIn,
     };

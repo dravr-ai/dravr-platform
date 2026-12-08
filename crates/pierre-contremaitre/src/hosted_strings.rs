@@ -96,8 +96,8 @@ pub const KEY_HOSTED_COMMON_TRY_AGAIN: &str = "hosted.common.tryAgain";
 pub const KEY_HOSTED_COMMON_EXTENSION_STEP_BODY: &str = "hosted.common.extensionStepBody";
 /// Key: "Sign in on `{0}`'s page"
 pub const KEY_HOSTED_COMMON_SIGN_IN_ON_PROVIDER_PAGE: &str = "hosted.common.signInOnProviderPage";
-/// Key: "Add the Dravr extension" No format placeholders.
-pub const KEY_HOSTED_COMMON_INSTALL_EXTENSION: &str = "hosted.common.installExtension";
+/// Key: "Install the Dravr extension for `{0}`" — the browser, filled by the page's script.
+pub const KEY_HOSTED_COMMON_INSTALL_EXTENSION_FOR: &str = "hosted.common.installExtensionFor";
 /// Key: "I've added it" No format placeholders.
 pub const KEY_HOSTED_COMMON_EXTENSION_INSTALLED: &str = "hosted.common.extensionInstalled";
 /// Key: "Continue with `{0}`"
@@ -528,7 +528,7 @@ pub const IMPORT_GARMIN_FAILURES: [(&str, &str); 7] = [
 
 /// Every slot-less key above: the set a hosted template may name as
 /// `{{t:<key>}}` and a renderer substitutes.
-pub const TEMPLATE_KEYS: [&str; 107] = [
+pub const TEMPLATE_KEYS: [&str; 106] = [
     KEY_HOSTED_COMMON_SUBTITLE,
     KEY_HOSTED_COMMON_YOUR_CHAT_APP,
     KEY_HOSTED_COMMON_BACK,
@@ -555,7 +555,6 @@ pub const TEMPLATE_KEYS: [&str; 107] = [
     KEY_HOSTED_COMMON_LOGIN_FAILED,
     KEY_HOSTED_COMMON_SIGN_IN_EXPIRED,
     KEY_HOSTED_COMMON_TRY_AGAIN,
-    KEY_HOSTED_COMMON_INSTALL_EXTENSION,
     KEY_HOSTED_COMMON_EXTENSION_INSTALLED,
     KEY_HOSTED_PICKER_PAGE_TITLE,
     KEY_HOSTED_PICKER_HEADING,

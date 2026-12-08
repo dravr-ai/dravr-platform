@@ -274,8 +274,6 @@ describe('SciotteLoginModal — the sign-in extension after a failed sign-in', (
     expect(onFallBackToOAuth).not.toHaveBeenCalled();
   });
 
-  // COROS and TrainingPeaks have no OAuth, a full pool leaves none, and a
-  // history copy cannot come through one: the extension, then the retry.
   it('names the Dravr extension beside its run, not only the provider page it opens', async () => {
     detectSigninExtension.mockResolvedValue('0.3.0');
     renderModal({ onFallBackToOAuth: vi.fn() });
@@ -287,6 +285,8 @@ describe('SciotteLoginModal — the sign-in extension after a failed sign-in', (
     expect(step).toHaveTextContent(i18n.t('app.signInOnProviderPageHint', { provider: 'Garmin' }));
   });
 
+  // COROS and TrainingPeaks have no OAuth, a full pool leaves none, and a
+  // history copy cannot come through one: the extension, then the retry.
   it('offers the extension where the card has no OAuth, a history copy included, ending at the retry', async () => {
     detectSigninExtension.mockResolvedValue('0.3.0');
     renderModal({ historyMode: true });
@@ -297,12 +297,12 @@ describe('SciotteLoginModal — the sign-in extension after a failed sign-in', (
     expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument();
   });
 
-  const browsers: Array<[keyof typeof STORE_URLS, string]> = [
-    ['chrome', AGENTS.chrome],
-    ['edge', AGENTS.edge],
-    ['firefox', AGENTS.firefox],
+  const browsers: Array<[keyof typeof STORE_URLS, string, string]> = [
+    ['chrome', AGENTS.chrome, 'Chrome'],
+    ['edge', AGENTS.edge, 'Edge'],
+    ['firefox', AGENTS.firefox, 'Firefox'],
   ];
-  for (const [browser, agent] of browsers) {
+  for (const [browser, agent, browserName] of browsers) {
     it(`links ${browser}'s store page, in a new tab, where the extension is absent`, async () => {
       vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(agent);
       detectSigninExtension.mockResolvedValue(null);
@@ -313,7 +313,9 @@ describe('SciotteLoginModal — the sign-in extension after a failed sign-in', (
       expect(install).toHaveAttribute('href', STORE_URLS[browser]);
       expect(install).toHaveAttribute('target', '_blank');
       expect(install).toHaveAttribute('rel', 'noopener noreferrer');
-      expect(install).toHaveTextContent(i18n.t('app.installSigninExtension'));
+      // The ask names the browser it is added to, literally: "for Chrome".
+      expect(install).toHaveTextContent(i18n.t('app.installSigninExtensionFor', { browser: browserName }));
+      expect(install).toHaveTextContent(browserName);
       expect(screen.getByTestId('sciotte-extension-step')).toHaveTextContent(
         i18n.t('app.signInExtensionStepBody', { provider: 'Garmin' }),
       );

@@ -1156,6 +1156,7 @@ export default function SciotteLoginModal({
                     <SigninExtensionStep
                       step={extensionStep}
                       providerLabel={providerLabel}
+                      browser={browser}
                       storeUrl={storeUrl}
                       onRun={() => void handleBrowserSignin()}
                       onInstalled={() => void confirmExtensionInstalled()}

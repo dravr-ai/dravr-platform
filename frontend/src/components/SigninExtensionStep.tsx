@@ -5,12 +5,15 @@
 // ABOUTME: Rendered by the sign-in window's failure, above the card's OAuth and the retry (JF 2026-12-03, carnet#1617)
 
 import { useTranslation } from '@pierre/i18n';
+import { SIGNIN_EXTENSION_BROWSER_NAMES, type SigninExtensionBrowser } from '@pierre/shared-constants';
 import { Button } from './ui';
 
 interface SigninExtensionStepProps {
   /** `run`: the extension is installed; `install`: this browser can add it from `storeUrl`. */
   step: 'run' | 'install';
   providerLabel: string;
+  /** The browser the extension is added to, named on the install button. */
+  browser: SigninExtensionBrowser | null;
   /** The extension's page in this browser's store, for `install`. */
   storeUrl?: string;
   /** Run the sign-in on the provider's own page, through the extension. */
@@ -19,7 +22,7 @@ interface SigninExtensionStepProps {
   onInstalled: () => void;
 }
 
-export default function SigninExtensionStep({ step, providerLabel, storeUrl, onRun, onInstalled }: SigninExtensionStepProps) {
+export default function SigninExtensionStep({ step, providerLabel, browser, storeUrl, onRun, onInstalled }: SigninExtensionStepProps) {
   const { t } = useTranslation();
 
   // Both steps name the extension and what it does: an installed one is
@@ -41,6 +44,10 @@ export default function SigninExtensionStep({ step, providerLabel, storeUrl, onR
     );
   }
 
+  // `install` is offered only to a browser with a store (signInExtensionStep):
+  // without one there is no browser to name and nothing to ask.
+  if (browser === null) return null;
+
   // The store page opens in a new tab, from the athlete's click: this window
   // stays as it is, and finds the extension once they come back to it.
   return (
@@ -55,7 +62,7 @@ export default function SigninExtensionStep({ step, providerLabel, storeUrl, onR
         className="btn-base btn-primary"
         data-testid="sciotte-extension-install"
       >
-        {t('app.installSigninExtension')}
+        {t('app.installSigninExtensionFor', { browser: SIGNIN_EXTENSION_BROWSER_NAMES[browser] })}
       </a>
       <Button variant="secondary" onClick={onInstalled} data-testid="sciotte-extension-installed">
         {t('app.signinExtensionInstalled')}

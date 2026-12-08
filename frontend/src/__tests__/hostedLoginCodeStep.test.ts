@@ -13,7 +13,7 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 // where the page's script sends the browser.
 import { implForWrapper } from 'jsdom/lib/jsdom/living/generated/utils.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { signinExtensionBrowser } from '@pierre/shared-constants';
+import { SIGNIN_EXTENSION_BROWSER_NAMES, signinExtensionBrowser } from '@pierre/shared-constants';
 
 const ROOT = path.resolve(__dirname, '../../..');
 const TEMPLATES = path.join(ROOT, 'crates/pierre-routes-auth/templates');
@@ -49,6 +49,8 @@ function scriptStrings(page: Page): Record<string, string> {
     codeRejected: CODE_REJECTED,
     signInExpired: SIGN_IN_EXPIRED,
     linkExpired: text('hosted.error.invalidLink'),
+    // Both renderers leave its `{0}` for the script: the browser's name.
+    installExtensionFor: text('hosted.common.installExtensionFor'),
   };
   if (page === 'sciotte_link_login') {
     return {
@@ -876,7 +878,9 @@ describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — the sign-i
     const install = view.byId('extension-install') as HTMLAnchorElement;
     expect(install.href).toBe(STORE_URLS.firefox);
     expect(install.target).toBe('_blank');
-    expect(install.textContent).toBe(text('hosted.common.installExtension'));
+    // The ask names the browser it is added to, literally.
+    expect(install.textContent).toBe(fill(text('hosted.common.installExtensionFor'), 'Firefox'));
+    expect(install.textContent).toContain('Firefox');
     expect(view.visible('extension-installed')).toBe(true);
     expect(view.visible('extension-run')).toBe(false);
     // No OAuth on a card with none to fall back to: the retry stays.
@@ -1065,6 +1069,23 @@ describe('the hosted script names the same extension browsers as the web app (ca
       'edge',
       'firefox',
     ]);
+    page.window.close();
+  });
+
+  it('shows each browser under the brand the web app shows it as', () => {
+    const page = new JSDOM(
+      `<script>${readFileSync(path.join(TEMPLATES, 'signin_extension.js'), 'utf8')}</script>`,
+      { runScripts: 'dangerously' },
+    );
+    const hosted = (page.window as unknown as { DravrSigninExtension: { browserName: (kind: string) => string } })
+      .DravrSigninExtension;
+    const kinds = Object.keys(SIGNIN_EXTENSION_BROWSER_NAMES) as Array<keyof typeof SIGNIN_EXTENSION_BROWSER_NAMES>;
+    expect(kinds, 'bug: the web app names no browser').toHaveLength(3);
+    for (const kind of kinds) {
+      expect(hosted.browserName(kind), `the hosted script names ${kind} differently`).toBe(
+        SIGNIN_EXTENSION_BROWSER_NAMES[kind],
+      );
+    }
     page.window.close();
   });
 });

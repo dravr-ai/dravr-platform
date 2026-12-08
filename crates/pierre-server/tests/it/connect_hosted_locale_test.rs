@@ -36,12 +36,12 @@ use pierre_contremaitre::hosted_strings::{
     KEY_GARMIN_RELAY_CONSENT_INTRO, KEY_GARMIN_RELAY_CONSENT_TITLE,
     KEY_HOSTED_COMMON_ACCOUNT_TITLE, KEY_HOSTED_COMMON_BACK, KEY_HOSTED_COMMON_CREDENTIALS_NOTE,
     KEY_HOSTED_COMMON_EMAIL_LABEL, KEY_HOSTED_COMMON_EMAIL_OR_USERNAME_LABEL,
-    KEY_HOSTED_COMMON_LINKED_FROM, KEY_HOSTED_COMMON_LOG_IN, KEY_HOSTED_COMMON_OTP_LABEL_NAMED,
-    KEY_HOSTED_COMMON_PASSWORD_LABEL, KEY_HOSTED_COMMON_SIGN_IN_CHALLENGED,
-    KEY_HOSTED_COMMON_SIGN_IN_EXPIRED, KEY_HOSTED_COMMON_SIGN_IN_REJECTED,
-    KEY_HOSTED_COMMON_SIGN_IN_UNAVAILABLE, KEY_HOSTED_COMMON_SUBTITLE,
-    KEY_HOSTED_COMMON_SUBTITLE_NAMED, KEY_HOSTED_COMMON_YOUR_CHAT_APP, KEY_HOSTED_ERROR_HEADING,
-    KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_ERROR_LINK_ALREADY_OPENED,
+    KEY_HOSTED_COMMON_INSTALL_EXTENSION_FOR, KEY_HOSTED_COMMON_LINKED_FROM,
+    KEY_HOSTED_COMMON_LOG_IN, KEY_HOSTED_COMMON_OTP_LABEL_NAMED, KEY_HOSTED_COMMON_PASSWORD_LABEL,
+    KEY_HOSTED_COMMON_SIGN_IN_CHALLENGED, KEY_HOSTED_COMMON_SIGN_IN_EXPIRED,
+    KEY_HOSTED_COMMON_SIGN_IN_REJECTED, KEY_HOSTED_COMMON_SIGN_IN_UNAVAILABLE,
+    KEY_HOSTED_COMMON_SUBTITLE, KEY_HOSTED_COMMON_SUBTITLE_NAMED, KEY_HOSTED_COMMON_YOUR_CHAT_APP,
+    KEY_HOSTED_ERROR_HEADING, KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_ERROR_LINK_ALREADY_OPENED,
     KEY_HOSTED_ERROR_MISSING_TOKEN, KEY_HOSTED_ERROR_OAUTH_START_FAILED,
     KEY_HOSTED_ERROR_PAGE_TITLE, KEY_HOSTED_INTERVALS_API_KEY_REQUIRED,
     KEY_HOSTED_INTERVALS_ATHLETE_ID_REQUIRED, KEY_HOSTED_INTERVALS_AUTHORIZE_NOTE,
@@ -1276,7 +1276,17 @@ async fn a_failed_sign_in_is_worded_in_the_athletes_locale_in_all_five() {
             strings["linkExpired"],
             catalogue.text(KEY_HOSTED_ERROR_INVALID_LINK, &[])
         );
+        // The install ask's slot is the browser's name, which only the
+        // page's script knows: it alone keeps its `{0}`.
+        assert_eq!(
+            strings["installExtensionFor"],
+            catalogue.text(KEY_HOSTED_COMMON_INSTALL_EXTENSION_FOR, &[]),
+            "{locale}: the install ask keeps the slot the script fills with the browser"
+        );
         for (name, text) in strings.as_object().expect("an object") {
+            if name == "installExtensionFor" {
+                continue;
+            }
             assert!(
                 text.as_str().is_some_and(|text| !text.contains("{0}")),
                 "{locale}: the hosted login's {name} has its provider filled in"

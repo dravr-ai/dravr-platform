@@ -200,6 +200,17 @@ export function oauthFallbackTarget(
 export type SigninExtensionBrowser = 'chrome' | 'edge' | 'firefox';
 
 /**
+ * The brand each browser is shown as, never translated: the install button
+ * names the browser the extension is added to ("for Chrome"). The hosted
+ * pages' `signin_extension.js` carries the same names.
+ */
+export const SIGNIN_EXTENSION_BROWSER_NAMES: Record<SigninExtensionBrowser, string> = {
+  chrome: 'Chrome',
+  edge: 'Edge',
+  firefox: 'Firefox',
+};
+
+/**
  * The browser `userAgent` names, when the extension can be added to it, or
  * `null`: a phone or a tablet (no extension store), Safari, Opera (no Chrome
  * Web Store of its own), or a browser this does not recognise.
