@@ -22,9 +22,15 @@ interface SigninExtensionStepProps {
 export default function SigninExtensionStep({ step, providerLabel, storeUrl, onRun, onInstalled }: SigninExtensionStepProps) {
   const { t } = useTranslation();
 
+  // Both steps name the extension and what it does: an installed one is
+  // still a Dravr extension the athlete may not recognise under a bare
+  // "sign in on the provider's page" button.
   if (step === 'run') {
     return (
       <div className="flex flex-col items-center gap-1" data-testid="sciotte-extension-step">
+        <p className="text-sm text-on-surface/70 max-w-sm mb-1">
+          {t('app.signInExtensionStepBody', { provider: providerLabel })}
+        </p>
         <Button variant="primary" onClick={onRun} data-testid="sciotte-extension-signin">
           {t('app.signInOnProviderPage', { provider: providerLabel })}
         </Button>

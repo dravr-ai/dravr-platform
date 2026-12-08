@@ -276,6 +276,17 @@ describe('SciotteLoginModal — the sign-in extension after a failed sign-in', (
 
   // COROS and TrainingPeaks have no OAuth, a full pool leaves none, and a
   // history copy cannot come through one: the extension, then the retry.
+  it('names the Dravr extension beside its run, not only the provider page it opens', async () => {
+    detectSigninExtension.mockResolvedValue('0.3.0');
+    renderModal({ onFallBackToOAuth: vi.fn() });
+    await logIn();
+
+    await runButton();
+    const step = screen.getByTestId('sciotte-extension-step');
+    expect(step).toHaveTextContent(i18n.t('app.signInExtensionStepBody', { provider: 'Garmin' }));
+    expect(step).toHaveTextContent(i18n.t('app.signInOnProviderPageHint', { provider: 'Garmin' }));
+  });
+
   it('offers the extension where the card has no OAuth, a history copy included, ending at the retry', async () => {
     detectSigninExtension.mockResolvedValue('0.3.0');
     renderModal({ historyMode: true });
