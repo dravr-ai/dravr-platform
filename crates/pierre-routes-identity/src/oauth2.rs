@@ -715,6 +715,7 @@ impl OAuth2Routes {
             context.oauth2_server.clone(),
             context.tenants.clone(),
             context.users.clone(),
+            context.database.repositories().legal_acceptances.clone(),
             context.auth_manager.clone(),
             context.jwks_manager.clone(),
             context.refresh_token_expiry_days,

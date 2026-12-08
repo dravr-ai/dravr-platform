@@ -34,6 +34,10 @@ dpop = ["dravr-tronc/dpop", "dep:jsonwebtoken", "dep:serde_json"]
 # contexts and routers read. Opt-in, so a consumer that builds no such context
 # does not build the catalogue.
 messaging-strings = ["dep:pierre-contremaitre"]
+# Recording an account's acceptance of the current Terms and Privacy Policy
+# (`account::accept_current_terms`) through the services' seeding write.
+# Opt-in, so a consumer the services depend on never builds them here.
+legal = ["dep:pierre-services"]
 
 [dependencies]
 pierre-core = { version = "0.3.0", path = "../pierre-core" }
@@ -42,6 +46,7 @@ pierre-groups = { version = "0.3.0", path = "../pierre-groups", optional = true 
 pierre-config = { version = "0.3.0", path = "../pierre-config", optional = true }
 pierre-providers = { version = "0.3.0", path = "../pierre-providers", optional = true }
 pierre-contremaitre = { version = "0.3.0", path = "../pierre-contremaitre", optional = true }
+pierre-services = { version = "0.3.0", path = "../pierre-services", optional = true }
 dravr-tronc = { workspace = true, features = ["sqlx09-sqlite"] }
 futures-util = { version = "0.3", optional = true }
 jsonwebtoken = { version = "12", features = ["rust_crypto", "use_pem"], default-features = false, optional = true }

@@ -13,6 +13,8 @@
 //! own. A refusal must leave the grant unspent: a refused rotation or code
 //! exchange that burned its token would lock out the client it refused.
 
+use pierre_test_support::account::accept_current_terms;
+
 use crate::common::{self, create_test_server_resources};
 use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use axum::extract::connect_info::MockConnectInfo;
@@ -105,6 +107,7 @@ async fn athlete(resources: &Arc<ServerContext>) -> User {
         Some("Athlete".to_owned()),
     );
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     repos
         .tenants
         .create(&Tenant {
@@ -130,6 +133,7 @@ async fn code_for(resources: &Arc<ServerContext>, client_id: &str, user: &User) 
         repos.oauth2_server.clone(),
         repos.tenants.clone(),
         repos.users.clone(),
+        repos.legal_acceptances.clone(),
         resources.auth.auth_manager.clone(),
         resources.auth.jwks_manager.clone(),
         resources.common.config.auth.refresh_token_expiry_days,

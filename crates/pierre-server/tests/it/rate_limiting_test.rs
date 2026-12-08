@@ -18,6 +18,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use pierre_test_support::account::accept_current_terms;
+
 use crate::common;
 
 use dravr_tronc::dates::{CivilDate, CivilDateTime};
@@ -57,7 +59,12 @@ async fn create_test_setup() -> (Arc<Database>, ApiKeyManager, Arc<McpAuthMiddle
     let auth_manager = AuthManager::new(24);
     let jwks_manager = common::get_shared_test_jwks();
     let repos = Arc::clone(database.repositories());
-    let auth_middleware = Arc::new(McpAuthMiddleware::new(auth_manager, repos, jwks_manager));
+    let auth_middleware = Arc::new(McpAuthMiddleware::new(
+        auth_manager,
+        repos,
+        jwks_manager,
+        "http://localhost:3000",
+    ));
 
     // Create API key manager
     let api_key_manager = ApiKeyManager::new();
@@ -177,6 +184,9 @@ fn tier_budget(user: &User, used_this_month: u32, now: Timestamp) -> RequestBudg
 async fn test_starter_tier_rate_limiting() {
     let (database, api_key_manager, auth_middleware, user) = create_test_setup().await;
     database.repositories().users.create(&user).await.unwrap();
+    accept_current_terms(database.repositories(), user.id)
+        .await
+        .unwrap();
 
     let full_key = "pk_live_ratelimitstarterkey1234567890123";
     let api_key = api_key_for(
@@ -271,6 +281,9 @@ async fn test_starter_tier_rate_limiting() {
 async fn test_professional_tier_rate_limiting() {
     let (database, api_key_manager, auth_middleware, user) = create_test_setup().await;
     database.repositories().users.create(&user).await.unwrap();
+    accept_current_terms(database.repositories(), user.id)
+        .await
+        .unwrap();
 
     let full_key = "pk_live_professionallimitkey123456789012";
     let api_key = api_key_for(
@@ -309,6 +322,9 @@ async fn test_professional_tier_rate_limiting() {
 async fn test_enterprise_tier_unlimited() {
     let (database, api_key_manager, auth_middleware, user) = create_test_setup().await;
     database.repositories().users.create(&user).await.unwrap();
+    accept_current_terms(database.repositories(), user.id)
+        .await
+        .unwrap();
 
     let full_key = "pk_live_enterpriseunlimitedkey1234567890";
     let api_key = api_key_for(
@@ -562,6 +578,9 @@ fn test_enforce_request_budget_refuses_with_the_seconds_to_reset() {
 async fn test_window_usage_counts_only_calls_inside_the_window() {
     let (database, api_key_manager, _auth_middleware, user) = create_test_setup().await;
     database.repositories().users.create(&user).await.unwrap();
+    accept_current_terms(database.repositories(), user.id)
+        .await
+        .unwrap();
 
     let api_key = api_key_for(
         &api_key_manager,
@@ -622,6 +641,9 @@ async fn test_window_usage_counts_only_calls_inside_the_window() {
 async fn test_rate_limit_edge_cases() {
     let (database, api_key_manager, auth_middleware, user) = create_test_setup().await;
     database.repositories().users.create(&user).await.unwrap();
+    accept_current_terms(database.repositories(), user.id)
+        .await
+        .unwrap();
 
     let full_key = "pk_live_edgecaselimitkey1234567890123456";
     let api_key = api_key_for(
@@ -666,6 +688,9 @@ async fn test_rate_limit_edge_cases() {
 async fn test_rate_limit_with_mixed_status_codes() {
     let (database, api_key_manager, _auth_middleware, user) = create_test_setup().await;
     database.repositories().users.create(&user).await.unwrap();
+    accept_current_terms(database.repositories(), user.id)
+        .await
+        .unwrap();
 
     let api_key = api_key_for(
         &api_key_manager,
@@ -724,6 +749,9 @@ async fn test_rate_limit_with_mixed_status_codes() {
 async fn test_trial_tier_rate_limiting() {
     let (database, api_key_manager, auth_middleware, user) = create_test_setup().await;
     database.repositories().users.create(&user).await.unwrap();
+    accept_current_terms(database.repositories(), user.id)
+        .await
+        .unwrap();
 
     // A pk_trial_ key authenticates on the same path as pk_live_
     let full_key = "pk_trial_trialtierlimitkey123456789012345";
@@ -764,6 +792,9 @@ async fn test_trial_tier_rate_limiting() {
 async fn test_tier_conversion_scenarios() {
     let (database, api_key_manager, _auth_middleware, user) = create_test_setup().await;
     database.repositories().users.create(&user).await.unwrap();
+    accept_current_terms(database.repositories(), user.id)
+        .await
+        .unwrap();
 
     let now = fixed_now();
     let half_used = |count| WindowUsage {
@@ -846,6 +877,9 @@ async fn test_legacy_conversion_functionality() {
 
     // Store the user in the database first
     database.repositories().users.create(&user).await.unwrap();
+    accept_current_terms(database.repositories(), user.id)
+        .await
+        .unwrap();
 
     // Test legacy API key creation using the old CreateApiKeyRequest format
     let legacy_request = CreateApiKeyRequest {

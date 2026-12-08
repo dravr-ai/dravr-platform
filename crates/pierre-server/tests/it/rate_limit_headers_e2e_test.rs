@@ -19,6 +19,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use pierre_test_support::account::accept_current_terms;
+
 use crate::common;
 
 use std::sync::Arc;
@@ -121,6 +123,9 @@ async fn active_user(resources: &Arc<ServerContext>, tier: UserTier, role: UserR
     user.approved_by = Some(user.id);
     user.approved_at = Some(Timestamp::now());
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
     user
 }
 

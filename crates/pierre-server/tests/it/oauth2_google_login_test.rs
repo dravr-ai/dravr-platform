@@ -22,6 +22,7 @@ use crate::common;
 use crate::helpers;
 use crate::helpers::consent_form::review_digest;
 use crate::legal_acceptance_test::receipts;
+use pierre_middleware::auth::ScopedDoor;
 use pierre_test_support::account::delete_account;
 use secrecy::{ExposeSecret, SecretString};
 
@@ -1935,7 +1936,7 @@ async fn the_hosted_login_cookie_signs_in_the_authorize_flow_only() {
     let mcp_resources = resources.common.config.oauth2_server.mcp_resources();
     assert!(
         middleware
-            .authenticate_scoped_request(Some(&bearer), &mcp_resources)
+            .authenticate_scoped_request(Some(&bearer), &mcp_resources, ScopedDoor::Mcp)
             .await
             .is_err(),
         "MCP and A2A must refuse it"

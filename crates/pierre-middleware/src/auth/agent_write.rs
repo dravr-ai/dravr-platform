@@ -23,6 +23,7 @@ use pierre_auth::oauth2_server::authorization_details::{
 use pierre_auth::rate_limiting::{
     admit_agent_write_request, calculate_grant_budget, grant_window_start, RequestBudget,
 };
+use pierre_auth::user_status::Credential;
 use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::models::AGENT_WRITE_SCOPE;
 use tracing::warn;
@@ -139,7 +140,9 @@ impl McpAuthMiddleware {
         claims: &Claims,
         user_id: Uuid,
     ) -> Result<AgentWriteAdmission, Refused> {
-        let user = self.standing_account(user_id).await?;
+        let user = self
+            .standing_account(user_id, Credential::AgentWrite)
+            .await?;
         let (Some(client_id), Some(client_grant_id)) =
             (claims.client_id.clone(), claims.client_grant_id.clone())
         else {

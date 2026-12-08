@@ -7,11 +7,13 @@
 use dravr_tronc::dates::Timestamp;
 use jsonwebtoken::dangerous::insecure_decode;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
+use pierre_core::models::TERMS_NOT_ACCEPTED_REASON;
 use secrecy::{ExposeSecret, SecretString};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 use super::admin_grant::holds_admin;
+use super::grant_checks::is_terms_not_accepted;
 use super::OAuth2AuthorizationServer;
 use crate::auth::{Claims, JwtValidationError, TokenLineage, OAUTH_ACCESS_TOKEN_LIFETIME_SECS};
 use crate::oauth2_server::authorization_details::is_agent_write_scope;
@@ -20,6 +22,7 @@ use crate::oauth2_server::models::{
     OAuth2Error, OAuth2RefreshToken, ValidateRefreshRequest, ValidateRefreshResponse,
     ValidationStatus,
 };
+use crate::user_status::Credential;
 
 impl OAuth2AuthorizationServer {
     /// Validate and optionally refresh an access token
@@ -50,7 +53,8 @@ impl OAuth2AuthorizationServer {
         }
     }
 
-    /// Handle valid token claims by checking user existence
+    /// Handle valid token claims by checking user existence, the consent the
+    /// token rides on, and the account's legal acceptance
     async fn handle_valid_token_claims(
         &self,
         claims: Claims,
@@ -59,16 +63,23 @@ impl OAuth2AuthorizationServer {
             // SECURITY: Global lookup — OAuth2 token validation, no tenant context
             Ok(user_id) => match self.users.get_global(user_id).await {
                 Ok(Some(_user)) => match self.access_was_withdrawn(user_id, &claims).await {
-                    Ok(false) => Ok(ValidateRefreshResponse {
-                        status: ValidationStatus::Valid,
-                        expires_in: Some(claims.exp - Timestamp::now().epoch_seconds()),
-                        access_token: None,
-                        refresh_token: None,
-                        token_type: None,
-                        reason: None,
-                        requires_full_reauth: None,
-                        retry_after: None,
-                    }),
+                    Ok(false) => match self.owes_legal_acceptance(user_id, &claims).await {
+                        Ok(false) => Ok(ValidateRefreshResponse {
+                            status: ValidationStatus::Valid,
+                            expires_in: Some(claims.exp - Timestamp::now().epoch_seconds()),
+                            access_token: None,
+                            refresh_token: None,
+                            token_type: None,
+                            reason: None,
+                            requires_full_reauth: None,
+                            retry_after: None,
+                        }),
+                        Ok(true) => Ok(Self::create_invalid_response(TERMS_NOT_ACCEPTED_REASON)),
+                        Err(e) => {
+                            error!("Database error while validating token: {}", e);
+                            Ok(Self::create_invalid_response("database_error"))
+                        }
+                    },
                     Ok(true) => Ok(Self::create_invalid_response("grant_revoked")),
                     Err(e) => {
                         error!("Database error while validating token: {}", e);
@@ -106,6 +117,20 @@ impl OAuth2AuthorizationServer {
             claims.client_grant_id.as_deref(),
             Timestamp::now(),
         ))
+    }
+
+    /// Whether a delegated token's account has no legal acceptance in force,
+    /// as `/mcp` would refuse it (carnet#1081). Answered here with its own
+    /// reason, [`TERMS_NOT_ACCEPTED_REASON`]: the SDK bridge asks this route
+    /// after a `/mcp` 401, and a token still valid would otherwise read
+    /// `valid` and leave the bridge failing every call until it expires. A
+    /// session ([`Claims::is_session`]) is Dravr's own app, which this gate
+    /// does not cover yet.
+    async fn owes_legal_acceptance(&self, user_id: Uuid, claims: &Claims) -> AppResult<bool> {
+        if claims.is_session() {
+            return Ok(false);
+        }
+        self.legal_gate.refuses(user_id, Credential::McpGrant).await
     }
 
     /// Create a successful refresh response
@@ -161,10 +186,16 @@ impl OAuth2AuthorizationServer {
         // and a grant whose tenant the user left is revoked.
         // `/oauth2/validate-and-refresh` answers no details: the SDK reads
         // the token and nothing beside it.
-        let (grant, _) = self
-            .check_refresh_grant(refresh_token_value, None)
-            .await
-            .map_err(refusal_error)?;
+        // A refresh refused for want of a legal acceptance keeps its own
+        // reason, so the bridge tells the athlete to accept rather than that
+        // the session expired; nothing was rotated.
+        let (grant, _) = match self.check_refresh_grant(refresh_token_value, None).await {
+            Ok(checked) => checked,
+            Err(refusal) if is_terms_not_accepted(&refusal) => {
+                return Ok(Self::create_invalid_response(TERMS_NOT_ACCEPTED_REASON));
+            }
+            Err(refusal) => return Err(refusal_error(refusal)),
+        };
         let audience = self
             .audience(None, refresh_token_data.resource.as_deref())
             .map_err(refusal_error)?;

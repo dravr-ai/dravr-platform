@@ -236,6 +236,7 @@ pub(crate) fn create_test_auth_middleware(
         (**auth_manager).clone(),
         repos,
         jwks_manager,
+        "http://localhost:3000",
     ))
 }
 

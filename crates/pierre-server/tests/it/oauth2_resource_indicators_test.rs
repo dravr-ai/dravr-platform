@@ -21,6 +21,7 @@
 use crate::common;
 use crate::helpers;
 use crate::helpers::consent_form::review_digest;
+use pierre_middleware::auth::ScopedDoor;
 use secrecy::ExposeSecret;
 
 use std::net::SocketAddr;
@@ -893,6 +894,7 @@ async fn a_grant_acts_in_the_tenant_it_was_authorized_in() {
         .authenticate_scoped_request(
             Some(&format!("Bearer {access_token}")),
             &resources.common.config.oauth2_server.mcp_resources(),
+            ScopedDoor::Mcp,
         )
         .await
         .unwrap();

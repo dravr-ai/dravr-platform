@@ -16,6 +16,8 @@
 //! never delegated. Every test below asserts the granted scope itself: on the
 //! old code each one reads a wider grant than it pins.
 
+use pierre_test_support::account::accept_current_terms;
+
 use crate::common;
 use secrecy::{ExposeSecret, SecretString};
 
@@ -61,6 +63,7 @@ async fn env() -> Env {
         repos.oauth2_server.clone(),
         repos.tenants.clone(),
         repos.users.clone(),
+        repos.legal_acceptances.clone(),
         auth_manager.clone(),
         common::get_shared_test_jwks(),
         30,
@@ -112,6 +115,7 @@ async fn athlete(env: &Env, email: &str) -> User {
     );
     let repos = env.database.repositories();
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     repos
         .tenants
         .create(&Tenant {

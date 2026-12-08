@@ -13,6 +13,8 @@
 //! `/mcp` or A2A wrote only a log line; it is now a row of the admin audit
 //! trail, and a row that cannot be written refuses the call.
 
+use pierre_test_support::account::accept_current_terms;
+
 use std::sync::Arc;
 
 use axum::body::{to_bytes, Body};
@@ -69,6 +71,7 @@ pub(crate) async fn admin(resources: &Arc<ServerContext>) -> (Uuid, String) {
     user.approved_at = Some(Timestamp::now());
     let repos = &resources.common.repos;
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     let tenant_id = TenantId::generate();
     repos
         .tenants
@@ -561,6 +564,9 @@ async fn untenanted_admin(resources: &Arc<ServerContext>) -> User {
     user.approved_by = Some(user.id);
     user.approved_at = Some(Timestamp::now());
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
     user
 }
 

@@ -167,6 +167,7 @@ async fn fixture() -> Fixture {
         repos.oauth2_server.clone(),
         repos.tenants.clone(),
         repos.users.clone(),
+        repos.legal_acceptances.clone(),
         Arc::new(AuthManager::new(24)),
         get_shared_test_jwks(),
         30,

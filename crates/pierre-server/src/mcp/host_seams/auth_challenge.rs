@@ -7,8 +7,11 @@
 use dravr_tronc::mcp::auth::AuthError;
 use pierre_auth::config::{protected_resource_metadata_url, www_authenticate_challenge};
 use pierre_auth::dpop::dpop_challenge;
+use pierre_auth::user_status::REAUTHORIZE_DETAIL;
 use pierre_core::errors::{AppError, ErrorCode};
+use pierre_core::models::TERMS_NOT_ACCEPTED_REASON;
 use pierre_middleware::auth::AuthRefusal;
+use serde_json::Value;
 use tracing::{debug, error};
 
 /// Build the RFC 6750 §3.1 `insufficient_scope` challenge naming the grant the
@@ -44,8 +47,25 @@ pub(super) fn insufficient_scope_challenge(resource_url: &str, scope: &str) -> S
 ///
 /// A refusal of the `DPoP` binding rules adds the `DPoP` challenge naming its
 /// code and the accepted algorithms beside the Bearer one (RFC 9449 §7.1).
+///
+/// A delegated grant whose account has no legal acceptance in force is the
+/// one authenticated credential answered with a 401: `invalid_token` with
+/// `error_description` [`TERMS_NOT_ACCEPTED_REASON`] (carnet#1081). Its client
+/// refreshes, the refresh is refused, and it re-authorizes through the hosted
+/// accept page, the only place an MCP client can show it. A personal token or
+/// an API key has no authorization to go back to, so it keeps its 403 naming
+/// where to accept.
 pub(super) fn auth_refusal(refusal: &AuthRefusal, resource_url: &str) -> AuthError {
     let error = &refusal.error;
+    if sends_to_reauthorize(error) {
+        debug!(error = %error, "MCP request refused: the account must accept the current terms");
+        let bearer = www_authenticate_challenge(resource_url, Some("invalid_token"));
+        return AuthError::Unauthorized {
+            www_authenticate: format!(
+                "{bearer}, error_description=\"{TERMS_NOT_ACCEPTED_REASON}\""
+            ),
+        };
+    }
     if let Some(kept) = credential_kept_refusal(error) {
         return kept;
     }
@@ -64,10 +84,23 @@ pub(super) fn auth_refusal(refusal: &AuthRefusal, resource_url: &str) -> AuthErr
     AuthError::Unauthorized { www_authenticate }
 }
 
+/// Whether `error` is a legal refusal of a credential whose client
+/// re-authorizes: a delegated grant, flagged `details.reauthorize` by the
+/// admission gate.
+fn sends_to_reauthorize(error: &AppError) -> bool {
+    error.code == ErrorCode::LegalAcceptanceRequired
+        && error
+            .details
+            .as_deref()
+            .and_then(|details| details.get(REAUTHORIZE_DETAIL))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+}
+
 /// The refusal for a credential that authenticated.
 ///
-/// A spent request budget is a 429 and an account the status gate did not
-/// admit a 403; `None` for any other failure.
+/// A spent request budget is a 429 and an account the admission gate did
+/// not admit a 403 naming why; `None` for any other failure.
 fn credential_kept_refusal(error: &AppError) -> Option<AuthError> {
     match error.code {
         ErrorCode::RateLimitExceeded => {
@@ -77,7 +110,9 @@ fn credential_kept_refusal(error: &AppError) -> Option<AuthError> {
                 reason: error.sanitized_message(),
             })
         }
-        ErrorCode::AccountPending | ErrorCode::AccountSuspended => {
+        ErrorCode::AccountPending
+        | ErrorCode::AccountSuspended
+        | ErrorCode::LegalAcceptanceRequired => {
             debug!(error = %error, "MCP request refused: the account is not admitted");
             Some(AuthError::Forbidden {
                 reason: error.sanitized_message(),

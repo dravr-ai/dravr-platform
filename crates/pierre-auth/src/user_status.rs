@@ -1,30 +1,54 @@
-// ABOUTME: Account-status authorization gate — Pending/Suspended blocked, Active passes
-// ABOUTME: Shared by HTTP/JWT middleware and messaging ingress so policy lives in one place
+// ABOUTME: Account admission gate — Pending/Suspended blocked, then a credential refused while its account has no legal acceptance in force
+// ABOUTME: Shared by HTTP/JWT middleware, the OAuth refresh grant and messaging ingress so policy lives in one place
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! # User status gate
+//! # Account admission
 //!
-//! Centralizes the [`UserStatus::Pending`] / [`UserStatus::Suspended`] checks
-//! that authenticated callers need to pass before any user-action runs. Without
-//! a shared gate, an unapproved account could chat freely via a messaging
-//! channel (which bypasses JWT middleware) while being blocked on the HTTP API.
+//! Centralizes what an authenticated caller's account must be before any
+//! user-action runs. Without a shared gate, an unapproved account could chat
+//! freely via a messaging channel (which bypasses JWT middleware) while being
+//! blocked on the HTTP API.
 //!
 //! Callers map the returned [`AppError`] to their transport's reply: HTTP
 //! middleware bubbles it up to the standard error envelope, messaging ingress
 //! looks the error code up via a transport-specific string registry. Keeping
-//! the policy in one function means flipping `Pending → Active` in the admin
+//! the policy in one place means flipping `Pending → Active` in the admin
 //! console takes effect instantly across every transport.
 //!
 //! ## Behavior
 //!
-//! - [`UserStatus::Active`] — `Ok(())`, request proceeds.
-//! - [`UserStatus::Pending`] — [`AppError::account_pending`] (`ErrorCode::AccountPending`).
+//! [`admit_account`] runs, in order:
+//!
+//! - [`UserStatus::Active`] — passes the status check.
 //! - [`UserStatus::Suspended`] — [`AppError::account_suspended`] (`ErrorCode::AccountSuspended`).
+//! - [`UserStatus::Pending`] — [`AppError::account_pending`] (`ErrorCode::AccountPending`).
+//! - The legal gate ([`LegalGate`], carnet#1081): a credential the gate
+//!   covers ([`Credential::legal_gated`]) whose account has no acceptance of
+//!   the Terms of Service and the Privacy Policy in force
+//!   ([`pierre_core::models::LegalStatus::blocking`]) —
+//!   [`AppError::legal_acceptance_required`] (`ErrorCode::LegalAcceptanceRequired`).
+//!
+//! The legal gate covers credentials one kind at a time: third-party ones
+//! first, Dravr's own sessions later, so a surface is gated only once it can
+//! show the accept screen. Adding a kind is one arm of
+//! [`Credential::legal_gated`].
 
+use std::fmt;
+use std::sync::Arc;
+
+use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::UserStatus;
+use pierre_core::models::{LegalRequirement, User, UserStatus};
+use pierre_database::repositories::LegalAcceptanceRepository;
+use serde_json::Value;
+use uuid::Uuid;
+
+/// The `details` key a legal refusal carries, `true`, when its credential's
+/// client re-authorizes to accept ([`Credential::reauthorizes`]): the MCP
+/// transport answers it with a `401 invalid_token` instead of a 403.
+pub const REAUTHORIZE_DETAIL: &str = "reauthorize";
 
 /// Enforce the global account-status policy.
 ///
@@ -45,5 +69,212 @@ pub fn enforce_user_status(status: UserStatus) -> AppResult<()> {
         UserStatus::Suspended => Err(AppError::account_suspended(
             "Your account has been suspended",
         )),
+    }
+}
+
+/// The credential a request presents for an account, as the legal gate
+/// tells them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Credential {
+    /// A first-party session: Dravr's own web or iOS app, its cookie or its
+    /// bearer, an impersonation included.
+    Session,
+    /// A delegated OAuth access token a third-party client presents to
+    /// `/mcp`.
+    McpGrant,
+    /// A delegated OAuth access token an agent presents to `/a2a`.
+    A2aGrant,
+    /// A personal MCP token (`pmcp_`) an athlete minted for an MCP client.
+    McpToken,
+    /// An API key.
+    ApiKey,
+    /// A messaging channel link.
+    ChannelLink,
+    /// An OAuth refresh token a third-party client exchanges.
+    RefreshGrant,
+    /// An agent-write token at its own endpoint.
+    AgentWrite,
+}
+
+impl Credential {
+    /// Whether the legal gate refuses this credential while its account has
+    /// no acceptance in force.
+    ///
+    /// The third-party credentials whose client can send the person to accept
+    /// (an MCP client re-authorizes through the hosted accept page; a key's
+    /// refusal names the web app). Dravr's own sessions, messaging, A2A and
+    /// agent-write are not gated yet: each is added here once its surface
+    /// shows the accept screen.
+    #[must_use]
+    pub const fn legal_gated(self) -> bool {
+        match self {
+            Self::McpGrant | Self::McpToken | Self::ApiKey | Self::RefreshGrant => true,
+            Self::Session | Self::A2aGrant | Self::ChannelLink | Self::AgentWrite => false,
+        }
+    }
+
+    /// Whether a refusal of this credential sends its client back through
+    /// authorization, where the hosted accept page waits: a delegated grant,
+    /// whose client re-authorizes on a `401 invalid_token`. A key or a
+    /// personal token is told where to accept instead.
+    #[must_use]
+    pub const fn reauthorizes(self) -> bool {
+        matches!(self, Self::McpGrant | Self::RefreshGrant)
+    }
+}
+
+/// The legal gate: whether an account has an acceptance of the Terms of
+/// Service and the Privacy Policy in force, read once per admission.
+///
+/// No cache: the read is one primary-key lookup, and a cached answer would
+/// keep refusing an athlete who just accepted on another replica.
+#[derive(Clone)]
+pub struct LegalGate {
+    acceptances: Arc<dyn LegalAcceptanceRepository>,
+    required: LegalRequirement,
+}
+
+impl fmt::Debug for LegalGate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LegalGate")
+            .field("required", &self.required)
+            .finish_non_exhaustive()
+    }
+}
+
+impl LegalGate {
+    /// The gate under the current requirement, reading `acceptances`.
+    #[must_use]
+    pub fn new(acceptances: Arc<dyn LegalAcceptanceRepository>) -> Self {
+        Self {
+            acceptances,
+            required: LegalRequirement::CURRENT,
+        }
+    }
+
+    /// The gate under `required` instead of the current requirement: a bump
+    /// and its notice window, for a test that cannot wait for one.
+    #[must_use]
+    pub const fn with_requirement(mut self, required: LegalRequirement) -> Self {
+        self.required = required;
+        self
+    }
+
+    /// The requirement the gate holds accounts to.
+    #[must_use]
+    pub const fn requirement(&self) -> LegalRequirement {
+        self.required
+    }
+
+    /// Whether `credential`, acting for `user_id`, is refused for want of an
+    /// acceptance in force. `false` without a read for a credential the gate
+    /// does not cover.
+    ///
+    /// # Errors
+    /// Returns an error when the acceptance cannot be read.
+    pub async fn refuses(&self, user_id: Uuid, credential: Credential) -> AppResult<bool> {
+        if !credential.legal_gated() {
+            return Ok(false);
+        }
+        Ok(self
+            .acceptances
+            .legal_status_under(user_id, self.required, Timestamp::now())
+            .await?
+            .blocking)
+    }
+
+    /// The refusal of `credential` for an account with no acceptance in
+    /// force, naming `accept_url` where the person accepts. A credential
+    /// whose client re-authorizes carries `details.reauthorize`, which the
+    /// MCP transport answers with a `401 invalid_token` challenge.
+    #[must_use]
+    pub fn refusal(&self, credential: Credential, accept_url: &str) -> AppError {
+        let mut refusal = AppError::legal_acceptance_required(self.required, accept_url);
+        if credential.reauthorizes() {
+            if let Some(details) = refusal
+                .details
+                .as_deref_mut()
+                .and_then(|details| details.as_object_mut())
+            {
+                details.insert(REAUTHORIZE_DETAIL.to_owned(), Value::Bool(true));
+            }
+        }
+        refusal
+    }
+}
+
+/// Admit `user`, presenting `credential`, to be served: the account-status
+/// policy ([`enforce_user_status`]), then the legal gate.
+///
+/// The account's status is named before what it owes: a state an acceptance
+/// cannot lift comes first.
+///
+/// # Errors
+///
+/// - [`AppError::account_suspended`] / [`AppError::account_pending`] — as
+///   [`enforce_user_status`].
+/// - [`AppError::legal_acceptance_required`] — a gated credential whose
+///   account has no acceptance in force, naming `accept_url`.
+/// - A database error when the acceptance cannot be read.
+pub async fn admit_account(
+    user: &User,
+    credential: Credential,
+    gate: &LegalGate,
+    accept_url: &str,
+) -> AppResult<()> {
+    enforce_user_status(user.user_status)?;
+    if gate.refuses(user.id, credential).await? {
+        return Err(gate.refusal(credential, accept_url));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use pierre_core::errors::ErrorCode;
+
+    use super::*;
+
+    #[test]
+    fn each_status_is_named_as_itself() {
+        assert_eq!(
+            enforce_user_status(UserStatus::Suspended).map_err(|e| e.code),
+            Err(ErrorCode::AccountSuspended),
+            "bug: a suspension must be named as one"
+        );
+        assert_eq!(
+            enforce_user_status(UserStatus::Pending).map_err(|e| e.code),
+            Err(ErrorCode::AccountPending),
+            "bug: a pending account must be named as one"
+        );
+        assert!(enforce_user_status(UserStatus::Active).is_ok());
+    }
+
+    #[test]
+    fn stage_one_gates_third_party_credentials_only() {
+        for gated in [
+            Credential::McpGrant,
+            Credential::McpToken,
+            Credential::ApiKey,
+            Credential::RefreshGrant,
+        ] {
+            assert!(gated.legal_gated(), "bug: {gated:?} must be gated");
+        }
+        for open in [
+            Credential::Session,
+            Credential::A2aGrant,
+            Credential::ChannelLink,
+            Credential::AgentWrite,
+        ] {
+            assert!(!open.legal_gated(), "bug: {open:?} is not gated yet");
+        }
+    }
+
+    #[test]
+    fn only_a_delegated_grant_is_sent_to_reauthorize() {
+        assert!(Credential::McpGrant.reauthorizes());
+        assert!(Credential::RefreshGrant.reauthorizes());
+        assert!(!Credential::McpToken.reauthorizes());
+        assert!(!Credential::ApiKey.reauthorizes());
     }
 }

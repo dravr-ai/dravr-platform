@@ -51,6 +51,7 @@ use pierre_core::models::TenantId;
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
 use pierre_mcp_transport::tenant_isolation::{extract_tenant_context_internal, log_tenant_failure};
+use pierre_middleware::auth::ScopedDoor;
 use pierre_middleware::dpop_request;
 use pierre_middleware::rate_limiting::{
     report_request_ceiling, report_request_credential, report_request_operation,
@@ -421,7 +422,12 @@ impl AuthHook<dyn ToolRuntime> for PierreAuthHook {
             .resources
             .auth
             .auth_middleware
-            .authenticate_scoped_request_naming_caller(Some(&auth_header), &resources, Some(&dpop))
+            .authenticate_scoped_request_naming_caller(
+                Some(&auth_header),
+                &resources,
+                ScopedDoor::Mcp,
+                Some(&dpop),
+            )
             .await
         {
             Ok(result) => result,

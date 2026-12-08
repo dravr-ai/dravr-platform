@@ -16,6 +16,7 @@
 
 use crate::common;
 use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
+use pierre_middleware::auth::ScopedDoor;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -171,6 +172,7 @@ async fn connect(world: &World) -> Connection {
         world.resources.common.repos.oauth2_server.clone(),
         world.resources.common.repos.tenants.clone(),
         world.resources.common.repos.users.clone(),
+        world.resources.common.repos.legal_acceptances.clone(),
         world.resources.auth.auth_manager.clone(),
         world.resources.auth.jwks_manager.clone(),
         30,
@@ -382,6 +384,7 @@ async fn a_code_issued_before_its_grant_was_revoked_is_not_redeemed() {
         world.resources.common.repos.oauth2_server.clone(),
         world.resources.common.repos.tenants.clone(),
         world.resources.common.repos.users.clone(),
+        world.resources.common.repos.legal_acceptances.clone(),
         world.resources.auth.auth_manager.clone(),
         world.resources.auth.jwks_manager.clone(),
         30,
@@ -757,14 +760,14 @@ async fn the_scoped_entry_point_a2a_uses_refuses_a_revoked_token() {
     let bearer = format!("Bearer {}", connection.access_token);
     let middleware = &world.resources.auth.auth_middleware;
     middleware
-        .authenticate_scoped_request(Some(&bearer), &[])
+        .authenticate_scoped_request(Some(&bearer), &[], ScopedDoor::Mcp)
         .await
         .unwrap();
 
     revoke_in_connected_apps(&world, &connection.grant_id).await;
 
     let refused = middleware
-        .authenticate_scoped_request(Some(&bearer), &[])
+        .authenticate_scoped_request(Some(&bearer), &[], ScopedDoor::Mcp)
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::AuthInvalid, "{refused}");
@@ -1228,7 +1231,7 @@ async fn revoking_in_connected_apps_stops_a_token_holding_every_scope() {
         .resources
         .auth
         .auth_middleware
-        .authenticate_scoped_request(Some(&format!("Bearer {wide}")), &[])
+        .authenticate_scoped_request(Some(&format!("Bearer {wide}")), &[], ScopedDoor::Mcp)
         .await
         .unwrap_err();
     assert!(

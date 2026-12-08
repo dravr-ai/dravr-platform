@@ -54,6 +54,7 @@ use pierre_mcp_server::routes::api_keys::ApiKeyRoutes;
 use pierre_mcp_server::routes::chat::ChatRoutes;
 use pierre_mcp_server::routes::imports::import_routes;
 use pierre_mcp_server::routes::mcp::McpRoutes;
+use pierre_middleware::auth::ScopedDoor;
 use pierre_routes_admin::auth::service::AdminAuthService;
 use pierre_routes_admin::{AdminApiContext, AdminApiContextInit, AdminRoutes, ImpersonationRoutes};
 use pierre_routes_auth::AuthService;
@@ -226,6 +227,7 @@ async fn the_rest_entry_point_refuses_a_delegation_the_scoped_one_carries_it() {
         .authenticate_scoped_request(
             Some(&token),
             &resources.common.config.oauth2_server.mcp_resources(),
+            ScopedDoor::Mcp,
         )
         .await
         .expect("the scoped entry point accepts a delegated grant");
@@ -1002,6 +1004,7 @@ async fn the_scoped_entry_point_carries_a_delegation_holding_every_scope() {
         .authenticate_scoped_request(
             Some(&token),
             &resources.common.config.oauth2_server.mcp_resources(),
+            ScopedDoor::Mcp,
         )
         .await
         .expect("the scoped entry point carries a delegation, however wide");
@@ -1152,6 +1155,7 @@ async fn a_first_party_session_is_a_session_whichever_app_it_names() {
             .authenticate_scoped_request(
                 Some(&bearer),
                 &resources.common.config.oauth2_server.mcp_resources(),
+                ScopedDoor::Mcp,
             )
             .await
             .expect_err("a session is not an integration's credential");
@@ -1271,6 +1275,7 @@ async fn a_narrow_grant_naming_no_client_stays_a_delegation() {
         .authenticate_scoped_request(
             Some(&bearer),
             &resources.common.config.oauth2_server.mcp_resources(),
+            ScopedDoor::Mcp,
         )
         .await
         .expect("the scoped entry point carries it");

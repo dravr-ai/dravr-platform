@@ -13,6 +13,8 @@
 //! This test suite validates that all MCP endpoints are correctly registered
 //! in the router and handle HTTP requests appropriately.
 
+use pierre_test_support::account::accept_current_terms;
+
 use crate::common;
 use crate::helpers;
 use dravr_tronc::mcp::tool::ToolCapabilities;
@@ -1058,6 +1060,7 @@ async fn setup_with_admin_flag(
 
     let repos = database.repositories();
     repos.users.create(&user).await?;
+    accept_current_terms(repos, user.id).await?;
 
     // Always create the user as the OWNER of its own tenant.
     let tenant_id = TenantId::generate();

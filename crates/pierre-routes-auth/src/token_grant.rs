@@ -292,6 +292,7 @@ pub(crate) fn authorization_server(resources: &AuthRoutesContext) -> OAuth2Autho
         repos.oauth2_server.clone(),
         repos.tenants.clone(),
         repos.users.clone(),
+        repos.legal_acceptances.clone(),
         resources.auth_manager.clone(),
         resources.jwks_manager.clone(),
         resources.config.auth.refresh_token_expiry_days,

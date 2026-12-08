@@ -20,6 +20,7 @@ use pierre_core::models::a2a::{user_task_key, A2AClient};
 use pierre_core::permissions::impersonation::{CallerCredential, CredentialKind};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_logging::record_identity;
+use pierre_middleware::auth::ScopedDoor;
 use pierre_middleware::dpop_request::{authorization_value, dialed_uri, dpop_context};
 use pierre_middleware::rate_limiting::{
     enforce_request_budget, log_budget_refusal, report_a2a_client_request, report_request_budget,
@@ -32,7 +33,7 @@ use uuid::Uuid;
 use super::{A2AResources, A2AServer, A2ATask};
 use crate::protocol_types::{
     error_info, rate_limit_details, A2ASpecError, Message, A2A_VERSION, ACCOUNT_PENDING_REASON,
-    ACCOUNT_SUSPENDED_REASON,
+    ACCOUNT_SUSPENDED_REASON, LEGAL_ACCEPTANCE_REQUIRED_REASON,
 };
 use crate::{A2ARequest, A2AResponse};
 
@@ -231,6 +232,7 @@ impl A2AServer {
                 .authenticate_scoped_request_naming_caller(
                     Some(&auth_header),
                     &a2a_resources,
+                    ScopedDoor::A2a,
                     Some(&dpop),
                 )
                 .await
@@ -503,8 +505,9 @@ impl A2AServer {
     /// refused again. A server-side failure while authenticating says nothing
     /// about the credential either.
     ///
-    /// An account the status gate refused (pending approval, suspended)
-    /// authenticated, so its refusal names that state. Mirrors
+    /// An account the admission gate refused (pending approval, suspended,
+    /// no legal acceptance in force) authenticated, so its refusal names
+    /// that state. Mirrors
     /// `AppError::into_auth_refusal` on the REST routes.
     fn auth_refusal(error: &AppError, request_id: Value) -> A2AResponse {
         if error.code == ErrorCode::RateLimitExceeded {
@@ -517,6 +520,7 @@ impl A2AServer {
         let account_refusal = match error.code {
             ErrorCode::AccountPending => Some(ACCOUNT_PENDING_REASON),
             ErrorCode::AccountSuspended => Some(ACCOUNT_SUSPENDED_REASON),
+            ErrorCode::LegalAcceptanceRequired => Some(LEGAL_ACCEPTANCE_REQUIRED_REASON),
             _ => None,
         };
         if let Some(reason) = account_refusal {

@@ -1,0 +1,259 @@
+// ABOUTME: Athletes who owe the legal acceptance, bumped requirements with a notice window, and activity reads for the legal gate suites
+// ABOUTME: Shared by the MCP, OAuth refresh and validate-and-refresh suites of the legal gate (carnet#1081)
+//
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+use base64::{engine::general_purpose, Engine as _};
+use dravr_tronc::dates::{Elapsed, Timestamp};
+use jsonwebtoken::dangerous::insecure_decode;
+use jsonwebtoken::{encode, Algorithm, Header};
+use pierre_auth::auth::Claims;
+use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
+use pierre_auth::oauth2_server::endpoints::OAuth2AuthorizationServer;
+use pierre_auth::oauth2_server::models::{
+    AuthorizeRequest, ClientRegistrationRequest, TokenRequest,
+};
+use pierre_core::constants::legal::{
+    LegalVersions, PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION,
+};
+use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
+use pierre_core::models::{LegalRequirement, Tenant, TenantId, User, UserStatus};
+use pierre_database::backends::factory::DatabaseBackend;
+use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_test_support::account::accept_current_terms;
+use secrecy::{ExposeSecret, SecretString};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::common::TEST_BCRYPT_COST;
+
+/// An active athlete owning a tenant.
+pub(crate) struct Athlete {
+    pub(crate) user: User,
+    pub(crate) tenant_id: TenantId,
+}
+
+/// An active athlete owning a tenant who never accepted any legal version:
+/// what an account created before slice 1, or through a door with no box,
+/// looks like.
+pub(crate) async fn owing_athlete(resources: &ServerContext, label: &str) -> Athlete {
+    let email = format!("legal-gate-{label}-{}@example.com", Uuid::new_v4());
+    let password_hash = bcrypt::hash("password123", TEST_BCRYPT_COST).unwrap();
+    let mut user = User::new(email, password_hash, Some("Legal Gate".to_owned()));
+    user.user_status = UserStatus::Active;
+    user.approved_by = Some(user.id);
+    user.approved_at = Some(Timestamp::now());
+    let repos = &resources.common.repos;
+    repos.users.create(&user).await.unwrap();
+    let tenant_id = TenantId::generate();
+    repos
+        .tenants
+        .create(&Tenant {
+            id: tenant_id,
+            name: "Legal gate tenant".to_owned(),
+            slug: format!("legal-gate-{tenant_id}"),
+            domain: None,
+            plan: "starter".to_owned(),
+            owner_user_id: user.id,
+            created_at: Timestamp::now(),
+            updated_at: Timestamp::now(),
+        })
+        .await
+        .unwrap();
+    repos
+        .users
+        .update_tenant_id(user.id, tenant_id)
+        .await
+        .unwrap();
+    Athlete { user, tenant_id }
+}
+
+/// An athlete who accepted the current versions.
+pub(crate) async fn accepting_athlete(resources: &ServerContext, label: &str) -> Athlete {
+    let athlete = owing_athlete(resources, label).await;
+    accept_current_terms(&resources.common.repos, athlete.user.id)
+        .await
+        .unwrap();
+    athlete
+}
+
+/// A requirement bumped past the current versions, which become the previous
+/// pair, blocking from `effective_at`: a date in the future opens the notice
+/// window, one in the past has closed it.
+pub(crate) const fn bumped(effective_at: &'static str) -> LegalRequirement {
+    LegalRequirement {
+        terms_version: "2099-01-01",
+        privacy_version: "2099-01-02",
+        effective_at,
+        previous: Some(LegalVersions {
+            terms_version: TERMS_ACCEPTANCE_VERSION,
+            privacy_version: PRIVACY_ACCEPTANCE_VERSION,
+        }),
+        ..LegalRequirement::CURRENT
+    }
+}
+
+/// A bump whose notice has not run out: the previous versions are in force.
+pub(crate) const NOTICE_OPEN: LegalRequirement = bumped("2999-01-01");
+
+/// A bump whose notice ran out: only the new versions are in force.
+pub(crate) const NOTICE_OVER: LegalRequirement = bumped("2000-01-01");
+
+/// Where a legal refusal tells the person to accept: the web app's origin.
+pub(crate) fn accept_url(resources: &ServerContext) -> String {
+    let config = &resources.common.config;
+    config
+        .frontend_url
+        .as_deref()
+        .unwrap_or(&config.base_url)
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+/// Move `user_id`'s `users.last_active` a month back, past the window inside
+/// which an authenticated request does not write it again.
+pub(crate) async fn backdate_last_active(resources: &ServerContext, user_id: Uuid) {
+    const SQL: &str = "UPDATE users SET last_active = $1 WHERE id = $2";
+    let at = Timestamp::now() - Elapsed::days(30);
+    match resources.agent.database.backend() {
+        DatabaseBackend::SQLite(db) => {
+            sqlx::query(SQL)
+                .bind(at)
+                .bind(user_id.to_string())
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(db) => {
+            sqlx::query(SQL)
+                .bind(at)
+                .bind(user_id)
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+    }
+}
+
+/// Whether `user_id`'s `users.last_active` was written within the last minute.
+pub(crate) async fn active_just_now(resources: &ServerContext, user_id: Uuid) -> bool {
+    let seen = resources
+        .common
+        .repos
+        .users
+        .get_global(user_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .last_active;
+    Timestamp::now() - seen < Elapsed::minutes(1)
+}
+
+const REDIRECT: &str = "https://app.example.com/callback";
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const SCOPE: &str = "fitness:read profile:read";
+
+/// The authorization server the routes build, holding accounts to `required`.
+pub(crate) fn server_under(
+    resources: &ServerContext,
+    required: LegalRequirement,
+) -> OAuth2AuthorizationServer {
+    let repos = &resources.common.repos;
+    OAuth2AuthorizationServer::from_config(
+        &resources.common.config.oauth2_server,
+        repos.oauth2_server.clone(),
+        repos.tenants.clone(),
+        repos.users.clone(),
+        repos.legal_acceptances.clone(),
+        resources.auth.auth_manager.clone(),
+        resources.auth.jwks_manager.clone(),
+        30,
+    )
+    .with_legal_requirement(required)
+}
+
+/// A client the athlete connected: its credentials and the refresh token
+/// the code exchange issued.
+pub(crate) struct Connection {
+    pub(crate) client_id: String,
+    pub(crate) client_secret: String,
+    pub(crate) refresh_token: String,
+    pub(crate) access_token: String,
+}
+
+/// Register a client and run the code exchange for `athlete`: the state
+/// after "Connect" in an MCP client.
+pub(crate) async fn connect(resources: &ServerContext, athlete: &Athlete) -> Connection {
+    let registered = ClientRegistrationManager::new(resources.common.repos.oauth2_server.clone())
+        .register_client(
+            ClientRegistrationRequest {
+                redirect_uris: vec![REDIRECT.to_owned()],
+                client_name: Some("Legal gate client".to_owned()),
+                client_uri: None,
+                grant_types: None,
+                response_types: None,
+                scope: Some(SCOPE.to_owned()),
+            },
+            MAX_PENDING_REGISTRATIONS,
+        )
+        .await
+        .unwrap();
+    let server = server_under(resources, LegalRequirement::CURRENT);
+    let code = server
+        .authorize(
+            AuthorizeRequest {
+                response_type: "code".to_owned(),
+                client_id: registered.client_id.clone(),
+                redirect_uri: REDIRECT.to_owned(),
+                scope: Some(SCOPE.to_owned()),
+                state: None,
+                code_challenge: Some(
+                    general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(VERIFIER.as_bytes())),
+                ),
+                code_challenge_method: Some("S256".to_owned()),
+                resource: None,
+                request_uri: None,
+                authorization_details: None,
+                dpop_jkt: None,
+            },
+            Some(athlete.user.id),
+            Some(athlete.tenant_id.to_string()),
+        )
+        .await
+        .unwrap()
+        .code;
+    let client_secret = registered.client_secret.expose_secret().to_owned();
+    let token = server
+        .token(TokenRequest {
+            grant_type: "authorization_code".to_owned(),
+            code: Some(code),
+            redirect_uri: Some(REDIRECT.to_owned()),
+            client_id: registered.client_id.clone(),
+            client_secret: SecretString::from(client_secret.clone()),
+            scope: None,
+            refresh_token: None,
+            code_verifier: Some(VERIFIER.to_owned()),
+            resource: None,
+        })
+        .await
+        .unwrap();
+    Connection {
+        client_id: registered.client_id,
+        client_secret,
+        refresh_token: token.refresh_token.unwrap().expose_secret().to_owned(),
+        access_token: token.access_token.expose_secret().to_owned(),
+    }
+}
+
+/// `token` as it reads once expired, re-signed with the server's active key.
+pub(crate) fn expired(resources: &ServerContext, token: &str) -> String {
+    let mut claims = insecure_decode::<Claims>(token).unwrap().claims;
+    claims.iat -= 7200;
+    claims.exp = Timestamp::now().epoch_seconds() - 3600;
+    let key = resources.auth.jwks_manager.get_active_key().unwrap();
+    let mut header = Header::new(Algorithm::RS256);
+    header.kid = Some(key.kid.clone());
+    encode(&header, &claims, &key.encoding_key().unwrap()).unwrap()
+}

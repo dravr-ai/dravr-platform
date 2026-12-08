@@ -1,0 +1,170 @@
+// ABOUTME: The legal gate on the OAuth refresh grant: an account with no acceptance in force gets invalid_grant, nothing rotated
+// ABOUTME: The family is kept so it refreshes again once the athlete accepted; the first-party session refresh is not gated yet (carnet#1081)
+//
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(missing_docs)]
+
+//! # The legal gate on the refresh grant (stage 1)
+//!
+//! `/mcp` answers a delegated grant of an owing account with a 401, which
+//! sends its client to refresh. The refresh must be refused too, or the
+//! client loops: refreshed, refused, refreshed. It is `invalid_grant` naming
+//! the Terms, so the client re-authorizes through the hosted accept page.
+//! Nothing is rotated or revoked: once the athlete accepts, the same refresh
+//! token works again. Only the legal gate: a pending or suspended account
+//! keeps refreshing (carnet#1884).
+
+use crate::common;
+use crate::helpers::legal_gate::{
+    accepting_athlete, connect, owing_athlete, server_under, Connection, NOTICE_OPEN, NOTICE_OVER,
+};
+
+use pierre_auth::oauth2_server::endpoints::TERMS_NOT_ACCEPTED_DESCRIPTION;
+use pierre_auth::oauth2_server::first_party::MOBILE_CLIENT_ID;
+use pierre_auth::oauth2_server::models::{OAuth2Error, TokenRequest, TokenResponse};
+use pierre_core::models::{LegalRequirement, UserStatus};
+use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_test_support::account::accept_current_terms;
+use secrecy::{ExposeSecret, SecretString};
+
+/// The refresh grant at the token endpoint, under `required`.
+async fn refresh(
+    resources: &ServerContext,
+    required: LegalRequirement,
+    connection: &Connection,
+) -> Result<TokenResponse, OAuth2Error> {
+    server_under(resources, required)
+        .token(TokenRequest {
+            grant_type: "refresh_token".to_owned(),
+            code: None,
+            redirect_uri: None,
+            client_id: connection.client_id.clone(),
+            client_secret: SecretString::from(connection.client_secret.clone()),
+            scope: None,
+            refresh_token: Some(SecretString::from(connection.refresh_token.clone())),
+            code_verifier: None,
+            resource: None,
+        })
+        .await
+}
+
+fn assert_terms_refusal(refused: &OAuth2Error) {
+    assert_eq!(refused.error, "invalid_grant", "{refused:?}");
+    assert_eq!(
+        refused.error_description.as_deref(),
+        Some(TERMS_NOT_ACCEPTED_DESCRIPTION),
+        "bug: the refusal must name the Terms, not a dead token: {refused:?}"
+    );
+}
+
+/// Whether the presented refresh token is still live: neither consumed nor
+/// revoked.
+async fn still_live(resources: &ServerContext, refresh_token: &str) -> bool {
+    resources
+        .common
+        .repos
+        .oauth2_server
+        .get_refresh_token_by_value(refresh_token)
+        .await
+        .unwrap()
+        .is_some_and(|token| !token.revoked)
+}
+
+#[tokio::test]
+async fn an_owing_account_is_refused_without_rotating_and_refreshes_once_it_accepted() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = owing_athlete(&resources, "refresh").await;
+    let connection = connect(&resources, &athlete).await;
+
+    let refused = refresh(&resources, LegalRequirement::CURRENT, &connection)
+        .await
+        .expect_err("an account with no acceptance in force refreshes nothing");
+    assert_terms_refusal(&refused);
+    assert!(
+        still_live(&resources, &connection.refresh_token).await,
+        "bug: a refusal for the Terms must neither rotate nor revoke the family"
+    );
+
+    accept_current_terms(&resources.common.repos, athlete.user.id)
+        .await
+        .unwrap();
+    let refreshed = refresh(&resources, LegalRequirement::CURRENT, &connection)
+        .await
+        .expect("the kept family refreshes once the athlete accepted");
+    assert_ne!(
+        refreshed.refresh_token.unwrap().expose_secret(),
+        connection.refresh_token.as_str(),
+        "the successful refresh rotates as usual"
+    );
+}
+
+#[tokio::test]
+async fn an_acceptance_of_the_previous_versions_refreshes_until_the_notice_runs_out() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = accepting_athlete(&resources, "refresh-window").await;
+
+    let connection = connect(&resources, &athlete).await;
+    let refused = refresh(&resources, NOTICE_OVER, &connection)
+        .await
+        .expect_err("past effective_at the previous acceptance lapsed");
+    assert_terms_refusal(&refused);
+    assert!(still_live(&resources, &connection.refresh_token).await);
+
+    refresh(&resources, NOTICE_OPEN, &connection)
+        .await
+        .expect("inside the notice the previous acceptance is in force");
+}
+
+#[tokio::test]
+async fn a_pending_account_is_not_sent_to_reauthorize_by_the_refresh() {
+    // carnet#1884: re-authorizing is refused for a pending account, so an
+    // invalid_grant would drop a connection it keeps once approved. Only the
+    // legal gate runs at the refresh.
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = accepting_athlete(&resources, "refresh-pending").await;
+    let connection = connect(&resources, &athlete).await;
+    resources
+        .common
+        .repos
+        .users
+        .update_status(athlete.user.id, UserStatus::Pending, None)
+        .await
+        .unwrap();
+    refresh(&resources, LegalRequirement::CURRENT, &connection)
+        .await
+        .expect("the refresh grant reads no account status");
+}
+
+#[tokio::test]
+async fn the_first_party_session_refresh_is_not_gated_in_stage_one() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = owing_athlete(&resources, "refresh-first-party").await;
+    let accounts = resources.account_service();
+    let presented = accounts
+        .issue_refresh_token(
+            athlete.user.id,
+            Some(athlete.tenant_id.to_string()),
+            MOBILE_CLIENT_ID.to_owned(),
+        )
+        .await
+        .unwrap();
+    let session = accounts
+        .refresh_session(&presented)
+        .await
+        .expect("Dravr's own app keeps its session until stage 3");
+    assert_eq!(session.login.user.user_id, athlete.user.id.to_string());
+    let legal = resources
+        .common
+        .repos
+        .legal_acceptances
+        .legal_status(athlete.user.id)
+        .await
+        .unwrap();
+    assert!(
+        legal.blocking,
+        "test setup: the account is held by the gate: {legal:?}"
+    );
+}

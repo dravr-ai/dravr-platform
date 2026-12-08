@@ -16,6 +16,8 @@
 //! `client_secret_post`. Each test below pins one of those behaviours, or one
 //! refusal that keeps the metadata fetch from reaching somewhere it should not.
 
+use pierre_test_support::account::accept_current_terms;
+
 use crate::common::{self, create_test_server_resources};
 use crate::helpers::axum_test::AxumTestRequest;
 use async_trait::async_trait;
@@ -72,6 +74,7 @@ async fn env_with(fetcher: Arc<dyn MetadataFetcher>) -> Env {
         repos.oauth2_server.clone(),
         repos.tenants.clone(),
         repos.users.clone(),
+        repos.legal_acceptances.clone(),
         Arc::new(AuthManager::new(24)),
         common::get_shared_test_jwks(),
         30,
@@ -94,6 +97,7 @@ async fn athlete(database: &Database, email: &str) -> User {
     let user = User::new(email.to_owned(), "hash".to_owned(), Some("Pub".to_owned()));
     let repos = database.repositories();
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     repos
         .tenants
         .create(&Tenant {
@@ -570,6 +574,7 @@ async fn the_pending_ceiling_stops_new_metadata_document_clients() {
         repos.oauth2_server.clone(),
         repos.tenants.clone(),
         repos.users.clone(),
+        repos.legal_acceptances.clone(),
         Arc::new(AuthManager::new(24)),
         common::get_shared_test_jwks(),
         30,
@@ -605,6 +610,7 @@ async fn the_guarded_fetcher_refuses_every_url_that_could_reach_inside() {
         repos.oauth2_server.clone(),
         repos.tenants.clone(),
         repos.users.clone(),
+        repos.legal_acceptances.clone(),
         Arc::new(AuthManager::new(24)),
         common::get_shared_test_jwks(),
         30,
@@ -1162,6 +1168,7 @@ async fn registered_over_http(
     let repos = &resources.common.repos;
     let user = User::new(email.to_owned(), "hash".to_owned(), Some("Http".to_owned()));
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     repos
         .tenants
         .create(&Tenant {
@@ -1181,6 +1188,7 @@ async fn registered_over_http(
         repos.oauth2_server.clone(),
         repos.tenants.clone(),
         repos.users.clone(),
+        repos.legal_acceptances.clone(),
         resources.auth.auth_manager.clone(),
         resources.auth.jwks_manager.clone(),
         resources.common.config.auth.refresh_token_expiry_days,

@@ -7,6 +7,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use pierre_test_support::account::accept_current_terms;
+
 use crate::common;
 use secrecy::{ExposeSecret, SecretString};
 
@@ -58,6 +60,7 @@ async fn setup_test_env() -> (
         repos.oauth2_server.clone(),
         repos.tenants.clone(),
         repos.users.clone(),
+        repos.legal_acceptances.clone(),
         auth_manager.clone(),
         jwks_manager,
         REFRESH_TOKEN_EXPIRY_DAYS,
@@ -116,6 +119,7 @@ async fn create_test_user_with_tenant(database: &Database, email: &str) -> User 
     );
     let repos = database.repositories();
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
 
     // Create tenant with user as owner - this adds user to tenant_users table
     let tenant = Tenant {

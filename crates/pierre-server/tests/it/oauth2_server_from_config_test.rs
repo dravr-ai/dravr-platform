@@ -51,6 +51,7 @@ async fn server() -> OAuth2AuthorizationServer {
         repos.oauth2_server.clone(),
         repos.tenants.clone(),
         repos.users.clone(),
+        repos.legal_acceptances.clone(),
         Arc::new(AuthManager::new(24)),
         common::get_shared_test_jwks(),
         30,

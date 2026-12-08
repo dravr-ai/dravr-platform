@@ -17,11 +17,11 @@ use pierre_auth::rate_limiting::{
     api_key_window_start, calculate_api_key_rate_limit, calculate_jwt_rate_limit,
 };
 use pierre_auth::security::cookies::{auth_cookie_name, get_cookie_value};
-use pierre_auth::user_status::enforce_user_status;
+use pierre_auth::user_status::{Credential, LegalGate};
 use pierre_core::auth_header::{is_api_key_format, is_user_mcp_token_format};
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::usage::JwtUsage;
-use pierre_core::models::{ApiKey, TenantId, User, ValidatedUserMcpToken};
+use pierre_core::models::{ApiKey, LegalRequirement, TenantId, User, ValidatedUserMcpToken};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::uuid_utils::parse_uuid;
 // Trait methods dispatched through repos.api_keys / repos.messaging / repos.tenants / repos.usage / repos.users
@@ -41,11 +41,14 @@ mod dpop_binding;
 /// The consent grant a delegated token is admitted under, and its ceiling
 mod grant;
 mod impersonation;
+/// The account admission gate a request's owner passes, by credential
+mod legal;
 /// One credential's outcome, and how it becomes the request's answer.
 mod outcome;
 
 pub use agent_write::AgentWriteAdmission;
 use dpop_binding::{jwt_credential, Presented};
+pub use legal::ScopedDoor;
 pub use outcome::AuthRefusal;
 use outcome::{settle, Admitted, Checked, Refused};
 
@@ -84,6 +87,8 @@ enum GrantPolicy<'a> {
         /// Identifiers of the protected resource the request is addressed to;
         /// a token audience-bound to any other resource is refused.
         resources: &'a [&'a str],
+        /// Which delegated-access endpoint that resource is.
+        door: ScopedDoor,
     },
 }
 
@@ -234,16 +239,24 @@ pub struct McpAuthMiddleware {
     /// Verifies the `DPoP` proof a bound token is presented with; `None`
     /// refuses every bound token
     dpop: Option<Arc<DpopProofs>>,
+    /// Refuses a gated credential whose account has no legal acceptance in
+    /// force (carnet#1081)
+    legal_gate: LegalGate,
+    /// Where the person accepts, which a legal refusal names: the web app
+    legal_accept_url: String,
 }
 
 impl McpAuthMiddleware {
-    /// Create new `MCP` auth middleware
+    /// Create new `MCP` auth middleware. `legal_accept_url` is where a
+    /// person whose credential the legal gate refuses accepts: the web app.
     #[must_use]
     pub fn new(
         auth_manager: AuthManager,
         repos: Arc<RepositoryRegistry>,
         jwks_manager: Arc<JwksManager>,
+        legal_accept_url: impl Into<String>,
     ) -> Self {
+        let legal_gate = LegalGate::new(repos.legal_acceptances.clone());
         Self {
             auth_manager,
             api_key_manager: ApiKeyManager::new(),
@@ -251,7 +264,17 @@ impl McpAuthMiddleware {
             jwks_manager,
             grant_standings: None,
             dpop: None,
+            legal_gate,
+            legal_accept_url: legal_accept_url.into(),
         }
+    }
+
+    /// Hold accounts to `required` instead of the current requirement: a
+    /// bump and its notice window, for a test that cannot wait for one.
+    #[must_use]
+    pub fn with_legal_requirement(mut self, required: LegalRequirement) -> Self {
+        self.legal_gate = self.legal_gate.with_requirement(required);
+        self
     }
 
     /// Verify the `DPoP` proofs bound tokens are presented with through
@@ -394,8 +417,9 @@ impl McpAuthMiddleware {
         &self,
         auth_header: Option<&str>,
         resources: &[&str],
+        door: ScopedDoor,
     ) -> AppResult<AuthResult> {
-        self.authenticate_scoped_request_naming_caller(auth_header, resources, None)
+        self.authenticate_scoped_request_naming_caller(auth_header, resources, door, None)
             .await
             .map_err(|refusal| refusal.error)
     }
@@ -420,10 +444,11 @@ impl McpAuthMiddleware {
         &self,
         auth_header: Option<&str>,
         resources: &[&str],
+        door: ScopedDoor,
         dpop: Option<&DpopContext<'_>>,
     ) -> Result<AuthResult, AuthRefusal> {
-        self.authenticate_header(auth_header, GrantPolicy::ScopesEnforced { resources }, dpop)
-            .await
+        let policy = GrantPolicy::ScopesEnforced { resources, door };
+        self.authenticate_header(auth_header, policy, dpop).await
     }
 
     /// Authenticate an `Authorization` header value under `policy`.
@@ -578,24 +603,16 @@ impl McpAuthMiddleware {
         // Validate key status
         self.api_key_manager.is_key_valid(&db_key)?;
 
-        // SECURITY: Enforce account-status policy on the API-key path.
-        // A Pending or Suspended user's API key must not authenticate, same as
-        // their JWT cookie / channel link cannot. Single source of truth lives
-        // in services::user_status_gate.
+        // SECURITY: A Pending or Suspended user's API key must not
+        // authenticate, same as their JWT cookie / channel link cannot, nor
+        // one whose account has no legal acceptance in force.
         let user = self
             .repos
             .users
             .get_global(db_key.user_id)
             .await?
             .ok_or_else(|| AppError::not_found(format!("User {} for API key", db_key.user_id)))?;
-        enforce_user_status(user.user_status).inspect_err(|e| {
-            warn!(
-                user_id = %db_key.user_id,
-                status = ?user.user_status,
-                error = %e,
-                "API key access denied by user-status gate"
-            );
-        })?;
+        self.admit_owner(&user, Credential::ApiKey).await?;
 
         // The key's calls inside its own sliding window. A breach is a 429
         // with a retry window, and carries the budget that refused it so the
@@ -704,14 +721,7 @@ impl McpAuthMiddleware {
             .get_global(user_id)
             .await?
             .ok_or_else(|| AppError::not_found(format!("User {user_id} for MCP token")))?;
-        enforce_user_status(user.user_status).inspect_err(|e| {
-            warn!(
-                user_id = %user_id,
-                status = ?user.user_status,
-                error = %e,
-                "MCP token access denied by user-status gate"
-            );
-        })?;
+        self.admit_owner(&user, Credential::McpToken).await?;
 
         let now = Timestamp::now();
         let usage = self.repos.usage.get_jwt_current_usage(user_id).await?;
@@ -823,15 +833,7 @@ impl McpAuthMiddleware {
         // Single source of truth for the approval policy — same call as the
         // JWT path so an admin flipping Pending → Active takes effect on every
         // transport simultaneously.
-        enforce_user_status(user.user_status).inspect_err(|e| {
-            warn!(
-                user_id = %user_id,
-                status = ?user.user_status,
-                channel = %channel,
-                error = %e,
-                "Channel access denied by user-status gate"
-            );
-        })?;
+        self.admit_owner(&user, Credential::ChannelLink).await?;
 
         // Resolve the user's own tenant for tool execution (OAuth, activities).
         // Webhook tenant is the bot's tenant; the user may belong to a
@@ -926,7 +928,7 @@ impl McpAuthMiddleware {
                 GrantPolicy::DirectOnly => self
                     .auth_manager
                     .validate_token_detailed(token, &self.jwks_manager),
-                GrantPolicy::ScopesEnforced { resources } => self
+                GrantPolicy::ScopesEnforced { resources, .. } => self
                     .auth_manager
                     .validate_resource_token_detailed(token, &self.jwks_manager, resources),
             }
@@ -974,7 +976,9 @@ impl McpAuthMiddleware {
                 .ok()
         });
 
-        let user = self.standing_account(user_id).await?;
+        let user = self
+            .standing_account(user_id, legal::credential_of(&claims, policy))
+            .await?;
 
         // A delegated token speaks for the athlete only while they let it. It
         // is refused before it spends anything of theirs, as any bad credential.
@@ -1041,12 +1045,14 @@ impl McpAuthMiddleware {
         })
     }
 
-    /// The account a JWT acts for, when it exists and may be served.
+    /// The account a JWT presented as `credential` acts for, when it exists
+    /// and may be served.
     ///
     /// # Errors
-    /// `NotFound` for a deleted account, the status gate's refusal for one that
-    /// is pending or suspended, a database error when it cannot be read.
-    async fn standing_account(&self, user_id: Uuid) -> AppResult<User> {
+    /// `NotFound` for a deleted account, the admission gate's refusal for one
+    /// that is pending, suspended or, for a gated credential, has no legal
+    /// acceptance in force; a database error when it cannot be read.
+    async fn standing_account(&self, user_id: Uuid, credential: Credential) -> AppResult<User> {
         // SECURITY: Global lookup — JWT validation, no tenant context yet
         let user = self
             .repos
@@ -1060,9 +1066,7 @@ impl McpAuthMiddleware {
         // the "pending approval" page), but API routes must not serve data.
         // Same gate runs in services::messaging_ingress so Telegram / WhatsApp /
         // Discord / Slack / Messenger channel traffic can't bypass approval.
-        enforce_user_status(user.user_status).inspect_err(|e| {
-            warn!(user_id = %user_id, status = ?user.user_status, error = %e, "API access denied by user-status gate");
-        })?;
+        self.admit_owner(&user, credential).await?;
         Ok(user)
     }
 
