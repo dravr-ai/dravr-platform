@@ -930,7 +930,8 @@
     "acceptButton": "Accepter et continuer",
     "acceptRequired": "Cochez la case pour continuer.",
     "acceptFailed": "Votre accord n'a pas pu être enregistré. Réessayez.",
-    "loadFailed": "Les Conditions d'utilisation et la Politique de confidentialité n'ont pas pu être chargées : vous ne pouvez pas encore créer de compte. Réessayez."
+    "loadFailed": "Les Conditions d'utilisation et la Politique de confidentialité n'ont pas pu être chargées : vous ne pouvez pas encore créer de compte. Réessayez.",
+    "acceptBy": "Les Conditions d'utilisation et la Politique de confidentialité mises à jour entrent en vigueur le {{date}}. Acceptez-les pour continuer à utiliser Dravr après cette date."
   },
   "chat": {
     "aboutThisClaim": "À propos de cette affirmation",

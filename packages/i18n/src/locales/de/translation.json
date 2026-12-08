@@ -930,7 +930,8 @@
     "acceptButton": "Zustimmen und fortfahren",
     "acceptRequired": "Setze das Häkchen, um fortzufahren.",
     "acceptFailed": "Deine Zustimmung konnte nicht gespeichert werden. Versuche es erneut.",
-    "loadFailed": "Die Nutzungsbedingungen und die Datenschutzerklärung konnten nicht geladen werden, deshalb kannst du noch kein Konto erstellen. Versuche es erneut."
+    "loadFailed": "Die Nutzungsbedingungen und die Datenschutzerklärung konnten nicht geladen werden, deshalb kannst du noch kein Konto erstellen. Versuche es erneut.",
+    "acceptBy": "Die aktualisierten Nutzungsbedingungen und die Datenschutzerklärung gelten ab dem {{date}}. Akzeptiere sie, um Dravr danach weiter zu nutzen."
   },
   "chat": {
     "aboutThisClaim": "Zu dieser Aussage",

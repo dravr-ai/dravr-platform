@@ -930,7 +930,8 @@
     "acceptButton": "Aceptar y continuar",
     "acceptRequired": "Marca la casilla para continuar.",
     "acceptFailed": "No se pudo guardar tu aceptación. Inténtalo de nuevo.",
-    "loadFailed": "No se pudieron cargar los Términos y la Política de privacidad, así que aún no puedes crear una cuenta. Inténtalo de nuevo."
+    "loadFailed": "No se pudieron cargar los Términos y la Política de privacidad, así que aún no puedes crear una cuenta. Inténtalo de nuevo.",
+    "acceptBy": "Los Términos y la Política de privacidad actualizados entran en vigor el {{date}}. Acéptalos para seguir usando Dravr después de esa fecha."
   },
   "chat": {
     "aboutThisClaim": "Sobre esta afirmación",

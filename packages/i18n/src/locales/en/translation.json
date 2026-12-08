@@ -930,7 +930,8 @@
     "acceptButton": "Agree and continue",
     "acceptRequired": "Tick the box to continue.",
     "acceptFailed": "Your agreement could not be saved. Try again.",
-    "loadFailed": "The Terms and Privacy Policy couldn't be loaded, so you can't create an account yet. Try again."
+    "loadFailed": "The Terms and Privacy Policy couldn't be loaded, so you can't create an account yet. Try again.",
+    "acceptBy": "The updated Terms and Privacy Policy take effect on {{date}}. Accept them to keep using Dravr after that date."
   },
   "chat": {
     "aboutThisClaim": "About this claim",
