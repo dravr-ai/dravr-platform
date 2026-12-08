@@ -391,6 +391,12 @@ export const ENDPOINTS = {
     IMPORT_TOMBSTONES_CLEAR: '/api/user/import-tombstones/clear',
     SIGNUP_CODE_REDEEM: '/api/user/signup-code/redeem',
     /**
+     * The accept screen's one write (carnet#1081): the signed-in account
+     * accepts the current Terms and Privacy Policy and confirms it is 16+.
+     * A pending account reaches it.
+     */
+    LEGAL_ACCEPTANCE: '/api/user/legal-acceptance',
+    /**
      * Reply language (`users.locale`) — the language the coach answers in.
      * Clients PUT this whenever the viewer changes the app language, so the
      * chrome and the coach never speak two different languages.

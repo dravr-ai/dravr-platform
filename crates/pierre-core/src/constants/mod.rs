@@ -15,6 +15,8 @@
 pub mod cache;
 /// Error codes and error-related constants
 pub mod errors;
+/// The legal versions every account must have accepted, and the minimum age (carnet#1081)
+pub mod legal;
 /// OAuth provider constants and configuration
 pub mod oauth;
 /// Protocol-specific constants for MCP

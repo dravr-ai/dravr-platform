@@ -80,7 +80,7 @@ export async function createTestUser(user: TestUser): Promise<CreateUserResult> 
     }
     // An admin is created by the command as it always was; only a plain user names its role
     const roleFlag = role === 'user' ? ' --role user' : '';
-    const command = `${adminSetup} user create --email "${user.email}" --password "${user.password}"${roleFlag} --force`;
+    const command = `${adminSetup} user create --email "${user.email}" --password "${user.password}"${roleFlag} --accept-terms --force`;
     // Security: Don't log the full command or DATABASE_URL as they may contain credentials
     console.log(`[DB Setup] Creating ${role} user: ${user.email}`);
 

@@ -19,11 +19,15 @@
 
 use crate::common;
 use crate::helpers;
+use crate::legal_acceptance_test::{current_receipt, receipts};
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use helpers::axum_test::AxumTestRequest;
+use pierre_core::constants::legal::{PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION};
 use pierre_core::constants::oauth_rate_limiting::PASSWORD_LOGIN_ACCOUNT_RPM;
-use pierre_core::models::{Tenant, TenantId, User, UserStatus};
+use pierre_core::models::{
+    LegalAcceptanceSource, LegalAcceptanceSurface, Tenant, TenantId, User, UserStatus,
+};
 use pierre_database::backends::{CreateLinkStateParams, MessagingRepository};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::messaging::MessagingRoutes;
@@ -158,6 +162,12 @@ async fn test_link_page_renders_for_valid_code() {
         "Page should mention channel type"
     );
     assert!(body.contains("Alice"), "Page should greet the sender");
+    // The sign-up's legal box, its links to the documents in force, and no
+    // placeholder left unfilled (carnet#1081).
+    assert!(body.contains("name=\"legal_accept\""), "{body}");
+    assert!(body.contains("https://dravr.ai/terms"), "{body}");
+    assert!(body.contains("https://dravr.ai/privacy"), "{body}");
+    assert!(!body.contains("{{LEGAL_LABEL}}"), "{body}");
     assert!(
         body.contains(&code),
         "Page should include the code in a hidden field"
@@ -378,6 +388,9 @@ async fn test_link_auth_register_success() {
         ("email", "charlie@example.com"),
         ("password", "NewUser123!"),
         ("action", "register"),
+        ("legal_accept", "yes"),
+        ("terms_version", TERMS_ACCEPTANCE_VERSION),
+        ("privacy_version", PRIVACY_ACCEPTANCE_VERSION),
         ("display_name", "Charlie"),
     ];
 
@@ -525,6 +538,9 @@ async fn test_link_auth_register_duplicate_email() {
         ("email", "existing@example.com"),
         ("password", "DifferentPass123!"),
         ("action", "register"),
+        ("legal_accept", "yes"),
+        ("terms_version", TERMS_ACCEPTANCE_VERSION),
+        ("privacy_version", PRIVACY_ACCEPTANCE_VERSION),
         ("display_name", "Duplicate"),
     ];
 
@@ -776,6 +792,9 @@ async fn test_link_auth_register_follows_the_signup_rules() {
         ("email", "signup@example.com"),
         ("password", "NewUser123!"),
         ("action", "register"),
+        ("legal_accept", "yes"),
+        ("terms_version", TERMS_ACCEPTANCE_VERSION),
+        ("privacy_version", PRIVACY_ACCEPTANCE_VERSION),
         ("display_name", "Signup"),
     ];
     let resp = AxumTestRequest::post("/messaging/link/auth")
@@ -834,6 +853,105 @@ async fn test_link_auth_register_follows_the_signup_rules() {
         .unwrap()
         .expect("the link is made");
     assert_eq!(link["user_id"], user.id.to_string());
+
+    // The page's ticked box is the account's acceptance (carnet#1081).
+    assert_eq!(
+        receipts(&resources, user.id).await,
+        vec![current_receipt(
+            LegalAcceptanceSource::LinkPage,
+            LegalAcceptanceSurface::Messaging,
+            Some("en"),
+        )],
+        "bug: the link page's box is recorded from link_page in messaging"
+    );
+}
+
+#[tokio::test]
+async fn test_link_auth_register_refuses_without_the_legal_box() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
+    let (_owner_id, tenant_id) = seed_tenant_with_owner(&resources).await;
+
+    let code =
+        create_channel_initiated_link_state(db, tenant_id, "telegram", "tg-no-box", None, false)
+            .await;
+
+    let app = MessagingRoutes::routes(resources.clone());
+    let form_data = [
+        ("code", code.as_str()),
+        ("email", "no-box@example.com"),
+        ("password", "NewUser123!"),
+        ("action", "register"),
+    ];
+    let resp = AxumTestRequest::post("/messaging/link/auth")
+        .form(&form_data)
+        .send(app)
+        .await;
+    let body = resp.text();
+    assert!(
+        body.contains("16 or older"),
+        "bug: the page says the box is required, got: {body}"
+    );
+    assert!(
+        resources
+            .common
+            .repos
+            .users
+            .get_by_email("no-box@example.com")
+            .await
+            .unwrap()
+            .is_none(),
+        "bug: an unticked box must create no account"
+    );
+}
+
+#[tokio::test]
+async fn test_link_auth_register_refuses_a_page_showing_stale_versions() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
+    let (_owner_id, tenant_id) = seed_tenant_with_owner(&resources).await;
+
+    let code =
+        create_channel_initiated_link_state(db, tenant_id, "telegram", "tg-stale", None, false)
+            .await;
+
+    let app = MessagingRoutes::routes(resources.clone());
+    let form_data = [
+        ("code", code.as_str()),
+        ("email", "stale-terms@example.com"),
+        ("password", "NewUser123!"),
+        ("action", "register"),
+        ("legal_accept", "yes"),
+        ("terms_version", "2000-01-01"),
+        ("privacy_version", PRIVACY_ACCEPTANCE_VERSION),
+    ];
+    let resp = AxumTestRequest::post("/messaging/link/auth")
+        .form(&form_data)
+        .send(app)
+        .await;
+    assert_eq!(resp.status(), 200);
+    let body = resp.text();
+    assert!(
+        body.contains("The Terms or the Privacy Policy changed."),
+        "bug: a page showing old versions is refused and told why, got: {body}"
+    );
+    assert!(
+        body.contains(&format!(
+            "name=\"terms_version\" value=\"{TERMS_ACCEPTANCE_VERSION}\""
+        )),
+        "bug: the page shown again names the current version, got: {body}"
+    );
+    assert!(
+        resources
+            .common
+            .repos
+            .users
+            .get_by_email("stale-terms@example.com")
+            .await
+            .unwrap()
+            .is_none(),
+        "bug: a stale page must create no account"
+    );
 }
 
 #[tokio::test]
@@ -852,6 +970,9 @@ async fn test_link_auth_register_refuses_a_weak_password() {
         ("email", "weak@example.com"),
         ("password", "short"),
         ("action", "register"),
+        ("legal_accept", "yes"),
+        ("terms_version", TERMS_ACCEPTANCE_VERSION),
+        ("privacy_version", PRIVACY_ACCEPTANCE_VERSION),
     ];
     let resp = AxumTestRequest::post("/messaging/link/auth")
         .form(&form_data)

@@ -23,7 +23,10 @@ use uuid::Uuid;
 use pierre_auth::dto::auth::{RegisterRequest, RegisterResponse, RegistrationActivation};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::groups::GroupInvite;
-use pierre_core::models::{SignupCodeRedemption, SignupCodeSource, User, UserStatus};
+use pierre_core::models::{
+    LegalAcceptanceSource, LegalAcceptanceSurface, SignupCodeRedemption, SignupCodeSource, User,
+    UserStatus,
+};
 
 use super::AuthService;
 use crate::admin_ops::{
@@ -75,7 +78,14 @@ impl AuthService {
         }
         admit_signup_code(self.data.database()).await?;
 
-        let mut response = self.register_through(request, true).await?;
+        let mut response = self
+            .register_through(
+                request,
+                true,
+                LegalAcceptanceSource::Signup,
+                LegalAcceptanceSurface::Web,
+            )
+            .await?;
         let user_id = Uuid::parse_str(&response.user_id)
             .map_err(|e| AppError::internal(format!("Registration returned a bad id: {e}")))?;
         if response.user_status == UserStatus::Active {

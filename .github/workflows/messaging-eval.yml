@@ -299,7 +299,8 @@ jobs:
           cargo run --release --bin pierre-cli -- user create \
             --email "$ADMIN_EMAIL" \
             --password "$ADMIN_PASSWORD" \
-            --locale en
+            --locale en \
+            --accept-terms
 
       - name: Pre-link QA driver Slack user to admin
         env:

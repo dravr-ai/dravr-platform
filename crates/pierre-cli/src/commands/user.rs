@@ -22,6 +22,7 @@ use pierre_middleware::mask_email;
 use pierre_services::admin_ops::{
     self, AccountCaller, AdminStandingLost, WithdrawnAdminCredentials,
 };
+use pierre_services::legal_acceptance::seed_legal_acceptance;
 
 type Result<T> = AppResult<T>;
 use tracing::{error, info, warn};
@@ -46,6 +47,9 @@ pub(crate) struct AdminUserOptions {
     /// The role the account is created with: an admin unless a plain user is
     /// asked for.
     pub role: UserRole,
+    /// Record the current Terms and Privacy acceptance as a seeded fixture's
+    /// (carnet#1081). Off for a person, who accepts at the first sign-in.
+    pub accept_terms: bool,
 }
 
 /// Create or update an account for frontend login: an admin, or with
@@ -61,6 +65,7 @@ pub(crate) async fn create(
         force,
         locale,
         role,
+        accept_terms,
     } = options;
     // Derive display name from email prefix if not provided
     let display_name =
@@ -89,6 +94,9 @@ pub(crate) async fn create(
         .await?;
     } else {
         create_new_user(repos, &email, &password, &display_name, locale, role).await?;
+    }
+    if accept_terms {
+        accept_terms_for_fixture(repos, &email).await?;
     }
 
     if role.is_admin() {
@@ -332,6 +340,23 @@ async fn create_new_user(
 
     create_default_mcp_token_for_user(repos, new_user.id).await;
 
+    Ok(())
+}
+
+/// Record the current Terms and Privacy acceptance on the fixture account
+/// `email` names, as the seeders do ([`seed_legal_acceptance`]): nothing is
+/// appended when it already accepted the current versions.
+async fn accept_terms_for_fixture(repos: &RepositoryRegistry, email: &str) -> Result<()> {
+    let user = repos
+        .users
+        .get_by_email(email)
+        .await?
+        .ok_or_else(|| AppError::not_found(format!("User {}", mask_email(email))))?;
+    seed_legal_acceptance(repos, user.id).await?;
+    info!(
+        "Recorded the Terms and Privacy acceptance for fixture {} (source seed)",
+        mask_email(email)
+    );
     Ok(())
 }
 

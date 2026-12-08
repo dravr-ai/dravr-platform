@@ -181,6 +181,7 @@ echo "    Creating admin user (runs migrations)..."
     --email "$ADMIN_EMAIL" \
     --password "$ADMIN_PASSWORD" \
     --locale en \
+    --accept-terms \
     --force 2>&1 | tail -3
 
 # Seed coaches from a contremaitre checkout. Coach definitions live in the
@@ -224,8 +225,8 @@ echo "    Seeding mobility data (stretches, yoga)..."
 # platform default (fr), and a dev account left French renders French command
 # cards and notifications to an English tester.
 echo "    Creating phil_test + jf_test users..."
-"$PIERRE_CLI" user create --email "$PHIL_TEST_EMAIL" --password "$DRAVR_TEST_PASSWORD" --locale en --force 2>&1 | tail -1
-"$PIERRE_CLI" user create --email "$JF_TEST_EMAIL" --password "$DRAVR_TEST_PASSWORD" --locale en --force 2>&1 | tail -1
+"$PIERRE_CLI" user create --email "$PHIL_TEST_EMAIL" --password "$DRAVR_TEST_PASSWORD" --locale en --accept-terms --force 2>&1 | tail -1
+"$PIERRE_CLI" user create --email "$JF_TEST_EMAIL" --password "$DRAVR_TEST_PASSWORD" --locale en --accept-terms --force 2>&1 | tail -1
 
 # Seed dev activities for test users. Each user is seeded as a real Strava or
 # Garmin athlete (provider_connection + oauth_token); the dev fixture API (started
@@ -255,14 +256,14 @@ echo "    Seeding a TrainingPeaks coach link for $MOBILE_TEST_EMAIL..."
 # opens from its chip without a live turn. It lives on its own account so
 # mobiletest's chat list stays empty.
 echo "    Seeding a verdict conversation for verdicttest@pierre.dev..."
-"$PIERRE_CLI" user create --email verdicttest@pierre.dev --password VerdictTest1234 --force 2>&1 | tail -1
+"$PIERRE_CLI" user create --email verdicttest@pierre.dev --password VerdictTest1234 --accept-terms --force 2>&1 | tail -1
 "$PIERRE_CLI" seed verdict-conversation --email verdicttest@pierre.dev 2>&1 | tail -1
 # A coach's thread about one athlete whose card shows the coach's open draft:
 # Group info → "Work on Maya Tempo's plan" → Publish, by hand. Publishing
 # consumes the draft, so a second walk needs the setup run again.
 echo "    Seeding a coach plan thread for plancoach@pierre.dev..."
-"$PIERRE_CLI" user create --email plancoach@pierre.dev --password PlanTest1234 --name "Plan Coach" --locale en --force 2>&1 | tail -1
-"$PIERRE_CLI" user create --email planathlete@pierre.dev --password PlanTest1234 --name "Maya Tempo" --locale en --force 2>&1 | tail -1
+"$PIERRE_CLI" user create --email plancoach@pierre.dev --password PlanTest1234 --name "Plan Coach" --locale en --accept-terms --force 2>&1 | tail -1
+"$PIERRE_CLI" user create --email planathlete@pierre.dev --password PlanTest1234 --name "Maya Tempo" --locale en --accept-terms --force 2>&1 | tail -1
 "$PIERRE_CLI" seed coach-plan-thread --coach-email plancoach@pierre.dev --athlete-email planathlete@pierre.dev 2>&1 | tail -1
 # Coach Home's live walk: a coach holding 45 dev-fixture athletes in three
 # groups, every attention reason and season-view section among them. The

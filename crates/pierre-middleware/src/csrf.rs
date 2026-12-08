@@ -39,6 +39,10 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     // The OAuth consent form: an HTML form cannot send the header, so it
     // carries its own synchronizer token, which the consent handler checks.
     "/oauth2/consent",
+    // The OAuth sign-in's legal accept form (carnet#1081): an HTML form like
+    // the consent form, carrying the same kind of synchronizer token, which
+    // its handler checks.
+    "/oauth2/legal-accept",
     // The hosted Intervals.icu connect form: an HTML form cannot send the
     // header, and the connect session it posts in its body is what
     // authorizes it — a cross-site page cannot hold that token.

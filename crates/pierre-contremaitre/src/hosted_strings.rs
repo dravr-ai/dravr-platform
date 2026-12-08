@@ -294,6 +294,27 @@ pub const KEY_GARMIN_RELAY_CONSENT_AI_HINT: &str = "providers.garminRelayConsent
 /// Key: "Optional" No format placeholders.
 pub const KEY_CONNECT_CONSENT_OPTIONAL: &str = "providers.connectConsent.optional";
 
+// ── Terms and privacy acceptance before a sign-in's code is issued (carnet#1081) ──
+
+/// Key: "Before you continue" No format placeholders.
+pub const KEY_HOSTED_LEGAL_ACCEPT_TITLE: &str = "hosted.legalAccept.title";
+/// Key: "To use Dravr, read its Terms and Privacy Policy and agree to them." No format placeholders.
+pub const KEY_HOSTED_LEGAL_ACCEPT_INTRO: &str = "hosted.legalAccept.intro";
+/// Key: "Dravr's Terms or Privacy Policy have changed. Read them and agree to keep using Dravr."
+/// No format placeholders.
+pub const KEY_HOSTED_LEGAL_ACCEPT_UPDATED_INTRO: &str = "hosted.legalAccept.updatedIntro";
+/// Key: "I agree to the `{0}` and the `{1}`, and I confirm I am 16 or older."
+/// `{0}` is the link to the Terms, `{1}` the link to the Privacy Policy.
+pub const KEY_HOSTED_LEGAL_ACCEPT_LABEL: &str = "hosted.legalAccept.label";
+/// Key: "Terms" No format placeholders.
+pub const KEY_HOSTED_LEGAL_ACCEPT_TERMS: &str = "hosted.legalAccept.terms";
+/// Key: "Privacy Policy" No format placeholders.
+pub const KEY_HOSTED_LEGAL_ACCEPT_PRIVACY: &str = "hosted.legalAccept.privacy";
+/// Key: "Agree and continue" No format placeholders.
+pub const KEY_HOSTED_LEGAL_ACCEPT_SUBMIT: &str = "hosted.legalAccept.submit";
+/// Key: "Tick the box to continue." No format placeholders.
+pub const KEY_HOSTED_LEGAL_ACCEPT_REQUIRED: &str = "hosted.legalAccept.required";
+
 // ── The hosted import page (carnet#1221) ──
 //
 // The page the connect picker opens to import the athlete's own history

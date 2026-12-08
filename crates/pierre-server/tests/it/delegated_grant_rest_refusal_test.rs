@@ -58,6 +58,7 @@ use pierre_routes_admin::auth::service::AdminAuthService;
 use pierre_routes_admin::{AdminApiContext, AdminApiContextInit, AdminRoutes, ImpersonationRoutes};
 use pierre_routes_auth::AuthService;
 use pierre_routes_identity::oauth2::{OAuth2Context, OAuth2Routes};
+use pierre_services::legal_acceptance::seed_legal_acceptance;
 use secrecy::ExposeSecret;
 use serde_json::{json, Value};
 use serial_test::serial;
@@ -92,6 +93,8 @@ async fn athlete(resources: &Arc<ServerContext>, email: &str, role: UserRole) ->
     let user_id = user.id;
     let repos = &resources.common.repos;
     repos.users.create(&user).await.unwrap();
+    // An established account: its acceptance is not what these tests are about.
+    seed_legal_acceptance(repos, user_id).await.unwrap();
 
     let tenant_id = TenantId::generate();
     repos

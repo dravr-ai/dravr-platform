@@ -15,6 +15,8 @@ import AcceptInvitation from './components/AcceptInvitation';
 import { ACCEPT_INVITATION_PATH, TAKEOVER_PATH, VERIFY_EMAIL_PATH, parseInvitationKind, parseLinkToken } from './utils/tokenLink';
 import { isRegisterLandingPath, parseSignupCode } from './utils/signupLink';
 import PendingApproval from './components/PendingApproval';
+import LegalAcceptanceGate from './components/LegalAcceptanceGate';
+import { legalGateStatus } from './utils/legalAcceptance';
 import Dashboard from './components/Dashboard';
 import OnboardingFlow from './components/OnboardingFlow';
 import ImpersonationBanner from './components/ImpersonationBanner';
@@ -427,6 +429,14 @@ function AppContent() {
         />
       </div>
     );
+  }
+
+  // An account that owes the Terms and Privacy acceptance (carnet#1081) sees
+  // the accept screen before anything else, Pending and admin accounts
+  // included (legalGateStatus says who).
+  const owedLegal = legalGateStatus(user, impersonation.isImpersonating);
+  if (owedLegal) {
+    return <LegalAcceptanceGate status={owedLegal} />;
   }
 
   // Authenticated but pending approval

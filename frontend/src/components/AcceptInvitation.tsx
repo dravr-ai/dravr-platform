@@ -1,15 +1,20 @@
 // ABOUTME: Landing page for a mailed invitation (/accept-invite#token=…) — the invitee chooses their password
 // ABOUTME: Redeems the single-use token once; an expired or used link leads to sign-up or sign-in, never a dead end
+// ABOUTME: Submits only once the required Terms and Privacy box, with the server's versions, is ticked (carnet#1081)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
 import React, { useState } from 'react';
-import { invitationsApi } from '../services/api';
+import { useQuery } from '@tanstack/react-query';
+import { QUERY_KEYS } from '@pierre/shared-constants';
+import { authApi, invitationsApi } from '../services/api';
 import { Button, Input, RevealButton, Alert } from './ui';
 import { DravrLogo } from './DravrLogo';
 import AnalyticsConsentOptIn from './AnalyticsConsentOptIn';
 import ProductUpdatesOptIn from './ProductUpdatesOptIn';
+import LegalAcceptanceBox from './LegalAcceptanceBox';
+import { isLegalAcceptanceRefusal, legalAcceptanceOf } from '../utils/legalAcceptance';
 import { WHATS_NEW_SIGNUP_OPT_IN } from '../constants/features';
 import { useTranslation } from '@pierre/i18n';
 import { isPasswordLongEnough } from '@pierre/ui-logic';
@@ -46,7 +51,7 @@ interface AcceptInvitationProps {
  * sends a new one; a plain sign-up would carry no seat.
  */
 export default function AcceptInvitation({ token, kind = 'account', onSignIn, onRegister }: AcceptInvitationProps) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const coachSeat = kind === 'coach_seat';
   const [stage, setStage] = useState<Stage>(token ? 'form' : 'invalid');
   const [displayName, setDisplayName] = useState('');
@@ -59,9 +64,23 @@ export default function AcceptInvitation({ token, kind = 'account', onSignIn, on
   const [analyticsConsent, setAnalyticsConsent] = useState(false);
   // The What's new opt-in, unticked until ticked, sent only while shown (carnet#2015).
   const [productUpdatesEmail, setProductUpdatesEmail] = useState(false);
+  // The required Terms and Privacy box with the 16+ confirmation (carnet#1081).
+  const [legalAccepted, setLegalAccepted] = useState(false);
   // The address the account signs in with: the invitee never typed it, so the
   // done screen names it before they reach the sign-in form.
   const [email, setEmail] = useState('');
+
+  // The versions and links the legal box shows, from the same public config
+  // the register form reads (its `open` does not apply to an invitation). A
+  // read that failed shows no box and sends none: the account is created
+  // owing the acceptance, and the accept screen asks once it signs in.
+  const signupConfigQuery = useQuery({
+    queryKey: QUERY_KEYS.signup.config(),
+    queryFn: () => authApi.getSignupConfig(),
+    retry: 1,
+  });
+  const legalRequirement = signupConfigQuery.data?.legal ?? null;
+  const awaitingLegal = legalRequirement !== null && !legalAccepted;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,6 +106,7 @@ export default function AcceptInvitation({ token, kind = 'account', onSignIn, on
         displayName.trim() || undefined,
         analyticsConsent,
         WHATS_NEW_SIGNUP_OPT_IN ? productUpdatesEmail : undefined,
+        legalRequirement && legalAccepted ? legalAcceptanceOf(legalRequirement, language) : undefined,
       );
       setEmail(account.email);
       setStage('accepted');
@@ -97,6 +117,11 @@ export default function AcceptInvitation({ token, kind = 'account', onSignIn, on
       if (apiError.response?.status === 404) {
         setStage('invalid');
       } else {
+        // The versions moved while the form was open: re-read them and ask again.
+        if (isLegalAcceptanceRefusal(err)) {
+          setLegalAccepted(false);
+          void signupConfigQuery.refetch();
+        }
         setError(
           apiError.response?.data?.message ||
             apiError.response?.data?.error ||
@@ -246,7 +271,23 @@ export default function AcceptInvitation({ token, kind = 'account', onSignIn, on
                 <ProductUpdatesOptIn checked={productUpdatesEmail} onChange={setProductUpdatesEmail} />
               )}
 
-              <Button size="lg" type="submit" variant="gradient" loading={isLoading} className="w-full">
+              {legalRequirement && (
+                <LegalAcceptanceBox
+                  id="invite-legal-acceptance"
+                  requirement={legalRequirement}
+                  checked={legalAccepted}
+                  onChange={setLegalAccepted}
+                />
+              )}
+
+              <Button
+                size="lg"
+                type="submit"
+                variant="gradient"
+                loading={isLoading}
+                disabled={signupConfigQuery.isLoading || awaitingLegal}
+                className="w-full"
+              >
                 {isLoading ? t('auth.creatingAccount') : t('auth.createAccountButton')}
               </Button>
 

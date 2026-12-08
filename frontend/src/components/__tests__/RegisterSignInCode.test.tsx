@@ -9,6 +9,7 @@ import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { RegisterResponse } from '@pierre/shared-types'
 import Register from '../Register'
+import { OPEN_SIGNUP_CONFIG } from '../../test/legalFixtures'
 import { AuthProvider } from '../../contexts/AuthContext'
 import { useAuth } from '../../hooks/useAuth'
 import { PENDING_SIGN_IN_KEY } from '../../utils/signIn'
@@ -120,6 +121,9 @@ function fillForm(container: HTMLElement) {
 }
 
 async function submit(container: HTMLElement) {
+  // The required Terms and Privacy box (carnet#1081), once the config named its versions.
+  const legalBox = await screen.findByTestId<HTMLInputElement>('legal-acceptance-box')
+  if (!legalBox.checked) fireEvent.click(legalBox)
   const button = container.querySelector<HTMLButtonElement>('button[type="submit"]')!
   await waitFor(() => expect(button).toBeEnabled())
   fireEvent.click(button)
@@ -130,7 +134,7 @@ describe('Register — signed straight in', () => {
     vi.clearAllMocks()
     localStorage.clear()
     sessionStorage.clear()
-    vi.mocked(authApi.getSignupConfig).mockResolvedValue({ open: true, turnstile_site_key: null })
+    vi.mocked(authApi.getSignupConfig).mockResolvedValue(OPEN_SIGNUP_CONFIG)
     let prepared = 0
     vi.mocked(authApi.prepareRegistrationSignIn).mockImplementation(async () => preparedSignIn(++prepared))
   })

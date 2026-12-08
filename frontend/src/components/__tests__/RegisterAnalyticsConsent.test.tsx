@@ -9,6 +9,7 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ANALYTICS_POLICY_URL } from '@pierre/shared-constants'
 import Register from '../Register'
+import { OPEN_SIGNUP_CONFIG } from '../../test/legalFixtures'
 
 vi.mock('../../services/api', () => ({
   authApi: {
@@ -44,6 +45,8 @@ function fillForm(container: HTMLElement) {
 }
 
 async function submit(container: HTMLElement) {
+  // The required Terms and Privacy box (carnet#1081), once the config named its versions.
+  fireEvent.click(await screen.findByTestId('legal-acceptance-box'))
   const button = container.querySelector<HTMLButtonElement>('button[type="submit"]')!
   await waitFor(() => expect(button).toBeEnabled())
   fireEvent.click(button)
@@ -52,7 +55,7 @@ async function submit(container: HTMLElement) {
 describe('Register analytics consent', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(authApi.getSignupConfig).mockResolvedValue({ open: true, turnstile_site_key: null })
+    vi.mocked(authApi.getSignupConfig).mockResolvedValue(OPEN_SIGNUP_CONFIG)
     vi.mocked(authApi.register).mockResolvedValue({
       message: 'Account created',
       user_id: 'u-1',

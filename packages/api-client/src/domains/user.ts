@@ -12,6 +12,9 @@ import type {
   CoachingPersona,
   DeleteAccountRequest,
   DeleteAccountResponse,
+  LegalAcceptanceInput,
+  LegalAcceptanceSurface,
+  LegalStatus,
   McpToken,
   MemoryEvidenceSource,
   MemoryFactKind,
@@ -217,6 +220,26 @@ export function createUserApi(axios: AxiosInstance) {
         ENDPOINTS.USER.SIGNUP_CODE_REDEEM,
         { code }
       );
+      return response.data;
+    },
+
+    // ==================== LEGAL ACCEPTANCE ====================
+
+    /**
+     * Accept the current Terms of Service and Privacy Policy and confirm the
+     * age, from the accept screen an account that owes an acceptance is shown
+     * (carnet#1081). Answers the account's legal status after it. A pending
+     * account reaches it; versions other than the current ones are refused
+     * with a 400 carrying `details.action` `accept_legal_terms`.
+     */
+    async acceptLegal(
+      input: LegalAcceptanceInput,
+      surface: LegalAcceptanceSurface
+    ): Promise<LegalStatus> {
+      const response = await axios.post<LegalStatus>(ENDPOINTS.USER.LEGAL_ACCEPTANCE, {
+        ...input,
+        surface,
+      });
       return response.data;
     },
 

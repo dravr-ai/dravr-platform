@@ -358,6 +358,7 @@ async fn test_user_registration_success() -> Result<()> {
         email: "test@example.com".to_owned(),
         password: SecretString::from("securepassword123"),
         display_name: Some("Test User".to_owned()),
+        legal_acceptance: None,
     };
 
     let response = auth_routes.self_register(request).await?;
@@ -379,6 +380,7 @@ async fn test_user_registration_invalid_email() -> Result<()> {
         email: "invalid-email".to_owned(),
         password: SecretString::from("securepassword123"),
         display_name: Some("Test User".to_owned()),
+        legal_acceptance: None,
     };
 
     let result = auth_routes.self_register(request).await;
@@ -403,6 +405,7 @@ async fn test_user_registration_weak_password() -> Result<()> {
         email: "test@example.com".to_owned(),
         password: SecretString::from("weak"), // Too short
         display_name: Some("Test User".to_owned()),
+        legal_acceptance: None,
     };
 
     let result = auth_routes.self_register(request).await;
@@ -424,6 +427,7 @@ async fn test_user_registration_duplicate_email() -> Result<()> {
         email: "duplicate@example.com".to_owned(),
         password: SecretString::from("securepassword123"),
         display_name: Some("Test User".to_owned()),
+        legal_acceptance: None,
     };
 
     // First registration should succeed
@@ -450,6 +454,7 @@ async fn test_user_registration_edge_cases() -> Result<()> {
         email: "minimal@example.com".to_owned(),
         password: SecretString::from("12345678"), // Exactly 8 characters
         display_name: None,
+        legal_acceptance: None,
     };
 
     let response = auth_routes.self_register(minimal_request).await?;
@@ -462,6 +467,7 @@ async fn test_user_registration_edge_cases() -> Result<()> {
         email: "very.long.email.address.for.testing@example.com".to_owned(),
         password: SecretString::from("securepassword123"),
         display_name: Some("Very Long Display Name For Testing Purposes".to_owned()),
+        legal_acceptance: None,
     };
 
     let response = auth_routes.self_register(long_email_request).await?;
@@ -1398,6 +1404,7 @@ async fn test_email_validation_comprehensive() -> Result<()> {
             email: email.to_owned(),
             password: SecretString::from("validpassword123"),
             display_name: Some("Test User".to_owned()),
+            legal_acceptance: None,
         };
 
         let result = auth_routes.self_register(request).await;
@@ -1420,6 +1427,7 @@ async fn test_email_validation_comprehensive() -> Result<()> {
             email: (*email).to_owned(),
             password: SecretString::from("validpassword123"),
             display_name: Some(format!("Test User {i}")),
+            legal_acceptance: None,
         };
 
         let result = auth_routes.self_register(request).await;
@@ -1447,6 +1455,7 @@ async fn test_password_validation_comprehensive() -> Result<()> {
             email: format!("test{i}@example.com"),
             password: SecretString::from((*password).to_owned()),
             display_name: Some("Test User".to_owned()),
+            legal_acceptance: None,
         };
 
         let result = auth_routes.self_register(request).await;
@@ -1470,6 +1479,7 @@ async fn test_password_validation_comprehensive() -> Result<()> {
             email: format!("valid{i}@example.com"),
             password: SecretString::from((*password).to_owned()),
             display_name: Some("Test User".to_owned()),
+            legal_acceptance: None,
         };
 
         let result = auth_routes.self_register(request).await;
@@ -1659,6 +1669,7 @@ async fn test_complete_auth_flow() -> Result<()> {
         email: "integration@example.com".to_owned(),
         password: SecretString::from("integrationpass123"),
         display_name: Some("Integration User".to_owned()),
+        legal_acceptance: None,
     };
 
     let register_response = auth_routes.self_register(register_request).await?;
@@ -1783,6 +1794,7 @@ async fn test_concurrent_registrations() -> Result<()> {
                 email: format!("concurrent{i}@example.com"),
                 password: SecretString::from("concurrentpass123"),
                 display_name: Some(format!("Concurrent User {i}")),
+                legal_acceptance: None,
             };
 
             routes.self_register(request).await

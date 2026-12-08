@@ -6,6 +6,7 @@
 
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { navigateToTab, setupDashboardMocks, signInThroughHostedPage, waitForLoginScreen } from './test-helpers';
+import { LEGAL_ACCEPTANCE_EN, mockSignupConfig, tickLegalBox } from './auth-mocks';
 
 const json = (route: Route, status: number, body: unknown) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -15,6 +16,8 @@ const TOKEN = 'AbCd1234EfGh5678.IjKl9012MnOp3456QrSt7890UvWx1234';
 test.describe('Coach-seat invitation link', () => {
   async function setupLink(page: Page) {
     await page.route('**/api/auth/session', (route) => json(route, 401, {}));
+    // The legal box's versions and links (carnet#1081).
+    await mockSignupConfig(page);
   }
 
   test('words the form for a coach, then says the seat is already active', async ({ page }) => {
@@ -41,11 +44,12 @@ test.describe('Coach-seat invitation link', () => {
     await page.locator('input[name="displayName"]').fill('Philippe');
     await page.locator('input[name="password"]').fill('SecurePassword123');
     await page.locator('input[name="confirmPassword"]').fill('SecurePassword123');
+    await tickLegalBox(page);
     await page.getByRole('button', { name: 'Create Account' }).click();
 
     await expect(page.locator('h1')).toContainText('Your coach account is ready');
     await expect(page.getByTestId('accepted-email')).toContainText('philippe@example.com');
-    expect(sent).toMatchObject({ token: TOKEN, password: 'SecurePassword123' });
+    expect(sent).toMatchObject({ token: TOKEN, password: 'SecurePassword123', legal_acceptance: LEGAL_ACCEPTANCE_EN });
     await page.getByRole('button', { name: 'Continue to sign in' }).click();
     await waitForLoginScreen(page, 10000);
   });
@@ -59,6 +63,7 @@ test.describe('Coach-seat invitation link', () => {
     await page.goto(`/accept-invite#token=${TOKEN}&kind=coach_seat`);
     await page.locator('input[name="password"]').fill('SecurePassword123');
     await page.locator('input[name="confirmPassword"]').fill('SecurePassword123');
+    await tickLegalBox(page);
     await page.getByRole('button', { name: 'Create Account' }).click();
 
     await expect(page.locator('h1')).toContainText('This invitation link no longer works');

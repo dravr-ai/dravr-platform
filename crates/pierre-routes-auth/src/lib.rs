@@ -113,6 +113,8 @@ mod import_tombstones;
 mod intervals_icu;
 mod invitation;
 mod invite_preview;
+/// `POST /api/user/legal-acceptance`: the app's accept screen (carnet#1081)
+mod legal_acceptance;
 mod login;
 mod oauth;
 /// What a provider's OAuth callback starts once its grant is stored.
@@ -457,6 +459,13 @@ impl AuthRoutes {
             .route(
                 "/api/user/signup-code/redeem",
                 post(signup_code::handle_redeem_signup_code),
+            )
+            // The app's accept screen of the Terms, the Privacy Policy and the
+            // 16+ confirmation (carnet#1081); a Pending account reaches it,
+            // verified without the status gate like the two above.
+            .route(
+                "/api/user/legal-acceptance",
+                post(legal_acceptance::handle_accept_legal),
             )
             // The group invite a link carried, held right after a sign-in for
             // an account Pending or active (carnet#1648).

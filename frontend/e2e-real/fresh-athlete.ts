@@ -19,6 +19,18 @@ const ONBOARDING_STEPS = [
   'coach_proposal',
 ] as const;
 
+/**
+ * The legal box a sign-up form sends, ticked, with the versions the server's
+ * public sign-up config names (carnet#1081). Without it the account owes the
+ * acceptance and the hosted sign-in stops on its accept page before any code.
+ */
+export async function currentLegalAcceptance(ctx: APIRequestContext): Promise<Record<string, unknown>> {
+  const config = await ctx.get('/api/auth/signup-config');
+  expect(config.ok(), `signup-config failed: ${config.status()}`).toBeTruthy();
+  const { legal } = (await config.json()) as { legal: { terms_version: string; privacy_version: string } };
+  return { terms_version: legal.terms_version, privacy_version: legal.privacy_version, age_16_plus: true, locale: 'en' };
+}
+
 /** Register a fresh athlete named `displayName`, approve them as the seeded admin, and return a bearer for them. */
 export async function freshAthlete(
   ctx: APIRequestContext,
@@ -28,8 +40,15 @@ export async function freshAthlete(
 ): Promise<{ userId: string; token: string }> {
   // The sign-up form always sends its usage-analytics answer; an account
   // registered without one would stop on the onboarding question (carnet#1366).
+  // It always sends its ticked legal box too (carnet#1081).
   const registered = await ctx.post('/api/auth/register', {
-    data: { email, password, display_name: displayName, analytics_consent: false },
+    data: {
+      email,
+      password,
+      display_name: displayName,
+      analytics_consent: false,
+      legal_acceptance: await currentLegalAcceptance(ctx),
+    },
   });
   expect(registered.status(), `register failed: ${registered.status()}`).toBe(201);
   const { user_id: userId, user_status: status } = await registered.json();

@@ -80,6 +80,8 @@ mod google_login;
 mod introspect;
 /// The JWKS endpoint serving the RS256 public keys
 mod jwks;
+/// The hosted accept page of the Terms, the Privacy Policy and the 16+ confirmation (carnet#1081)
+mod legal_accept;
 /// The hosted login form's submission: a metered password sign-in
 mod login_form;
 /// The hosted login page's text, in the athlete's language
@@ -249,6 +251,11 @@ impl OAuth2Routes {
                 get(Self::handle_google_login_callback),
             )
             .route("/oauth2/consent", post(Self::handle_consent_submit))
+            // The accept page an account that owes the legal acceptance meets
+            .route(
+                "/oauth2/legal-accept",
+                post(Self::handle_legal_accept_submit),
+            )
             // Token validation endpoints
             .route(
                 "/oauth2/validate-and-refresh",
@@ -501,6 +508,16 @@ impl OAuth2Routes {
             Ok(user) => user,
             Err(refused) => return *refused,
         };
+
+        // An account that owes the Terms, Privacy Policy and 16+ acceptance
+        // accepts here first: no consent screen and no code before it has
+        // (carnet#1081). Dravr's own apps meet the same page in
+        // `sign_in_first_party`.
+        if let Some(page) =
+            Self::legal_interstitial(context, &request, authenticated_user_id, headers).await
+        {
+            return page;
+        }
 
         // Skip the consent screen only when the user has already approved this client
         // for the requested scope, under the consent text that language reads now;

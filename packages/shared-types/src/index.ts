@@ -53,6 +53,11 @@ export type {
   LoginResponse,
   RegisterResponse,
   SignupConfig,
+  LegalRequirement,
+  LegalAcceptedVersions,
+  LegalStatus,
+  LegalAcceptanceInput,
+  LegalAcceptanceSurface,
   EmailConfirmationStatus,
   EmailConfirmationResponse,
   FirebaseLoginResponse,
@@ -109,7 +114,7 @@ export type {
   ClearImportTombstoneResponse,
   RedeemSignupCodeResponse,
 } from './auth.js';
-export { IMPORT_TOMBSTONED_ERROR, actsAsAdmin, hasAdminRole } from './auth.js';
+export { IMPORT_TOMBSTONED_ERROR, LEGAL_ACCEPTANCE_ACTION, actsAsAdmin, hasAdminRole } from './auth.js';
 export type { ViewMode } from './auth.js';
 
 // API types (chat, prompts, common patterns)

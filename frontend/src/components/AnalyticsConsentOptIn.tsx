@@ -13,7 +13,7 @@ import { Checkbox } from './ui';
  *
  * Law 25 s. 14 and the CAI's guideline 2023-1 want the consent manifest, free
  * and specific: so it is a box of its own, starting unticked, bundled with
- * nothing (there is no terms box to fold it into), and the form submits the
+ * nothing (never folded into the required Terms and Privacy box), and the form submits the
  * same whether it is ticked or not.
  */
 export default function AnalyticsConsentOptIn({

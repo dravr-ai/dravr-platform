@@ -170,6 +170,8 @@ pub mod host_profile_claims;
 pub mod impersonation;
 /// Tombstones of a deleted account's provider accounts and email, by hash, refused until cleared.
 pub mod import_tombstones;
+/// Repository trait, statements and shared body for each person's terms and privacy acceptance.
+pub mod legal_acceptance;
 /// The one consume body every selector.verifier link token shares.
 pub(crate) mod link_token_consume;
 /// How each backend stores a list-of-strings column.
@@ -459,6 +461,7 @@ pub use import_tombstones::{
     athlete_marker, email_identity_hash, provider_identity_hash, subject_hash, ImportTombstone,
     ImportTombstoneRepository, TombstoneKind,
 };
+pub use legal_acceptance::LegalAcceptanceRepository;
 pub use mcp_tasks::*;
 pub use memory_extraction_jobs::*;
 pub use messaging::*;
@@ -540,8 +543,8 @@ pub use user_profiles::ProfileRepository;
 pub use user_rate_limit_overrides::*;
 pub use user_reaction_preferences::ReactionPreferencesRepository;
 pub use user_references::{
-    UserPurge, DELETION_BLOCKERS_SQL, POSTGRES_ONLY_USER_OWNED_TABLES, POSTGRES_USER_PURGE,
-    SQLITE_USER_PURGE,
+    UserPurge, DELETION_BLOCKERS_SQL, DELETION_RETAINED, POSTGRES_ONLY_USER_OWNED_TABLES,
+    POSTGRES_USER_PURGE, SQLITE_USER_PURGE,
 };
 pub use user_tier_overrides::*;
 pub use user_tool_overrides::*;

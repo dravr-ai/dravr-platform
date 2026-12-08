@@ -398,6 +398,13 @@ enum UserCommand {
         /// existing admin (`user demote` does).
         #[arg(long, value_name = "admin|user", default_value = "admin", value_parser = parse_account_role)]
         role: UserRole,
+
+        /// Record the current Terms and Privacy acceptance for the account,
+        /// as the seeders do (source `seed`): only for test and dev fixtures
+        /// no person signs up for. A person's account is created without it
+        /// and accepts at its first sign-in.
+        #[arg(long)]
+        accept_terms: bool,
     },
 
     /// Promote an existing user to admin
@@ -962,6 +969,7 @@ async fn main() -> Result<()> {
                     force,
                     locale,
                     role,
+                    accept_terms,
                 } => {
                     commands::user::create(
                         &repos,
@@ -972,6 +980,7 @@ async fn main() -> Result<()> {
                             force,
                             locale,
                             role,
+                            accept_terms,
                         },
                     )
                     .await?;

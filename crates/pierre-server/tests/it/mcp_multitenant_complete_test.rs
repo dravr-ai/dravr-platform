@@ -36,6 +36,7 @@ use pierre_mcp_server::mcp::{
     multitenant::ProviderToolRouter,
     resources::{ServerContext, ServerContextOptions},
 };
+use pierre_services::legal_acceptance::seed_legal_acceptance;
 use pierre_test_support::db::create_test_db_with_key;
 use rand::Rng;
 use reqwest::{redirect::Policy, Client};
@@ -221,6 +222,8 @@ impl MultiTenantMcpClient {
         };
         let repos = database.repositories();
         repos.users.create(&test_user).await?;
+        // An established account: its acceptance is not what these tests are about.
+        seed_legal_acceptance(repos, user_id).await?;
 
         // Create a test tenant for OAuth credentials with test user as owner
         let test_tenant = Tenant {

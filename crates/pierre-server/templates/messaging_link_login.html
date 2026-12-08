@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!-- ABOUTME: Hosted page a messaging link opens: log in or register to link the chat identity to a Dravr account -->
-<!-- ABOUTME: Styled by the shared Boreal sheet the renderer injects; the greeting and error blocks arrive pre-escaped -->
+<!-- ABOUTME: Styled by the shared Boreal sheet the renderer injects; the greeting, error and legal-box blocks arrive pre-escaped -->
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <!-- Copyright (c) 2026 dravr.ai -->
 <html lang="en">
@@ -22,6 +22,8 @@
         <form method="post" action="/messaging/link/auth" id="authForm">
             <input type="hidden" name="code" value="{{CODE}}">
             <input type="hidden" name="action" value="login" id="actionField">
+            <input type="hidden" name="terms_version" value="{{TERMS_VERSION}}">
+            <input type="hidden" name="privacy_version" value="{{PRIVACY_VERSION}}">
             <div class="field">
                 <label for="email">Email</label>
                 <input type="email" id="email" name="email" required autocomplete="email">
@@ -35,6 +37,7 @@
                     <label for="display_name">Display Name</label>
                     <input type="text" id="display_name" name="display_name" autocomplete="name">
                 </div>
+                <label class="check"><input type="checkbox" id="legal_accept" name="legal_accept" value="yes"> {{LEGAL_LABEL}}</label>
             </div>
             <button type="submit" class="btn btn-primary btn-block" id="submitBtn">Log In</button>
         </form>
@@ -50,8 +53,10 @@
             document.getElementById('toggleLink').textContent = isRegister ? 'Already have an account? Log in' : 'No account? Create one';
             if (isRegister) {
                 document.getElementById('display_name').setAttribute('required', '');
+                document.getElementById('legal_accept').setAttribute('required', '');
             } else {
                 document.getElementById('display_name').removeAttribute('required');
+                document.getElementById('legal_accept').removeAttribute('required');
             }
         }
     </script>

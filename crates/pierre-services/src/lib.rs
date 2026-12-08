@@ -514,6 +514,9 @@ pub mod notification_door;
 /// The exposure-notice version an account must accept before a provider login.
 pub mod provider_notice;
 
+/// Terms and privacy acceptance with the 16+ confirmation: what an account owes, and the one checked write (carnet#1081).
+pub mod legal_acceptance;
+
 /// The one renderer turning a stored notification event plus its parameters
 /// into a sentence, in the locale of whoever is reading it.
 pub mod notification_text;

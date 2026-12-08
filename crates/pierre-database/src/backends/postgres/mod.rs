@@ -114,6 +114,8 @@ pub mod host_profile_claims;
 pub mod impersonation;
 /// Import tombstones (`Postgres`) backing `ImportTombstoneRepository`.
 pub mod import_tombstones;
+/// Each person's terms and privacy acceptance and its receipts (Postgres)
+pub mod legal_acceptance;
 /// LLM credential repository implementation
 pub mod llm_credentials;
 /// LLM usage tracking repository implementation

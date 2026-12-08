@@ -362,6 +362,7 @@ async fn test_multitenant_auth_flow() -> Result<()> {
         email: "test@multitenant.com".to_owned(),
         password: SecretString::from("securepassword123"),
         display_name: Some("Multi-Tenant User".to_owned()),
+        legal_acceptance: None,
     };
 
     let register_response = auth_routes.self_register(register_request).await?;
@@ -452,6 +453,7 @@ async fn test_multitenant_auth_flow() -> Result<()> {
         email: "test@multitenant.com".to_owned(),
         password: SecretString::from("differentpassword"),
         display_name: None,
+        legal_acceptance: None,
     };
 
     let duplicate_result = auth_routes.self_register(duplicate_request).await;
@@ -862,6 +864,7 @@ async fn test_input_validation() -> Result<()> {
             email: invalid_email.to_owned(),
             password: SecretString::from("validpassword123"),
             display_name: None,
+            legal_acceptance: None,
         };
 
         let result = auth_routes.self_register(request).await;
@@ -886,6 +889,7 @@ async fn test_input_validation() -> Result<()> {
             email: "test@valid.com".to_owned(),
             password: SecretString::from(short_password.to_string()),
             display_name: None,
+            legal_acceptance: None,
         };
 
         let result = auth_routes.self_register(request).await;
@@ -907,6 +911,7 @@ async fn test_input_validation() -> Result<()> {
         email: "valid@email.com".to_owned(),
         password: SecretString::from("validpassword123"),
         display_name: Some("Valid User".to_owned()),
+        legal_acceptance: None,
     };
 
     let result = auth_routes.self_register(valid_request).await;

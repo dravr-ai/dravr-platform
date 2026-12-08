@@ -119,6 +119,13 @@ export interface User {
    * absent means unknown (an older server or cached user), which never asks.
    */
   analytics_consent_answered?: boolean;
+  /**
+   * What the account must accept, what it accepted and whether it owes an
+   * acceptance (carnet#1081). Sent by `/oauth/token`, `/api/auth/session` and
+   * the Firebase login; absent where the server did not resolve it, which
+   * never shows the accept screen.
+   */
+  legal?: LegalStatus;
   /** Output-format / cadence preference. Defaults to `casual` for new users. */
   coaching_persona?: CoachingPersona;
   /** True when the user has access to the Coach-tier roster UI. */
@@ -344,7 +351,67 @@ export interface RegisterResponse {
 export interface SignupConfig {
   open: boolean;
   turnstile_site_key: string | null;
+  /** What the form's required legal box shows and sends back (carnet#1081). */
+  legal: LegalRequirement;
 }
+
+// ========== LEGAL ACCEPTANCE ==========
+
+/**
+ * What every account must have accepted: the Terms of Service and Privacy
+ * Policy versions (each the date of its page's "Updated" line), the minimum
+ * age both state, and where the pages are. The server's `LegalRequirement`;
+ * a client reads it from the server and never keeps its own copy.
+ */
+export interface LegalRequirement {
+  terms_version: string;
+  privacy_version: string;
+  min_age: number;
+  terms_url: string;
+  privacy_url: string;
+}
+
+/** The versions an account accepted last, and when (RFC 3339). */
+export interface LegalAcceptedVersions {
+  terms_version: string;
+  privacy_version: string;
+  accepted_at: string;
+}
+
+/**
+ * An account's legal status, carried by the sign-in and session responses as
+ * `user.legal`, and answered by `POST /api/user/legal-acceptance`.
+ * `outstanding` is true when nothing was accepted or other versions were.
+ */
+export interface LegalStatus {
+  required: LegalRequirement;
+  /** `null` when the account never accepted. */
+  accepted: LegalAcceptedVersions | null;
+  outstanding: boolean;
+}
+
+/**
+ * The box a form or accept screen sends: the versions it showed (the current
+ * ones, or the server refuses with `details.action` `accept_legal_terms`) and
+ * the 16+ confirmation. `locale` is the language the words were shown in.
+ */
+export interface LegalAcceptanceInput {
+  terms_version: string;
+  privacy_version: string;
+  age_16_plus: boolean;
+  locale?: string;
+}
+
+/**
+ * The `details.action` of a refusal that an acceptance answers: versions
+ * other than the current ones on a form loaded before they moved, or an age
+ * not confirmed. The server's `LEGAL_ACCEPTANCE_ACTION`; the refusal's
+ * `details.required` carries the current `LegalRequirement`.
+ */
+export const LEGAL_ACCEPTANCE_ACTION = 'accept_legal_terms';
+
+/** The client an accept screen ran in, as the server stores it. */
+export type LegalAcceptanceSurface = 'web' | 'ios' | 'messaging' | 'mcp_client';
 
 /**
  * What pressing the confirmation page's button came to, from

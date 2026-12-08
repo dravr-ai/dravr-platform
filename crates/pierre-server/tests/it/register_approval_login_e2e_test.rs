@@ -40,6 +40,7 @@
 
 use crate::common;
 use crate::helpers;
+use crate::legal_acceptance_test::current_box;
 
 use helpers::axum_test::AxumTestRequest;
 use helpers::first_party_sign_in::SignIn;
@@ -137,7 +138,9 @@ async fn register_pending_then_approve_then_login_then_onboarding() {
         .json(&json!({
             "email": email,
             "password": password,
-            "display_name": "New Joiner"
+            "display_name": "New Joiner",
+            // The web form's legal box, ticked (carnet#1081).
+            "legal_acceptance": current_box(),
         }))
         .send(auth_routes.clone())
         .await;

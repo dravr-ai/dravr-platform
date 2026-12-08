@@ -51,6 +51,7 @@ use pierre_services::admin_ops::{
     record_withdrawn_admin_credentials, refuse_promoting_unless_active, AdminStandingLost,
     StandingChange,
 };
+use pierre_services::legal_acceptance::seed_legal_acceptance;
 use std::fmt;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -353,7 +354,12 @@ async fn sync_demo_accounts(
 /// Idempotently create or update a single user, picking the right path based on existence.
 ///
 /// An existing account the run would make the bootstrap admin is written
-/// only while it is active ([`left_as_it_is`]).
+/// only while it is active ([`left_as_it_is`]). An account the run creates,
+/// and an existing non-admin fixture it rewrites, carries the current
+/// acceptance of the Terms and the Privacy Policy ([`seed_legal_acceptance`],
+/// which appends nothing on a rerun), so the accept screens do not stand
+/// between the seeded accounts and the lanes that sign in as them. An
+/// existing admin is a real person and accepts new versions themselves.
 async fn sync_user(
     repos: &RepositoryRegistry,
     email: &str,
@@ -364,6 +370,7 @@ async fn sync_user(
 ) -> AppResult<()> {
     let Some(id) = repos.seeder.seed_check_user_exists(email).await? else {
         let id = create_user(repos, email, display_name, password, tier, role).await?;
+        seed_legal_acceptance(repos, id).await?;
         info!("Created user: {} ({id})", mask_email(email));
         return Ok(());
     };
@@ -373,6 +380,11 @@ async fn sync_user(
         return Ok(());
     }
     upsert_user_credentials(repos, id, email, display_name, password, tier, role).await?;
+    // An existing admin is a person who signs in for real: a version change
+    // asks them like anyone else, never accepted for them on a rerun.
+    if !role.is_admin() {
+        seed_legal_acceptance(repos, id).await?;
+    }
     info!("Updated user credentials: {} ({id})", mask_email(email));
     Ok(())
 }

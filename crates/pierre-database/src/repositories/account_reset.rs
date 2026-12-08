@@ -368,6 +368,8 @@ pub const RESET_KEEP: &[(&str, &str)] = &[
     ("user_llm_credentials_audit", "the audit trail of those credentials"),
     ("provider_consent_events", "the append-only history of the account's answers to provider notices, which a provider may audit (carnet#1157); the reset clears the standing answers in provider_terms_consents and appends a withdrawal here for each one it cleared"),
     ("product_update_consent_events", "the append-only receipts of each change to the What's New email choice, with how, where and under which wording it was given (carnet#2015): the proof of consent the anti-spam law asks for; the reset wipes the choice and appends an off receipt here first for one that was not off"),
+    ("legal_acceptances", "the person's standing acceptance of the Terms of Service and the Privacy Policy with the 16+ confirmation (carnet#1081): given by the person, not the account's data, so a reset does not take it back"),
+    ("legal_acceptance_events", "the append-only receipts of each acceptance of the Terms of Service and the Privacy Policy (carnet#1081): the proof of acceptance a legal claim may need, which even the account's deletion keeps"),
     ("whats_new_posts", "product-wide What's New posts, the same for every reader: published_by is the admin who published one (attribution)"),
     ("routine_consent_events", "the append-only receipts of each grant and withdrawal of the unusual-break routine, with the card text the athlete confirmed (carnet#1793, carnet#1797): proof that what was read between two dates was consented to; the reset wipes the routine and appends a withdrawal here first for one that was on"),
     ("user_oauth_app_credentials", "the account's own provider OAuth app configuration, not provider data"),

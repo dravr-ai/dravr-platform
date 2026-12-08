@@ -62,7 +62,7 @@ use pierre_database::repositories::POSTGRES_USER_PURGE;
 use pierre_database::repositories::{
     email_identity_hash, subject_hash, CreateSessionParams, DraftOwner, EnqueueOutboundParams,
     InsertMessageParams, PlanOutlineInput, PlanWeekInput, SaveDraftParams, SavePlanBundleParams,
-    TombstoneKind, UpsertUserFactParams, UserPurge, DELETION_BLOCKERS_SQL,
+    TombstoneKind, UpsertUserFactParams, UserPurge, DELETION_BLOCKERS_SQL, DELETION_RETAINED,
     POSTGRES_ONLY_USER_OWNED_TABLES, SQLITE_USER_PURGE,
 };
 use pierre_database::RepositoryRegistry;
@@ -1596,9 +1596,11 @@ async fn delete_clears_the_users_quarantined_agents() {
 
 /// Every table carrying a `user_id` whose foreign key does not cascade (or
 /// set NULL) the account delete to it is one the delete clears itself, on
-/// whichever engine the test runs, so no user-keyed row outlives the account.
-/// The engine's own purge is the one read: `PostgreSQL`'s names the tables only
-/// its schema carries, which `SQLite` has none of.
+/// whichever engine the test runs, so no user-keyed row outlives the account
+/// unless [`DELETION_RETAINED`] keeps it with a reason. The engine's own purge
+/// is the one read: `PostgreSQL`'s names the tables only its schema carries,
+/// which `SQLite` has none of. Every retained table must be one the catalog
+/// read finds uncascaded, so an entry cannot outlive its reason.
 #[tokio::test]
 async fn every_uncascaded_user_table_is_cleared_by_the_delete() {
     const SQLITE_UNCASCADED: &str = r#"
@@ -1664,13 +1666,26 @@ async fn every_uncascaded_user_table_is_cleared_by_the_delete() {
         "the catalog read must see the schema's user tables: {uncascaded:?}"
     );
     let cleared: BTreeSet<&str> = purge.tables.iter().copied().collect();
+    let retained: BTreeSet<&str> = DELETION_RETAINED.iter().map(|(table, _)| *table).collect();
     let missed: Vec<&String> = uncascaded
         .iter()
-        .filter(|table| !cleared.contains(table.as_str()))
+        .filter(|table| !cleared.contains(table.as_str()) && !retained.contains(table.as_str()))
         .collect();
     assert!(
         missed.is_empty(),
         "these tables keep a user's rows after the account is deleted: {missed:?}"
+    );
+    let stale: Vec<&&str> = retained
+        .iter()
+        .filter(|table| !uncascaded.iter().any(|t| t == **table))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "bug: DELETION_RETAINED names tables the delete does not leave behind: {stale:?}"
+    );
+    assert!(
+        retained.is_disjoint(&cleared),
+        "bug: a table is both retained and cleared by the delete"
     );
 }
 

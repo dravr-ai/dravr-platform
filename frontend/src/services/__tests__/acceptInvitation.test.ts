@@ -50,6 +50,19 @@ describe('invitationsApi.acceptInvitation', () => {
     expect(post).toHaveBeenCalledTimes(2)
   })
 
+  it('sends the ticked legal box when the form showed it (carnet#1081)', async () => {
+    const legal = { terms_version: '2026-11-06', privacy_version: '2026-11-23', age_16_plus: true, locale: 'fr' }
+    await invitationsApi.acceptInvitation(TOKEN, 'chosenByTheInvitee1', undefined, false, undefined, legal)
+
+    expect(post).toHaveBeenCalledWith('/api/auth/accept-invitation', {
+      token: TOKEN,
+      password: 'chosenByTheInvitee1',
+      display_name: null,
+      analytics_consent: false,
+      legal_acceptance: legal,
+    })
+  })
+
   it('lets a refusal reach the page, which turns a 404 into the expired-link screen', async () => {
     const refusal = { response: { status: 404, data: { message: 'The requested resource was not found' } } }
     post.mockRejectedValueOnce(refusal)

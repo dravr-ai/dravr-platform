@@ -18,6 +18,7 @@
 
 use crate::common;
 use crate::helpers;
+use crate::legal_acceptance_test::current_box;
 
 use std::sync::Arc;
 
@@ -38,7 +39,9 @@ async fn register(res: &Arc<ServerContext>, email: &str) -> (u16, Value) {
         .json(&json!({
             "email": email,
             "password": PASSWORD,
-            "display_name": "Case Tester"
+            "display_name": "Case Tester",
+            // The web form's legal box, ticked (carnet#1081).
+            "legal_acceptance": current_box(),
         }))
         .send(AuthRoutes::routes(res.auth_routes_context()))
         .await;

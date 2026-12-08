@@ -21,6 +21,7 @@
 use crate::common;
 use crate::helpers;
 use crate::helpers::consent_form::review_digest;
+use crate::legal_acceptance_test::receipts;
 use pierre_test_support::account::delete_account;
 use secrecy::{ExposeSecret, SecretString};
 
@@ -48,6 +49,7 @@ use pierre_auth::oauth2_server::models::ClientRegistrationRequest;
 use pierre_auth::oauth2_server::rate_limiting::OAuth2RateLimiter;
 use pierre_auth::security::cookies::auth_cookie_name;
 use pierre_config::environment::ServerConfig;
+use pierre_core::constants::legal::{PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION};
 use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
 use pierre_core::errors::ErrorCode;
 use pierre_core::models::{
@@ -527,6 +529,52 @@ async fn google_sign_in_goes_to_google_and_back_to_consent_for_a_new_account() {
             .await
             .is_err(),
         "the Google sign-in cookie is no first-party session (carnet#787)"
+    );
+
+    // A Google sign-up records no acceptance, since nobody ticked a box: the
+    // hosted sign-in asks for it before consent (carnet#1081).
+    assert!(
+        receipts(&f.resources, user.id).await.is_empty(),
+        "bug: a federated sign-up must record no acceptance"
+    );
+    let legal = authorize_page(&f, &location, &jwt).await;
+    assert_eq!(legal.status(), 200, "{}", legal.body_text());
+    let legal_page = legal.body_text();
+    assert!(
+        legal_page.contains("action=\"/oauth2/legal-accept\""),
+        "bug: a new Google account meets the accept page first: {legal_page}"
+    );
+    let legal_token = legal_page
+        .split("name=\"csrf_token\" value=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap()
+        .to_owned();
+    let challenge = pkce_challenge();
+    let accepted = AxumTestRequest::post("/oauth2/legal-accept")
+        .header("cookie", &format!("{SESSION}={jwt}"))
+        .form(&[
+            ("response_type", "code"),
+            ("client_id", f.client_id.as_str()),
+            ("redirect_uri", REDIRECT),
+            ("state", STATE),
+            ("code_challenge", challenge.as_str()),
+            ("code_challenge_method", "S256"),
+            ("csrf_token", legal_token.as_str()),
+            ("legal_accept", "yes"),
+            ("terms_version", TERMS_ACCEPTANCE_VERSION),
+            ("privacy_version", PRIVACY_ACCEPTANCE_VERSION),
+        ])
+        .send(f.routes())
+        .await;
+    assert_eq!(accepted.status(), 303, "{}", accepted.body_text());
+    let kept = receipts(&f.resources, user.id).await;
+    assert_eq!(
+        kept.iter()
+            .map(|r| (r.source.as_str(), r.surface.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("hosted_gate", "mcp_client")],
+        "bug: the accept page records its acceptance"
     );
 
     // Consent, naming the client, where it returns, and the account, in the
@@ -1301,7 +1349,7 @@ async fn the_server_mounts_both_routes_past_its_csrf_layer() {
 /// layers included: start, Google's answer, the callback, then the pending
 /// authorization, which shows consent for the new session.
 #[tokio::test]
-async fn the_production_router_takes_google_sign_in_through_to_consent() {
+async fn the_production_router_takes_google_sign_in_through_to_the_accept_page() {
     let f = Fixture::new().await;
     f.allow("router.athlete@gmail.com").await;
     let app = ProviderToolRouter::build_http_app(&f.resources)
@@ -1334,14 +1382,15 @@ async fn the_production_router_takes_google_sign_in_through_to_consent() {
     assert_eq!(location, expected_authorize(&f.client_id));
     let jwt = session(&callback).unwrap();
 
-    let consent = AxumTestRequest::get(&location)
+    // A new Google account accepts the Terms and the Privacy Policy before
+    // consent (carnet#1081): the production router serves the accept page.
+    let accept = AxumTestRequest::get(&location)
         .header("cookie", &format!("{SESSION}={jwt}"))
         .send(app)
         .await;
-    assert_eq!(consent.status(), 200);
-    let page = consent.body_text();
-    assert!(page.contains(CLIENT_NAME), "{page}");
-    assert!(page.contains("router.athlete@gmail.com"), "{page}");
+    assert_eq!(accept.status(), 200);
+    let page = accept.body_text();
+    assert!(page.contains("action=\"/oauth2/legal-accept\""), "{page}");
     assert!(page.contains("name=\"csrf_token\""), "{page}");
 }
 
@@ -1908,7 +1957,7 @@ async fn refused_as_paused(f: &Fixture, subject: &str, email: &str) {
 }
 
 #[tokio::test]
-async fn with_sign_up_open_to_verified_addresses_a_fresh_google_identity_reaches_consent() {
+async fn with_sign_up_open_to_verified_addresses_a_fresh_google_identity_reaches_the_accept_page() {
     let f = Fixture::new().await;
     f.self_activating().await;
 
@@ -1934,11 +1983,13 @@ async fn with_sign_up_open_to_verified_addresses_a_fresh_google_identity_reaches
     assert_eq!(only(&events, "user.signed_up").field("source"), "google");
 
     let jwt = session(&callback).unwrap();
-    let consent = authorize_page(&f, callback.header("location").unwrap(), &jwt).await;
-    assert_eq!(consent.status(), 200, "{}", consent.body_text());
+    // A new account accepts the Terms and the Privacy Policy before consent
+    // (carnet#1081).
+    let page = authorize_page(&f, callback.header("location").unwrap(), &jwt).await;
+    assert_eq!(page.status(), 200, "{}", page.body_text());
     assert!(
-        consent.body_text().contains("csrf_token"),
-        "the consent form"
+        page.body_text().contains("action=\"/oauth2/legal-accept\""),
+        "the accept page"
     );
 }
 
@@ -2028,6 +2079,7 @@ async fn a_self_activating_account_not_yet_confirmed_is_told_to_confirm_its_emai
             display_name: None,
             analytics_consent: None,
             product_updates_email: None,
+            legal_acceptance: None,
         })
         .await
         .unwrap();

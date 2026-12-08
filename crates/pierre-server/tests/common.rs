@@ -64,6 +64,7 @@ use pierre_services::admin_ops::{AccountCaller, ActingOn};
 use pierre_services::channel_adapters::ChannelAdapterFactory;
 #[cfg(feature = "health-sync")]
 use pierre_services::health_sync::WellnessOrigins;
+use pierre_services::legal_acceptance::seed_legal_acceptance;
 use pierre_test_support::db::create_test_db_with_key;
 use pierre_tool_runtime::context::{CONVERSATION_ID, TURN_DIRECT_MESSAGE};
 use pierre_tool_runtime::guardian::GuardianConfigDocument;
@@ -252,7 +253,9 @@ pub(crate) async fn create_test_cache() -> Result<Cache> {
         .map_err(|e| anyhow::anyhow!("Failed to create test cache: {e}"))
 }
 
-/// Create a standard test user
+/// Create a standard test user: an established account, its current
+/// acceptance of the Terms and the Privacy Policy recorded (carnet#1081), so
+/// the hosted sign-in's accept page does not stand before its code.
 pub(crate) async fn create_test_user(database: &Database) -> Result<(Uuid, User)> {
     // Create a proper bcrypt hash for the default test password "password123"
     let password_hash = bcrypt::hash("password123", TEST_BCRYPT_COST)?;
@@ -289,6 +292,7 @@ pub(crate) async fn create_test_user(database: &Database) -> Result<(Uuid, User)
 
     // Also update legacy tenant_id column for backward compatibility
     repos.users.update_tenant_id(user_id, tenant_id).await?;
+    seed_legal_acceptance(repos, user_id).await?;
 
     Ok((user_id, user))
 }
@@ -303,7 +307,8 @@ pub(crate) async fn create_test_user_with_email(
     Ok((user_id, user))
 }
 
-/// Create an active test user owning a tenant on the given billing `plan`.
+/// Create an active test user owning a tenant on the given billing `plan`,
+/// its current legal acceptance recorded like [`create_test_user`]'s.
 ///
 /// Returns the tenant id too — group tests need a plan whose tier enables
 /// group coaching (`professional`/`enterprise`); `starter` has groups disabled.
@@ -347,6 +352,7 @@ pub(crate) async fn create_test_user_with_plan(
 
     // Also update legacy tenant_id column for backward compatibility
     repos.users.update_tenant_id(user_id, tenant_id).await?;
+    seed_legal_acceptance(repos, user_id).await?;
 
     Ok((user_id, user, tenant_id))
 }

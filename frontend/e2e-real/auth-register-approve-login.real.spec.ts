@@ -6,6 +6,7 @@
 
 import { test, expect, request as apiRequest, type APIRequestContext } from '@playwright/test';
 import { attemptSignIn, type SignInOutcome } from './first-party-sign-in';
+import { currentLegalAcceptance } from './fresh-athlete';
 
 const PIERRE_URL = process.env.PIERRE_URL ?? 'http://127.0.0.1:8081';
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL ?? 'admin@example.com';
@@ -46,7 +47,9 @@ test.describe('register → approve → login — real backend (no mocks)', () =
 
     // 1. Register a fresh account against the real backend.
     const regResp = await ctx.post('/api/auth/register', {
-      data: { email, password, display_name: 'E2E Register Flow' },
+      // The form's ticked Terms and Privacy box (carnet#1081): without it the
+      // hosted sign-in stops on its accept page before issuing a code.
+      data: { email, password, display_name: 'E2E Register Flow', legal_acceptance: await currentLegalAcceptance(ctx) },
     });
     expect(regResp.status(), `register failed: ${regResp.status()}`).toBe(201);
     const reg = await regResp.json();

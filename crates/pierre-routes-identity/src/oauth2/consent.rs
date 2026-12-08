@@ -153,6 +153,12 @@ impl OAuth2Routes {
                 return Self::render_oauth_error_response(&error, &text);
             }
         };
+        // No code before the legal acceptance (carnet#1081), even for an
+        // approval posted without passing through `/oauth2/authorize`: the
+        // accept page's token is this account's token too.
+        if let Some(page) = Self::legal_interstitial(&context, &request, user_id, &headers).await {
+            return page;
+        }
         // The text the screen was rendered in for this user, which the
         // approval is recorded under.
         let text = ConsentText::for_reader(&context.strings, Some(&user.locale), &headers);
@@ -595,6 +601,8 @@ impl OAuth2Routes {
     /// A pending account signs in too, as it always has, so the app can show
     /// it the approval it awaits; the session it gets is refused by every
     /// route a pending account may not use. A suspended one is refused here.
+    /// An account that owes the legal acceptance is shown the accept page
+    /// first ([`Self::legal_interstitial`]).
     pub(super) async fn sign_in_first_party(
         context: &OAuth2Context,
         request: AuthorizeRequest,
@@ -611,6 +619,11 @@ impl OAuth2Routes {
         if let Some(error) = refused {
             let text = Self::reader_text(context, headers).await;
             return Self::render_oauth_error_response(&error, &text);
+        }
+        // The app's sign-in meets the accept page too, Pending included: no
+        // code before the account accepted (carnet#1081).
+        if let Some(page) = Self::legal_interstitial(context, &request, user_id, headers).await {
+            return page;
         }
         Self::mint_authorization_code(
             context,

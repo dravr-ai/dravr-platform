@@ -7,6 +7,7 @@
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { SIGN_IN_BUTTON, waitForLoginScreen } from '../test-helpers';
+import { mockSignupConfig, tickLegalBox } from '../auth-mocks';
 
 test.describe('Auth Forms Accessibility', () => {
   test.describe('Login Page', () => {
@@ -129,6 +130,9 @@ test.describe('Auth Forms Accessibility', () => {
 
   test.describe('Registration Page', () => {
     test.beforeEach(async ({ page }) => {
+      // The config the form reads, so the scan covers its required legal box
+      // with its links (carnet#1081).
+      await mockSignupConfig(page);
       // Navigate to registration (may need to click a link from login)
       await page.goto('/');
       await waitForLoginScreen(page);
@@ -141,7 +145,9 @@ test.describe('Auth Forms Accessibility', () => {
       // loads, then fades in through btn-base's transition. A scan taken
       // mid-fade measures a half-transparent button: 4.06:1 on a loaded
       // machine, 2026-10-19. Scan the form at rest; looping animations
-      // (borealBreath) never finish, so only finite ones are waited on.
+      // (borealBreath) never finish, so only finite ones are waited on. The
+      // required legal box holds it too, so it is ticked first.
+      await tickLegalBox(page);
       await expect(page.locator('button[type="submit"]')).toBeEnabled();
       await page.waitForFunction(() =>
         document

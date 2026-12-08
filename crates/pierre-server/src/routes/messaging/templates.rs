@@ -6,8 +6,15 @@
 
 use axum::response::Html;
 
+use pierre_contremaitre::hosted_strings::{
+    KEY_HOSTED_LEGAL_ACCEPT_LABEL, KEY_HOSTED_LEGAL_ACCEPT_PRIVACY, KEY_HOSTED_LEGAL_ACCEPT_TERMS,
+};
+use pierre_contremaitre::messaging_strings::{format_template, MessagingStringsRegistry};
 use pierre_core::html::{escape_html_attribute, with_hosted_page_css};
-use pierre_core::models::UserStatus;
+use pierre_core::models::{LegalRequirement, UserStatus};
+
+/// The language the link page is written in.
+pub(super) const LINK_PAGE_LOCALE: &str = "en";
 
 /// Login page template embedded at compile-time
 const LINK_LOGIN_TEMPLATE: &str = include_str!("../../../templates/messaging_link_login.html");
@@ -18,8 +25,32 @@ const LINK_SUCCESS_TEMPLATE: &str = include_str!("../../../templates/messaging_l
 /// Error page template embedded at compile-time
 const LINK_ERROR_TEMPLATE: &str = include_str!("../../../templates/messaging_link_error.html");
 
+/// The sign-up form's required box, as markup: the Terms and Privacy Policy
+/// links and the 16+ confirmation, in the page's language (carnet#1081).
+fn legal_accept_label(strings: &MessagingStringsRegistry) -> String {
+    let catalogue_text = |key: &str| {
+        escape_html_attribute(&strings.get_exact(key, LINK_PAGE_LOCALE).unwrap_or_default())
+    };
+    let anchor = |url: &str, key: &str| {
+        format!(
+            r#"<a href="{}" target="_blank" rel="noopener">{}</a>"#,
+            escape_html_attribute(url),
+            catalogue_text(key)
+        )
+    };
+    let required = LegalRequirement::CURRENT;
+    format_template(
+        &catalogue_text(KEY_HOSTED_LEGAL_ACCEPT_LABEL),
+        &[
+            &anchor(required.terms_url, KEY_HOSTED_LEGAL_ACCEPT_TERMS),
+            &anchor(required.privacy_url, KEY_HOSTED_LEGAL_ACCEPT_PRIVACY),
+        ],
+    )
+}
+
 /// Render the channel linking login/register page
 pub(super) fn render_link_login_page(
+    strings: &MessagingStringsRegistry,
     channel: &str,
     sender_name: Option<&str>,
     code: &str,
@@ -42,6 +73,15 @@ pub(super) fn render_link_login_page(
     let html = with_hosted_page_css(LINK_LOGIN_TEMPLATE)
         .replace("{{CHANNEL}}", &escape_html_attribute(channel))
         .replace("{{CODE}}", &escape_html_attribute(code))
+        .replace("{{LEGAL_LABEL}}", &legal_accept_label(strings))
+        .replace(
+            "{{TERMS_VERSION}}",
+            &escape_html_attribute(LegalRequirement::CURRENT.terms_version),
+        )
+        .replace(
+            "{{PRIVACY_VERSION}}",
+            &escape_html_attribute(LegalRequirement::CURRENT.privacy_version),
+        )
         .replace("{{GREETING}}", &greeting)
         .replace("{{ERROR}}", &error_html);
 

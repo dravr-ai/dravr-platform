@@ -19,7 +19,7 @@ import {
   waitForLoginScreen,
 } from './test-helpers';
 import { setupBillingMocks } from './billing-mocks';
-import { mockSignedOut, mockSignupConfig, takeoverToken } from './auth-mocks';
+import { mockSignedOut, mockSignupConfig, takeoverToken, tickLegalBox } from './auth-mocks';
 import { describeLayoutFailures, measurePageLayout } from './layout-gate';
 import { mockCoach } from './coach-home-mocks';
 import { PENDING_REQUEST, SEAT_CONVERSATION_ID, setupCoachSeatMocks } from './coach-seat-mocks';
@@ -1022,6 +1022,7 @@ async function sweepRegisterError(page: Page, theme: (typeof THEMES)[number]) {
   await page.locator('input[name="email"]').fill('newuser@test.com');
   await page.locator('input[name="password"]').fill('SecurePassword123');
   await page.locator('input[name="confirmPassword"]').fill('DifferentPassword');
+  await tickLegalBox(page);
   await page.getByRole('button', { name: 'Create Account' }).click();
   await expect(page.getByText('Passwords do not match')).toBeVisible();
   await captureTone(page, theme, 'auth-register-error');

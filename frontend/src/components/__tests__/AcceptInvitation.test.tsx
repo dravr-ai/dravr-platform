@@ -1,5 +1,5 @@
 // ABOUTME: Tests for the invitation landing page — reading the token, choosing a password, and every outcome
-// ABOUTME: Asserts what the invitee sees and which call goes out, not merely that the page rendered
+// ABOUTME: Asserts what the invitee sees and which call goes out, not merely that the page rendered; the legal box is required (carnet#1081)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -7,15 +7,21 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import AcceptInvitation from '../AcceptInvitation';
+import type { InvitationLinkKind } from '../../utils/tokenLink';
+import { LEGAL_ACCEPTANCE_EN, OPEN_SIGNUP_CONFIG } from '../../test/legalFixtures';
 
 vi.mock('../../services/api', () => ({
   invitationsApi: {
     acceptInvitation: vi.fn(),
   },
+  authApi: {
+    getSignupConfig: vi.fn(),
+  },
 }));
 
-import { invitationsApi } from '../../services/api';
+import { authApi, invitationsApi } from '../../services/api';
 
 const TOKEN = 'AbCd1234EfGh5678.IjKl9012MnOp3456QrSt7890UvWx1234';
 
@@ -25,13 +31,25 @@ describe('AcceptInvitation', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(authApi.getSignupConfig).mockResolvedValue(OPEN_SIGNUP_CONFIG);
   });
 
-  function renderPage(token: string | null = TOKEN) {
-    return render(<AcceptInvitation token={token} onSignIn={onSignIn} onRegister={onRegister} />);
+  function renderPage(token: string | null = TOKEN, kind?: InvitationLinkKind) {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <AcceptInvitation token={token} kind={kind} onSignIn={onSignIn} onRegister={onRegister} />
+      </QueryClientProvider>,
+    );
+  }
+
+  /** The required Terms and Privacy box, once the config has named its versions. */
+  async function tickLegalBox() {
+    await userEvent.setup().click(await screen.findByTestId('legal-acceptance-box'));
   }
 
   async function fillAndSubmit(password: string, confirm: string, name?: string) {
+    await tickLegalBox();
     const user = userEvent.setup();
     if (name) {
       await user.type(screen.getByLabelText('Display Name'), name);
@@ -70,6 +88,7 @@ describe('AcceptInvitation', () => {
         false,
         // The What's new opt-in is not shown in this build, so none is sent.
         undefined,
+        LEGAL_ACCEPTANCE_EN,
       ),
     );
     expect(await screen.findByRole('heading', { name: 'Account created' })).toBeTruthy();
@@ -100,6 +119,7 @@ describe('AcceptInvitation', () => {
         undefined,
         false,
         undefined,
+        LEGAL_ACCEPTANCE_EN,
       ),
     );
   });
@@ -125,6 +145,7 @@ describe('AcceptInvitation', () => {
         undefined,
         true,
         undefined,
+        LEGAL_ACCEPTANCE_EN,
       ),
     );
   });
@@ -183,11 +204,47 @@ describe('AcceptInvitation', () => {
     expect(screen.getByRole('heading', { name: 'Create Your Account' })).toBeTruthy();
   });
 
+  it('keeps Create Account disabled until the Terms and Privacy box is ticked', async () => {
+    renderPage();
+
+    const box = await screen.findByTestId('legal-acceptance-box');
+    expect(box).not.toBeChecked();
+    expect(screen.getByRole('link', { name: 'Terms' })).toHaveAttribute('href', 'https://dravr.ai/terms');
+    expect(screen.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', 'https://dravr.ai/privacy');
+    const submit = screen.getByRole('button', { name: 'Create Account' });
+    expect(submit).toBeDisabled();
+
+    await userEvent.setup().click(box);
+    expect(submit).toBeEnabled();
+  });
+
+  it('shows no box and sends none when the config could not be read', async () => {
+    vi.mocked(authApi.getSignupConfig).mockRejectedValue(new Error('offline'));
+    vi.mocked(invitationsApi.acceptInvitation).mockResolvedValue({
+      user_id: 'user-4',
+      email: 'athlete@example.com',
+      user_status: 'active',
+      message: 'Your account is ready.',
+    });
+    renderPage();
+
+    const submit = screen.getByRole('button', { name: 'Create Account' });
+    // The form retries the read once before giving up on it.
+    await waitFor(() => expect(submit).toBeEnabled(), { timeout: 4000 });
+    expect(screen.queryByTestId('legal-acceptance-box')).toBeNull();
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Password'), 'StrongPass1');
+    await user.type(screen.getByLabelText('Confirm Password'), 'StrongPass1');
+    await user.click(submit);
+
+    await waitFor(() =>
+      expect(invitationsApi.acceptInvitation).toHaveBeenCalledWith(TOKEN, 'StrongPass1', undefined, false, undefined, undefined),
+    );
+  });
+
   describe('a team-issued coach-seat link', () => {
     function renderCoachPage(token: string | null = TOKEN) {
-      return render(
-        <AcceptInvitation token={token} kind="coach_seat" onSignIn={onSignIn} onRegister={onRegister} />,
-      );
+      return renderPage(token, 'coach_seat');
     }
 
     it('says the coach seat comes with the account and the address is the invitation one', () => {

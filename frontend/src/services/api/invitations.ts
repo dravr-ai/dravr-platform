@@ -5,7 +5,7 @@
 // ABOUTME: Web-only: the mailed invitation link opens the web app's accept page, never the mobile app
 
 import { axios } from './client';
-import type { RegisterResponse } from '@pierre/shared-types';
+import type { LegalAcceptanceInput, RegisterResponse } from '@pierre/shared-types';
 
 export const invitationsApi = {
   /**
@@ -15,7 +15,8 @@ export const invitationsApi = {
    * expired or revoked one, and the server never says which.
    *
    * `productUpdatesEmail` is the What's new opt-in, sent only when the form
-   * showed it (carnet#2015).
+   * showed it (carnet#2015). `legalAcceptance` is the form's required Terms
+   * and Privacy box (carnet#1081), sent when the form showed it.
    */
   async acceptInvitation(
     token: string,
@@ -23,6 +24,7 @@ export const invitationsApi = {
     displayName?: string,
     analyticsConsent?: boolean,
     productUpdatesEmail?: boolean,
+    legalAcceptance?: LegalAcceptanceInput,
   ): Promise<RegisterResponse> {
     const response = await axios.post<RegisterResponse>('/api/auth/accept-invitation', {
       token,
@@ -30,6 +32,7 @@ export const invitationsApi = {
       display_name: displayName || null,
       ...(analyticsConsent === undefined ? {} : { analytics_consent: analyticsConsent }),
       ...(productUpdatesEmail === undefined ? {} : { product_updates_email: productUpdatesEmail }),
+      ...(legalAcceptance === undefined ? {} : { legal_acceptance: legalAcceptance }),
     });
     return response.data;
   },

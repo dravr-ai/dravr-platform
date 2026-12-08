@@ -22,6 +22,7 @@
 
 use crate::common;
 use crate::helpers;
+use crate::legal_acceptance_test::current_box;
 use pierre_test_support::account::delete_account;
 
 use helpers::axum_test::AxumTestRequest;
@@ -126,7 +127,9 @@ async fn register(resources: &Arc<ServerContext>, email: &str, password: &str) -
         .json(&json!({
             "email": email,
             "password": password,
-            "display_name": "Allowlist Tester"
+            "display_name": "Allowlist Tester",
+            // The web form's legal box, ticked (carnet#1081).
+            "legal_acceptance": current_box(),
         }))
         .send(auth_routes)
         .await;

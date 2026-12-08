@@ -9,7 +9,9 @@
 //! This module contains all DTOs (Data Transfer Objects) used by the authentication
 //! routes for serialization and deserialization of API requests and responses.
 
-use pierre_core::models::{DelegationStatus, ProviderAccountRole, TenantId, UserStatus};
+use pierre_core::models::{
+    DelegationStatus, LegalAcceptanceInput, LegalStatus, ProviderAccountRole, TenantId, UserStatus,
+};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -36,6 +38,13 @@ pub struct RegisterRequest {
     /// that does not show the box, whose account Home asks instead.
     #[serde(default)]
     pub product_updates_email: Option<bool>,
+    /// The form's required box: the Terms of Service and Privacy Policy
+    /// versions it showed and the 16+ confirmation (carnet#1081). Recorded
+    /// with the account; versions other than the current ones refuse the
+    /// sign-up before the account is created. `None` is a door that showed no
+    /// box, whose account is asked later.
+    #[serde(default)]
+    pub legal_acceptance: Option<LegalAcceptanceInput>,
 }
 
 /// What a new account waits on before it can be used.
@@ -268,6 +277,12 @@ pub struct UserInfo {
     /// no. `false` means never asked, and the clients ask once in onboarding
     /// (carnet#1366); `analytics_consent` alone cannot tell a "no" from that.
     pub analytics_consent_answered: bool,
+    /// What the account must accept, what it accepted and whether it owes an
+    /// acceptance (carnet#1081). Resolved on the sign-in and session
+    /// responses, which decide whether a client shows the accept screen;
+    /// absent where it was not resolved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legal: Option<LegalStatus>,
 }
 
 /// The live tombstone a deleted account left on this account's email.
@@ -406,6 +421,10 @@ pub struct AcceptInvitationRequest {
     /// [`RegisterRequest::product_updates_email`]
     #[serde(default)]
     pub product_updates_email: Option<bool>,
+    /// The form's required legal box, as on
+    /// [`RegisterRequest::legal_acceptance`]
+    #[serde(default)]
+    pub legal_acceptance: Option<LegalAcceptanceInput>,
 }
 
 impl fmt::Debug for AcceptInvitationRequest {
@@ -416,6 +435,7 @@ impl fmt::Debug for AcceptInvitationRequest {
             .field("display_name", &self.display_name)
             .field("analytics_consent", &self.analytics_consent)
             .field("product_updates_email", &self.product_updates_email)
+            .field("legal_acceptance", &self.legal_acceptance)
             .finish()
     }
 }

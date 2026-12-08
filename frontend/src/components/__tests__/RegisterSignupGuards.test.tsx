@@ -8,6 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Register from '../Register'
+import { LEGAL_ACCEPTANCE_EN, LEGAL_REQUIREMENT, OPEN_SIGNUP_CONFIG } from '../../test/legalFixtures'
 import type { TurnstileApi, TurnstileRenderOptions } from '../TurnstileWidget'
 
 vi.mock('../../services/api', () => ({
@@ -76,7 +77,7 @@ describe('Register sign-up guards', () => {
   })
 
   it('shows the paused notice instead of the form while sign-up is closed', async () => {
-    vi.mocked(authApi.getSignupConfig).mockResolvedValue({ open: false, turnstile_site_key: null })
+    vi.mocked(authApi.getSignupConfig).mockResolvedValue({ ...OPEN_SIGNUP_CONFIG, open: false })
 
     const { container } = renderRegister()
 
@@ -95,10 +96,12 @@ describe('Register sign-up guards', () => {
     await waitFor(() => expect(submitButton(container)).toBeEnabled())
     expect(screen.queryByTestId('signup-paused')).toBeNull()
     expect(screen.queryByTestId('turnstile-widget')).toBeNull()
+    // No versions to name, so no legal box: the account is asked once signed in.
+    expect(screen.queryByTestId('legal-acceptance-box')).toBeNull()
   })
 
   it('holds submit until Turnstile passes, then sends its token', async () => {
-    vi.mocked(authApi.getSignupConfig).mockResolvedValue({ open: true, turnstile_site_key: TEST_SITE_KEY })
+    vi.mocked(authApi.getSignupConfig).mockResolvedValue({ ...OPEN_SIGNUP_CONFIG, turnstile_site_key: TEST_SITE_KEY })
     vi.mocked(authApi.register).mockResolvedValue({
       user_id: 'u1',
       email: 'new@example.com',
@@ -112,6 +115,7 @@ describe('Register sign-up guards', () => {
     await waitFor(() => expect(turnstile.render).toHaveBeenCalled())
     expect(rendered?.sitekey).toBe(TEST_SITE_KEY)
     fillForm(container)
+    fireEvent.click(screen.getByTestId('legal-acceptance-box'))
     expect(submitButton(container)).toBeDisabled()
 
     act(() => rendered?.callback('tok-1'))
@@ -127,6 +131,7 @@ describe('Register sign-up guards', () => {
         turnstile_token: 'tok-1',
         // The unticked opt-in is sent as a no (carnet#1366).
         analytics_consent: false,
+        legal_acceptance: LEGAL_ACCEPTANCE_EN,
       }),
     )
     // What the account waits on is what the next screen shows, in the
@@ -140,7 +145,7 @@ describe('Register sign-up guards', () => {
   })
 
   it('shows the refusal and asks for a fresh check after a failed human check', async () => {
-    vi.mocked(authApi.getSignupConfig).mockResolvedValue({ open: true, turnstile_site_key: TEST_SITE_KEY })
+    vi.mocked(authApi.getSignupConfig).mockResolvedValue({ ...OPEN_SIGNUP_CONFIG, turnstile_site_key: TEST_SITE_KEY })
     vi.mocked(authApi.register).mockRejectedValue({
       response: { status: 403, data: { code: 'PermissionDenied', message: 'The human check failed. Please try again.' } },
     })
@@ -149,6 +154,7 @@ describe('Register sign-up guards', () => {
 
     await waitFor(() => expect(turnstile.render).toHaveBeenCalled())
     fillForm(container)
+    fireEvent.click(screen.getByTestId('legal-acceptance-box'))
     act(() => rendered?.callback('tok-spent'))
     await waitFor(() => expect(submitButton(container)).toBeEnabled())
 
@@ -161,7 +167,7 @@ describe('Register sign-up guards', () => {
   })
 
   it('shows the server sentence when sign-up was paused after the form loaded', async () => {
-    vi.mocked(authApi.getSignupConfig).mockResolvedValue({ open: true, turnstile_site_key: null })
+    vi.mocked(authApi.getSignupConfig).mockResolvedValue(OPEN_SIGNUP_CONFIG)
     vi.mocked(authApi.register).mockRejectedValue({
       response: {
         status: 429,
@@ -171,10 +177,76 @@ describe('Register sign-up guards', () => {
 
     const { container } = renderRegister()
 
+    fireEvent.click(await screen.findByTestId('legal-acceptance-box'))
     await waitFor(() => expect(submitButton(container)).toBeEnabled())
     fillForm(container)
     fireEvent.click(submitButton(container))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Sign-up is paused right now. Please try again later.')
+  })
+})
+
+describe('the required Terms and Privacy box (carnet#1081)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(authApi.getSignupConfig).mockResolvedValue(OPEN_SIGNUP_CONFIG)
+  })
+
+  it("links the server's pages and holds submit until it is ticked", async () => {
+    const { container } = renderRegister()
+
+    const box = await screen.findByTestId('legal-acceptance-box')
+    expect(box).not.toBeChecked()
+    expect(box).toBeRequired()
+    expect(screen.getByRole('link', { name: 'Terms' })).toHaveAttribute('href', LEGAL_REQUIREMENT.terms_url)
+    expect(screen.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', LEGAL_REQUIREMENT.privacy_url)
+    fillForm(container)
+    expect(submitButton(container)).toBeDisabled()
+
+    fireEvent.click(box)
+    expect(submitButton(container)).toBeEnabled()
+    fireEvent.click(box)
+    expect(submitButton(container)).toBeDisabled()
+  })
+
+  it('sends the versions the server named, the age confirmed and the language read in', async () => {
+    vi.mocked(authApi.register).mockResolvedValue({
+      user_id: 'u1',
+      email: 'new@example.com',
+      user_status: 'pending',
+      activation: 'confirm_email',
+      message: 'Confirm your email to activate your account.',
+    })
+    const { container } = renderRegister()
+
+    fireEvent.click(await screen.findByTestId('legal-acceptance-box'))
+    fillForm(container)
+    fireEvent.click(submitButton(container))
+
+    await waitFor(() => expect(authApi.register).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(authApi.register).mock.calls[0][0].legal_acceptance).toEqual(LEGAL_ACCEPTANCE_EN)
+  })
+
+  it('unticks the box and re-reads the versions when the server says they moved', async () => {
+    vi.mocked(authApi.register).mockRejectedValue({
+      response: {
+        status: 400,
+        data: {
+          message: 'The Terms of Service or the Privacy Policy changed; review and accept the current versions',
+          details: { action: 'accept_legal_terms', required: LEGAL_REQUIREMENT },
+        },
+      },
+    })
+    const { container } = renderRegister()
+
+    const box = await screen.findByTestId('legal-acceptance-box')
+    fireEvent.click(box)
+    fillForm(container)
+    fireEvent.click(submitButton(container))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The Terms of Service or the Privacy Policy changed')
+    expect(box).not.toBeChecked()
+    expect(submitButton(container)).toBeDisabled()
+    await waitFor(() => expect(authApi.getSignupConfig).toHaveBeenCalledTimes(2))
   })
 })

@@ -13,7 +13,7 @@ use tracing::{info, warn};
 
 use pierre_auth::dto::auth::{RegisterRequest, RegisterResponse, RegistrationActivation};
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{User, UserStatus};
+use pierre_core::models::{LegalAcceptanceSource, LegalAcceptanceSurface, User, UserStatus};
 
 use super::AuthService;
 use crate::admin_ops::{activate_pending_sign_up, AccountCaller};
@@ -36,7 +36,33 @@ impl AuthService {
     /// existing account).
     pub async fn self_register(&self, request: RegisterRequest) -> AppResult<RegisterResponse> {
         self.admit_self_signup().await?;
-        self.register_through(request, false).await
+        self.register_through(
+            request,
+            false,
+            LegalAcceptanceSource::Signup,
+            LegalAcceptanceSurface::Web,
+        )
+        .await
+    }
+
+    /// [`Self::self_register`] from the messaging link page's sign-up form,
+    /// whose legal box is recorded as given there (carnet#1081).
+    ///
+    /// # Errors
+    ///
+    /// Every error [`Self::self_register`] returns.
+    pub async fn self_register_on_link_page(
+        &self,
+        request: RegisterRequest,
+    ) -> AppResult<RegisterResponse> {
+        self.admit_self_signup().await?;
+        self.register_through(
+            request,
+            false,
+            LegalAcceptanceSource::LinkPage,
+            LegalAcceptanceSurface::Messaging,
+        )
+        .await
     }
 
     /// Refuse a self-serve sign-up the admin's bounds do not admit

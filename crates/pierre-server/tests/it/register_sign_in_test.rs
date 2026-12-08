@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 use crate::common;
 use crate::helpers;
+use crate::legal_acceptance_test::current_box;
 
 use common::{create_test_server_resources_with_config, test_server_config};
 use helpers::axum_test::{AxumTestRequest, AxumTestResponse};
@@ -116,7 +117,12 @@ async fn register_signing_in(
     email: &str,
     sign_in: Value,
 ) -> (u16, Value) {
-    register(resources, email, json!({ "sign_in": sign_in })).await
+    register(
+        resources,
+        email,
+        json!({ "sign_in": sign_in, "legal_acceptance": current_box() }),
+    )
+    .await
 }
 
 /// Redeem `code` as `client` at its configured callback.
@@ -525,6 +531,7 @@ async fn a_yes_on_the_form_is_stored_and_the_session_reads_it_answered() {
         &email,
         json!({
             "analytics_consent": true,
+            "legal_acceptance": current_box(),
             "sign_in": sign_in_for(&resources, FirstPartyClient::Web, &pkce),
         }),
     )
@@ -602,4 +609,24 @@ async fn a_registration_without_the_question_leaves_the_account_unasked() {
         session["user"]["analytics_consent_answered"], false,
         "{session}"
     );
+}
+
+/// A form that sent no Terms and Privacy box gets no code, though the account
+/// is active: the app then signs in through the hosted login, whose accept
+/// page asks before any code is issued (carnet#1081).
+#[tokio::test]
+async fn an_active_registration_without_the_legal_box_gets_no_code() {
+    let resources = setup().await;
+    let email = preapproved(&resources).await;
+    let pkce = Pkce::generate();
+
+    let (status, body) = register(
+        &resources,
+        &email,
+        json!({ "sign_in": sign_in_for(&resources, FirstPartyClient::Web, &pkce) }),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(body["activation"], "active", "{body}");
+    assert_no_code(&body);
 }

@@ -6,6 +6,7 @@
 
 import { test, expect } from '@playwright/test';
 import { waitForLoginScreen } from './test-helpers';
+import { LEGAL_ACCEPTANCE_EN, mockSignupConfig, tickLegalBox } from './auth-mocks';
 
 const TOKEN = 'AbCd1234EfGh5678.IjKl9012MnOp3456QrSt7890UvWx1234';
 
@@ -13,6 +14,8 @@ async function setupBasicMocks(page: import('@playwright/test').Page) {
   await page.route('**/api/auth/session', (route) =>
     route.fulfill({ status: 401, contentType: 'application/json', body: '{}' }),
   );
+  // The legal box's versions and links (carnet#1081).
+  await mockSignupConfig(page);
 }
 
 test.describe('Invitation link', () => {
@@ -48,6 +51,7 @@ test.describe('Invitation link', () => {
     await page.locator('input[name="displayName"]').fill('Coach Phil');
     await page.locator('input[name="password"]').fill('SecurePassword123');
     await page.locator('input[name="confirmPassword"]').fill('SecurePassword123');
+    await tickLegalBox(page);
     await page.getByRole('button', { name: 'Create Account' }).click();
 
     await expect(page.locator('h1')).toContainText('Account created');
@@ -57,6 +61,8 @@ test.describe('Invitation link', () => {
       password: 'SecurePassword123',
       display_name: 'Coach Phil',
       analytics_consent: false,
+      // The required Terms and Privacy box, ticked (carnet#1081).
+      legal_acceptance: LEGAL_ACCEPTANCE_EN,
     });
 
     await page.getByRole('button', { name: 'Continue to sign in' }).click();
@@ -76,6 +82,7 @@ test.describe('Invitation link', () => {
     await page.goto(`/accept-invite#token=${TOKEN}`);
     await page.locator('input[name="password"]').fill('SecurePassword123');
     await page.locator('input[name="confirmPassword"]').fill('SecurePassword123');
+    await tickLegalBox(page);
     await page.getByRole('button', { name: 'Create Account' }).click();
 
     await expect(page.locator('h1')).toContainText('That link has expired');

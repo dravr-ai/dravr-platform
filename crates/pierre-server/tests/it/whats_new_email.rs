@@ -331,6 +331,7 @@ async fn a_ticked_signup_box_makes_the_new_account_a_contact() {
         display_name: Some("Jeanne Mance".to_owned()),
         analytics_consent: None,
         product_updates_email: Some(ticked),
+        legal_acceptance: None,
     };
 
     service

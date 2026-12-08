@@ -11,6 +11,7 @@ const { generateTestToken } = require('./token-generator');
 const crypto = require('crypto');
 const { issueApiKey } = require('./server');
 const { firstPartySignIn } = require('../../../scripts/auth/first-party-sign-in');
+const { currentLegalAcceptance } = require('./legal-acceptance');
 
 /**
  * Setup multiple MCP clients for multi-tenant testing
@@ -36,7 +37,12 @@ async function setupMultiTenantClients(numTenants = 2, serverConfig = {}) {
         await fetch(`${serverUrl}/api/auth/register`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password, display_name: `Tenant ${i + 1}` }),
+            body: JSON.stringify({
+                email,
+                password,
+                display_name: `Tenant ${i + 1}`,
+                legal_acceptance: await currentLegalAcceptance(serverUrl),
+            }),
         });
 
         // Signs in as the mobile app does: hosted login page, authorization

@@ -11,6 +11,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 const { TestConfig } = require('./fixtures');
 const { firstPartySignIn } = require('../../../scripts/auth/first-party-sign-in');
+const { currentLegalAcceptance } = require('./legal-acceptance');
 
 // Use native fetch (Node 18+) or dynamic import for node-fetch
 const fetch = global.fetch || (async (...args) => {
@@ -309,7 +310,8 @@ async function registerAndGetToken(port, databaseUrl, encryptionKey) {
         body: JSON.stringify({
           email: testEmail,
           password: testPassword,
-          display_name: 'SDK Test User'
+          display_name: 'SDK Test User',
+          legal_acceptance: await currentLegalAcceptance(baseUrl)
         })
       });
 

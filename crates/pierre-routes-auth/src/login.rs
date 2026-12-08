@@ -41,6 +41,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_email::ResendEmailService;
 use pierre_services::analytics::{analytics, cache_user_email, hash_id};
 use pierre_services::auth::AuthService;
+use pierre_services::legal_acceptance;
 use pierre_services::link_token::{generate_link_token, split_link_token};
 use pierre_services::product_update_contacts::sync_reader_contact;
 use pierre_services::signup_policy::resolve_signup_policy;
@@ -496,6 +497,11 @@ pub(crate) async fn handle_session(
             manages_roster: user.manages_roster,
             analytics_consent: user.analytics_consent,
             analytics_consent_answered: user.analytics_consent_at.is_some(),
+            // Session restore is how a client learns, on any tab or device,
+            // that the account owes an acceptance. `.ok()` as above.
+            legal: legal_acceptance::legal_status(&resources.repos, user.id)
+                .await
+                .ok(),
         },
         access_token: SecretString::from(jwt_token),
         csrf_token: SecretString::from(csrf_token),
@@ -571,6 +577,8 @@ pub(crate) async fn handle_update_profile(
             manages_roster: updated_user.manages_roster,
             analytics_consent: updated_user.analytics_consent,
             analytics_consent_answered: updated_user.analytics_consent_at.is_some(),
+            // Not a response the clients gate the accept screen on.
+            legal: None,
         },
     };
 

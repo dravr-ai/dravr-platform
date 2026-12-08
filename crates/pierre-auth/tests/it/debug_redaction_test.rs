@@ -80,6 +80,7 @@ fn an_invitation_acceptance_never_prints_its_token_or_password() {
         display_name: Some("Invited Athlete".to_owned()),
         analytics_consent: Some(true),
         product_updates_email: Some(true),
+        legal_acceptance: None,
     };
     let printed = printed_without(
         &request,

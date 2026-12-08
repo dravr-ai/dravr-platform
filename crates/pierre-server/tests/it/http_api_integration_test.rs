@@ -328,6 +328,7 @@ async fn test_sdk_user_registration_flow() -> Result<()> {
         email: "sdk_test@example.com".to_owned(),
         password: SecretString::from("TestPassword123"),
         display_name: Some("SDK Test User".to_owned()),
+        legal_acceptance: None,
     };
 
     let register_response = auth_routes.self_register(register_request).await?;
@@ -472,6 +473,7 @@ async fn test_sdk_error_handling() -> Result<()> {
         email: "invalid-email".to_owned(),
         password: SecretString::from("TestPassword123"),
         display_name: Some("Test User".to_owned()),
+        legal_acceptance: None,
     };
 
     let result = auth_routes.self_register(invalid_email_request).await;
@@ -488,6 +490,7 @@ async fn test_sdk_error_handling() -> Result<()> {
         email: "test@example.com".to_owned(),
         password: SecretString::from("short"),
         display_name: Some("Test User".to_owned()),
+        legal_acceptance: None,
     };
 
     let result = auth_routes.self_register(short_password_request).await;
@@ -504,6 +507,7 @@ async fn test_sdk_error_handling() -> Result<()> {
         email: "duplicate@example.com".to_owned(),
         password: SecretString::from("TestPassword123"),
         display_name: Some("Test User".to_owned()),
+        legal_acceptance: None,
     };
 
     auth_routes.self_register(valid_request.clone()).await?;
@@ -561,6 +565,7 @@ async fn test_sdk_complete_onboarding_simulation() -> Result<()> {
         email: "complete_test@example.com".to_owned(),
         password: SecretString::from("CompleteTest123"),
         display_name: Some("Complete Test User".to_owned()),
+        legal_acceptance: None,
     };
 
     let register_response = auth_routes.self_register(register_request).await?;

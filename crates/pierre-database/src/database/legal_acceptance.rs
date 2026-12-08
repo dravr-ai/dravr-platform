@@ -1,0 +1,20 @@
+// ABOUTME: SQLite-backed LegalAcceptanceRepository, emitted from the shared body in repositories/legal_acceptance.rs
+// ABOUTME: user_id is a TEXT column here, bound as hyphenated text
+//
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+use dravr_tronc::dates::Timestamp;
+use pierre_core::errors::AppResult;
+use pierre_core::models::{LegalAcceptance, LegalAcceptanceSource, LegalAcceptanceSurface};
+use uuid::Uuid;
+
+use crate::database::Database;
+use crate::repositories::legal_acceptance::{
+    acceptance_from_row, impl_legal_acceptance_repository, legal_acceptance_error,
+    LegalAcceptanceRepository, GET_LEGAL_ACCEPTANCE_SQL, INSERT_LEGAL_ACCEPTANCE_EVENT_SQL,
+    UPSERT_LEGAL_ACCEPTANCE_SQL,
+};
+use crate::repositories::uuid_columns::TextUuid;
+
+impl_legal_acceptance_repository!(Database, TextUuid);

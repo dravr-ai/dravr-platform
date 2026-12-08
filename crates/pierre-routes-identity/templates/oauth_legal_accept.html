@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<!-- ABOUTME: The hosted accept page of the OAuth sign-in: the Terms, the Privacy Policy and the 16+ confirmation, before any code is issued -->
+<!-- ABOUTME: Its own page, not the consent screen, so the consent text's version is untouched; the hidden fields carry the request through -->
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- Copyright (c) 2026 dravr.ai -->
+<html lang="{{LANG}}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <meta name="color-scheme" content="light dark">
+    <title>{{T_TITLE}} - Dravr</title>
+    <style>{{HOSTED_PAGE_CSS}}</style>
+</head>
+<body>
+    <main class="card card-center">
+        <div class="lockup" role="img" aria-label="Dravr"></div>
+        <h1>{{T_TITLE}}</h1>
+        <p class="lead">{{T_INTRO}}</p>
+        {{ERROR}}
+        <form method="post" action="/oauth2/legal-accept">
+            <input type="hidden" name="client_id" value="{{CLIENT_ID}}">
+            <input type="hidden" name="redirect_uri" value="{{REDIRECT_URI}}">
+            <input type="hidden" name="response_type" value="{{RESPONSE_TYPE}}">
+            <input type="hidden" name="state" value="{{STATE}}">
+            <input type="hidden" name="scope" value="{{SCOPE}}">
+            <input type="hidden" name="code_challenge" value="{{CODE_CHALLENGE}}">
+            <input type="hidden" name="code_challenge_method" value="{{CODE_CHALLENGE_METHOD}}">
+            <input type="hidden" name="resource" value="{{RESOURCE}}">
+            <input type="hidden" name="request_uri" value="{{REQUEST_URI}}">
+            <input type="hidden" name="authorization_details" value="{{AUTHORIZATION_DETAILS}}">
+            <input type="hidden" name="csrf_token" value="{{CSRF_TOKEN}}">
+            <input type="hidden" name="terms_version" value="{{TERMS_VERSION}}">
+            <input type="hidden" name="privacy_version" value="{{PRIVACY_VERSION}}">
+            <label class="check"><input type="checkbox" name="legal_accept" value="yes" required> {{T_LABEL}}</label>
+            <div class="actions">
+                <button type="submit" class="btn btn-primary btn-block">{{T_SUBMIT}}</button>
+            </div>
+        </form>
+    </main>
+</body>
+</html>

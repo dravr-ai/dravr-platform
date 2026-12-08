@@ -15,6 +15,7 @@
 
 use crate::common;
 use crate::helpers;
+use crate::legal_acceptance_test::current_box;
 use secrecy::ExposeSecret;
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
@@ -928,7 +929,9 @@ async fn test_register_and_login_flow() {
     let register_request = json!({
         "email": email,
         "password": password,
-        "display_name": "Flow Test User"
+        "display_name": "Flow Test User",
+        // The web form's legal box, ticked (carnet#1081).
+        "legal_acceptance": current_box(),
     });
 
     let register_response = AxumTestRequest::post("/api/auth/register")

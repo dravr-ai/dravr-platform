@@ -1,6 +1,7 @@
 // ABOUTME: User registration page for new account creation, with its own unticked usage-analytics opt-in (carnet#1366)
 // ABOUTME: Reads the sign-up config first: a paused notice when closed, a Turnstile check when keyed; takes an optional signup code
 // ABOUTME: An account active at once comes back with a sign-in code the form redeems, so the athlete lands signed in (carnet#1147)
+// ABOUTME: Submits only once the required Terms and Privacy box, with the server's versions, is ticked (carnet#1081)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -19,6 +20,8 @@ import { GoogleSignInButton } from './GoogleSignInButton';
 import { TurnstileWidget, type TurnstileWidgetHandle } from './TurnstileWidget';
 import AnalyticsConsentOptIn from './AnalyticsConsentOptIn';
 import ProductUpdatesOptIn from './ProductUpdatesOptIn';
+import LegalAcceptanceBox from './LegalAcceptanceBox';
+import { isLegalAcceptanceRefusal, legalAcceptanceOf } from '../utils/legalAcceptance';
 import { WHATS_NEW_SIGNUP_OPT_IN } from '../constants/features';
 import { QUERY_KEYS } from '@pierre/shared-constants';
 
@@ -47,7 +50,7 @@ async function prepareSignIn(): Promise<RegistrationSignIn | null> {
 }
 
 export default function Register({ onNavigateToLogin, onRegistrationSuccess, initialSignupCode }: RegisterProps) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const { completeSignInWithCode } = useAuth();
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
@@ -67,6 +70,8 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
   // The What's new opt-in, the same way: unticked, and sent only while the
   // build shows it, since its presence tells the server the question was asked.
   const [productUpdatesEmail, setProductUpdatesEmail] = useState(false);
+  // The required Terms and Privacy box with the 16+ confirmation (carnet#1081).
+  const [legalAccepted, setLegalAccepted] = useState(false);
   const turnstileRef = useRef<TurnstileWidgetHandle>(null);
 
   // Whether sign-up is open and which bot check to render. A server that does
@@ -80,6 +85,12 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
   const signupPaused = signupConfigQuery.data?.open === false;
   const turnstileSiteKey = signupConfigQuery.data?.turnstile_site_key ?? null;
   const awaitingTurnstile = turnstileSiteKey !== null && turnstileToken === null;
+  // The versions and links the legal box shows come from the server. A config
+  // read that failed shows no box and sends none, as the form survives that
+  // read failing: the account is created owing the acceptance, and the accept
+  // screen asks once it signs in.
+  const legalRequirement = signupConfigQuery.data?.legal ?? null;
+  const awaitingLegal = legalRequirement !== null && !legalAccepted;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -117,6 +128,9 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
         turnstile_token: turnstileToken ?? undefined,
         analytics_consent: analyticsConsent,
         ...(WHATS_NEW_SIGNUP_OPT_IN ? { product_updates_email: productUpdatesEmail } : {}),
+        ...(legalRequirement && legalAccepted
+          ? { legal_acceptance: legalAcceptanceOf(legalRequirement, language) }
+          : {}),
         ...(trimmedCode ? { signup_code: trimmedCode } : {}),
         ...(groupInviteCode ? { group_invite_code: groupInviteCode } : {}),
         ...(signIn ? { sign_in: signIn.request } : {}),
@@ -154,6 +168,11 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
       );
       // A Turnstile token is single-use: the next attempt needs a fresh one.
       turnstileRef.current?.reset();
+      // The versions moved while the form was open: re-read them and ask again.
+      if (isLegalAcceptanceRefusal(err)) {
+        setLegalAccepted(false);
+        void signupConfigQuery.refetch();
+      }
     } finally {
       setIsLoading(false);
     }
@@ -304,6 +323,14 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
                 <ProductUpdatesOptIn checked={productUpdatesEmail} onChange={setProductUpdatesEmail} />
               )}
 
+              {legalRequirement && (
+                <LegalAcceptanceBox
+                  requirement={legalRequirement}
+                  checked={legalAccepted}
+                  onChange={setLegalAccepted}
+                />
+              )}
+
               {turnstileSiteKey && (
                 <TurnstileWidget
                   ref={turnstileRef}
@@ -318,7 +345,7 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
                 type="submit"
                 variant="gradient"
                 loading={isLoading}
-                disabled={signupConfigQuery.isLoading || awaitingTurnstile}
+                disabled={signupConfigQuery.isLoading || awaitingTurnstile || awaitingLegal}
                 className="w-full"
               >
                 {isLoading ? t('auth.creatingAccount') : t('auth.createAccountButton')}

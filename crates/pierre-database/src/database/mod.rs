@@ -110,6 +110,8 @@ pub mod host_profile_claims;
 pub mod impersonation;
 /// Import tombstones (`SQLite`) backing `ImportTombstoneRepository`.
 pub mod import_tombstones;
+/// Each person's terms and privacy acceptance and its receipts (`SQLite`)
+pub mod legal_acceptance;
 /// LLM credential management and admin config overrides
 pub mod llm_credentials;
 /// LLM usage tracking for cost analysis and quota enforcement

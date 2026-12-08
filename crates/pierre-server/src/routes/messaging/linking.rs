@@ -443,6 +443,16 @@ pub(crate) struct ChannelLinkAuthForm {
     pub action: String,
     /// Display name (only for registration)
     pub display_name: Option<String>,
+    /// The sign-up form's required box: `yes` when the Terms, the Privacy
+    /// Policy and the 16+ confirmation were ticked (only for registration)
+    #[serde(default)]
+    pub legal_accept: Option<String>,
+    /// The Terms of Service version the page showed (only for registration)
+    #[serde(default)]
+    pub terms_version: Option<String>,
+    /// The Privacy Policy version the page showed (only for registration)
+    #[serde(default)]
+    pub privacy_version: Option<String>,
 }
 
 impl fmt::Debug for ChannelLinkAuthForm {
@@ -453,6 +463,9 @@ impl fmt::Debug for ChannelLinkAuthForm {
             .field("password", &self.password)
             .field("action", &self.action)
             .field("display_name", &self.display_name)
+            .field("legal_accept", &self.legal_accept)
+            .field("terms_version", &self.terms_version)
+            .field("privacy_version", &self.privacy_version)
             .finish()
     }
 }
@@ -476,7 +489,14 @@ pub(crate) async fn channel_link_page(
     let channel = link_state["channel_type"].as_str().unwrap_or("messaging");
     let sender_name = link_state["sender_name"].as_str();
 
-    templates::render_link_login_page(channel, sender_name, &code, None).into_response()
+    templates::render_link_login_page(
+        &resources.mcp.messaging_strings_registry,
+        channel,
+        sender_name,
+        &code,
+        None,
+    )
+    .into_response()
 }
 
 /// POST /messaging/link/auth
@@ -524,6 +544,7 @@ pub(crate) async fn channel_link_auth(
         Ok(resolved) => resolved,
         Err(msg) => {
             return templates::render_link_login_page(
+                &resources.mcp.messaging_strings_registry,
                 &channel,
                 sender_name,
                 &form.code,
@@ -553,6 +574,7 @@ pub(crate) async fn channel_link_auth(
                 "Channel's bot does not serve this user"
             );
             return templates::render_link_login_page(
+                &resources.mcp.messaging_strings_registry,
                 &channel,
                 sender_name,
                 &form.code,
@@ -920,6 +942,9 @@ mod tests {
             password: SecretString::from(format!("{SENTINEL}-password")),
             action: "login".to_owned(),
             display_name: None,
+            legal_accept: None,
+            terms_version: None,
+            privacy_version: None,
         };
         let printed = format!("{form:?}");
         assert!(!printed.contains(SENTINEL), "{printed}");

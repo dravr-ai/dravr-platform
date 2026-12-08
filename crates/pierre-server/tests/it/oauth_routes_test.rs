@@ -185,6 +185,7 @@ async fn test_email_validation() {
             email: email.to_owned(),
             password: SecretString::from("password123"),
             display_name: None,
+            legal_acceptance: None,
         };
 
         // Should not fail on email validation
@@ -216,6 +217,7 @@ async fn test_email_validation() {
             email: email.to_owned(),
             password: SecretString::from("password123"),
             display_name: None,
+            legal_acceptance: None,
         };
 
         let result = auth_routes.self_register(request).await;
@@ -376,6 +378,7 @@ async fn test_password_validation() {
         email: "test@example.com".to_owned(),
         password: SecretString::from("short"),
         display_name: None,
+        legal_acceptance: None,
     };
 
     let result = auth_routes.self_register(request).await;
@@ -392,6 +395,7 @@ async fn test_password_validation() {
         email: "test2@example.com".to_owned(),
         password: SecretString::from("validpassword123"),
         display_name: None,
+        legal_acceptance: None,
     };
 
     let result = auth_routes.self_register(request).await;
@@ -546,6 +550,7 @@ async fn test_duplicate_user_registration() {
         email: "duplicate@example.com".to_owned(),
         password: SecretString::from("password123"),
         display_name: Some("Test User".to_owned()),
+        legal_acceptance: None,
     };
 
     // First registration should succeed

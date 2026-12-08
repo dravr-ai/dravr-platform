@@ -51,7 +51,7 @@ use pierre_cache::Cache;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{TenantId, UserReference};
 use pierre_database::repositories::{
-    AccountDeletion, AccountDeletionPlan, DeletionActor, PlannedBackend,
+    AccountDeletion, AccountDeletionPlan, DeletionActor, PlannedBackend, DELETION_RETAINED,
 };
 use pierre_database::RepositoryRegistry;
 use pierre_providers::backend_resolver;
@@ -698,7 +698,9 @@ fn revocations_json(report: &RemovalReport) -> AppResult<String> {
 /// known then: grants the provider did not confirm withdrawn, the copies no
 /// deletion here reaches, and the rows the delete keeps on purpose
 /// (`approved_device_logins`: the account approved a device login as an
-/// admin, live or since withdrawn).
+/// admin, live or since withdrawn; `DELETION_RETAINED`: the legal receipts,
+/// named whether or not the account has any, as the other standing copies
+/// are).
 fn copies_not_deleted(
     report: &RemovalReport,
     has_firebase_identity: bool,
@@ -734,6 +736,11 @@ fn copies_not_deleted(
         copies.push(
             "admin_device_logins: the device logins the account approved as an admin are kept as inactive rows that name no account and no address; the record of the keys they provisioned and the log of the requests they made stay under them, the log with each request's action, target and time and without its IP address or user agent".to_owned(),
         );
+    }
+    // The receipts a legal claim may need stay behind on purpose, under the
+    // account's id alone (`DELETION_RETAINED`).
+    for (table, why) in DELETION_RETAINED {
+        copies.push(format!("{table}: {why}"));
     }
     copies.push(
         "posthog_person: no PostHog person-deletion call is wired; events already captured under the account's hashed id stay in PostHog".to_owned(),

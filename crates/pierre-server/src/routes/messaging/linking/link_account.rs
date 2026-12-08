@@ -11,7 +11,7 @@ use pierre_auth::oauth2_server::rate_limiting::{OAuth2RateLimiter, SignInAttempt
 use pierre_auth::password::verify_password;
 use pierre_core::constants::error_messages;
 use pierre_core::errors::{AppError, ErrorCode};
-use pierre_core::models::UserStatus;
+use pierre_core::models::{LegalAcceptanceInput, UserStatus};
 use pierre_database::backends::UserRepository;
 use pierre_routes_auth::meter_sign_up;
 use pierre_services::signup_policy::{is_signup_paused, SIGNUP_PAUSED};
@@ -21,9 +21,20 @@ use uuid::Uuid;
 
 use super::ChannelLinkAuthForm;
 use crate::mcp::resources::ServerContext;
+use crate::routes::messaging::templates::LINK_PAGE_LOCALE;
 
 /// What the link page says to an unknown address or a wrong password, alike.
 const INVALID_CREDENTIALS: &str = "Invalid email or password.";
+
+/// What the link page says to a sign-up whose legal box was not ticked.
+const LEGAL_BOX_REQUIRED: &str =
+    "Tick the box to agree to the Terms and the Privacy Policy and confirm you are 16 or older.";
+
+/// What the link page says to a sign-up whose page showed versions of the
+/// Terms or the Privacy Policy that are no longer current; the page shown
+/// again names the current ones.
+const LEGAL_VERSIONS_CHANGED: &str =
+    "The Terms or the Privacy Policy changed. Read them and tick the box again.";
 
 /// What the link page says when the sign-in could not be checked at all.
 const SIGN_IN_FAULT: &str = "An error occurred. Please try again.";
@@ -144,12 +155,28 @@ async fn verify_credentials(
 /// auto-approved domain, or pending admin approval) and the personal tenant —
 /// so a code the bot handed out is not a way around them. It is counted in
 /// `client`'s sign-up window first, as the app's register form is.
-/// Returns a user-facing error on failure.
+/// The form's required box (the Terms, the Privacy Policy and the 16+
+/// confirmation) must be ticked, and is recorded from the link page
+/// (carnet#1081). Returns a user-facing error on failure.
 async fn register_user(
     resources: &ServerContext,
     form: &ChannelLinkAuthForm,
     client: Option<IpAddr>,
 ) -> Result<(Uuid, UserStatus), String> {
+    if form.legal_accept.as_deref() != Some("yes") {
+        return Err(LEGAL_BOX_REQUIRED.to_owned());
+    }
+    // The versions the page showed, in its one language: a page rendered
+    // before a version moved is never recorded as accepting the new text.
+    let legal = LegalAcceptanceInput {
+        terms_version: form.terms_version.clone().unwrap_or_default(),
+        privacy_version: form.privacy_version.clone().unwrap_or_default(),
+        age_16_plus: true,
+        locale: Some(LINK_PAGE_LOCALE.to_owned()),
+    };
+    if !legal.names_current_versions() {
+        return Err(LEGAL_VERSIONS_CHANGED.to_owned());
+    }
     meter_sign_up(&resources.auth.oauth2_rate_limiter, client)
         .await
         .map_err(|e| registration_refusal(&e))?;
@@ -161,13 +188,14 @@ async fn register_user(
         .map(String::from);
 
     let registered = auth_service
-        .self_register(RegisterRequest {
+        .self_register_on_link_page(RegisterRequest {
             email: form.email.clone(),
             password: form.password.clone(),
             display_name,
             // The link page does not ask; the chat asks once linked.
             analytics_consent: None,
             product_updates_email: None,
+            legal_acceptance: Some(legal),
         })
         .await
         .map_err(|e| registration_refusal(&e))?;

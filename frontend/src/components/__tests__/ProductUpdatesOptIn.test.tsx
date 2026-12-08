@@ -6,9 +6,11 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import type { ReactElement } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Register from '../Register'
 import AcceptInvitation from '../AcceptInvitation'
+import { LEGAL_ACCEPTANCE_EN, OPEN_SIGNUP_CONFIG } from '../../test/legalFixtures'
 
 const gate = vi.hoisted(() => ({ open: true }))
 vi.mock('../../constants/features', () => ({
@@ -40,13 +42,22 @@ const { authApi, invitationsApi } = await import('../../services/api')
 
 const TOKEN = 'AbCd1234EfGh5678.IjKl9012MnOp3456QrSt7890UvWx1234'
 
-function renderRegister() {
+function withQueries(ui: ReactElement) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <Register onNavigateToLogin={() => {}} onRegistrationSuccess={vi.fn()} />
-    </QueryClientProvider>,
-  )
+  return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>)
+}
+
+function renderRegister() {
+  return withQueries(<Register onNavigateToLogin={() => {}} onRegistrationSuccess={vi.fn()} />)
+}
+
+function renderInvitation() {
+  return withQueries(<AcceptInvitation token={TOKEN} onSignIn={vi.fn()} onRegister={vi.fn()} />)
+}
+
+/** The required Terms and Privacy box (carnet#1081), once the config named its versions. */
+async function tickLegalBox() {
+  fireEvent.click(await screen.findByTestId('legal-acceptance-box'))
 }
 
 function fillRegister(container: HTMLElement) {
@@ -57,12 +68,14 @@ function fillRegister(container: HTMLElement) {
 }
 
 async function submit(container: HTMLElement) {
+  await tickLegalBox()
   const button = container.querySelector<HTMLButtonElement>('button[type="submit"]')!
   await waitFor(() => expect(button).toBeEnabled())
   fireEvent.click(button)
 }
 
-function fillInvitation() {
+async function fillInvitation() {
+  await tickLegalBox()
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'StrongPass1' } })
   fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: 'StrongPass1' } })
 }
@@ -71,7 +84,7 @@ describe('the What\'s new opt-in on the register form', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     gate.open = true
-    vi.mocked(authApi.getSignupConfig).mockResolvedValue({ open: true, turnstile_site_key: null })
+    vi.mocked(authApi.getSignupConfig).mockResolvedValue(OPEN_SIGNUP_CONFIG)
     vi.mocked(authApi.register).mockResolvedValue({
       message: 'Account created',
       user_id: 'u-1',
@@ -126,6 +139,7 @@ describe('the What\'s new opt-in on the invitation form', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     gate.open = true
+    vi.mocked(authApi.getSignupConfig).mockResolvedValue(OPEN_SIGNUP_CONFIG)
     vi.mocked(invitationsApi.acceptInvitation).mockResolvedValue({
       user_id: 'user-1',
       email: 'coach@example.com',
@@ -135,27 +149,27 @@ describe('the What\'s new opt-in on the invitation form', () => {
   })
 
   it('asks unticked and sends the answer either way', async () => {
-    render(<AcceptInvitation token={TOKEN} onSignIn={vi.fn()} onRegister={vi.fn()} />)
+    renderInvitation()
     const box = screen.getByTestId('product-updates-opt-in')
     expect(box).not.toBeChecked()
     fireEvent.click(box)
-    fillInvitation()
+    await fillInvitation()
     fireEvent.click(screen.getByRole('button', { name: 'Create Account' }))
 
     await waitFor(() =>
-      expect(invitationsApi.acceptInvitation).toHaveBeenCalledWith(TOKEN, 'StrongPass1', undefined, false, true),
+      expect(invitationsApi.acceptInvitation).toHaveBeenCalledWith(TOKEN, 'StrongPass1', undefined, false, true, LEGAL_ACCEPTANCE_EN),
     )
   })
 
   it('shows no box and sends nothing while the build keeps the toggle closed', async () => {
     gate.open = false
-    render(<AcceptInvitation token={TOKEN} onSignIn={vi.fn()} onRegister={vi.fn()} />)
+    renderInvitation()
     expect(screen.queryByTestId('product-updates-opt-in')).not.toBeInTheDocument()
-    fillInvitation()
+    await fillInvitation()
     fireEvent.click(screen.getByRole('button', { name: 'Create Account' }))
 
     await waitFor(() =>
-      expect(invitationsApi.acceptInvitation).toHaveBeenCalledWith(TOKEN, 'StrongPass1', undefined, false, undefined),
+      expect(invitationsApi.acceptInvitation).toHaveBeenCalledWith(TOKEN, 'StrongPass1', undefined, false, undefined, LEGAL_ACCEPTANCE_EN),
     )
   })
 })

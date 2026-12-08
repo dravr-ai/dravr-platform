@@ -11,6 +11,7 @@ import type {
   RegisterResponse,
   FirebaseLoginResponse,
   SessionResponse,
+  LegalAcceptanceInput,
   SignupAttribution,
   SignupConfig,
 } from '@pierre/shared-types';
@@ -134,6 +135,13 @@ export interface RegisterCredentials extends SignupAttribution {
    * (carnet#2015). Its own unticked box, like the analytics one.
    */
   product_updates_email?: boolean;
+  /**
+   * The form's required Terms and Privacy box with the 16+ confirmation
+   * (carnet#1081), naming the versions `SignupConfig.legal` gave. Without it
+   * the account is created owing an acceptance and no sign-in code comes
+   * back: the hosted sign-in asks first.
+   */
+  legal_acceptance?: LegalAcceptanceInput;
   /**
    * Asks for an authorization code when the account is active at once, so
    * the athlete is signed straight in. Prepared fresh for every submit by

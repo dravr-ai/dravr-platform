@@ -200,6 +200,7 @@ async fn test_register_user() {
         email: "test@example.com".into(),
         password: "password123".into(),
         display_name: Some("Test User".into()),
+        legal_acceptance: None,
     };
 
     let response = routes.self_register(request).await.unwrap();
@@ -361,6 +362,7 @@ async fn test_register_duplicate_user() {
         email: "test@example.com".into(),
         password: "password123".into(),
         display_name: Some("Test User".into()),
+        legal_acceptance: None,
     };
 
     // First registration should succeed

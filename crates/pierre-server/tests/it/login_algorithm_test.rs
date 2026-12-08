@@ -32,6 +32,7 @@ use pierre_config::environment::{
 use pierre_core::models::{User, UserStatus};
 use pierre_database::backends::factory::Database;
 use pierre_mcp_server::mcp::resources::{ServerContext, ServerContextOptions};
+use pierre_services::legal_acceptance::seed_legal_acceptance;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::sleep;
@@ -137,6 +138,8 @@ impl LoginAlgorithmTestSetup {
         }
 
         self.database.repositories().users.create(&user).await?;
+        // An established account: its legal acceptance is not under test.
+        seed_legal_acceptance(self.database.repositories(), user.id).await?;
         Ok(user)
     }
 }

@@ -1,5 +1,5 @@
 // ABOUTME: Looks up a seeded account by email with the tenant it acts in, for seeders that write on its behalf
-// ABOUTME: One lookup shared by the seeders that need an account another seeder or `user create` made first, and the one way a seeder creates one
+// ABOUTME: One lookup shared by the seeders that need an account another seeder or `user create` made first, and the one way a seeder creates one, legal acceptance included
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -12,6 +12,7 @@ use pierre_core::permissions::UserRole;
 use pierre_database::seed_models::{SeedDemoUser, SeedTenant, SEED_LOCALE};
 use pierre_database::RepositoryRegistry;
 use pierre_middleware::mask_email;
+use pierre_services::legal_acceptance::seed_legal_acceptance;
 use uuid::Uuid;
 
 /// One seeded account, its email and the tenant it acts in.
@@ -85,6 +86,10 @@ pub(crate) fn hash_password(password: &str) -> AppResult<String> {
 /// exactly as it was: a run that raced another to create it never changes
 /// the password the other set.
 ///
+/// A created account is seeded with the current acceptance of the Terms and
+/// the Privacy Policy ([`seed_legal_acceptance`]), so the accept screens do
+/// not stand between a fixture and the lanes that sign in as it.
+///
 /// # Errors
 ///
 /// Returns the repository error from the transaction.
@@ -123,5 +128,9 @@ pub(crate) async fn create_account(
             },
         )
         .await?;
-    Ok(created.then_some(user_id))
+    if !created {
+        return Ok(None);
+    }
+    seed_legal_acceptance(repos, user_id).await?;
+    Ok(Some(user_id))
 }

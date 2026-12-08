@@ -435,6 +435,13 @@ pub use groups::{
 };
 pub use notifications::NotificationScreen;
 
+/// Terms and privacy acceptance with the 16+ confirmation (carnet#1081)
+pub mod legal_acceptance;
+pub use legal_acceptance::{
+    LegalAcceptance, LegalAcceptanceInput, LegalAcceptanceSource, LegalAcceptanceSurface,
+    LegalAcceptedVersions, LegalRequirement, LegalStatus, LEGAL_ACCEPTANCE_ACTION,
+};
+
 /// What's New: the product-updates email choice and the posts it announces (carnet#2015, carnet#2016)
 pub mod whats_new;
 pub use whats_new::{

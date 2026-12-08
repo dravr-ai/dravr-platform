@@ -20,6 +20,7 @@
 
 use crate::common;
 use crate::helpers;
+use crate::legal_acceptance_test::{current_box, current_receipt, receipts};
 use pierre_test_support::account::delete_account;
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
@@ -29,7 +30,9 @@ use pierre_config::environment::{
     AppBehaviorConfig, BackupConfig, DatabaseConfig, DatabaseUrl, Environment, SecurityConfig,
     SecurityHeadersConfig, ServerConfig,
 };
-use pierre_core::models::{InvitationKind, UserStatus};
+use pierre_core::models::{
+    InvitationKind, LegalAcceptanceSource, LegalAcceptanceSurface, UserStatus,
+};
 use pierre_mcp_server::mcp::resources::{ServerContext, ServerContextOptions};
 use pierre_routes_auth::AuthRoutes;
 use pierre_services::admin_ops::AccountCaller;
@@ -143,7 +146,13 @@ async fn accept(
     display_name: Option<&str>,
 ) -> (u16, Value) {
     let response = AxumTestRequest::post("/api/auth/accept-invitation")
-        .json(&json!({ "token": token, "password": password, "display_name": display_name }))
+        .json(&json!({
+            "token": token,
+            "password": password,
+            "display_name": display_name,
+            // The invitation form's legal box, ticked (carnet#1081).
+            "legal_acceptance": current_box(),
+        }))
         .send(AuthRoutes::routes(resources.auth_routes_context()))
         .await;
     let status = response.status();
@@ -202,6 +211,16 @@ async fn redemption_creates_an_active_account_tied_to_the_invited_address() {
         "approved_by must attribute the inviting admin"
     );
     assert!(user.approved_at.is_some(), "approved_at must be stamped");
+    // The invitation form's box is recorded from the invitation (carnet#1081).
+    assert_eq!(
+        receipts(&resources, user.id).await,
+        vec![current_receipt(
+            LegalAcceptanceSource::Invitation,
+            LegalAcceptanceSurface::Web,
+            Some("fr"),
+        )],
+        "bug: the invitation's legal box is recorded from invitation"
+    );
     assert!(
         repos.email_verification.is_verified(user.id).await.unwrap(),
         "following the mailed link proves the inbox"
@@ -432,7 +451,11 @@ async fn an_address_that_registered_meanwhile_keeps_its_own_account() {
     let issued = invite(&resources, email, None).await;
 
     let response = AxumTestRequest::post("/api/auth/register")
-        .json(&json!({ "email": email, "password": "theirOwnPassword1" }))
+        .json(&json!({
+            "email": email,
+            "password": "theirOwnPassword1",
+            "legal_acceptance": current_box(),
+        }))
         .send(AuthRoutes::routes(resources.auth_routes_context()))
         .await;
     assert_eq!(response.status(), 201, "self-registration must succeed");

@@ -75,7 +75,7 @@ post_json() {
 
 cmd_setup_user() {
   info "Creating platform test user $E2E_USER (idempotent)"
-  ( cd "$HERE" && cargo run --quiet --bin pierre-cli -- user create --email "$E2E_USER" --password "$E2E_PASS" --force ) 2>&1 | tail -3
+  ( cd "$HERE" && cargo run --quiet --bin pierre-cli -- user create --email "$E2E_USER" --password "$E2E_PASS" --accept-terms --force ) 2>&1 | tail -3
   rm -f "$JWT_CACHE"
   ok "user ready — run: $0 login"
 }

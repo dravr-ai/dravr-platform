@@ -8,7 +8,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { APP_SHELL_TIMEOUT_MS, loginToDashboard, setupDashboardMocks, waitForLoginScreen } from './test-helpers';
-import { mockSignupConfig } from './auth-mocks';
+import { LEGAL_ACCEPTANCE_EN, mockSignupConfig, tickLegalBox } from './auth-mocks';
 
 // Helper to set up common API mocks for the registration page
 async function setupBasicMocks(page: import('@playwright/test').Page) {
@@ -26,6 +26,12 @@ async function navigateToRegistration(page: import('@playwright/test').Page) {
 
   // Wait for registration form to appear
   await page.waitForSelector('input[name="displayName"]', { timeout: 5000 });
+}
+
+// The registration form with its required legal box ticked, ready to submit
+async function openRegistrationReadyToSubmit(page: import('@playwright/test').Page) {
+  await navigateToRegistration(page);
+  await tickLegalBox(page);
 }
 
 test.describe('Registration Page - Form Display', () => {
@@ -183,8 +189,22 @@ test.describe('Registration Page - Create-account link', () => {
 });
 
 test.describe('Registration Page - Form Validation', () => {
-  test('shows error when passwords do not match', async ({ page }) => {
+  test('holds Create Account until the Terms and Privacy box is ticked (carnet#1081)', async ({ page }) => {
     await navigateToRegistration(page);
+
+    const box = page.getByTestId('legal-acceptance-box');
+    await expect(box).not.toBeChecked();
+    await expect(page.getByRole('link', { name: 'Terms' })).toHaveAttribute('href', 'https://dravr.ai/terms');
+    await expect(page.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', 'https://dravr.ai/privacy');
+    const submit = page.getByRole('button', { name: 'Create Account' });
+    await expect(submit).toBeDisabled();
+
+    await box.check();
+    await expect(submit).toBeEnabled();
+  });
+
+  test('shows error when passwords do not match', async ({ page }) => {
+    await openRegistrationReadyToSubmit(page);
 
     await page.locator('input[name="email"]').fill('newuser@test.com');
     await page.locator('input[name="password"]').fill('SecurePassword123');
@@ -196,7 +216,7 @@ test.describe('Registration Page - Form Validation', () => {
   });
 
   test('shows error when password is too short', async ({ page }) => {
-    await navigateToRegistration(page);
+    await openRegistrationReadyToSubmit(page);
 
     await page.locator('input[name="email"]').fill('newuser@test.com');
     await page.locator('input[name="password"]').fill('short');
@@ -208,7 +228,7 @@ test.describe('Registration Page - Form Validation', () => {
   });
 
   test('validates required email field', async ({ page }) => {
-    await navigateToRegistration(page);
+    await openRegistrationReadyToSubmit(page);
 
     await page.locator('input[name="password"]').fill('SecurePassword123');
     await page.locator('input[name="confirmPassword"]').fill('SecurePassword123');
@@ -224,7 +244,7 @@ test.describe('Registration Page - Form Validation', () => {
 
 test.describe('Registration Page - API Interaction', () => {
   test('shows loading state during form submission', async ({ page }) => {
-    await navigateToRegistration(page);
+    await openRegistrationReadyToSubmit(page);
 
     // Mock a slow registration response
     await page.route('**/api/auth/register', async (route) => {
@@ -252,7 +272,7 @@ test.describe('Registration Page - API Interaction', () => {
   });
 
   test('successful registration shows success message', async ({ page }) => {
-    await navigateToRegistration(page);
+    await openRegistrationReadyToSubmit(page);
 
     // Mock successful registration
     await page.route('**/api/auth/register', async (route) => {
@@ -283,7 +303,7 @@ test.describe('Registration Page - API Interaction', () => {
   });
 
   test('displays error message on registration failure', async ({ page }) => {
-    await navigateToRegistration(page);
+    await openRegistrationReadyToSubmit(page);
 
     // Mock failed registration - email already exists
     await page.route('**/api/auth/register', async (route) => {
@@ -306,7 +326,7 @@ test.describe('Registration Page - API Interaction', () => {
   });
 
   test('displays generic error for network failures', async ({ page }) => {
-    await navigateToRegistration(page);
+    await openRegistrationReadyToSubmit(page);
 
     // Mock network error
     await page.route('**/api/auth/register', async (route) => {
@@ -345,7 +365,7 @@ test.describe('Registration Page - Sign-up paused', () => {
 
 test.describe('Registration Page - Accessibility', () => {
   test('form fields have proper labels', async ({ page }) => {
-    await navigateToRegistration(page);
+    await openRegistrationReadyToSubmit(page);
 
     // Check that inputs have proper name attributes
     await expect(page.locator('input[name="displayName"]')).toHaveAttribute('id', 'displayName');
@@ -355,7 +375,7 @@ test.describe('Registration Page - Accessibility', () => {
   });
 
   test('form can be navigated with keyboard', async ({ page }) => {
-    await navigateToRegistration(page);
+    await openRegistrationReadyToSubmit(page);
 
     // Focus on display name field
     const displayNameInput = page.locator('input[name="displayName"]');
@@ -371,7 +391,7 @@ test.describe('Registration Page - Accessibility', () => {
   });
 
   test('submit button shows disabled state when loading', async ({ page }) => {
-    await navigateToRegistration(page);
+    await openRegistrationReadyToSubmit(page);
 
     await page.route('**/api/auth/register', async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 3000));
@@ -454,6 +474,7 @@ async function submitRegistration(page: Page) {
   await page.locator('input[name="email"]').fill('newuser@test.com');
   await page.locator('input[name="password"]').fill('SecurePassword123');
   await page.locator('input[name="confirmPassword"]').fill('SecurePassword123');
+  await tickLegalBox(page);
   await page.getByRole('button', { name: 'Create Account' }).click();
 }
 
@@ -482,6 +503,8 @@ test.describe('Registration Page - Signed straight in (carnet#1147)', () => {
     await expect(page.locator('input[name="displayName"]')).toHaveCount(0);
     await expect(page.getByText('Account created — sign in to get started.')).toHaveCount(0);
     expect(traffic.authorizeRequests).toEqual([]);
+    // The ticked box names the server's versions (carnet#1081): without it no code comes back.
+    expect(traffic.registerBody?.legal_acceptance).toEqual(LEGAL_ACCEPTANCE_EN);
 
     const signIn = traffic.registerBody?.sign_in as Record<string, string> | undefined;
     expect(signIn).toBeDefined();

@@ -24,6 +24,7 @@ mod messaging_e2e_tests {
     use axum::http::StatusCode;
     use dravr_tronc::dates::{Elapsed, Timestamp};
     use hmac::{Hmac, Mac};
+    use pierre_core::constants::legal::{PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION};
     use pierre_core::models::{Tenant, TenantId, User};
     use pierre_database::backends::{
         CreateLinkStateParams, MessagingRepository, UpsertChannelConfigParams,
@@ -554,6 +555,9 @@ mod messaging_e2e_tests {
             ("email", "wa_new_user@example.com"),
             ("password", "NewUser123!"),
             ("action", "register"),
+            ("legal_accept", "yes"),
+            ("terms_version", TERMS_ACCEPTANCE_VERSION),
+            ("privacy_version", PRIVACY_ACCEPTANCE_VERSION),
             ("display_name", "WhatsApp E2E User"),
         ];
 

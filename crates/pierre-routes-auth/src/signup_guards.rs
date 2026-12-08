@@ -27,6 +27,7 @@ use pierre_auth::human_check::{HumanCheck, HumanCheckVerdict};
 use pierre_auth::oauth2_server::rate_limiting::OAuth2RateLimiter;
 use pierre_auth::rate_limiting::OAuth2Endpoint;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
+use pierre_core::models::LegalRequirement;
 use pierre_middleware::PeerAddress;
 use pierre_services::signup_policy::signup_refusal;
 use serde::{Deserialize, Serialize};
@@ -121,6 +122,10 @@ pub(crate) struct SignupConfigResponse {
     /// The Turnstile site key the form renders its widget with; `None` when
     /// the bot check is not configured
     pub turnstile_site_key: Option<String>,
+    /// The Terms and Privacy versions, links and minimum age the form's
+    /// required box shows and sends back (carnet#1081): the form has no
+    /// session to read them from.
+    pub legal: LegalRequirement,
 }
 
 /// The client a request from `peer` carrying `headers` came from, through the
@@ -203,7 +208,8 @@ pub(crate) async fn pass_human_check(
     }
 }
 
-/// Tell the register form whether sign-up is open and which widget to render.
+/// Tell the register form whether sign-up is open, which widget to render
+/// and what its legal box shows.
 ///
 /// `open` is the admin's bounds as a sign-up would meet them now
 /// ([`signup_refusal`], the decision the sign-up itself takes).
@@ -219,5 +225,6 @@ pub(crate) async fn handle_signup_config(
             .human_check
             .as_ref()
             .map(|check| check.site_key().to_owned()),
+        legal: LegalRequirement::CURRENT,
     })
 }

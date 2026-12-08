@@ -26,6 +26,7 @@ use pierre_auth::dto::auth::{RegisterResponse, RegistrationActivation};
 use pierre_auth::oauth2_server::first_party::is_first_party;
 use pierre_auth::oauth2_server::models::AuthorizeRequest;
 use pierre_core::redaction::redact_url;
+use pierre_services::legal_acceptance::outstanding_legal;
 use serde::Serialize;
 use tracing::warn;
 use uuid::Uuid;
@@ -63,7 +64,8 @@ impl fmt::Debug for PublicRegisterResponse {
 
 /// The code that signs the registered athlete in, when the registration
 /// earned one: the account came out active (as the registration decided it,
-/// never re-read), the app asked, and the app is one of Dravr's own.
+/// never re-read), the app asked, the account's acceptance of the Terms and
+/// the Privacy Policy is stored, and the app is one of Dravr's own.
 pub(crate) async fn registration_sign_in_code(
     resources: &AuthRoutesContext,
     registration: &RegisterResponse,
@@ -84,7 +86,29 @@ pub(crate) async fn registration_sign_in_code(
         warn!("Registration sign-in skipped: the registered user id is not a UUID");
         return None;
     };
+    if !legal_accepted(resources, user_id).await {
+        return None;
+    }
     mint_code(resources, user_id, sign_in).await
+}
+
+/// Whether `user_id`'s acceptance of the Terms and the Privacy Policy is
+/// stored. One the form never sent, or one whose write failed, leaves them
+/// unaccepted: no code, so the app signs in through the hosted login, whose
+/// accept page asks before a code is issued (carnet#1081). Read from the
+/// store, never from the request, so only what was recorded counts.
+async fn legal_accepted(resources: &AuthRoutesContext, user_id: Uuid) -> bool {
+    match outstanding_legal(resources.data.repos(), user_id).await {
+        Ok(None) => true,
+        Ok(Some(_)) => {
+            warn!(%user_id, "Registration sign-in skipped: no stored legal acceptance");
+            false
+        }
+        Err(e) => {
+            warn!(%user_id, error = %e, "Registration sign-in skipped: the legal acceptance could not be read");
+            false
+        }
+    }
 }
 
 /// Mint the code through the authorization server the code will be redeemed

@@ -393,6 +393,20 @@ user_owned_tables!(
     ],
 );
 
+/// The tables an account delete leaves the account's rows in, untouched and
+/// still carrying its id, each with why.
+///
+/// Each holds a record a legal claim may need after the account is gone,
+/// kept for the establishment or defence of legal claims (GDPR Art. 17(3)(e))
+/// and holding nothing that names the person but the account's id: no
+/// email, no name. No foreign key ties its `user_id` to `users`, so the
+/// account row goes without it, and the delete neither clears it nor reads
+/// it back. The deletion receipt names each one as a copy it did not delete.
+pub const DELETION_RETAINED: &[(&str, &str)] = &[(
+    "legal_acceptance_events",
+    "the receipts of each acceptance of the Terms of Service and the Privacy Policy with the 16+ confirmation (carnet#1081), kept after the account for the establishment or defence of legal claims (GDPR Art. 17(3)(e)); each holds the account id, the versions accepted, where and when, and no email or name",
+)];
+
 /// Retire every device login a deleted account approved, live or already
 /// withdrawn, and take the account out of it, naming the logins retired:
 /// `$1` the admin that is no account (`DELETED_ACCOUNT_ADMIN`, as

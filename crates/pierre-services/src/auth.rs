@@ -29,19 +29,17 @@ use pierre_core::error_helpers::{user_state_error, validation_error};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::agents::first_athlete_facing;
 use pierre_core::models::{
-    normalize_email, InvitationKind, PreApprovedEmail, ProductUpdateConsentSource,
-    ProductUpdateEmailFrequency, ProductUpdateSurface, SessionRefreshToken, Tenant, TenantId, User,
-    UserStatus,
+    normalize_email, LegalAcceptanceSource, LegalAcceptanceSurface, PreApprovedEmail,
+    ProductUpdateConsentSource, ProductUpdateEmailFrequency, ProductUpdateSurface,
+    SessionRefreshToken, Tenant, TenantId, User, UserStatus,
 };
-use pierre_database::repositories::user_invitations::invalid_invitation;
 use pierre_runtime_context::DataContext;
 
 use crate::admin_mail::PendingSignupMail;
 use crate::admin_settings::get_auto_approval_settings;
 use crate::analytics::{analytics, cache_user_email, hash_id};
 use crate::import_tombstones::{email_held, pending_email_tombstone};
-use crate::invitation::settle_coach_seat;
-use crate::link_token::split_link_token;
+use crate::legal_acceptance::{check_legal_acceptance, legal_status, record_signup_legal_answer};
 use crate::product_update_contacts::sync_contact;
 use dravr_tronc::dates::Elapsed;
 
@@ -50,6 +48,8 @@ mod federated;
 
 /// The first-party session a redeemed code opens, and its user.login event
 mod code_sign_in;
+/// An invitation link redeemed into an active account, coach seats included
+mod invitation_signup;
 /// The admin's bounds on a stranger's sign-up, and activation on a proven address
 mod self_signup;
 /// Signup codes: register with one, redeem one from the pending page, activate on a proven address
@@ -199,10 +199,17 @@ impl AuthService {
     /// to confirm its email. `code_vouched` says a signup code will activate
     /// it once the address is proven (carnet#1128), so it is not announced
     /// for review either.
+    ///
+    /// The form's legal box ([`RegisterRequest::legal_acceptance`]) is
+    /// checked with the other fields, before anything is written, and
+    /// recorded from `legal_source` in `legal_surface` once the account
+    /// exists.
     async fn register_through(
         &self,
         request: RegisterRequest,
         code_vouched: bool,
+        legal_source: LegalAcceptanceSource,
+        legal_surface: LegalAcceptanceSurface,
     ) -> AppResult<RegisterResponse> {
         info!("User registration attempt");
 
@@ -219,6 +226,11 @@ impl AuthService {
         // Validate password strength
         if !Self::is_valid_password(request.password.expose_secret()) {
             return Err(validation_error(error_messages::PASSWORD_TOO_WEAK));
+        }
+
+        // A stale form or an unconfirmed age refuses before the account exists
+        if let Some(legal) = &request.legal_acceptance {
+            check_legal_acceptance(legal)?;
         }
 
         // Check if user already exists, in any casing
@@ -249,6 +261,14 @@ impl AuthService {
             ProductUpdateConsentSource::Signup,
         )
         .await;
+        record_signup_legal_answer(
+            self.data.repos(),
+            user_id,
+            request.legal_acceptance.as_ref(),
+            legal_source,
+            legal_surface,
+        )
+        .await;
 
         info!(user_id = %user_id, "User registered successfully");
 
@@ -269,117 +289,6 @@ impl AuthService {
             message: activation.message().to_owned(),
             tenant_id,
         })
-    }
-
-    /// Create the account an invitation was mailed for, with the password the
-    /// invitee chose.
-    ///
-    /// The invitation is redeemed first, single-use: the account lands
-    /// [`UserStatus::Active`] with `approved_by` set to the admin who sent
-    /// it (none when that admin's account has since been deleted), and its
-    /// address is recorded as verified, since following the link
-    /// is the proof of the inbox that a verification mail would ask for. The
-    /// account gets its personal tenant exactly as a registration does.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for a password [`Self::is_valid_password`]
-    /// refuses, before the invitation is touched; the one uniform
-    /// [`invalid_invitation`] error for a token that is malformed, unknown,
-    /// expired, already redeemed, revoked or locked out; a user-state error
-    /// when an account already exists for the invited address (the invitation
-    /// is spent either way); or the repository's error when the account
-    /// cannot be created.
-    ///
-    /// `analytics_consent` is the form's answer to the usage-analytics opt-in,
-    /// recorded as a registration records it, and `product_updates_email` its
-    /// answer to the What's New box, recorded from `invitation`.
-    ///
-    /// A coach-seat invitation also settles coach access and the coach role
-    /// for the new account ([`crate::invitation::settle_coach_seat`]), with
-    /// the inviter as the admin of the grant. The answer carries the kind
-    /// redeemed, so the caller can attribute the sign-up.
-    #[tracing::instrument(skip_all, fields(route = "accept_invitation"))]
-    pub async fn accept_invitation(
-        &self,
-        token: &str,
-        password: String,
-        display_name: Option<String>,
-        analytics_consent: Option<bool>,
-        product_updates_email: Option<bool>,
-    ) -> AppResult<(RegisterResponse, InvitationKind)> {
-        if !Self::is_valid_password(&password) {
-            return Err(validation_error(error_messages::PASSWORD_TOO_WEAK));
-        }
-        let Some((selector, verifier_hash)) = split_link_token(token) else {
-            return Err(invalid_invitation());
-        };
-
-        let repos = self.data.repos();
-        let invitation = repos
-            .user_invitations
-            .redeem(&selector, &verifier_hash)
-            .await?;
-
-        if repos.users.get_by_email(&invitation.email).await?.is_some() {
-            return Err(user_state_error(error_messages::USER_ALREADY_EXISTS));
-        }
-
-        // The link is spent by now: an admin who cannot be attributed
-        // leaves the account unattributed rather than failing it.
-        let approved_by = self.existing_admin(invitation.invited_by).await;
-        let approval = (UserStatus::Active, Some(Timestamp::now()), approved_by);
-        let (user_id, user, tenant_id) = self
-            .create_account(
-                &invitation.email,
-                SecretString::from(password),
-                display_name,
-                approval,
-                false,
-                analytics_consent,
-            )
-            .await?;
-        self.record_product_updates_answer(
-            user_id,
-            &user,
-            tenant_id,
-            product_updates_email,
-            ProductUpdateConsentSource::Invitation,
-        )
-        .await;
-
-        // Best-effort: the account exists and is active either way, and an
-        // unconfirmed address only offers the confirmation mail again.
-        if let Err(e) = repos.email_verification.mark_verified(user_id).await {
-            warn!(user_id = %user_id, error = %e, "Invited account created but its address not marked verified");
-        }
-
-        // The account exists and the link is spent whatever happens here, so a
-        // failed write is logged rather than failing the answer: the coach
-        // then meets the role question and the request, as an uninvited coach
-        // does, and an admin can still grant access from the console.
-        if invitation.kind == InvitationKind::CoachSeat {
-            if let Err(e) = settle_coach_seat(repos, user_id, tenant_id, approved_by).await {
-                error!(user_id = %user_id, error = %e, "Coach-seat invitation redeemed but its seat and role not settled");
-            }
-        }
-
-        info!(user_id = %user_id, invited_by = ?invitation.invited_by, kind = invitation.kind.label(), "Invited user created their account");
-
-        Ok((
-            RegisterResponse {
-                user_id: user_id.to_string(),
-                email: user.email.clone(),
-                user_status: user.user_status,
-                display_name: user.display_name,
-                activation: RegistrationActivation::Active,
-                message:
-                    "Your account is ready. Sign in with your email and the password you chose."
-                        .to_owned(),
-                tenant_id,
-            },
-            invitation.kind,
-        ))
     }
 
     /// Create a password account in the given approval state, with its
@@ -1116,6 +1025,9 @@ impl AuthService {
             manages_roster: user.manages_roster,
             analytics_consent: user.analytics_consent,
             analytics_consent_answered: user.analytics_consent_at.is_some(),
+            // `.ok()` as `email_verified`: a failed read is "not resolved",
+            // never a claim the account owes or settled an acceptance.
+            legal: legal_status(self.data.repos(), user.id).await.ok(),
         }
     }
 

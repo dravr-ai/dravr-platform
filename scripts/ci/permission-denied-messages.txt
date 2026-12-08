@@ -126,6 +126,7 @@ crates/pierre-server/src/services/memory_facts.rs:The athlete's agent's memory i
 crates/pierre-services/src/admin_ops/caller.rs:Acting on an admin account requires a super-admin token
 crates/pierre-services/src/admin_ops/caller.rs:An account holder acts on its own account only
 crates/pierre-services/src/auth.rs:User state error: User already exists
+crates/pierre-services/src/auth/invitation_signup.rs:User state error: User already exists
 crates/pierre-services/src/coach_access.rs:Only the group's owner can ask to coach it
 crates/pierre-services/src/coach_consents.rs:Grant what your human coach may do in the Dravr app; from here it can only be revoked
 crates/pierre-services/src/coached_athlete.rs:Only the group's coach can act for its athletes

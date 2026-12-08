@@ -46,6 +46,9 @@ use pierre_config::environment::{
     SecurityHeadersConfig, ServerConfig,
 };
 use pierre_core::admin::models::{AdminPermission, CreateAdminTokenRequest};
+use pierre_core::constants::legal::{
+    MIN_AGE, PRIVACY_ACCEPTANCE_VERSION, PRIVACY_URL, TERMS_ACCEPTANCE_VERSION, TERMS_URL,
+};
 use pierre_core::models::{InvitationKind, UserStatus};
 use pierre_mcp_server::constants::system_config::STARTER_MONTHLY_LIMIT;
 use pierre_mcp_server::mcp::resources::{ServerContext, ServerContextOptions};
@@ -253,6 +256,7 @@ async fn a_closed_switch_closes_the_stranger_doors_but_not_an_admins_invitation(
             email: "stranger@example.com".to_owned(),
             password: SecretString::from(PASSWORD.to_owned()),
             display_name: None,
+            legal_acceptance: None,
         })
         .await
         .expect_err("the link page and in-chat sign-up go through self_register");
@@ -271,7 +275,7 @@ async fn a_closed_switch_closes_the_stranger_doors_but_not_an_admins_invitation(
         other => panic!("the address has no account and a fresh budget: {other:?}"),
     };
     let (response, _) = service
-        .accept_invitation(&issued.token, PASSWORD.to_owned(), None, None, None)
+        .accept_invitation(&issued.token, PASSWORD.to_owned(), None, None, None, None)
         .await
         .expect("an admin's invitation is not a self-serve sign-up");
     assert_eq!(response.user_status, UserStatus::Active);
@@ -465,6 +469,24 @@ async fn without_turnstile_keys_the_form_runs_unchecked() {
     assert_eq!(config["turnstile_site_key"], Value::Null);
     let (status, _) = register(auth_routes(&resources), "unchecked@example.com", None).await;
     assert_eq!(status, 201);
+}
+
+/// The register and invitation forms show the required legal box before any
+/// session exists, so the public config carries what it shows and sends back:
+/// the server's versions, links and minimum age, never a client copy
+/// (carnet#1081).
+#[tokio::test]
+async fn the_config_hands_the_form_the_legal_requirement() {
+    let resources = context().await;
+    let legal = &signup_config(auth_routes(&resources)).await["legal"];
+    assert_eq!(legal["terms_version"], TERMS_ACCEPTANCE_VERSION, "{legal}");
+    assert_eq!(
+        legal["privacy_version"], PRIVACY_ACCEPTANCE_VERSION,
+        "{legal}"
+    );
+    assert_eq!(legal["min_age"], MIN_AGE, "{legal}");
+    assert_eq!(legal["terms_url"], TERMS_URL, "{legal}");
+    assert_eq!(legal["privacy_url"], PRIVACY_URL, "{legal}");
 }
 
 #[tokio::test]

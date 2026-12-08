@@ -450,6 +450,8 @@ user_export_tables_sql!(
     "routine_consent_events" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [bigint "id"] },
     "product_update_preferences" { rows: [uuid "user_id"], tenant: none, except: [], page: 5, key: [uuid "user_id"] },
     "product_update_consent_events" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [bigint "id"] },
+    "legal_acceptances" { rows: [uuid "user_id"], tenant: none, except: [], page: 5, key: [uuid "user_id"] },
+    "legal_acceptance_events" { rows: [uuid "user_id"], tenant: none, except: [], page: 100, key: [bigint "id"] },
     "signup_code_redemptions" { rows: [uuid "user_id"], tenant: none, except: [], page: 20, key: [uuid "user_id"] },
     "group_invite_holds" { rows: [uuid "user_id"], tenant: none, except: [], page: 5, key: [uuid "user_id"] },
     "notification_preferences" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 50, key: [text "id"] },

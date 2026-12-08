@@ -790,6 +790,7 @@ fn registration(email: &str, product_updates_email: Option<bool>) -> RegisterReq
         display_name: None,
         analytics_consent: None,
         product_updates_email,
+        legal_acceptance: None,
     }
 }
 
@@ -873,7 +874,14 @@ async fn the_invitation_box_records_its_yes_from_the_invitation() {
     };
     let (response, _) = resources
         .account_service()
-        .accept_invitation(&issued.token, PASSWORD.to_owned(), None, None, Some(true))
+        .accept_invitation(
+            &issued.token,
+            PASSWORD.to_owned(),
+            None,
+            None,
+            Some(true),
+            None,
+        )
         .await
         .unwrap();
     let user_id: Uuid = response.user_id.parse().unwrap();
