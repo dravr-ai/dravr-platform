@@ -929,7 +929,8 @@
     "gateUpdatedIntro": "Die Nutzungsbedingungen oder die Datenschutzerklärung von Dravr haben sich geändert. Lies sie und stimme zu, um Dravr weiter zu nutzen.",
     "acceptButton": "Zustimmen und fortfahren",
     "acceptRequired": "Setze das Häkchen, um fortzufahren.",
-    "acceptFailed": "Deine Zustimmung konnte nicht gespeichert werden. Versuche es erneut."
+    "acceptFailed": "Deine Zustimmung konnte nicht gespeichert werden. Versuche es erneut.",
+    "loadFailed": "Die Nutzungsbedingungen und die Datenschutzerklärung konnten nicht geladen werden, deshalb kannst du noch kein Konto erstellen. Versuche es erneut."
   },
   "chat": {
     "aboutThisClaim": "Zu dieser Aussage",

@@ -929,7 +929,8 @@
     "gateUpdatedIntro": "Los Términos o la Política de privacidad de Dravr han cambiado. Léelos y acéptalos para seguir usando Dravr.",
     "acceptButton": "Aceptar y continuar",
     "acceptRequired": "Marca la casilla para continuar.",
-    "acceptFailed": "No se pudo guardar tu aceptación. Inténtalo de nuevo."
+    "acceptFailed": "No se pudo guardar tu aceptación. Inténtalo de nuevo.",
+    "loadFailed": "No se pudieron cargar los Términos y la Política de privacidad, así que aún no puedes crear una cuenta. Inténtalo de nuevo."
   },
   "chat": {
     "aboutThisClaim": "Sobre esta afirmación",

@@ -929,7 +929,8 @@
     "gateUpdatedIntro": "Dravr's Terms or Privacy Policy have changed. Read them and agree to keep using Dravr.",
     "acceptButton": "Agree and continue",
     "acceptRequired": "Tick the box to continue.",
-    "acceptFailed": "Your agreement could not be saved. Try again."
+    "acceptFailed": "Your agreement could not be saved. Try again.",
+    "loadFailed": "The Terms and Privacy Policy couldn't be loaded, so you can't create an account yet. Try again."
   },
   "chat": {
     "aboutThisClaim": "About this claim",

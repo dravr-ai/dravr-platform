@@ -929,7 +929,8 @@
     "gateUpdatedIntro": "Les Conditions d'utilisation ou la Politique de confidentialité de Dravr ont changé. Lisez-les et acceptez-les pour continuer à utiliser Dravr.",
     "acceptButton": "Accepter et continuer",
     "acceptRequired": "Cochez la case pour continuer.",
-    "acceptFailed": "Votre accord n'a pas pu être enregistré. Réessayez."
+    "acceptFailed": "Votre accord n'a pas pu être enregistré. Réessayez.",
+    "loadFailed": "Les Conditions d'utilisation et la Politique de confidentialité n'ont pas pu être chargées : vous ne pouvez pas encore créer de compte. Réessayez."
   },
   "chat": {
     "aboutThisClaim": "À propos de cette affirmation",
