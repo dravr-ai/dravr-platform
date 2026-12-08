@@ -4117,6 +4117,10 @@
         "body": "Heute war eine Einheit geplant und es ist noch nichts angekommen. Hat sie stattgefunden?",
         "title": "Heute nichts von {0} synchronisiert"
       },
+      "check_in": {
+        "title": "Morgen-Check-in",
+        "body": "Wie fühlst du dich?"
+      },
       "whats_new_published": {
         "title": "Neuigkeiten · Woche {0}",
         "body": "{0}"
@@ -6451,6 +6455,15 @@
         "later": "Später",
         "setAside": "Zurückgestellt · der Plan von {{name}} bleibt, wie er ist.",
         "publishFailed": "An {{name}} wurde nichts gesendet."
+      }
+    },
+    "notification": {
+      "checkIn": {
+        "notSent": "Deine Antwort wurde nicht gesendet, weil dein iPhone seit dem Neustart nicht entsperrt wurde. Öffne Dravr, um sie zu senden."
+      },
+      "coachDecision": {
+        "validate": "Übernehmen",
+        "keep": "Behalten"
       }
     }
   },

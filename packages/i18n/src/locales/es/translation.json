@@ -4117,6 +4117,10 @@
         "body": "Había una sesión prevista hoy y no ha llegado nada. ¿Se hizo?",
         "title": "Hoy no se ha sincronizado nada desde {0}"
       },
+      "check_in": {
+        "title": "Check-in de la mañana",
+        "body": "¿Cómo te sientes?"
+      },
       "whats_new_published": {
         "title": "Novedades · semana {0}",
         "body": "{0}"
@@ -6451,6 +6455,15 @@
         "later": "Más tarde",
         "setAside": "Apartado · el plan de {{name}} sigue igual.",
         "publishFailed": "No se envió nada a {{name}}."
+      }
+    },
+    "notification": {
+      "checkIn": {
+        "notSent": "Tu respuesta no se envió: tu iPhone no se ha desbloqueado desde que se reinició. Abre Dravr para enviarla."
+      },
+      "coachDecision": {
+        "validate": "Validar",
+        "keep": "Mantener"
       }
     }
   },

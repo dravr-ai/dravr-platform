@@ -873,6 +873,8 @@ notifications.event.agent_message.body
 notifications.event.agent_message.title
 notifications.event.agent_updated.body
 notifications.event.agent_updated.title
+notifications.event.check_in.body
+notifications.event.check_in.title
 notifications.event.coach_physiology_set.body
 notifications.event.coach_physiology_set.title
 notifications.event.coach_plan_published.body

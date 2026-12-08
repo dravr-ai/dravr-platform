@@ -4117,6 +4117,10 @@
         "body": "Une séance était prévue aujourd’hui et rien n’est arrivé. Elle a eu lieu ?",
         "title": "Rien de synchronisé depuis {0}"
       },
+      "check_in": {
+        "title": "Check-in du matin",
+        "body": "Comment tu te sens ?"
+      },
       "whats_new_published": {
         "title": "Nouveautés · semaine {0}",
         "body": "{0}"
@@ -6451,6 +6455,15 @@
         "later": "Plus tard",
         "setAside": "Mis de côté · le plan de {{name}} reste tel quel.",
         "publishFailed": "Rien n'a été envoyé à {{name}}."
+      }
+    },
+    "notification": {
+      "checkIn": {
+        "notSent": "Ta réponse n'a pas été envoyée : ton iPhone n'a pas été déverrouillé depuis son redémarrage. Ouvre Dravr pour l'envoyer."
+      },
+      "coachDecision": {
+        "validate": "Valider",
+        "keep": "Garder"
       }
     }
   },

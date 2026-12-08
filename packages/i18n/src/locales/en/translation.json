@@ -4117,6 +4117,10 @@
         "body": "A session was planned for today and nothing has come in yet. Did it happen?",
         "title": "Nothing synced from {0} today"
       },
+      "check_in": {
+        "title": "Morning check-in",
+        "body": "How are you feeling?"
+      },
       "whats_new_published": {
         "title": "What's new · week {0}",
         "body": "{0}"
@@ -6451,6 +6455,15 @@
         "later": "Later",
         "setAside": "Set aside · {{name}}'s plan stays as it is.",
         "publishFailed": "Nothing was sent to {{name}}."
+      }
+    },
+    "notification": {
+      "checkIn": {
+        "notSent": "Your answer wasn't sent: your iPhone hasn't been unlocked since it restarted. Open Dravr to send it."
+      },
+      "coachDecision": {
+        "validate": "Approve",
+        "keep": "Keep"
       }
     }
   },
