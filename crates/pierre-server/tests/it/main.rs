@@ -541,6 +541,7 @@ mod key_rotation_test;
 mod lab_document_test;
 mod lease_token_fence_test;
 mod legal_acceptance_test;
+mod legal_gate_introspection_test;
 mod legal_gate_mcp_test;
 mod legal_gate_oauth_refresh_test;
 mod legal_gate_validate_refresh_test;

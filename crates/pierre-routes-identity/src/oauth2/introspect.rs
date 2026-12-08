@@ -15,7 +15,10 @@
 //! An access token is active while its signature, expiry, issuer and
 //! audience (any resource this server mints for) check, and:
 //! - a delegated token's consent grant stands, read exactly as `/mcp` reads
-//!   it (`ClientGrantStanding::admits_token`, the `client_grant_id` rule);
+//!   it (`ClientGrantStanding::admits_token`, the `client_grant_id` rule),
+//!   and its active account has a legal acceptance in force wherever the
+//!   door it is bound to gates one (carnet#1081): a pending or suspended
+//!   account reads as before, its status being refused where it is served;
 //! - a client-credentials token's client is still registered and unexpired.
 //!
 //! Anything else is `{"active": false}` with `health_inactive_cause`
@@ -47,6 +50,7 @@ use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
 use pierre_auth::oauth2_server::models::OAuth2Error;
 use pierre_auth::oauth2_server::step_up_echo::StepUpEcho;
 use pierre_auth::rate_limiting::OAuth2Endpoint;
+use pierre_auth::user_status::{Credential, LegalGate};
 use pierre_core::errors::AppError;
 use secrecy::ExposeSecret;
 use serde::Serialize;
@@ -64,8 +68,9 @@ enum InactiveCause {
     Revoked,
     /// The token, its grant or its client is past its expiry
     Expired,
-    /// Not a token this server issued for a resource, or one introspection
-    /// does not describe (a refresh token, a first-party session)
+    /// Not a token this server issued for a resource, one introspection
+    /// does not describe (a refresh token, a first-party session), or one
+    /// whose account owes the legal acceptance (carnet#1081)
     Unknown,
 }
 
@@ -291,7 +296,23 @@ impl OAuth2Routes {
                 .await?
                 .map_or(Ok((None, None)), Err)
         } else if claims.is_delegated() {
-            Self::grant_standing(context, &claims).await?
+            match Self::grant_standing(context, &claims).await? {
+                Ok(admitted) => {
+                    let credential = if a2a.contains(&claims.aud) {
+                        Credential::A2aGrant
+                    } else if agent_write.contains(&claims.aud) {
+                        Credential::AgentWrite
+                    } else {
+                        Credential::McpGrant
+                    };
+                    if Self::owes_legal_acceptance(context, &claims, credential).await? {
+                        Err(InactiveCause::Unknown)
+                    } else {
+                        Ok(admitted)
+                    }
+                }
+                refused => refused,
+            }
         } else {
             // A first-party session or an impersonation token: no client
             // holds it, so no resource server introspects it.
@@ -301,6 +322,29 @@ impl OAuth2Routes {
             Ok(details) => Introspection::active(claims, details),
             Err(cause) => Introspection::inactive(cause),
         })
+    }
+
+    /// Whether a delegated token, presented as `credential`, would be refused
+    /// for want of a legal acceptance where it is served: its account is
+    /// active and has none in force. Such a token reads inactive with
+    /// [`InactiveCause::Unknown`]: nothing was revoked or has expired, and it
+    /// is active again once the person accepts.
+    async fn owes_legal_acceptance(
+        context: &OAuth2Context,
+        claims: &Claims,
+        credential: Credential,
+    ) -> Result<bool, AppError> {
+        let Ok(user_id) = Uuid::parse_str(&claims.sub) else {
+            return Ok(false);
+        };
+        // SECURITY: Global lookup — introspection names no tenant context
+        let Some(user) = context.users.get_global(user_id).await? else {
+            return Ok(false);
+        };
+        let acceptances = context.database.repositories().legal_acceptances.clone();
+        LegalGate::new(acceptances)
+            .refuses_account(&user, credential)
+            .await
     }
 
     /// Whether a client-credentials token's client still stands: `None` when
