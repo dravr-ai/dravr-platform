@@ -135,6 +135,35 @@ pub enum WalkAudience {
     Room,
 }
 
+/// How a guided walk ended, as its retired marker records it.
+///
+/// The turn after a walk ends is released from the walk's rules, and what it
+/// is told depends on how the walk ended: a walk that ran out of questions had
+/// its wrap-up written by the platform in place of the agent's reply, so the
+/// athlete's last message may still be owed; a walk the athlete stopped to save
+/// a plan wrote no wrap-up, and the plan it was stopped for is already saved
+/// (carnet#2041).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WalkEnd {
+    /// The walk ran out of questions and the platform wrote its wrap-up.
+    /// Every marker retired before the field existed ended this way.
+    #[default]
+    Completed,
+    /// The athlete agreed to stop the walk so a training plan could be saved,
+    /// and `save_training_plan` ended it on the turn that saved the plan.
+    StoppedForPlanSave,
+}
+
+impl WalkEnd {
+    /// Whether this is [`Self::Completed`], the value a stored column leaves
+    /// unwritten.
+    #[must_use]
+    pub const fn is_completed(&self) -> bool {
+        matches!(self, Self::Completed)
+    }
+}
+
 /// The athlete's recent training load, computed once when a calibration
 /// interview starts and reused by every later turn.
 ///
@@ -240,6 +269,26 @@ pub struct OnboardingState {
     /// written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parked: Vec<String>,
+    /// The athlete's message on whose turn a plan save was refused while this
+    /// walk ran, the refusal telling the agent to ask whether to stop the walk
+    /// and save the plan now (carnet#2041).
+    ///
+    /// `save_training_plan` with `end_walk` stops the walk only on a turn
+    /// answering a later message of the athlete's, so the agent can neither
+    /// confirm on the turn it was refused nor stop a walk it never asked
+    /// about. The next probe the walk delivers clears it, so the agreement has
+    /// to come in the athlete's next message. Absent from rows written before
+    /// the field existed and while nothing was asked, hence `serde(default)`;
+    /// `None` is not written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save_confirmation_asked_on: Option<String>,
+    /// How the walk ended, read on a retired marker by the next turn's
+    /// release directive (carnet#2041). Meaningless while the walk runs.
+    /// Absent from rows written before the field existed, which all ended by
+    /// running out of questions, hence `serde(default)`; that default is not
+    /// written, so a running walk and a completed one store no field.
+    #[serde(default, skip_serializing_if = "WalkEnd::is_completed")]
+    pub end: WalkEnd,
 }
 
 /// How many requests one walk keeps for its end. An athlete who asked for more
@@ -276,7 +325,26 @@ impl OnboardingState {
             audience: WalkAudience::Private,
             turns_owned: 0,
             parked: Vec::new(),
+            save_confirmation_asked_on: None,
+            end: WalkEnd::Completed,
         }
+    }
+
+    /// This state recording that a plan save was refused on the turn answering
+    /// the athlete's message `message_id`, and the agent told to ask whether
+    /// to stop the walk for it.
+    #[must_use]
+    pub fn with_save_confirmation_asked(mut self, message_id: String) -> Self {
+        self.save_confirmation_asked_on = Some(message_id);
+        self
+    }
+
+    /// This state with no plan-save confirmation outstanding: the turn after
+    /// the one that asked has had its answer.
+    #[must_use]
+    pub fn without_save_confirmation(mut self) -> Self {
+        self.save_confirmation_asked_on = None;
+        self
     }
 
     /// This state with `request` kept for the end of the walk.
@@ -337,6 +405,14 @@ impl OnboardingState {
         self
     }
 
+    /// This state recording how its walk ended. The default,
+    /// [`WalkEnd::Completed`], is what [`Self::completed`] leaves.
+    #[must_use]
+    pub const fn with_end(mut self, end: WalkEnd) -> Self {
+        self.end = end;
+        self
+    }
+
     /// Whether the stored column is a guided interview that finished recently
     /// enough to still warrant the release directive.
     ///
@@ -358,6 +434,14 @@ impl OnboardingState {
     #[must_use]
     pub fn retired_flow(raw: Option<&str>) -> Option<GuidedFlow> {
         Self::retired(raw).map(|(state, _)| state.flow)
+    }
+
+    /// How a retired marker's walk ended: a walk that ran out of questions
+    /// and one the athlete stopped to save a plan are released differently.
+    /// `None` for the markers [`Self::retired_flow`] reads as `None`.
+    #[must_use]
+    pub fn retired_end(raw: Option<&str>) -> Option<WalkEnd> {
+        Self::retired(raw).map(|(state, _)| state.end)
     }
 
     /// A retired marker and its completion instant.
@@ -737,6 +821,100 @@ mod tests {
         assert!(
             !pillars_walk().to_column()?.contains("parked"),
             "a walk that parked nothing writes no list"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_row_from_before_save_confirmations_asks_nothing() -> Result<(), serde_json::Error> {
+        let state: OnboardingState =
+            serde_json::from_str(r#"{"active":true,"started_at":"","flow":"calibration"}"#)?;
+        assert_eq!(
+            state.save_confirmation_asked_on, None,
+            "bug: a row written before the field reads as having asked to stop the walk"
+        );
+        assert!(
+            !pillars_walk()
+                .to_column()?
+                .contains("save_confirmation_asked_on"),
+            "a walk that asked nothing writes no field"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_save_confirmation_survives_the_column_until_cleared() -> Result<(), serde_json::Error> {
+        let asked = pillars_walk()
+            .with_parked_request("a look at Saturday's ride")
+            .with_save_confirmation_asked("message-1".to_owned());
+        let column = asked.to_column()?;
+        let read = OnboardingState::from_column(Some(&column));
+        assert_eq!(
+            read.as_ref()
+                .and_then(|state| state.save_confirmation_asked_on.as_deref()),
+            Some("message-1"),
+            "bug: the message the confirmation was asked on is lost on the round trip"
+        );
+        assert_eq!(
+            read.map(|state| state.parked),
+            Some(vec!["a look at Saturday's ride".to_owned()]),
+            "bug: asking to stop the walk dropped what it parked"
+        );
+        assert_eq!(
+            asked.without_save_confirmation().save_confirmation_asked_on,
+            None,
+            "bug: the turn after the ask still reads as having asked"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_marker_retired_before_walk_ends_were_recorded_reads_as_completed() {
+        let retired = r#"{"active":false,"started_at":"","flow":"calibration","completed_at":"2026-12-01T20:30:00Z"}"#;
+        assert_eq!(
+            OnboardingState::retired_end(Some(retired)),
+            Some(WalkEnd::Completed),
+            "bug: a marker written before the field reads as a walk the athlete stopped"
+        );
+    }
+
+    #[test]
+    fn a_walk_stopped_for_a_plan_save_keeps_its_end_on_the_retired_marker(
+    ) -> Result<(), serde_json::Error> {
+        let running = pillars_walk().with_parked_request("a look at Saturday's ride");
+        let completed = running
+            .clone()
+            .completed("2026-12-01T20:30:00Z".to_owned())
+            .to_column()?;
+        assert!(
+            !completed.contains("\"end\""),
+            "a walk that ran out of questions writes no end, got: {completed}"
+        );
+        assert_eq!(
+            OnboardingState::retired_end(Some(&completed)),
+            Some(WalkEnd::Completed),
+            "bug: a walk that ran out of questions reads as one the athlete stopped, got: \
+             {completed}"
+        );
+
+        let stopped = running
+            .completed("2026-12-01T20:30:00Z".to_owned())
+            .with_end(WalkEnd::StoppedForPlanSave)
+            .to_column()?;
+        assert_eq!(
+            OnboardingState::retired_end(Some(&stopped)),
+            Some(WalkEnd::StoppedForPlanSave),
+            "bug: the retired marker lost that the athlete stopped the walk, got: {stopped}"
+        );
+        assert_eq!(
+            OnboardingState::retired_parked(Some(&stopped)),
+            ["a look at Saturday's ride"],
+            "bug: stopping the walk dropped what it parked"
+        );
+        assert_eq!(
+            OnboardingState::retired_end(Some(&pillars_walk().to_column()?)),
+            None,
+            "a running walk has not ended"
         );
         Ok(())
     }

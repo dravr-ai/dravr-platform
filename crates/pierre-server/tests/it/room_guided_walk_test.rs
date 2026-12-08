@@ -318,7 +318,8 @@ async fn a_bare_mcp_call_sees_the_room_walk_through_the_channel_link() -> Result
             fix.walker_tenant,
             &fix.walker_id.to_string()
         )
-        .await?,
+        .await?
+        .map(|walk| walk.flow),
         Some(GuidedFlow::Calibration),
         "with no conversation in scope, the room walk under the channel tenant must still refuse"
     );
@@ -333,7 +334,8 @@ async fn a_bare_mcp_call_sees_the_room_walk_through_the_channel_link() -> Result
             fix.coach_tenant,
             &fix.agent_id.to_string()
         )
-        .await?,
+        .await?
+        .map(|walk| walk.flow),
         None,
         "a co-member linked to the same channel is not mid-interview"
     );
@@ -358,7 +360,8 @@ async fn the_bare_mcp_scan_reaches_only_tenants_the_athlete_is_linked_under() ->
             fix.walker_tenant,
             &fix.walker_id.to_string()
         )
-        .await?,
+        .await?
+        .map(|walk| walk.flow),
         None,
         "without a channel link under the room's tenant, no scan reads that tenant"
     );
@@ -374,7 +377,8 @@ async fn the_bare_mcp_scan_reaches_only_tenants_the_athlete_is_linked_under() ->
             fix.walker_tenant,
             &fix.walker_id.to_string()
         )
-        .await?,
+        .await?
+        .map(|walk| walk.flow),
         None,
         "a link under another tenant scans that tenant, not the room's"
     );

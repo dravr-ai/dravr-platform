@@ -18,10 +18,16 @@
 //! here is the part that was always ours: which tools this turn may see, and
 //! what running one means.
 //!
+//! The executor and the listing are the turn's own: the pipeline builds one
+//! [`TurnTools`] per turn and opens the session on it, so this surface binds
+//! its executor with [`TurnTools::executor`] and lists from
+//! [`TurnTools::listing`], never from settings of its own.
+//!
 //! ## A guided walk does not change the listing
 //!
-//! Each `tools/list` is built from the registry, the turn's seat and what an
-//! admin switched off for the caller, and nothing else. A guided walk is
+//! Each `tools/list` is built from the registry and the turn's listing (its
+//! seat and what an admin switched off for the caller), read under
+//! the grant, transport and room the executor carries. A guided walk is
 //! deliberately not an input — the listing is the same whether or not one is
 //! running, so the agent's cached prefix survives a walk starting and ending
 //! (carnet#1256), and
@@ -41,10 +47,11 @@ use embacle::types::RunnerError;
 use embacle::McpToolDefinition;
 use embacle_tool_host::{ToolHost, ToolHostConfig, ToolOutcome, ToolSession, ToolSurface};
 use pierre_chat_pipeline::stages::prompt_assembly::IDENTITY_ANCHOR;
+use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
 use pierre_chat_pipeline::{McpBridgeProvider, ToolSessionTurn};
 use pierre_core::models::TenantId;
 use pierre_mcp_schema::ToolSchema;
-use pierre_tool_runtime::chat_catalogue::{self, SwitchedOff, TurnReaders};
+use pierre_tool_runtime::chat_catalogue::{self, SwitchedOff, TurnListing, TurnReaders};
 use pierre_tool_runtime::coach_seat::{MemberReads, TurnSeat};
 use pierre_tool_runtime::function_dispatch;
 use pierre_tool_runtime::protocol::{UniversalRequest, UniversalToolExecutor};
@@ -116,15 +123,15 @@ pub struct TurnToolSurface {
     /// counters because the surface cannot see the session that wraps it — not
     /// because they measure different things, and they must agree.
     calls: AtomicUsize,
-    /// Whose data the turn's tools run against. The tools the seat withholds
-    /// — the coach's own data tools on [`TurnSeat::Coach`] (carnet#742), every
-    /// write on the coach's own account on [`TurnSeat::AthleteThread`]
-    /// (carnet#1070) — are left out of the listing, and the executor this
-    /// surface calls through refuses them as well.
-    seat: TurnSeat,
-    /// What an admin switched off for the caller, left out of the listing
-    /// as the turn's declarations leave it out.
-    switched_off: SwitchedOff,
+    /// The half of the turn's offered set fixed when it starts: whose data
+    /// its tools run against, and what an admin switched off for the caller.
+    /// The tools the seat withholds — the coach's own data tools on
+    /// [`TurnSeat::Coach`] (carnet#742), every write on the coach's own
+    /// account on [`TurnSeat::AthleteThread`] (carnet#1070) — are left out of
+    /// the listing, and the executor this surface calls through refuses them
+    /// as well; what an admin switched off is left out as the turn's
+    /// declarations leave it out.
+    listing: TurnListing,
 }
 
 impl fmt::Debug for TurnToolSurface {
@@ -136,14 +143,13 @@ impl fmt::Debug for TurnToolSurface {
             .field("tenant_id", &self.tenant_id)
             .field("budget", &self.budget)
             .field("calls", &self.calls)
-            .field("seat", &self.seat)
-            .field("switched_off", &self.switched_off.len())
+            .field("listing", &self.listing)
             .finish_non_exhaustive()
     }
 }
 
 impl TurnToolSurface {
-    /// The turn's offered set (`chat_catalogue::offered_schemas`) under
+    /// The turn's offered set ([`TurnListing::schemas`]) under
     /// `member_reads`: what `tools/list` answers under the reads the topic
     /// carries when the agent lists, and, under none, the set a call's name
     /// is checked against before it runs (carnet#1511 design calls 13, 25).
@@ -160,10 +166,8 @@ impl TurnToolSurface {
             }
             Err(_) => TurnReaders::Others,
         };
-        chat_catalogue::offered_schemas(
+        self.listing.schemas(
             &self.tool_registry,
-            self.seat,
-            &self.switched_off,
             chat_catalogue::OfferedTo {
                 // The executor's transport, not the task-local: this listing
                 // runs on embacle's host task, where the turn's declaration is
@@ -187,7 +191,8 @@ impl TurnToolSurface {
         })
     }
 
-    /// Build the surface for one turn, bounded to `budget` tool calls.
+    /// Build the surface for one turn, bounded to `budget` tool calls,
+    /// listing the whole set `seat` and `switched_off` leave.
     #[must_use]
     pub const fn new(
         tool_registry: Arc<ToolRegistry>,
@@ -205,8 +210,7 @@ impl TurnToolSurface {
             tenant_id,
             budget,
             calls: AtomicUsize::new(0),
-            seat,
-            switched_off,
+            listing: TurnListing::new(seat, switched_off),
         }
     }
 }
@@ -487,7 +491,8 @@ impl HostedToolBridge {
             .ok()
     }
 
-    /// The surface one turn calls through, with its executor bound to that
+    /// The surface [`McpBridgeProvider::open_tool_session`] opens for a turn
+    /// offered the whole set it may call, with its executor bound to that
     /// turn's conversation, Guardian turn token and answering agent.
     ///
     /// Separate from [`McpBridgeProvider::open_tool_session`] because that one
@@ -497,63 +502,56 @@ impl HostedToolBridge {
     /// so it is reachable on its own.
     #[must_use]
     pub fn turn_surface(&self, turn: ToolSessionTurn<'_>) -> TurnToolSurface {
-        // The turn's own executor, carrying its conversation and Guardian turn
-        // token. This is why the signed conversation claim the old bridge put
-        // in its JWT is no longer needed: the value never leaves the process.
-        //
-        // The turn token is bound explicitly because it cannot be inherited
-        // here: `UniversalToolExecutor::new` reads it from the task-local that
-        // is only scoped around a tool body, and this runs in the pipeline
-        // task. Without it every loopback call would mint its own turn key and
-        // start from a virgin budget.
-        // The turn's own grant: the self grant for the athlete in Dravr's own
-        // surfaces, the token's scopes when a third party acts for them over
-        // A2A. Bound here for the same reason as the turn token above: this
-        // runs in the pipeline task, where there is no tool-body task-local to
-        // inherit from.
-        //
-        // The turn's transport, by contrast, IS inherited: the turn service
-        // scopes it around the whole turn (carnet#724), so `new` reads it here,
-        // and the executor carries it onto the loopback task its calls run on.
-        let executor = Arc::new(
-            UniversalToolExecutor::new(self.tool_runtime.clone())
-                .with_scopes(turn.grant.to_vec())
-                // The role the turn's catalogue was built for, so the
-                // listing below and every loopback call read one value.
-                .with_turn_role(turn.role)
-                .with_conversation_id(turn.conversation_id.to_owned())
-                // The room is read under the tenant the row is filed under,
-                // as the declarations and the names index read it.
-                .with_conversation_tenant(turn.conversation_tenant_id.as_uuid())
-                .with_turn_token(turn.turn_id.0.to_string())
-                // The agent the turn answers as, bound for the reason the
-                // turn token is: no tool-body task-local to inherit it from.
-                .with_turn_agent(turn.turn_agent_id.map(ToOwned::to_owned))
-                // The coach's seats refuse what they withhold (carnet#742,
-                // carnet#1070).
-                .with_seat(turn.seat),
-        );
-        TurnToolSurface::new(
-            self.tool_registry.clone(),
-            executor,
-            turn.user_id.to_owned(),
-            turn.tenant_id,
-            turn.budget,
-            turn.seat,
-            turn.switched_off.clone(),
-        )
+        self.surface(&TurnTools::new(
+            turn,
+            // This surface lists every tool loaded; the agents calling in load
+            // MCP tools by their own rules.
+            ToolLoading::AllLoaded,
+        ))
+    }
+
+    /// The surface the turn `tools` describes, bounded to its budget.
+    ///
+    /// Its executor is the turn's own ([`TurnTools::executor`]), carrying its
+    /// grant, role, conversation, Guardian turn token, seat and answering
+    /// agent. They are bound because none can be inherited here:
+    /// `UniversalToolExecutor::new` reads them from the task-locals scoped
+    /// around a tool body, and this runs in the pipeline task. Without the
+    /// turn token every loopback call would mint its own turn key and start
+    /// from a virgin budget. This is also why the signed conversation claim
+    /// the old bridge put in its JWT is no longer needed: the value never
+    /// leaves the process.
+    ///
+    /// The turn's transport, by contrast, IS inherited: the turn service
+    /// scopes it around the whole turn (carnet#724), so the executor reads it
+    /// here and carries it onto the loopback task its calls run on.
+    fn surface(&self, tools: &TurnTools<'_>) -> TurnToolSurface {
+        let turn = tools.turn();
+        TurnToolSurface {
+            // The turn's own listing, the one its declarations list from.
+            listing: tools.listing().clone(),
+            ..TurnToolSurface::new(
+                self.tool_registry.clone(),
+                Arc::new(tools.executor(self.tool_runtime.clone())),
+                turn.user_id.to_owned(),
+                turn.tenant_id,
+                turn.budget,
+                turn.seat,
+                turn.switched_off.clone(),
+            )
+        }
     }
 }
 
 #[async_trait]
 impl McpBridgeProvider for HostedToolBridge {
-    async fn open_tool_session(&self, turn: ToolSessionTurn<'_>) -> Option<ToolSession> {
+    async fn open_tool_session(&self, tools: &TurnTools<'_>) -> Option<ToolSession> {
         if !self.enabled {
             return None;
         }
         let host = self.host().await?;
 
-        let surface = Arc::new(self.turn_surface(turn));
+        let surface = Arc::new(self.surface(tools));
         Some(host.open_session(surface))
     }
 }

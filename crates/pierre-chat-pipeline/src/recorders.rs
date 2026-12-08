@@ -42,6 +42,11 @@ use crate::{ChatPipelineContext, TurnInput};
 /// and its subject-routed arm alike, each attempt its own row.
 pub(crate) const CAPABILITY_REASK_CALL_TYPE: &str = "reask_capability_recovery";
 
+/// `call_type` of each call of the one re-ask, with every tool loaded, of a
+/// "no tool" answer given before the agent saw its whole tool list
+/// (carnet#2041).
+pub(crate) const CAPABILITY_RETRY_CALL_TYPE: &str = "reask_capability_retry";
+
 /// `call_type` of the fact check that lists a reply's unsupported claims
 /// about a named group peer.
 pub(crate) const PEER_CLAIM_VERIFIER_CALL_TYPE: &str = "peer_claim_verifier";

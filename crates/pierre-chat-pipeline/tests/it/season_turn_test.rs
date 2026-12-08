@@ -140,7 +140,9 @@ fn the_season_directive_names_the_mode_the_topic_and_the_no_plan_clause() {
         "{text}"
     );
     assert!(
-        text.contains("Do not build, propose, or save a training plan on this turn"),
+        text.contains(
+            "Do not build, propose, or save a training plan the athlete has not asked for"
+        ),
         "the walk captures; the season is laid out by the rule after it: {text}"
     );
     assert!(!text.contains("Calibration mode"), "{text}");

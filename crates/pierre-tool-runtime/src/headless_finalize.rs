@@ -23,7 +23,8 @@ use crate::envelope_notices::merge_notice_days;
 use crate::guardian::HeadlessBlock;
 use crate::tool_execution::{headless_turn_key, parse_lenient_tool_call_blocks, run_cli_tool_loop};
 use crate::tool_loop_io::{
-    observed_tool_name, GuardianDenial, ToolLoopParams, ToolLoopResult, ToolRoundRecord,
+    observed_tool_name, GuardianDenial, ToolDiscovery, ToolLoopParams, ToolLoopResult,
+    ToolRoundRecord,
 };
 use crate::tool_loop_telemetry::millis_elapsed;
 use crate::tool_progress;
@@ -200,6 +201,9 @@ pub async fn finalize_headless_turn(
         // The ACP session reports no parameter warnings: the subprocess owns
         // the request, so there is no platform-built request to check.
         provider_warnings: Vec::new(),
+        // The loopback lists every tool loaded, and the runtime's own tool
+        // search is off: the agent saw the whole list.
+        tool_discovery: ToolDiscovery::default(),
     };
     // After any degenerate-turn retry, so a retried turn keeps what its first
     // pass raised.

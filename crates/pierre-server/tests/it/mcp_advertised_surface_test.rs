@@ -271,7 +271,8 @@ async fn a_guided_walk_leaves_tools_list_byte_identical() {
     assert_eq!(
         active_guided_flow(repos, None, None, tenant.id, &user.id.to_string())
             .await
-            .unwrap(),
+            .unwrap()
+            .map(|walk| walk.flow),
         Some(GuidedFlow::Pillars),
         "fixture bug: the walk must be active, or the listing below proves nothing"
     );

@@ -141,6 +141,14 @@ pub const PERSONA_STYLE_EDITOR_PROMPT: &str = system::PERSONA_STYLE_EDITOR;
 /// local detector can. `{{MESSAGE}}` is the message's opening excerpt.
 pub const LANGUAGE_CLASSIFICATION_PROMPT: &str = system::LANGUAGE_CLASSIFICATION;
 
+/// Appended to the system prompt of capability recovery's one tool re-ask.
+///
+/// The re-ask runs when a person's turn was answered with the capability
+/// refusal before the agent saw its whole tool list: every tool is loaded, a
+/// tool that does the job is called, and a refusal that stands gives its
+/// reason and what the agent can do instead.
+pub const CAPABILITY_RETRY_PROMPT: &str = system::CAPABILITY_RETRY;
+
 /// Instructs the call that checks a group reply's claims about one peer
 /// against the turn's evidence. `{{EVIDENCE}}`, `{{REPLY}}` and `{{PEER}}` are
 /// filled by the caller; the answer is `{"unsupported": [...]}`.

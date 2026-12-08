@@ -149,8 +149,9 @@ pub fn canonical_refusals(registry: &MessagingStringsRegistry, locale: &str) -> 
 /// Compared case-insensitively with whitespace collapsed, because a channel
 /// fold or the model's own line breaks can re-wrap the sentence without
 /// changing it. An empty sentence — a locale the catalogue does not carry —
-/// is skipped: it would otherwise be contained in every reply.
-fn carries_canonical_refusal(reply: &str, canonical_refusals: &[String]) -> bool {
+/// is skipped: it would otherwise be contained in every reply. Capability
+/// recovery reads it with the capability sentence alone (carnet#2041).
+pub(crate) fn carries_canonical_refusal(reply: &str, canonical_refusals: &[String]) -> bool {
     let normalize = |text: &str| {
         text.split_whitespace()
             .collect::<Vec<_>>()

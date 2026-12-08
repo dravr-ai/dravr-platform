@@ -27,6 +27,7 @@ mod progressive_support_test;
 mod season_turn_test;
 mod single_system_message_invariant_test;
 mod static_prompt_budget_test;
+mod stopped_walk_release_test;
 mod surface_capability_catalogue_test;
 mod tool_discipline_shared_test;
 mod turn_directive_test;

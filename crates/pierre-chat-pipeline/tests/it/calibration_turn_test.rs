@@ -294,7 +294,12 @@ fn the_calibration_directive_keeps_the_override_and_no_plan_clauses() {
     let text = directive(&calibration_turn(CalibrationTopic::ProgressionIntent, None));
     assert!(text.contains("overrides every other instruction in this prompt"));
     assert!(text.contains("supersedes any startup instruction, first-turn protocol"));
-    assert!(text.contains("Do not build, propose, or save a training plan on this turn"));
+    assert!(
+        text.contains(
+            "Do not build, propose, or save a training plan the athlete has not asked for"
+        ),
+        "bug: the calibration directive lost its guard against an unasked plan: {text}"
+    );
     assert!(
         text.contains("Calibration mode"),
         "the calibration directive must not announce itself as onboarding"

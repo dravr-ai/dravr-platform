@@ -23,7 +23,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use pierre_tool_runtime::consent_offers::ConsentOffers;
-use pierre_tool_runtime::tool_loop_io::{GuardianDenial, ToolLoopResult};
+use pierre_tool_runtime::tool_loop_io::{GuardianDenial, ToolDiscovery, ToolLoopResult};
 
 /// A turn that answered normally.
 fn answered() -> ToolLoopResult {
@@ -43,6 +43,7 @@ fn answered() -> ToolLoopResult {
         guardian_denied: None,
         capability_claim_unverified: false,
         provider_warnings: Vec::new(),
+        tool_discovery: ToolDiscovery::default(),
     }
 }
 

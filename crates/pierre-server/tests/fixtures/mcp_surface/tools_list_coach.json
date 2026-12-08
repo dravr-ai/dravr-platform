@@ -31248,6 +31248,10 @@
             "description": "Originating conversation ID for provenance.",
             "type": "string"
           },
+          "end_walk": {
+            "description": "True stops the athlete's profile walk to save this plan. Set it only after a save was refused for the walk and the athlete agreed, in their next message, to stop it.",
+            "type": "boolean"
+          },
           "goal_fact_id": {
             "description": "Existing pillar Goal fact this plan serves, when known.",
             "type": "string"
@@ -32664,7 +32668,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:96daee92d10071a67fced223f45d5f549d80ef8b9cf21ab29f2dcf237b3aadba"
+          "def_hash": "sha256:690df49977a509f75e950a168ebb2e636c10d0ce3bc1b5e79d89e1b2f3bf7bb3"
         }
       }
     },

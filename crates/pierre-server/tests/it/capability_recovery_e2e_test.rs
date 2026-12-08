@@ -1851,3 +1851,523 @@ mod capability_recovery {
         }
     }
 }
+
+/// carnet#2041: a "no tool" answer given before the agent saw its whole tool
+/// list is asked again once, with every tool loaded, before the person sees
+/// it.
+///
+/// Live 2026-12-07: a coach asked to record Strava sessions on intervals.icu,
+/// 60 of the turn's 69 tools went out deferred, one broad search returned 20
+/// read tools, and the agent answered «I can't do that with the tools I have.»
+/// without ever loading `record_session_done`.
+///
+/// The turns run on an Anthropic-led chain whose model defers, so the
+/// pipeline sends every tool outside the loaded core deferred, as production
+/// does. The model is scripted by what each request carries: the
+/// `capability_retry` prompt in its system message marks the re-ask, and the
+/// last message says which step of the loop it is. Never by a call counter:
+/// the pipeline asks a language question and runs background passes too.
+mod capability_retry {
+    use std::sync::{Arc, Mutex};
+
+    use async_trait::async_trait;
+    use embacle::types::{ToolCallRequest, ToolDefinition};
+    use futures_util::stream;
+    use pierre_chat_pipeline::{
+        CommandPersistence, InputSource, PipelineHooks, ServedTurn, SurfaceId, SurfaceProfile,
+        SurfaceRequest, TurnEnvelope, TurnOrigin, TurnRequest,
+    };
+    use pierre_config::environment::ServerConfig;
+    use pierre_contremaitre::messaging_strings::{
+        MessagingStringsRegistry, KEY_CAPABILITY_REFUSAL,
+    };
+    use pierre_core::errors::AppError;
+    use pierre_core::llm::{
+        ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, MessageRole,
+        StreamChunk, TokenUsage,
+    };
+    use pierre_core::models::{ConversationTurnId, UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON};
+    use pierre_core::permissions::scopes::OAuthScope;
+    use pierre_core::transport::Transport;
+    use pierre_llm::config::LlmChain;
+    use pierre_llm::prompts::CAPABILITY_RETRY_PROMPT;
+    use serde_json::{json, Value};
+    use uuid::Uuid;
+
+    use crate::common::{
+        create_test_server_resources_with_chat_provider_and_config, create_test_user_with_plan,
+        test_server_config,
+    };
+    use crate::helpers::language_classification::language_classification_reply;
+
+    /// A model the pipeline sends deferred tools (`chat_catalogue::defers_on`).
+    const MODEL: &str = "claude-sonnet-5-5";
+
+    /// What the person asked. Everything a session record may carry is in
+    /// it: no figure from another app reaches the write.
+    const ASK: &str = "Please log my run from December 6 on my intervals.icu calendar: \
+                       10 km in 52 minutes, felt easy.";
+
+    /// What the re-ask answers once its write came back.
+    const RECORDED: &str = "Logged on your calendar: 10 km in 52 minutes, felt easy.";
+
+    /// What a re-ask that still refuses says after the sentence.
+    const STILL_REFUSING_REASON: &str = "There is no session planned on December 6 to \
+                                         record against; tell me another day and I will log it.";
+
+    /// The catalogued capability refusal, as the English system prompt gives it.
+    fn refusal() -> String {
+        MessagingStringsRegistry::new().get(KEY_CAPABILITY_REFUSAL, "en")
+    }
+
+    /// A line of the `capability_retry` prompt: present in the re-ask's
+    /// system message and in nothing the first pass sends.
+    fn retry_marker() -> &'static str {
+        CAPABILITY_RETRY_PROMPT
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .expect("the capability_retry prompt has a first line")
+    }
+
+    /// How the first pass answers the person.
+    #[derive(Clone, Copy)]
+    enum FirstPass {
+        /// The refusal, with no search run.
+        Refuses,
+        /// The refusal, after a search that returned fewer tools than its
+        /// limit: it showed every tool it matched.
+        SearchesShortThenRefuses,
+        /// A write, then the refusal.
+        WritesThenRefuses,
+    }
+
+    /// How the re-ask answers.
+    #[derive(Clone, Copy)]
+    enum Retry {
+        /// Records the session with what the person stated, then says so.
+        Records,
+        /// The refusal again, with its reason and what it can do instead.
+        StillRefuses,
+    }
+
+    /// One coaching request as the model received it.
+    #[derive(Debug, Clone)]
+    struct Seen {
+        /// Its system message carried the `capability_retry` prompt.
+        retry: bool,
+        /// The tools that went out deferred.
+        deferred: Vec<String>,
+        /// The tools that went out loaded.
+        loaded: Vec<String>,
+    }
+
+    struct UnseenToolModel {
+        first_pass: FirstPass,
+        retry: Retry,
+        seen: Mutex<Vec<Seen>>,
+    }
+
+    impl UnseenToolModel {
+        fn new(first_pass: FirstPass, retry: Retry) -> Self {
+            Self {
+                first_pass,
+                retry,
+                seen: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn seen(&self) -> Vec<Seen> {
+            self.seen.lock().unwrap().clone()
+        }
+
+        fn retries(&self) -> Vec<Seen> {
+            self.seen().into_iter().filter(|seen| seen.retry).collect()
+        }
+    }
+
+    fn answer(
+        content: &str,
+        tool_calls: Option<Vec<ToolCallRequest>>,
+        replay_blocks: Option<Vec<Value>>,
+    ) -> ChatResponse {
+        ChatResponse {
+            replay_blocks,
+            content: content.to_owned(),
+            model: MODEL.to_owned(),
+            usage: Some(TokenUsage::new(30, 10, 40)),
+            finish_reason: Some("stop".to_owned()),
+            warnings: None,
+            tool_calls,
+        }
+    }
+
+    /// The write the person asked for, with only what they stated.
+    fn record_session_done() -> Vec<ToolCallRequest> {
+        vec![ToolCallRequest {
+            id: "call-record".to_owned(),
+            function_name: "record_session_done".to_owned(),
+            arguments: json!({
+                "event_id": "planned-2026-12-06",
+                "date": "2026-12-06",
+                "duration_minutes": 52,
+                "notes": "10 km, felt easy",
+            }),
+        }]
+    }
+
+    /// A write the first pass makes before it refuses.
+    fn remember_fact() -> Vec<ToolCallRequest> {
+        vec![ToolCallRequest {
+            id: "call-remember".to_owned(),
+            function_name: "remember_fact".to_owned(),
+            arguments: json!({
+                "kind": "preference",
+                "predicate_code": "logs_runs_on_calendar",
+                "object": "intervals.icu",
+                "confidence": 0.9,
+            }),
+        }]
+    }
+
+    /// One search that returned two tools of the five it could.
+    fn short_search() -> Vec<Value> {
+        vec![
+            json!({"type": "server_tool_use", "id": "srvtoolu_1",
+                "name": "tool_search_tool_regex", "input": {"pattern": "session", "limit": 5}}),
+            json!({"type": "tool_search_tool_result", "tool_use_id": "srvtoolu_1",
+                "content": {"type": "tool_search_tool_search_result", "tool_references": [
+                    {"type": "tool_reference", "tool_name": "get_planned_workouts"},
+                    {"type": "tool_reference", "tool_name": "query_activities"}]}}),
+        ]
+    }
+
+    #[async_trait]
+    impl LlmProvider for UnseenToolModel {
+        fn name(&self) -> &'static str {
+            "unseen_tool_mock"
+        }
+        fn display_name(&self) -> &'static str {
+            "Unseen-tool Mock LLM (capability retry e2e)"
+        }
+        fn capabilities(&self) -> LlmCapabilities {
+            LlmCapabilities::FUNCTION_CALLING | LlmCapabilities::SYSTEM_MESSAGES
+        }
+        fn default_model(&self) -> &'static str {
+            MODEL
+        }
+        fn available_models(&self) -> &[String] {
+            &[]
+        }
+
+        async fn complete(&self, request: &ChatRequest) -> Result<ChatResponse, AppError> {
+            if let Some(locale) = language_classification_reply(request) {
+                return Ok(answer(&locale, None, None));
+            }
+            // Background passes (memory extraction, judges) carry no tools.
+            let Some(tools) = request.tools.as_deref().filter(|tools| !tools.is_empty()) else {
+                return Ok(answer("[]", None, None));
+            };
+            let retry = request.messages.iter().any(|message| {
+                message.role == MessageRole::System && message.content.contains(retry_marker())
+            });
+            let (deferred, loaded): (Vec<_>, Vec<_>) =
+                tools.iter().partition(|tool| tool.defer_loading);
+            let names = |tools: Vec<&ToolDefinition>| -> Vec<String> {
+                tools.into_iter().map(|tool| tool.name.clone()).collect()
+            };
+            self.seen.lock().unwrap().push(Seen {
+                retry,
+                deferred: names(deferred),
+                loaded: names(loaded),
+            });
+            let last = request
+                .messages
+                .last()
+                .map_or("", |message| message.content.as_str());
+            Ok(if last.contains("[Tool Result for record_session_done]") {
+                answer(RECORDED, None, None)
+            } else if last.contains("[Tool Result for remember_fact]") {
+                answer(&refusal(), None, None)
+            } else if retry {
+                match self.retry {
+                    Retry::Records => answer("", Some(record_session_done()), None),
+                    Retry::StillRefuses => answer(
+                        &format!("{} {STILL_REFUSING_REASON}", refusal()),
+                        None,
+                        None,
+                    ),
+                }
+            } else {
+                match self.first_pass {
+                    FirstPass::Refuses => answer(&refusal(), None, None),
+                    FirstPass::SearchesShortThenRefuses => {
+                        answer(&refusal(), None, Some(short_search()))
+                    }
+                    FirstPass::WritesThenRefuses => answer("", Some(remember_fact()), None),
+                }
+            })
+        }
+
+        async fn complete_stream(&self, _request: &ChatRequest) -> Result<ChatStream, AppError> {
+            let chunk = StreamChunk {
+                delta: String::new(),
+                is_final: true,
+                finish_reason: Some("stop".to_owned()),
+            };
+            Ok(Box::pin(stream::iter(vec![Ok(chunk)])))
+        }
+
+        async fn health_check(&self) -> Result<bool, AppError> {
+            Ok(true)
+        }
+    }
+
+    /// One turn asking [`ASK`] of `model`, on an Anthropic-led chain whose
+    /// tools beyond the core go out deferred when `defer_tools` says so.
+    async fn turn(
+        model: UnseenToolModel,
+        defer_tools: bool,
+        origin: TurnOrigin,
+    ) -> (Arc<UnseenToolModel>, Box<TurnEnvelope>) {
+        let model = Arc::new(model);
+        let mut config = ServerConfig {
+            llm_chain: LlmChain::parse(&format!("anthropic={MODEL}")),
+            ..test_server_config()
+        };
+        config.chat_tools.defer_tools = defer_tools;
+        let provider: Arc<dyn LlmProvider> = Arc::<UnseenToolModel>::clone(&model);
+        let resources =
+            create_test_server_resources_with_chat_provider_and_config(provider, config)
+                .await
+                .unwrap();
+        let (user_id, _user, tenant_id) = create_test_user_with_plan(
+            &resources.agent.database,
+            &format!("capability-retry-{}@example.com", Uuid::new_v4()),
+            "professional",
+        )
+        .await
+        .unwrap();
+        let conversation = resources
+            .agent
+            .database
+            .repositories()
+            .chat
+            .create_conversation(
+                &user_id.to_string(),
+                tenant_id,
+                "Calendar",
+                MODEL,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let profile = SurfaceProfile::resolve(&SurfaceRequest {
+            surface: SurfaceId::Web,
+            locale: "en".to_owned(),
+            transport: None,
+            prose_contract: None,
+        });
+        let served = pierre_chat_pipeline::execute(
+            &resources.chat_pipeline_context(),
+            TurnRequest {
+                origin,
+                input_source: InputSource::Typed,
+                conversation_id: conversation.id,
+                user_id,
+                conversation_tenant_id: tenant_id,
+                tool_tenant_id: tenant_id,
+                content: ASK.to_owned(),
+                turn_id: ConversationTurnId::new(),
+                ambient_context: None,
+                quote: None,
+                channel_type: "web",
+                transport: Transport::WebApp,
+                is_direct_message: true,
+                ambient_group_fallback: false,
+                command_persistence: CommandPersistence::Always,
+                sender_id: None,
+                caller: None,
+                hooks: PipelineHooks::none(),
+                grant: OAuthScope::self_grant(),
+            },
+            &profile,
+        )
+        .await
+        .expect("the turn is served");
+        let ServedTurn::Pipeline(envelope) = served else {
+            panic!("a plain-prose turn runs the pipeline");
+        };
+        (model, envelope)
+    }
+
+    /// The incident shape: the write went out deferred, the agent never
+    /// searched and refused. The re-ask sends every tool loaded with the
+    /// retry instruction, calls `record_session_done` with what the person
+    /// stated, and its answer is the reply.
+    #[tokio::test]
+    async fn an_early_refusal_is_asked_again_and_records_what_the_person_stated() {
+        let (model, envelope) = turn(
+            UnseenToolModel::new(FirstPass::Refuses, Retry::Records),
+            true,
+            TurnOrigin::Athlete,
+        )
+        .await;
+
+        let seen = model.seen();
+        let first = seen.first().expect("the coaching turn reached the model");
+        assert!(!first.retry, "the first pass carries no retry: {seen:?}");
+        assert!(
+            first
+                .deferred
+                .iter()
+                .any(|name| name == "record_session_done"),
+            "premise: the write went out deferred on the first pass: {first:?}"
+        );
+        let retries = model.retries();
+        assert_eq!(
+            retries.len(),
+            2,
+            "one re-ask: its call to the write, then its answer to the result: {seen:?}"
+        );
+        assert!(
+            retries.iter().all(|retry| retry.deferred.is_empty()),
+            "the re-ask sends every tool loaded: {retries:?}"
+        );
+        assert!(
+            retries[0]
+                .loaded
+                .iter()
+                .any(|name| name == "record_session_done"),
+            "the write is loaded on the re-ask: {retries:?}"
+        );
+
+        let reply = &envelope.assistant.message;
+        assert!(
+            reply.content.contains(RECORDED),
+            "the re-ask's answer is the reply, got: {:?}",
+            reply.content
+        );
+        assert!(
+            !reply.content.contains(&refusal()),
+            "the early refusal never reaches the person, got: {:?}",
+            reply.content
+        );
+        assert_ne!(
+            reply.finish_reason.as_deref(),
+            Some(UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON),
+            "an answered re-ask is ordinary history"
+        );
+    }
+
+    /// A re-ask that still refuses is delivered, with its reason, and kept out
+    /// of every later prompt. It is asked once, never again.
+    #[tokio::test]
+    async fn a_reask_that_still_refuses_is_stamped() {
+        let (model, envelope) = turn(
+            UnseenToolModel::new(FirstPass::Refuses, Retry::StillRefuses),
+            true,
+            TurnOrigin::Athlete,
+        )
+        .await;
+
+        assert_eq!(model.retries().len(), 1, "one re-ask per turn");
+        let reply = &envelope.assistant.message;
+        assert!(
+            reply.content.contains(STILL_REFUSING_REASON),
+            "the re-ask's refusal, with its reason, is the reply, got: {:?}",
+            reply.content
+        );
+        assert_eq!(
+            reply.finish_reason.as_deref(),
+            Some(UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON),
+            "a refusal the platform could not stand behind never replays"
+        );
+    }
+
+    /// A turn that wrote is never asked again: a second run of its loop could
+    /// repeat the write.
+    #[tokio::test]
+    async fn no_reask_when_the_first_pass_wrote() {
+        let (model, envelope) = turn(
+            UnseenToolModel::new(FirstPass::WritesThenRefuses, Retry::Records),
+            true,
+            TurnOrigin::Athlete,
+        )
+        .await;
+
+        assert_eq!(
+            model.retries().len(),
+            0,
+            "a turn that wrote was asked again: {:?}",
+            model.seen()
+        );
+        assert!(envelope.assistant.message.content.contains(&refusal()));
+    }
+
+    /// A search that came back with fewer tools than its limit showed every
+    /// tool it matched: the agent saw the list and its refusal stands.
+    #[tokio::test]
+    async fn no_reask_after_a_search_that_came_back_short() {
+        let (model, envelope) = turn(
+            UnseenToolModel::new(FirstPass::SearchesShortThenRefuses, Retry::Records),
+            true,
+            TurnOrigin::Athlete,
+        )
+        .await;
+
+        assert_eq!(
+            model.retries().len(),
+            0,
+            "a refusal after a short search was asked again: {:?}",
+            model.seen()
+        );
+        assert!(envelope.assistant.message.content.contains(&refusal()));
+    }
+
+    /// A turn the platform composed has nobody waiting on its answer.
+    #[tokio::test]
+    async fn no_reask_on_a_platform_turn() {
+        let (model, _envelope) = turn(
+            UnseenToolModel::new(FirstPass::Refuses, Retry::Records),
+            true,
+            TurnOrigin::Platform,
+        )
+        .await;
+
+        assert!(
+            !model.seen().is_empty(),
+            "premise: the platform turn reached the model"
+        );
+        assert_eq!(
+            model.retries().len(),
+            0,
+            "a platform turn was asked again: {:?}",
+            model.seen()
+        );
+    }
+
+    /// A turn whose tools all went out loaded saw them all.
+    #[tokio::test]
+    async fn no_reask_when_every_tool_was_loaded() {
+        let (model, envelope) = turn(
+            UnseenToolModel::new(FirstPass::Refuses, Retry::Records),
+            false,
+            TurnOrigin::Athlete,
+        )
+        .await;
+
+        let seen = model.seen();
+        assert!(
+            seen.first().is_some_and(|first| first.deferred.is_empty()),
+            "premise: nothing went out deferred: {seen:?}"
+        );
+        assert_eq!(
+            model.retries().len(),
+            0,
+            "a turn that saw every tool was asked again: {seen:?}"
+        );
+        assert!(envelope.assistant.message.content.contains(&refusal()));
+    }
+}

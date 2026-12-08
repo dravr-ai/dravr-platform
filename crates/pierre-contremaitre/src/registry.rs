@@ -14,14 +14,14 @@ use pierre_core::models::CoachingPersona;
 use super::messaging_strings::DEFAULT_LOCALE;
 use pierre_llm::prompts::{
     get_coaching_persona_prompt, ADVICE_EXTRACTION_PROMPT, AGENT_GENERATION_PROMPT,
-    AGENT_RERANK_PROMPT, CASUAL_PERSONA_PROMPT, CLAIM_JUDGE_PROMPT, COACH_PERSONA_PROMPT,
-    CONVERSATION_SUMMARY_PROMPT, ENTHUSIAST_PERSONA_PROMPT, INSIGHT_GENERATION_PROMPT,
-    INSIGHT_VALIDATION_PROMPT, LANGUAGE_CLASSIFICATION_PROMPT, MCP_SERVER_INSTRUCTIONS_PROMPT,
-    MEMORY_EXTRACTION_PROMPT, MESSAGING_CONTEXT_PROMPT, OUTCOME_JUDGE_PROMPT,
-    PEER_CLAIM_VERIFIER_PROMPT, PERSONA_STYLE_EDITOR_PROMPT, PIERRE_SYSTEM_PROMPT,
-    PLATFORM_CONTRACT_PROMPT, POWER_ATHLETE_PERSONA_PROMPT, PROGRESSION_GUARDRAILS_PROMPT,
-    TOOL_DISCIPLINE_MESSAGING_PROMPT, TOOL_DISCIPLINE_PROMPT, TOOL_DISCIPLINE_SHARED_PROMPT,
-    VISUAL_BLOCKS_PROMPT,
+    AGENT_RERANK_PROMPT, CAPABILITY_RETRY_PROMPT, CASUAL_PERSONA_PROMPT, CLAIM_JUDGE_PROMPT,
+    COACH_PERSONA_PROMPT, CONVERSATION_SUMMARY_PROMPT, ENTHUSIAST_PERSONA_PROMPT,
+    INSIGHT_GENERATION_PROMPT, INSIGHT_VALIDATION_PROMPT, LANGUAGE_CLASSIFICATION_PROMPT,
+    MCP_SERVER_INSTRUCTIONS_PROMPT, MEMORY_EXTRACTION_PROMPT, MESSAGING_CONTEXT_PROMPT,
+    OUTCOME_JUDGE_PROMPT, PEER_CLAIM_VERIFIER_PROMPT, PERSONA_STYLE_EDITOR_PROMPT,
+    PIERRE_SYSTEM_PROMPT, PLATFORM_CONTRACT_PROMPT, POWER_ATHLETE_PERSONA_PROMPT,
+    PROGRESSION_GUARDRAILS_PROMPT, TOOL_DISCIPLINE_MESSAGING_PROMPT, TOOL_DISCIPLINE_PROMPT,
+    TOOL_DISCIPLINE_SHARED_PROMPT, VISUAL_BLOCKS_PROMPT,
 };
 
 /// Origin of a prompt entry in the registry.
@@ -126,6 +126,7 @@ const COMPILED_IN_SYSTEM_PROMPTS: &[(&str, &str)] = &[
     ("persona_style_editor", PERSONA_STYLE_EDITOR_PROMPT),
     ("language_classification", LANGUAGE_CLASSIFICATION_PROMPT),
     ("peer_claim_verifier", PEER_CLAIM_VERIFIER_PROMPT),
+    ("capability_retry", CAPABILITY_RETRY_PROMPT),
 ];
 
 impl PromptRegistry {
@@ -300,6 +301,13 @@ impl PromptRegistry {
     /// the caller to fill.
     pub fn peer_claim_verifier_prompt(&self) -> String {
         self.get_system_prompt("peer_claim_verifier")
+    }
+
+    /// Get the instructions appended to the turn's system prompt for the one
+    /// re-ask of a "no tool" answer given before the agent saw its whole tool
+    /// list, with every tool loaded.
+    pub fn capability_retry_prompt(&self) -> String {
+        self.get_system_prompt("capability_retry")
     }
 
     /// Get the instructions the MCP server advertises in `initialize`.

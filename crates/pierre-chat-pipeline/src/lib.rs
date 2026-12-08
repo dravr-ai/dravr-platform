@@ -739,7 +739,7 @@ async fn answer_stored_turn(
         activities_prefetched,
         tool_rounds,
         peer_blocks,
-        streams_partial_text,
+        dispatched,
     } = dispatch_stage(
         DispatchStageArgs {
             hooks,
@@ -782,7 +782,7 @@ async fn answer_stored_turn(
             guided_walk: onboarding_turn.as_ref().map(|turn| &turn.state),
             seat,
             connections: &connections,
-            streamed_to: hooks.stream_sink.as_ref().filter(|_| streams_partial_text),
+            dispatched: &dispatched,
         },
         &mut result,
         hooks,
@@ -992,6 +992,7 @@ async fn answer_stored_turn(
         ctx,
         input: &input,
         conv: &conv,
+        user_message_id: &user_message.id,
         assistant_reply: &result.content,
         assistant_message_id: &assistant_message.id,
         onboarding: onboarding_turn.as_ref(),

@@ -26,10 +26,13 @@ pub(crate) const CAS_ONBOARDING_STATE_SQL: &str = r"
     WHERE id = $2 AND tenant_id = $3
       AND onboarding_state IS NOT DISTINCT FROM $4";
 
-/// A user's onboarding states, newest activity first.
+/// A user's onboarding states in conversations they have not archived,
+/// newest activity first. `/reset` archives a thread without clearing its
+/// walk, and a walk left behind there owns no turn the athlete can take.
 pub(crate) const LIST_ONBOARDING_STATES_SQL: &str = r"
     SELECT onboarding_state
     FROM chat_conversations
     WHERE user_id = $1 AND tenant_id = $2 AND onboarding_state IS NOT NULL
+      AND archived_at IS NULL
     ORDER BY updated_at DESC
     LIMIT $3";

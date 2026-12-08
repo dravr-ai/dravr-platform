@@ -46,7 +46,7 @@ use pierre_tool_runtime::consent_offers::ConsentOffers;
 use pierre_tool_runtime::context::SUPPORT_SESSION;
 use pierre_tool_runtime::runtime::ToolRuntime;
 use pierre_tool_runtime::tool_access::CallerRole;
-use pierre_tool_runtime::tool_loop_io::ToolLoopResult;
+use pierre_tool_runtime::tool_loop_io::{ToolDiscovery, ToolLoopResult};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -201,6 +201,7 @@ fn dead_intervals_turn() -> ToolLoopResult {
         guardian_denied: None,
         capability_claim_unverified: false,
         provider_warnings: Vec::new(),
+        tool_discovery: ToolDiscovery::default(),
     }
 }
 

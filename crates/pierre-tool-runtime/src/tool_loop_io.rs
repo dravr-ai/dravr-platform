@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use pierre_llm::call_record::LlmCallRecorder;
-use pierre_llm::{ChatProvider, McpServerConfig, TokenUsage, Tool};
+use pierre_llm::{ChatProvider, ChatResponseWithTools, McpServerConfig, TokenUsage, Tool};
 use pierre_services::chat_stream::TurnEventSink;
 
 use pierre_core::errors::AppError;
@@ -34,7 +34,7 @@ use crate::consent_offers::ConsentOffers;
 use crate::envelope_notices::{merge_notice_days, NoticeDay};
 use crate::protocol::UniversalExecutor;
 use crate::registry::ToolRegistry;
-use crate::tool_loop_telemetry::accumulate_optional;
+use crate::tool_loop_telemetry::{accumulate_optional, tool_search_counts};
 
 /// One round of tool dispatch as the in-memory loop sees it.
 ///
@@ -190,8 +190,66 @@ pub struct GuardianDenial {
     pub unconfirmed: Vec<String>,
 }
 
+/// One tool search a provider ran for the agent, counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolSearchCount {
+    /// The most tools the search could return: the limit the model asked
+    /// for, else the provider's default.
+    pub limit: u64,
+    /// How many tools it returned.
+    pub found: usize,
+    /// The search failed (a malformed pattern) and returned nothing.
+    pub failed: bool,
+}
+
+impl ToolSearchCount {
+    /// Whether the search returned as many tools as it could, so tools past
+    /// its limit that matched too were never shown.
+    fn came_back_full(self) -> bool {
+        u64::try_from(self.found).unwrap_or(u64::MAX) >= self.limit
+    }
+}
+
+/// What the agent that answered a tool loop was shown of the tools it was
+/// offered (carnet#2041).
+///
+/// A deferred tool reaches the model only once a tool search finds it, so an
+/// agent that answers it has no tool for a request may never have seen the
+/// one it needed. Only the API loop sends deferred tools, and only the
+/// Anthropic API searches; every other loop reports its tools all loaded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToolDiscovery {
+    /// Some of the loop's tools went out deferred.
+    pub deferred: bool,
+    /// The tool searches of the calls the loop kept, in order.
+    pub searches: Vec<ToolSearchCount>,
+}
+
+impl ToolDiscovery {
+    /// Whether the agent may have answered without seeing every tool it was
+    /// offered: some went out deferred, and either no search of its completed
+    /// or one came back full. On 2026-12-07 one broad search returned 20 read
+    /// tools, its limit, and the agent said it had no tool for a write it had.
+    #[must_use]
+    pub fn left_tools_unseen(&self) -> bool {
+        self.deferred
+            && (self.searches.iter().all(|search| search.failed)
+                || self.searches.iter().any(|search| search.came_back_full()))
+    }
+
+    /// Fold in one call the loop kept: whether `tools` it was sent deferred
+    /// any, and the searches its `response` ran.
+    pub(crate) fn note_call(&mut self, tools: &Tool, response: &ChatResponseWithTools) {
+        self.deferred = tools
+            .function_declarations
+            .iter()
+            .any(|decl| decl.defer_loading);
+        self.searches.extend(tool_search_counts(response));
+    }
+}
+
 /// Result of running the multi-turn tool execution loop
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct ToolLoopResult {
     /// Final text content from LLM
     pub content: String,
@@ -264,6 +322,10 @@ pub struct ToolLoopResult {
     /// an image it could not see. Deduplicated, in first-seen order: a loop
     /// re-sends the same request shape every iteration.
     pub provider_warnings: Vec<String>,
+    /// What the agent that answered was shown of the tools it was offered:
+    /// capability recovery re-asks a "no tool" answer given before it saw
+    /// them all.
+    pub tool_discovery: ToolDiscovery,
 }
 
 /// The accounting a tool loop carries from iteration to iteration.
@@ -290,6 +352,8 @@ pub(crate) struct ToolLoopTally {
     pub ai_consent: ConsentOffers,
     /// Provider warnings seen so far, deduplicated in first-seen order.
     pub provider_warnings: Vec<String>,
+    /// What the calls kept so far were shown of the loop's tools.
+    pub tool_discovery: ToolDiscovery,
 }
 
 impl ToolLoopTally {
@@ -325,6 +389,7 @@ impl ToolLoopTally {
             guardian_denied: None,
             capability_claim_unverified: false,
             provider_warnings: self.provider_warnings,
+            tool_discovery: self.tool_discovery,
         }
     }
 
@@ -350,6 +415,7 @@ impl ToolLoopTally {
             guardian_denied: Some(denial),
             capability_claim_unverified: false,
             provider_warnings: self.provider_warnings,
+            tool_discovery: self.tool_discovery,
         }
     }
 
@@ -376,6 +442,7 @@ impl ToolLoopTally {
             guardian_denied: None,
             capability_claim_unverified: false,
             provider_warnings: self.provider_warnings,
+            tool_discovery: self.tool_discovery,
         }
     }
 
@@ -397,6 +464,7 @@ impl ToolLoopTally {
             guardian_denied: None,
             capability_claim_unverified: false,
             provider_warnings: self.provider_warnings,
+            tool_discovery: self.tool_discovery,
         }
     }
 
@@ -438,10 +506,12 @@ impl ToolLoopResult {
         self.finish_reason.as_deref() == Some(MAX_ITERATIONS_FINISH_REASON)
     }
 
-    /// This result, continuing a turn whose earlier rounds `prior` ran on a
-    /// tier that then failed.
+    /// This result, continuing a turn whose earlier rounds `prior` ran: on a
+    /// tier that then failed, or in a first pass capability recovery asked
+    /// again.
     ///
-    /// The answer and every exit signal are this result's; the tools that ran,
+    /// The answer, every exit signal and what the answering agent was shown
+    /// of its tools are this result's; the tools that ran,
     /// their count, the tokens spent and the warnings seen are both results'
     /// together, earlier rounds first, and so are the consents offered as
     /// switches. The activity list and the
@@ -449,7 +519,7 @@ impl ToolLoopResult {
     /// else the earlier rounds': the tail may answer from the tool results it
     /// was handed without calling the tool again.
     #[must_use]
-    pub(crate) fn after_prior(self, prior: Self) -> Self {
+    pub fn after_prior(self, prior: Self) -> Self {
         let mut tools_called = prior.tools_called;
         tools_called.extend(self.tools_called);
         let mut provider_warnings = prior.provider_warnings;
@@ -624,7 +694,10 @@ mod tests {
     use pierre_core::errors::{AppError, ErrorCode};
     use pierre_llm::TokenUsage;
 
-    use super::{GuardianDenial, HeadlessRoute, ToolLoopResult, ToolLoopTally};
+    use super::{
+        GuardianDenial, HeadlessRoute, ToolDiscovery, ToolLoopResult, ToolLoopTally,
+        ToolSearchCount,
+    };
     use crate::consent_offers::ConsentOffers;
     use crate::registry::ToolRegistry;
 
@@ -638,6 +711,7 @@ mod tests {
             envelope_days: Vec::new(),
             ai_consent: ConsentOffers::default(),
             provider_warnings: vec![warning.to_owned()],
+            tool_discovery: ToolDiscovery::default(),
         }
     }
 
@@ -661,6 +735,7 @@ mod tests {
             guardian_denied: None,
             capability_claim_unverified: false,
             provider_warnings: Vec::new(),
+            tool_discovery: ToolDiscovery::default(),
         }
     }
 
@@ -825,5 +900,77 @@ mod tests {
         assert_eq!(interrupted.content, "");
         assert!(interrupted.finish_reason.is_none());
         assert_eq!(interrupted.tools_called, ["get_activities"]);
+    }
+
+    fn search(limit: u64, found: usize, failed: bool) -> ToolSearchCount {
+        ToolSearchCount {
+            limit,
+            found,
+            failed,
+        }
+    }
+
+    fn deferred_with(searches: Vec<ToolSearchCount>) -> ToolDiscovery {
+        ToolDiscovery {
+            deferred: true,
+            searches,
+        }
+    }
+
+    /// With tools deferred, an agent that never searched, whose only search
+    /// failed, or whose search came back full may not have seen the tool it
+    /// needed (carnet#2041).
+    #[test]
+    fn deferred_tools_stay_unseen_until_a_search_comes_back_short() {
+        assert!(
+            deferred_with(Vec::new()).left_tools_unseen(),
+            "never searched"
+        );
+        assert!(
+            deferred_with(vec![search(5, 0, true)]).left_tools_unseen(),
+            "its only search failed"
+        );
+        assert!(
+            deferred_with(vec![search(20, 20, false)]).left_tools_unseen(),
+            "the 2026-12-07 search: twenty tools, its limit"
+        );
+        assert!(
+            deferred_with(vec![search(5, 2, false), search(5, 5, false)]).left_tools_unseen(),
+            "one full search is enough"
+        );
+        assert!(
+            !deferred_with(vec![search(20, 7, false)]).left_tools_unseen(),
+            "a search that came back short showed every tool it matched"
+        );
+    }
+
+    #[test]
+    fn tools_sent_loaded_are_never_unseen() {
+        let loaded = ToolDiscovery {
+            deferred: false,
+            searches: Vec::new(),
+        };
+        assert!(
+            !loaded.left_tools_unseen(),
+            "bug: an agent sent every tool loaded reads as having missed one"
+        );
+    }
+
+    /// What the agent was shown is the answering loop's: a tail sent every
+    /// tool loaded saw them all, whatever the head was sent.
+    #[test]
+    fn the_answering_loop_says_what_its_agent_was_shown() {
+        let head = ToolLoopResult {
+            tool_discovery: deferred_with(Vec::new()),
+            ..tally(&["get_activities"], None, "w").interrupted(None)
+        };
+        let tail = tally(&[], None, "w").answered("answer".to_owned(), None, None);
+
+        let merged = tail.after_prior(head);
+
+        assert!(
+            !merged.tool_discovery.left_tools_unseen(),
+            "bug: the merged result reports what the head was shown, not the answering tail"
+        );
     }
 }

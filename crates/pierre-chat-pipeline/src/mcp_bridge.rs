@@ -25,7 +25,11 @@ use pierre_tool_runtime::chat_catalogue::SwitchedOff;
 use pierre_tool_runtime::coach_seat::TurnSeat;
 use pierre_tool_runtime::tool_access::CallerRole;
 
-/// The turn a tool session is opened for.
+use crate::stages::turn_tools::TurnTools;
+use crate::turn::TurnInput;
+
+/// The turn a tool session is opened for: what a [`TurnTools`] is built from,
+/// beside the loading the turn chose.
 ///
 /// `budget` is the turn's tool-call ceiling, already resolved by
 /// `tool_budget::resolve_max_iterations`. It is passed rather than re-derived
@@ -84,17 +88,49 @@ pub struct ToolSessionTurn<'a> {
     pub role: CallerRole,
 }
 
+impl<'a> ToolSessionTurn<'a> {
+    /// The turn `input` asks, answered as `turn_agent_id` from `seat` with
+    /// `switched_off` left out, bounded to `budget` tool calls.
+    pub(crate) fn of_input(
+        input: &'a TurnInput,
+        turn_agent_id: Option<&'a str>,
+        budget: usize,
+        seat: TurnSeat,
+        switched_off: &'a SwitchedOff,
+    ) -> Self {
+        Self {
+            user_id: &input.user_id,
+            tenant_id: input.tool_tenant_id,
+            conversation_tenant_id: input.conversation_tenant_id,
+            conversation_id: &input.conversation_id,
+            // The Guardian turn key the in-process executor binds, so the
+            // agent's loopback calls land in this utterance's bucket instead
+            // of one bucket each.
+            turn_id: input.turn_id,
+            turn_agent_id,
+            budget,
+            seat,
+            switched_off,
+            grant: &input.grant,
+            role: input.role,
+        }
+    }
+}
+
 /// Opens the turn-scoped tool session an ACP-managed provider calls into.
 ///
-/// Implemented in `pierre-server`, where the tool registry and the executor
+/// Implemented in `pierre-server`, where the tool registry and the host
 /// live. Returns `None` when native tool calling is disabled or a session
 /// cannot be opened, in which case the turn proceeds with no tools rather than
 /// failing — an agent that cannot reach data should say so, not error.
 #[async_trait::async_trait]
 pub trait McpBridgeProvider: Send + Sync {
-    /// Open a session exposing this turn's tools to the agent.
+    /// Open a session exposing the turn's tool surface to the agent: its
+    /// executor built by [`TurnTools::executor`], its listing read from
+    /// [`TurnTools::listing`], so the agent lists and calls what the turn
+    /// built and nothing the session derives on its own.
     ///
     /// The caller holds the returned guard for exactly as long as the turn may
     /// legitimately call tools.
-    async fn open_tool_session(&self, turn: ToolSessionTurn<'_>) -> Option<ToolSession>;
+    async fn open_tool_session(&self, tools: &TurnTools<'_>) -> Option<ToolSession>;
 }

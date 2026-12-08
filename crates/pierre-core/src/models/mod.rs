@@ -213,7 +213,7 @@ pub use gear::{
 pub use guided_window::GuidedWindow;
 pub use onboarding::{
     CoverageMap, CoverageTarget, GuidedFlow, LoadSnapshot, OnboardingState, TopicSlug,
-    TopicVisibility, WalkAudience, COMPLETION_RELEASE_WINDOW_MINUTES, MAX_PROBE_ATTEMPTS,
+    TopicVisibility, WalkAudience, WalkEnd, COMPLETION_RELEASE_WINDOW_MINUTES, MAX_PROBE_ATTEMPTS,
 };
 pub use pillar::Pillar;
 pub use platform_post::PostPurpose;

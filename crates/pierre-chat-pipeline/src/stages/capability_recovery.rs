@@ -32,6 +32,11 @@
 //! 5. On any other failure (backpressure, service fault) the reply stands —
 //!    an honest "can't fetch right now" during a real outage must reach the
 //!    athlete.
+//!
+//! One trigger does re-enter the tool loop: a "no tool" answer given before
+//! the agent saw its whole tool list is asked again once, every tool loaded,
+//! writes allowed (`capability_retry`). It cannot double a side
+//! effect: it runs only on a turn whose first pass made no write.
 
 use std::fmt;
 use std::sync::Arc;
@@ -44,6 +49,7 @@ use super::capability_reask::{
     reask_over_partial_window, reask_while_unavailable, reask_with_verified_data,
     reask_without_data,
 };
+use super::capability_retry::{reask_with_every_tool, refused_unseen_tool, DispatchedSurface};
 use super::capability_subject::{
     apply_subject_recovery, conversation_group_id, resolve_ask_subject, AskSubject,
 };
@@ -204,10 +210,12 @@ impl fmt::Debug for CapabilityRecoveryDeps<'_> {
 /// [`super::auth_recovery::apply_auth_recovery`], so a verification fetch
 /// that fails auth-shaped lands on the same reconnect path a failed in-loop
 /// tool call does. Leaves `result` untouched unless the verification fetch
-/// settled the claim one way or the other.
-pub async fn apply_capability_recovery(
+/// settled the claim one way or the other. `dispatched` is what the turn's
+/// tool surface was built from, which a capability retry builds again.
+pub(crate) async fn apply_capability_recovery(
     deps: CapabilityRecoveryDeps<'_>,
     input: &TurnInput,
+    dispatched: &DispatchedSurface,
     result: &mut ToolLoopResult,
 ) {
     // A turn the tool loop already routed to auth recovery or the Guardian
@@ -232,6 +240,11 @@ pub async fn apply_capability_recovery(
     // nothing about what a PEER did.
     if matches!(trigger, RecoveryTrigger::UnverifiedPeerClaim) {
         apply_peer_claim_recovery(&deps, input, result, "").await;
+        return;
+    }
+
+    if matches!(trigger, RecoveryTrigger::RefusedUnseenTool) {
+        reask_with_every_tool(deps, input, dispatched, result).await;
         return;
     }
 
@@ -420,6 +433,10 @@ enum RecoveryTrigger {
     /// (carnet#1481). The re-ask keeps what the covered dates support and
     /// drops the counts and totals for the period asked.
     CountOverPartialWindow,
+    /// The reply is the catalogued capability refusal, on a person's turn
+    /// that wrote nothing, and the agent never saw its whole tool list
+    /// ([`super::capability_retry`]). Checked first: no fetch answers it.
+    RefusedUnseenTool,
 }
 
 impl RecoveryTrigger {
@@ -432,6 +449,7 @@ impl RecoveryTrigger {
             Self::UnverifiedPeerClaim => "unverified_peer_claim",
             Self::DisputedClaims => "disputed_claims",
             Self::CountOverPartialWindow => "count_over_partial_window",
+            Self::RefusedUnseenTool => "refused_unseen_tool",
         }
     }
 }
@@ -558,6 +576,9 @@ fn recovery_trigger(
     input: &TurnInput,
     result: &ToolLoopResult,
 ) -> Option<RecoveryTrigger> {
+    if refused_unseen_tool(deps, input, result) {
+        return Some(RecoveryTrigger::RefusedUnseenTool);
+    }
     if narration::contains_capability_failure(&result.content)
         || reply_denies_a_named_peer(deps, input, result)
     {

@@ -128,7 +128,11 @@ use crate::common;
 /// caller designs. `session` names `prescribe_workout`'s inline shape in one
 /// line instead of copying its nested schema, which would have cost ~2.7 KB.
 /// The tool grows by 364 bytes on the wire.
-const CATALOGUE_BUDGET_BYTES: usize = 100_050;
+///
+/// 2026-12-07: 100,050 → 100,300 for `save_training_plan`'s `end_walk`
+/// (carnet#2041), the athlete's agreement to stop their guided walk for the
+/// plan: one boolean and a two-sentence description, 212 bytes on the wire.
+const CATALOGUE_BUDGET_BYTES: usize = 100_300;
 
 /// Bytes the loaded core may take when the rest is deferred: what the model
 /// holds in context on a provider with tool search before it loads anything.
@@ -147,7 +151,11 @@ const CATALOGUE_BUDGET_BYTES: usize = 100_050;
 /// built a plan over six turns told the athlete it had no tool to write it.
 /// Its schema is the core's largest, about 13 KB. Measured 23,533 (11 of 93
 /// tools, ~10.9k estimated tokens), still under a quarter of the catalogue.
-const LOADED_PREFIX_BUDGET_BYTES: usize = 23_550;
+///
+/// 2026-12-07: 23,550 → 23,800 for `save_training_plan`'s `end_walk`
+/// (carnet#2041), the same 212 bytes the catalogue grows by: the tool is in
+/// the loaded core.
+const LOADED_PREFIX_BUDGET_BYTES: usize = 23_800;
 
 /// How far under budget the catalogue may fall before the budget follows it down.
 const RATCHET_SLACK_BYTES: usize = 4 * 1024;

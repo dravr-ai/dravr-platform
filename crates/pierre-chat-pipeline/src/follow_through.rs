@@ -136,14 +136,17 @@ async fn spawn_turn_background_learning(
 /// A withheld reply is not recorded: the athlete saw the withhold marker, not
 /// the question, nor the promise to come back to their request. Nothing to do
 /// when no guided flow owns the turn.
-async fn record_guided_flow_probe(
-    ctx: &ChatPipelineContext,
-    conv: &ConversationRecord,
-    onboarding: Option<&stages::onboarding::OnboardingTurn>,
-    parked_requests: &[String],
-    leak_replaced: bool,
-    tenant_id: TenantId,
-) {
+async fn record_guided_flow_probe(inputs: &FinishTurnInputs<'_>) {
+    let FinishTurnInputs {
+        ctx,
+        input,
+        conv,
+        onboarding,
+        parked_requests,
+        user_message_id,
+        leak_replaced,
+        ..
+    } = *inputs;
     let Some(turn) = onboarding else {
         return;
     };
@@ -151,7 +154,15 @@ async fn record_guided_flow_probe(
         info!("onboarding probe withheld; not recording it as delivered");
         return;
     }
-    stages::onboarding::record_delivered_probe(ctx, conv, turn, parked_requests, tenant_id).await;
+    stages::onboarding::record_delivered_probe(
+        ctx,
+        input,
+        conv,
+        turn,
+        parked_requests,
+        user_message_id,
+    )
+    .await;
 }
 
 /// Persist this turn's claim verdicts, now that the assistant message they
@@ -185,6 +196,9 @@ pub(crate) struct FinishTurnInputs<'a> {
     pub ctx: &'a ChatPipelineContext,
     pub input: &'a TurnInput,
     pub conv: &'a ConversationRecord,
+    /// The athlete's message the turn answers: a plan save a guided walk
+    /// refuses on this turn records its ask against it (carnet#2041).
+    pub user_message_id: &'a str,
     pub assistant_reply: &'a str,
     pub assistant_message_id: &'a str,
     pub onboarding: Option<&'a stages::onboarding::OnboardingTurn>,
@@ -220,9 +234,7 @@ pub(crate) async fn finish_turn_follow_through(inputs: FinishTurnInputs<'_>) {
         input,
         conv,
         onboarding,
-        parked_requests,
         introduction,
-        leak_replaced,
         ..
     } = inputs;
     if let Some(pending) = introduction {
@@ -236,15 +248,7 @@ pub(crate) async fn finish_turn_follow_through(inputs: FinishTurnInputs<'_>) {
     // pillar and forced kind.
     let answered = onboarding.and_then(|turn| stages::onboarding::answered_target(&turn.state));
     spawn_turn_background_learning(&inputs, answered).await;
-    record_guided_flow_probe(
-        ctx,
-        conv,
-        onboarding,
-        parked_requests,
-        leak_replaced,
-        input.conversation_tenant_id,
-    )
-    .await;
+    record_guided_flow_probe(&inputs).await;
     retire_completed_interview_marker(ctx, conv, onboarding, input.conversation_tenant_id).await;
 }
 

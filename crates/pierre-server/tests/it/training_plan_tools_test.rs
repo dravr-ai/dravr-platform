@@ -12,7 +12,8 @@ use dravr_tronc::dates::Timestamp;
 use pierre_contremaitre::TrainingCatalogueRegistry;
 use pierre_core::llm::tool_simulation::generate_tool_catalog;
 use pierre_core::models::{
-    Activity, ActivityBuilder, GuidedFlow, OnboardingState, Pillar, SportType, TenantId,
+    Activity, ActivityBuilder, AddMessageParams, GuidedFlow, GuidedWindow, OnboardingState, Pillar,
+    SportType, TenantId, WalkEnd,
 };
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::{Transport, TransportPolicy};
@@ -23,6 +24,7 @@ use pierre_services::agent_package::PackagedCatalogue;
 use pierre_services::plan_fueling::FuelingDisclosure;
 use pierre_services::training_plan_render::render_training_plan_block;
 use pierre_test_support::log_capture::{self, CapturedEvent};
+use pierre_tool_runtime::context::{TurnAsk, TURN_ASK};
 use pierre_tool_runtime::implementations::training_plans::{
     GetTrainingPlanTool, SaveTrainingPlanTool,
 };
@@ -1386,19 +1388,21 @@ async fn get_flags_goal_stale_when_the_linked_goal_is_gone() -> Result<()> {
     Ok(())
 }
 
-/// A conversation mid guided pillar walk refuses `save_training_plan` outright.
-///
-/// Every surface advertises the tool during a walk, so the cached prompt prefix
-/// survives the walk starting and ending (carnet#1256). This refusal is what
-/// keeps an interview from writing a plan (the 2026-07-24 derail): no plan is
-/// written, and the same call succeeds once the walk ends.
-#[tokio::test]
-async fn save_refuses_while_the_conversation_is_mid_profile_walk() -> Result<()> {
+/// An athlete mid guided walk, in a conversation of their own.
+struct MidWalk {
+    executor: Arc<UniversalToolExecutor>,
+    user_id: Uuid,
+    tenant_id: String,
+    tenant: TenantId,
+    conversation_id: String,
+}
+
+/// An athlete whose conversation runs `state` as its walk.
+async fn mid_walk(state: &OnboardingState) -> Result<MidWalk> {
     let executor = create_executor().await?;
     let (user_id, tenant_id) = create_test_user(&executor).await?;
     let tenant = TenantId::from_uuid(Uuid::parse_str(&tenant_id)?);
     let repos = executor.resources.repos();
-
     let conversation = repos
         .chat
         .create_conversation(
@@ -1412,58 +1416,174 @@ async fn save_refuses_while_the_conversation_is_mid_profile_walk() -> Result<()>
             None,
         )
         .await?;
-
     let activated = repos
         .chat
-        .set_conversation_onboarding_state(
-            &conversation.id,
-            Some(&OnboardingState::start_now_column(GuidedFlow::Pillars)),
-            tenant,
-        )
+        .set_conversation_onboarding_state(&conversation.id, Some(&state.to_column()?), tenant)
         .await?;
-    assert!(activated, "onboarding state should have been written");
+    assert!(activated, "fixture: the walk must be running");
+    Ok(MidWalk {
+        executor,
+        user_id,
+        tenant_id,
+        tenant,
+        conversation_id: conversation.id,
+    })
+}
 
-    // Scope the conversation the way the chat pipeline does, so the tool sees it.
-    let scoped = Arc::new(
-        UniversalExecutor::new(Arc::clone(&executor.resources))
-            .with_scopes(OAuthScope::self_grant())
-            .with_conversation_id(conversation.id.clone()),
-    );
-    let refused = scoped
+/// Store a message of the athlete's in the walk's conversation, as the chat
+/// pipeline does before a turn answers it, and return its id.
+async fn athlete_says(walk: &MidWalk, text: &str) -> Result<String> {
+    let message = walk
+        .executor
+        .resources
+        .repos()
+        .chat
+        .add_message(&AddMessageParams {
+            tenant_id: walk.tenant,
+            conversation_id: &walk.conversation_id,
+            user_id: &walk.user_id.to_string(),
+            role: "user",
+            content: text,
+            token_count: None,
+            finish_reason: None,
+            prompt_tokens: None,
+            model: None,
+            content_blocks: None,
+            transport_policy: TransportPolicy::AnyTransport,
+            channel_type: Some("web"),
+            about_user_id: None,
+            turn_attempted_write: None,
+            answered_by: None,
+            ai_consent_sources: &[],
+        })
+        .await?;
+    Ok(message.id)
+}
+
+/// The executor of a chat turn in the walk's conversation answering the
+/// athlete's stored message `message_id`, scoped the way the chat pipeline
+/// scopes one.
+fn chat_turn(walk: &MidWalk, message_id: &str) -> Arc<UniversalExecutor> {
+    let turn = format!("walk-turn-{}", Uuid::new_v4());
+    let ask = TurnAsk {
+        turn_id: turn.clone(),
+        user_message_id: Some(message_id.to_owned()),
+    };
+    TURN_ASK.sync_scope(Some(ask), || {
+        Arc::new(
+            UniversalExecutor::new(Arc::clone(&walk.executor.resources))
+                .with_scopes(OAuthScope::self_grant())
+                .with_conversation_id(walk.conversation_id.clone())
+                .with_turn_token(turn),
+        )
+    })
+}
+
+/// `full_plan_payload` with `end_walk: true`.
+fn plan_ending_the_walk() -> Value {
+    let mut payload = full_plan_payload();
+    payload["end_walk"] = json!(true);
+    payload
+}
+
+/// The walk's conversation column as stored now.
+async fn walk_column(walk: &MidWalk) -> Result<Option<String>> {
+    Ok(walk
+        .executor
+        .resources
+        .repos()
+        .chat
+        .get_conversation(
+            &walk.conversation_id,
+            &walk.user_id.to_string(),
+            walk.tenant,
+        )
+        .await?
+        .expect("the walk's conversation")
+        .onboarding_state)
+}
+
+/// Whether the athlete has a live plan.
+async fn has_plan(walk: &MidWalk) -> Result<bool> {
+    Ok(walk
+        .executor
+        .resources
+        .repos()
+        .training_plans
+        .get_active_plan(&walk.tenant_id, &walk.user_id.to_string())
+        .await?
+        .is_some())
+}
+
+/// A conversation mid guided pillar walk refuses `save_training_plan` on the
+/// athlete's turn, and asks the agent to put the question to them.
+///
+/// Every surface advertises the tool during a walk, so the cached prompt prefix
+/// survives the walk starting and ending (carnet#1256). This refusal is what
+/// keeps an interview from writing a plan nobody asked for (the 2026-07-24
+/// derail): no plan is written, the walk records the message it asked on, and
+/// the same call succeeds once the walk ends.
+#[tokio::test]
+async fn save_refuses_while_the_conversation_is_mid_profile_walk() -> Result<()> {
+    let walk = mid_walk(&OnboardingState::start(
+        Timestamp::now().to_rfc3339(),
+        GuidedFlow::Pillars,
+    ))
+    .await?;
+    let asked = athlete_says(&walk, "Can you build me a plan for Big Red?").await?;
+    let turn = chat_turn(&walk, &asked);
+
+    let refused = turn
         .execute_tool(make_request(
             "save_training_plan",
             full_plan_payload(),
-            user_id,
-            Some(&tenant_id),
+            walk.user_id,
+            Some(&walk.tenant_id),
         ))
         .await;
     let error = refused
         .expect_err("save_training_plan must be refused during the walk")
         .to_string();
     assert!(
-        error.contains("profile walk"),
-        "refusal must tell the model why, got: {error}"
+        error.contains("profile walk")
+            && error.contains("Ask them whether to stop the walk and save this plan now")
+            && error.contains("end_walk: true"),
+        "refusal must tell the model why and how the athlete confirms, got: {error}"
     );
     assert!(
-        repos
-            .training_plans
-            .get_active_plan(&tenant_id, &user_id.to_string())
-            .await?
-            .is_none(),
+        !has_plan(&walk).await?,
         "the refused save must not have written a plan"
     );
 
+    // The refusal remembers it asked, and on which message: what a later
+    // `end_walk` is measured against.
+    let column = walk_column(&walk).await?;
+    let state = OnboardingState::from_column(column.as_deref())
+        .expect("a refused save leaves the walk running");
+    assert_eq!(
+        state.save_confirmation_asked_on.as_deref(),
+        Some(asked.as_str()),
+        "the refusal must record the athlete message it asked on"
+    );
+    assert_eq!(
+        state.flow,
+        GuidedFlow::Pillars,
+        "the walk itself is unchanged"
+    );
+
     // Walk over → the identical call goes through.
-    repos
+    walk.executor
+        .resources
+        .repos()
         .chat
-        .set_conversation_onboarding_state(&conversation.id, None, tenant)
+        .set_conversation_onboarding_state(&walk.conversation_id, None, walk.tenant)
         .await?;
-    let saved = scoped
+    let saved = turn
         .execute_tool(make_request(
             "save_training_plan",
             full_plan_payload(),
-            user_id,
-            Some(&tenant_id),
+            walk.user_id,
+            Some(&walk.tenant_id),
         ))
         .await?;
     assert!(
@@ -1475,6 +1595,248 @@ async fn save_refuses_while_the_conversation_is_mid_profile_walk() -> Result<()>
         saved.result.expect("result")["goal_race"],
         "Big Red on 2026-08-08"
     );
+    Ok(())
+}
+
+/// `end_walk` is the athlete's agreement, and only a later message of theirs
+/// can carry it: not the turn the save was refused on, and not a walk the
+/// agent never asked about.
+#[tokio::test]
+async fn end_walk_on_the_turn_it_was_refused_stops_nothing() -> Result<()> {
+    let walk = mid_walk(&OnboardingState::start(
+        Timestamp::now().to_rfc3339(),
+        GuidedFlow::Pillars,
+    ))
+    .await?;
+    let asked = athlete_says(&walk, "Build me a plan for Big Red").await?;
+    let turn = chat_turn(&walk, &asked);
+
+    // Unasked: the walk never put the question, so the flag counts for nothing
+    // and this call is the one that asks.
+    let unasked = turn
+        .execute_tool(make_request(
+            "save_training_plan",
+            plan_ending_the_walk(),
+            walk.user_id,
+            Some(&walk.tenant_id),
+        ))
+        .await
+        .expect_err("end_walk on a walk that never asked must be refused")
+        .to_string();
+    assert!(
+        unasked.contains("Ask them whether to stop the walk"),
+        "an unasked end_walk is answered with the question to put, got: {unasked}"
+    );
+
+    // Same turn, now asked: the agent cannot confirm for the athlete.
+    let same_turn = turn
+        .execute_tool(make_request(
+            "save_training_plan",
+            plan_ending_the_walk(),
+            walk.user_id,
+            Some(&walk.tenant_id),
+        ))
+        .await
+        .expect_err("end_walk on the turn the save was refused must be refused")
+        .to_string();
+    assert!(
+        same_turn.contains("Only if they agree in their next message"),
+        "the refusal must send the agent back to the athlete, got: {same_turn}"
+    );
+
+    assert!(!has_plan(&walk).await?, "no plan is written into the walk");
+    let column = walk_column(&walk).await?;
+    let state =
+        OnboardingState::from_column(column.as_deref()).expect("the walk must still be running");
+    assert_eq!(
+        state.save_confirmation_asked_on.as_deref(),
+        Some(asked.as_str()),
+        "the walk still waits for the athlete's answer to the question on this message"
+    );
+    Ok(())
+}
+
+/// The athlete agrees in their next message: `end_walk` stops the walk the way
+/// every walk ends — retired, never cleared, keeping what it parked for its end
+/// (carnet#1938), its profile window closed — and the plan saves.
+#[tokio::test]
+async fn end_walk_on_the_athletes_next_message_retires_the_walk_and_saves() -> Result<()> {
+    let started_at = Timestamp::now().to_rfc3339();
+    let walk = mid_walk(
+        &OnboardingState::start(started_at.clone(), GuidedFlow::Calibration)
+            .with_parked_request("a look at Saturday's ride"),
+    )
+    .await?;
+    let repos = walk.executor.resources.repos();
+    repos
+        .profiles
+        .upsert_profile(
+            walk.user_id,
+            GuidedWindow::record_start(None, GuidedFlow::Calibration, &started_at),
+        )
+        .await?;
+
+    let asked = athlete_says(&walk, "Build me a plan for Big Red").await?;
+    chat_turn(&walk, &asked)
+        .execute_tool(make_request(
+            "save_training_plan",
+            full_plan_payload(),
+            walk.user_id,
+            Some(&walk.tenant_id),
+        ))
+        .await
+        .expect_err("the first save asks to stop the walk");
+
+    let agreed = athlete_says(&walk, "Yes, stop the questions and save it").await?;
+    let saved = chat_turn(&walk, &agreed)
+        .execute_tool(make_request(
+            "save_training_plan",
+            plan_ending_the_walk(),
+            walk.user_id,
+            Some(&walk.tenant_id),
+        ))
+        .await?;
+    assert!(
+        saved.success,
+        "the athlete agreed in their next message: the plan saves, got: {:?}",
+        saved.result
+    );
+    assert_eq!(
+        saved.result.expect("result")["goal_race"],
+        "Big Red on 2026-08-08"
+    );
+    assert!(
+        has_plan(&walk).await?,
+        "the plan is the athlete's live plan"
+    );
+
+    let column = walk_column(&walk).await?;
+    assert!(
+        OnboardingState::from_column(column.as_deref()).is_none(),
+        "the walk no longer owns the conversation, got: {column:?}"
+    );
+    assert_eq!(
+        OnboardingState::retired_flow(column.as_deref()),
+        Some(GuidedFlow::Calibration),
+        "the walk is retired, never cleared, got: {column:?}"
+    );
+    assert!(
+        OnboardingState::just_completed(column.as_deref(), Timestamp::now()),
+        "the retired marker releases the next turn from the walk's rules"
+    );
+    assert_eq!(
+        OnboardingState::retired_parked(column.as_deref()),
+        ["a look at Saturday's ride"],
+        "the request the walk parked is still owed at its end"
+    );
+    assert_eq!(
+        OnboardingState::retired_end(column.as_deref()),
+        Some(WalkEnd::StoppedForPlanSave),
+        "bug: the retired marker reads as a walk that ran out of questions, so the next turn \
+         is told its wrap-up's request is still owed and saves the plan again, got: {column:?}"
+    );
+
+    let profile = repos.profiles.get_profile(walk.user_id).await?;
+    let window = GuidedWindow::last(profile.as_ref(), GuidedFlow::Calibration)
+        .expect("the calibration window was opened");
+    assert!(
+        window.completed_at.is_some(),
+        "stopping the walk closes its profile window, got: {profile:?}"
+    );
+    Ok(())
+}
+
+/// An athlete whose walk sits in a thread `/reset` archived: archiving leaves
+/// the walk on the row.
+async fn walk_left_in_an_archived_thread() -> Result<MidWalk> {
+    let walk = mid_walk(&OnboardingState::start(
+        Timestamp::now().to_rfc3339(),
+        GuidedFlow::Pillars,
+    ))
+    .await?;
+    let archived = walk
+        .executor
+        .resources
+        .repos()
+        .chat
+        .archive_conversation(
+            &walk.conversation_id,
+            &walk.user_id.to_string(),
+            walk.tenant,
+        )
+        .await?;
+    assert!(archived, "fixture: the walk's thread is archived");
+    assert!(
+        OnboardingState::from_column(walk_column(&walk).await?.as_deref()).is_some(),
+        "fixture: archiving leaves the walk on the row, as /reset does"
+    );
+    Ok(walk)
+}
+
+/// A walk left in an archived thread holds nothing over `/mcp`, whose call
+/// has no conversation in scope and scans the athlete's conversations.
+#[tokio::test]
+async fn a_walk_in_an_archived_thread_never_refuses_a_mcp_save() -> Result<()> {
+    let walk = walk_left_in_an_archived_thread().await?;
+    let saved = walk
+        .executor
+        .execute_tool(make_request(
+            "save_training_plan",
+            full_plan_payload(),
+            walk.user_id,
+            Some(&walk.tenant_id),
+        ))
+        .await?;
+    assert!(
+        saved.success,
+        "an archived walk must not refuse a /mcp save, got: {:?}",
+        saved.error
+    );
+    assert!(has_plan(&walk).await?, "the plan is saved");
+    Ok(())
+}
+
+/// A walk left in an archived thread holds nothing over a chat turn in the
+/// thread that replaced it.
+#[tokio::test]
+async fn a_walk_in_an_archived_thread_never_refuses_a_chat_save() -> Result<()> {
+    let walk = walk_left_in_an_archived_thread().await?;
+    let next = walk
+        .executor
+        .resources
+        .repos()
+        .chat
+        .create_conversation(
+            &walk.user_id.to_string(),
+            walk.tenant,
+            "after reset",
+            "gemini-2.0-flash",
+            None,
+            None,
+        )
+        .await?;
+    let in_next = MidWalk {
+        executor: Arc::clone(&walk.executor),
+        user_id: walk.user_id,
+        tenant_id: walk.tenant_id.clone(),
+        tenant: walk.tenant,
+        conversation_id: next.id,
+    };
+    let asked = athlete_says(&in_next, "Build me a plan for Big Red").await?;
+    let saved = chat_turn(&in_next, &asked)
+        .execute_tool(make_request(
+            "save_training_plan",
+            full_plan_payload(),
+            walk.user_id,
+            Some(&walk.tenant_id),
+        ))
+        .await?;
+    assert!(
+        saved.success,
+        "an archived walk must not refuse a chat save, got: {:?}",
+        saved.error
+    );
+    assert!(has_plan(&walk).await?, "the plan is saved");
     Ok(())
 }
 
@@ -2214,8 +2576,9 @@ async fn save_refuses_mid_walk_even_with_no_conversation_in_scope() -> Result<()
         .expect_err("an MCP-direct save must be refused during the walk")
         .to_string();
     assert!(
-        error.contains("profile walk"),
-        "refusal must tell the model why, got: {error}"
+        error.contains("profile walk") && !error.contains("end_walk"),
+        "refusal must tell the model why, and offer no way to stop the walk over MCP, \
+         got: {error}"
     );
     // The payload names its agent, and with no conversation in scope that
     // argument is the slug the plan would be saved under — so that is the slug
@@ -2227,6 +2590,51 @@ async fn save_refuses_mid_walk_even_with_no_conversation_in_scope() -> Result<()
             .await?
             .is_none(),
         "the refused save must not have written a plan"
+    );
+
+    // An MCP client never stops an athlete's chat walk, not even one whose
+    // chat already asked the athlete to stop it.
+    let asked_in_chat = OnboardingState::start(Timestamp::now().to_rfc3339(), GuidedFlow::Pillars)
+        .with_save_confirmation_asked(Uuid::new_v4().to_string())
+        .to_column()?;
+    repos
+        .chat
+        .set_conversation_onboarding_state(&conversation.id, Some(&asked_in_chat), tenant)
+        .await?;
+    let mut ending = full_plan_payload();
+    ending["end_walk"] = json!(true);
+    let end_over_mcp = executor
+        .execute_tool(make_request(
+            "save_training_plan",
+            ending,
+            user_id,
+            Some(&tenant_id),
+        ))
+        .await
+        .expect_err("end_walk over MCP must be refused with the save")
+        .to_string();
+    assert!(
+        end_over_mcp.contains("profile walk"),
+        "end_walk over MCP is refused as the save is, got: {end_over_mcp}"
+    );
+    let still = repos
+        .chat
+        .get_conversation(&conversation.id, &user_id.to_string(), tenant)
+        .await?
+        .expect("the walk's conversation")
+        .onboarding_state;
+    assert_eq!(
+        still.as_deref(),
+        Some(asked_in_chat.as_str()),
+        "end_walk over MCP must leave the athlete's walk exactly as it was"
+    );
+    assert!(
+        repos
+            .training_plans
+            .get_active_plan(&tenant_id, &user_id.to_string())
+            .await?
+            .is_none(),
+        "end_walk over MCP must not have written a plan"
     );
 
     // A finished interview is not an active one: the marker the release

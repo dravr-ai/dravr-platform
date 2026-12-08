@@ -347,6 +347,10 @@ pub mod personas;
 /// reaches the athlete verbatim instead of paraphrased.
 pub mod intake;
 
+/// Ending a guided walk, the one way: retired by compare-and-set, its profile
+/// window closed, whether it ran out of questions or the athlete stopped it.
+pub mod walk_end;
+
 /// Plan-save ramp check — the opening week against the athlete's real load.
 pub mod ramp_check;
 

@@ -38,6 +38,9 @@ mod capability_reask;
 /// Capability-failure recovery: verify a "my data access is broken" claim
 /// with a real fetch, then re-ask with the data or route to re-auth.
 pub mod capability_recovery;
+/// Capability recovery's one re-ask, with every tool loaded, of a "no tool"
+/// answer given before the agent saw its whole tool list (carnet#2041).
+pub(crate) mod capability_retry;
 /// Subject-routed capability recovery: an ask about a roster peer is
 /// adjudicated with that peer's data, never the requester's.
 pub mod capability_subject;
@@ -119,6 +122,8 @@ pub mod turn_clock;
 mod turn_evidence;
 /// Post-turn memory extraction, recorded before it runs
 pub mod turn_extraction;
+/// A turn's tool surface, built once: its executor, its offered set, which tools load.
+pub mod turn_tools;
 /// The unit system the reader writes in (prompt stage 7b.1).
 pub mod units;
 #[cfg(feature = "tools-verification")]

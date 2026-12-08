@@ -19,10 +19,13 @@ use pierre_llm::{ChatMessage, ChatProvider, ChatResponseWithTools, MessageRole};
 use serde_json::Value;
 use tracing::{info, warn};
 
-use crate::tool_loop_io::ToolLoopParams;
+use crate::tool_loop_io::{ToolLoopParams, ToolSearchCount};
 
 /// Log target of the wire-shape line, which a log-based metric selects on.
 const WIRE_SHAPE_LOG_TARGET: &str = "pierre_tool_runtime::tool_execution";
+
+/// The most tools a search that names no limit returns: Anthropic's default.
+const DEFAULT_TOOL_SEARCH_LIMIT: u64 = 5;
 
 /// Name of the provider to attribute a completed call to.
 ///
@@ -219,6 +222,23 @@ fn log_tool_searches(
             "tool loop iteration: tool search ran"
         );
     }
+}
+
+/// Each tool search `response` ran, counted: how many tools it could return
+/// and how many it did. What the tool loop keeps of the searches it logs
+/// ([`crate::tool_loop_io::ToolDiscovery`]).
+pub(crate) fn tool_search_counts(response: &ChatResponseWithTools) -> Vec<ToolSearchCount> {
+    response
+        .replay_blocks
+        .as_deref()
+        .map_or_default(tool_searches)
+        .into_iter()
+        .map(|search| ToolSearchCount {
+            limit: search.limit.unwrap_or(DEFAULT_TOOL_SEARCH_LIMIT),
+            found: search.found.len(),
+            failed: search.error_code.is_some(),
+        })
+        .collect()
 }
 
 /// The tool searches among `blocks`, each paired with its result by the
@@ -422,6 +442,46 @@ mod tests {
                     error_code: Some("invalid_tool_input"),
                 },
             ]
+        );
+    }
+
+    /// What the loop keeps of each search: its cap, the default five when the
+    /// model named none, how many tools came back, and whether it failed.
+    #[test]
+    fn each_search_is_counted_against_its_own_limit() {
+        let response = ChatResponseWithTools {
+            replay_blocks: Some(two_searches()),
+            content: None,
+            function_calls: None,
+            model: "claude-sonnet-5-5".to_owned(),
+            usage: None,
+            finish_reason: None,
+            warnings: None,
+        };
+        assert_eq!(
+            tool_search_counts(&response),
+            vec![
+                ToolSearchCount {
+                    limit: 3,
+                    found: 2,
+                    failed: false,
+                },
+                ToolSearchCount {
+                    limit: DEFAULT_TOOL_SEARCH_LIMIT,
+                    found: 0,
+                    failed: true,
+                },
+            ],
+            "bug: a search is not counted against its own limit, or the default one"
+        );
+        let plain = ChatResponseWithTools {
+            replay_blocks: None,
+            ..response
+        };
+        assert_eq!(
+            tool_search_counts(&plain),
+            Vec::new(),
+            "bug: a response that ran no search is counted as having run one"
         );
     }
 

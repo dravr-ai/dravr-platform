@@ -10,10 +10,11 @@
 //! chat-callable tools, less what the turn's seat withholds and what an
 //! admin switched off for the caller ([`SwitchedOff`]). The declarations,
 //! the prompt's names index and the loopback listing all read it, so none of
-//! them names a tool another leaves out. [`declarations`] turns a set into the
-//! function declarations a turn sends, [`build_mcp_tools`] does so for the
-//! whole chat-callable set, and [`measure_catalogue`] sizes either as the
-//! provider receives it.
+//! them names a tool another leaves out. [`TurnListing`] holds the half of it
+//! fixed when the turn starts. [`declarations`] turns a set into the function
+//! declarations a turn sends, [`build_mcp_tools`] does so for the whole
+//! chat-callable set, and [`measure_catalogue`] sizes either as the provider
+//! receives it.
 //!
 //! ## Deferred loading
 //!
@@ -77,6 +78,8 @@ use dravr_tronc::mcp::canonical::to_canonical_value;
 
 mod held;
 pub use held::{held_after_member_reads, HeldWrites};
+mod listing;
+pub use listing::TurnListing;
 
 /// Hex characters of the SHA-256 kept as the catalogue digest
 const DIGEST_HEX_LEN: usize = 16;

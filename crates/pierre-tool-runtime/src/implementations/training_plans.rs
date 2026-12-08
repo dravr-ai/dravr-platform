@@ -73,8 +73,8 @@ use super::training_plan_drafts::{draft_section, save_into_draft, DraftSave};
 use super::training_plan_push::{calendar_block, own_pending_send, SendBlocked};
 use super::training_plan_rails::{run_live_plan_rails, LivePlanWrite};
 use super::training_plan_schema::{
-    athlete_prop, outline_schema, parse_payload_part, replace_season_prop, string_prop,
-    unknown_argument_keys, weeks_schema,
+    athlete_prop, end_walk_prop, outline_schema, parse_payload_part, replace_season_prop,
+    string_prop, unknown_argument_keys, weeks_schema,
 };
 use super::training_plan_state::plan_state_block;
 use super::training_plan_vision::{
@@ -95,7 +95,7 @@ use dravr_tronc::mcp::schema::{Tool, ToolResponse};
 use dravr_tronc::mcp::tool::{McpTool, ToolCapabilities, ToolContext};
 use pierre_core::errors::{AppError, AppResult};
 
-use crate::implementations::guided_flow::{active_guided_flow, flow_refuses_plan_save};
+use crate::implementations::guided_flow::{active_guided_flow, plan_save_under_walk};
 use pierre_mcp_schema::PropertySchema;
 use pierre_tools_core::ToolResult;
 
@@ -585,6 +585,7 @@ impl McpTool<dyn ToolRuntime> for SaveTrainingPlanTool {
         );
         properties.insert("outline".to_owned(), outline_schema());
         properties.insert("replace_season".to_owned(), replace_season_prop());
+        properties.insert("end_walk".to_owned(), end_walk_prop());
         properties.insert("weeks".to_owned(), weeks_schema());
         properties.insert(
             "goal_fact_id".to_owned(),
@@ -635,6 +636,13 @@ impl McpTool<dyn ToolRuntime> for SaveTrainingPlanTool {
             // season whoever laid it and has nothing to replace.
             let replace_season = args
                 .get("replace_season")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            // The agent's word that the athlete agreed to stop their guided
+            // walk for this plan; `plan_save_under_walk` decides whether it
+            // counts.
+            let end_walk = args
+                .get("end_walk")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
 
@@ -711,16 +719,18 @@ impl McpTool<dyn ToolRuntime> for SaveTrainingPlanTool {
             let tenant_id = tenant.to_string();
             let user_id = scope.user_id.to_string();
 
-            // The guard that keeps an interview from writing a plan. Every
-            // surface advertises this tool during a walk too, so the cached
-            // prompt prefix survives the walk starting and ending
-            // (carnet#1256); the walk directive tells the model not to call
-            // it, and this refuses the call when it does. A call over the
+            // The guard that keeps an interview from writing a plan nobody
+            // asked for (the 2026-07-24 derail). Every surface advertises this
+            // tool during a walk too, so the cached prompt prefix survives the
+            // walk starting and ending (carnet#1256); the walk directive tells
+            // the model to save only a plan the athlete asks for, and this
+            // refuses the call until the athlete agrees, in a later message,
+            // to stop the walk for it (carnet#2041). A call over the
             // native-MCP path carries no conversation, so the walk is resolved
-            // from the athlete there (see `active_guided_flow`) and the refusal
-            // holds on every surface, including a direct MCP call. Self scope
-            // only: an agent saving for an athlete is not inside that
-            // athlete's profile walk.
+            // from the athlete there (see `active_guided_flow`) and the
+            // refusal holds on every surface, including a direct MCP call,
+            // which never stops a walk. Self scope only: an agent saving for
+            // an athlete is not inside that athlete's profile walk.
             // Asks the walk, not merely whether one is running: an interview
             // must not write a plan, and a walk whose purpose is to write one
             // must be allowed to.
@@ -732,12 +742,15 @@ impl McpTool<dyn ToolRuntime> for SaveTrainingPlanTool {
                 &user_id,
             )
             .await?;
-            if scope.acting_for().is_none() && walk.is_some_and(flow_refuses_plan_save) {
-                return Err(AppError::invalid_input(
-                    "this conversation is building the athlete's profile one topic at a time — \
-                     finish the profile walk before saving a training plan",
-                ));
-            }
+            let walk_stop = if scope.acting_for().is_some() {
+                None
+            } else {
+                let asked_on = context
+                    .turn_ask
+                    .as_ref()
+                    .and_then(|ask| ask.user_message_id.as_deref());
+                plan_save_under_walk(repos, walk, asked_on, end_walk, &user_id).await?
+            };
 
             // The athlete's one season, read once: whether this writer may lay
             // an outline over it, and the phases a weeks-only save indexes.
@@ -906,6 +919,14 @@ impl McpTool<dyn ToolRuntime> for SaveTrainingPlanTool {
                 phases: &o.phases,
                 source_conversation_id: conversation_id.as_deref(),
             });
+
+            // The athlete agreed to stop their walk for this plan: it ends
+            // here, past every check this call makes before writing and ahead
+            // of its first write, so a payload refused above never leaves the
+            // walk stopped and no plan is written into a running one.
+            if let Some(stop) = walk_stop {
+                stop.stop(repos).await?;
+            }
 
             // A coach's save lands in their draft: the athlete's season, their
             // goal fact and their calendar are untouched until the coach

@@ -38,6 +38,7 @@ use crate::recorders::{
     turn_call_recorder, CAPABILITY_REASK_CALL_TYPE, PEER_CLAIM_VERIFIER_CALL_TYPE,
 };
 use crate::stages;
+use crate::stages::capability_retry::DispatchedSurface;
 use crate::stages::dead_connection::{offer_deps, TurnConnections};
 use crate::stages::envelope_notice::notice_reader;
 use crate::stages::peer_grounding::PeerGroundingBlock;
@@ -74,9 +75,10 @@ pub(crate) struct RecoveryAndPostProcessInputs<'a> {
     /// The athlete's dead connections, as read when the turn started: the
     /// reply offers the reconnect whatever the model did.
     pub connections: &'a TurnConnections,
-    /// The sink the tool loop streamed the draft reply to, when it streamed
-    /// one: a stage that replaces the draft takes the streamed text back there.
-    pub streamed_to: Option<&'a TurnEventSink>,
+    /// How dispatch built and ran the turn's tool surface: whether a draft
+    /// streamed to the turn's sink, which a stage that replaces the draft
+    /// takes back there, and what capability recovery's re-ask builds again.
+    pub dispatched: &'a DispatchedSurface,
 }
 
 /// The draft reply the tool loop streamed, while it may still be on screen.
@@ -128,40 +130,30 @@ pub(crate) async fn run_recovery_and_post_process(
         guided_walk,
         seat,
         connections,
-        streamed_to,
+        dispatched,
     } = inputs;
-    let mut draft = StreamedDraft { sink: streamed_to };
+    let mut draft = StreamedDraft {
+        sink: hooks
+            .stream_sink
+            .as_ref()
+            .filter(|_| dispatched.streams_partial_text),
+    };
     // The loop settled, so its findings left the store for `result`, which a
     // stop from here on drops with the turn: the stop reads them off the
     // turn's handle instead (carnet#1519). Nothing between the settle and this
     // line yields on a surface with a stop control — its stage events go out
     // on a channel send — so no stop lands while the findings are in neither.
     turn_stop::tool_loop_settled(hooks, &result.envelope_days);
-    // The notice writes a pace in the units the reply's reader reads, by the
-    // rule the prompt's units section follows; read only when a day warns.
-    let notice_units = if result
-        .envelope_days
-        .iter()
-        .any(|day| !day.findings.is_empty())
-    {
-        stages::units::reader_units(
-            &ctx.repos,
-            parse_uuid(&input.user_id).unwrap_or_default(),
-            conv.group_id.is_some(),
-        )
-        .await
-    } else {
-        UnitSystem::Metric
-    };
-    // The two returns below carry platform text in the model's place; this
+    let mut notice_units = notice_units_for(ctx, input, conv, &result.envelope_days).await;
+    // The returns below carry platform text in the model's place; this
     // turn's writes still went through, so each carries the envelope notice
     // (D3: every edit earns its warning).
-    let notice_alone = |days: &[NoticeDay]| {
+    let notice_alone = |days: &[NoticeDay], units: UnitSystem| {
         stages::envelope_notice::notice_only_blocks(
             &ctx.messaging_strings_registry,
             &profile.locale,
             notice_reader(conv),
-            notice_units,
+            units,
             days,
         )
     };
@@ -171,28 +163,29 @@ pub(crate) async fn run_recovery_and_post_process(
     // Every tool loop checks the Guardian's signal before the auth trip, so a
     // batch that raised both returns the block, and the turn carries one block at
     // most: its first (`headless_finalize::settle_turn_signals`).
-    if stages::guardian_denied::apply_guardian_denied(
-        &ctx.messaging_strings_registry,
-        ctx.tool_runtime.tool_registry(),
-        &profile.locale,
-        result,
-    ) {
+    let guardian_reply = |result: &mut ToolLoopResult, units: UnitSystem| {
+        stages::guardian_denied::apply_guardian_denied(
+            &ctx.messaging_strings_registry,
+            ctx.tool_runtime.tool_registry(),
+            &profile.locale,
+            result,
+        )
+        .then(|| stages::post_process::PostProcessedReply {
+            content: mem::take(&mut result.content),
+            #[cfg(feature = "tools-verification")]
+            pending_verdicts: Vec::new(),
+            content_blocks: notice_alone(&result.envelope_days, units),
+            leak_replaced: false,
+            identity_leak: None,
+            verdict_chips: Vec::new(),
+            offers: ModelOffers::default(),
+            parked_requests: Vec::new(),
+            provider_stop: ProviderStop::Complete,
+        })
+    };
+    if let Some(reply) = guardian_reply(result, notice_units) {
         draft.take_back();
-        return (
-            stages::post_process::PostProcessedReply {
-                content: mem::take(&mut result.content),
-                #[cfg(feature = "tools-verification")]
-                pending_verdicts: Vec::new(),
-                content_blocks: notice_alone(&result.envelope_days),
-                leak_replaced: false,
-                identity_leak: None,
-                verdict_chips: Vec::new(),
-                offers: ModelOffers::default(),
-                parked_requests: Vec::new(),
-                provider_stop: ProviderStop::Complete,
-            },
-            None,
-        );
+        return (reply, None);
     }
 
     // Capability-failure verification: a reply claiming broken data access is
@@ -223,12 +216,25 @@ pub(crate) async fn run_recovery_and_post_process(
             verifier_recorder: &verifier_recorder,
         },
         input,
+        dispatched,
         result,
     )
     .await;
     let recovery_replaced_reply = result.content != content_before_recovery;
     if recovery_replaced_reply {
         draft.take_back();
+        // A replaced reply may come from a capability retry, which ran the
+        // tool loop again: what its writes reported joins what a stop reads,
+        // and a day one of them warns on is written in the reader's units,
+        // which the first pass, having written nothing, never read.
+        turn_stop::tool_loop_settled(hooks, &result.envelope_days);
+        notice_units = notice_units_for(ctx, input, conv, &result.envelope_days).await;
+    }
+    // ... and the Guardian may block one of its calls, as it may the first
+    // pass's.
+    if let Some(reply) = guardian_reply(result, notice_units) {
+        draft.take_back();
+        return (reply, None);
     }
 
     let recovery =
@@ -245,7 +251,7 @@ pub(crate) async fn run_recovery_and_post_process(
                 content: mem::take(&mut result.content),
                 #[cfg(feature = "tools-verification")]
                 pending_verdicts: Vec::new(),
-                content_blocks: notice_alone(&result.envelope_days),
+                content_blocks: notice_alone(&result.envelope_days, notice_units),
                 leak_replaced: false,
                 identity_leak: None,
                 verdict_chips: Vec::new(),
@@ -326,4 +332,25 @@ pub(crate) async fn run_recovery_and_post_process(
         draft.take_back();
     }
     (post_processed, reconnect)
+}
+
+/// The units an envelope notice over `days` writes a pace in: the reply's
+/// reader's, by the rule the prompt's units section follows. Read only when a
+/// day warns; a notice with nothing to warn about writes no pace.
+async fn notice_units_for(
+    ctx: &ChatPipelineContext,
+    input: &TurnInput,
+    conv: &ConversationRecord,
+    days: &[NoticeDay],
+) -> UnitSystem {
+    if days.iter().any(|day| !day.findings.is_empty()) {
+        stages::units::reader_units(
+            &ctx.repos,
+            parse_uuid(&input.user_id).unwrap_or_default(),
+            conv.group_id.is_some(),
+        )
+        .await
+    } else {
+        UnitSystem::Metric
+    }
 }

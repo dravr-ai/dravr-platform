@@ -97,6 +97,9 @@ pub(crate) async fn run_api_tool_loop(
     for iteration in 0..params.max_iterations {
         let response =
             iteration_response(params, llm_messages, iteration, &mut spend, &mut tally).await?;
+        // Only a response the loop keeps: a discarded one's searches never
+        // reach a later call, so they loaded nothing the answer could use.
+        tally.tool_discovery.note_call(params.tools, &response);
 
         // Check for function calls
         if let Some(ref function_calls) = response.function_calls {
@@ -989,6 +992,21 @@ pub(crate) fn headless_turn_key(params: &ToolLoopParams<'_>) -> Option<TurnKey> 
         .executor
         .turn_token()
         .map(|token| TurnKey::new(Some(params.tenant_id.as_uuid()), token))
+}
+
+/// Whether a consequential call reached the Guardian's gate under `params`' turn.
+///
+/// It is all a loop that failed leaves of a write it made before failing, so
+/// its caller still knows sending the question again could repeat it.
+#[must_use]
+pub fn turn_attempted_write(params: &ToolLoopParams<'_>) -> bool {
+    headless_turn_key(params).is_some_and(|key| {
+        params
+            .executor
+            .resources
+            .guardian_turns()
+            .write_attempted(&key)
+    })
 }
 
 #[cfg(test)]

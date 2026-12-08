@@ -155,7 +155,7 @@ mod tests {
     use pierre_tool_runtime::consent_offers::ConsentOffers;
     use pierre_tool_runtime::implementations::connection::DisconnectProviderTool;
     use pierre_tool_runtime::registry::ToolRegistry;
-    use pierre_tool_runtime::tool_loop_io::{GuardianDenial, ToolLoopResult};
+    use pierre_tool_runtime::tool_loop_io::{GuardianDenial, ToolDiscovery, ToolLoopResult};
 
     use super::apply_guardian_denied;
 
@@ -176,6 +176,7 @@ mod tests {
             guardian_denied: denied,
             capability_claim_unverified: false,
             provider_warnings: Vec::new(),
+            tool_discovery: ToolDiscovery::default(),
         }
     }
 

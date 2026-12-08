@@ -203,6 +203,7 @@ fn test_manifest_round_trip() {
 const MANIFEST_SYSTEM_PROMPT_KEYS: &[&str] = &[
     "advice_extraction",
     "agent_rerank",
+    "capability_retry",
     "claim_judge",
     "coach_generation",
     "conversation_summary",

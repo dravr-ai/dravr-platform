@@ -727,8 +727,10 @@ pub trait ChatRepository: Send + Sync {
         tenant_id: TenantId,
     ) -> AppResult<bool>;
 
-    /// The raw `onboarding_state` JSON of this user's conversations that carry
-    /// one, newest-updated first, capped at `limit`.
+    /// The raw `onboarding_state` JSON of this user's unarchived conversations
+    /// that carry one, newest-updated first, capped at `limit`. An archived
+    /// thread's walk is left out: `/reset` archives a thread without clearing
+    /// it, and a walk the athlete abandoned that way must not hold anything.
     ///
     /// Keyed on the athlete rather than one conversation, because a `tools/call` arriving on the
     /// `/mcp` endpoint has no conversation in scope and the guided-flow write guard still has to

@@ -196,7 +196,8 @@ async fn a_guided_walk_leaves_the_listing_unchanged() {
             &user_id.to_string()
         )
         .await
-        .expect("walk lookup"),
+        .expect("walk lookup")
+        .map(|walk| walk.flow),
         Some(GuidedFlow::Pillars),
         "fixture bug: the walk must be active, or the listing below proves nothing"
     );

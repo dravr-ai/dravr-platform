@@ -58,7 +58,7 @@ use pierre_core::models::{
     AddMessageParams, CalibrationTopic, ConnectionType, ConversationRecord, ConversationTurnId,
     CoverageTarget, Dossier, DossierFact, GuidedFlow, MessageRecord, OnboardingState,
     PersistedAction, PersistedReplyBlock, Pillar, SeasonTopic, TenantId, TopicVisibility,
-    WalkAudience, MAX_PROBE_ATTEMPTS,
+    WalkAudience, WalkEnd, MAX_PROBE_ATTEMPTS,
 };
 use pierre_database::repositories::training_plans::PlanAuthor;
 use pierre_database::repositories::{
@@ -1201,6 +1201,11 @@ async fn a_walk_that_ends_hands_what_it_parked_to_the_release() {
         OnboardingState::retired_parked(column),
         [PARKED_PLAN, PARKED_ANALYSIS],
         "the retired marker still holds every request, oldest first"
+    );
+    assert_eq!(
+        OnboardingState::retired_end(column),
+        Some(WalkEnd::Completed),
+        "bug: a walk that ran out of questions reads as one the athlete stopped"
     );
     assert!(
         onboarding::release_directive(column).contains(&format!("\"{PARKED_PLAN}\"")),

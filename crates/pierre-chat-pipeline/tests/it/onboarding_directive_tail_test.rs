@@ -70,11 +70,15 @@ fn directive_claims_precedence_over_an_agent_turn_one_protocol() {
 fn directive_forbids_plan_work_and_prefers_going_deeper() {
     let text = directive_for(CoverageTarget::Pillar(Pillar::TrainingAndMovement));
 
-    // The exact failure to prevent: a plan, or a "Hypothèses :" assumption block
-    // standing in for one, instead of the next pillar question.
+    // The exact failure to prevent: a plan nobody asked for, or a
+    // "Hypothèses :" assumption block standing in for one, instead of the next
+    // pillar question. A plan the athlete asks for may stop the walk once they
+    // agree (carnet#2041); `save_training_plan` holds that line.
     assert!(
-        text.contains("Do not build, propose, or save a training plan on this turn"),
-        "directive must forbid plan work for the turn, got: {text}"
+        text.contains(
+            "Do not build, propose, or save a training plan the athlete has not asked for"
+        ),
+        "directive must forbid unasked plan work, got: {text}"
     );
     assert!(
         text.contains("do not list assumptions in place of one"),

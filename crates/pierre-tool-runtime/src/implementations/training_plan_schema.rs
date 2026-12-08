@@ -57,6 +57,20 @@ pub(super) fn replace_season_prop() -> PropertySchema {
     }
 }
 
+/// The `end_walk` property of `save_training_plan`: the athlete's agreement to
+/// stop their guided walk for the plan (carnet#2041).
+pub(super) fn end_walk_prop() -> PropertySchema {
+    PropertySchema {
+        property_type: "boolean".to_owned(),
+        description: Some(
+            "True stops the athlete's profile walk to save this plan. Set it only after a save \
+             was refused for the walk and the athlete agreed, in their next message, to stop it."
+                .to_owned(),
+        ),
+        ..Default::default()
+    }
+}
+
 /// Number schema property with a description.
 fn number_prop(description: &str) -> PropertySchema {
     PropertySchema {

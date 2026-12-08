@@ -17,7 +17,7 @@ use pierre_llm::ChatMessage;
 use pierre_providers::ai_scope;
 use pierre_services::chat_provider_factory::chat_provider_from_resources_arc;
 use pierre_services::provider_error_filter::detect_leaked_provider_error;
-use pierre_tool_runtime::chat_catalogue::{self, measure_catalogue, SwitchedOff, TurnReaders};
+use pierre_tool_runtime::chat_catalogue::{measure_catalogue, SwitchedOff, TurnReaders};
 use pierre_tool_runtime::coach_seat::TurnSeat;
 use pierre_tool_runtime::protocol::UniversalExecutor;
 use pierre_tool_runtime::runtime::ToolRuntime;
@@ -33,6 +33,7 @@ use crate::turn::TurnInput;
 use crate::{call_type_for_profile, ChatPipelineContext};
 use embacle_tool_host::ToolSession;
 
+use super::capability_retry::DispatchedSurface;
 use super::compaction::apply_tier1_compaction;
 use super::peer_grounding::{
     inject_peer_grounding, mentioned_peers, PeerGroundingBlock, PEER_FETCH_TOOL,
@@ -43,19 +44,21 @@ use super::prefetch::{
 };
 use super::routine_context::{inject_routines, RoutineContextFor};
 use super::turn_clock::{inject_turn_clock, mark_history_cache_breakpoint};
+use super::turn_tools::{ListedAt, ToolLoading, TurnTools};
 
 /// The executor this pipeline dispatches a turn's tool calls through: the
 /// turn's own grant (the self grant in Dravr's own surfaces, the token's
 /// scopes when a third party acts for the athlete over A2A), its
 /// conversation, its Guardian turn key and its seat.
 ///
-/// One construction for the pipeline's tool loop and for every stage that
-/// calls a tool on the turn's behalf (a route map's track, capability
-/// recovery's fetches), so none of them reads anyone but whom the turn is
-/// about: in a coach's thread about one athlete the seat makes the executor
+/// One construction ([`executor_on`]) for every stage that calls a tool on
+/// the turn's behalf (a route map's track, capability recovery's fetches) and
+/// for the turn's tool surface, so none of them reads anyone but whom the turn
+/// is about: in a coach's thread about one athlete the seat makes the executor
 /// resolve the thread's athlete, under the coaching gates, for every read
-/// (carnet#1448). The loopback surface a headless runner calls tools through
-/// builds its own in `pierre-server` (`turn_surface`), on the same seat.
+/// (carnet#1448). The tool surface ([`TurnTools::executor`]) binds the agent
+/// the turn answers as on top, for the pipeline's tool loop and for the
+/// loopback surface a headless runner calls tools through alike.
 pub(crate) fn turn_executor(
     ctx: &ChatPipelineContext,
     input: &TurnInput,
@@ -86,6 +89,18 @@ impl TurnBinding {
             turn_id: input.turn_id.0.to_string(),
         }
     }
+
+    /// The binding of the turn `turn` opens a tool session for: the same
+    /// binding [`Self::of`] reads off the turn's input.
+    pub(crate) fn of_session(turn: &ToolSessionTurn<'_>) -> Self {
+        Self {
+            grant: turn.grant.to_vec(),
+            role: turn.role,
+            conversation_id: turn.conversation_id.to_owned(),
+            conversation_tenant_id: turn.conversation_tenant_id,
+            turn_id: turn.turn_id.0.to_string(),
+        }
+    }
 }
 
 /// [`turn_executor`] from a turn's binding.
@@ -98,20 +113,27 @@ pub(crate) fn executor_for(
 }
 
 /// [`executor_for`] over `runtime`, for a step that holds the runtime rather
-/// than the pipeline's context.
+/// than the pipeline's context: the turn's tool surface, whose loopback
+/// session builds its executor in `pierre-server`.
 pub(crate) fn executor_on(
     runtime: Arc<dyn ToolRuntime>,
     binding: &TurnBinding,
     seat: TurnSeat,
 ) -> UniversalExecutor {
     UniversalExecutor::new(runtime)
+        // The turn's own grant: the self grant for the athlete in Dravr's own
+        // surfaces, the token's scopes when a third party acts for them over
+        // A2A.
         .with_scopes(binding.grant.clone())
-        // Its calls are decided for the role its catalogue was built for.
+        // Its calls are decided for the role its catalogue was built for, so
+        // a listing read off the executor and every call read one value.
         .with_turn_role(binding.role)
         // Bound so a tool that spawns detached work (e.g. a historical
         // activity backfill) can route a completion notice back to the channel
         // that triggered it, and so a coach's thread resolves its athlete.
         .with_conversation_id(binding.conversation_id.clone())
+        // The room is read under the tenant the row is filed under, as the
+        // declarations and the names index read it.
         .with_conversation_tenant(binding.conversation_tenant_id.as_uuid())
         // Guardian turn key = the per-utterance turn_id, so budgets
         // accumulate across THIS message's ReAct loop and reset next message
@@ -221,11 +243,10 @@ pub(crate) struct DispatchedTurn {
     /// The peer blocks the grounding stage injected (Stage 12c): the
     /// provenance the recovery stages read pre-grounded peer data from.
     pub peer_blocks: Vec<PeerGroundingBlock>,
-    /// Whether any tier that may have served the turn streams its tool loop's
-    /// text, so a later stage that replaces the reply may have text on the
-    /// turn's sink to take back. Read only where a sink is installed; false
-    /// when every tier answers whole, whose sink carried tool progress alone.
-    pub streams_partial_text: bool,
+    /// Whether the turn's loop streamed reply text, and what its tool surface
+    /// was built from: read by the recovery stages, which take a streamed
+    /// draft back and may ask again with every tool loaded.
+    pub dispatched: DispatchedSurface,
 }
 
 #[tracing::instrument(
@@ -268,10 +289,16 @@ pub(crate) async fn dispatch_llm_with_tools(
     // A turn offered no tool reads none either: its prompt holds what the
     // platform read for it and nothing else (carnet#1886).
     let prefetches = seat.prefetches_callers_activities();
-    // Stage 9: MCP executor for tool calls, as the agent answering the turn.
-    let executor = Arc::new(
-        turn_executor(ctx, input, seat).with_turn_agent(turn_agent_id.map(ToOwned::to_owned)),
+    // Stage 9: the turn's tool surface, built once: the executor its calls run
+    // through, as the agent answering the turn; the set it offers, which the
+    // declarations below and a loopback session's listing both read; and
+    // which of those go out loaded. The tool session below is opened on this
+    // same value, so the loopback binds and lists nothing of its own.
+    let surface = TurnTools::new(
+        ToolSessionTurn::of_input(input, turn_agent_id, max_iterations, seat, switched_off),
+        ToolLoading::deferring(defer_tools),
     );
+    let executor = Arc::new(surface.executor(Arc::clone(&ctx.tool_runtime)));
 
     // Stage 10: Deterministic activity prefetch driven by agent DataRequirements.
     //
@@ -430,26 +457,7 @@ pub(crate) async fn dispatch_llm_with_tools(
     // not just its head.
     let tool_session = if provider.needs_mcp_servers() {
         match ctx.mcp_bridge.as_ref() {
-            Some(bridge) => {
-                bridge
-                    .open_tool_session(ToolSessionTurn {
-                        user_id: &input.user_id,
-                        tenant_id: input.tool_tenant_id,
-                        conversation_tenant_id: input.conversation_tenant_id,
-                        conversation_id: &input.conversation_id,
-                        // Same Guardian turn key the in-process executor binds
-                        // above, so the agent's loopback calls land in this
-                        // utterance's bucket instead of one bucket each.
-                        turn_id: input.turn_id,
-                        turn_agent_id,
-                        budget: max_iterations,
-                        seat,
-                        switched_off,
-                        grant: &input.grant,
-                        role: input.role,
-                    })
-                    .await
-            }
+            Some(bridge) => bridge.open_tool_session(&surface).await,
             None => None,
         }
     } else {
@@ -492,24 +500,16 @@ pub(crate) async fn dispatch_llm_with_tools(
     // athlete thread every tool that would write it (carnet#1070) — and what
     // an admin switched off for the sender. The executor refuses the
     // seat's withholds as well.
-    let mut tools = chat_catalogue::declarations(chat_catalogue::offered_schemas(
-        &ctx.tool_registry,
-        seat,
-        switched_off,
-        chat_catalogue::OfferedTo {
+    let tools = surface.declarations(
+        ctx,
+        ListedAt {
             transport: ai_scope::declared_transport(),
-            grant: &input.grant,
-            role: input.role,
             readers,
             // A write that could only act on the sender is withheld once the
             // turn read another member, its replayed history included.
             member_reads: super::group_subject::member_reads(&input.user_id),
         },
-        &ctx.config,
-    ));
-    if defer_tools {
-        chat_catalogue::defer_beyond_core(&mut tools);
-    }
+    );
     if !seat.sender_is_subject() || !switched_off.is_empty() {
         info!(
             withheld = ctx
@@ -650,8 +650,17 @@ pub(crate) async fn dispatch_llm_with_tools(
         result,
         provider_name,
         activities_prefetched: prefetched_activities,
+        dispatched: DispatchedSurface {
+            streams_partial_text,
+            seat,
+            readers,
+            switched_off: switched_off.clone(),
+            turn_agent_id: turn_agent_id.map(ToOwned::to_owned),
+            max_iterations,
+            temperature: agent_ctx.and_then(|c| c.temperature),
+            tool_rounds: Arc::clone(&tool_rounds),
+        },
         tool_rounds,
         peer_blocks,
-        streams_partial_text,
     })
 }

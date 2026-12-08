@@ -85,7 +85,7 @@ use pierre_tool_runtime::protocol::{UniversalExecutor, UniversalRequest};
 use pierre_tool_runtime::runtime::ToolRuntime;
 use pierre_tool_runtime::tool_access::CallerRole;
 use pierre_tool_runtime::tool_execution::finalize_headless_turn;
-use pierre_tool_runtime::tool_loop_io::{ToolLoopParams, ToolLoopResult};
+use pierre_tool_runtime::tool_loop_io::{ToolDiscovery, ToolLoopParams, ToolLoopResult};
 use pierre_tool_runtime::tool_results::render_tool_payload_for_prompt;
 use pierre_tool_runtime::tool_results::{extract_activity_list, reconnect_offer_in_responses};
 use serde_json::{json, Value};
@@ -125,6 +125,7 @@ pub(crate) fn loop_result(blank: Option<&str>, served: Option<&str>) -> ToolLoop
         guardian_denied: None,
         capability_claim_unverified: false,
         provider_warnings: Vec::new(),
+        tool_discovery: ToolDiscovery::default(),
     }
 }
 
