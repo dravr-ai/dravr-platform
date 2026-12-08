@@ -370,7 +370,7 @@ describe('an account that has not accepted the current Terms', () => {
         calls += 1;
         throw new McpHttpError(401, 'Unauthorized', {
           wwwAuthenticate:
-            'Bearer resource_metadata="http://dravr.test/.well-known/oauth-protected-resource", error="invalid_token", error_description="terms_not_accepted"',
+            'Bearer resource_metadata="http://dravr.test/.well-known/oauth-protected-resource", error="invalid_token", error_description="Accept the current Dravr Terms of Service and Privacy Policy, then authorize this connection again"',
         });
       },
     };
@@ -394,5 +394,37 @@ describe('an account that has not accepted the current Terms', () => {
       await bridge.mcpServer.close();
       await closeServer(pierre.server);
     }
+  });
+
+  /**
+   * Restoring the stored session happens inside some other call, so only the log
+   * hears that Dravr dropped it for the Terms. The reason is kept for the next tool
+   * call, and told once.
+   */
+  test('restoring a session refused for the Terms keeps why for the next tool call', async () => {
+    const pierre = await startPierreStub({
+      '/oauth2/validate-and-refresh': () => ({
+        body: { status: 'invalid', reason: 'terms_not_accepted', requires_full_reauth: true },
+      }),
+    });
+    const provider = makeProvider({}, pierre.url);
+    provider.secureStorage = recordingStorage([]);
+    provider.allStoredTokens = storedSession();
+    try {
+      expect(await provider.tokens()).toBeUndefined();
+      expect(provider.allStoredTokens.pierre).toBeUndefined();
+      expect(provider.takeRefusalNotice()).toContain('Terms of Service and Privacy Policy');
+      expect(provider.takeRefusalNotice()).toBeUndefined();
+    } finally {
+      await closeServer(pierre.server);
+    }
+  });
+
+  test('a new session clears a kept refusal', async () => {
+    const provider = makeProvider();
+    provider.secureStorage = recordingStorage([]);
+    provider.keepRefusalNotice('stale reason');
+    await provider.saveTokens({ access_token: 'fresh', token_type: 'Bearer' });
+    expect(provider.takeRefusalNotice()).toBeUndefined();
   });
 });

@@ -407,6 +407,34 @@ export class PierreMcpClient {
               "Dravr refused the configured API key - check that it is active and has not expired or been revoked",
             );
           }
+          // Ask Dravr why, as the tool-call path does: a token that merely expired is
+          // renewed here, and an account that owes the Terms is told so rather than
+          // retried into "rejected 3 times".
+          const held = await provider.tokens();
+          if (held?.access_token) {
+            const verdict = await provider.validateAndRefreshToken(
+              held.access_token,
+              held.refresh_token,
+            );
+            if (verdict?.status === "refreshed" && attempt < maxAttempts) {
+              this.log("Stored session renewed - discovering again");
+              continue;
+            }
+            if (
+              verdict?.status === "invalid" &&
+              verdict.reason === TERMS_NOT_ACCEPTED_REASON
+            ) {
+              // Connecting again is the cure (Dravr's sign-in page asks), so the
+              // session is dropped, and the next tool call repeats why.
+              await provider.invalidateCredentials("all");
+              provider.keepRefusalNotice(TERMS_NOT_ACCEPTED_MESSAGE);
+              this.pierreClient = null;
+              throw new PierreError(
+                PierreErrorCode.AUTH_ERROR,
+                TERMS_NOT_ACCEPTED_MESSAGE,
+              );
+            }
+          }
           if (attempt < maxAttempts) {
             this.log(
               `Stored session rejected, retrying... (attempt ${attempt}/${maxAttempts})`,
@@ -937,10 +965,18 @@ export class PierreMcpClient {
           // its reply names this tool, so a sign-in the budget did not outlive is
           // reported as what it is - still open, run this tool again - instead of
           // holding the call for five minutes the host stopped listening after.
+          // Why the last session was dropped, when the person must hear it: restoring
+          // or reconnecting dropped it where only the log was listening.
+          const notice = this.oauthProvider.takeRefusalNotice();
           try {
             const connectResult = await this.handleConnectToPierre(request, extra);
             if (connectResult.isError || !(await this.oauthProvider.tokens())) {
-              return connectResult;
+              return notice
+                ? {
+                    ...connectResult,
+                    content: [{ type: "text", text: notice }, ...(connectResult.content ?? [])],
+                  }
+                : connectResult;
             }
             // After successful OAuth, retry the original tool call
             this.log(`OAuth completed, retrying ${request.params.name}`);

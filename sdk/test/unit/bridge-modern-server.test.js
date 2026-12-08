@@ -328,3 +328,125 @@ describe('the bridge speaks 2026-07-28 to Dravr', () => {
     }
   });
 });
+
+/**
+ * A Dravr whose /mcp refuses `refusedToken` with a 401 and serves any other bearer as
+ * the scripted Dravr does, and whose validate-and-refresh answers `verdict`.
+ */
+async function startRefusingDravr(refusedToken, verdict) {
+  const accepting = await startDravr();
+  const validations = [];
+  const refusing = await new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => {
+        body += c;
+      });
+      req.on('end', () => {
+        const send = (status, json, headers = {}) => {
+          res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
+          res.end(JSON.stringify(json));
+        };
+        if (req.url === '/oauth2/validate-and-refresh') {
+          validations.push({ authorization: req.headers.authorization, body: JSON.parse(body) });
+          send(200, verdict);
+          return;
+        }
+        if (req.headers.authorization === `Bearer ${refusedToken}`) {
+          send(
+            401,
+            { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Unauthorized' } },
+            { 'WWW-Authenticate': 'Bearer error="invalid_token"' },
+          );
+          return;
+        }
+        fetch(`${accepting.url}/mcp`, { method: 'POST', headers: req.headers, body }).then(async (upstream) => {
+          res.writeHead(upstream.status, Object.fromEntries(upstream.headers));
+          res.end(await upstream.text());
+        });
+      });
+    });
+    server.listen(0, '127.0.0.1', () => resolve({ server, url: `http://127.0.0.1:${server.address().port}` }));
+  });
+  return {
+    url: refusing.url,
+    validations,
+    close: async () => {
+      await new Promise((done) => refusing.server.close(done));
+      await accepting.close();
+    },
+  };
+}
+
+describe('connecting with a stored session Dravr refuses', () => {
+  let dravr;
+  afterEach(async () => {
+    if (dravr) {
+      await dravr.close();
+      dravr = undefined;
+    }
+  });
+
+  test('an account that owes the Terms is told so at connect, and the next tool call repeats it', async () => {
+    const stale = jwtFor('user-1');
+    dravr = await startRefusingDravr(stale, {
+      status: 'invalid',
+      reason: 'terms_not_accepted',
+      requires_full_reauth: true,
+    });
+    const wired = await wiredBridge(dravr, { token: stale });
+    try {
+      await expect(wired.bridge.attemptConnection()).rejects.toThrow(
+        'Terms of Service and Privacy Policy',
+      );
+      // Asked once, with the session it held, rather than retried three times.
+      expect(dravr.validations).toHaveLength(1);
+      expect(dravr.validations[0].authorization).toBe(`Bearer ${stale}`);
+      // The session is dropped, so connecting again reaches the accept page.
+      expect(await wired.provider.tokens()).toBeUndefined();
+
+      // The next tool call finds no session and starts the sign-in; when that does
+      // not finish, the person is told why the session went.
+      wired.bridge.handleConnectToPierre = async () => ({
+        content: [{ type: 'text', text: 'Sign-in is still open in your browser' }],
+        isError: true,
+      });
+      const result = await wired.handler('tools/call')(
+        { method: 'tools/call', params: { name: 'get_activities', arguments: {} } },
+        { signal: new AbortController().signal },
+      );
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('Terms of Service and Privacy Policy');
+      expect(result.content[1].text).toBe('Sign-in is still open in your browser');
+
+      // Told once: a later call says only what the sign-in says.
+      const again = await wired.handler('tools/call')(
+        { method: 'tools/call', params: { name: 'get_activities', arguments: {} } },
+        { signal: new AbortController().signal },
+      );
+      expect(again.content.map((c) => c.text)).toEqual(['Sign-in is still open in your browser']);
+    } finally {
+      await wired.cleanup();
+    }
+  });
+
+  test('a session that merely expired is renewed at connect and discovery goes on with it', async () => {
+    const stale = jwtFor('user-1');
+    dravr = await startRefusingDravr(stale, {
+      status: 'refreshed',
+      access_token: jwtFor('user-1-renewed'),
+      refresh_token: 'renewed-refresh',
+      token_type: 'Bearer',
+      expires_in: 3600,
+    });
+    const wired = await wiredBridge(dravr, { token: stale });
+    try {
+      await wired.bridge.attemptConnection();
+      expect(dravr.validations).toHaveLength(1);
+      expect(wired.bridge.pierreClient).toBeTruthy();
+      expect((await wired.provider.tokens()).access_token).toBe(jwtFor('user-1-renewed'));
+    } finally {
+      await wired.cleanup();
+    }
+  });
+});

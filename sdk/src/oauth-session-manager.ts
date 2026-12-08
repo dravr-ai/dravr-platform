@@ -184,6 +184,9 @@ export class PierreOAuthClientProvider implements OAuthClientProvider {
   private callbackServerReady: Promise<number> | undefined = undefined;
   private callbackBindError: PierreError | undefined = undefined;
   private refreshInFlight: Promise<void> | undefined = undefined;
+  // Why Dravr last dropped the stored session, when the person must be told: kept
+  // until the next tool call reports it, or a new session is saved.
+  private refusalNotice: string | undefined = undefined;
 
   // Secure token storage using OS keychain
   private secureStorage: SecureTokenStorage | undefined = undefined;
@@ -659,6 +662,8 @@ export class PierreOAuthClientProvider implements OAuthClientProvider {
 
   async saveTokens(tokens: OAuthTokens): Promise<void> {
     this.savedTokens = tokens;
+    // A new session answers whatever the last refusal asked for.
+    this.refusalNotice = undefined;
 
     // Also save to persistent client-side storage
     this.allStoredTokens.pierre = {
@@ -765,6 +770,9 @@ export class PierreOAuthClientProvider implements OAuthClientProvider {
     // Token is invalid, clear storage and require full re-auth. Memory and keychain are
     // cleared together so no caller is left holding half of a dead session.
     if (validationResult.reason === TERMS_NOT_ACCEPTED_REASON) {
+      // Restoring the session happens inside some other call, so the log is not the
+      // person: the next tool call that finds no session says why.
+      this.keepRefusalNotice(TERMS_NOT_ACCEPTED_MESSAGE);
       this.log(TERMS_NOT_ACCEPTED_MESSAGE);
     } else {
       this.log(`Your session has expired and cannot be renewed automatically`);
@@ -1102,6 +1110,21 @@ export class PierreOAuthClientProvider implements OAuthClientProvider {
       );
     }
     return this.codeVerifierValue;
+  }
+
+  /**
+   * Keeps why Dravr dropped the stored session, for the next tool call to tell the
+   * person: the drop happens while restoring or reconnecting, where only the log hears.
+   */
+  keepRefusalNotice(message: string): void {
+    this.refusalNotice = message;
+  }
+
+  /** Takes the kept refusal notice, if any: it is told once. */
+  takeRefusalNotice(): string | undefined {
+    const notice = this.refusalNotice;
+    this.refusalNotice = undefined;
+    return notice;
   }
 
   async invalidateCredentials(
