@@ -41,6 +41,10 @@ pub(crate) fn grant_error_response(e: AppError) -> Response {
         ErrorCode::PermissionDenied => {
             ("access_denied", Some(AccessDeniedReason::PermissionDenied))
         }
+        ErrorCode::LegalAcceptanceRequired => (
+            "access_denied",
+            Some(AccessDeniedReason::LegalAcceptanceRequired),
+        ),
         ErrorCode::InvalidInput | ErrorCode::InvalidFormat => ("invalid_request", None),
         _ if e.is_server_fault() => ("server_error", None),
         // Anything else the caller brought (the account behind a refresh
@@ -95,6 +99,13 @@ mod tests {
                     "This account may not sign in to this app",
                 ),
                 "permission_denied",
+            ),
+            (
+                AppError::new(
+                    ErrorCode::LegalAcceptanceRequired,
+                    "Accept the Terms and Privacy Policy to continue",
+                ),
+                "legal_acceptance_required",
             ),
         ] {
             let (status, body) = body_of(error).await;

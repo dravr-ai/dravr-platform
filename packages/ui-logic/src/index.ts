@@ -74,6 +74,7 @@ export {
   COACH_INVITE_NOT_FOR_ACCOUNT_REASON,
   isCoachInviteNotForAccount,
   accountStatusRefusal,
+  type AccountRefusal,
   refusalProvider,
   providerAuthRefusalKey,
   apiErrorStatus,

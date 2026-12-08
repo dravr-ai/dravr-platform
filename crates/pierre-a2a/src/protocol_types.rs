@@ -71,6 +71,14 @@ pub const ACCOUNT_PENDING_REASON: &str = "ACCOUNT_PENDING";
 /// Both bindings map it to HTTP 403, as [`ACCOUNT_PENDING_REASON`].
 pub const ACCOUNT_SUSPENDED_REASON: &str = "ACCOUNT_SUSPENDED";
 
+/// `google.rpc.ErrorInfo` reason of a refusal for an account with no
+/// acceptance of the Terms of Service and the Privacy Policy in force
+/// (carnet#1081). Frozen.
+///
+/// Both bindings map it to HTTP 403, as [`ACCOUNT_PENDING_REASON`]: the
+/// credential authenticated, and the message names where to accept.
+pub const LEGAL_ACCEPTANCE_REQUIRED_REASON: &str = "LEGAL_ACCEPTANCE_REQUIRED";
+
 /// `@type` of the `google.rpc.RetryInfo` detail.
 const RETRY_INFO_TYPE: &str = "type.googleapis.com/google.rpc.RetryInfo";
 

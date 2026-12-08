@@ -18,6 +18,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use dravr_tronc::dates::{Elapsed, SecondsFormat, Timestamp};
 use pierre_core::errors::{AppError, ErrorCode, RETRY_AFTER_SECS_DETAIL};
+use pierre_core::models::LegalRequirement;
 use serde_json::Value;
 
 /// Status, `Retry-After` header and JSON body of `error` as a response.
@@ -186,6 +187,13 @@ fn test_auth_refusal_keeps_an_account_the_status_gate_refused() {
             AppError::account_suspended("Account has been suspended"),
             ErrorCode::AccountSuspended,
         ),
+        (
+            AppError::legal_acceptance_required(
+                LegalRequirement::CURRENT,
+                "https://app.dravr.test",
+            ),
+            ErrorCode::LegalAcceptanceRequired,
+        ),
     ] {
         let message = refused.message.clone();
         let refusal = refused.into_auth_refusal("Authentication failed");
@@ -203,4 +211,30 @@ fn test_auth_refusal_keeps_an_account_the_status_gate_refused() {
             "bug: into_auth_refusal rewrote the account-status message"
         );
     }
+}
+
+#[tokio::test]
+async fn test_a_legal_refusal_renders_its_code_details_and_accept_url() {
+    let accept_url = "https://app.dravr.test";
+    let (status, _, body) = render(AppError::legal_acceptance_required(
+        LegalRequirement::CURRENT,
+        accept_url,
+    ))
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], "LegalAcceptanceRequired", "{body}");
+    assert_eq!(body["details"]["action"], "accept_legal_terms", "{body}");
+    assert_eq!(body["details"]["accept_url"], accept_url, "{body}");
+    assert_eq!(
+        body["details"]["required"]["effective_at"],
+        LegalRequirement::CURRENT.effective_at,
+        "{body}"
+    );
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(accept_url),
+        "bug: the refusal must name where to accept: {body}"
+    );
 }

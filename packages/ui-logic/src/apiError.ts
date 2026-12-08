@@ -254,16 +254,26 @@ export function isCoachInviteNotForAccount(err: unknown): boolean {
 }
 
 /**
- * The account state a refusal names, when the server refused the account
- * rather than the credential: `AccountPending` or `AccountSuspended`, both a
- * 403. The session is good and stays; the screen shows the account's state
- * instead of signing the athlete out.
+ * Why the server refused the account rather than the credential: its state
+ * (`AccountPending`, `AccountSuspended`), or `'legal'` for an account with no
+ * acceptance of the Terms and Privacy Policy in force
+ * (`LegalAcceptanceRequired`). `'legal'` is no user status: it is answered by
+ * the accept screen, never written into `user_status`.
  */
-export function accountStatusRefusal(err: unknown): Exclude<UserStatus, 'active'> | null {
+export type AccountRefusal = Exclude<UserStatus, 'active'> | 'legal';
+
+/**
+ * The account refusal a 403 names, when the server refused the account
+ * rather than the credential. The session is good and stays; the screen shows
+ * the account's state, or the accept screen, instead of signing the athlete
+ * out.
+ */
+export function accountStatusRefusal(err: unknown): AccountRefusal | null {
   const response = (err as AxiosShape | null | undefined)?.response;
   if (response?.status !== 403) return null;
   if (response.data?.code === 'AccountPending') return 'pending';
   if (response.data?.code === 'AccountSuspended') return 'suspended';
+  if (response.data?.code === 'LegalAcceptanceRequired') return 'legal';
   return null;
 }
 

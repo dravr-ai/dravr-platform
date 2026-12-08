@@ -197,6 +197,32 @@ describe('AuthContext', () => {
     expect(mockAuthStorage.clear).not.toHaveBeenCalled()
   })
 
+  it('keeps the athlete signed in, status untouched, when session restore answers 403 LegalAcceptanceRequired', async () => {
+    const mockUser = { id: '1', email: 'test@example.com', display_name: 'Test User', user_status: 'active' }
+    localStorage.setItem('pierre_user', JSON.stringify(mockUser))
+
+    const { authApi } = await import('../../services/api')
+    vi.mocked(authApi.getSession).mockRejectedValue({
+      response: {
+        status: 403,
+        data: {
+          code: 'LegalAcceptanceRequired',
+          message: 'Accept the current Terms of Service and Privacy Policy',
+          details: { action: 'accept_legal_terms', accept_url: 'https://app.dravr.ai' },
+        },
+      },
+    })
+
+    renderWithAuth()
+
+    await waitFor(() => {
+      expect(screen.getByTestId('loading')).toHaveTextContent('Not Loading')
+    })
+    expect(screen.getByTestId('authenticated')).toHaveTextContent('Authenticated')
+    expect(JSON.parse(localStorage.getItem('pierre_user') ?? '{}').user_status).toBe('active')
+    expect(mockAuthStorage.clear).not.toHaveBeenCalled()
+  })
+
   it('still signs out when session restore is refused as unauthorized', async () => {
     const mockUser = { id: '1', email: 'test@example.com', display_name: 'Test User' }
     localStorage.setItem('pierre_user', JSON.stringify(mockUser))
