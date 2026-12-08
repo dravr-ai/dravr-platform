@@ -33,9 +33,8 @@ pub const LEGAL_ACCEPTANCE_ACTION: &str = "accept_legal_terms";
 
 /// The reason a third-party client is given when its account has no acceptance in force.
 ///
-/// The `error_description` of the `/mcp` challenge and the `reason`
-/// `/oauth2/validate-and-refresh` answers. Frozen: the SDK bridge matches it
-/// to tell the person to accept the Terms.
+/// The `reason` `/oauth2/validate-and-refresh` answers. Frozen: the SDK
+/// bridge matches it to tell the person to accept the Terms.
 pub const TERMS_NOT_ACCEPTED_REASON: &str = "terms_not_accepted";
 
 /// Where an acceptance was given.
@@ -189,11 +188,17 @@ impl LegalRequirement {
         previous: PREVIOUS_ACCEPTANCE_VERSIONS,
     };
 
-    /// Whether `acceptance` names the required versions.
+    /// Whether `acceptance` names the required versions, or later ones.
+    ///
+    /// A later version is one a newer build requires: a replica still on
+    /// the older build during a rolling deploy, or the build a rollback
+    /// returns to, must neither block nor re-ask an account that accepted
+    /// it, or every acceptance given since the bump would be refused with no
+    /// notice, and re-asking would record the older text over the newer.
     #[must_use]
     pub fn is_met_by(&self, acceptance: &LegalAcceptance) -> bool {
-        acceptance.terms_version == self.terms_version
-            && acceptance.privacy_version == self.privacy_version
+        covers(&acceptance.terms_version, self.terms_version)
+            && covers(&acceptance.privacy_version, self.privacy_version)
     }
 
     /// Whether `acceptance` is in force on `today` (UTC): it names the
@@ -215,6 +220,18 @@ impl LegalRequirement {
             && CivilDate::parse_from_str(self.effective_at, "%Y-%m-%d")
                 .is_ok_and(|effective| today < effective)
     }
+}
+
+/// Whether an `accepted` legal version is the `required` one or a later one.
+///
+/// Versions are the `YYYY-MM-DD` dates of their pages, compared as dates;
+/// a version that is no such date counts only when it is the required one.
+fn covers(accepted: &str, required: &str) -> bool {
+    if accepted == required {
+        return true;
+    }
+    let date = |version: &str| CivilDate::parse_from_str(version, "%Y-%m-%d");
+    matches!((date(accepted), date(required)), (Ok(accepted), Ok(required)) if accepted > required)
 }
 
 /// The versions an account accepted, as the clients read them.
@@ -369,6 +386,54 @@ mod tests {
             status.blocking,
             "bug: a broken effective_at must fail closed"
         );
+    }
+
+    #[test]
+    fn versions_newer_than_the_required_ones_are_in_force() {
+        // A rollback, or an older replica mid-deploy, requires versions an
+        // account has already moved past.
+        let newer = accepted("2099-01-01", "2099-01-02");
+        let status = LegalStatus::under(LegalRequirement::CURRENT, Some(&newer), Timestamp::now());
+        assert!(
+            !status.blocking,
+            "bug: an acceptance of newer versions must stay in force after a rollback"
+        );
+        assert!(
+            !status.outstanding,
+            "bug: re-asking would record the older text over the newer one"
+        );
+    }
+
+    #[test]
+    fn a_newer_version_counts_only_with_its_pair_at_least_required() {
+        for (terms, privacy) in [("2099-01-01", "2000-01-01"), ("2000-01-01", "2099-01-02")] {
+            let mixed = accepted(terms, privacy);
+            let status =
+                LegalStatus::under(LegalRequirement::CURRENT, Some(&mixed), Timestamp::now());
+            assert!(
+                status.blocking && status.outstanding,
+                "bug: each document is compared on its own; an older one still blocks: {terms} / {privacy}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_version_that_is_no_date_is_never_newer() {
+        for (terms, privacy) in [
+            ("zzzz", PRIVACY_ACCEPTANCE_VERSION),
+            (TERMS_ACCEPTANCE_VERSION, "9999-99-99"),
+        ] {
+            let malformed = accepted(terms, privacy);
+            let status = LegalStatus::under(
+                LegalRequirement::CURRENT,
+                Some(&malformed),
+                Timestamp::now(),
+            );
+            assert!(
+                status.blocking,
+                "bug: a version that is no date must not read as newer: {terms} / {privacy}"
+            );
+        }
     }
 
     #[test]
