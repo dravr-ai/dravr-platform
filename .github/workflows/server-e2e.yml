@@ -363,13 +363,14 @@ jobs:
         run: |
           BINARY_SIZE_MB=$(( $(stat -c %s target/release/pierre-mcp-server) / 1024 / 1024 ))
           # 2026-12-02 carnet#1962: thin 154 to 157MB of 159 with aws-lc-rs linked (allowed by ChefFamille's decision); ceiling unchanged.
-          # 2026-12-07 carnet#1534: thin 161MB against 159 (run 47751014878), main on 158; both ceilings moved by 3MB (shipped 134, thin 162), for ChefFamille to confirm.
-          # 2026-12-08 carnet#1882 (Sign in with Apple, no new dependency): thin 163MB against 162 (run 48053537479), the branch exactly on 162 (run 48044532903); both ceilings moved by 2MB (shipped 136, thin 164), for ChefFamille to confirm.
-          MAX_SIZE_MB=164
+          # 2026-12-07 carnet#1534: thin 161MB against 159 (run 47751014878), main on 158; both ceilings moved by 3MB (shipped 134, thin 162).
+          # 2026-12-08 carnet#1882 (Sign in with Apple, no new dependency): thin 163MB against 162 (run 48053537479), the branch exactly on 162 (run 48044532903); both ceilings moved by 2MB (shipped 136, thin 164).
+          # 2026-12-08: ChefFamille set the headroom so size stops blocking feature work: thin 180, shipped 152 (+16MB each); the shrink options are on carnet#1904.
+          MAX_SIZE_MB=180
           WARN_SIZE_MB=$(( MAX_SIZE_MB * 95 / 100 ))
           echo "Thin release binary: ${BINARY_SIZE_MB}MB (ceiling ${MAX_SIZE_MB}MB)"
           if [ "$BINARY_SIZE_MB" -gt "$MAX_SIZE_MB" ]; then
-            echo "::error::Thin release binary (${BINARY_SIZE_MB}MB) exceeds ${MAX_SIZE_MB}MB, the shipped 125MB ceiling scaled to this build; the fat-LTO gate on main would fail this change. Check what it pulled in (cargo tree, feature flags)."
+            echo "::error::Thin release binary (${BINARY_SIZE_MB}MB) exceeds ${MAX_SIZE_MB}MB, the shipped ceiling scaled to this build; the fat-LTO gate on main would fail this change. Check what it pulled in (cargo tree, feature flags)."
             exit 1
           fi
           if [ "$BINARY_SIZE_MB" -ge "$WARN_SIZE_MB" ]; then

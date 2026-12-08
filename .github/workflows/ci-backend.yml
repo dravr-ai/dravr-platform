@@ -1657,8 +1657,7 @@ jobs:
           # carnet#1858 (the athlete's plan and watch notices, no new external
           # dependency) read thin 158MB against 157 (run 46317304141), with
           # main exactly on 157 (run 46310388024). Both ceilings moved by 2MB
-          # as in the two moves above (2026-11-29): shipped 131, thin 159,
-          # for ChefFamille to confirm.
+          # as in the two moves above (2026-11-29): shipped 131, thin 159.
           #
           # server-e2e.yml checks the thin binary against this ceiling
           # scaled to that build (159), so a branch push that skips this job
@@ -1670,10 +1669,10 @@ jobs:
           # external crate in Cargo.lock) read thin 161MB against 159 (run
           # 47751014878), with main on 158 (run 47726501170). Both ceilings
           # moved by 3MB, the same 1MB of headroom over the reading as the
-          # moves above (2026-12-07): shipped 134, thin 162, for ChefFamille
-          # to confirm.
-          # 2026-12-08 carnet#1882 (Sign in with Apple, no new dependency): thin 163MB against 162 (run 48053537479); both ceilings moved by 2MB (shipped 136, thin 164), for ChefFamille to confirm.
-          MAX_SIZE_MB=136
+          # moves above (2026-12-07): shipped 134, thin 162.
+          # 2026-12-08 carnet#1882 (Sign in with Apple, no new dependency): thin 163MB against 162 (run 48053537479); both ceilings moved by 2MB (shipped 136, thin 164).
+          # 2026-12-08: ChefFamille set the headroom so size stops blocking feature work: shipped 152, thin 180 (+16MB each); the shrink options are on carnet#1904.
+          MAX_SIZE_MB=152
           # Warn band at 95% of the ceiling. A bare pass/fail cliff gives no
           # signal until the build is already broken, and one fat dependency
           # can still cross the gap in a single change.
