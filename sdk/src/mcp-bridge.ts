@@ -26,6 +26,8 @@ import {
   PierreOAuthClientProvider,
   OAuthSessionConfig,
   PIERRE_OAUTH_SCOPE,
+  TERMS_NOT_ACCEPTED_MESSAGE,
+  TERMS_NOT_ACCEPTED_REASON,
 } from "./oauth-session-manager.js";
 import { openUrlInBrowserWithFocus } from "./browser-launcher.js";
 import { installBatchGuard, createBatchGuardMessageHandler } from "./batch-guard-transport.js";
@@ -1050,13 +1052,16 @@ export class PierreMcpClient {
               await this.oauthProvider.invalidateCredentials("all");
               this.pierreClient = null;
 
+              // An account that has not accepted Dravr's current Terms is told so:
+              // connecting again is still the cure (Dravr's sign-in page asks), but
+              // "your session has expired" would leave the person surprised by it.
+              const text =
+                validationResult.reason === TERMS_NOT_ACCEPTED_REASON
+                  ? TERMS_NOT_ACCEPTED_MESSAGE
+                  : `Your session has expired and could not be refreshed. Please use the "Connect to Dravr" tool to re-authenticate.`;
+
               return {
-                content: [
-                  {
-                    type: "text",
-                    text: `Your session has expired and could not be refreshed. Please use the "Connect to Dravr" tool to re-authenticate.`,
-                  },
-                ],
+                content: [{ type: "text", text }],
                 isError: true,
               };
             }

@@ -147,6 +147,18 @@ interface OAuth2TokenResponse {
   scope?: string;
 }
 
+/**
+ * The `reason` `/oauth2/validate-and-refresh` gives when the account has not
+ * accepted Dravr's current Terms of Service and Privacy Policy (the server's
+ * `TERMS_NOT_ACCEPTED_REASON`). The session cannot be renewed until the person
+ * accepts, which they do by connecting again: Dravr's sign-in page asks.
+ */
+export const TERMS_NOT_ACCEPTED_REASON = "terms_not_accepted";
+
+/** What the bridge tells the person when Dravr refused for want of an acceptance. */
+export const TERMS_NOT_ACCEPTED_MESSAGE =
+  `Dravr needs you to accept its current Terms of Service and Privacy Policy before it can be used. Please use the "Connect to Dravr" tool to sign in again and accept them.`;
+
 interface ValidateRefreshResponse {
   status: "valid" | "refreshed" | "invalid" | "retry_later";
   expires_in?: number;
@@ -752,7 +764,11 @@ export class PierreOAuthClientProvider implements OAuthClientProvider {
 
     // Token is invalid, clear storage and require full re-auth. Memory and keychain are
     // cleared together so no caller is left holding half of a dead session.
-    this.log(`Your session has expired and cannot be renewed automatically`);
+    if (validationResult.reason === TERMS_NOT_ACCEPTED_REASON) {
+      this.log(TERMS_NOT_ACCEPTED_MESSAGE);
+    } else {
+      this.log(`Your session has expired and cannot be renewed automatically`);
+    }
     this.log(`Reason: ${validationResult.reason || "Token validation failed"}`);
     this.log(`Please use the "Connect to Dravr" tool to re-authenticate`);
     this.savedTokens = undefined;
