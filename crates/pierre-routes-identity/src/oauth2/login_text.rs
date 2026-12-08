@@ -24,6 +24,10 @@ const KEY_PASSWORD: &str = "auth.passwordLabel";
 const KEY_OR: &str = "auth.orDivider";
 /// "Continue with Google"
 const KEY_GOOGLE: &str = "auth.googleContinueButton";
+/// "Continue with Apple", worded as Apple's own button is in each language
+/// (Human Interface Guidelines). A locale whose line is blank draws no
+/// button.
+const KEY_APPLE: &str = "auth.appleContinueButton";
 /// "Sign-in failed": the failure page's title and heading
 const KEY_FAILED: &str = "auth.loginFailed";
 /// A refused email or password
@@ -51,6 +55,9 @@ pub struct LoginPageLabels {
     pub or: String,
     /// "Continue with Google"
     pub google: String,
+    /// "Continue with Apple"; empty when the catalogue has no such line,
+    /// which hides the button
+    pub apple: String,
     /// The privacy policy link at the foot of the page, worded as the
     /// consent screen words it
     pub privacy_policy: String,
@@ -70,6 +77,7 @@ impl LoginPageLabels {
             password_label: strings.get(KEY_PASSWORD, locale),
             or: strings.get(KEY_OR, locale),
             google: strings.get(KEY_GOOGLE, locale),
+            apple: strings.get(KEY_APPLE, locale),
             privacy_policy: strings.get(KEY_CONSENT_PRIVACY_POLICY, locale),
             terms: strings.get(KEY_CONSENT_TERMS, locale),
         }
@@ -197,6 +205,7 @@ mod tests {
                 KEY_PASSWORD,
                 KEY_OR,
                 KEY_GOOGLE,
+                KEY_APPLE,
                 KEY_CONSENT_PRIVACY_POLICY,
                 KEY_CONSENT_TERMS,
                 KEY_FAILED,

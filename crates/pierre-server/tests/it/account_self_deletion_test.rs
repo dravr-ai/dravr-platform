@@ -54,7 +54,7 @@ use crate::helpers::notify_capture::{capture_logs, named};
 use pierre_auth::config::oauth::FirebaseConfig;
 use pierre_auth::firebase_identity::FirebaseIdentityDeleter;
 use pierre_config::environment::ProviderEndpointOverride;
-use pierre_database::repositories::PendingFirebaseDeletion;
+use pierre_database::repositories::{IdentityCleanupKind, PendingFirebaseDeletion};
 use pierre_services::firebase_identity_outbox::{
     sweep_firebase_identity_deletions, ALERT_AFTER_ATTEMPTS,
 };
@@ -175,7 +175,11 @@ impl Setup {
             .common
             .repos
             .firebase_identity_deletions
-            .due(Timestamp::now() + Elapsed::days(365), 100)
+            .due(
+                Timestamp::now() + Elapsed::days(365),
+                IdentityCleanupKind::FirebaseIdentity,
+                100,
+            )
             .await
             .unwrap()
     }
@@ -731,7 +735,10 @@ async fn an_identity_stuck_past_the_threshold_is_raised_once_and_kept() {
     let queued = setup.queued().await;
     assert_eq!(queued.len(), 1, "a stuck identity is never dropped");
     assert_eq!(queued[0].attempts, ALERT_AFTER_ATTEMPTS + 1);
-    let stalled: Vec<_> = named(&events, "A deleted account's Firebase identity still cannot be deleted at Google; the sweep keeps retrying");
+    let stalled: Vec<_> = named(
+        &events,
+        "A deleted account's Firebase identity still cannot be deleted at Google; the sweep keeps retrying",
+    );
     assert_eq!(stalled.len(), 1, "raised once, at the threshold");
     assert_eq!(stalled[0].level, Level::ERROR);
     assert_eq!(stalled[0].field("firebase_uid"), uid);

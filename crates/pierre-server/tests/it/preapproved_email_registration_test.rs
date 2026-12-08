@@ -642,7 +642,8 @@ async fn a_federated_sign_in_never_reactivates_an_account_suspended_meanwhile() 
     let (sign_in, suspension) = tokio::join!(
         service.login_with_federated_identity(FederatedIdentity {
             firebase_uid: Some("fb-suspended-mid-sign-in"),
-            google_subject: None,
+            subject: None,
+            revocable_token: None,
             email: email.to_owned(),
             email_verified: true,
             display_name: None,
@@ -763,7 +764,8 @@ async fn a_first_federated_link_never_writes_back_the_standing_an_admin_changed_
             let (sign_in, written) = tokio::join!(
                 service.login_with_federated_identity(FederatedIdentity {
                     firebase_uid: None,
-                    google_subject: None,
+                    subject: None,
+                    revocable_token: None,
                     email: email.clone(),
                     email_verified: true,
                     display_name: None,

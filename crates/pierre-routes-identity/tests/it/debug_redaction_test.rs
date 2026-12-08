@@ -40,6 +40,7 @@ fn the_login_page_never_prints_its_state_password_google_link_or_request_uri() {
         default_email: "dev@example.com",
         default_password: "sentinel-password-7f3a",
         google_start_url: Some("/oauth2/google/start?state=sentinel-google-7f3a"),
+        apple_start_url: Some("/oauth2/login/apple?state=sentinel-apple-7f3a"),
         labels: &labels,
         step_up_reason: None,
         authorization_details: "",
@@ -50,10 +51,11 @@ fn the_login_page_never_prints_its_state_password_google_link_or_request_uri() {
             "sentinel-state-7f3a",
             "sentinel-password-7f3a",
             "sentinel-google-7f3a",
+            "sentinel-apple-7f3a",
             "sentinel-request-uri-7f3a",
         ],
     );
-    assert_eq!(printed.matches("[REDACTED]").count(), 4, "{printed}");
+    assert_eq!(printed.matches("[REDACTED]").count(), 5, "{printed}");
     assert!(printed.contains("mcp-client"), "{printed}");
 }
 

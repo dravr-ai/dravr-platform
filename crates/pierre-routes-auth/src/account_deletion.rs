@@ -42,6 +42,7 @@ use serde_json::json;
 use tracing::{field::Empty, info, warn, Span};
 use uuid::Uuid;
 
+use pierre_auth::apple_oidc::AppleOidcClient;
 use pierre_auth::auth::AuthMethod;
 use pierre_auth::firebase_identity::FirebaseIdentityDeleter;
 use pierre_auth::password::verify_password;
@@ -51,7 +52,7 @@ use pierre_core::models::{normalize_email, User, UserReference, FEDERATED_ONLY_P
 use pierre_services::admin_ops::AccountCaller;
 use pierre_services::oauth_flow::OAuthService;
 use pierre_services::product_update_contacts::ProductUpdateContacts;
-use pierre_services::user_removal::{self, UserRemoval};
+use pierre_services::user_removal::{self, ExternalIdentities, UserRemoval};
 
 use crate::password_attempts::meter_password_attempt;
 use crate::AuthRoutesContext;
@@ -251,12 +252,16 @@ pub(crate) async fn handle_delete_account(
 
     let oauth_service = OAuthService::new(resources.data.clone(), resources.config.clone());
     let firebase = FirebaseIdentityDeleter::from_config(&resources.config.firebase);
+    let apple = AppleOidcClient::from_config(&resources.config.oauth2_server);
     let contacts = ProductUpdateContacts::from_config(&resources.config);
     let holder = AccountCaller::account_holder(user_id);
     let outcome = user_removal::remove_user(
         &resources.repos,
         Some(&oauth_service),
-        firebase.as_ref(),
+        &ExternalIdentities {
+            firebase: firebase.as_ref(),
+            apple: apple.as_ref(),
+        },
         contacts.as_ref(),
         Some(resources.cache.as_ref()),
         &holder.acting_on(user)?,

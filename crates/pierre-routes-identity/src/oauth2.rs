@@ -60,6 +60,10 @@ use self::session::SignInCookie;
 mod admin_access;
 /// The agent-write section of the consent screen and its approval
 mod agent_write;
+/// "Continue with Apple": server-side Sign in with Apple on the hosted login page
+mod apple_login;
+/// Sign in with Apple's server-to-server notifications about an account
+mod apple_notifications;
 /// How a pending authorization request travels between the flow's pages
 mod authorize_params;
 /// The consent form's submission: the user's decision on an authorization
@@ -74,6 +78,8 @@ mod consent_text;
 mod consent_version;
 /// The `DPoP` proof a token or pushed authorization request carries (RFC 9449)
 mod dpop_proof;
+/// What the hosted page's Google and Apple sign-ins share
+mod federated_login;
 /// "Continue with Google": server-side Google sign-in on the hosted login page
 mod google_login;
 /// RFC 7662 token introspection for the resource servers an admin named
@@ -109,6 +115,7 @@ mod visible_text;
 /// The RFC 8414 and RFC 9728 discovery documents
 mod well_known;
 
+pub use apple_login::AppleSignIn;
 pub use consent_text::ConsentText;
 pub use google_login::GoogleSignIn;
 pub use login_text::LoginPageLabels;
@@ -161,6 +168,9 @@ pub struct OAuth2Context {
     /// Google sign-in on the hosted login page; `None` when unconfigured,
     /// which hides the button
     pub google_sign_in: Option<GoogleSignIn>,
+    /// Sign in with Apple on the hosted login page; `None` when
+    /// unconfigured, which hides the button and refuses its routes
+    pub apple_sign_in: Option<AppleSignIn>,
     /// The string catalogue the hosted login page speaks from, the apps' own
     pub strings: Arc<MessagingStringsRegistry>,
     /// Services whose terms keep their data on Dravr's surfaces, named on the
@@ -184,6 +194,7 @@ impl fmt::Debug for OAuth2Context {
             .field("csrf_manager", &self.csrf_manager)
             .field("accounts", &self.accounts)
             .field("google_sign_in", &self.google_sign_in)
+            .field("apple_sign_in", &self.apple_sign_in)
             .field("strings", &self.strings)
             .field("first_party_only_sources", &self.first_party_only_sources)
             .finish_non_exhaustive()
@@ -249,6 +260,15 @@ impl OAuth2Routes {
             .route(
                 "/oauth2/login/google/callback",
                 get(Self::handle_google_login_callback),
+            )
+            .route("/oauth2/login/apple", get(Self::handle_apple_login_start))
+            .route(
+                "/oauth2/login/apple/callback",
+                post(Self::handle_apple_login_callback),
+            )
+            .route(
+                "/oauth2/login/apple/notifications",
+                post(Self::handle_apple_notification),
             )
             .route("/oauth2/consent", post(Self::handle_consent_submit))
             // The accept page an account that owes the legal acceptance meets
@@ -958,24 +978,21 @@ impl OAuth2Routes {
             .as_ref()
             .map_or_default(|password| password.expose_secret().to_owned());
 
-        // "Continue with Google", on the issuer's host where Google returns,
-        // for a pending authorization this page can name
+        // "Continue with Apple" and "Continue with Google", on the issuer's
+        // host where the provider returns, for a pending authorization this
+        // page can name. Apple confirms no fresh sign-in, so a step-up page
+        // offers only the ways that can.
+        let pending =
+            Self::pushed_reference(&params).or_else(|| Self::parse_authorize_request(&params).ok());
         let google_start_url = context
             .google_sign_in
             .as_ref()
-            .and_then(|_| {
-                Self::pushed_reference(&params)
-                    .or_else(|| Self::parse_authorize_request(&params).ok())
-            })
-            .map(|request| {
-                Self::authorize_params_url(
-                    &format!(
-                        "{}/oauth2/login/google",
-                        context.config.issuer_url.trim_end_matches('/')
-                    ),
-                    &request,
-                )
-            });
+            .and(pending.as_ref())
+            .map(|request| Self::sign_in_start_url(&context, "google", request));
+        let apple_start_url = Self::apple_sign_in(&context)
+            .filter(|_| step_up_reason.is_none())
+            .and(pending.as_ref())
+            .map(|request| Self::sign_in_start_url(&context, "apple", request));
 
         // Use spawn_blocking for HTML generation (CPU-bound string formatting)
         let html = spawn_blocking(move || {
@@ -994,6 +1011,7 @@ impl OAuth2Routes {
                 default_email: &default_email,
                 default_password: &default_password,
                 google_start_url: google_start_url.as_deref(),
+                apple_start_url: apple_start_url.as_deref(),
                 labels: &labels,
                 step_up_reason: step_up_reason.as_deref(),
             })

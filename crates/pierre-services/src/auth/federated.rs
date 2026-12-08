@@ -1,4 +1,4 @@
-// ABOUTME: Sign-in through an external identity — Firebase in the web app, Google on the hosted OAuth login page
+// ABOUTME: Sign-in through an external identity — Firebase in the web app, Google and Apple on the hosted OAuth login page
 // ABOUTME: One set of account rules: find by identity, attach only on a proven email, create through the signup posture
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -8,24 +8,31 @@
 //! proved the identity:
 //!
 //! 1. the account its Firebase UID is linked to (Firebase sign-ins only);
-//! 2. the account its Google account id (`sub`) is linked to;
+//! 2. the account its provider account id (`sub` at `google.com` or
+//!    `apple.com`, a [`ProviderSubject`]) is linked to;
 //! 3. the account its email names, attached only when the sign-in proves
 //!    that email ([`FederatedIdentity::proves_email`]) and the account is not
-//!    already linked to another Google account;
+//!    already linked to another account at that provider;
 //! 4. otherwise a new account, under the same approval posture as a
 //!    registration, with a personal workspace.
 //!
 //! Attaching to an account whose email was never verified retires every
 //! credential it held before: whoever registered that address first proved
 //! nothing about it, so their password and sessions end here.
+//!
+//! An Apple private relay address (`…@privaterelay.appleid.com`) needs no
+//! rule of its own: it names no existing account, so a sign-in hiding its
+//! address reaches its linked account by subject or creates a new one.
 
 use dravr_tronc::dates::Timestamp;
 use secrecy::SecretString;
 use tracing::{info, warn};
 use uuid::Uuid;
 
+use pierre_auth::apple_oidc::APPLE_PROVIDER;
 use pierre_auth::dto::auth::LoginResponse;
 use pierre_auth::google_oidc::GOOGLE_PROVIDER;
+pub use pierre_auth::oidc_rp::ProviderSubject;
 use pierre_core::constants::{limits, tiers};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
@@ -47,6 +54,8 @@ pub enum SignupSource {
     Firebase,
     /// Google sign-in on the hosted OAuth authorization-server login page
     Google,
+    /// Sign in with Apple on the hosted OAuth authorization-server login page
+    Apple,
 }
 
 impl SignupSource {
@@ -56,6 +65,7 @@ impl SignupSource {
         match self {
             Self::Firebase => "firebase",
             Self::Google => "google",
+            Self::Apple => "apple",
         }
     }
 }
@@ -63,10 +73,15 @@ impl SignupSource {
 /// An identity an external provider proved, as the account rules read it.
 #[derive(Debug, Clone)]
 pub struct FederatedIdentity<'a> {
-    /// The Firebase UID (Firebase sign-ins only); never a Google `sub`
+    /// The Firebase UID (Firebase sign-ins only); never a provider's `sub`
     pub firebase_uid: Option<&'a str>,
-    /// The Google account id (`sub`), from either path
-    pub google_subject: Option<&'a str>,
+    /// The provider account (`google.com` or `apple.com` and its `sub`),
+    /// from either path
+    pub subject: Option<ProviderSubject<'a>>,
+    /// A token that keeps the authorization alive at the provider, which the
+    /// account's deletion revokes: Apple's refresh token; `None` for Google
+    /// and Firebase. Recorded, sealed, against [`Self::subject`].
+    pub revocable_token: Option<&'a SecretString>,
     /// The email the identity carries, normalized
     pub email: String,
     /// Whether the provider verified that email
@@ -87,7 +102,7 @@ pub struct FederatedIdentity<'a> {
 impl FederatedIdentity<'_> {
     /// Whether this sign-in proves `account_email`: the provider verified the
     /// address it carries, and it is `account_email` once both are
-    /// normalized. The web app's Firebase sign-in and the hosted Google
+    /// normalized. The web app's Firebase sign-in and the hosted Google and Apple
     /// sign-in apply this one rule. Anything less proves nothing about who
     /// holds the account's address.
     fn proves_email(&self, account_email: &str) -> bool {
@@ -107,13 +122,16 @@ impl AuthService {
     ///
     /// The generic credentials refusal when the identity's email names an
     /// account the sign-in cannot prove it holds, or one linked to another
-    /// Google account; `account_suspended` for a suspended account; the
-    /// repository error when a read or write fails.
+    /// account at the identity's provider; `account_suspended` for a
+    /// suspended account; the repository error when a read or write fails
+    /// (a revocable token that cannot be recorded included: an account whose
+    /// deletion could not revoke it at the provider is not signed in).
     pub async fn login_with_federated_identity(
         &self,
         identity: FederatedIdentity<'_>,
     ) -> AppResult<LoginResponse> {
         let mut user = self.find_or_create_federated_user(&identity).await?;
+        self.record_revocable_token(user.id, &identity).await?;
 
         // Block suspended users; pending users authenticate so the frontend
         // can show the "pending approval" page (user_status is in the response).
@@ -172,7 +190,7 @@ impl AuthService {
     }
 
     /// Find the account `identity` signs in to, or create it (the module
-    /// documentation lists the order), and link its Google account id.
+    /// documentation lists the order), and link its provider account id.
     ///
     /// # Errors
     ///
@@ -189,10 +207,10 @@ impl AuthService {
             if by_subject.is_some_and(|linked| linked != user.id) {
                 warn!(
                     user_id = %user.id,
-                    "Firebase UID and Google account id name different accounts; the Firebase UID wins"
+                    "Firebase UID and provider account id name different accounts; the Firebase UID wins"
                 );
             }
-            self.link_google_subject(user.id, identity).await?;
+            self.link_provider_subject(user.id, identity).await?;
             return Ok(user);
         }
 
@@ -210,12 +228,12 @@ impl AuthService {
         }
 
         let user = self.create_federated_user(identity).await?;
-        self.link_google_subject(user.id, identity).await?;
+        self.link_provider_subject(user.id, identity).await?;
         Ok(user)
     }
 
     /// The account the identity's Firebase UID names, and the account id its
-    /// Google account id is linked to.
+    /// provider account id is linked to.
     async fn linked_accounts(
         &self,
         identity: &FederatedIdentity<'_>,
@@ -225,11 +243,11 @@ impl AuthService {
             Some(uid) => repos.users.get_by_firebase_uid(uid).await?,
             None => None,
         };
-        let by_subject = match identity.google_subject {
-            Some(subject) => {
+        let by_subject = match identity.subject {
+            Some(ProviderSubject { provider, subject }) => {
                 repos
                     .federated_identities
-                    .user_for_subject(GOOGLE_PROVIDER, subject)
+                    .user_for_subject(provider, subject)
                     .await?
             }
             None => None,
@@ -283,13 +301,13 @@ impl AuthService {
             )
             .await?
             .ok_or_else(|| AppError::not_found("User"))?;
-        self.link_google_subject(linked.id, identity).await?;
+        self.link_provider_subject(linked.id, identity).await?;
         Ok(linked)
     }
 
     /// Whether `identity` may attach to `user`: it proves the account's
-    /// email, and the account is not linked to another Google account (an
-    /// address reassigned to a new Google account). A refusal is the generic
+    /// email, and the account is not linked to another account at the
+    /// identity's provider (an address reassigned to a new account there). A refusal is the generic
     /// [`invalid_credentials`], which does not say the account exists.
     async fn may_attach(&self, user: &User, identity: &FederatedIdentity<'_>) -> AppResult<()> {
         if !identity.proves_email(&user.email) {
@@ -300,20 +318,20 @@ impl AuthService {
             );
             return Err(invalid_credentials());
         }
-        let Some(subject) = identity.google_subject else {
+        let Some(ProviderSubject { provider, subject }) = identity.subject else {
             return Ok(());
         };
         let linked = self
             .data
             .repos()
             .federated_identities
-            .subject_for_user(user.id, GOOGLE_PROVIDER)
+            .subject_for_user(user.id, provider)
             .await?;
         if linked.is_some_and(|linked| linked != subject) {
             warn!(
                 user_id = %user.id,
                 provider = %identity.provider,
-                "Federated sign-in refused: the email's account is linked to another Google account"
+                "Federated sign-in refused: the email's account is linked to another account at this provider"
             );
             return Err(invalid_credentials());
         }
@@ -322,11 +340,13 @@ impl AuthService {
 
     /// Whether `user`'s holder had proven the account's email before this
     /// sign-in: the confirmation link was followed, or the account was
-    /// created or attached by a Firebase Google sign-in, which verifies the
-    /// address it carries. An account like that is the athlete's own, so a
-    /// first hosted Google sign-in attaches to it without retiring anything.
+    /// created or attached by a Firebase Google or Apple sign-in, which
+    /// verifies the address it carries. An account like that is the athlete's
+    /// own, so a first hosted sign-in attaches to it without retiring anything.
     pub(super) async fn email_already_proven(&self, user: &User) -> AppResult<bool> {
-        if user.firebase_uid.is_some() && user.auth_provider == GOOGLE_PROVIDER {
+        if user.firebase_uid.is_some()
+            && (user.auth_provider == GOOGLE_PROVIDER || user.auth_provider == APPLE_PROVIDER)
+        {
             return Ok(true);
         }
         self.data
@@ -416,26 +436,64 @@ impl AuthService {
         Ok(())
     }
 
-    /// Record the identity's Google account id against `user_id`. A no-op
+    /// Record the identity's provider account id against `user_id`. A no-op
     /// when the sign-in carries none or it is already linked.
-    async fn link_google_subject(
+    async fn link_provider_subject(
         &self,
         user_id: Uuid,
         identity: &FederatedIdentity<'_>,
     ) -> AppResult<()> {
-        if let Some(subject) = identity.google_subject {
+        if let Some(ProviderSubject { provider, subject }) = identity.subject {
             self.data
                 .repos()
                 .federated_identities
-                .link_subject(user_id, GOOGLE_PROVIDER, subject)
+                .link_subject(user_id, provider, subject)
                 .await?;
+        }
+        Ok(())
+    }
+
+    /// Record, sealed, the token the provider issued with this sign-in
+    /// against the identity `user_id` is linked by, so the account's deletion
+    /// can revoke it there; the newest one replaces any earlier. A no-op
+    /// when the sign-in carries none.
+    ///
+    /// Only the account the identity is linked to records it: when the
+    /// Firebase UID won over another account's subject, the subject stays
+    /// that other account's and nothing is written here.
+    ///
+    /// # Errors
+    ///
+    /// The repository error when the token cannot be sealed or written.
+    async fn record_revocable_token(
+        &self,
+        user_id: Uuid,
+        identity: &FederatedIdentity<'_>,
+    ) -> AppResult<()> {
+        let (Some(ProviderSubject { provider, subject }), Some(token)) =
+            (identity.subject, identity.revocable_token)
+        else {
+            return Ok(());
+        };
+        let recorded = self
+            .data
+            .repos()
+            .federated_identities
+            .set_refresh_token(user_id, provider, subject, token)
+            .await?;
+        if !recorded {
+            warn!(
+                user_id = %user_id,
+                provider = %provider,
+                "The provider's token was not recorded: its account id is linked to another account"
+            );
         }
         Ok(())
     }
 
     /// Create a new account for `identity`, under the registration approval
     /// posture and the admin's sign-up bounds, with its personal workspace.
-    /// A first Google sign-in is a self-serve door like the register form, so
+    /// A first Google or Apple sign-in is a self-serve door like the register form, so
     /// a closed kill switch or a reached ceiling refuses it.
     async fn create_federated_user(&self, identity: &FederatedIdentity<'_>) -> AppResult<User> {
         self.admit_self_signup().await?;
@@ -594,7 +652,8 @@ mod tests {
 
         let identity = FederatedIdentity {
             firebase_uid: Some("firebase-uid-of-the-link"),
-            google_subject: None,
+            subject: None,
+            revocable_token: None,
             email: account.email.clone(),
             email_verified: true,
             display_name: None,

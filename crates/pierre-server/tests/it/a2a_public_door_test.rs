@@ -108,6 +108,7 @@ fn oauth2_routes(resources: &Arc<ServerContext>) -> Router {
         csrf_manager: resources.auth.csrf_manager.clone(),
         accounts: resources.account_service(),
         google_sign_in: None,
+        apple_sign_in: None,
         strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
     };

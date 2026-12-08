@@ -55,8 +55,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tracing::{debug, info};
 
+use crate::apple_oidc::APPLE_PROVIDER;
 use crate::config::oauth::FirebaseConfig;
-use crate::google_jwt::decode_google_signed;
+use crate::google_oidc::GOOGLE_PROVIDER;
+use crate::oidc_rp::ProviderSubject;
+use crate::signed_jwt::decode_with_key_set;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::http_client::api_inner_client;
 
@@ -97,19 +100,29 @@ pub struct FirebaseClaims {
 }
 
 impl FirebaseClaims {
-    /// The Google account id (Google's own `OpenID` Connect `sub`) behind this
-    /// Firebase user, when it signed in with Google: the first entry Firebase
-    /// lists under `firebase.identities["google.com"]`. It is not the
-    /// Firebase UID in [`Self::sub`], which Firebase mints itself.
+    /// The provider account behind this Firebase user, as the hosted
+    /// sign-ins name it: its Apple account id when it signed in with Apple,
+    /// else its Google account id when Firebase lists one — the first entry
+    /// under `firebase.identities["apple.com"]` or `["google.com"]`. It is not
+    /// the Firebase UID in [`Self::sub`], which Firebase mints itself.
     #[must_use]
-    pub fn google_subject(&self) -> Option<&str> {
-        self.firebase
+    pub fn provider_subject(&self) -> Option<ProviderSubject<'_>> {
+        let signed_in_with_apple =
+            self.firebase.sign_in_provider.as_deref() == Some(APPLE_PROVIDER);
+        let provider = if signed_in_with_apple {
+            APPLE_PROVIDER
+        } else {
+            GOOGLE_PROVIDER
+        };
+        let subject = self
+            .firebase
             .identities
             .as_ref()?
-            .get("google.com")?
+            .get(provider)?
             .as_array()?
             .first()?
-            .as_str()
+            .as_str()?;
+        Some(ProviderSubject { provider, subject })
     }
 }
 
@@ -209,7 +222,7 @@ impl FirebaseAuth {
         validation.set_issuer(&[format!("{FIREBASE_ISSUER_TEMPLATE}{project_id}")]);
 
         let mut claims: FirebaseClaims =
-            decode_google_signed(&self.keys, token, &validation, "Firebase").await?;
+            decode_with_key_set(&self.keys, token, &validation, "Firebase").await?;
 
         // Extract the provider from firebase.sign_in_provider
         claims.provider = claims
@@ -230,5 +243,73 @@ impl FirebaseAuth {
         );
 
         Ok(claims)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn claims(firebase: &Value) -> FirebaseClaims {
+        serde_json::from_value(serde_json::json!({
+            "iss": "https://securetoken.google.com/p",
+            "aud": "p",
+            "sub": "firebase-uid",
+            "iat": 0,
+            "exp": 0,
+            "firebase": firebase,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn the_provider_subject_is_the_account_the_athlete_signed_in_with() {
+        let both = serde_json::json!({
+            "apple.com": ["001234.apple.sub"],
+            "google.com": ["108000000000000000001"],
+        });
+
+        let apple =
+            claims(&serde_json::json!({"sign_in_provider": "apple.com", "identities": both}));
+        assert_eq!(
+            apple.provider_subject(),
+            Some(ProviderSubject {
+                provider: APPLE_PROVIDER,
+                subject: "001234.apple.sub",
+            }),
+            "an Apple sign-in names its Apple account, not a Google one it also holds"
+        );
+
+        let google =
+            claims(&serde_json::json!({"sign_in_provider": "google.com", "identities": both}));
+        assert_eq!(
+            google.provider_subject(),
+            Some(ProviderSubject {
+                provider: GOOGLE_PROVIDER,
+                subject: "108000000000000000001",
+            }),
+            "a Google sign-in names its Google account"
+        );
+
+        let password =
+            claims(&serde_json::json!({"sign_in_provider": "password", "identities": both}));
+        assert_eq!(
+            password.provider_subject(),
+            Some(ProviderSubject {
+                provider: GOOGLE_PROVIDER,
+                subject: "108000000000000000001",
+            }),
+            "any other sign-in names the Google account Firebase lists, as before Apple"
+        );
+
+        let apple_unlisted = claims(&serde_json::json!({
+            "sign_in_provider": "apple.com",
+            "identities": {"google.com": ["108000000000000000001"]},
+        }));
+        assert_eq!(
+            apple_unlisted.provider_subject(),
+            None,
+            "an Apple sign-in Firebase lists no Apple account for names none, never the Google one"
+        );
     }
 }

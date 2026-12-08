@@ -489,7 +489,7 @@ async fn client_presented_ciphertext_that_fails_does_not_page() {
     let database = create_test_db_with_key(WRITE_KEY.to_vec()).await.unwrap();
     let captured = Captured::start();
     let opened = database.as_security_repository().decrypt_data_with_aad(
-        SealDomain::GoogleSignInTransaction,
+        SealDomain::SignInTransaction,
         "v1:Zm9yZ2VkLWNvb2tpZS1wYXlsb2Fk",
         "oauth2:google-sign-in:v1",
     );

@@ -151,6 +151,7 @@ pub(crate) fn first_party_router(resources: &ServerContext, peer: [u8; 4]) -> Ro
         csrf_manager: resources.auth.csrf_manager.clone(),
         accounts: resources.account_service(),
         google_sign_in: resources.oauth2_google_sign_in(),
+        apple_sign_in: resources.oauth2_apple_sign_in(),
         strings: resources.mcp.messaging_strings_registry.clone(),
         first_party_only_sources: Arc::default(),
     };

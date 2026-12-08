@@ -443,6 +443,10 @@ pub const KEY_ERROR_LIMITER_UNAVAILABLE: &str = "oauth.error.limiterUnavailable"
 pub const KEY_ERROR_GOOGLE_REFUSED: &str = "oauth.error.googleRefused";
 /// Key: a Google callback this browser did not start. No format placeholders.
 pub const KEY_ERROR_GOOGLE_EXPIRED: &str = "oauth.error.googleExpired";
+/// Key: Apple or the account rules turned the sign-in down. No format placeholders.
+pub const KEY_ERROR_APPLE_REFUSED: &str = "oauth.error.appleRefused";
+/// Key: an Apple callback this browser did not start. No format placeholders.
+pub const KEY_ERROR_APPLE_EXPIRED: &str = "oauth.error.appleExpired";
 /// Key: the admin's sign-up bounds admit no new account. No format placeholders.
 pub const KEY_ERROR_SIGNUP_PAUSED: &str = "oauth.error.signupPaused";
 /// Key: any other `invalid_request`. No format placeholders.

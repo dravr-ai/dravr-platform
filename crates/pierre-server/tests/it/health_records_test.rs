@@ -421,6 +421,7 @@ async fn deleting_the_account_deletes_the_records() {
             user_id: f.user_id,
             actor: DeletionActor::Admin,
             firebase_project: None,
+            apple_revocations: None,
             backends: vec![PlannedBackend {
                 tenant_id: f.tenant,
                 backend: SOURCE.as_str().to_owned(),

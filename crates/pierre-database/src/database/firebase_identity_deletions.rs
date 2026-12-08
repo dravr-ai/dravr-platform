@@ -8,11 +8,16 @@ use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
 use sqlx::Row;
 
+use crate::backends::shared::key_material::{
+    decrypt_stored_secret, pending_revocation_token_aad, StoredSecretKind,
+};
 use crate::database::Database;
 use crate::repositories::firebase_identity_deletions::{
-    firebase_deletion_column_error, impl_firebase_identity_deletion_repository,
-    FirebaseIdentityDeletionRepository, PendingFirebaseDeletion, COMPLETE_FIREBASE_DELETION_SQL,
-    DUE_FIREBASE_DELETIONS_SQL, RECORD_FIREBASE_DELETION_FAILURE_SQL,
+    cleanup_kind, firebase_deletion_column_error, impl_firebase_identity_deletion_repository,
+    FirebaseIdentityDeletionRepository, IdentityCleanupKind, PendingFirebaseDeletion,
+    APPLE_REVOCATION_TOKEN_SQL, COMPLETE_FIREBASE_DELETION_SQL, DUE_FIREBASE_DELETIONS_SQL,
+    RECORD_FIREBASE_DELETION_FAILURE_SQL,
 };
+use secrecy::SecretString;
 
 impl_firebase_identity_deletion_repository!(Database);

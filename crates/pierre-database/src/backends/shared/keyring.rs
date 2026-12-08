@@ -111,9 +111,10 @@ impl fmt::Display for KeyFamily {
 pub enum SealDomain {
     /// A platform column the sweep re-seals and the rotation counts.
     Stored(StoredSecretKind),
-    /// The Google sign-in transaction cookie: client-held, bounded by its
-    /// TTL, never stored by the platform.
-    GoogleSignInTransaction,
+    /// A hosted sign-in's transaction cookie (Google or Apple, told apart
+    /// by its AAD): client-held, bounded by its TTL, never stored by the
+    /// platform.
+    SignInTransaction,
     /// An archive import's export link: stored by barrage, counted through
     /// its external holder.
     ArchiveImportLink,
@@ -125,7 +126,7 @@ impl SealDomain {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Stored(kind) => kind.as_str(),
-            Self::GoogleSignInTransaction => "google_sign_in_transaction",
+            Self::SignInTransaction => "sign_in_transaction",
             Self::ArchiveImportLink => "archive_import_link",
         }
     }

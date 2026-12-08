@@ -73,6 +73,7 @@ use pierre_core::models::TenantId;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::firebase_identity_deletions::QueuedAppleRevocations;
 use super::import_tombstones::sha256_hex;
 
 /// The `prev_hash` of the first receipt: 64 zeros.
@@ -128,6 +129,10 @@ pub struct AccountDeletionPlan {
     /// The Firebase project the account's identity is queued for deletion
     /// in, when this server has one.
     pub firebase_project: Option<String>,
+    /// The Sign in with Apple revocations Apple did not confirm before the
+    /// transaction, queued in it for the sweep to retry; `None` when there
+    /// are none.
+    pub apple_revocations: Option<QueuedAppleRevocations>,
     /// Every backend whose data is purged, both halves of each coalesced
     /// pair.
     pub backends: Vec<PlannedBackend>,
@@ -664,6 +669,12 @@ macro_rules! impl_account_deletion_repository {
                             "Failed to take a deleted account out of the usage rows naming it: {e}"
                         ))
                     })?;
+
+                // Before the account row goes: its links, and the tokens
+                // they hold, cascade with it.
+                if let Some(queued) = &plan.apple_revocations {
+                    queue_apple_revocations_in_transaction!(self, guard, $ids, user_id, queued);
+                }
 
                 let rows_removed = clear_user_in_transaction!(
                     guard,

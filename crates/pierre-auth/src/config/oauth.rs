@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::env;
 use tracing::{debug, info, warn};
 
+use super::apple_sign_in::AppleSignInConfig;
 use super::google_sign_in::GoogleSignInConfig;
 use super::introspection::resolve_introspection_clients;
 use super::mcp_resource::resolve_mcp_resource_aliases;
@@ -391,6 +392,13 @@ pub struct OAuth2ServerConfig {
     /// awaits, grows by one pointer rather than five strings.
     #[serde(skip)]
     pub google_sign_in: Option<Box<GoogleSignInConfig>>,
+    /// "Continue with Apple" on the hosted login page: the Services ID and
+    /// key the authorization server signs athletes in through. `None` unless
+    /// every `APPLE_SIGN_IN_*` variable is set and the key signs, which
+    /// hides the button and refuses its routes. Never serialized: it carries
+    /// a private key.
+    #[serde(skip)]
+    pub apple_sign_in: Option<Box<AppleSignInConfig>>,
     /// Where Dravr's own web and mobile apps may receive their authorization
     /// code: the web app's origins (`FRONTEND_URL`, then the issuer).
     pub first_party_redirects: FirstPartyRedirects,
@@ -408,6 +416,7 @@ impl Default for OAuth2ServerConfig {
             default_login_password: None,
             client_retention: ClientRetentionConfig::default(),
             google_sign_in: None,
+            apple_sign_in: None,
             first_party_redirects: FirstPartyRedirects {
                 web_origins: vec!["http://localhost:8081".to_owned()],
             },
@@ -628,6 +637,7 @@ impl OAuth2ServerConfig {
                 .map(SecretString::from),
             client_retention: ClientRetentionConfig::from_env(),
             google_sign_in: GoogleSignInConfig::from_env().map(Box::new),
+            apple_sign_in: AppleSignInConfig::from_env().map(Box::new),
             first_party_redirects,
         }
     }

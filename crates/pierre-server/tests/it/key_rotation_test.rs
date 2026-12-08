@@ -27,9 +27,10 @@ use pierre_database::backends::shared::encryption::create_rsa_key_aad_context;
 use pierre_database::backends::shared::key_material::StoredSecretKind;
 use pierre_database::backends::shared::keyring::{KeyFamily, SealDomain};
 use pierre_database::backends::{SecurityRepository, UpsertChannelConfigParams};
+use pierre_database::repositories::{AccountDeletionPlan, DeletionActor, QueuedAppleRevocations};
 use pierre_database::RepositoryRegistry;
 use pierre_test_support::db::create_test_db_with_key;
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use serial_test::serial;
 use uuid::Uuid;
@@ -148,7 +149,7 @@ async fn stored_private_key(database: &Database, kid: &str) -> String {
 }
 
 /// One text column of one row, by a key, on whichever backend is open.
-async fn sql_text(database: &Database, sql: &str, key: &str) -> String {
+pub(crate) async fn sql_text(database: &Database, sql: &str, key: &str) -> String {
     use sqlx::Row;
     match database.backend() {
         DatabaseBackend::SQLite(db) => sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -890,5 +891,173 @@ async fn an_index_rotation_signs_no_one_out() {
             .await
             .is_err(),
         "an index key is never destroyed"
+    );
+}
+
+/// A Sign in with Apple refresh token (carnet#1882) is swept like every
+/// other sealed column, and still opens after it: an account whose token
+/// no longer opens would be deleted without its authorization being revoked
+/// at Apple.
+#[tokio::test]
+#[serial]
+async fn the_sweep_reseals_a_sign_in_refresh_token_and_it_still_opens() {
+    const SUBJECT: &str = "001234.keyset.0001";
+    const TOKEN: &str = "r.apple-keyset-refresh-token";
+    let booted = boot().await;
+    let (user_id, _) = common::create_test_user(&booted.database).await.unwrap();
+    let repos = repos_of(&booted);
+    assert!(repos
+        .federated_identities
+        .link_subject(user_id, "apple.com", SUBJECT)
+        .await
+        .unwrap());
+    assert!(
+        repos
+            .federated_identities
+            .set_refresh_token(user_id, "apple.com", SUBJECT, &SecretString::from(TOKEN))
+            .await
+            .unwrap(),
+        "test setup: the refresh token was not stored"
+    );
+    let stored = sql_text(
+        &booted.database,
+        "SELECT refresh_token AS v FROM user_federated_identities WHERE subject = $1",
+        SUBJECT,
+    )
+    .await;
+    assert!(
+        stored.starts_with("v1:"),
+        "test setup: the refresh token is not sealed under v1"
+    );
+
+    make_legacy(&booted, 2).await;
+    let legacy = reboot(booted).await;
+    legacy
+        .key_manager
+        .adopt(&legacy.database)
+        .await
+        .unwrap()
+        .unwrap();
+    let controller = legacy.controller(Vec::new());
+    tick(&legacy, &controller, Timestamp::now()).await;
+
+    let resealed = sql_text(
+        &legacy.database,
+        "SELECT refresh_token AS v FROM user_federated_identities WHERE subject = $1",
+        SUBJECT,
+    )
+    .await;
+    assert!(
+        resealed.starts_with("v2:"),
+        "bug: the sweep did not re-seal the sign-in refresh token under v2"
+    );
+    assert_eq!(
+        legacy
+            .security()
+            .count_sealed_under(StoredSecretKind::FederatedRefreshToken, 1)
+            .await
+            .unwrap(),
+        0,
+        "bug: a sign-in refresh token is still under v1 after a complete sweep"
+    );
+    let held = repos_of(&legacy)
+        .federated_identities
+        .refresh_tokens_for_user(user_id)
+        .await
+        .unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(
+        (
+            held[0].provider.as_str(),
+            held[0].subject.as_str(),
+            held[0].token.expose_secret()
+        ),
+        ("apple.com", SUBJECT, TOKEN),
+        "bug: the re-sealed refresh token no longer opens to what was stored"
+    );
+}
+
+/// A Sign in with Apple refresh token whose revocation a deletion queued
+/// for retry (carnet#1882) is swept like every other sealed column and still
+/// opens after it: a queued revocation whose token no longer opened could
+/// never be retried.
+#[tokio::test]
+#[serial]
+async fn the_sweep_reseals_a_queued_revocation_token_and_it_still_opens() {
+    const SUBJECT: &str = "001234.keyset.0002";
+    const TOKEN: &str = "r.apple-keyset-queued-token";
+    let booted = boot().await;
+    let (user_id, _) = common::create_test_user(&booted.database).await.unwrap();
+    let repos = repos_of(&booted);
+    assert!(repos
+        .federated_identities
+        .link_subject(user_id, "apple.com", SUBJECT)
+        .await
+        .unwrap());
+    assert!(repos
+        .federated_identities
+        .set_refresh_token(user_id, "apple.com", SUBJECT, &SecretString::from(TOKEN))
+        .await
+        .unwrap());
+    repos
+        .account_deletion
+        .delete_account(&AccountDeletionPlan {
+            user_id,
+            actor: DeletionActor::Admin,
+            firebase_project: None,
+            apple_revocations: Some(QueuedAppleRevocations {
+                services_id: "ai.dravr.test.signin".to_owned(),
+                subjects: vec![(SUBJECT.to_owned(), "unreachable".to_owned())],
+                retry_at: Timestamp::now(),
+            }),
+            backends: Vec::new(),
+            revocations: "[]".to_owned(),
+            not_deleted: Vec::new(),
+        })
+        .await
+        .unwrap();
+    let queued_sql =
+        "SELECT sealed_token AS v FROM firebase_identity_deletions WHERE firebase_uid = $1";
+    let stored = sql_text(&booted.database, queued_sql, SUBJECT).await;
+    assert!(
+        stored.starts_with("v1:"),
+        "test setup: the queued token is not sealed under v1"
+    );
+
+    make_legacy(&booted, 2).await;
+    let legacy = reboot(booted).await;
+    legacy
+        .key_manager
+        .adopt(&legacy.database)
+        .await
+        .unwrap()
+        .unwrap();
+    let controller = legacy.controller(Vec::new());
+    tick(&legacy, &controller, Timestamp::now()).await;
+
+    let resealed = sql_text(&legacy.database, queued_sql, SUBJECT).await;
+    assert!(
+        resealed.starts_with("v2:"),
+        "bug: the sweep did not re-seal the queued revocation token under v2"
+    );
+    assert_eq!(
+        legacy
+            .security()
+            .count_sealed_under(StoredSecretKind::PendingRevocationToken, 1)
+            .await
+            .unwrap(),
+        0,
+        "bug: a queued revocation token is still under v1 after a complete sweep"
+    );
+    let opened = repos_of(&legacy)
+        .firebase_identity_deletions
+        .apple_revocation_token(SUBJECT)
+        .await
+        .unwrap()
+        .expect("the queued revocation is still there");
+    assert_eq!(
+        opened.expose_secret(),
+        TOKEN,
+        "bug: the re-sealed queued token no longer opens to what was stored"
     );
 }

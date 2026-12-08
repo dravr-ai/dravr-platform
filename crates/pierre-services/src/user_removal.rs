@@ -46,6 +46,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
+use pierre_auth::apple_oidc::{AppleOidcClient, AppleRevocation, APPLE_PROVIDER};
 use pierre_auth::firebase_identity::{FirebaseIdentityDeleter, FirebaseIdentityRemoval};
 use pierre_cache::Cache;
 use pierre_core::errors::{AppError, AppResult};
@@ -55,6 +56,7 @@ use pierre_database::repositories::{
 };
 use pierre_database::RepositoryRegistry;
 use pierre_providers::backend_resolver;
+use secrecy::SecretString;
 use serde::Serialize;
 use serde_json::json;
 use tracing::{info, warn};
@@ -205,6 +207,11 @@ pub struct RemovalReport {
     /// What became of the account's Firebase identity at Google, deleted
     /// after the account itself.
     pub firebase_identity: FirebaseIdentityRemoval,
+    /// What Apple answered each revocation of the account's Sign in with
+    /// Apple authorization, asked before the account was deleted (App Store
+    /// guideline 5.1.1(v)). Empty for an account that never signed in with
+    /// Apple.
+    pub apple_sign_in: Vec<AppleSignInRevocation>,
     /// The receipt and tombstones the deletion committed, and what the
     /// post-commit evictions did.
     pub ledger: DeletionLedger,
@@ -215,6 +222,60 @@ pub struct RemovalReport {
     /// impersonations it had open went with its row and are not counted. The
     /// caller records it (`admin_ops::record_withdrawn_admin_credentials`).
     pub admin_credentials: WithdrawnAdminCredentials,
+}
+
+/// What Apple answered the revocation of one Sign in with Apple
+/// authorization an account held.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppleSignInRevocation {
+    /// `revoked`; Apple's error code; `unreachable`; `not_configured` when
+    /// this server holds no Services ID to revoke with; `unreadable` when the
+    /// stored token could not be read
+    pub outcome: String,
+    /// Whether the revocation was queued for the sweep to retry.
+    ///
+    /// Apple refused or could not be reached, and the deletion kept the
+    /// token sealed in the outbox until Apple confirms
+    pub queued_for_retry: bool,
+    /// What Apple answered, when it was asked
+    #[serde(skip)]
+    answer: Option<AppleRevocation>,
+}
+
+impl AppleSignInRevocation {
+    fn new(outcome: &str) -> Self {
+        Self {
+            outcome: outcome.to_owned(),
+            queued_for_retry: false,
+            answer: None,
+        }
+    }
+
+    fn answered(revocation: AppleRevocation) -> Self {
+        Self {
+            outcome: revocation.outcome().to_owned(),
+            queued_for_retry: revocation != AppleRevocation::Revoked,
+            answer: Some(revocation),
+        }
+    }
+
+    /// Whether Apple confirmed the authorization is gone.
+    #[must_use]
+    pub fn confirmed(&self) -> bool {
+        self.outcome == AppleRevocation::Revoked.outcome()
+    }
+}
+
+/// The identity providers an account's deletion reaches beyond this server.
+///
+/// Firebase, whose identity it deletes, and Apple, whose authorization it
+/// revokes. Each is `None` when this server has none configured.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ExternalIdentities<'a> {
+    /// Deletes the account's Firebase Authentication user
+    pub firebase: Option<&'a FirebaseIdentityDeleter>,
+    /// Revokes the account's Sign in with Apple authorization
+    pub apple: Option<&'a AppleOidcClient>,
 }
 
 /// What an account deletion left on the record, and the evictions after it.
@@ -486,8 +547,17 @@ pub fn providers_named(held: Vec<HeldProvider>, provider: &str) -> Vec<HeldProvi
 /// resurrect an account the user asked to delete, and never loses the
 /// identity either: a failure stays queued for the retry sweep
 /// ([`crate::firebase_identity_outbox`]) and is reported in
-/// [`RemovalReport::firebase_identity`]. `firebase` is `None` when this server
-/// has no Firebase project configured; nothing is queued then.
+/// [`RemovalReport::firebase_identity`]. `identities.firebase` is `None` when
+/// this server has no Firebase project configured; nothing is queued then.
+///
+/// Before the transaction, every Sign in with Apple authorization the account
+/// holds is revoked at Apple through `identities.apple` (App Store guideline
+/// 5.1.1(v)), while its stored refresh token still exists. Apple failing or
+/// being unconfigured never keeps the account: the outcome is logged with the
+/// user id alone, reported in [`RemovalReport::apple_sign_in`], and an
+/// unconfirmed revocation is named on the receipt. One Apple refused or
+/// could not be reached is queued in the transaction, its token sealed, for
+/// the sweep to retry ([`crate::firebase_identity_outbox`]).
 ///
 /// The account's What's New contact at Resend is deleted through
 /// `contacts` after the commit (carnet#2017), best effort: a failure is
@@ -505,7 +575,7 @@ pub fn providers_named(held: Vec<HeldProvider>, provider: &str) -> Vec<HeldProvi
 pub async fn remove_user(
     repos: &RepositoryRegistry,
     disconnector: Option<&dyn ProviderDisconnector>,
-    firebase: Option<&FirebaseIdentityDeleter>,
+    identities: &ExternalIdentities<'_>,
     contacts: Option<&ProductUpdateContacts>,
     cache: Option<&Cache>,
     acting: &ActingOn<'_>,
@@ -554,7 +624,20 @@ pub async fn remove_user(
         report.disconnected = disconnected;
         report.not_revocable = not_revocable;
     }
+    let apple_outcomes = revoke_apple_sign_in(repos, identities.apple, user_id).await;
+    report.apple_sign_in = apple_outcomes
+        .iter()
+        .map(|(_, outcome)| outcome.clone())
+        .collect();
+    let apple_revocations = identities.apple.and_then(|apple| {
+        let answered: Vec<(String, AppleRevocation)> = apple_outcomes
+            .into_iter()
+            .filter_map(|(subject, outcome)| Some((subject?, outcome.answer?)))
+            .collect();
+        firebase_identity_outbox::apple_revocations_to_queue(apple, &answered, Timestamp::now())
+    });
 
+    let firebase = identities.firebase;
     let firebase_project = firebase.map(|deleter| deleter.project_id().to_owned());
     let not_deleted = copies_not_deleted(
         &report,
@@ -566,6 +649,7 @@ pub async fn remove_user(
         user_id,
         actor,
         firebase_project,
+        apple_revocations,
         backends: planned_backends(&held),
         revocations: revocations_json(&report)?,
         not_deleted: not_deleted.clone(),
@@ -605,6 +689,7 @@ pub async fn remove_user(
         receipt_seq = report.ledger.receipt_seq,
         tombstones = report.ledger.tombstone_ids.len(),
         firebase_identity = ?report.firebase_identity,
+        apple_sign_in = report.apple_sign_in.len(),
         actor = actor.as_str(),
         "User removed completely"
     );
@@ -689,6 +774,9 @@ fn revocations_json(report: &RemovalReport) -> AppResult<String> {
     entries.extend(report.not_revocable.iter().map(|h| {
         json!({ "provider": h.provider, "tenant_id": h.tenant_id, "revocation": { "status": "not_revocable" } })
     }));
+    entries.extend(report.apple_sign_in.iter().map(|a| {
+        json!({ "provider": APPLE_PROVIDER, "kind": "sign_in", "revocation": { "status": a.outcome } })
+    }));
     serde_json::to_string(&entries)
         .map_err(|e| AppError::internal(format!("Failed to encode the revocations: {e}")))
 }
@@ -721,6 +809,19 @@ fn copies_not_deleted(
             "provider_grant:{}: this build cannot revoke it; the grant may still be authorized at the provider",
             h.provider
         ));
+    }
+    for apple in report.apple_sign_in.iter().filter(|a| !a.confirmed()) {
+        copies.push(if apple.queued_for_retry {
+            format!(
+                "apple_sign_in_grant: Apple did not confirm the revocation ({}); the refresh token is kept sealed in the identity deletion outbox, with no account id, and the revocation is retried until Apple confirms, which the receipt cannot attest",
+                apple.outcome
+            )
+        } else {
+            format!(
+                "apple_sign_in_grant: Apple did not confirm the revocation ({}); the authorization may still be listed in the person's Apple Account",
+                apple.outcome
+            )
+        });
     }
     if has_firebase_identity {
         copies.push(if firebase_configured {
@@ -825,6 +926,71 @@ fn announce_disconnects(report: &RemovalReport, user_id: Uuid, actor: DeletionAc
             "user disconnected fitness provider"
         );
     }
+}
+
+/// Revoke at Apple, through `apple`, every Sign in with Apple authorization
+/// `user_id` holds.
+///
+/// Never an error: each outcome is logged with the user id alone and
+/// returned with the Apple account id it was for (`None` when the tokens
+/// could not be read), and an account whose tokens cannot be read or revoked
+/// is deleted all the same.
+async fn revoke_apple_sign_in(
+    repos: &RepositoryRegistry,
+    apple: Option<&AppleOidcClient>,
+    user_id: Uuid,
+) -> Vec<(Option<String>, AppleSignInRevocation)> {
+    let held = match repos
+        .federated_identities
+        .refresh_tokens_for_user(user_id)
+        .await
+    {
+        Ok(held) => held,
+        Err(e) => {
+            warn!(
+                user_id = %user_id,
+                provider = APPLE_PROVIDER,
+                error_code = ?e.code,
+                "Deleting the account without revoking its sign-in tokens: they could not be read"
+            );
+            return vec![(None, AppleSignInRevocation::new("unreadable"))];
+        }
+    };
+    let mut outcomes = Vec::new();
+    for held in held.iter().filter(|held| held.provider == APPLE_PROVIDER) {
+        let outcome = revoke_at_apple(apple, &held.token, user_id).await;
+        outcomes.push((Some(held.subject.clone()), outcome));
+    }
+    outcomes
+}
+
+/// Revoke one Sign in with Apple refresh token of `user_id` through `apple`,
+/// logging the outcome with the user id alone.
+async fn revoke_at_apple(
+    apple: Option<&AppleOidcClient>,
+    token: &SecretString,
+    user_id: Uuid,
+) -> AppleSignInRevocation {
+    let Some(apple) = apple else {
+        warn!(
+            user_id = %user_id,
+            provider = APPLE_PROVIDER,
+            "Sign in with Apple is not configured here; the account's Apple authorization was left at Apple"
+        );
+        return AppleSignInRevocation::new("not_configured");
+    };
+    let revocation = apple.revoke(token).await;
+    if revocation == AppleRevocation::Revoked {
+        info!(user_id = %user_id, provider = APPLE_PROVIDER, "Revoked the account's Sign in with Apple authorization");
+    } else {
+        warn!(
+            user_id = %user_id,
+            provider = APPLE_PROVIDER,
+            outcome = revocation.outcome(),
+            "Apple did not confirm the revocation of the account's authorization; the account is deleted regardless and the revocation is queued for retry"
+        );
+    }
+    AppleSignInRevocation::answered(revocation)
 }
 
 /// Where the deleted account is still known outside this database.

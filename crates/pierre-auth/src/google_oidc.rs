@@ -23,8 +23,6 @@ use secrecy::ExposeSecret;
 use std::fmt;
 use std::time::Duration;
 
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use base64::Engine as _;
 use dravr_tronc::http_client::describe_request_error;
 use dravr_tronc::iam::GoogleKeySet;
 use jsonwebtoken::{Algorithm, Validation};
@@ -32,15 +30,15 @@ use pierre_core::constant_time::secrets_equal;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::http_client::api_inner_client;
 use pierre_core::models::normalize_email;
-use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use tracing::debug;
 
 use crate::config::GoogleSignInConfig;
-use crate::google_jwt::decode_google_signed;
 use crate::http::oauth_client;
 use crate::oauth2_client::PkceParams;
+use crate::oidc_rp::{random_token, token_endpoint_error};
+use crate::signed_jwt::decode_with_key_set;
 
 /// The `OpenID` Connect scopes the sign-in asks for: an identity, its email
 /// and the display name a new account starts with.
@@ -58,9 +56,6 @@ const GOOGLE_ISSUERS: [&str; 2] = ["https://accounts.google.com", "accounts.goog
 
 /// Where Google returns the athlete, under the authorization server's issuer.
 const GOOGLE_CALLBACK_PATH: &str = "/oauth2/login/google/callback";
-
-/// Random bytes behind each `state` and `nonce`.
-const RANDOM_TOKEN_BYTES: usize = 32;
 
 /// The `claims` request (OIDC Core §5.5) asking Google to put `auth_time` in
 /// the ID token: when the athlete last authenticated to Google.
@@ -291,18 +286,11 @@ impl GoogleOidcClient {
         let answer: Option<TokenEndpointAnswer> = response.json().await.ok();
 
         if !status.is_success() {
-            let code = answer
-                .and_then(|a| a.error)
-                .filter(|e| is_error_code(e))
-                .unwrap_or_else(|| "no error code".to_owned());
-            if code == "invalid_grant" {
-                return Err(AppError::auth_invalid(
-                    "Google refused the authorization code",
-                ));
-            }
-            return Err(AppError::external_service(
+            return Err(token_endpoint_error(
                 "google",
-                format!("token endpoint answered HTTP {} ({code})", status.as_u16()),
+                "Google",
+                status.as_u16(),
+                answer.and_then(|a| a.error),
             ));
         }
 
@@ -334,7 +322,7 @@ impl GoogleOidcClient {
         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
 
         let claims: GoogleIdTokenClaims =
-            decode_google_signed(&self.keys, id_token, &validation, "Google sign-in").await?;
+            decode_with_key_set(&self.keys, id_token, &validation, "Google sign-in").await?;
 
         let nonce_matches = claims
             .nonce
@@ -371,21 +359,6 @@ impl GoogleOidcClient {
             auth_time: claims.auth_time,
         })
     }
-}
-
-/// An RFC 6749 error code: lowercase letters and underscores only, so a
-/// log line quoting one cannot carry anything else from the response.
-fn is_error_code(code: &str) -> bool {
-    !code.is_empty() && code.len() <= 64 && code.chars().all(|c| c.is_ascii_lowercase() || c == '_')
-}
-
-/// 32 bytes from the system random source, base64url without padding.
-fn random_token() -> AppResult<String> {
-    let mut bytes = [0u8; RANDOM_TOKEN_BYTES];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| AppError::internal("System random source failed"))?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
 #[cfg(test)]

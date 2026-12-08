@@ -24,6 +24,7 @@ mod delete_account {
     use pierre_core::models::{User, UserStatus};
     use pierre_core::permissions::UserRole;
     use pierre_database::backends::factory::DatabaseBackend;
+    use pierre_database::repositories::IdentityCleanupKind;
     #[cfg(feature = "postgresql")]
     use pierre_database::repositories::POSTGRES_USER_PURGE;
     use pierre_database::repositories::SQLITE_USER_PURGE;
@@ -345,7 +346,11 @@ mod delete_account {
         assert_eq!(cascaded, 0);
         let queued = repos
             .firebase_identity_deletions
-            .due(Timestamp::now() + Elapsed::days(365), 10)
+            .due(
+                Timestamp::now() + Elapsed::days(365),
+                IdentityCleanupKind::FirebaseIdentity,
+                10,
+            )
             .await
             .unwrap();
         assert_eq!(queued.len(), 1, "the identity stays queued: {queued:?}");

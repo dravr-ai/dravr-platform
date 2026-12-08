@@ -741,6 +741,7 @@ async fn oauth2_routes(limiter: OAuth2RateLimiter) -> (Router, String) {
         // These routes sign no one in; the account rules only have to exist
         accounts: resources.account_service(),
         google_sign_in: None,
+        apple_sign_in: None,
         strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
         rate_limiter: Arc::new(limiter),

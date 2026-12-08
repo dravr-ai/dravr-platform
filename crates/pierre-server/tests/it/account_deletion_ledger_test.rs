@@ -74,7 +74,7 @@ use pierre_services::record_log_worker::{
     GrantReceiptOutbox, KeyedNameStores, KeyedNamesPage, RecordLogWorker, UploadNamesPage,
 };
 use pierre_services::user_removal::{
-    remove_user, ProviderDisconnector, RemovalReport, UserRemoval,
+    remove_user, ExternalIdentities, ProviderDisconnector, RemovalReport, UserRemoval,
 };
 use pierre_services::webhook_owner::{resolve_webhook_owner, WebhookTarget};
 use pierre_tool_runtime::guardian::GuardianConfigRegistry;
@@ -366,6 +366,7 @@ async fn a_deletion_failing_part_way_leaves_the_account_and_its_provider_data() 
             user_id,
             actor: DeletionActor::Admin,
             firebase_project: None,
+            apple_revocations: None,
             backends: vec![PlannedBackend {
                 tenant_id,
                 backend: "strava".to_owned(),
@@ -428,7 +429,7 @@ async fn a_deletion_appends_a_receipt_chained_to_the_one_before() {
         remove_user(
             repos,
             Some(&ConfirmsRevocation),
-            None,
+            &ExternalIdentities::default(),
             None,
             None,
             &acting_on(repos, &AccountCaller::account_holder(first), first).await,
@@ -440,7 +441,7 @@ async fn a_deletion_appends_a_receipt_chained_to_the_one_before() {
         remove_user(
             repos,
             None,
-            None,
+            &ExternalIdentities::default(),
             None,
             None,
             &acting_on(
@@ -553,7 +554,7 @@ async fn a_tampered_receipt_is_named_as_the_first_broken_link() {
             remove_user(
                 repos,
                 None,
-                None,
+                &ExternalIdentities::default(),
                 None,
                 None,
                 &acting_on(repos, &AccountCaller::account_holder(user_id), user_id).await,
@@ -618,7 +619,7 @@ async fn cache_entries_and_the_cached_email_are_gone_after_the_deletion() {
         remove_user(
             repos,
             None,
-            None,
+            &ExternalIdentities::default(),
             None,
             Some(cache.as_ref()),
             &acting_on(repos, &AccountCaller::host_cli(None), user_id).await,
@@ -653,7 +654,7 @@ async fn a_webhook_for_a_tombstoned_provider_account_is_dropped_until_cleared() 
         remove_user(
             repos,
             Some(&ConfirmsRevocation),
-            None,
+            &ExternalIdentities::default(),
             None,
             None,
             &acting_on(repos, &AccountCaller::account_holder(deleted), deleted).await,
@@ -700,7 +701,7 @@ async fn a_deleted_email_is_not_auto_approved_until_its_holder_clears_it() {
         remove_user(
             repos,
             None,
-            None,
+            &ExternalIdentities::default(),
             None,
             None,
             &acting_on(repos, &AccountCaller::account_holder(deleted), deleted).await,
@@ -897,7 +898,7 @@ async fn a_tombstone_is_keyed_and_a_legacy_unkeyed_one_still_refuses() {
         remove_user(
             repos,
             Some(&ConfirmsRevocation),
-            None,
+            &ExternalIdentities::default(),
             None,
             None,
             &acting_on(repos, &AccountCaller::account_holder(deleted), deleted).await,
@@ -971,7 +972,7 @@ async fn a_checkpoint_anchors_the_receipt_chain_head() {
             remove_user(
                 repos,
                 None,
-                None,
+                &ExternalIdentities::default(),
                 None,
                 None,
                 &acting_on(repos, &AccountCaller::account_holder(user_id), user_id).await,
@@ -1164,6 +1165,7 @@ fn transparency_routes(resources: &Arc<ServerContext>) -> Router {
         csrf_manager: resources.auth.csrf_manager.clone(),
         accounts: resources.account_service(),
         google_sign_in: None,
+        apple_sign_in: None,
         strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
         rate_limiter: Arc::new(OAuth2RateLimiter::new(
@@ -1204,7 +1206,7 @@ async fn the_well_known_documents_publish_a_checkpoint_its_key_verifies() {
         remove_user(
             repos,
             None,
-            None,
+            &ExternalIdentities::default(),
             None,
             None,
             &acting_on(repos, &AccountCaller::account_holder(gone), gone).await,
@@ -1449,7 +1451,7 @@ async fn a_failed_anchor_write_is_repaired_on_the_next_tick() {
         remove_user(
             repos,
             None,
-            None,
+            &ExternalIdentities::default(),
             None,
             None,
             &acting_on(repos, &AccountCaller::account_holder(user_id), user_id).await,

@@ -15,6 +15,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use dravr_barrage::record_log::RecordLog;
+use pierre_auth::apple_oidc::AppleOidcClient;
 use pierre_auth::auth::AuthManager;
 use pierre_auth::config::oauth::OAuthConfig;
 use pierre_auth::config::rate_limit::RateLimitConfig;
@@ -140,6 +141,10 @@ pub struct AdminApiContext {
     /// composition root when Firebase is configured; `None` leaves it there
     /// and the delete reports so).
     pub firebase_identity: Option<Arc<FirebaseIdentityDeleter>>,
+    /// Revokes a removed user's Sign in with Apple authorization at Apple
+    /// (injected by the composition root when Sign in with Apple is
+    /// configured; `None` leaves it there and the delete reports so).
+    pub apple_identity: Option<Arc<AppleOidcClient>>,
     /// Each person's What's New contact at Resend, which a user delete
     /// and an account reset both delete (carnet#2017; injected by
     /// the composition root when the server sends What's New email; `None`
@@ -351,6 +356,7 @@ impl AdminApiContext {
                 &RateLimitConfig::default(),
             )),
             firebase_identity: None,
+            apple_identity: None,
             product_update_contacts: None,
             cache: None,
             harness_config_registry: init.harness_config_registry,

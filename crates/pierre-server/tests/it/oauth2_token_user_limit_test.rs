@@ -70,6 +70,7 @@ fn routes(resources: &Arc<ServerContext>, limiter: Arc<OAuth2RateLimiter>) -> Ro
         csrf_manager: resources.auth.csrf_manager.clone(),
         accounts: resources.account_service(),
         google_sign_in: None,
+        apple_sign_in: None,
         strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
         rate_limiter: limiter,

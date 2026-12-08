@@ -46,11 +46,17 @@ pub mod firebase;
 /// Deleting a Firebase Authentication user through Identity Toolkit when its account is deleted
 pub mod firebase_identity;
 
-/// Decoding a JWT signed by one of Google's published keys (Firebase and Google sign-in)
-mod google_jwt;
+/// Server-side Sign in with Apple for the hosted authorization-server login page
+pub mod apple_oidc;
 
 /// Server-side Google `OpenID` Connect sign-in for the hosted authorization-server login page
 pub mod google_oidc;
+
+/// What the hosted page's Google and Apple sign-ins share as a relying party
+pub mod oidc_rp;
+
+/// Decoding a JWT signed by a key from a published JWK set (Firebase, Google and Apple sign-in)
+mod signed_jwt;
 
 /// Two-tier key management system
 pub mod key_management;

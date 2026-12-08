@@ -56,7 +56,7 @@ use pierre_services::admin_ops::AccountCaller;
 use pierre_services::barrage_keys::memory_records;
 use pierre_services::live_activities::WriteOrigin;
 use pierre_services::stored_health;
-use pierre_services::user_removal::{remove_user, UserRemoval};
+use pierre_services::user_removal::{remove_user, ExternalIdentities, UserRemoval};
 use pierre_test_support::fit::FitWorkout;
 use pierre_tool_runtime::protocol::{UniversalRequest, UniversalToolExecutor};
 use serde_json::{json, Value};
@@ -1236,7 +1236,7 @@ async fn a_deleted_account_is_erased_from_barrage() {
     let removal = remove_user(
         &resources.common.repos,
         None,
-        None,
+        &ExternalIdentities::default(),
         None,
         None,
         &acting_on(
@@ -1328,7 +1328,7 @@ async fn a_deleted_account_is_erased_where_imports_do_not_run() {
     let removal = remove_user(
         &resources.common.repos,
         None,
-        None,
+        &ExternalIdentities::default(),
         None,
         None,
         &acting_on(
@@ -1671,7 +1671,7 @@ async fn an_apple_sdnn_reading_keeps_its_own_series_and_goes_with_the_source() {
     let removal = remove_user(
         repos,
         None,
-        None,
+        &ExternalIdentities::default(),
         None,
         None,
         &acting_on(

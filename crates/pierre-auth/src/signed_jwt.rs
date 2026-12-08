@@ -1,15 +1,17 @@
-// ABOUTME: Decodes a JWT signed by one of Google's published keys, against the claim checks its caller sets
-// ABOUTME: Firebase and Google sign-in ID tokens share it: tronc resolves the kid's key, the caller's Validation checks the claims
+// ABOUTME: Decodes a JWT signed by a key from a published JWK set, against the claim checks its caller sets
+// ABOUTME: Firebase, Google and Apple sign-in ID tokens share it: tronc resolves the kid's key, the caller's Validation checks the claims
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! Google signs Firebase ID tokens and its own `OpenID` Connect ID tokens the
-//! same way: RS256 under a key it publishes as a JWK, named by the token's
-//! `kid`. [`GoogleKeySet::decoding_key_for`] resolves that key; what differs
-//! is only the key set and the claims each caller expects, so each caller
-//! supplies its [`GoogleKeySet`] and [`Validation`], and this module turns the
-//! outcome into the platform's errors once.
+//! Google signs Firebase ID tokens and its own `OpenID` Connect ID tokens,
+//! and Apple its Sign in with Apple ID tokens, the same way: RS256 under a
+//! key published as a JWK, named by the token's `kid`.
+//! [`GoogleKeySet::decoding_key_for`] resolves that key from any JWK set URL,
+//! whatever its name says; what differs is only the key set and the claims
+//! each caller expects, so each caller supplies its [`GoogleKeySet`] and
+//! [`Validation`], and this module turns the outcome into the platform's
+//! errors once.
 
 use dravr_tronc::iam::{GoogleKeySet, IamError};
 use jsonwebtoken::errors::ErrorKind;
@@ -28,7 +30,7 @@ use tracing::{debug, warn};
 /// is expired or fails a claim check is refused with an authentication error
 /// (`auth_expired` for an expired one). A key set that cannot be fetched is
 /// an internal error: the token was never judged.
-pub(crate) async fn decode_google_signed<C: DeserializeOwned>(
+pub(crate) async fn decode_with_key_set<C: DeserializeOwned>(
     keys: &GoogleKeySet,
     token: &str,
     validation: &Validation,

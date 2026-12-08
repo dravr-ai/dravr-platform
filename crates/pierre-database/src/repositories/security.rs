@@ -230,7 +230,9 @@ pub(crate) const COUNT_ENCRYPTED_ROWS_SQL: &str = r"
                  + (SELECT COUNT(*) FROM user_llm_credentials)
                  + (SELECT COUNT(*) FROM messaging_channel_configs)
                  + (SELECT COUNT(*) FROM user_oauth_app_credentials)
-                 + (SELECT COUNT(*) FROM a2a_push_notification_configs) AS encrypted_rows
+                 + (SELECT COUNT(*) FROM a2a_push_notification_configs)
+                 + (SELECT COUNT(*) FROM user_federated_identities WHERE refresh_token IS NOT NULL)
+                 + (SELECT COUNT(*) FROM firebase_identity_deletions WHERE sealed_token IS NOT NULL) AS encrypted_rows
             ";
 
 /// Replace a system secret only while it holds the expected value.
@@ -424,6 +426,35 @@ pub(crate) const fn sweep_sql(kind: StoredSecretKind) -> SweepSql {
                      WHERE task_id || ':' || config_id = $2 AND auth_credentials = $3",
             count: "SELECT COUNT(*) AS n FROM a2a_push_notification_configs \
                     WHERE auth_credentials IS NOT NULL AND auth_credentials LIKE $1 AND CAST($2 AS BOOLEAN) IS NOT NULL",
+        },
+        StoredSecretKind::FederatedRefreshToken => SweepSql {
+            // Keyed by its provider and subject, the table's primary key; the
+            // subject is the key past `provider:`. No tenant: p1 stays NULL.
+            select: "SELECT provider || ':' || subject AS row_key, CAST(NULL AS TEXT) AS p1, \
+                     CAST(user_id AS TEXT) AS p2, provider AS p3, refresh_token AS sealed \
+                     FROM user_federated_identities \
+                     WHERE refresh_token IS NOT NULL AND refresh_token NOT LIKE $1 \
+                     AND provider || ':' || subject > $2 \
+                     ORDER BY provider || ':' || subject LIMIT $3",
+            reseal: "UPDATE user_federated_identities SET refresh_token = $1 \
+                     WHERE provider || ':' || subject = $2 AND refresh_token = $3",
+            count: "SELECT COUNT(*) AS n FROM user_federated_identities \
+                    WHERE refresh_token IS NOT NULL AND refresh_token LIKE $1 \
+                    AND CAST($2 AS BOOLEAN) IS NOT NULL",
+        },
+        StoredSecretKind::PendingRevocationToken => SweepSql {
+            // Keyed by the outbox's primary key; the AAD names the row's kind
+            // and key. No tenant, no account: p1 and p3 stay NULL.
+            select: "SELECT firebase_uid AS row_key, CAST(NULL AS TEXT) AS p1, \
+                     kind AS p2, CAST(NULL AS TEXT) AS p3, sealed_token AS sealed \
+                     FROM firebase_identity_deletions \
+                     WHERE sealed_token IS NOT NULL AND sealed_token NOT LIKE $1 \
+                     AND firebase_uid > $2 ORDER BY firebase_uid LIMIT $3",
+            reseal: "UPDATE firebase_identity_deletions SET sealed_token = $1 \
+                     WHERE firebase_uid = $2 AND sealed_token = $3",
+            count: "SELECT COUNT(*) AS n FROM firebase_identity_deletions \
+                    WHERE sealed_token IS NOT NULL AND sealed_token LIKE $1 \
+                    AND CAST($2 AS BOOLEAN) IS NOT NULL",
         },
     }
 }

@@ -13,6 +13,8 @@
 //! secure token storage, and user-scoped data access.
 
 use super::resources::ServerContext;
+#[cfg(feature = "client-admin-api")]
+use pierre_auth::apple_oidc::AppleOidcClient;
 use pierre_auth::auth::AuthManager;
 #[cfg(feature = "client-admin-api")]
 use pierre_auth::firebase_identity::FirebaseIdentityDeleter;
@@ -537,6 +539,8 @@ impl ProviderToolRouter {
             admin_context.firebase_identity =
                 FirebaseIdentityDeleter::from_config(&resources.common.config.firebase)
                     .map(Arc::new);
+            admin_context.apple_identity =
+                AppleOidcClient::from_config(&resources.common.config.oauth2_server).map(Arc::new);
             // A user delete and an account reset both delete the account's
             // What's New contact at Resend (carnet#2017).
             admin_context.product_update_contacts =
@@ -651,6 +655,7 @@ impl ProviderToolRouter {
                 csrf_manager: resources.auth.csrf_manager.clone(),
                 accounts: resources.account_service(),
                 google_sign_in: resources.oauth2_google_sign_in(),
+                apple_sign_in: resources.oauth2_apple_sign_in(),
                 strings: resources.mcp.messaging_strings_registry.clone(),
                 first_party_only_sources: resources
                     .fitness

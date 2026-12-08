@@ -287,6 +287,12 @@ pub enum StoredSecretKind {
     A2aPushToken,
     /// `a2a_push_notification_configs.auth_credentials`
     A2aPushAuthCredentials,
+    /// `user_federated_identities.refresh_token`: the provider refresh token
+    /// (Apple's) an account's deletion revokes
+    FederatedRefreshToken,
+    /// `firebase_identity_deletions.sealed_token`: a deleted account's
+    /// provider refresh token (Apple's) whose revocation is queued for retry
+    PendingRevocationToken,
 }
 
 impl StoredSecretKind {
@@ -308,6 +314,8 @@ impl StoredSecretKind {
             Self::UserOAuthAppClientSecret => "user_oauth_app_client_secret",
             Self::A2aPushToken => "a2a_push_token",
             Self::A2aPushAuthCredentials => "a2a_push_auth_credentials",
+            Self::FederatedRefreshToken => "federated_refresh_token",
+            Self::PendingRevocationToken => "pending_revocation_token",
         }
     }
 
@@ -327,6 +335,8 @@ impl StoredSecretKind {
             | Self::MessagingBotToken => "messaging_channel_configs",
             Self::UserOAuthAppClientSecret => "user_oauth_app_credentials",
             Self::A2aPushToken | Self::A2aPushAuthCredentials => "a2a_push_notification_configs",
+            Self::FederatedRefreshToken => "user_federated_identities",
+            Self::PendingRevocationToken => "firebase_identity_deletions",
         }
     }
 
@@ -335,7 +345,7 @@ impl StoredSecretKind {
     pub const fn column(self) -> &'static str {
         match self {
             Self::OAuthAccessToken => "access_token",
-            Self::OAuthRefreshToken => "refresh_token",
+            Self::OAuthRefreshToken | Self::FederatedRefreshToken => "refresh_token",
             Self::RsaPrivateKey => "private_key_pem",
             Self::TenantOAuthClientSecret | Self::StravaPoolClientSecret => {
                 "client_secret_encrypted"
@@ -349,6 +359,7 @@ impl StoredSecretKind {
             Self::UserOAuthAppClientSecret => "client_secret",
             Self::A2aPushToken => "token",
             Self::A2aPushAuthCredentials => "auth_credentials",
+            Self::PendingRevocationToken => "sealed_token",
         }
     }
 
@@ -376,7 +387,9 @@ impl StoredSecretKind {
             | Self::OAuthRefreshToken
             | Self::TenantOAuthClientSecret
             | Self::StravaPoolClientSecret
-            | Self::LlmApiKey => false,
+            | Self::LlmApiKey
+            | Self::FederatedRefreshToken
+            | Self::PendingRevocationToken => false,
         }
     }
 }
@@ -392,7 +405,7 @@ fn carries_version_tag(stored: &str) -> bool {
 impl StoredSecretKind {
     /// Every stored kind: the closed list the rotation sweep, its counts and
     /// the carnet#703 mint guard iterate.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::OAuthAccessToken,
         Self::OAuthRefreshToken,
         Self::RsaPrivateKey,
@@ -407,6 +420,8 @@ impl StoredSecretKind {
         Self::UserOAuthAppClientSecret,
         Self::A2aPushToken,
         Self::A2aPushAuthCredentials,
+        Self::FederatedRefreshToken,
+        Self::PendingRevocationToken,
     ];
 
     /// The AAD one stored row of this kind is sealed under, from that row's
@@ -468,6 +483,26 @@ impl StoredSecretKind {
                 part(1, "task_id")?,
                 part(2, "config_id")?,
             )),
+            Self::FederatedRefreshToken => {
+                let provider = part(2, "provider")?;
+                let subject = row_key
+                    .strip_prefix(provider)
+                    .and_then(|rest| rest.strip_prefix(':'))
+                    .ok_or_else(|| {
+                        AppError::internal(format!(
+                            "{} row {row_key} is not keyed by its provider",
+                            self.as_str()
+                        ))
+                    })?;
+                Ok(federated_refresh_token_aad(
+                    provider,
+                    subject,
+                    part(1, "user_id")?,
+                ))
+            }
+            Self::PendingRevocationToken => {
+                Ok(pending_revocation_token_aad(part(1, "kind")?, row_key))
+            }
         }
     }
 }
@@ -502,6 +537,21 @@ pub fn a2a_push_config_aad(kind: StoredSecretKind, task_id: &str, config_id: &st
         "a2a_push_notification_configs|{task_id}|{config_id}|{}",
         kind.column()
     )
+}
+
+/// The AAD a provider refresh token on a `user_federated_identities` link is
+/// sealed under: the link's provider, subject and account, so no token opens
+/// on another link or for another account.
+#[must_use]
+pub fn federated_refresh_token_aad(provider: &str, subject: &str, user_id: &str) -> String {
+    format!("user_federated_identities|{provider}|{subject}|{user_id}|refresh_token")
+}
+
+/// The AAD a queued revocation's refresh token is sealed under: the outbox
+/// row's kind and key, never the deleted account, which the row outlives.
+#[must_use]
+pub fn pending_revocation_token_aad(kind: &str, key: &str) -> String {
+    format!("firebase_identity_deletions|{kind}|{key}|sealed_token")
 }
 
 /// The AAD a Strava pool app's client secret is bound to.

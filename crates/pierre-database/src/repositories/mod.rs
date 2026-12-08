@@ -432,13 +432,14 @@ pub use data_source::*;
 pub use delegated_connections::*;
 pub use engagement::EngagementRepository;
 pub use feature_flags::*;
-pub use federated_identities::FederatedIdentityRepository;
+pub use federated_identities::{FederatedIdentityRepository, HeldProviderToken};
 pub use feedback_messages::{
     FeedbackAbout, FeedbackAuthor, FeedbackImage, FeedbackMessage, FeedbackMessageRepository,
     FeedbackWriter, NewFeedbackMessage,
 };
 pub use firebase_identity_deletions::{
-    FirebaseIdentityDeletionRepository, PendingFirebaseDeletion,
+    FirebaseIdentityDeletionRepository, IdentityCleanupKind, PendingFirebaseDeletion,
+    QueuedAppleRevocations,
 };
 pub use first_run_progress::{FirstRunDay, FirstRunProgressRepository};
 pub use fitness_config::*;

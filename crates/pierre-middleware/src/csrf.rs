@@ -36,6 +36,15 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     "/admin/device/approve-web",
     // The OAuth login form: credential-gated like the device approval above.
     "/oauth2/login",
+    // Sign in with Apple's return: Apple's form_post is a cross-site POST that
+    // cannot carry the header (and on HTTPS the web app's SameSite=None
+    // session cookie rides it). It is authorized by the sealed, browser-bound
+    // sign-in transaction and its state, which a forging page cannot hold.
+    "/oauth2/login/apple/callback",
+    // Sign in with Apple's server-to-server notifications: Apple's server
+    // sends no header and holds no session; Apple's signature on the payload,
+    // checked by the handler, is what authorizes it.
+    "/oauth2/login/apple/notifications",
     // The OAuth consent form: an HTML form cannot send the header, so it
     // carries its own synchronizer token, which the consent handler checks.
     "/oauth2/consent",

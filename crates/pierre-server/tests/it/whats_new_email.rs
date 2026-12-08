@@ -39,7 +39,7 @@ use pierre_mcp_server::routes::whats_new::WhatsNewRoutes;
 use pierre_routes_admin::auth::service::AdminAuthService;
 use pierre_services::admin_ops::AccountCaller;
 use pierre_services::product_update_contacts::ProductUpdateContacts;
-use pierre_services::user_removal::{remove_user, UserRemoval};
+use pierre_services::user_removal::{remove_user, ExternalIdentities, UserRemoval};
 use ring::hmac;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{json, Value};
@@ -290,7 +290,7 @@ async fn the_contact_follows_the_choice_and_goes_with_the_account() {
     let removal = remove_user(
         repos,
         None,
-        None,
+        &ExternalIdentities::default(),
         Some(&contacts),
         None,
         &AccountCaller::account_holder(ana.id)

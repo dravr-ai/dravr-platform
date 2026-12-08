@@ -4,6 +4,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+/// The Sign in with Apple Services ID behind "Continue with Apple" on the hosted login page
+pub mod apple_sign_in;
+
 /// The Google OAuth web client behind "Continue with Google" on the hosted login page
 pub mod google_sign_in;
 
@@ -22,6 +25,7 @@ mod introspection;
 /// Rate limiting configuration
 pub mod rate_limit;
 
+pub use apple_sign_in::AppleSignInConfig;
 pub use google_sign_in::GoogleSignInConfig;
 pub use mcp_resource::{
     protected_resource_metadata_url, resolve_mcp_resource_aliases, www_authenticate_challenge,

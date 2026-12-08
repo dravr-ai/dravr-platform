@@ -7,6 +7,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 pub(crate) mod agent_fixtures;
+/// A local Sign in with Apple: token, key and revocation endpoints
+pub(crate) mod apple_oidc;
 pub(crate) mod axum_test;
 pub(crate) mod chat_scenario;
 /// A local stand-in for the Cloud Tasks API that records every task it is handed.

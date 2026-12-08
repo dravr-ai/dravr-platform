@@ -47,7 +47,7 @@ use pierre_database::backends::factory::DatabaseBackend;
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_services::admin_ops::AccountCaller;
-use pierre_services::user_removal::{remove_user, UserRemoval};
+use pierre_services::user_removal::{remove_user, ExternalIdentities, UserRemoval};
 use secrecy::SecretString;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -680,7 +680,7 @@ async fn a_deleted_accounts_receipts_outlive_it_and_its_standing_row_goes() {
     let removal = remove_user(
         repos,
         None,
-        None,
+        &ExternalIdentities::default(),
         None,
         None,
         &acting_on(repos, &AccountCaller::account_holder(user.id), user.id).await,

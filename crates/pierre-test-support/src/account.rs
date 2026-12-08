@@ -30,6 +30,7 @@ pub async fn delete_account(
             user_id,
             actor: DeletionActor::Admin,
             firebase_project: firebase_project.map(str::to_owned),
+            apple_revocations: None,
             backends: Vec::new(),
             revocations: "[]".to_owned(),
             not_deleted: Vec::new(),

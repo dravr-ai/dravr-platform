@@ -56,7 +56,7 @@ mod self_signup;
 mod signup_code;
 pub use signup_code::RedeemedSignupCode;
 
-pub use federated::{FederatedIdentity, SignupSource};
+pub use federated::{FederatedIdentity, ProviderSubject, SignupSource};
 
 // ---------------------------------------------------------------------------
 // AuthService — domain logic for user authentication and registration
@@ -541,7 +541,8 @@ impl AuthService {
 
         self.login_with_federated_identity(FederatedIdentity {
             firebase_uid: Some(&claims.sub),
-            google_subject: claims.google_subject(),
+            subject: claims.provider_subject(),
+            revocable_token: None,
             email,
             email_verified: claims.email_verified == Some(true),
             display_name: claims.name.as_deref(),

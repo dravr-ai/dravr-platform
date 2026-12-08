@@ -69,6 +69,10 @@ pub struct LoginHtmlParams<'a> {
     /// request; `None` hides the button (Google sign-in is not configured,
     /// or the page names no request to return to)
     pub google_start_url: Option<&'a str>,
+    /// Where "Continue with Apple" starts the Apple sign-in for this
+    /// request; `None` hides the button (Sign in with Apple is not
+    /// configured, the page names no request, or it asks for a step-up)
+    pub apple_start_url: Option<&'a str>,
     /// The form's text in the athlete's language
     pub labels: &'a LoginPageLabels,
     /// Why the page asks before a step-up, as markup
@@ -95,6 +99,10 @@ impl fmt::Debug for LoginHtmlParams<'_> {
             .field(
                 "google_start_url",
                 &self.google_start_url.map(|_| "[REDACTED]"),
+            )
+            .field(
+                "apple_start_url",
+                &self.apple_start_url.map(|_| "[REDACTED]"),
             )
             .field("labels", &self.labels)
             .field("step_up_reason", &self.step_up_reason)
@@ -215,10 +223,19 @@ impl OAuth2Routes {
     pub(super) const OAUTH_CONSENT_TEMPLATE: &'static str =
         include_str!("../../templates/oauth_consent.html");
 
-    /// The "Continue with Google" block of the login page; `{{GOOGLE_START_URL}}`
+    /// The divider above the login page's provider buttons
+    const FEDERATED_DIVIDER: &'static str = r#"<p class="fineprint">{{T_OR}}</p>"#;
+
+    /// The "Continue with Google" button of the login page; `{{GOOGLE_START_URL}}`
     /// is filled with the escaped start URL
-    const GOOGLE_SIGN_IN_BLOCK: &'static str = r#"<p class="fineprint">{{T_OR}}</p>
-        <a class="btn btn-secondary btn-block" href="{{GOOGLE_START_URL}}">{{T_GOOGLE}}</a>"#;
+    const GOOGLE_SIGN_IN_BUTTON: &'static str =
+        r#"<a class="btn btn-secondary btn-block" href="{{GOOGLE_START_URL}}">{{T_GOOGLE}}</a>"#;
+
+    /// The "Continue with Apple" button of the login page, Apple's logo
+    /// artwork inlined; `{{APPLE_START_URL}}` is filled with the escaped
+    /// start URL
+    const APPLE_SIGN_IN_BUTTON: &'static str =
+        include_str!("../../templates/oauth_login_apple_button.html");
 
     /// The login form's field carrying a step-up's mark through a failed
     /// password and back.
@@ -283,6 +300,38 @@ impl OAuth2Routes {
         Html(html).into_response()
     }
 
+    /// The login page's provider buttons under one divider: Apple's, then
+    /// Google's, each only when its start URL is given. Apple's also needs
+    /// its title in the page's language: the button is never drawn blank.
+    fn federated_sign_in_html(params: &LoginHtmlParams<'_>) -> String {
+        let labels = params.labels;
+        let apple = params
+            .apple_start_url
+            .filter(|_| !labels.apple.trim().is_empty())
+            .map(|url| {
+                Self::APPLE_SIGN_IN_BUTTON
+                    .lines()
+                    .filter(|line| !line.starts_with("<!--"))
+                    .collect::<String>()
+                    .replace("{{APPLE_START_URL}}", &escape_html_attribute(url))
+                    .replace("{{T_APPLE}}", &escape_html_attribute(&labels.apple))
+            });
+        let google = params.google_start_url.map(|url| {
+            Self::GOOGLE_SIGN_IN_BUTTON
+                .replace("{{GOOGLE_START_URL}}", &escape_html_attribute(url))
+                .replace("{{T_GOOGLE}}", &escape_html_attribute(&labels.google))
+        });
+        let buttons: Vec<String> = apple.into_iter().chain(google).collect();
+        if buttons.is_empty() {
+            return String::new();
+        }
+        format!(
+            "{}\n        {}",
+            Self::FEDERATED_DIVIDER.replace("{{T_OR}}", &escape_html_attribute(&labels.or)),
+            buttons.join("\n        ")
+        )
+    }
+
     /// Generate OAuth login page HTML
     #[must_use]
     pub fn generate_login_html(params: LoginHtmlParams<'_>) -> String {
@@ -293,12 +342,7 @@ impl OAuth2Routes {
         // the client made (a read-only client would then be refused).
         let echoed_scope = params.scope;
         let labels = params.labels;
-        let google_sign_in = params.google_start_url.map_or_else(String::new, |url| {
-            Self::GOOGLE_SIGN_IN_BLOCK
-                .replace("{{GOOGLE_START_URL}}", &escape_html_attribute(url))
-                .replace("{{T_OR}}", &escape_html_attribute(&labels.or))
-                .replace("{{T_GOOGLE}}", &escape_html_attribute(&labels.google))
-        });
+        let federated_sign_in = Self::federated_sign_in_html(&params);
 
         with_hosted_page_css(Self::OAUTH_LOGIN_TEMPLATE)
             .replace("{{LANG}}", &escape_html_attribute(&labels.lang))
@@ -346,7 +390,7 @@ impl OAuth2Routes {
                 "{{DEFAULT_PASSWORD}}",
                 &escape_html_attribute(params.default_password),
             )
-            .replace("{{GOOGLE_SIGN_IN}}", &google_sign_in)
+            .replace("{{FEDERATED_SIGN_IN}}", &federated_sign_in)
             // The reason is shown, and the form carries the mark back on a
             // failed password, only for a sign-in a step-up asked for.
             .replace(

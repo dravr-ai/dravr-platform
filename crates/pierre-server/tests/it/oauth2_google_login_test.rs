@@ -60,20 +60,20 @@ use pierre_database::backends::shared::keyring::SealDomain;
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_identity::oauth2::{OAuth2Context, OAuth2Routes};
-use pierre_services::auth::{FederatedIdentity, SignupSource};
+use pierre_services::auth::{FederatedIdentity, ProviderSubject, SignupSource};
 use pierre_services::signup_policy::{set_signup_policy, SignupPolicyUpdate, SIGNUP_PAUSED};
 use sha2::{Digest, Sha256};
 use url::Url;
 use uuid::Uuid;
 
 /// The authorization server's host.
-const ISSUER: &str = "https://app.example.test";
+pub(crate) const ISSUER: &str = "https://app.example.test";
 /// The MCP resource server's host — not the issuer's.
-const MCP_RESOURCE: &str = "https://mcp.example.test";
-const REDIRECT: &str = "https://client.example.test/callback";
+pub(crate) const MCP_RESOURCE: &str = "https://mcp.example.test";
+pub(crate) const REDIRECT: &str = "https://client.example.test/callback";
 const STATE: &str = "google-login-client-state";
 const VERIFIER: &str = "google-login-pkce-verifier-0123456789-abcdefghijklmnopqrstuv";
-const CLIENT_NAME: &str = "Google login client";
+pub(crate) const CLIENT_NAME: &str = "Google login client";
 /// The Set-Cookie name of the session on an HTTPS issuer.
 pub(crate) const SESSION: &str = "__Host-pierre_session";
 /// The Set-Cookie name of the sign-in transaction on an HTTPS issuer.
@@ -257,7 +257,7 @@ pub(crate) fn query_param(url: &Url, name: &str) -> Option<String> {
 }
 
 /// The attributes of a `Set-Cookie` value, name/value pair first.
-fn cookie_parts(set_cookie: &str) -> (String, Vec<String>) {
+pub(crate) fn cookie_parts(set_cookie: &str) -> (String, Vec<String>) {
     let mut parts = set_cookie.split(';').map(|p| p.trim().to_owned());
     let pair = parts.next().unwrap();
     let mut attributes: Vec<String> = parts.collect();
@@ -287,7 +287,7 @@ pub(crate) fn fresh_code() -> String {
     format!("4/0A-test-code-{}", Uuid::new_v4().simple())
 }
 
-fn pkce_challenge() -> String {
+pub(crate) fn pkce_challenge() -> String {
     general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(VERIFIER.as_bytes()))
 }
 
@@ -302,7 +302,7 @@ pub(crate) fn authorize_query(client_id: &str) -> String {
 }
 
 /// The `/oauth2/authorize` return the callback must rebuild for `client_id`.
-fn expected_authorize(client_id: &str) -> String {
+pub(crate) fn expected_authorize(client_id: &str) -> String {
     format!(
         "/oauth2/authorize?client_id={}&redirect_uri={}&response_type=code&state={}&code_challenge={}&code_challenge_method=S256",
         urlencoding::encode(client_id),
@@ -312,7 +312,7 @@ fn expected_authorize(client_id: &str) -> String {
     )
 }
 
-async fn resources_with(oauth2_server: OAuth2ServerConfig) -> Arc<ServerContext> {
+pub(crate) async fn resources_with(oauth2_server: OAuth2ServerConfig) -> Arc<ServerContext> {
     Box::pin(create_test_server_resources_with_config(ServerConfig {
         oauth2_server,
         activity_fetch_limit: 100,
@@ -323,7 +323,7 @@ async fn resources_with(oauth2_server: OAuth2ServerConfig) -> Arc<ServerContext>
 }
 
 /// The OAuth routes as the server mounts them, Google sign-in included.
-fn oauth2_routes(resources: &Arc<ServerContext>) -> axum::Router {
+pub(crate) fn oauth2_routes(resources: &Arc<ServerContext>) -> axum::Router {
     let context = OAuth2Context {
         database: resources.agent.database.clone(),
         oauth2_server: resources.common.repos.oauth2_server.clone(),
@@ -345,13 +345,14 @@ fn oauth2_routes(resources: &Arc<ServerContext>) -> axum::Router {
         csrf_manager: resources.auth.csrf_manager.clone(),
         accounts: resources.account_service(),
         google_sign_in: resources.oauth2_google_sign_in(),
+        apple_sign_in: resources.oauth2_apple_sign_in(),
         strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
     };
     OAuth2Routes::routes(context).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40_652))))
 }
 
-async fn register(resources: &Arc<ServerContext>, redirect_uris: Vec<String>) -> String {
+pub(crate) async fn register(resources: &Arc<ServerContext>, redirect_uris: Vec<String>) -> String {
     ClientRegistrationManager::new(resources.common.repos.oauth2_server.clone())
         .register_client(
             ClientRegistrationRequest {
@@ -370,7 +371,7 @@ async fn register(resources: &Arc<ServerContext>, redirect_uris: Vec<String>) ->
 }
 
 /// The page `/oauth2/authorize` answers the session `jwt` with.
-async fn authorize_page(f: &Fixture, location: &str, jwt: &str) -> AxumTestResponse {
+pub(crate) async fn authorize_page(f: &Fixture, location: &str, jwt: &str) -> AxumTestResponse {
     AxumTestRequest::get(location)
         .header("cookie", &format!("{SESSION}={jwt}"))
         .send(f.routes())
@@ -685,7 +686,11 @@ async fn a_firebase_account_keeps_its_firebase_uid_and_both_paths_meet_on_the_go
         .account_service()
         .login_with_federated_identity(FederatedIdentity {
             firebase_uid: Some("fb-uid-other"),
-            google_subject: Some("108000000000000000003"),
+            subject: Some(ProviderSubject {
+                provider: "google.com",
+                subject: "108000000000000000003",
+            }),
+            revocable_token: None,
             email: "fire.renamed@gmail.com".to_owned(),
             email_verified: true,
             display_name: None,
@@ -1021,11 +1026,7 @@ fn sealed_transaction(f: &Fixture, state: &str, expires_at: i64, aad: &str) -> S
         .common
         .repos
         .security
-        .encrypt_data_with_aad(
-            SealDomain::GoogleSignInTransaction,
-            &transaction.to_string(),
-            aad,
-        )
+        .encrypt_data_with_aad(SealDomain::SignInTransaction, &transaction.to_string(), aad)
         .unwrap()
 }
 
@@ -1601,7 +1602,11 @@ async fn the_firebase_path_retires_an_unverified_accounts_credentials_the_same_w
         .account_service()
         .login_with_federated_identity(FederatedIdentity {
             firebase_uid: Some("owner-firebase-uid"),
-            google_subject: Some("108000000000000000014"),
+            subject: Some(ProviderSubject {
+                provider: "google.com",
+                subject: "108000000000000000014",
+            }),
+            revocable_token: None,
             email: "firebase.victim@example.org".to_owned(),
             email_verified: true,
             display_name: None,
@@ -2158,7 +2163,11 @@ async fn a_federated_sign_up_naming_no_language_keeps_the_default() {
         .account_service()
         .login_with_federated_identity(FederatedIdentity {
             firebase_uid: Some("fb-default"),
-            google_subject: Some("108000000000000000043"),
+            subject: Some(ProviderSubject {
+                provider: "google.com",
+                subject: "108000000000000000043",
+            }),
+            revocable_token: None,
             email: "default.reader@gmail.com".to_owned(),
             email_verified: true,
             display_name: None,

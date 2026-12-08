@@ -35,6 +35,9 @@
 /oauth2/revoke                  OAuth clients: RFC 7009, advertised as revocation_endpoint
 /oauth2/login/google            The browser, from the Google button of the server-rendered /oauth2/login page (the server builds the URL)
 /oauth2/login/google/callback   Google: the redirect URI registered for Google sign-in
+/oauth2/login/apple             The browser, from the Apple button of the server-rendered /oauth2/login page (the server builds the URL)
+/oauth2/login/apple/callback    Apple: the return URL registered on the Services ID, reached by Apple's form POST
+/oauth2/login/apple/notifications  Apple: the server-to-server notification endpoint registered on the Services ID
 
 # --- Webhooks other parties post to
 /webhooks/whoop                             WHOOP: its push endpoint

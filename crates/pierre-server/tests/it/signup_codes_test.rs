@@ -54,7 +54,7 @@ use pierre_routes_groups::GroupRoutes;
 use pierre_services::admin_ops::AccountCaller;
 use pierre_services::signup_codes::{self, hash_code, normalize_code, MintRequest};
 use pierre_services::signup_policy::{set_signup_policy, SignupPolicyUpdate, SIGNUP_PAUSED};
-use pierre_services::user_removal::remove_user;
+use pierre_services::user_removal::{remove_user, ExternalIdentities};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -492,7 +492,7 @@ async fn a_suspended_account_or_a_deleted_accounts_address_cannot_redeem() {
     remove_user(
         repos,
         None,
-        None,
+        &ExternalIdentities::default(),
         None,
         None,
         &acting_on(
@@ -1296,7 +1296,7 @@ async fn a_code_at_a_deleted_accounts_address_waits_for_review_once_and_spends_n
     remove_user(
         repos,
         None,
-        None,
+        &ExternalIdentities::default(),
         None,
         None,
         &acting_on(

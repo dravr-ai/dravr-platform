@@ -41,7 +41,7 @@ use pierre_database::backends::factory::DatabaseBackend;
 use pierre_database::repositories::MAX_GRANT_RECEIPT_ATTEMPTS;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::oauth_grants::OAuthGrantsRoutes;
-use pierre_services::auth::{FederatedIdentity, SignupSource};
+use pierre_services::auth::{FederatedIdentity, ProviderSubject, SignupSource};
 use pierre_services::barrage_keys::{checkpoint_key_id, memory_records, LocalSigner};
 use pierre_services::record_log_worker::{GrantReceiptOutbox, RecordLogWorker};
 use ring::signature::{UnparsedPublicKey, ED25519};
@@ -429,7 +429,11 @@ async fn a_federated_retirement_revokes_as_the_as() {
         .account_service()
         .login_with_federated_identity(FederatedIdentity {
             firebase_uid: Some("receipts-firebase-uid"),
-            google_subject: Some("108000000000000000099"),
+            subject: Some(ProviderSubject {
+                provider: "google.com",
+                subject: "108000000000000000099",
+            }),
+            revocable_token: None,
             email: athlete.user.email.clone(),
             email_verified: true,
             display_name: None,

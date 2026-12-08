@@ -566,6 +566,7 @@ async fn the_register_endpoint_answers_past_the_ceiling_with_429_and_an_rfc7591_
         // These routes sign no one in; the account rules only have to exist
         accounts: resources.account_service(),
         google_sign_in: None,
+        apple_sign_in: None,
         strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
         rate_limiter: Arc::new(OAuth2RateLimiter::new(

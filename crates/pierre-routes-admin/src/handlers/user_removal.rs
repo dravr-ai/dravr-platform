@@ -58,7 +58,7 @@ use pierre_services::admin_ops::{self, AccountCaller, ActingOn, AdminStandingLos
 use pierre_services::onboarding_reset::{self, OnboardingResetOutcome};
 use pierre_services::product_update_contacts::sync_contact_through;
 use pierre_services::user_removal::{
-    self, HeldProvider, Interruption, ProviderDisconnection, UserRemoval,
+    self, ExternalIdentities, HeldProvider, Interruption, ProviderDisconnection, UserRemoval,
 };
 
 use super::api_keys::json_response;
@@ -353,7 +353,10 @@ pub async fn handle_delete_user(
     let outcome = user_removal::remove_user(
         &ctx.repos,
         ctx.provider_disconnector.as_deref(),
-        ctx.firebase_identity.as_deref(),
+        &ExternalIdentities {
+            firebase: ctx.firebase_identity.as_deref(),
+            apple: ctx.apple_identity.as_deref(),
+        },
         ctx.product_update_contacts.as_deref(),
         ctx.cache.as_deref(),
         &acting,

@@ -22,6 +22,7 @@
 
 use async_trait::async_trait;
 use dravr_canot::commands::CommandResponse;
+use pierre_auth::apple_oidc::AppleOidcClient;
 use pierre_auth::firebase_identity::FirebaseIdentityDeleter;
 use pierre_contremaitre::messaging_strings::{
     MessagingStringsRegistry, KEY_DELETE_ACCOUNT_BLOCKED,
@@ -40,7 +41,7 @@ use pierre_core::models::{normalize_email, UserReference, UserReferenceKind};
 use pierre_services::admin_ops::AccountCaller;
 use pierre_services::oauth_flow::OAuthService;
 use pierre_services::product_update_contacts::ProductUpdateContacts;
-use pierre_services::user_removal::{self, UserRemoval};
+use pierre_services::user_removal::{self, ExternalIdentities, UserRemoval};
 use std::collections::BTreeSet;
 use tracing::{info, warn};
 
@@ -152,13 +153,17 @@ impl CommandHandler for DeleteAccountHandler {
         let runtime = &ctx.tool_runtime;
         let disconnector = OAuthService::new(runtime.data(), runtime.config().clone());
         let firebase = FirebaseIdentityDeleter::from_config(&runtime.config().firebase);
+        let apple = AppleOidcClient::from_config(&runtime.config().oauth2_server);
         let contacts = ProductUpdateContacts::from_config(runtime.config());
         let user_id = user.id;
         let holder = AccountCaller::account_holder_on_messaging(user_id);
         let outcome = user_removal::remove_user(
             repos,
             Some(&disconnector),
-            firebase.as_ref(),
+            &ExternalIdentities {
+                firebase: firebase.as_ref(),
+                apple: apple.as_ref(),
+            },
             contacts.as_ref(),
             Some(runtime.data().cache().as_ref()),
             &holder.acting_on(user)?,

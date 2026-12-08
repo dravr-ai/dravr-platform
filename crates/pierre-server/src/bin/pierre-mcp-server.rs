@@ -21,6 +21,7 @@ use dravr_barrage::blob::BlobStore;
 use dravr_barrage::keyed::Signer;
 use dravr_tronc::dates::Timestamp;
 use dravr_tronc::mcp::transport::stdio;
+use pierre_auth::apple_oidc::AppleOidcClient;
 use pierre_auth::auth::AuthManager;
 use pierre_auth::firebase_identity::FirebaseIdentityDeleter;
 use pierre_auth::key_management::KeyManager;
@@ -917,15 +918,18 @@ fn spawn_background_workers(
         );
     }
 
-    // Start the Firebase identity deletion sweeper (carnet#798): retries, with
+    // Start the identity deletion sweeper (carnet#798): retries, with
     // backoff, every deleted account's Firebase identity that Google did not
-    // confirm deleting right after the account delete, and raises one stuck
-    // past its alert threshold. Not started when Firebase is not configured.
+    // confirm deleting right after the account delete, and every Sign in with
+    // Apple revocation Apple did not confirm before it (carnet#1882), and
+    // raises one stuck past its alert threshold. Not started when neither
+    // Firebase nor Sign in with Apple is configured.
     {
         use pierre_mcp_server::start_firebase_identity_sweeper;
         start_firebase_identity_sweeper(
             Arc::clone(&resources.common.repos.firebase_identity_deletions),
             FirebaseIdentityDeleter::from_config(&resources.common.config.firebase).map(Arc::new),
+            AppleOidcClient::from_config(&resources.common.config.oauth2_server).map(Arc::new),
             Arc::clone(&resources.common.repos.worker_runs),
         );
     }

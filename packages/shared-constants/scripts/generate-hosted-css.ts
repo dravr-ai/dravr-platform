@@ -530,6 +530,30 @@ code {
   background: rgb(var(--color-primary) / 0.08);
 }
 
+/* "Continue with Apple", as Apple's Human Interface Guidelines draw it:
+   black on a light page, white on a dark one, Apple's logo artwork beside
+   the title, no smaller than the other sign-in buttons. Apple's colours, not
+   Boreal's: the guidelines allow no other. */
+.btn-apple {
+  min-width: 140px;
+  gap: 4px;
+  background: #000;
+  color: #fff;
+  font-size: 19px;
+}
+
+.btn-apple .apple-logo img {
+  display: block;
+  margin: -4px 0 -4px -8px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .btn-apple {
+    background: #fff;
+    color: #000;
+  }
+}
+
 .btn-tertiary {
   padding: 0 8px;
   color: rgb(var(--color-primary));

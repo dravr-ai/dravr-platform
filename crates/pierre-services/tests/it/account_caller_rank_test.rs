@@ -31,7 +31,8 @@ use pierre_services::onboarding_reset::{self, OnboardingResetOutcome};
 use pierre_services::pre_approval;
 use pierre_services::provider_revocation::{DisconnectReason, RevocationOutcome};
 use pierre_services::user_removal::{
-    self, HeldProvider, ProviderDisconnection, ProviderDisconnector, UserRemoval,
+    self, ExternalIdentities, HeldProvider, ProviderDisconnection, ProviderDisconnector,
+    UserRemoval,
 };
 use pierre_test_support::db::create_test_db;
 use uuid::Uuid;
@@ -161,8 +162,15 @@ impl Write {
                 OnboardingResetOutcome::Reset(_)
             ),
             Self::Remove => matches!(
-                user_removal::remove_user(repos, Some(chokepoint), None, None, None, acting)
-                    .await?,
+                user_removal::remove_user(
+                    repos,
+                    Some(chokepoint),
+                    &ExternalIdentities::default(),
+                    None,
+                    None,
+                    acting
+                )
+                .await?,
                 UserRemoval::Removed(_)
             ),
         })

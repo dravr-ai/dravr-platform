@@ -667,6 +667,8 @@ mod nutrition_comprehensive_test;
 mod nutrition_medical_gate_test;
 mod nutrition_protein_override_test;
 mod nutrition_tools_integration_test;
+mod oauth2_apple_account_events_test;
+mod oauth2_apple_login_test;
 mod oauth2_auth_failure_log_level_test;
 mod oauth2_authorize_error_redirect_test;
 mod oauth2_client_retention_test;

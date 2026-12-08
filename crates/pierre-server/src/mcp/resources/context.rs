@@ -48,14 +48,16 @@ use pierre_services::sync_failure_notice::SyncFailureNotices;
 use std::sync::Arc;
 
 #[cfg(feature = "protocol-rest")]
+use pierre_auth::apple_oidc::{apple_callback_url, AppleOidcClient};
+#[cfg(feature = "protocol-rest")]
 use pierre_auth::google_oidc::{google_callback_url, GoogleOidcClient};
 #[cfg(feature = "protocol-rest")]
-use pierre_routes_identity::GoogleSignIn;
+use pierre_routes_identity::{AppleSignIn, GoogleSignIn};
 use pierre_services::auth::AuthService;
 #[cfg(feature = "protocol-rest")]
 use pierre_tool_runtime::read_subject::may_read_others;
 #[cfg(feature = "protocol-rest")]
-use tracing::info;
+use tracing::{info, warn};
 
 #[cfg(feature = "protocol-rest")]
 use crate::services::archive_import::ops::OFFERED_SOURCES;
@@ -356,6 +358,41 @@ impl ServerContext {
         );
         Some(GoogleSignIn {
             oidc: Arc::new(GoogleOidcClient::new(*google)),
+            security: self.common.repos.security.clone(),
+        })
+    }
+
+    /// "Continue with Apple" on the hosted OAuth 2.0 login page, when the
+    /// `APPLE_SIGN_IN_*` variables configure it and the issuer is HTTPS.
+    ///
+    /// Logs, once per router it is built for, whether it is on, and the
+    /// return URL to register on the Services ID; the key appears only as
+    /// its length and fingerprint.
+    #[must_use]
+    pub fn oauth2_apple_sign_in(&self) -> Option<AppleSignIn> {
+        let oauth2_server = &self.common.config.oauth2_server;
+        let Some(apple) = oauth2_server.apple_sign_in.clone() else {
+            info!("Apple sign-in on the OAuth login page: disabled (APPLE_SIGN_IN_SERVICES_ID/TEAM_ID/KEY_ID/PRIVATE_KEY unset or the key does not sign)");
+            return None;
+        };
+        if !oauth2_server.issuer_url.starts_with("https://") {
+            warn!(
+                issuer_url = %oauth2_server.issuer_url,
+                "Apple sign-in on the OAuth login page: disabled (Apple returns only to an HTTPS issuer)"
+            );
+            return None;
+        }
+        info!(
+            services_id = %apple.services_id,
+            team_id = %apple.team_id,
+            key_id = %apple.key_id,
+            key_length = apple.key_length(),
+            key_fingerprint = %apple.key_fingerprint(),
+            redirect_uri = %apple_callback_url(&oauth2_server.issuer_url),
+            "Apple sign-in on the OAuth login page: enabled"
+        );
+        Some(AppleSignIn {
+            oidc: Arc::new(AppleOidcClient::new(*apple)),
             security: self.common.repos.security.clone(),
         })
     }
