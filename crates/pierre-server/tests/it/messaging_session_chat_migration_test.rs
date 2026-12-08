@@ -123,9 +123,12 @@ async fn sqlite_before_migration(url: &str) -> (sqlx::SqlitePool, String) {
         .unwrap();
     for migration in MIGRATOR.iter() {
         if migration.version == SESSION_CHAT_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the session-chat migration is in migrations/");
 }
@@ -142,7 +145,10 @@ async fn stamps_on_sqlite(url: &str) {
     .unwrap();
     sqlx::raw_sql(FIXTURE).execute(&pool).await.unwrap();
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     let stamped = sqlx::query("SELECT id, is_direct_message FROM messaging_sessions ORDER BY id")
         .fetch_all(&pool)
         .await
@@ -178,9 +184,12 @@ async fn postgres_before_migration(url: &str) -> (sqlx::PgPool, String) {
         .unwrap();
     for migration in PG_MIGRATOR.iter() {
         if migration.version == SESSION_CHAT_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the session-chat migration is in migrations_pg/");
 }
@@ -197,7 +206,10 @@ async fn stamps_on_postgres(url: &str) {
     .unwrap();
     sqlx::raw_sql(FIXTURE).execute(&pool).await.unwrap();
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     let stamped = sqlx::query("SELECT id, is_direct_message FROM messaging_sessions ORDER BY id")
         .fetch_all(&pool)
         .await

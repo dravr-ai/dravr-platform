@@ -149,12 +149,12 @@ macro_rules! impl_agents_helpers {
             }
 
             /// The one agent a bound read returns, if any.
-            async fn fetch_one_agent<'q>(
+            async fn fetch_one_agent(
                 &self,
                 query: sqlx::query::Query<
-                    'q,
+                    '_,
                     <$row as sqlx::Row>::Database,
-                    <<$row as sqlx::Row>::Database as sqlx::Database>::Arguments<'q>,
+                    <<$row as sqlx::Row>::Database as sqlx::Database>::Arguments,
                 >,
                 what: &str,
             ) -> AppResult<Option<Agent>> {
@@ -169,7 +169,7 @@ macro_rules! impl_agents_helpers {
             /// that does not name it.
             async fn stored_agent_text(
                 &self,
-                sql: &str,
+                sql: &'static str,
                 agent_id: &str,
                 what: &str,
             ) -> AppResult<Option<String>> {
@@ -193,7 +193,7 @@ macro_rules! impl_agents_helpers {
                     return Ok(overlays);
                 }
                 let sql = translation_overlays_sql(ids.len());
-                let mut query = sqlx::query(&sql).bind(locale);
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(locale);
                 for id in ids {
                     query = query.bind(id);
                 }

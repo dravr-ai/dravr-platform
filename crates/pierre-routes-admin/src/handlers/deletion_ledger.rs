@@ -64,7 +64,8 @@ pub struct TombstoneListQuery {
 /// `GET /admin/deletion-receipts` — one page of the receipt chain, in `seq` order.
 ///
 /// It carries the newest anchor: the receipt a signed `record_log`
-/// checkpoint holds as its leaf 0 (carnet#1542), `null` before the first.
+/// checkpoint appended as its first leaf, at the size the checkpoint before
+/// it left (carnet#1542, carnet#1959), `null` before the first.
 /// Answers 403 for anything but a super-admin token.
 ///
 /// # Errors

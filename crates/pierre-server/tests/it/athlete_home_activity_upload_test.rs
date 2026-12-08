@@ -818,8 +818,8 @@ fn upload_key(athlete: &Athlete, sha: &str) -> BlobKey {
 /// database is, and hand back what the engine answered.
 async fn raw(
     resources: &Arc<ServerContext>,
-    sqlite_sql: &str,
-    #[cfg_attr(not(feature = "postgresql"), expect(unused_variables))] postgres_sql: &str,
+    sqlite_sql: &'static str,
+    #[cfg_attr(not(feature = "postgresql"), expect(unused_variables))] postgres_sql: &'static str,
 ) -> Result<(), sqlx::Error> {
     match resources.agent.database.backend() {
         DatabaseBackend::SQLite(sqlite) => sqlx::raw_sql(sqlite_sql)

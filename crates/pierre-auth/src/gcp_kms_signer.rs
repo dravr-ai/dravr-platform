@@ -1,10 +1,11 @@
-// ABOUTME: GCP Cloud KMS Ed25519 signer — signs barrage's record_log checkpoints with a key that never leaves KMS
-// ABOUTME: asymmetricSign on the raw message (PureEdDSA), the public key read once, every signature checked before use
+// ABOUTME: GCP Cloud KMS checkpoint keys — the Ed25519 signer of barrage's record_log checkpoints, and the ML-DSA-44 key's public half
+// ABOUTME: asymmetricSign on the raw message (PureEdDSA), every signature checked before use; the ML-DSA-44 key is read, never signed with
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! GCP Cloud KMS-backed Ed25519 signer (design Q11, carnet#1542).
+//! GCP Cloud KMS-backed Ed25519 signer (design Q11, carnet#1542), and the
+//! public key of the ML-DSA-44 checkpoint key (carnet#1959).
 //!
 //! Selected at boot when
 //! `PIERRE_CHECKPOINT_SIGNING_KEY` names a crypto-key **version** of an
@@ -17,12 +18,19 @@
 //! and every signature KMS returns is verified against it with ring before it
 //! is handed back: a corrupted or substituted signature never reaches a
 //! checkpoint.
+//!
+//! `PIERRE_CHECKPOINT_SIGNING_KEY_PQ` names a version of a
+//! `PQ_SIGN_ML_DSA_44` key. Its public key is read
+//! ([`mldsa44_public_key`]) in the raw FIPS 204 encoding Cloud KMS serves
+//! for `publicKeyFormat=NIST_PQC`, so a verifier can be told of it; this
+//! module never signs with it.
 
 use std::fmt;
 use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as Base64Standard;
 use base64::Engine as _;
+use dravr_barrage::keyed::SignatureAlg;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::gcp_token::{MetadataTokenProvider, TokenProvider};
 use ring::signature::{UnparsedPublicKey, ED25519};
@@ -33,6 +41,18 @@ pub const KMS_BASE_URL: &str = "https://cloudkms.googleapis.com/v1";
 
 /// The environment variable naming the signing key version.
 pub const CHECKPOINT_SIGNING_KEY_ENV: &str = "PIERRE_CHECKPOINT_SIGNING_KEY";
+
+/// The environment variable naming the ML-DSA-44 checkpoint key version
+/// (`…/cryptoKeyVersions/{v}`), whose public key is read and published
+/// beside the Ed25519 key's, never signed with here.
+pub const CHECKPOINT_SIGNING_KEY_PQ_ENV: &str = "PIERRE_CHECKPOINT_SIGNING_KEY_PQ";
+
+/// The Cloud KMS algorithm of the ML-DSA-44 checkpoint key.
+const MLDSA44_KMS_ALGORITHM: &str = "PQ_SIGN_ML_DSA_44";
+
+/// The `publicKeyFormat` that makes Cloud KMS serve an ML-DSA public key as
+/// its raw FIPS 204 bytes, in `publicKey.data`.
+const NIST_PQC_FORMAT: &str = "NIST_PQC";
 
 /// Ceiling on one KMS call.
 const KMS_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -75,6 +95,32 @@ struct SignResponse {
     signature: String,
 }
 
+/// A `getPublicKey` answer for `publicKeyFormat=NIST_PQC`: the raw key is in
+/// `publicKey.data`, and `pem` is not populated.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NistPqcPublicKeyResponse {
+    algorithm: String,
+    public_key: Option<ChecksummedData>,
+}
+
+/// Cloud KMS's `ChecksummedData`: standard base64 bytes (its CRC32C is not
+/// read: the length and algorithm are checked, and the key is published,
+/// never trusted for a signature here).
+#[derive(Deserialize)]
+struct ChecksummedData {
+    data: String,
+}
+
+/// The HTTP client every KMS call goes through, with its two timeouts.
+fn kms_client() -> AppResult<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(KMS_REQUEST_TIMEOUT)
+        .connect_timeout(KMS_CONNECT_TIMEOUT)
+        .build()
+        .map_err(|e| AppError::internal(format!("Failed to build the KMS HTTP client: {e}")))
+}
+
 impl GcpKmsEd25519Signer {
     /// The signer of `key_version` (what [`CHECKPOINT_SIGNING_KEY_ENV`] names)
     /// on the production KMS endpoint, with the metadata server's tokens.
@@ -102,11 +148,7 @@ impl GcpKmsEd25519Signer {
         base_url: String,
         token_provider: Box<dyn TokenProvider>,
     ) -> AppResult<Self> {
-        let http = reqwest::Client::builder()
-            .timeout(KMS_REQUEST_TIMEOUT)
-            .connect_timeout(KMS_CONNECT_TIMEOUT)
-            .build()
-            .map_err(|e| AppError::internal(format!("Failed to build the KMS HTTP client: {e}")))?;
+        let http = kms_client()?;
         let token = token_provider.access_token().await?;
         let response = http
             .get(format!("{base_url}/{key_version}/publicKey"))
@@ -140,10 +182,11 @@ impl GcpKmsEd25519Signer {
         })
     }
 
-    /// The Ed25519 public key.
+    /// The Ed25519 public key, borrowed: what barrage's `Signer::public_key`
+    /// hands out.
     #[must_use]
-    pub const fn public_key(&self) -> [u8; 32] {
-        self.public_key
+    pub const fn public_key(&self) -> &[u8; 32] {
+        &self.public_key
     }
 
     /// The Ed25519 signature of `message`, checked against the public key.
@@ -215,9 +258,86 @@ pub fn ed25519_from_pem(pem: &str) -> AppResult<[u8; 32]> {
     )
 }
 
+/// The raw FIPS 204 public key of the ML-DSA-44 key version `key_version`
+/// (what [`CHECKPOINT_SIGNING_KEY_PQ_ENV`] names) on the production KMS
+/// endpoint, with the metadata server's tokens.
+///
+/// # Errors
+///
+/// As [`mldsa44_public_key`].
+pub async fn production_mldsa44_public_key(key_version: &str) -> AppResult<Vec<u8>> {
+    mldsa44_public_key(key_version, KMS_BASE_URL, &MetadataTokenProvider::default()).await
+}
+
+/// The raw FIPS 204 public key of the ML-DSA-44 key version `key_version`
+/// at `base_url`: `getPublicKey` with `publicKeyFormat=NIST_PQC`, whose
+/// `publicKey.data` holds the 1312 bytes.
+///
+/// A key that is named and cannot be read is a misconfiguration, so every
+/// failure is a configuration error.
+///
+/// # Errors
+///
+/// When KMS cannot be reached or refuses, the answer is not one, the key is
+/// not `PQ_SIGN_ML_DSA_44`, or its `publicKey` is missing, not base64, or not
+/// an ML-DSA-44 key's length.
+pub async fn mldsa44_public_key(
+    key_version: &str,
+    base_url: &str,
+    token_provider: &dyn TokenProvider,
+) -> AppResult<Vec<u8>> {
+    let refused = |reason: String| {
+        AppError::config(format!(
+            "{CHECKPOINT_SIGNING_KEY_PQ_ENV} names `{key_version}`, whose ML-DSA-44 public key \
+             cannot be read: {reason}"
+        ))
+    };
+    let http = kms_client()?;
+    let token = token_provider.access_token().await?;
+    let response = http
+        .get(format!(
+            "{base_url}/{key_version}/publicKey?publicKeyFormat={NIST_PQC_FORMAT}"
+        ))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| refused(format!("KMS getPublicKey request failed: {e}")))?;
+    if !response.status().is_success() {
+        return Err(refused(format!(
+            "KMS getPublicKey returned status {}",
+            response.status()
+        )));
+    }
+    let parsed: NistPqcPublicKeyResponse = response
+        .json()
+        .await
+        .map_err(|e| refused(format!("invalid KMS getPublicKey response: {e}")))?;
+    if parsed.algorithm != MLDSA44_KMS_ALGORITHM {
+        return Err(refused(format!(
+            "it is a {} key, not {MLDSA44_KMS_ALGORITHM}",
+            parsed.algorithm
+        )));
+    }
+    let data = parsed
+        .public_key
+        .ok_or_else(|| refused(format!("the {NIST_PQC_FORMAT} answer carries no publicKey")))?
+        .data;
+    let key = Base64Standard
+        .decode(data)
+        .map_err(|e| refused(format!("its publicKey is not base64: {e}")))?;
+    let expected = SignatureAlg::MlDsa44.public_key_len();
+    if key.len() != expected {
+        return Err(refused(format!(
+            "its publicKey is {} bytes, not the {expected} of an ML-DSA-44 key",
+            key.len()
+        )));
+    }
+    Ok(key)
+}
+
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
     use axum::body::Bytes;
@@ -311,7 +431,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             signer.public_key(),
-            expected,
+            &expected,
             "bug: the public key read is not KMS's"
         );
         let signature = signer
@@ -356,6 +476,107 @@ mod tests {
                 .await
                 .is_err(),
             "bug: a non-Ed25519 key was accepted"
+        );
+    }
+
+    /// A fake of KMS's `getPublicKey` for an ML-DSA-44 key: it answers
+    /// `answer` and keeps the query string each request carried.
+    struct PqFake {
+        answer: Value,
+        queries: Mutex<Vec<Option<String>>>,
+    }
+
+    /// The fake's one handler, a fallback as `kms` is, so the backend's
+    /// route-surface scan never reads it as a route.
+    async fn kms_pq(State(fake): State<Arc<PqFake>>, uri: Uri) -> Json<Value> {
+        fake.queries
+            .lock()
+            .unwrap()
+            .push(uri.query().map(str::to_owned));
+        if uri.path() == format!("/{VERSION}/publicKey") {
+            return Json(fake.answer.clone());
+        }
+        Json(json!({ "error": format!("no such method: {}", uri.path()) }))
+    }
+
+    /// `fake` on a local port.
+    async fn serve_pq(fake: Arc<PqFake>) -> String {
+        let app = Router::new().fallback(kms_pq).with_state(fake);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        format!("http://{address}")
+    }
+
+    /// A `getPublicKey` answer for `NIST_PQC` holding `key`, of `algorithm`.
+    fn nist_pqc_answer(algorithm: &str, key: &[u8]) -> Value {
+        json!({
+            "algorithm": algorithm,
+            "publicKeyFormat": "NIST_PQC",
+            "publicKey": { "data": Base64Standard.encode(key), "crc32cChecksum": "0" },
+        })
+    }
+
+    /// The ML-DSA-44 key read from a fake answering `answer`, and the
+    /// queries the fake saw.
+    async fn read_pq(answer: Value) -> (AppResult<Vec<u8>>, Vec<Option<String>>) {
+        let fake = Arc::new(PqFake {
+            answer,
+            queries: Mutex::new(Vec::new()),
+        });
+        let base = serve_pq(Arc::clone(&fake)).await;
+        let read = mldsa44_public_key(VERSION, &base, &FixedToken).await;
+        let queries = fake.queries.lock().unwrap().clone();
+        (read, queries)
+    }
+
+    #[tokio::test]
+    async fn an_mldsa44_public_key_is_read_raw_in_the_nist_pqc_format() {
+        let key = vec![9_u8; 1312];
+        let (read, queries) = read_pq(nist_pqc_answer("PQ_SIGN_ML_DSA_44", &key)).await;
+        assert_eq!(
+            read.ok(),
+            Some(key),
+            "bug: the raw 1312-byte ML-DSA-44 key is not what was read"
+        );
+        assert_eq!(
+            queries,
+            vec![Some("publicKeyFormat=NIST_PQC".to_owned())],
+            "bug: getPublicKey was not asked for the NIST_PQC format"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pq_key_of_another_algorithm_is_refused() {
+        let (read, _) = read_pq(nist_pqc_answer("EC_SIGN_ED25519", &[9_u8; 1312])).await;
+        assert!(
+            read.as_ref()
+                .is_err_and(|e| e.to_string().contains("not PQ_SIGN_ML_DSA_44")),
+            "bug: a key that is not ML-DSA-44 was read as one: {read:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pq_key_of_the_wrong_length_is_refused() {
+        let (read, _) = read_pq(nist_pqc_answer("PQ_SIGN_ML_DSA_44", &[9_u8; 1311])).await;
+        assert!(
+            read.as_ref()
+                .is_err_and(|e| e.to_string().contains("1311 bytes")),
+            "bug: a key of the wrong length was read as ML-DSA-44: {read:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pq_answer_without_its_public_key_is_refused() {
+        let (read, _) = read_pq(json!({
+            "algorithm": "PQ_SIGN_ML_DSA_44",
+            "pem": pem_of(&[7; 32]),
+        }))
+        .await;
+        assert!(
+            read.as_ref()
+                .is_err_and(|e| e.to_string().contains("carries no publicKey")),
+            "bug: an answer without publicKey read a key: {read:?}"
         );
     }
 

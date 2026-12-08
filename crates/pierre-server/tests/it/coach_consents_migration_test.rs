@@ -170,9 +170,12 @@ async fn sqlite_before_migration(url: &str) -> (sqlx::SqlitePool, String) {
         .unwrap();
     for migration in MIGRATOR.iter() {
         if migration.version == CONSENTS_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the coach-consents migration is in migrations/");
 }
@@ -192,7 +195,10 @@ async fn carries_on_sqlite(url: &str) {
     }
     sqlx::raw_sql(FIXTURE).execute(&pool).await.unwrap();
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     let rows: Vec<(String, String, Consents)> = sqlx::query(
         "SELECT group_id, user_id, coach_calendar_write, coach_calendar_write_at,
                 coach_wellness_read, coach_wellness_read_at
@@ -252,9 +258,12 @@ async fn postgres_before_migration(url: &str) -> (sqlx::PgPool, String) {
         .unwrap();
     for migration in PG_MIGRATOR.iter() {
         if migration.version == CONSENTS_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the coach-consents migration is in migrations_pg/");
 }
@@ -272,12 +281,18 @@ async fn carries_on_postgres(url: &str) {
     }
     sqlx::raw_sql(FIXTURE).execute(&pool).await.unwrap();
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     let rows = postgres_rows(&pool).await;
     assert_carried(&rows);
 
     // A second run finds the link's columns gone and changes nothing.
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(postgres_rows(&pool).await, rows, "a re-run carries nothing");
 }
 

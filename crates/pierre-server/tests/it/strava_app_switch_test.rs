@@ -1680,7 +1680,7 @@ async fn an_athletes_own_app_names_one_client_at_authorize_and_exchange_on_every
 
 /// Run `sql` against the test database with text binds, on whichever backend
 /// `DATABASE_URL` opened.
-async fn run_sql(resources: &ServerContext, sql: &str, binds: &[&str]) {
+async fn run_sql(resources: &ServerContext, sql: &'static str, binds: &[&str]) {
     match resources.agent.database.backend() {
         DatabaseBackend::SQLite(db) => {
             let mut query = sqlx::query(sql);

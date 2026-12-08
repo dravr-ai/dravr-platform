@@ -422,7 +422,7 @@ async fn assistant_row_count(resources: &Arc<ServerContext>, tenant: TenantId) -
 
 /// `sql` is a `COUNT(*)` with the tenant id bound as `$1`, run on
 /// whichever backend the test database is.
-async fn count_for_tenant(db: &Database, sql: &str, tenant: TenantId) -> i64 {
+async fn count_for_tenant(db: &Database, sql: &'static str, tenant: TenantId) -> i64 {
     let tenant = tenant.to_string();
     match db.backend() {
         DatabaseBackend::SQLite(sqlite) => sqlx::query_scalar(sql)
@@ -443,7 +443,7 @@ async fn count_for_tenant(db: &Database, sql: &str, tenant: TenantId) -> i64 {
 /// backend the test database is; `sql` selects two nullable text columns.
 async fn latest_for_tenant(
     db: &Database,
-    sql: &str,
+    sql: &'static str,
     tenant: TenantId,
 ) -> Option<(Option<String>, Option<String>)> {
     let tenant = tenant.to_string();

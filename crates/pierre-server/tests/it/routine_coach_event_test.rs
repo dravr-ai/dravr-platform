@@ -227,7 +227,7 @@ impl Desk {
         asked_for(&self.fx, self.coach.id)
     }
 
-    async fn count(&self, sql: &str, id: &str) -> i64 {
+    async fn count(&self, sql: &'static str, id: &str) -> i64 {
         match self.res().agent.database.backend() {
             DatabaseBackend::SQLite(db) => sqlx::query_scalar(sql)
                 .bind(id)

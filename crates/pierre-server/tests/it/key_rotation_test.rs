@@ -151,14 +151,14 @@ async fn stored_private_key(database: &Database, kid: &str) -> String {
 async fn sql_text(database: &Database, sql: &str, key: &str) -> String {
     use sqlx::Row;
     match database.backend() {
-        DatabaseBackend::SQLite(db) => sqlx::query(sql)
+        DatabaseBackend::SQLite(db) => sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(key)
             .fetch_one(db.pool())
             .await
             .unwrap()
             .get("v"),
         #[cfg(feature = "postgresql")]
-        DatabaseBackend::PostgreSQL(db) => sqlx::query(sql)
+        DatabaseBackend::PostgreSQL(db) => sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(key)
             .fetch_one(db.pool())
             .await
@@ -171,7 +171,7 @@ async fn sql_text(database: &Database, sql: &str, key: &str) -> String {
 async fn exec(database: &Database, sql: &str, value: &str, key: &str) {
     match database.backend() {
         DatabaseBackend::SQLite(db) => {
-            sqlx::query(sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql))
                 .bind(value)
                 .bind(key)
                 .execute(db.pool())
@@ -180,7 +180,7 @@ async fn exec(database: &Database, sql: &str, value: &str, key: &str) {
         }
         #[cfg(feature = "postgresql")]
         DatabaseBackend::PostgreSQL(db) => {
-            sqlx::query(sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql))
                 .bind(value)
                 .bind(key)
                 .execute(db.pool())

@@ -29,7 +29,7 @@ impl From<UuidColumn> for Uuid {
 mod sqlite_impl {
     use sqlx::encode::IsNull;
     use sqlx::error::BoxDynError;
-    use sqlx::sqlite::{Sqlite, SqliteArgumentValue, SqliteTypeInfo, SqliteValueRef};
+    use sqlx::sqlite::{Sqlite, SqliteArgumentsBuffer, SqliteTypeInfo, SqliteValueRef};
     use sqlx::{Decode, Encode, Type};
     use uuid::Uuid;
 
@@ -42,10 +42,7 @@ mod sqlite_impl {
     }
 
     impl<'q> Encode<'q, Sqlite> for UuidColumn {
-        fn encode_by_ref(
-            &self,
-            buf: &mut Vec<SqliteArgumentValue<'q>>,
-        ) -> Result<IsNull, BoxDynError> {
+        fn encode_by_ref(&self, buf: &mut SqliteArgumentsBuffer) -> Result<IsNull, BoxDynError> {
             <String as Encode<'q, Sqlite>>::encode(self.0.to_string(), buf)
         }
     }

@@ -457,9 +457,12 @@ async fn sqlite_before_migration(url: &str) -> (sqlx::SqlitePool, String) {
         .unwrap();
     for migration in MIGRATOR.iter() {
         if migration.version == TEAM_MEMBERSHIP_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the team-membership migration is in migrations/");
 }
@@ -483,7 +486,10 @@ async fn migrates_on_sqlite(url: &str) {
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     let landed = sqlite_landed(&pool).await;
     assert_landed(&landed);
 
@@ -495,12 +501,15 @@ async fn migrates_on_sqlite(url: &str) {
         .collect::<Vec<_>>()
         .join("\n");
     assert_ne!(rerun, sql, "the re-run skips the ADD COLUMN");
-    sqlx::raw_sql(&rerun).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(rerun.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(sqlite_landed(&pool).await, landed, "a re-run moves nothing");
 }
 
 async fn sqlite_texts(pool: &sqlx::SqlitePool, sql: &str) -> Vec<String> {
-    sqlx::query(sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .fetch_all(pool)
         .await
         .unwrap_or_else(|e| panic!("{sql}: {e}"))
@@ -566,9 +575,12 @@ async fn postgres_before_migration(url: &str) -> (sqlx::PgPool, String) {
         .unwrap();
     for migration in PG_MIGRATOR.iter() {
         if migration.version == TEAM_MEMBERSHIP_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the team-membership migration is in migrations_pg/");
 }
@@ -586,12 +598,18 @@ async fn migrates_on_postgres(url: &str) {
     }
     sqlx::raw_sql(FIXTURE).execute(&pool).await.unwrap();
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     let landed = postgres_landed(&pool).await;
     assert_landed(&landed);
 
     // The PostgreSQL half is idempotent as a whole: a second run moves nothing.
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         postgres_landed(&pool).await,
         landed,
@@ -601,7 +619,7 @@ async fn migrates_on_postgres(url: &str) {
 
 #[cfg(feature = "postgresql")]
 async fn postgres_texts(pool: &sqlx::PgPool, sql: &str) -> Vec<String> {
-    sqlx::query(sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .fetch_all(pool)
         .await
         .unwrap_or_else(|e| panic!("{sql}: {e}"))

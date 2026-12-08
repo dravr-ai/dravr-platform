@@ -104,7 +104,7 @@ async fn walk_row(
 pub(crate) async fn update_walk_row(
     resources: &Arc<ServerContext>,
     user_id: Uuid,
-    sql: &str,
+    sql: &'static str,
     values: &[i64],
 ) {
     match resources.agent.database.backend() {

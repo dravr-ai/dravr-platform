@@ -28,8 +28,11 @@
 //! 5. with a signer, cuts a checkpoint anchoring the deletion receipt chain's
 //!    head, records the anchor, and logs the signed note to Cloud Logging
 //!    (target `dravr::checkpoint`): the place the database cannot reach.
-//!    An unchanged tree is not cut again, so a tick that finds the newest
-//!    checkpoint without its anchor row records it then;
+//!    Every checkpoint appends the anchor's leaf, so one is cut each hour
+//!    whether or not the tree changed, and each records its anchor row. A
+//!    tick that finds this hour already cut, by another instance or by a
+//!    tick whose anchor write failed, records the newest checkpoint's anchor
+//!    when its row is missing and it covers the chain head the tick read;
 //! 6. gives each un-revoked consent grant (live, or past its expiry) with
 //!    no `issue` receipt a baseline one (carnet#1544): grants given before
 //!    receipts were, including one the expire pass already ended;
@@ -64,7 +67,7 @@ use dravr_barrage::digest::Sha256;
 use dravr_barrage::keyed::{KeyedDigest, Signer};
 use dravr_barrage::record_log::checkpoint::{Anchor, Checkpoint};
 use dravr_barrage::record_log::entry::EntryKind;
-use dravr_barrage::record_log::{cut_checkpoint, standing_checkpoint, LOG_PAGE};
+use dravr_barrage::record_log::{cut_checkpoint, LOG_PAGE};
 use dravr_barrage::store::{ActivityRecordStore, BarrageStores, RecordPlace};
 use dravr_barrage::{BarrageError, Importer, Scope, SourceKey, UserId};
 use dravr_tronc::dates::Timestamp;
@@ -951,7 +954,7 @@ impl RecordLogWorker {
         };
         let Some(checkpoint) = cut_checkpoint(
             self.records.as_ref(),
-            signer,
+            &[signer],
             anchor,
             CHECKPOINT_ORIGIN,
             Timestamp::now(),
@@ -962,8 +965,8 @@ impl RecordLogWorker {
             return self.repair_anchor(seq, hash, &anchor).await;
         };
         // Logged before the anchor row is written: the copy outside the
-        // database must not depend on that write, since a cut checkpoint is
-        // never cut again for an unchanged tree.
+        // database must not depend on that write, since a checkpoint is cut
+        // once, never again for its hour.
         info!(
             target: "dravr::checkpoint",
             checkpoint_id = checkpoint.id,
@@ -977,17 +980,21 @@ impl RecordLogWorker {
         Ok(Some(recorded))
     }
 
-    /// Record the anchor of the newest checkpoint when its row is missing:
-    /// a cut whose anchor write failed is repaired on the next tick, not at
-    /// the next change to the tree, since an unchanged tree is never cut
-    /// again.
+    /// Record the anchor of the newest checkpoint when its row is missing.
+    ///
+    /// The tick found this hour already cut (by another instance, or by a tick whose anchor write
+    /// failed), and a checkpoint is never cut again for its hour, so the row is written here or by
+    /// the next hour's cut.
     ///
     /// The row is written only when the newest checkpoint commits to the
-    /// chain head the tick read (`anchor`, at `seq` / `hash`), which barrage
-    /// answers ([`standing_checkpoint`]): a checkpoint another instance cut
-    /// over another head is left to it, and so is one cut between the two
-    /// reads (the standing checkpoint must be the newest read first). The
-    /// tree is read only when a row is missing, not on every tick.
+    /// chain head the tick read (`anchor`, at `seq` / `hash`). A v2
+    /// checkpoint appends its anchor's leaf first, at the size the
+    /// checkpoint before it left (0 for the first), so the newest one
+    /// commits to this head when the leaf at that index is this anchor's and
+    /// its size covers it: a checkpoint another instance cut over another
+    /// head is left to it. The checkpoints are read newest first in one
+    /// query, and the tree only at that one index, only when a row is
+    /// missing.
     async fn repair_anchor(
         &self,
         seq: i64,
@@ -996,7 +1003,13 @@ impl RecordLogWorker {
     ) -> AppResult<Option<ReceiptAnchor>> {
         let barrage =
             |e: BarrageError| AppError::internal(format!("record_log anchor repair: {e}"));
-        let Some(latest) = self.records.latest_checkpoint().await.map_err(barrage)? else {
+        let mut newest = self
+            .records
+            .checkpoints_covering(0, 2)
+            .await
+            .map_err(barrage)?
+            .into_iter();
+        let Some(latest) = newest.next() else {
             return Ok(None);
         };
         if self
@@ -1007,14 +1020,16 @@ impl RecordLogWorker {
         {
             return Ok(None);
         }
-        let Some(standing) = standing_checkpoint(self.records.as_ref(), *anchor)
+        let anchor_index = newest.next().map_or(0, |previous| previous.size);
+        let appended = self
+            .records
+            .tree_leaves(anchor_index, 1)
             .await
-            .map_err(barrage)?
-            .filter(|standing| standing.id == latest.id)
-        else {
+            .map_err(barrage)?;
+        if latest.size <= anchor_index || appended != [anchor.leaf()] {
             return Ok(None);
-        };
-        let recorded = anchor_row(seq, hash, standing)?;
+        }
+        let recorded = anchor_row(seq, hash, latest)?;
         self.receipts.record_anchor(&recorded).await?;
         warn!(
             checkpoint_id = recorded.checkpoint_id,

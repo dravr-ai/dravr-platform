@@ -57,7 +57,7 @@ const PLANT_TRANSLATION: &str = "INSERT INTO agent_translations \
 
 const VISUALS_OF: &str = "SELECT visuals FROM agents WHERE id = $1";
 
-async fn exec(database: &Database, sql: &str, agent_id: &str) {
+async fn exec(database: &Database, sql: &'static str, agent_id: &str) {
     match database.backend() {
         DatabaseBackend::SQLite(db) => {
             sqlx::query(sql)
@@ -78,7 +78,7 @@ async fn exec(database: &Database, sql: &str, agent_id: &str) {
 }
 
 /// Run a statement that names no agent.
-async fn run(database: &Database, sql: &str) {
+async fn run(database: &Database, sql: &'static str) {
     match database.backend() {
         DatabaseBackend::SQLite(db) => {
             sqlx::raw_sql(sql).execute(db.pool()).await.unwrap();
@@ -1153,8 +1153,8 @@ const END_ASSIGNED: &str = "UPDATE agent_assignments SET is_member = FALSE \
 async fn while_held<F>(
     database: &Database,
     agent: &str,
-    before: &[&str],
-    after: &[&str],
+    before: &[&'static str],
+    after: &[&'static str],
     write: F,
 ) -> F::Output
 where

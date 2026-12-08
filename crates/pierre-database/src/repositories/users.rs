@@ -758,7 +758,7 @@ macro_rules! impl_user_repository {
                     return Ok(HashMap::new());
                 }
                 let sql = users_by_ids_sql(user_ids.len());
-                let mut query = sqlx::query(&sql);
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
                 for id in user_ids {
                     query = query.bind($ids::bind(*id));
                 }

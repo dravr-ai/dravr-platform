@@ -238,11 +238,17 @@ async fn break_table(database: &Database, table: &str) {
     let rename = format!("ALTER TABLE {table} RENAME TO {table}_unreachable");
     match database.backend() {
         DatabaseBackend::SQLite(db) => {
-            sqlx::query(&rename).execute(db.pool()).await.unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(rename.as_str()))
+                .execute(db.pool())
+                .await
+                .unwrap();
         }
         #[cfg(feature = "postgresql")]
         DatabaseBackend::PostgreSQL(db) => {
-            sqlx::query(&rename).execute(db.pool()).await.unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(rename.as_str()))
+                .execute(db.pool())
+                .await
+                .unwrap();
         }
     }
 }

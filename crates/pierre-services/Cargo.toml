@@ -116,7 +116,7 @@ scrypt = { version = "0.11", default-features = false }
 zeroize = "1"
 # The platform's Postgres pool and connect options the activity store's
 # Postgres stores and their migrator take (feature postgresql).
-sqlx = { version = "0.8", features = ["postgres"], default-features = false, optional = true }
+sqlx = { version = "0.9.1", features = ["postgres"], default-features = false, optional = true }
 sha2 = "0.10"
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "sync", "fs"] }
 # Bytes: the body an originals bundle is streamed in.
@@ -146,7 +146,7 @@ tokio = { version = "1.54", features = ["net", "io-util"] }
 http = "1"
 # Raw SQL in the places test, to store a row no repository writes so that
 # one athlete's recompute fails; `postgresql` adds the Postgres driver.
-sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "sqlite"], default-features = false }
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-rustls-ring-webpki", "sqlite"], default-features = false }
 
 [lints]
 workspace = true

@@ -698,7 +698,7 @@ mod directory_reviewer_seed_tests {
     async fn execute(res: &Arc<ServerContext>, sql: &str, binds: &[Bound]) {
         match res.agent.database.backend() {
             DatabaseBackend::SQLite(db) => {
-                let mut query = sqlx::query(sql);
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
                 for bound in binds {
                     query = match bound {
                         Bound::Id(id) => query.bind(id.to_string()),
@@ -709,7 +709,7 @@ mod directory_reviewer_seed_tests {
             }
             #[cfg(feature = "postgresql")]
             DatabaseBackend::PostgreSQL(db) => {
-                let mut query = sqlx::query(sql);
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
                 for bound in binds {
                     query = match bound {
                         Bound::Id(id) => query.bind(*id),

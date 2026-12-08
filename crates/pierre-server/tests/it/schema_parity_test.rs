@@ -227,10 +227,12 @@ async fn sqlite_schema(pool: &sqlx::Pool<sqlx::Sqlite>) -> BTreeMap<String, BTre
         }
         // PRAGMA cannot bind params; the table name comes from sqlite_master,
         // not from user input, so interpolation here is safe.
-        let col_rows = sqlx::query(&format!("PRAGMA table_info(\"{table}\")"))
-            .fetch_all(pool)
-            .await
-            .unwrap();
+        let col_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "PRAGMA table_info(\"{table}\")"
+        )))
+        .fetch_all(pool)
+        .await
+        .unwrap();
         let cols = col_rows
             .into_iter()
             .map(|r| {

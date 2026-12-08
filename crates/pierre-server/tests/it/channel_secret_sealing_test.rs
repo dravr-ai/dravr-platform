@@ -47,14 +47,14 @@ async fn stored(db: &Database, column: &str, id: &str) -> Option<String> {
     use sqlx::Row;
     let sql = format!("SELECT {column} AS v FROM messaging_channel_configs WHERE id = $1");
     match db.backend() {
-        DatabaseBackend::SQLite(sqlite) => sqlx::query(&sql)
+        DatabaseBackend::SQLite(sqlite) => sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(id)
             .fetch_one(sqlite.pool())
             .await
             .unwrap()
             .get("v"),
         #[cfg(feature = "postgresql")]
-        DatabaseBackend::PostgreSQL(pg) => sqlx::query(&sql)
+        DatabaseBackend::PostgreSQL(pg) => sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(id)
             .fetch_one(pg.pool())
             .await
@@ -69,7 +69,7 @@ async fn store_raw(db: &Database, column: &str, value: Option<&str>, id: &str) {
     let sql = format!("UPDATE messaging_channel_configs SET {column} = $1 WHERE id = $2");
     match db.backend() {
         DatabaseBackend::SQLite(sqlite) => {
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(value)
                 .bind(id)
                 .execute(sqlite.pool())
@@ -78,7 +78,7 @@ async fn store_raw(db: &Database, column: &str, value: Option<&str>, id: &str) {
         }
         #[cfg(feature = "postgresql")]
         DatabaseBackend::PostgreSQL(pg) => {
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(value)
                 .bind(id)
                 .execute(pg.pool())

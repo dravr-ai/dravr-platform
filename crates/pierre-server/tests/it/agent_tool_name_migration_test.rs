@@ -141,18 +141,27 @@ async fn rename_on_sqlite(url: &str) {
             plant_sqlite(&pool).await;
             before = catalogue_sqlite(&pool).await;
             catalogue_size = count_sqlite(&pool, "SELECT COUNT(*) FROM tool_catalog").await;
-            sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
-            applied = Some(migration.sql.to_string());
+            sqlx::raw_sql(migration.sql.clone())
+                .execute(&pool)
+                .await
+                .unwrap();
+            applied = Some(migration.sql.as_str().to_owned());
             break;
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     let sql = applied.expect("the tool-name migration is in migrations/");
 
     assert_renamed_sqlite(&pool, &before, catalogue_size).await;
     // The old names are gone, so the INSERT selects nothing and the two
     // UPDATEs and the DELETE match nothing.
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_renamed_sqlite(&pool, &before, catalogue_size).await;
 }
 
@@ -221,7 +230,7 @@ async fn catalogue_sqlite(pool: &sqlx::SqlitePool) -> Vec<Catalogued> {
     rows
 }
 
-async fn count_sqlite(pool: &sqlx::SqlitePool, sql: &str) -> i64 {
+async fn count_sqlite(pool: &sqlx::SqlitePool, sql: &'static str) -> i64 {
     sqlx::query(sql).fetch_one(pool).await.unwrap().get(0)
 }
 
@@ -347,16 +356,25 @@ async fn rename_on_postgres(url: &str) {
             plant_postgres(&pool, tenant, user).await;
             before = catalogue_postgres(&pool).await;
             catalogue_size = count_postgres(&pool, "SELECT COUNT(*) FROM tool_catalog").await;
-            sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
-            applied = Some(migration.sql.to_string());
+            sqlx::raw_sql(migration.sql.clone())
+                .execute(&pool)
+                .await
+                .unwrap();
+            applied = Some(migration.sql.as_str().to_owned());
             break;
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     let sql = applied.expect("the tool-name migration is in migrations_pg/");
 
     assert_renamed_postgres(&pool, &before, catalogue_size, tenant, user).await;
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_renamed_postgres(&pool, &before, catalogue_size, tenant, user).await;
 }
 
@@ -427,7 +445,7 @@ async fn catalogue_postgres(pool: &sqlx::PgPool) -> Vec<Catalogued> {
 }
 
 #[cfg(feature = "postgresql")]
-async fn count_postgres(pool: &sqlx::PgPool, sql: &str) -> i64 {
+async fn count_postgres(pool: &sqlx::PgPool, sql: &'static str) -> i64 {
     sqlx::query(sql).fetch_one(pool).await.unwrap().get(0)
 }
 

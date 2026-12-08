@@ -49,7 +49,7 @@ macro_rules! impl_agents_repository {
             /// no row: an agent already held the id.
             async fn insert_agent(
                 &self,
-                sql: &str,
+                sql: &'static str,
                 id: Uuid,
                 user_id: Uuid,
                 tenant_id: TenantId,

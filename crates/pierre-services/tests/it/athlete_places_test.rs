@@ -335,7 +335,7 @@ impl World {
 }
 
 /// Run one statement on the test database, every bind as text.
-async fn execute(db: &Database, sql: &str, binds: &[&str]) {
+async fn execute(db: &Database, sql: &'static str, binds: &[&str]) {
     match db.backend() {
         DatabaseBackend::SQLite(sqlite) => {
             let mut query = sqlx::query(sql);

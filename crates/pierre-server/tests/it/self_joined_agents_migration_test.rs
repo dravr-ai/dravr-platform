@@ -375,7 +375,10 @@ async fn plant(database: &Database) {
                 .await
                 .unwrap();
             }
-            sqlx::raw_sql(&fixture).execute(db.pool()).await.unwrap();
+            sqlx::raw_sql(sqlx::AssertSqlSafe(fixture.as_str()))
+                .execute(db.pool())
+                .await
+                .unwrap();
         }
         #[cfg(feature = "postgresql")]
         DatabaseBackend::PostgreSQL(db) => {
@@ -389,7 +392,10 @@ async fn plant(database: &Database) {
                 .await
                 .unwrap();
             }
-            sqlx::raw_sql(&fixture).execute(db.pool()).await.unwrap();
+            sqlx::raw_sql(sqlx::AssertSqlSafe(fixture.as_str()))
+                .execute(db.pool())
+                .await
+                .unwrap();
         }
     }
 }
@@ -397,9 +403,17 @@ async fn plant(database: &Database) {
 /// The rows `read` gives on the lane's engine.
 async fn rows_of(database: &Database, read: &str) -> Vec<String> {
     match database.backend() {
-        DatabaseBackend::SQLite(db) => sqlx::query_scalar(read).fetch_all(db.pool()).await,
+        DatabaseBackend::SQLite(db) => {
+            sqlx::query_scalar(sqlx::AssertSqlSafe(read))
+                .fetch_all(db.pool())
+                .await
+        }
         #[cfg(feature = "postgresql")]
-        DatabaseBackend::PostgreSQL(db) => sqlx::query_scalar(read).fetch_all(db.pool()).await,
+        DatabaseBackend::PostgreSQL(db) => {
+            sqlx::query_scalar(sqlx::AssertSqlSafe(read))
+                .fetch_all(db.pool())
+                .await
+        }
     }
     .unwrap()
 }
@@ -430,10 +444,13 @@ async fn migrates_on_sqlite(url: &str, fixture: &str, reads: &[Read]) {
     let mut under_test = None;
     for migration in MIGRATOR.iter() {
         if migration.version == SELF_JOINED_MIGRATION {
-            under_test = Some(migration.sql.to_string());
+            under_test = Some(migration.sql.as_str().to_owned());
             break;
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     let sql = under_test.expect("the migration under test is in migrations/");
     for user in USERS {
@@ -447,11 +464,17 @@ async fn migrates_on_sqlite(url: &str, fixture: &str, reads: &[Read]) {
         .await
         .unwrap();
     }
-    sqlx::raw_sql(fixture).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(fixture))
+        .execute(&pool)
+        .await
+        .unwrap();
 
     // A second run finds nothing left to end.
     for run in ["first", "second"] {
-        sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+            .execute(&pool)
+            .await
+            .unwrap();
         for &(read, expected) in reads {
             let landed: Vec<String> = sqlx::query(read)
                 .fetch_all(&pool)
@@ -481,10 +504,13 @@ async fn migrates_on_postgres(url: &str, fixture: &str, reads: &[Read]) {
     let mut under_test = None;
     for migration in PG_MIGRATOR.iter() {
         if migration.version == SELF_JOINED_MIGRATION {
-            under_test = Some(migration.sql.to_string());
+            under_test = Some(migration.sql.as_str().to_owned());
             break;
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     let sql = under_test.expect("the migration under test is in migrations_pg/");
     for user in USERS {
@@ -495,11 +521,17 @@ async fn migrates_on_postgres(url: &str, fixture: &str, reads: &[Read]) {
             .await
             .unwrap();
     }
-    sqlx::raw_sql(fixture).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(fixture))
+        .execute(&pool)
+        .await
+        .unwrap();
 
     // A second run finds nothing left to end.
     for run in ["first", "second"] {
-        sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+            .execute(&pool)
+            .await
+            .unwrap();
         for &(read, expected) in reads {
             let landed: Vec<String> = sqlx::query(read)
                 .fetch_all(&pool)

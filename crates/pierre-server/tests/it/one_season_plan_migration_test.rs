@@ -299,9 +299,12 @@ async fn sqlite_before_migration(url: &str) -> (sqlx::SqlitePool, String) {
         .unwrap();
     for migration in MIGRATOR.iter() {
         if migration.version == ONE_SEASON_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the one-season migration is in migrations/");
 }
@@ -355,7 +358,10 @@ async fn keeps_one_season_on_sqlite(url: &str) {
     let world = World::new();
     plant_sqlite(&pool, &world).await;
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let plans: Vec<(String, String, String)> =
         sqlx::query("SELECT id, status, author_agent_id FROM training_plans ORDER BY id")
@@ -389,7 +395,7 @@ async fn keeps_one_season_on_sqlite(url: &str) {
 
     // The one-season index refuses a second active plan for the athlete.
     let after = PLAN_SQL.replace("agent_slug", "author_agent_id");
-    let second = sqlx::query(&after)
+    let second = sqlx::query(sqlx::AssertSqlSafe(after.as_str()))
         .bind("a-second-season")
         .bind(world.tenants[0].to_string())
         .bind(world.athletes[0].to_string())
@@ -430,9 +436,12 @@ async fn postgres_before_migration(url: &str) -> (sqlx::PgPool, String) {
         .unwrap();
     for migration in PG_MIGRATOR.iter() {
         if migration.version == ONE_SEASON_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the one-season migration is in migrations_pg/");
 }
@@ -538,7 +547,10 @@ async fn keeps_one_season_on_postgres(url: &str) {
     let world = World::new();
     plant_postgres(&pool, &world).await;
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let plans: Vec<(String, String, String)> = sqlx::query(
         "SELECT id, status, author_agent_id, tenant_id FROM training_plans ORDER BY id",
@@ -580,7 +592,7 @@ async fn keeps_one_season_on_postgres(url: &str) {
     assert_eq!(strategy, "strategy of a-newer");
 
     let after = PLAN_SQL.replace("agent_slug", "author_agent_id");
-    let second = sqlx::query(&after)
+    let second = sqlx::query(sqlx::AssertSqlSafe(after.as_str()))
         .bind("a-second-season")
         .bind(world.tenants[0].to_string())
         .bind(world.athletes[0].to_string())
@@ -603,7 +615,10 @@ async fn keeps_one_season_on_postgres(url: &str) {
     // The DDL survives a second pass on this lane — the rename is guarded
     // and the rest is IF [NOT] EXISTS — and with one season per athlete
     // already in place it sets no further plan aside.
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     let active: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM training_plans WHERE status = 'active'")
             .fetch_one(&pool)

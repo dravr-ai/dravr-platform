@@ -1000,7 +1000,7 @@ macro_rules! impl_provider_data_repository {
                                 activity_id,
                             )?;
                         }
-                        let n = sqlx::query(statement)
+                        let n = sqlx::query(*statement)
                             .bind(&user)
                             .bind(&tenant)
                             .bind(provider)

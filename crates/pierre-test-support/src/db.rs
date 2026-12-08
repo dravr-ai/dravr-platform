@@ -555,7 +555,9 @@ mod postgres {
         let mut attempts = 0;
         loop {
             let outcome = admin
-                .execute(format!("CREATE DATABASE {name} TEMPLATE {template}").as_str())
+                .execute(sqlx::AssertSqlSafe(format!(
+                    "CREATE DATABASE {name} TEMPLATE {template}"
+                )))
                 .await;
             match outcome {
                 Ok(_) => break,
@@ -612,13 +614,15 @@ mod postgres {
     ) -> AppResult<()> {
         let building = format!("{template}_building");
         admin
-            .execute(format!("DROP DATABASE IF EXISTS {building}").as_str())
+            .execute(sqlx::AssertSqlSafe(format!(
+                "DROP DATABASE IF EXISTS {building}"
+            )))
             .await
             .map_err(|e| {
                 AppError::database(format!("Test DB: cannot discard stale {building}: {e}"))
             })?;
         admin
-            .execute(format!("CREATE DATABASE {building}").as_str())
+            .execute(sqlx::AssertSqlSafe(format!("CREATE DATABASE {building}")))
             .await
             .map_err(|e| AppError::database(format!("Test DB: cannot create {building}: {e}")))?;
 
@@ -634,7 +638,9 @@ mod postgres {
         drop(migrated);
 
         admin
-            .execute(format!("ALTER DATABASE {building} RENAME TO {template}").as_str())
+            .execute(sqlx::AssertSqlSafe(format!(
+                "ALTER DATABASE {building} RENAME TO {template}"
+            )))
             .await
             .map_err(|e| {
                 AppError::database(format!(
@@ -686,7 +692,9 @@ mod postgres {
             // already gone; either way it is skipped, as documented above.
             drop(
                 admin
-                    .execute(format!("DROP DATABASE IF EXISTS {name}").as_str())
+                    .execute(sqlx::AssertSqlSafe(format!(
+                        "DROP DATABASE IF EXISTS {name}"
+                    )))
                     .await,
             );
         }

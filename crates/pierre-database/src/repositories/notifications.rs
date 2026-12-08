@@ -208,7 +208,7 @@ macro_rules! impl_notification_repository {
                 user_id: Uuid,
                 limit: Option<i64>,
             ) -> AppResult<Vec<OAuthNotification>> {
-                let rows = sqlx::query(&all_oauth_notifications_sql(limit)?)
+                let rows = sqlx::query(sqlx::AssertSqlSafe(all_oauth_notifications_sql(limit)?))
                     .bind($ids::bind(user_id))
                     .fetch_all(self.pool())
                     .await

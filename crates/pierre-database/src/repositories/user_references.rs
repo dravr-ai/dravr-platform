@@ -529,7 +529,7 @@ macro_rules! clear_user_in_transaction {
         let guard = &mut $guard;
         let mut rows_removed = BTreeMap::new();
         for (table, statement) in $purge.tables.iter().zip($purge.statements) {
-            let removed = sqlx::query(statement)
+            let removed = sqlx::query(*statement)
                 .bind(&owner)
                 .execute(guard.executor()?)
                 .await

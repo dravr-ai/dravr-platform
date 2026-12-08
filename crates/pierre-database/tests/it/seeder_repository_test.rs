@@ -44,7 +44,7 @@ async fn fresh_user(repos: &RepositoryRegistry) -> Uuid {
 /// One text column of one row, read straight from the table on whichever
 /// backend the test database is: for the columns no repository reader
 /// exposes.
-async fn text_cell(db: &Database, sql: &str, key: &str) -> String {
+async fn text_cell(db: &Database, sql: &'static str, key: &str) -> String {
     match db.backend() {
         DatabaseBackend::SQLite(sqlite) => sqlx::query(sql)
             .bind(key)

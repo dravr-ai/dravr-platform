@@ -22,11 +22,11 @@ use bytes::Bytes;
 use dravr_barrage::blob::memory::MemoryBlobStore;
 use dravr_barrage::blob::{BlobId, BlobKey, BlobMeta, BlobStore};
 use dravr_barrage::digest::Sha256 as BarrageSha256;
-use dravr_barrage::keyed::Signer;
+use dravr_barrage::keyed::{SignatureAlg, Signer};
 use dravr_barrage::record::{StreamsState, SummaryWindow, TotalsFrom};
-use dravr_barrage::record_log::checkpoint::{verify_note, Anchor};
-use dravr_barrage::record_log::{merkle, RecordLog};
-use dravr_barrage::store::memory::MemoryImportJobStore;
+use dravr_barrage::record_log::checkpoint::{verify_note, Anchor, Checkpoint, KeySet, NoteKey};
+use dravr_barrage::record_log::{all_tree_leaves, merkle, RecordLog};
+use dravr_barrage::store::memory::{MemoryActivityRecordStore, MemoryImportJobStore};
 use dravr_barrage::store::{ActivityRecordStore, BarrageStores};
 use dravr_barrage::{ActivityId, ActivityRecord, Provenance, Scope, SourceKey};
 use dravr_tronc::dates::{Elapsed, Timestamp};
@@ -66,7 +66,7 @@ use pierre_routes_auth::AuthRoutes;
 use pierre_services::admin_ops::AccountCaller;
 use pierre_services::analytics::{cache_user_email, resolve_user_email};
 use pierre_services::barrage_keys::{
-    checkpoint_signer, memory_records, LocalSigner, PlatformKeyed,
+    checkpoint_signer, memory_records, LocalSigner, PlatformKeyed, CHECKPOINT_ORIGIN,
 };
 use pierre_services::import_tombstones::clear_by_admin;
 use pierre_services::provider_revocation::{DisconnectReason, RevocationOutcome};
@@ -286,7 +286,7 @@ async fn seed_owned_group(repos: &RepositoryRegistry, owner: Uuid, tenant_id: Te
 }
 
 /// Run one statement over the test database, binding `owner` when given.
-async fn scalar(resources: &ServerContext, sql: &str, owner: Option<Uuid>) -> i64 {
+async fn scalar(resources: &ServerContext, sql: &'static str, owner: Option<Uuid>) -> i64 {
     let owner = owner.map(|id| id.to_string());
     match resources.agent.database.backend() {
         DatabaseBackend::SQLite(db) => {
@@ -310,7 +310,7 @@ async fn scalar(resources: &ServerContext, sql: &str, owner: Option<Uuid>) -> i6
 }
 
 /// Run a write over the test database.
-async fn execute(resources: &ServerContext, sql: &str) {
+async fn execute(resources: &ServerContext, sql: &'static str) {
     match resources.agent.database.backend() {
         DatabaseBackend::SQLite(db) => {
             sqlx::query(sql).execute(db.pool()).await.unwrap();
@@ -956,9 +956,10 @@ async fn a_tombstone_is_keyed_and_a_legacy_unkeyed_one_still_refuses() {
     );
 }
 
-/// The `record_log` worker anchors the receipt chain's head as leaf 0 of a
-/// signed checkpoint, records the anchor, and the admin ledger serves it; an
-/// account the platform no longer holds loses its log (carnet#1542).
+/// The `record_log` worker anchors the receipt chain's head as the first
+/// leaf a signed checkpoint appends, records the anchor, and the admin
+/// ledger serves it; an account the platform no longer holds loses its log
+/// (carnet#1542).
 #[tokio::test]
 async fn a_checkpoint_anchors_the_receipt_chain_head() {
     let resources = create_test_server_resources().await.unwrap();
@@ -1019,28 +1020,36 @@ async fn a_checkpoint_anchors_the_receipt_chain_head() {
         "bug: the anchor is not the chain head"
     );
 
-    let (checkpoint, _, leaves) = records.athlete_checkpoint(&kept).await.unwrap().unwrap();
+    let (checkpoint, leaves, anchor_index) = newest_checkpoint(&records).await;
+    assert_eq!(
+        checkpoint.id, anchor.checkpoint_id,
+        "bug: the anchor names another checkpoint than the one cut"
+    );
     let anchor_leaf = Anchor {
         seq: u64::try_from(head.seq).unwrap(),
         hash: BarrageSha256::parse_hex(&head.hash).unwrap(),
     }
     .leaf();
-    assert_eq!(leaves[0], anchor_leaf, "bug: the chain head is not leaf 0");
-    let path = merkle::inclusion_proof(0, &leaves).unwrap();
+    assert_eq!(
+        leaves[usize::try_from(anchor_index).unwrap()],
+        anchor_leaf,
+        "bug: the chain head is not the first leaf the checkpoint appended"
+    );
+    let path = merkle::inclusion_proof(anchor_index, &leaves).unwrap();
     assert!(
-        merkle::verify_inclusion(0, checkpoint.size, &anchor_leaf, &path, &checkpoint.root),
+        merkle::verify_inclusion(
+            anchor_index,
+            checkpoint.size,
+            &anchor_leaf,
+            &path,
+            &checkpoint.root
+        ),
         "bug: the chain head is not proven under the signed root"
     );
-    let verify = |key: &[u8; 32], message: &[u8], sig: &[u8; 64]| {
-        UnparsedPublicKey::new(&ED25519, key)
-            .verify(message, sig)
-            .is_ok()
-    };
     let note = verify_note(
         &anchor.note,
-        signer.key_name(),
-        &signer.public_key(),
-        &verify,
+        &ed25519_set(signer.key_name(), signer.public_key()),
+        &ed25519_verify,
     )
     .unwrap();
     assert_eq!(
@@ -1070,10 +1079,73 @@ async fn a_checkpoint_anchors_the_receipt_chain_head() {
     );
 
     let again = worker.run().await.unwrap();
-    assert_eq!(
-        again.anchored, None,
-        "bug: an unchanged tree is signed again"
-    );
+    assert_anchored_once_per_hour(&records, &checkpoint, again.anchored.as_ref()).await;
+}
+
+/// The newest checkpoint `records` holds, the global tree's leaves it
+/// covers, and the index of the anchor leaf it appended first: the size the
+/// checkpoint before it left, 0 for the first.
+async fn newest_checkpoint(
+    records: &MemoryActivityRecordStore,
+) -> (Checkpoint, Vec<BarrageSha256>, u64) {
+    let mut newest = records
+        .checkpoints_covering(0, 2)
+        .await
+        .unwrap()
+        .into_iter();
+    let checkpoint = newest.next().expect("premise: a checkpoint is cut");
+    let anchor_index = newest.next().map_or(0, |previous| previous.size);
+    let mut leaves = all_tree_leaves(records).await.unwrap();
+    leaves.truncate(usize::try_from(checkpoint.size).unwrap());
+    (checkpoint, leaves, anchor_index)
+}
+
+/// Check what a later tick anchored, after `before` was the newest
+/// checkpoint: nothing while `before` still is (a checkpoint is cut once per
+/// hour), and the newest one when the tick ran in a later hour, which cuts
+/// its own whether or not the tree changed. Which of the two a run sees
+/// depends on the clock, never on the code under test.
+async fn assert_anchored_once_per_hour(
+    records: &MemoryActivityRecordStore,
+    before: &Checkpoint,
+    anchored: Option<&ReceiptAnchor>,
+) {
+    let newest = records
+        .latest_checkpoint()
+        .await
+        .unwrap()
+        .expect("premise: a checkpoint is cut");
+    if newest.id == before.id {
+        assert_eq!(
+            anchored, None,
+            "bug: a tick in an hour already cut anchored again"
+        );
+    } else {
+        assert!(
+            newest.interval_start != before.interval_start
+                && anchored.is_some_and(|anchor| anchor.checkpoint_id == newest.id),
+            "bug: a second checkpoint was cut in one hour, or a later hour's is not anchored: \
+             {newest:?} after {before:?}, anchored {anchored:?}"
+        );
+    }
+}
+
+/// The one-key Ed25519 set of `name` and `public_key`: what a note the
+/// checkpoint key alone signs is checked against.
+fn ed25519_set(name: &str, public_key: &[u8]) -> KeySet {
+    KeySet::require_all(vec![NoteKey {
+        name: name.to_owned(),
+        alg: SignatureAlg::Ed25519,
+        public_key: public_key.to_vec(),
+    }])
+}
+
+/// An Ed25519 signature check with ring; any other algorithm fails.
+fn ed25519_verify(alg: SignatureAlg, key: &[u8], message: &[u8], sig: &[u8]) -> bool {
+    alg == SignatureAlg::Ed25519
+        && UnparsedPublicKey::new(&ED25519, key)
+            .verify(message, sig)
+            .is_ok()
 }
 
 /// The `OAuth2` router, which serves the transparency documents, as the
@@ -1209,6 +1281,14 @@ async fn the_well_known_documents_publish_a_checkpoint_its_key_verifies() {
     let document: Value = did.json();
     let method = &document["verificationMethod"][0];
     assert_eq!(
+        method["id"],
+        json!(format!(
+            "{}#checkpoint-local",
+            document["id"].as_str().expect("bug: did.json has no id")
+        )),
+        "bug: the local checkpoint key is not published as #checkpoint-local"
+    );
+    assert_eq!(
         (
             &method["type"],
             &method["publicKeyJwk"]["kty"],
@@ -1281,19 +1361,20 @@ async fn the_well_known_documents_publish_a_checkpoint_its_key_verifies() {
     let lines: Vec<&str> = note_text.lines().collect();
     assert!(
         lines.len() >= 5
+            && lines[0] == CHECKPOINT_ORIGIN
             && lines[1] == anchored.tree_size.to_string()
             && lines[3].is_empty()
             && lines[4].starts_with(&format!("\u{2014} {key_name} ")),
-        "bug: the checkpoint is not a C2SP note (origin, size, root, blank, signature): {note_text}"
+        "bug: the checkpoint is not a v2 C2SP note (origin, size, root, blank, signature): \
+         {note_text}"
     );
-    let verify = |key: &[u8; 32], message: &[u8], sig: &[u8; 64]| {
-        UnparsedPublicKey::new(&ED25519, key)
-            .verify(message, sig)
-            .is_ok()
-    };
-    let note = verify_note(&note_text, key_name, &public_key, &verify)
-        .expect("bug: the served note does not verify against the published key");
-    let (stored, _, leaves) = records.athlete_checkpoint(&kept).await.unwrap().unwrap();
+    let note = verify_note(
+        &note_text,
+        &ed25519_set(key_name, &public_key),
+        &ed25519_verify,
+    )
+    .expect("bug: the served note does not verify against the published key");
+    let (stored, leaves, anchor_index) = newest_checkpoint(&records).await;
     assert_eq!(
         (note.root, note.size),
         (stored.root, stored.size),
@@ -1305,15 +1386,15 @@ async fn the_well_known_documents_publish_a_checkpoint_its_key_verifies() {
         hash: BarrageSha256::parse_hex(&head.hash).unwrap(),
     }
     .leaf();
-    let path = merkle::inclusion_proof(0, &leaves).unwrap();
+    let path = merkle::inclusion_proof(anchor_index, &leaves).unwrap();
     assert!(
-        merkle::verify_inclusion(0, note.size, &anchor_leaf, &path, &note.root),
+        merkle::verify_inclusion(anchor_index, note.size, &anchor_leaf, &path, &note.root),
         "bug: the receipt chain head is not proven under the published root"
     );
     let mut forged = public_key;
     forged[0] ^= 1;
     assert!(
-        verify_note(&note_text, key_name, &forged, &verify).is_err(),
+        verify_note(&note_text, &ed25519_set(key_name, &forged), &ed25519_verify).is_err(),
         "bug: the note verifies against another key"
     );
 }
@@ -1356,9 +1437,11 @@ impl AccountDeletionRepository for FailingAnchorWrite {
     }
 }
 
-/// A cut whose anchor row failed to write is repaired on the next tick,
-/// with no new record and no new checkpoint: the row names the checkpoint
-/// already cut and the chain head it commits to (carnet#1542).
+/// A cut whose anchor row failed to write is repaired on the next tick of
+/// the same hour, with no new record and no new checkpoint: the row names the
+/// checkpoint already cut and the chain head it commits to (carnet#1542). A
+/// next tick that falls in a later hour cuts that hour's checkpoint instead,
+/// whose anchor row names the same chain head.
 #[tokio::test]
 async fn a_failed_anchor_write_is_repaired_on_the_next_tick() {
     let resources = create_test_server_resources().await.unwrap();
@@ -1430,26 +1513,37 @@ async fn a_failed_anchor_write_is_repaired_on_the_next_tick() {
         .await
         .unwrap()
         .anchored
-        .expect("bug: the missing anchor waits for the next change to the tree");
+        .expect("bug: the missing anchor waits for the next hour's checkpoint");
     let head = receipts(repos).await.last().cloned().unwrap();
+    // The checkpoint the repairing tick left newest: the one cut, unless that
+    // tick ran in a later hour and cut its own (the clock's call, not the
+    // code's).
+    let newest = records
+        .latest_checkpoint()
+        .await
+        .unwrap()
+        .expect("premise: a checkpoint is cut");
+    assert!(
+        newest.id == cut.id || newest.interval_start != cut.interval_start,
+        "bug: the repair cut a new checkpoint in the hour already cut"
+    );
     assert_eq!(
         (
             repaired.checkpoint_id,
             repaired.tree_size,
             &repaired.tree_root
         ),
-        (cut.id, i64::try_from(cut.size).unwrap(), &cut.root.to_hex()),
-        "bug: the repair anchors another checkpoint than the one cut"
+        (
+            newest.id,
+            i64::try_from(newest.size).unwrap(),
+            &newest.root.to_hex()
+        ),
+        "bug: the repair anchors another checkpoint than the newest"
     );
     assert_eq!(
         (repaired.receipt_seq, &repaired.receipt_hash, &repaired.note),
-        (head.seq, &head.hash, &cut.note),
+        (head.seq, &head.hash, &newest.note),
         "bug: the repair records another head or note than the checkpoint signs"
-    );
-    assert_eq!(
-        records.latest_checkpoint().await.unwrap().map(|c| c.id),
-        Some(cut.id),
-        "bug: the repair cut a new checkpoint"
     );
     assert_eq!(
         repos
@@ -1458,14 +1552,11 @@ async fn a_failed_anchor_write_is_repaired_on_the_next_tick() {
             .await
             .unwrap()
             .map(|a| a.checkpoint_id),
-        Some(cut.id),
+        Some(newest.id),
         "bug: the repaired anchor is not stored"
     );
-    assert_eq!(
-        worker.run().await.unwrap().anchored,
-        None,
-        "bug: a recorded anchor is recorded again"
-    );
+    let again = worker.run().await.unwrap();
+    assert_anchored_once_per_hour(&records, &newest, again.anchored.as_ref()).await;
 }
 
 /// The `record_log` worker renames an original still named by its content

@@ -97,7 +97,7 @@ async fn due(repos: &RepositoryRegistry, limit: u32, now: Timestamp) -> Vec<(Ten
         .unwrap()
 }
 
-async fn execute(db: &Database, sql: &str, binds: &[&str]) {
+async fn execute(db: &Database, sql: &'static str, binds: &[&str]) {
     match db.backend() {
         DatabaseBackend::SQLite(sqlite) => {
             let mut query = sqlx::query(sql);

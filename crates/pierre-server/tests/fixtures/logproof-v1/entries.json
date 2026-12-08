@@ -1,0 +1,18 @@
+[
+  {
+    "seq": 1,
+    "kind": "put",
+    "source": "strava_archive",
+    "record_key": "EVAoTqemQXPFBVi89QcCIUe/7kU6q7wmWrJqfibYBCM=",
+    "content": "468afa13573479a8583b87609305a99d5f9e0545a0fd389be5efa73557f1c427",
+    "logged_at": "2026-12-04T02:16:13.073663Z"
+  },
+  {
+    "seq": 2,
+    "kind": "put",
+    "source": "strava_archive",
+    "record_key": "LgtGX5rXRGYcUFc5klQcOjcTyYKpE31ZpsuC1+S5kHs=",
+    "content": "cc1707defcb41669a6906f37925c192bf5180b56f3260cd90843638843927947",
+    "logged_at": "2026-12-04T02:16:13.073663Z"
+  }
+]

@@ -890,8 +890,8 @@ async fn a_delete_waits_for_a_conversation_being_put_on_the_agent() {
 async fn while_held<F>(
     database: &Database,
     agent: &str,
-    before: &[&str],
-    after: &[&str],
+    before: &[&'static str],
+    after: &[&'static str],
     write: F,
 ) -> F::Output
 where

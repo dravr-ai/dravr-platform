@@ -370,7 +370,7 @@ macro_rules! impl_coach_reply_review_repository {
                 readable: &[String],
             ) -> AppResult<Vec<CoachReply>> {
                 let sql = list_coach_replies_sql(readable.len());
-                let mut query = sqlx::query(&sql)
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                     .bind($ids::bind(coach_user_id))
                     .bind($ids::bind_opt(filter.group_id))
                     .bind($ids::bind_opt(filter.athlete_user_id))
@@ -392,7 +392,7 @@ macro_rules! impl_coach_reply_review_repository {
                 readable: &[String],
             ) -> AppResult<Option<CoachReply>> {
                 let sql = get_coach_reply_sql(readable.len());
-                let mut query = sqlx::query(&sql)
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                     .bind($ids::bind(coach_user_id))
                     .bind($ids::bind(entry_id));
                 for key in readable {

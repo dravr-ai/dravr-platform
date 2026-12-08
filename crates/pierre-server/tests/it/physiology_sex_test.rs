@@ -363,7 +363,10 @@ async fn migrates_on_sqlite(url: &str) {
         .unwrap();
     let mut applied = false;
     for migration in MIGRATOR.iter() {
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
         if migration.version == SEX_MIGRATION {
             applied = true;
             break;
@@ -412,7 +415,10 @@ async fn migrates_on_postgres(url: &str) {
         .unwrap();
     let mut applied = false;
     for migration in PG_MIGRATOR.iter() {
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
         if migration.version == SEX_MIGRATION {
             applied = true;
             break;

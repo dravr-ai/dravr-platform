@@ -233,16 +233,22 @@ macro_rules! impl_chat_windows {
                         readable.author.is_some(),
                     )
                 });
-                let mut query = sqlx::query(
-                    withholding
-                        .as_deref()
-                        .unwrap_or($crate::repositories::chat_windows::GET_MESSAGE_PAGE_SQL),
-                )
-                .bind(conversation_id)
-                .bind($ids::bind_text(user_id)?)
-                .bind(tenant_id.to_string())
-                .bind(before)
-                .bind(limit.saturating_add(1));
+                // The withholding form is built from placeholder counts only,
+                // never from caller text.
+                let sql = withholding.map_or_else(
+                    || {
+                        sqlx::SqlSafeStr::into_sql_str(
+                            $crate::repositories::chat_windows::GET_MESSAGE_PAGE_SQL,
+                        )
+                    },
+                    |sql| sqlx::SqlSafeStr::into_sql_str(sqlx::AssertSqlSafe(sql)),
+                );
+                let mut query = sqlx::query(sql)
+                    .bind(conversation_id)
+                    .bind($ids::bind_text(user_id)?)
+                    .bind(tenant_id.to_string())
+                    .bind(before)
+                    .bind(limit.saturating_add(1));
                 if let Some(readable) = readable {
                     query = query.bind(DIVIDER_FINISH_REASON);
                     for key in readable.keys {
@@ -282,7 +288,13 @@ macro_rules! impl_chat_windows {
                         readable.author.is_some(),
                     )
                 });
-                let mut query = sqlx::query(withholding.as_deref().unwrap_or(GET_MESSAGES_SQL))
+                // The withholding form is built from placeholder counts only,
+                // never from caller text.
+                let sql = withholding.map_or_else(
+                    || sqlx::SqlSafeStr::into_sql_str(GET_MESSAGES_SQL),
+                    |sql| sqlx::SqlSafeStr::into_sql_str(sqlx::AssertSqlSafe(sql)),
+                );
+                let mut query = sqlx::query(sql)
                     .bind(conversation_id)
                     .bind($ids::bind_text(user_id)?)
                     .bind(tenant_id.to_string());
@@ -315,7 +327,7 @@ macro_rules! impl_chat_windows {
                     readable.keys.len(),
                     readable.author.is_some(),
                 );
-                let mut query = sqlx::query(&sql)
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                     .bind(conversation_id)
                     .bind($ids::bind_text(user_id)?)
                     .bind(tenant_id.to_string())

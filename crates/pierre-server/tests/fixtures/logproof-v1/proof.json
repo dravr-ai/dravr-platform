@@ -1,0 +1,15 @@
+{
+  "note": "test.dravr.ai/barrage-log\n2\nd6hZ/FPqUfk2aqPr1JiK6oapCOOCY+5cF0oMsGevf1E=\n\n— test.dravr.ai/barrage-log sr4FkJm9VTdBtsvk1d5TuGqiDwuWKFPPcrG/AzCBmAKt7C7mpFiR8kBX4PGzpJ2VLGSnTfVu1P0tQ54r49HvzO/vZgE=\n",
+  "key_name": "test.dravr.ai/barrage-log",
+  "public_key": "E6Rkhr1xifZ/sEhgtlH/pDyVLsCWloLvL9OWT27k49A=",
+  "tree_size": 2,
+  "leaf_index": 1,
+  "head": {
+    "keyed_scope": "dO9y+elzm5W1f6w0ZpbNwiAYWckGc2YCSBHOuxNb8sk=",
+    "size": 2,
+    "root": "e20bb1afc149b853df3470745afa14ebb2dfb738ffedb4b0370d5bf30c9ef4f8"
+  },
+  "inclusion": [
+    "9b5989def7fa9d0cd3a3fafc9c28df02d8866a98b7704ff96c94ad5ba899bf6d"
+  ]
+}

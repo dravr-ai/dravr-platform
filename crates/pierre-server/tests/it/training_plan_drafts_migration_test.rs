@@ -336,9 +336,12 @@ async fn sqlite_before_migration(url: &str) -> (sqlx::SqlitePool, String) {
         .unwrap();
     for migration in MIGRATOR.iter() {
         if migration.version == DRAFTS_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the drafts migration is in migrations/");
 }
@@ -348,7 +351,10 @@ async fn survives_on_sqlite(url: &str) {
     let world = World::new();
     plant!(&pool, world);
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
 
     assert_eq!(snapshot!(&pool), world.plans(), "every row, every column");
 
@@ -391,9 +397,12 @@ async fn postgres_before_migration(url: &str) -> (sqlx::PgPool, String) {
         .unwrap();
     for migration in PG_MIGRATOR.iter() {
         if migration.version == DRAFTS_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the drafts migration is in migrations_pg/");
 }
@@ -404,9 +413,15 @@ async fn survives_on_postgres(url: &str) {
     let world = World::new();
     plant!(&pool, world);
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     // Every statement is guarded, so a second pass changes nothing.
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
 
     assert_eq!(snapshot!(&pool), world.plans(), "every row, every column");
 

@@ -1,5 +1,5 @@
-// ABOUTME: `pierre-cli deletion` — verify the account-deletion receipt chain end to end, and list or clear tombstones
-// ABOUTME: The chain is recomputed here from the stored receipts, never taken on the server's word
+// ABOUTME: `pierre-cli deletion` — verify the account-deletion receipt chain and its signed anchor, and list or clear tombstones
+// ABOUTME: The chain is recomputed and the anchor's note checked here, never taken on the server's word
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -15,6 +15,17 @@
 //! newest anchor, the receipt a signed `record_log` checkpoint holds: that
 //! receipt must be the chain's own, or the chain was cut or rewritten below
 //! what a signature outside the database vouches for (carnet#1542).
+//!
+//! The anchor's checkpoint note is then checked itself: its signature under
+//! the key set in force, and that it states the tree size and head the
+//! anchor row names. The `#checkpoint` key is trusted when pinned out of
+//! band (`--pin`, `--pin-did`, `--pin-fingerprint`); with no pin it is read
+//! from the server's `/.well-known/did.json`, and the result is graded
+//! "integrity only, not authenticity" (`checkpoint_verify`).
+//! LIMITATION(registre#2044): that the anchor's leaf is in the signed tree is
+//! not checked: a checkpoint appends the anchor's leaf at the size of the
+//! checkpoint before it, and neither that index nor the leaf's inclusion path
+//! is in the anchor row the admin API serves.
 //!
 //! `tombstones` lists the import tombstones deleted accounts left, and
 //! `clear-tombstone` clears one as the admin, when the person who holds
@@ -32,6 +43,10 @@ use serde_json::Value;
 use pierre_cli::remote::RemoteClient;
 
 use crate::commands::auth::admin_client;
+use crate::commands::checkpoint_verify::{self, Carried, Grade, KidKey, PinArgs, Pins};
+
+/// Where a server publishes its checkpoint keys.
+const DID_PATH: &str = "/.well-known/did.json";
 
 /// How many receipts one page asks for; the server caps it the same.
 const RECEIPT_PAGE: usize = 1000;
@@ -40,7 +55,7 @@ const RECEIPT_PAGE: usize = 1000;
 #[non_exhaustive]
 #[derive(Subcommand)]
 pub(crate) enum DeletionCommand {
-    /// Recompute the whole deletion receipt chain and report its first broken link (super-admin)
+    /// Recompute the whole deletion receipt chain and report its first broken link, then check the signed note of its anchor (super-admin)
     VerifyReceipts {
         /// Server base URL (defaults to the cached login)
         #[arg(long, env = "PIERRE_SERVER")]
@@ -49,6 +64,10 @@ pub(crate) enum DeletionCommand {
         /// Super-admin token (defaults to the cached login)
         #[arg(long, env = "PIERRE_TOKEN", hide_env_values = true)]
         token: Option<SecretString>,
+
+        /// The checkpoint keys trusted, pinned out of band
+        #[command(flatten)]
+        pins: PinArgs,
     },
     /// List the import tombstones deleted accounts left (super-admin)
     Tombstones {
@@ -90,31 +109,16 @@ pub(crate) enum DeletionCommand {
 ///
 /// Returns the client's error when a call fails, an external-service error
 /// for an answer of an unexpected shape, an internal error naming the first
-/// broken link when the chain does not verify, and an invalid-input error
-/// for a clear not confirmed with `--yes`.
+/// broken link when the chain does not verify or why the anchor's note
+/// fails, and an invalid-input error for a malformed pin or a clear not
+/// confirmed with `--yes`.
 pub(crate) async fn dispatch(command: DeletionCommand) -> AppResult<()> {
     match command {
-        DeletionCommand::VerifyReceipts { server, token } => {
-            let client = admin_client(server, token)?;
-            let (receipts, anchor) = fetch_receipts(&client).await?;
-            let verification = verify_receipt_chain(&receipts);
-            for line in verification_lines(&verification) {
-                println!("{line}");
-            }
-            let anchored = anchor_lines(anchor.as_ref(), &receipts);
-            for line in &anchored.lines {
-                println!("{line}");
-            }
-            if let Some(fault) = verification.first_break {
-                return Err(AppError::internal(format!(
-                    "deletion receipt chain broken at seq {}: {}",
-                    fault.seq, fault.reason
-                )));
-            }
-            anchored
-                .fault
-                .map_or(Ok(()), |fault| Err(AppError::internal(fault)))
-        }
+        DeletionCommand::VerifyReceipts {
+            server,
+            token,
+            pins,
+        } => verify_receipts(server, token, &pins).await,
         DeletionCommand::Tombstones {
             include_cleared,
             server,
@@ -162,6 +166,103 @@ pub(crate) async fn dispatch(command: DeletionCommand) -> AppResult<()> {
             Ok(())
         }
     }
+}
+
+/// `verify-receipts`: recompute the chain, check that the anchored receipt
+/// is the chain's own, and grade the anchor's signed note.
+///
+/// # Errors
+///
+/// As [`dispatch`] says for `verify-receipts`.
+async fn verify_receipts(
+    server: Option<String>,
+    token: Option<SecretString>,
+    pins: &PinArgs,
+) -> AppResult<()> {
+    let pins = Pins::from_args(pins)?;
+    let client = admin_client(server, token)?;
+    let (receipts, anchor) = fetch_receipts(&client).await?;
+    let verification = verify_receipt_chain(&receipts);
+    for line in verification_lines(&verification) {
+        println!("{line}");
+    }
+    let anchored = anchor_lines(anchor.as_ref(), &receipts);
+    for line in &anchored.lines {
+        println!("{line}");
+    }
+    let mut note_fault = None;
+    if let Some(anchor) = anchor.as_ref() {
+        let grade = anchor_note_grade(&client, anchor, &pins).await;
+        for line in note_lines(&grade, &pins) {
+            println!("{line}");
+        }
+        if let Grade::Fails(why) = grade {
+            note_fault = Some(why);
+        }
+    }
+    if let Some(fault) = verification.first_break {
+        return Err(AppError::internal(format!(
+            "deletion receipt chain broken at seq {}: {}",
+            fault.seq, fault.reason
+        )));
+    }
+    if let Some(fault) = anchored.fault {
+        return Err(AppError::internal(fault));
+    }
+    note_fault.map_or(Ok(()), |why| {
+        Err(AppError::internal(format!(
+            "the anchor's signed checkpoint note fails: {why}"
+        )))
+    })
+}
+
+/// The grade of `anchor`'s signed note under `pins`, reading the server's
+/// published `#checkpoint` key when the pins need it.
+async fn anchor_note_grade(client: &RemoteClient, anchor: &ReceiptAnchor, pins: &Pins) -> Grade {
+    let Ok(size) = u64::try_from(anchor.tree_size) else {
+        return Grade::Fails(format!(
+            "the anchor names a tree of {} leaves",
+            anchor.tree_size
+        ));
+    };
+    if !pins.needs_source() {
+        return checkpoint_verify::grade_note(&anchor.note, size, &anchor.tree_root, pins, None);
+    }
+    match served_did_keys(client).await {
+        Ok(keys) => checkpoint_verify::grade_note(
+            &anchor.note,
+            size,
+            &anchor.tree_root,
+            pins,
+            Some(Carried::Did(&keys)),
+        ),
+        Err(why) => Grade::Fails(format!("the server's {DID_PATH} cannot be read: {why}")),
+    }
+}
+
+/// The checkpoint keys the server publishes at [`DID_PATH`].
+///
+/// # Errors
+///
+/// The reason, when the document cannot be fetched or lists no
+/// verification methods of the shape a checkpoint key is published in.
+async fn served_did_keys(client: &RemoteClient) -> Result<Vec<KidKey>, String> {
+    let document = client.get_json(DID_PATH).await.map_err(|e| e.to_string())?;
+    checkpoint_verify::did_keys(&document)
+}
+
+/// What `verify-receipts` prints about the anchor's note: its grade, and
+/// each pinned key outside the set in force.
+fn note_lines(grade: &Grade, pins: &Pins) -> Vec<String> {
+    let mut lines = vec![format!("Anchor note: {grade}.")];
+    if *grade == Grade::IntegrityOnly {
+        lines.push(format!(
+            "The key came from the server's {DID_PATH}: pin #checkpoint out of band \
+             (--pin, --pin-did or --pin-fingerprint) to check it is Dravr's."
+        ));
+    }
+    lines.extend(pins.outside_force());
+    lines
 }
 
 /// Every receipt, page after page, in `seq` order, and the newest anchor.
@@ -347,7 +448,8 @@ mod tests {
     use dravr_tronc::dates::Timestamp;
     use pierre_database::repositories::ReceiptAnchor;
 
-    use super::{anchor_from, anchor_lines, receipts_from, verification_lines};
+    use super::{anchor_from, anchor_lines, note_lines, receipts_from, verification_lines};
+    use crate::commands::checkpoint_verify::{Grade, Pins};
 
     /// Two receipts sealed the way the server seals them.
     fn sealed_pair() -> Vec<DeletionReceipt> {
@@ -441,6 +543,25 @@ mod tests {
         assert!(
             anchor_lines(None, &receipts).fault.is_none(),
             "bug: no checkpoint yet is a fault"
+        );
+    }
+
+    #[test]
+    fn a_note_graded_on_the_servers_own_key_says_how_to_pin_it() {
+        let unpinned = note_lines(&Grade::IntegrityOnly, &Pins::default());
+        assert_eq!(
+            unpinned[0], "Anchor note: integrity only, not authenticity.",
+            "bug: the grade is not printed as graded"
+        );
+        assert!(
+            unpinned.len() == 2 && unpinned[1].contains("--pin"),
+            "bug: an unpinned grade does not say how to pin the key: {unpinned:?}"
+        );
+        let pinned = note_lines(&Grade::ClassicallyAuthentic, &Pins::default());
+        assert_eq!(
+            pinned,
+            vec!["Anchor note: classically authentic.".to_owned()],
+            "bug: a pinned grade carries the unpinned hint"
         );
     }
 

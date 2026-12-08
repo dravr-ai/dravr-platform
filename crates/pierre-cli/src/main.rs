@@ -256,6 +256,12 @@ enum Command {
         #[command(subcommand)]
         action: commands::audit::AuditCommand,
     },
+
+    /// A downloaded data export: verify its activity logs against their signed checkpoints
+    Export {
+        #[command(subcommand)]
+        action: commands::export::ExportCommand,
+    },
 }
 
 #[non_exhaustive]
@@ -839,6 +845,10 @@ async fn main() -> Result<()> {
     if let Command::Audit { action } = cli.command {
         return commands::audit::dispatch(action).await;
     }
+    // `export verify` reads a file a user downloaded: no server, no database.
+    if let Command::Export { action } = cli.command {
+        return commands::export::dispatch(&action);
+    }
 
     // `harness grading-score` reads a key and graded sheets from disk: it
     // needs neither a database nor the encryption key, and is usually run
@@ -943,6 +953,7 @@ async fn main() -> Result<()> {
             }
             Command::Barrage { .. } => unreachable!("Barrage is handled in the early return above"),
             Command::Audit { .. } => unreachable!("Audit is handled in the early return above"),
+            Command::Export { .. } => unreachable!("Export is handled in the early return above"),
             Command::User { action } => match action {
                 UserCommand::Create {
                     email,

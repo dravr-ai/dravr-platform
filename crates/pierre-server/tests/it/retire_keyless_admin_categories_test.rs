@@ -212,9 +212,12 @@ async fn sqlite_before_migration(url: &str) -> (sqlx::SqlitePool, String) {
         .unwrap();
     for migration in MIGRATOR.iter() {
         if migration.version == RETIRE_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the category-retirement migration is in migrations/");
 }
@@ -251,7 +254,10 @@ async fn retires_on_sqlite(url: &str) {
 
     // Twice: the second run finds nothing more to remove.
     for _ in 0..2 {
-        sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+            .execute(&pool)
+            .await
+            .unwrap();
         let ids: Vec<String> =
             sqlx::query_scalar("SELECT id FROM admin_config_overrides ORDER BY id")
                 .fetch_all(&pool)
@@ -291,9 +297,12 @@ async fn postgres_before_migration(url: &str) -> (sqlx::PgPool, String) {
         .unwrap();
     for migration in PG_MIGRATOR.iter() {
         if migration.version == RETIRE_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the category-retirement migration is in migrations_pg/");
 }
@@ -328,18 +337,23 @@ async fn retires_on_postgres(url: &str) {
         .await
         .unwrap();
     for row in &ROWS {
-        sqlx::query(&INSERT_SQL.replace("$5, $5", "now(), now()"))
-            .bind(row.id)
-            .bind(row.category)
-            .bind(row.key)
-            .bind(admin)
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(
+            INSERT_SQL.replace("$5, $5", "now(), now()"),
+        ))
+        .bind(row.id)
+        .bind(row.category)
+        .bind(row.key)
+        .bind(admin)
+        .execute(&pool)
+        .await
+        .unwrap();
     }
 
     for _ in 0..2 {
-        sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+            .execute(&pool)
+            .await
+            .unwrap();
         let ids: Vec<String> =
             sqlx::query_scalar("SELECT id FROM admin_config_overrides ORDER BY id")
                 .fetch_all(&pool)

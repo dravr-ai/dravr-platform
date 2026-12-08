@@ -125,9 +125,12 @@ async fn sqlite_before_migration(url: &str) -> (sqlx::SqlitePool, String) {
         .unwrap();
     for migration in MIGRATOR.iter() {
         if migration.version == A2A_API_KEY_DROP_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the A2A API-key drop migration is in migrations/");
 }
@@ -142,7 +145,10 @@ async fn migrates_on_sqlite(url: &str) {
 
     // As sqlx applies it: one transaction, foreign keys ON.
     let mut tx = pool.begin().await.unwrap();
-    sqlx::raw_sql(&sql).execute(&mut *tx).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
 
     assert_landed(&sqlite_landed(&pool).await);
@@ -153,7 +159,7 @@ async fn migrates_on_sqlite(url: &str) {
     assert!(violations.is_empty(), "no row is left pointing nowhere");
 }
 
-async fn sqlite_texts(pool: &sqlx::SqlitePool, sql: &str) -> Vec<String> {
+async fn sqlite_texts(pool: &sqlx::SqlitePool, sql: &'static str) -> Vec<String> {
     sqlx::query(sql)
         .fetch_all(pool)
         .await
@@ -238,9 +244,12 @@ async fn postgres_before_migration(url: &str) -> (sqlx::PgPool, String) {
         .unwrap();
     for migration in PG_MIGRATOR.iter() {
         if migration.version == A2A_API_KEY_DROP_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the A2A API-key drop migration is in migrations_pg/");
 }
@@ -253,12 +262,18 @@ async fn migrates_on_postgres(url: &str) {
         .await
         .unwrap();
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     let landed = postgres_landed(&pool).await;
     assert_landed(&landed);
 
     // The PostgreSQL half is idempotent as a whole: a second run changes nothing.
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         postgres_landed(&pool).await,
         landed,
@@ -267,7 +282,7 @@ async fn migrates_on_postgres(url: &str) {
 }
 
 #[cfg(feature = "postgresql")]
-async fn postgres_texts(pool: &sqlx::PgPool, sql: &str) -> Vec<String> {
+async fn postgres_texts(pool: &sqlx::PgPool, sql: &'static str) -> Vec<String> {
     sqlx::query(sql)
         .fetch_all(pool)
         .await

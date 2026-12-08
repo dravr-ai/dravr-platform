@@ -876,27 +876,27 @@ mod reset_locale {
             let (name, event, marker) = (self.name(), self.event(), self.marker());
             match e2e.resources.agent.database.backend() {
                 DatabaseBackend::SQLite(db) => {
-                    sqlx::query(&format!(
+                    sqlx::query(sqlx::AssertSqlSafe(format!(
                         "CREATE TRIGGER {name} BEFORE {event} \
                          BEGIN SELECT RAISE(ABORT, '{marker}'); END"
-                    ))
+                    )))
                     .execute(db.pool())
                     .await
                     .unwrap();
                 }
                 #[cfg(feature = "postgresql")]
                 DatabaseBackend::PostgreSQL(db) => {
-                    sqlx::query(&format!(
+                    sqlx::query(sqlx::AssertSqlSafe(format!(
                         "CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql \
                          AS $$ BEGIN RAISE EXCEPTION '{marker}'; END $$"
-                    ))
+                    )))
                     .execute(db.pool())
                     .await
                     .unwrap();
-                    sqlx::query(&format!(
+                    sqlx::query(sqlx::AssertSqlSafe(format!(
                         "CREATE TRIGGER {name} BEFORE {event} \
                          FOR EACH ROW EXECUTE FUNCTION {name}()"
-                    ))
+                    )))
                     .execute(db.pool())
                     .await
                     .unwrap();

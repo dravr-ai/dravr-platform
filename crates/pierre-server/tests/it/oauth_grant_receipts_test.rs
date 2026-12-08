@@ -872,7 +872,7 @@ async fn a_retried_drain_appends_nothing_and_a_signer_signs_every_receipt() {
         serde_json::json!({
             "alg": "EdDSA",
             "typ": "health-grant-receipt+jws",
-            "kid": checkpoint_key_id(ISSUER).unwrap(),
+            "kid": checkpoint_key_id(ISSUER, "checkpoint-local").unwrap(),
             "iss": ISSUER,
         }),
         "bug: the protected header"

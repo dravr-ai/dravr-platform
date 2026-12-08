@@ -36,10 +36,10 @@ database-errors = ["dep:sqlx"]
 sqlx-types = ["dep:sqlx", "sqlx/derive", "sqlx/uuid"]
 
 # SQLite-specific Encode/Type for domain types (TenantId as TEXT, not BLOB)
-sqlx-sqlite = ["sqlx-types", "sqlx/sqlite", "dravr-tronc/sqlx08-sqlite"]
+sqlx-sqlite = ["sqlx-types", "sqlx/sqlite", "dravr-tronc/sqlx09-sqlite"]
 
 # PostgreSQL-specific Encode/Type for domain types (TenantId as UUID)
-sqlx-postgres = ["sqlx-types", "sqlx/postgres", "dravr-tronc/sqlx08-postgres"]
+sqlx-postgres = ["sqlx-types", "sqlx/postgres", "dravr-tronc/sqlx09-postgres"]
 
 # Provider error types (ProviderError with reqwest::Error)
 provider-errors = ["dep:reqwest"]
@@ -106,7 +106,7 @@ axum = { version = "0.8", optional = true, default-features = false, features = 
 http = { version = "1.5", optional = true }
 
 # Optional: Database error types
-sqlx = { version = "0.8", optional = true, default-features = false }
+sqlx = { version = "0.9.1", optional = true, default-features = false }
 
 # Optional: Provider error types
 reqwest = { version = "0.12", optional = true, default-features = false }

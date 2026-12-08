@@ -307,17 +307,21 @@ fn as_shipped_against_head(sql: &str) -> String {
 async fn run_backfill(db: &Database) {
     match db.backend() {
         DatabaseBackend::SQLite(d) => {
-            sqlx::query(&as_shipped_against_head(SQLITE_BACKFILL_MIGRATION_SQL))
-                .execute(d.pool())
-                .await
-                .unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(as_shipped_against_head(
+                SQLITE_BACKFILL_MIGRATION_SQL,
+            )))
+            .execute(d.pool())
+            .await
+            .unwrap();
         }
         #[cfg(feature = "postgresql")]
         DatabaseBackend::PostgreSQL(d) => {
-            sqlx::query(&as_shipped_against_head(POSTGRES_BACKFILL_MIGRATION_SQL))
-                .execute(d.pool())
-                .await
-                .unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(as_shipped_against_head(
+                POSTGRES_BACKFILL_MIGRATION_SQL,
+            )))
+            .execute(d.pool())
+            .await
+            .unwrap();
         }
     }
 }

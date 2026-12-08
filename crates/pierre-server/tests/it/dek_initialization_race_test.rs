@@ -140,7 +140,7 @@ async fn rotate_and_promote(manager: &KeyManager, database: &Database) {
 /// it, so it exists only where that backend is compiled in; a default-feature
 /// build (the macOS cross-platform lane) would otherwise deny it as dead code.
 #[cfg(feature = "postgresql")]
-async fn execute_raw(database: &Database, sql: &str) {
+async fn execute_raw(database: &Database, sql: &'static str) {
     match database.backend() {
         DatabaseBackend::SQLite(sqlite) => {
             sqlx::query(sql).execute(sqlite.pool()).await.unwrap();
@@ -154,7 +154,7 @@ async fn execute_raw(database: &Database, sql: &str) {
 
 /// Run one statement binding `secret_type` as `$1` against whichever backend
 /// the factory opened.
-async fn execute_for_secret(database: &Database, sql: &str, secret_type: &str) {
+async fn execute_for_secret(database: &Database, sql: &'static str, secret_type: &str) {
     match database.backend() {
         DatabaseBackend::SQLite(sqlite) => {
             sqlx::query(sql)

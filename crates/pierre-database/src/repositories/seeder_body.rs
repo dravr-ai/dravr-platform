@@ -36,10 +36,10 @@ pub struct TextSeedColumns;
 impl TextSeedColumns {
     /// `api_key_usage.id` / `a2a_usage.id` are `TEXT PRIMARY KEY` with no
     /// default here, so the seed's uuid is bound as the row's key.
-    pub(crate) fn bind_usage_id<'q>(
-        query: Query<'q, Sqlite, SqliteArguments<'q>>,
+    pub(crate) fn bind_usage_id(
+        query: Query<'_, Sqlite, SqliteArguments>,
         id: Uuid,
-    ) -> Query<'q, Sqlite, SqliteArguments<'q>> {
+    ) -> Query<'_, Sqlite, SqliteArguments> {
         query.bind(id.to_string())
     }
 
@@ -186,15 +186,21 @@ macro_rules! impl_seeder_repository {
         impl SeederRepository for $ty {
             async fn seed_reset_table(&self, table: SeedTable) -> AppResult<u64> {
                 let sql = format!("DELETE FROM {}", table.table_name());
-                let result = sqlx::query(&sql).execute(self.pool()).await.map_err(|e| {
-                    AppError::database(format!("Failed to reset table {}: {e}", table.table_name()))
-                })?;
+                let result = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+                    .execute(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!(
+                            "Failed to reset table {}: {e}",
+                            table.table_name()
+                        ))
+                    })?;
                 Ok(result.rows_affected())
             }
 
             async fn seed_count_table(&self, table: SeedTable) -> AppResult<i64> {
                 let sql = format!("SELECT COUNT(*) as cnt FROM {}", table.table_name());
-                let row = sqlx::query(&sql)
+                let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                     .fetch_one(self.pool())
                     .await
                     .map_err(|e| {
@@ -831,7 +837,7 @@ macro_rules! impl_seeder_repository {
                 }
                 let mut moved = 0u64;
                 for statement in AGENT_POINTER_REWRITES.iter().chain(&AGENT_POINTER_MERGES) {
-                    moved += sqlx::query(statement)
+                    moved += sqlx::query(*statement)
                         .bind(hand_over.successor_id)
                         .bind(hand_over.retired_id)
                         .execute(&mut *tx)

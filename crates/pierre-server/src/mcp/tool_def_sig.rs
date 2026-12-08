@@ -30,6 +30,8 @@
 //! - a checkpoint note body, which barrage's `cut_checkpoint` writes as
 //!   `"<origin>\n<size>\n<root>\n"` with the origin
 //!   [`pierre_services::barrage_keys::CHECKPOINT_ORIGIN`]
+//!   (`dravr.ai/barrage-log/v2`), and wrote in the v1 tree with
+//!   [`pierre_services::barrage_keys::V1_CHECKPOINT_KEY_NAME`]
 //!   (`dravr.ai/barrage-log`): its first line is never `dravr.ai/tool-def`;
 //! - a consent grant receipt's compact-JWS signing input
 //!   ([`pierre_services::grant_receipt_jws`], carnet#1544),
@@ -61,7 +63,7 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-use dravr_barrage::keyed::Signer;
+use dravr_barrage::keyed::{SignatureAlg, Signer};
 use dravr_tronc::mcp::schema::{Tool, TOOL_META_KEY};
 use futures_util::stream::{self, StreamExt};
 use pierre_core::errors::{AppError, AppResult};
@@ -126,13 +128,21 @@ impl ToolDefSignatures {
     ///
     /// # Errors
     ///
-    /// When another key is already installed: a definition signed by one key
-    /// and served beside a published key that is another would verify
-    /// against nothing.
+    /// When `signer` is not an Ed25519 key (a `def_sig` is `"ed25519:"`), or
+    /// another key is already installed: a definition signed by one key and
+    /// served beside a published key that is another would verify against
+    /// nothing.
     pub fn install(&self, signer: Arc<dyn Signer>) -> AppResult<()> {
-        let public_key = signer.public_key();
+        if signer.alg() != SignatureAlg::Ed25519 {
+            return Err(AppError::internal(format!(
+                "the {} key `{}` cannot sign tool definitions: a def_sig is an Ed25519 signature",
+                signer.alg(),
+                signer.key_name()
+            )));
+        }
+        let public_key = signer.public_key().to_vec();
         let installed = self.signer.get_or_init(|| signer);
-        if installed.public_key() == public_key {
+        if installed.public_key() == public_key.as_slice() {
             return Ok(());
         }
         Err(AppError::internal(
@@ -273,7 +283,7 @@ mod tests {
     use dravr_barrage::record_log::checkpoint::note_body;
     use dravr_barrage::BarrageError;
     use dravr_tronc::mcp::schema::DEF_HASH_FIELD;
-    use pierre_services::barrage_keys::{LocalSigner, CHECKPOINT_ORIGIN};
+    use pierre_services::barrage_keys::{LocalSigner, CHECKPOINT_ORIGIN, V1_CHECKPOINT_KEY_NAME};
     use ring::signature::{UnparsedPublicKey, ED25519};
     use serde_json::json;
     use tokio::time;
@@ -313,11 +323,15 @@ mod tests {
             self.inner.key_name()
         }
 
-        fn public_key(&self) -> [u8; 32] {
+        fn alg(&self) -> SignatureAlg {
+            self.inner.alg()
+        }
+
+        fn public_key(&self) -> &[u8] {
             self.inner.public_key()
         }
 
-        async fn sign(&self, message: &[u8]) -> Result<[u8; 64], BarrageError> {
+        async fn sign(&self, message: &[u8]) -> Result<Vec<u8>, BarrageError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             match &self.answer {
                 Answer::Sign => self.inner.sign(message).await,
@@ -340,17 +354,21 @@ mod tests {
         })
     }
 
+    /// The checkpoint key signed v1 notes under the v1 origin and signs
+    /// v2 notes under the v2 one: a tool-definition message is neither.
     #[test]
     fn a_tool_definition_message_is_never_a_checkpoint_note() {
-        let note = note_body(CHECKPOINT_ORIGIN, 7, &Sha256::of(b"root"));
-        assert!(
-            !note.as_bytes().starts_with(TOOL_DEF_SIG_CONTEXT.as_bytes()),
-            "bug: a checkpoint note begins like a tool-definition message"
-        );
-        assert!(
-            !signed_message("sha256:00").starts_with(format!("{CHECKPOINT_ORIGIN}\n").as_bytes()),
-            "bug: a tool-definition message begins like a checkpoint note"
-        );
+        for origin in [CHECKPOINT_ORIGIN, V1_CHECKPOINT_KEY_NAME] {
+            let note = note_body(origin, 7, &Sha256::of(b"root"));
+            assert!(
+                !note.as_bytes().starts_with(TOOL_DEF_SIG_CONTEXT.as_bytes()),
+                "bug: a checkpoint note of origin {origin} begins like a tool-definition message"
+            );
+            assert!(
+                !signed_message("sha256:00").starts_with(format!("{origin}\n").as_bytes()),
+                "bug: a tool-definition message begins like a checkpoint note of origin {origin}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -459,6 +477,54 @@ mod tests {
         assert!(
             stamped[0].meta.is_none(),
             "bug: an unsigned listing carries _meta"
+        );
+    }
+
+    /// A signer of another algorithm: a `def_sig` is `"ed25519:"`, so it is
+    /// refused at install and never asked to sign.
+    struct MlDsaShaped;
+
+    #[async_trait]
+    impl Signer for MlDsaShaped {
+        fn key_name(&self) -> &str {
+            CHECKPOINT_ORIGIN
+        }
+
+        fn alg(&self) -> SignatureAlg {
+            SignatureAlg::MlDsa44
+        }
+
+        fn public_key(&self) -> &[u8] {
+            &[0; 1312]
+        }
+
+        async fn sign(&self, message: &[u8]) -> Result<Vec<u8>, BarrageError> {
+            Err(BarrageError::invalid(
+                "signer",
+                format!("this fake signs nothing, {} bytes offered", message.len()),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_signer_that_is_not_ed25519_is_refused_and_publishes_no_def_sig() {
+        let signatures = ToolDefSignatures::default();
+        let refused = signatures.install(Arc::new(MlDsaShaped));
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|e| e.to_string().contains("a def_sig is an Ed25519 signature")),
+            "bug: an ML-DSA-44 key was installed to sign tool definitions: {refused:?}"
+        );
+        let stamped = signatures.stamp(vec![tool("a")]).await;
+        assert_eq!(
+            def_sig_of(&stamped[0]),
+            None,
+            "bug: a refused signer published a def_sig"
+        );
+        assert!(
+            signatures.install(counting(Answer::Sign)).is_ok(),
+            "bug: a refused signer took the slot an Ed25519 key needs"
         );
     }
 

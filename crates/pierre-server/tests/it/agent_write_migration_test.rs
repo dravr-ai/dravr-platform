@@ -95,10 +95,13 @@ async fn on_sqlite(url: &str) {
     let mut sql = None;
     for migration in MIGRATOR.iter() {
         if migration.version == AGENT_WRITE_MIGRATION {
-            sql = Some(migration.sql.to_string());
+            sql = Some(migration.sql.clone());
             break;
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     let sql = sql.expect("the agent-write migration is in migrations/");
     sqlx::query(
@@ -120,7 +123,7 @@ async fn on_sqlite(url: &str) {
         "the old index holds one live child per parent, whatever its kind"
     );
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sql).execute(&pool).await.unwrap();
 
     sqlx::query(WRITE_CHILD)
         .bind("write-1")
@@ -145,7 +148,7 @@ async fn on_sqlite(url: &str) {
         .expect("bug: clinical_records has no review_logged_at");
     sqlx::raw_sql(PROPOSAL).execute(&pool).await.unwrap();
     assert!(
-        sqlx::raw_sql(&PROPOSAL.replace("'T2'", "'T3'"))
+        sqlx::raw_sql(sqlx::AssertSqlSafe(PROPOSAL.replace("'T2'", "'T3'")))
             .execute(&pool)
             .await
             .is_err(),
@@ -181,10 +184,13 @@ async fn on_postgres(url: &str) {
     let mut sql = None;
     for migration in PG_MIGRATOR.iter() {
         if migration.version == AGENT_WRITE_MIGRATION {
-            sql = Some(migration.sql.to_string());
+            sql = Some(migration.sql.clone());
             break;
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     let sql = sql.expect("the agent-write migration is in migrations_pg/");
     sqlx::query("INSERT INTO users (id, email, password_hash) VALUES ($1::uuid, $2, 'x')")
@@ -203,7 +209,7 @@ async fn on_postgres(url: &str) {
         "the old index holds one live child per parent, whatever its kind"
     );
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sql).execute(&pool).await.unwrap();
 
     sqlx::query(WRITE_CHILD)
         .bind("write-1")
@@ -228,7 +234,7 @@ async fn on_postgres(url: &str) {
         .expect("bug: clinical_records has no review_logged_at");
     sqlx::raw_sql(PROPOSAL).execute(&pool).await.unwrap();
     assert!(
-        sqlx::raw_sql(&PROPOSAL.replace("'T2'", "'T3'"))
+        sqlx::raw_sql(sqlx::AssertSqlSafe(PROPOSAL.replace("'T2'", "'T3'")))
             .execute(&pool)
             .await
             .is_err(),

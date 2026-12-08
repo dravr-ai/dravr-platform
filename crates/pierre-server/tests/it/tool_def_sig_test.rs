@@ -95,9 +95,9 @@ mod tool_def_sig_tests {
     /// public key is the one it publishes. Built directly rather than through
     /// `checkpoint_signer`, which publishes into a process-wide slot that a
     /// second test database, holding another key, would be refused.
-    fn sign_with_the_checkpoint_key(res: &Arc<ServerContext>) -> [u8; 32] {
+    fn sign_with_the_checkpoint_key(res: &Arc<ServerContext>) -> Vec<u8> {
         let signer = LocalSigner::derived(&PlatformKeyed::of(&res.agent.database)).unwrap();
-        let public_key = signer.public_key();
+        let public_key = signer.public_key().to_vec();
         res.mcp.tool_def_sigs.install(Arc::new(signer)).unwrap();
         public_key
     }
@@ -123,7 +123,7 @@ mod tool_def_sig_tests {
 
     /// Check `served`'s `def_sig` under `public_key` over exactly
     /// `dravr.ai/tool-def\n` + its served `def_hash`; returns the pair.
-    fn verified(served: &Value, public_key: &[u8; 32]) -> (String, String) {
+    fn verified(served: &Value, public_key: &[u8]) -> (String, String) {
         let name = served["name"].as_str().unwrap();
         let hash = def_hash(served);
         let sig = claims(served)
@@ -149,7 +149,7 @@ mod tool_def_sig_tests {
         (hash, sig)
     }
 
-    fn by_name(tools: &[Value], public_key: &[u8; 32]) -> BTreeMap<String, (String, String)> {
+    fn by_name(tools: &[Value], public_key: &[u8]) -> BTreeMap<String, (String, String)> {
         tools
             .iter()
             .map(|tool| {

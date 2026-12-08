@@ -51,6 +51,9 @@ pub mod redaction;
 /// Constant-time equality for secrets, tokens and signatures
 pub mod constant_time;
 
+/// Where this process runs: `on_cloud_run()`, read by the log format and the checkpoint signer
+pub mod deployment;
+
 /// serde helpers for secret fields whose wire format carries the secret on purpose
 pub mod secret;
 

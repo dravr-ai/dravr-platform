@@ -12,11 +12,15 @@ pub(crate) mod auth;
 /// `pierre-cli barrage adopt-cache`: the activity cache kept in the activity store.
 pub(crate) mod barrage;
 pub(crate) mod canary;
+/// The trust a checkpoint note is checked under: pins, the set in force, the grade.
+pub(crate) mod checkpoint_verify;
 pub(crate) mod config;
 /// `pierre-cli settings connect-order`: which way a new connection of a provider goes first.
 pub(crate) mod connect_order;
 pub(crate) mod deletion;
 pub(crate) mod drift;
+/// `pierre-cli export verify`: a downloaded data export's activity logs, offline.
+pub(crate) mod export;
 pub(crate) mod guardian_settings;
 #[cfg(feature = "tools-verification")]
 pub(crate) mod harness;

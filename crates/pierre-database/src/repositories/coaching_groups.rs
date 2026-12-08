@@ -1020,7 +1020,7 @@ macro_rules! impl_coaching_group_repository {
             ) -> AppResult<Vec<GroupTranscriptEntry>> {
                 let sql =
                     list_transcript_visible_to_sql(readable.viewer.len(), readable.room.len());
-                let mut query = sqlx::query(&sql)
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                     .bind($ids::bind_text(group_id)?)
                     .bind($ids::bind(viewer_user_id))
                     .bind(limit.clamp(1, 500));
@@ -1044,7 +1044,7 @@ macro_rules! impl_coaching_group_repository {
                 readable: &[String],
             ) -> AppResult<Vec<RoomTranscriptEntry>> {
                 let sql = list_room_transcript_sql(readable.len());
-                let mut query = sqlx::query(&sql)
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                     .bind($ids::bind_text(group_id)?)
                     .bind($ids::bind(viewer_user_id))
                     .bind(limit.clamp(1, 500))
@@ -1070,7 +1070,7 @@ macro_rules! impl_coaching_group_repository {
             ) -> AppResult<Option<RoomTranscriptEntry>> {
                 let [first_tenant, second_tenant] = tenants;
                 let sql = get_room_transcript_entry_sql(readable.len());
-                let mut query = sqlx::query(&sql)
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                     .bind($ids::bind_text(group_id)?)
                     .bind($ids::bind(viewer_user_id))
                     .bind($ids::bind(entry_id))
@@ -1106,7 +1106,7 @@ macro_rules! impl_coaching_group_repository {
                     return Ok(Vec::new());
                 }
                 let sql = transcript_entry_reads_sql(entry_ids.len());
-                let mut query = sqlx::query(&sql);
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
                 for id in entry_ids {
                     query = query.bind($ids::bind(*id));
                 }

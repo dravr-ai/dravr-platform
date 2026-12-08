@@ -765,7 +765,7 @@ macro_rules! impl_account_reset_repository {
                         .await
                         .map_err(|e| reset_error(user_id, &e))?;
                     }
-                    let removed = sqlx::query(statement)
+                    let removed = sqlx::query(*statement)
                         .bind(&owner)
                         .execute(guard.executor()?)
                         .await

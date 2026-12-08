@@ -4021,19 +4021,19 @@ mod coach_tools_chat_surfaces_tests {
         let name = format!("fault_members_{}", conversation_id.replace('-', "_"));
         match res.agent.database.backend() {
             DatabaseBackend::SQLite(db) => {
-                sqlx::query(&format!(
+                sqlx::query(sqlx::AssertSqlSafe(format!(
                     "CREATE TRIGGER {name} BEFORE INSERT ON chat_message_members \
                      WHEN (SELECT conversation_id FROM chat_messages WHERE id = NEW.message_id) \
                        = '{conversation_id}' \
                      BEGIN SELECT RAISE(ABORT, 'member row refused by the test'); END"
-                ))
+                )))
                 .execute(db.pool())
                 .await
                 .unwrap();
             }
             #[cfg(feature = "postgresql")]
             DatabaseBackend::PostgreSQL(db) => {
-                sqlx::query(&format!(
+                sqlx::query(sqlx::AssertSqlSafe(format!(
                     "CREATE OR REPLACE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql \
                      AS $$ BEGIN \
                        IF (SELECT conversation_id FROM chat_messages WHERE id = NEW.message_id) \
@@ -4042,14 +4042,14 @@ mod coach_tools_chat_surfaces_tests {
                        END IF; \
                        RETURN NEW; \
                      END $$"
-                ))
+                )))
                 .execute(db.pool())
                 .await
                 .unwrap();
-                sqlx::query(&format!(
+                sqlx::query(sqlx::AssertSqlSafe(format!(
                     "CREATE TRIGGER {name} BEFORE INSERT ON chat_message_members \
                      FOR EACH ROW EXECUTE FUNCTION {name}()"
-                ))
+                )))
                 .execute(db.pool())
                 .await
                 .unwrap();

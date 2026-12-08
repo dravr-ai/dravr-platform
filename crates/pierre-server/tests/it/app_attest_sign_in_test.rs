@@ -432,10 +432,10 @@ impl CounterWrite {
         match resources.agent.database.backend() {
             DatabaseBackend::SQLite(db) => {
                 let _ = pg_body;
-                sqlx::query(&format!(
+                sqlx::query(sqlx::AssertSqlSafe(format!(
                     "CREATE TRIGGER {name} BEFORE UPDATE ON app_attest_keys \
                      BEGIN {sqlite_body}; END"
-                ))
+                )))
                 .execute(db.pool())
                 .await
                 .unwrap();
@@ -443,17 +443,17 @@ impl CounterWrite {
             #[cfg(feature = "postgresql")]
             DatabaseBackend::PostgreSQL(db) => {
                 let _ = sqlite_body;
-                sqlx::query(&format!(
+                sqlx::query(sqlx::AssertSqlSafe(format!(
                     "CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql \
                      AS $$ BEGIN {pg_body} END $$"
-                ))
+                )))
                 .execute(db.pool())
                 .await
                 .unwrap();
-                sqlx::query(&format!(
+                sqlx::query(sqlx::AssertSqlSafe(format!(
                     "CREATE TRIGGER {name} BEFORE UPDATE ON app_attest_keys \
                      FOR EACH ROW EXECUTE FUNCTION {name}()"
-                ))
+                )))
                 .execute(db.pool())
                 .await
                 .unwrap();

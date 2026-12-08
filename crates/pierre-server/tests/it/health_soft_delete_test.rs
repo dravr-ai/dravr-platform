@@ -980,12 +980,12 @@ async fn raw(
     #[cfg_attr(not(feature = "postgresql"), expect(unused_variables))] postgres_sql: &str,
 ) -> Result<(), sqlx::Error> {
     match db.backend() {
-        DatabaseBackend::SQLite(sqlite) => sqlx::raw_sql(sqlite_sql)
+        DatabaseBackend::SQLite(sqlite) => sqlx::raw_sql(sqlx::AssertSqlSafe(sqlite_sql))
             .execute(sqlite.pool())
             .await
             .map(drop),
         #[cfg(feature = "postgresql")]
-        DatabaseBackend::PostgreSQL(postgres) => sqlx::raw_sql(postgres_sql)
+        DatabaseBackend::PostgreSQL(postgres) => sqlx::raw_sql(sqlx::AssertSqlSafe(postgres_sql))
             .execute(postgres.pool())
             .await
             .map(drop),

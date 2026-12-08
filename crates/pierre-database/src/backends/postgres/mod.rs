@@ -299,6 +299,8 @@ fn pg_migrator() -> Migrator {
         ignore_missing: true,
         locking: PG_MIGRATIONS.locking,
         no_tx: PG_MIGRATIONS.no_tx,
+        table_name: PG_MIGRATIONS.table_name.clone(),
+        create_schemas: PG_MIGRATIONS.create_schemas.clone(),
     }
 }
 

@@ -1389,15 +1389,15 @@ mod group_digest_room_tests {
     }
 
     /// Run `statements` on the test database, one at a time.
-    async fn run_sql(h: &Harness, statements: &[&str]) {
+    async fn run_sql(h: &Harness, statements: &[&'static str]) {
         for statement in statements {
             match h.resources.agent.database.backend() {
                 DatabaseBackend::SQLite(inner) => {
-                    sqlx::query(statement).execute(inner.pool()).await.unwrap();
+                    sqlx::query(*statement).execute(inner.pool()).await.unwrap();
                 }
                 #[cfg(feature = "postgresql")]
                 DatabaseBackend::PostgreSQL(inner) => {
-                    sqlx::query(statement).execute(inner.pool()).await.unwrap();
+                    sqlx::query(*statement).execute(inner.pool()).await.unwrap();
                 }
             }
         }

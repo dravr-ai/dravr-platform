@@ -510,7 +510,7 @@ macro_rules! impl_a2a_repository {
                     concat!("SELECT ", task_columns!(), " FROM a2a_tasks"),
                     &listing,
                 )?;
-                let mut query = sqlx::query(&sql);
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
                 if let Some(client_id) = client_id {
                     query = query.bind(client_id);
                 }

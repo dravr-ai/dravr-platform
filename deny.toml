@@ -67,37 +67,6 @@ ignore = [
     "RUSTSEC-2026-0195",
 
     # -------------------------------------------------------------------------
-    # RUSTSEC-2026-0459 (CVE-2026-119375): bundled SQLite < 3.54.0 returns
-    # uninitialized page-cache memory for a crafted database + -wal pair
-    # -------------------------------------------------------------------------
-    # Crate: libsqlite3-sys 0.30.1, through sqlx-sqlite 0.8.6
-    # Issue: opening a database file together with a sibling -wal file whose
-    # page size differs can make queries return stale process memory. The
-    # attacker must write both files and the victim must open them.
-    # Advisory: https://rustsec.org/advisories/RUSTSEC-2026-0459
-    #
-    # Risk Assessment: NONE reachable in production
-    # - Production (dev) runs on Cloud SQL PostgreSQL. With a PostgreSQL
-    #   DATABASE_URL the archive-import stores also use PostgreSQL
-    #   (crates/pierre-server/src/services/archive_import/mod.rs), so the
-    #   server opens no SQLite file there.
-    # - SQLite files are opened only in tests, local development and the
-    #   Cloud SQL-disabled fallback, and always files the server itself
-    #   created. No route accepts a SQLite file from a user.
-    #
-    # No longer blocked upstream: the fix is libsqlite3-sys >= 0.39, and
-    # sqlx-sqlite 0.9.1 accepts >=0.30.1, <0.41 (checked 2026-12-03). sqlx 0.8,
-    # which the platform and dravr-tronc's sqlx08-* features use, still pins
-    # 0.30.1. Remove with the platform's move to sqlx 0.9 (carnet#1991).
-    #
-    # Reviewed: 2026-11-09
-    # Reviewed: 2026-12-07 — the platform's sqlx 0.9 change is ready but
-    #   cannot build until dravr-barrage releases on sqlx 0.9 (main still pins
-    #   v0.36.1); the assessment above was re-checked against main and holds.
-    # Next Review: 2026-12-23
-    "RUSTSEC-2026-0459",
-
-    # -------------------------------------------------------------------------
     # RUSTSEC-2026-0543: chrono unmaintained
     # -------------------------------------------------------------------------
     # Severity: none; a maintenance notice, not a vulnerability.

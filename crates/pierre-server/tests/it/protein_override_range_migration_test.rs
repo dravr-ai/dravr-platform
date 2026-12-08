@@ -186,9 +186,12 @@ async fn sqlite_before_migration(url: &str) -> (sqlx::SqlitePool, String) {
         .unwrap();
     for migration in MIGRATOR.iter() {
         if migration.version == RANGE_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the protein-range migration is in migrations/");
 }
@@ -211,7 +214,10 @@ async fn removes_out_of_range_rows_on_sqlite(url: &str) {
             .unwrap();
     }
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM admin_config_overrides ORDER BY id")
         .fetch_all(&pool)
@@ -220,7 +226,10 @@ async fn removes_out_of_range_rows_on_sqlite(url: &str) {
     assert_eq!(ids, survivors());
 
     // Idempotent: a second run finds nothing more to remove.
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     let again: Vec<String> =
         sqlx::query_scalar("SELECT id FROM admin_config_overrides ORDER BY id")
             .fetch_all(&pool)
@@ -249,9 +258,12 @@ async fn postgres_before_migration(url: &str) -> (sqlx::PgPool, String) {
         .unwrap();
     for migration in PG_MIGRATOR.iter() {
         if migration.version == RANGE_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the protein-range migration is in migrations_pg/");
 }
@@ -269,20 +281,25 @@ async fn removes_out_of_range_rows_on_postgres(url: &str) {
         .await
         .unwrap();
     for row in &ROWS {
-        sqlx::query(&INSERT_SQL.replace("$8, $8", "now(), now()"))
-            .bind(row.id)
-            .bind(row.category)
-            .bind(row.key)
-            .bind(row.value)
-            .bind(world.tenant_of(row.scope))
-            .bind(world.user_of(row.scope))
-            .bind(world.user)
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(
+            INSERT_SQL.replace("$8, $8", "now(), now()"),
+        ))
+        .bind(row.id)
+        .bind(row.category)
+        .bind(row.key)
+        .bind(row.value)
+        .bind(world.tenant_of(row.scope))
+        .bind(world.user_of(row.scope))
+        .bind(world.user)
+        .execute(&pool)
+        .await
+        .unwrap();
     }
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM admin_config_overrides ORDER BY id")
         .fetch_all(&pool)
@@ -290,7 +307,10 @@ async fn removes_out_of_range_rows_on_postgres(url: &str) {
         .unwrap();
     assert_eq!(ids, survivors());
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     let again: Vec<String> =
         sqlx::query_scalar("SELECT id FROM admin_config_overrides ORDER BY id")
             .fetch_all(&pool)

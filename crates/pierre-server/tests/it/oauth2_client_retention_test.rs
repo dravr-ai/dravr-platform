@@ -236,7 +236,7 @@ async fn backdate(
     assert_eq!(affected, 1, "{client_id} must exist to be backdated");
 }
 
-async fn count_for(database: &Database, sql: &str, client_id: &str) -> i64 {
+async fn count_for(database: &Database, sql: &'static str, client_id: &str) -> i64 {
     match database.backend() {
         DatabaseBackend::SQLite(db) => sqlx::query_scalar::<_, i64>(sql)
             .bind(client_id)
@@ -252,7 +252,7 @@ async fn count_for(database: &Database, sql: &str, client_id: &str) -> i64 {
     }
 }
 
-async fn count_all(database: &Database, sql: &str) -> i64 {
+async fn count_all(database: &Database, sql: &'static str) -> i64 {
     match database.backend() {
         DatabaseBackend::SQLite(db) => sqlx::query_scalar::<_, i64>(sql)
             .fetch_one(db.pool())

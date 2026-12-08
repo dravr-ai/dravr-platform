@@ -408,7 +408,7 @@ macro_rules! impl_chat_member_rows {
                 replay: MemberReplay<'_>,
             ) -> AppResult<Vec<MessageRecord>> {
                 let sql = recent_prompt_messages_sql(replay.readable_about.len());
-                let mut query = sqlx::query(&sql)
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                     .bind(conversation_id)
                     .bind($ids::bind_text(user_id)?)
                     .bind(tenant_id.to_string())

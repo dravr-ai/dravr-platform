@@ -1485,11 +1485,13 @@ async fn drop_table(executor: &UniversalToolExecutor, table: &str) -> Result<()>
     let statement = format!("DROP TABLE {table}");
     match executor.resources.database().backend() {
         DatabaseBackend::SQLite(sqlite) => {
-            sqlx::query(&statement).execute(sqlite.pool()).await?;
+            sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
+                .execute(sqlite.pool())
+                .await?;
         }
         #[cfg(feature = "postgresql")]
         DatabaseBackend::PostgreSQL(postgres) => {
-            sqlx::query(&format!("{statement} CASCADE"))
+            sqlx::query(sqlx::AssertSqlSafe(format!("{statement} CASCADE")))
                 .execute(postgres.pool())
                 .await?;
         }

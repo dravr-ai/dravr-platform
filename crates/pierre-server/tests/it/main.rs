@@ -235,6 +235,7 @@ mod chat_turn_stream_test;
 mod check_in_answer_test;
 mod check_in_api_test;
 mod check_in_post_test;
+mod checkpoint_key_set_test;
 mod circuit_breaker_test;
 mod claim_check_reach_e2e_test;
 mod claim_verdict_backfill_test;

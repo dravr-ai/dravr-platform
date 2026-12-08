@@ -119,7 +119,7 @@ fn delete_through_kinds(migrator: &Migrator) -> Vec<(i64, String)> {
         .filter(|m| {
             (IMPORT_ROWS_DELETE_MIGRATION..=BACKFILL_JOB_KINDS_MIGRATION).contains(&m.version)
         })
-        .map(|m| (m.version, m.sql.to_string()))
+        .map(|m| (m.version, m.sql.as_str().to_owned()))
         .collect();
     assert_eq!(
         pending.first().map(|(version, _)| *version),
@@ -150,7 +150,10 @@ async fn sqlite_before_migration(url: &str) -> (sqlx::SqlitePool, Vec<(i64, Stri
         if migration.version == IMPORT_ROWS_DELETE_MIGRATION {
             return (pool, delete_through_kinds(&MIGRATOR));
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the import-row delete is in migrations/");
 }
@@ -162,7 +165,10 @@ async fn migrates_on_sqlite(url: &str) {
     // As sqlx applies them: one transaction each, in order.
     for (_, sql) in &pending {
         let mut tx = pool.begin().await.unwrap();
-        sqlx::raw_sql(sql).execute(&mut *tx).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
     }
 
@@ -234,13 +240,16 @@ async fn postgres_before_migration(url: &str) -> (sqlx::PgPool, Vec<(i64, String
         if migration.version == IMPORT_ROWS_DELETE_MIGRATION {
             return (pool, delete_through_kinds(&PG_MIGRATOR));
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the import-row delete is in migrations_pg/");
 }
 
 #[cfg(feature = "postgresql")]
-async fn postgres_texts(pool: &sqlx::PgPool, sql: &str) -> Vec<String> {
+async fn postgres_texts(pool: &sqlx::PgPool, sql: &'static str) -> Vec<String> {
     sqlx::query(sql)
         .fetch_all(pool)
         .await
@@ -280,7 +289,10 @@ async fn migrates_on_postgres(url: &str) {
     sqlx::raw_sql(LEGACY_ROWS).execute(&pool).await.unwrap();
 
     for (_, sql) in &pending {
-        sqlx::raw_sql(sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     let kinds_sql = &pending.last().expect("the kinds migration is among them").1;
     let after = postgres_texts(&pool, UNIQUE_CONSTRAINTS_SQL).await;
@@ -292,7 +304,10 @@ async fn migrates_on_postgres(url: &str) {
     let rows = postgres_texts(&pool, LANDED_ROWS_SQL).await;
 
     // The PostgreSQL half is idempotent as a whole: a second run changes nothing.
-    sqlx::raw_sql(kinds_sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(kinds_sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         postgres_texts(&pool, UNIQUE_CONSTRAINTS_SQL).await,
         after,

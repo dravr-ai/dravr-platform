@@ -93,7 +93,7 @@ macro_rules! impl_agent_lifecycle {
             /// stored; `None` when there is no such agent.
             async fn read_coach_facing(
                 conn: &mut <<$row as sqlx::Row>::Database as sqlx::Database>::Connection,
-                sql: &str,
+                sql: &'static str,
                 agent_id: &str,
             ) -> AppResult<Option<bool>> {
                 let row = sqlx::query(sql)

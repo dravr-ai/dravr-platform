@@ -1753,7 +1753,7 @@ pub(crate) async fn alter_walk_row(
     );
     macro_rules! alter {
         ($pool:expr) => {{
-            let altered = sqlx::query(&sql)
+            let altered = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(user_id.to_string())
                 .execute($pool)
                 .await

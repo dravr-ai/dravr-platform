@@ -36,7 +36,7 @@ async fn read(repos: &RepositoryRegistry, tenant: &TenantId, user: Uuid) -> Stor
 }
 
 /// Run one statement with text binds; `Err` carries the database's refusal.
-async fn execute(db: &Database, sql: &str, binds: &[&str]) -> Result<(), sqlx::Error> {
+async fn execute(db: &Database, sql: &'static str, binds: &[&str]) -> Result<(), sqlx::Error> {
     match db.backend() {
         DatabaseBackend::SQLite(sqlite) => {
             let mut query = sqlx::query(sql);

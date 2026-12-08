@@ -20,7 +20,7 @@ macro_rules! impl_group_writes {
             /// can no longer read, since the caller's check is not inserted.
             async fn insert_group(
                 &self,
-                sql: &str,
+                sql: &'static str,
                 tenant_id: TenantId,
                 group: &CoachingGroup,
             ) -> AppResult<u64> {

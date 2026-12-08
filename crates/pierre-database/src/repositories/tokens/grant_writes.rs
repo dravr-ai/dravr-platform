@@ -1002,7 +1002,7 @@ macro_rules! impl_client_grant_writes {
             /// refresh tokens are not touched: they ride on the parent.
             async fn end_children_in(
                 conn: &mut <<$row as sqlx::Row>::Database as sqlx::Database>::Connection,
-                sql: &str,
+                sql: &'static str,
                 binds: [&str; 3],
                 agent_write: Option<bool>,
                 actor: GrantActor,

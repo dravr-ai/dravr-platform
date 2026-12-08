@@ -142,11 +142,17 @@ async fn backfill_on_sqlite(url: &str) {
                 .await
                 .unwrap();
             }
-            sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+            sqlx::raw_sql(migration.sql.clone())
+                .execute(&pool)
+                .await
+                .unwrap();
             applied_target = true;
             break;
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     assert!(
         applied_target,
@@ -222,11 +228,17 @@ async fn backfill_on_postgres(url: &str) {
                 .await
                 .unwrap();
             }
-            sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+            sqlx::raw_sql(migration.sql.clone())
+                .execute(&pool)
+                .await
+                .unwrap();
             applied_target = true;
             break;
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     assert!(
         applied_target,

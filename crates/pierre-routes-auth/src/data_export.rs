@@ -11,9 +11,9 @@
 //! Article 20 ask for. The document is
 //!
 //! ```json
-//! { "format": "dravr-user-export", "format_version": 1, "generated_at": "…",
+//! { "format": "dravr-user-export", "format_version": 2, "generated_at": "…",
 //!   "user_id": "…", "withheld": [{"table": "…", "reason": "…"}],
-//!   "originals": { "bundle_id": "…", "status": "ready", … } | null,
+//!   "originals": { "bundle_id": "…", "status": "ready", … } | null, "key_transitions": [],
 //!   "tables": { "users": [ {…} ], "barrage.activity_records": [ … ],
 //!               "barrage.erased_activities": [ … ], "cached_activities": [ … ], … },
 //!   "complete": true, "limit_reached": null, "failed_tables": [],
@@ -52,15 +52,15 @@
 //! before `complete` and only then, and `complete` is `false`: an export that
 //! left nothing out has no `withheld_tables` key (design §6.4).
 //!
-//! The activity history barrage keeps (`dravr_barrage::export`) is part of the
-//! same document: every record and every erasure, in each tenant the athlete
-//! belongs to, as `barrage.activity_records` and `barrage.erased_activities`
-//! just before `cached_activities`, the projection they feed; barrage's
-//! operational tables join `withheld`. Raw bytes (kept originals, uploaded
-//! recordings, feedback screenshots) would make this document unbounded, so
-//! they come as the originals bundle (`crate::originals_export`), built on
-//! request and named by `originals`: the latest bundle and its state, or
-//! `null` when the athlete never asked for one.
+//! The activity history barrage keeps (`dravr_barrage::export`) is part of it,
+//! in each tenant the athlete belongs to: `barrage.activity_records`,
+//! `barrage.erased_activities` and `barrage.record_log` (each log's proof names
+//! the checkpoint key set it is held to; `key_transitions` lists the statements
+//! changing that set, oldest first: none yet, carnet#1959), just before
+//! `cached_activities`, the projection they feed; barrage's operational tables
+//! join `withheld`. Raw bytes (kept originals, uploads, feedback screenshots)
+//! come as the originals bundle (`crate::originals_export`), built on request so
+//! the file stays bounded, named by `originals`: the latest, or `null` if none.
 //!
 //! This is not the OKF context bundle of ADR-011: that renders what the
 //! assistant is shown, and this is the stored rows themselves.
@@ -126,7 +126,7 @@ use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::TenantId;
 use pierre_database::repositories::{UserExportTable, USER_EXPORT_EXCLUDED_TABLES};
 use pierre_runtime_context::{resolve_tenant_in, TenantMode};
-use pierre_services::barrage_keys::published_checkpoint_key;
+use pierre_services::barrage_keys::published_checkpoint_keys;
 
 use self::barrage::{write_barrage, ExportSources, Section};
 use self::grant_receipts::write_consent_records;
@@ -325,11 +325,12 @@ async fn write_export<S: ChunkSink>(
         .collect();
     let head = json!({
         "format": "dravr-user-export",
-        "format_version": 1,
+        "format_version": 2,
         "generated_at": Timestamp::now().to_rfc3339(),
         "user_id": user_id,
         "withheld": withheld,
         "originals": sources.originals,
+        "key_transitions": [], // LIMITATION(registre#1959): `key_transitions` is always empty: no key transition statement is produced or signed.
     });
     // The head object without its closing brace, so `tables` follows in it.
     let mut head_text = head.to_string();
@@ -693,7 +694,7 @@ pub(crate) async fn handle_user_export(
             grant_events: repos.oauth_grant_events.as_ref(),
             tenants: &tenants,
             originals,
-            checkpoint_key: published_checkpoint_key(),
+            checkpoint_keys: published_checkpoint_keys(),
         };
         let summary = write_export(
             sources,
@@ -824,7 +825,7 @@ mod tests {
             grant_events: &NoReceipts,
             tenants: &[],
             originals: Value::Null,
-            checkpoint_key: None,
+            checkpoint_keys: None,
         }
     }
 

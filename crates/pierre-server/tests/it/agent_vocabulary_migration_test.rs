@@ -203,9 +203,12 @@ async fn catalogue_on_sqlite(url: &str) {
     let pool = sqlite_pool(url).await;
     let mut applied = None;
     for migration in MIGRATOR.iter() {
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
         if migration.version == DISPLAY_TEXT_MIGRATION {
-            applied = Some(migration.sql.to_string());
+            applied = Some(migration.sql.as_str().to_owned());
             break;
         }
     }
@@ -214,7 +217,10 @@ async fn catalogue_on_sqlite(url: &str) {
     assert_catalogue(&pool).await;
     // A second run recomputes the same constants: the statements key on
     // `tool_name`, which the rewrite never touches.
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_catalogue(&pool).await;
 }
 
@@ -235,18 +241,27 @@ async fn prompts_on_sqlite(url: &str) {
                 .await
                 .unwrap();
             }
-            sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
-            applied = Some(migration.sql.to_string());
+            sqlx::raw_sql(migration.sql.clone())
+                .execute(&pool)
+                .await
+                .unwrap();
+            applied = Some(migration.sql.as_str().to_owned());
             break;
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     let sql = applied.expect("the system-prompt migration is in migrations/");
 
     assert_prompts(&pool).await;
     // Once rewritten the opening sentence carries "specialist in", which is one
     // of the guards, so a second run matches nothing.
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_prompts(&pool).await;
 }
 
@@ -333,16 +348,22 @@ async fn catalogue_on_postgres(url: &str) {
     let pool = postgres_pool(url).await;
     let mut applied = None;
     for migration in PG_MIGRATOR.iter() {
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
         if migration.version == DISPLAY_TEXT_MIGRATION {
-            applied = Some(migration.sql.to_string());
+            applied = Some(migration.sql.as_str().to_owned());
             break;
         }
     }
     let sql = applied.expect("the display-text migration is in migrations_pg/");
 
     assert_catalogue_pg(&pool).await;
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_catalogue_pg(&pool).await;
 }
 
@@ -385,16 +406,25 @@ async fn prompts_on_postgres(url: &str) {
                 .await
                 .unwrap();
             }
-            sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
-            applied = Some(migration.sql.to_string());
+            sqlx::raw_sql(migration.sql.clone())
+                .execute(&pool)
+                .await
+                .unwrap();
+            applied = Some(migration.sql.as_str().to_owned());
             break;
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     let sql = applied.expect("the system-prompt migration is in migrations_pg/");
 
     assert_prompts_pg(&pool).await;
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_prompts_pg(&pool).await;
 }
 

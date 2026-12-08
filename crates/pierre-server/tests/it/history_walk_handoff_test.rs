@@ -2564,11 +2564,17 @@ impl Fixture {
     async fn execute(&self, sql: &str) {
         match self.resources.agent.database.backend() {
             DatabaseBackend::SQLite(sqlite) => {
-                sqlx::query(sql).execute(sqlite.pool()).await.unwrap();
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .execute(sqlite.pool())
+                    .await
+                    .unwrap();
             }
             #[cfg(feature = "postgresql")]
             DatabaseBackend::PostgreSQL(pg) => {
-                sqlx::query(sql).execute(pg.pool()).await.unwrap();
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .execute(pg.pool())
+                    .await
+                    .unwrap();
             }
         }
     }
@@ -2577,7 +2583,7 @@ impl Fixture {
     async fn execute_for_athlete(&self, sql: &str) {
         match self.resources.agent.database.backend() {
             DatabaseBackend::SQLite(sqlite) => {
-                sqlx::query(sql)
+                sqlx::query(sqlx::AssertSqlSafe(sql))
                     .bind(self.user_id.to_string())
                     .execute(sqlite.pool())
                     .await
@@ -2585,7 +2591,7 @@ impl Fixture {
             }
             #[cfg(feature = "postgresql")]
             DatabaseBackend::PostgreSQL(pg) => {
-                sqlx::query(sql)
+                sqlx::query(sqlx::AssertSqlSafe(sql))
                     .bind(self.user_id.to_string())
                     .execute(pg.pool())
                     .await

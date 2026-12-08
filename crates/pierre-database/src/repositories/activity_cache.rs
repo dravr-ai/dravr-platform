@@ -539,7 +539,7 @@ macro_rules! impl_activity_cache_repository {
             {
                 let sql =
                     $crate::repositories::activity_cache::sql::stored_data_json_sql(chunk.len());
-                let mut read = sqlx::query(&sql)
+                let mut read = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                     .bind(user_id)
                     .bind(tenant_id)
                     .bind(provider);
@@ -753,7 +753,7 @@ macro_rules! impl_activity_cache_repository {
                     ids.len(),
                     query.below.is_some(),
                 );
-                let mut read = sqlx::query(&sql)
+                let mut read = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                     .bind(user_id.to_string())
                     .bind(tenant_id.to_string())
                     .bind(query.start)

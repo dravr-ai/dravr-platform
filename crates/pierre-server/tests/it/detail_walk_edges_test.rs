@@ -69,29 +69,29 @@ pub(crate) async fn refuse_walk_rows_on(
     let kind = kind.as_str();
     match resources.agent.database.backend() {
         DatabaseBackend::SQLite(db) => {
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "CREATE TRIGGER {REFUSE_WALK_ROWS} BEFORE {event} ON activity_backfill_jobs \
                  WHEN NEW.kind = '{kind}' \
                  BEGIN SELECT RAISE(ABORT, 'walk row refused by the test'); END"
-            ))
+            )))
             .execute(db.pool())
             .await
             .unwrap();
         }
         #[cfg(feature = "postgresql")]
         DatabaseBackend::PostgreSQL(db) => {
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "CREATE FUNCTION {REFUSE_WALK_ROWS}() RETURNS trigger LANGUAGE plpgsql \
                  AS $$ BEGIN RAISE EXCEPTION 'walk row refused by the test'; END $$"
-            ))
+            )))
             .execute(db.pool())
             .await
             .unwrap();
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "CREATE TRIGGER {REFUSE_WALK_ROWS} BEFORE {event} ON activity_backfill_jobs \
                  FOR EACH ROW WHEN (NEW.kind = '{kind}') \
                  EXECUTE FUNCTION {REFUSE_WALK_ROWS}()"
-            ))
+            )))
             .execute(db.pool())
             .await
             .unwrap();
@@ -103,16 +103,18 @@ pub(crate) async fn refuse_walk_rows_on(
 pub(crate) async fn accept_walk_rows(resources: &Arc<ServerContext>) {
     match resources.agent.database.backend() {
         DatabaseBackend::SQLite(db) => {
-            sqlx::query(&format!("DROP TRIGGER {REFUSE_WALK_ROWS}"))
-                .execute(db.pool())
-                .await
-                .unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DROP TRIGGER {REFUSE_WALK_ROWS}"
+            )))
+            .execute(db.pool())
+            .await
+            .unwrap();
         }
         #[cfg(feature = "postgresql")]
         DatabaseBackend::PostgreSQL(db) => {
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "DROP TRIGGER {REFUSE_WALK_ROWS} ON activity_backfill_jobs"
-            ))
+            )))
             .execute(db.pool())
             .await
             .unwrap();

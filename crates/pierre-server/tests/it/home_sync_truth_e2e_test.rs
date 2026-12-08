@@ -760,7 +760,7 @@ async fn await_background(resources: &ServerContext) {
 
 /// Run one SQL statement binding `at` and the athlete's user id, on
 /// whichever engine the suite runs on.
-async fn exec_at(resources: &ServerContext, sql: &str, at: Timestamp, athlete: &Athlete) {
+async fn exec_at(resources: &ServerContext, sql: &'static str, at: Timestamp, athlete: &Athlete) {
     match resources.agent.database.backend() {
         DatabaseBackend::SQLite(sqlite) => {
             sqlx::query(sql)

@@ -168,7 +168,7 @@ fn place(id: &str, name: Option<(&str, PlaceNameSource)>, count: u32) -> Athlete
 }
 
 /// Run one statement binding text values, on whichever engine the test opened.
-async fn execute(db: &Database, sql: &str, binds: &[&str]) {
+async fn execute(db: &Database, sql: &'static str, binds: &[&str]) {
     match db.backend() {
         DatabaseBackend::SQLite(sqlite) => {
             let mut query = sqlx::query(sql);

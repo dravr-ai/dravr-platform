@@ -144,10 +144,13 @@ async fn on_sqlite(url: &str) {
     let mut sql = None;
     for migration in MIGRATOR.iter() {
         if migration.version == STEP_UP_MIGRATION {
-            sql = Some(migration.sql.to_string());
+            sql = Some(migration.sql.clone());
             break;
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     let sql = sql.expect("the step-up migration is in migrations/");
     let indexes = |pool: SqlitePool| async move {
@@ -168,7 +171,7 @@ async fn on_sqlite(url: &str) {
     assert_eq!(before.len(), 5, "the old table's indexes: {before:?}");
     sqlx::raw_sql(RECEIPTS).execute(&pool).await.unwrap();
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sql).execute(&pool).await.unwrap();
 
     let rows: Vec<Receipt> = sqlx::query(RECEIPTS_SQL)
         .fetch_all(&pool)
@@ -234,15 +237,18 @@ async fn on_postgres(url: &str) {
     let mut sql = None;
     for migration in PG_MIGRATOR.iter() {
         if migration.version == STEP_UP_MIGRATION {
-            sql = Some(migration.sql.to_string());
+            sql = Some(migration.sql.clone());
             break;
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     let sql = sql.expect("the step-up migration is in migrations_pg/");
     sqlx::raw_sql(RECEIPTS).execute(&pool).await.unwrap();
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sql).execute(&pool).await.unwrap();
 
     let rows: Vec<Receipt> = sqlx::query(RECEIPTS_SQL)
         .fetch_all(&pool)

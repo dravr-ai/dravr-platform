@@ -1048,7 +1048,7 @@ macro_rules! impl_playbook_repository {
                     return Ok(Vec::new());
                 }
                 let sql = list_archetype_priors_sql(archetype_keys.len());
-                let mut query = sqlx::query(&sql);
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
                 for key in archetype_keys {
                     query = query.bind(key);
                 }

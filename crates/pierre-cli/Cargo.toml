@@ -59,6 +59,17 @@ pierre-services = { version = "0.3.0", path = "../pierre-services" }
 pierre-tool-runtime = { version = "0.3.0", path = "../pierre-tool-runtime" }
 
 bcrypt = "0.16"
+# Checkpoint verification (`deletion verify-receipts`, `export verify`): the
+# note, key set and log proof types and their checks. Barrage links no
+# signature code, so the CLI supplies it: ring for Ed25519, aws-lc-rs for
+# ML-DSA-44 (verification only; clippy.toml fences its key pair). aws-lc-rs
+# takes the features rustls already resolves it with, so it stays one version
+# with no new dependency (scripts/ci/check-lockfile-duplicates.sh LINKED_ONCE).
+dravr-barrage = { workspace = true }
+ring = "0.17"
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
+# A pinned key (`--pin`) is standard base64, a did.json key base64url.
+base64 = "0.22"
 # The session-read service client the credential-login canary signs in through.
 dravr-sciotte = { workspace = true, features = ["client"] }
 dravr-tronc = { workspace = true }

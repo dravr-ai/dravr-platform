@@ -253,9 +253,12 @@ async fn sqlite_before_migration(url: &str) -> (sqlx::SqlitePool, String) {
         .unwrap();
     for migration in MIGRATOR.iter() {
         if migration.version == THRESHOLD_SOURCE_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the threshold-source migration is in migrations/");
 }
@@ -307,7 +310,10 @@ async fn migrates_on_sqlite(url: &str) {
     let world = World::new();
     plant_sqlite(&pool, &world).await;
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let mut rows: Vec<Migrated> = sqlx::query(
         "SELECT user_id, tenant_id, ftp_watts, max_hr, resting_hr, threshold_hr, \
@@ -372,9 +378,12 @@ async fn postgres_before_migration(url: &str) -> (sqlx::PgPool, String) {
         .unwrap();
     for migration in PG_MIGRATOR.iter() {
         if migration.version == THRESHOLD_SOURCE_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the threshold-source migration is in migrations_pg/");
 }
@@ -444,7 +453,10 @@ async fn migrates_on_postgres(url: &str) {
     let world = World::new();
     plant_postgres(&pool, &world).await;
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let mut rows: Vec<Migrated> = sqlx::query(
         "SELECT user_id::text, tenant_id::text, ftp_watts, max_hr, resting_hr, threshold_hr, \

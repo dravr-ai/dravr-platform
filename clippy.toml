@@ -1,11 +1,19 @@
-# ABOUTME: Clippy configuration for disallowed methods and valid doc identifiers
-# ABOUTME: Prevents anyhow::Context methods and lets in-module unit tests unwrap, expect and panic
+# ABOUTME: Clippy configuration for disallowed methods and types, and valid doc identifiers
+# ABOUTME: Prevents anyhow::Context methods and in-process ML-DSA keys; lets in-module unit tests unwrap, expect and panic
 
 # Disallow anyhow::Context trait methods - use structured ProviderError types instead
 # These methods create untyped errors that bypass our structured error handling
 disallowed-methods = [
     { path = "anyhow::Context::context", reason = "Use structured ProviderError types instead of .context()" },
     { path = "anyhow::Context::with_context", reason = "Use structured ProviderError types instead of .with_context()" },
+]
+
+# No process holds an ML-DSA private key (carnet#1959 §2.11): the checkpoint
+# key's ML-DSA-44 half lives in Cloud KMS, and aws-lc-rs is linked to verify
+# its signatures only. Its key pair type is how keygen and signing are reached;
+# a test that needs a signature uses the real KMS one in a fixture.
+disallowed-types = [
+    { path = "aws_lc_rs::signature::PqdsaKeyPair", reason = "ML-DSA keys live in Cloud KMS: never generate or sign in process; tests use the KMS signature fixtures" },
 ]
 
 # Brand names that are CamelCase by the vendor's own spelling, so `doc_markdown`

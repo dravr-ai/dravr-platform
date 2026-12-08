@@ -489,7 +489,7 @@ macro_rules! impl_mobility_repository {
                 filter: &ListStretchingFilter,
             ) -> AppResult<Vec<StretchingExercise>> {
                 let listing = list_stretching_sql(filter, $like);
-                let mut query = sqlx::query(&listing.sql);
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(listing.sql.as_str()));
                 for value in &listing.binds {
                     query = query.bind(value);
                 }
@@ -531,7 +531,7 @@ macro_rules! impl_mobility_repository {
 
             async fn list_yoga_poses(&self, filter: &ListYogaFilter) -> AppResult<Vec<YogaPose>> {
                 let listing = list_yoga_sql(filter, $like);
-                let mut query = sqlx::query(&listing.sql);
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(listing.sql.as_str()));
                 for value in &listing.binds {
                     query = query.bind(value);
                 }

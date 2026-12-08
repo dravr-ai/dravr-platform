@@ -989,7 +989,7 @@ async fn assert_postgres_pool_follows_its_configuration() {
 }
 
 /// Run one raw statement against whichever backend the factory opened.
-async fn execute_raw(database: &Database, sql: &str) {
+async fn execute_raw(database: &Database, sql: &'static str) {
     match database.backend() {
         DatabaseBackend::SQLite(sqlite) => {
             sqlx::query(sql).execute(sqlite.pool()).await.unwrap();

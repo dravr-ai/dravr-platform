@@ -618,27 +618,27 @@ async fn refuse_group_writes(resources: &ServerContext) {
     const NAME: &str = "fault_coaching_groups_refused";
     match resources.agent.database.backend() {
         DatabaseBackend::SQLite(db) => {
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "CREATE TRIGGER {NAME} BEFORE UPDATE ON coaching_groups \
                  BEGIN SELECT RAISE(ABORT, 'group write refused'); END"
-            ))
+            )))
             .execute(db.pool())
             .await
             .unwrap();
         }
         #[cfg(feature = "postgresql")]
         DatabaseBackend::PostgreSQL(db) => {
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "CREATE FUNCTION {NAME}() RETURNS trigger LANGUAGE plpgsql \
                  AS $$ BEGIN RAISE EXCEPTION 'group write refused'; END $$"
-            ))
+            )))
             .execute(db.pool())
             .await
             .unwrap();
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "CREATE TRIGGER {NAME} BEFORE UPDATE ON coaching_groups \
                  FOR EACH ROW EXECUTE FUNCTION {NAME}()"
-            ))
+            )))
             .execute(db.pool())
             .await
             .unwrap();

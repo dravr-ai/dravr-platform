@@ -47,6 +47,7 @@ use dravr_tronc::notify::{
 use dravr_tronc::secrets::{self, RedactingMakeWriter};
 use pierre_contremaitre::notify_routing::{ContremaitreRoutingProvider, NOTIFY_ROUTING_PROVIDER};
 use pierre_core::constants::service_names;
+use pierre_core::deployment;
 use pierre_core::errors::AppResult;
 use serde_json::json;
 use std::env;
@@ -257,10 +258,11 @@ impl LoggingConfig {
     pub fn from_env() -> Self {
         let level = env::var("RUST_LOG").unwrap_or_else(|_| "info".into());
 
-        // Cloud Run sets `K_SERVICE` on every revision; this is the canonical
-        // signal that we are running in the managed environment, so default
-        // to the GCP-structured log format there unless overridden.
-        let on_cloud_run = env::var("K_SERVICE").is_ok();
+        // Cloud Run sets `K_SERVICE` on every service revision and
+        // `CLOUD_RUN_JOB` on every job execution: the canonical signal that
+        // we are running in the managed environment, so default to the
+        // GCP-structured log format there unless overridden.
+        let on_cloud_run = deployment::on_cloud_run();
 
         let format = match env::var("LOG_FORMAT").as_deref() {
             Ok("json") => LogFormat::Json,

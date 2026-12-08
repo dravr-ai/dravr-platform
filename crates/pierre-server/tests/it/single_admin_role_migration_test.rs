@@ -36,11 +36,15 @@ async fn try_execute(
 ) -> Result<(), sqlx::Error> {
     match db.backend() {
         DatabaseBackend::SQLite(backend) => {
-            sqlx::raw_sql(sqlite).execute(backend.pool()).await?;
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sqlite))
+                .execute(backend.pool())
+                .await?;
         }
         #[cfg(feature = "postgresql")]
         DatabaseBackend::PostgreSQL(backend) => {
-            sqlx::raw_sql(postgres).execute(backend.pool()).await?;
+            sqlx::raw_sql(sqlx::AssertSqlSafe(postgres))
+                .execute(backend.pool())
+                .await?;
         }
     }
     Ok(())

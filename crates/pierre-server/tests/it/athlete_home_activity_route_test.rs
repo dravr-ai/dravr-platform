@@ -294,7 +294,7 @@ async fn expire_route_reads(resources: &ServerContext, user_id: Uuid) {
 }
 
 /// Run `sql` against the test backend, binding `at` then the user's id.
-async fn exec_for_user(resources: &ServerContext, sql: &str, at: Timestamp, user_id: Uuid) {
+async fn exec_for_user(resources: &ServerContext, sql: &'static str, at: Timestamp, user_id: Uuid) {
     match resources.agent.database.backend() {
         DatabaseBackend::SQLite(sqlite) => {
             sqlx::query(sql)

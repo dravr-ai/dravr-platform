@@ -108,9 +108,12 @@ async fn sqlite_before_migration(url: &str) -> (sqlx::SqlitePool, String) {
         .unwrap();
     for migration in MIGRATOR.iter() {
         if migration.version == SUBJECT_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("bug: the claims subject migration is not in migrations/");
 }
@@ -130,7 +133,10 @@ async fn rebuild_on_sqlite(url: &str) {
     }
     sqlx::raw_sql(CLAIMS).execute(&pool).await.unwrap();
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     let rows: Vec<ClaimRow> = sqlx::query(
         "SELECT user_id, purpose, subject, claimed_at_ms, posted_at_ms, lease_token
          FROM platform_post_claims ORDER BY user_id",
@@ -180,9 +186,12 @@ async fn postgres_before_migration(url: &str) -> (sqlx::PgPool, String) {
         .unwrap();
     for migration in PG_MIGRATOR.iter() {
         if migration.version == SUBJECT_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("bug: the claims subject migration is not in migrations_pg/");
 }
@@ -235,7 +244,10 @@ async fn rebuild_on_postgres(url: &str) {
     }
     sqlx::raw_sql(CLAIMS).execute(&pool).await.unwrap();
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     let rows = postgres_rows(&pool).await;
     assert_eq!(
         rows,
@@ -244,7 +256,10 @@ async fn rebuild_on_postgres(url: &str) {
     );
 
     // A second run finds the subject key in place and changes nothing.
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         postgres_rows(&pool).await,
         rows,

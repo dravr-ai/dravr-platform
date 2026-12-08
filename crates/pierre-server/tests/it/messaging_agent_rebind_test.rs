@@ -420,7 +420,7 @@ mod agent_rebind_tests {
 
     /// One nullable text column selected by `sql` with `$1` bound to `bind`,
     /// on whichever backend the test database is.
-    async fn optional_text(db: &Database, sql: &str, bind: &str) -> Option<String> {
+    async fn optional_text(db: &Database, sql: &'static str, bind: &str) -> Option<String> {
         let row: Option<(Option<String>,)> = match db.backend() {
             DatabaseBackend::SQLite(sqlite) => sqlx::query_as(sql)
                 .bind(bind)

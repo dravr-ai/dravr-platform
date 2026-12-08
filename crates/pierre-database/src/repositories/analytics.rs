@@ -639,7 +639,7 @@ macro_rules! impl_usage_repository {
                     status: status_filter.is_some(),
                     tool: tool_filter.is_some(),
                 })?;
-                let mut query = sqlx::query(&sql);
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
                 if let Some(uid) = user_id {
                     query = query.bind($ids::bind(uid));
                 }

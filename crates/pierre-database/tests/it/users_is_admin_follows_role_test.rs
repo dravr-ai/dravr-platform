@@ -56,7 +56,7 @@ enum Arg<'a> {
 }
 
 /// Run `sql` with `args` straight on the pool, past the repository.
-async fn write(db: &Database, sql: &str, args: &[Arg<'_>]) {
+async fn write(db: &Database, sql: &'static str, args: &[Arg<'_>]) {
     let now = Timestamp::now();
     match db.backend() {
         DatabaseBackend::SQLite(backend) => {

@@ -668,7 +668,7 @@ async fn page_cost(
         table.postgres_page_sql
     );
     let excluded: Vec<String> = table.excluded.iter().map(|c| (*c).to_owned()).collect();
-    let row = sqlx::query(&statement)
+    let row = sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
         .bind(user_id.to_string())
         .bind(table.page_rows)
         .bind(after)

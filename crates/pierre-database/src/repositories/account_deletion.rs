@@ -369,9 +369,12 @@ pub trait AccountDeletionRepository: Send + Sync {
     async fn latest_anchor(&self) -> AppResult<Option<ReceiptAnchor>>;
 }
 
-/// Where the receipt chain's head was anchored: leaf 0 of a signed barrage
-/// `record_log` checkpoint (carnet#1542), which the `record_log` worker also
-/// writes to Cloud Logging, outside the database's reach.
+/// Where the receipt chain's head was anchored in a signed barrage
+/// `record_log` checkpoint (carnet#1542).
+///
+/// The anchor is the first leaf the checkpoint appended, at the size the
+/// checkpoint before it left (carnet#1959). The `record_log` worker also
+/// writes it to Cloud Logging, outside the database's reach.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReceiptAnchor {
     /// The anchored receipt's position in the chain (0: none yet).
@@ -569,7 +572,7 @@ macro_rules! impl_account_deletion_repository {
                         .chain(USER_ACTIVITY_ROWS_SQL.iter())
                         .chain(USER_SYNC_STATE_SQL.iter())
                     {
-                        let count = sqlx::query(statement)
+                        let count = sqlx::query(*statement)
                             .bind(&owner)
                             .bind(&tenant)
                             .bind(&planned.backend)

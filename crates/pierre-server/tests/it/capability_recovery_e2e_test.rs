@@ -369,7 +369,7 @@ mod capability_recovery {
     /// The newest row matching `sql` for `tenant`, on whichever backend the
     /// test database is. `sql` binds the tenant id as `$1` and selects one
     /// text column.
-    async fn latest_text(db: &Database, sql: &str, tenant: &str) -> Option<String> {
+    async fn latest_text(db: &Database, sql: &'static str, tenant: &str) -> Option<String> {
         let row: Option<(String,)> = match db.backend() {
             DatabaseBackend::SQLite(sqlite) => sqlx::query_as(sql)
                 .bind(tenant)
@@ -1562,19 +1562,21 @@ mod capability_recovery {
             let tenant = scenario.bot_tenant.to_string();
             let member = member.to_string();
             let row: Option<(Option<String>,)> = match scenario.resources.agent.database.backend() {
-                DatabaseBackend::SQLite(db) => sqlx::query_as(&sql)
+                DatabaseBackend::SQLite(db) => sqlx::query_as(sqlx::AssertSqlSafe(sql.as_str()))
                     .bind(&tenant)
                     .bind(&member)
                     .fetch_optional(db.pool())
                     .await
                     .unwrap(),
                 #[cfg(feature = "postgresql")]
-                DatabaseBackend::PostgreSQL(db) => sqlx::query_as(&sql)
-                    .bind(&tenant)
-                    .bind(&member)
-                    .fetch_optional(db.pool())
-                    .await
-                    .unwrap(),
+                DatabaseBackend::PostgreSQL(db) => {
+                    sqlx::query_as(sqlx::AssertSqlSafe(sql.as_str()))
+                        .bind(&tenant)
+                        .bind(&member)
+                        .fetch_optional(db.pool())
+                        .await
+                        .unwrap()
+                }
             };
             row.and_then(|(value,)| value)
         }

@@ -18,7 +18,7 @@ use pierre_core::models::TenantId;
 use pierre_database::repositories::{
     OAuthGrantEventRepository, UserExportRepository, UserExportTable, USER_EXPORT_TABLES,
 };
-use pierre_services::barrage_keys::CheckpointKey;
+use pierre_services::barrage_keys::CheckpointKeys;
 use serde::Serialize;
 use serde_json::Value;
 use tracing::warn;
@@ -46,9 +46,10 @@ pub(super) struct ExportSources<'src> {
     pub(super) tenants: &'src [TenantId],
     /// The latest originals bundle's view, or `null`.
     pub(super) originals: Value,
-    /// The key this deployment signs `record_log` checkpoints with; `None`
-    /// while it signs none, and the log's proof is then `null`.
-    pub(super) checkpoint_key: Option<&'src CheckpointKey>,
+    /// The keys this deployment's `record_log` checkpoints carry: the set in
+    /// force a proof is held to, and every key a stored note may be signed
+    /// by. `None` while it signs none, and the log's proof is then `null`.
+    pub(super) checkpoint_keys: Option<&'src CheckpointKeys>,
 }
 
 /// One section of `tables`, in the order the document writes them.
@@ -113,10 +114,12 @@ struct ErasedRow {
 ///
 /// Every entry, the key each record's entries carry (the record is in
 /// `barrage.activity_records`), and the proof against the newest signed
-/// checkpoint holding the athlete (`null` before any, or while this
-/// deployment signs none). A verifier rebuilds the athlete's tree from
+/// checkpoint holding the athlete that carries a line by every key of the set
+/// in force (`null` before any, or while this deployment signs none). The
+/// proof names that set (`keys`). A verifier rebuilds the athlete's tree from
 /// `entries`, checks the leaf's path to the note's root and the note's
-/// Ed25519 signature (`dravr_barrage::record_log::checkpoint::verify_export`,
+/// signatures under the key set it trusts for the note's origin and size,
+/// never the proof's own (`dravr_barrage::record_log::checkpoint::verify_export`,
 /// or any C2SP signed-note verifier for the note).
 #[derive(Serialize)]
 struct LogRow {
@@ -133,8 +136,8 @@ async fn log_row(sources: &ExportSources<'_>, scope: Scope) -> Result<LogRow, Ba
     let log_keys = barrage_export::export_log_keys(log, scope)
         .try_collect()
         .await?;
-    let proof = match sources.checkpoint_key {
-        Some(key) => athlete_proof(log, &scope, &key.name, &key.public_key).await?,
+    let proof = match sources.checkpoint_keys {
+        Some(keys) => athlete_proof(log, &scope, &keys.known, &keys.required).await?,
         None => None,
     };
     Ok(LogRow {
@@ -301,14 +304,15 @@ mod tests {
 
     /// The log section carries every entry, the record-to-entry keys, and a
     /// proof that verifies against the signed checkpoint, as an athlete's
-    /// verifier would check it.
+    /// verifier would check it: the note's v2 origin, under the key set in
+    /// force, which the proof names.
     #[tokio::test]
     async fn the_exported_log_verifies_against_its_signed_checkpoint() {
         use dravr_barrage::digest::Sha256;
-        use dravr_barrage::keyed::Signer;
-        use dravr_barrage::record_log::checkpoint::{verify_export, Anchor};
+        use dravr_barrage::keyed::{SignatureAlg, Signer};
+        use dravr_barrage::record_log::checkpoint::{verify_export, Anchor, KeySet, NoteKey};
         use dravr_barrage::record_log::cut_checkpoint;
-        use pierre_services::barrage_keys::{CheckpointKey, LocalSigner};
+        use pierre_services::barrage_keys::{LocalSigner, PublishedKey, CHECKPOINT_ORIGIN};
         use ring::signature::{UnparsedPublicKey, ED25519};
 
         let repository = FakeRepository {
@@ -325,13 +329,25 @@ mod tests {
             seq: 2,
             hash: Sha256::of(b"receipt 2"),
         };
-        cut_checkpoint(&records, &signer, anchor, "test", Timestamp::now())
-            .await
-            .unwrap()
-            .expect("a checkpoint is cut");
-        let key = CheckpointKey {
-            name: signer.key_name().to_owned(),
-            public_key: signer.public_key(),
+        let signers: [&dyn Signer; 1] = [&signer];
+        cut_checkpoint(
+            &records,
+            &signers,
+            anchor,
+            CHECKPOINT_ORIGIN,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap()
+        .expect("a checkpoint is cut");
+        let set = KeySet::require_all(vec![NoteKey::of(&signer)]);
+        let keys = CheckpointKeys {
+            required: set.clone(),
+            known: set.clone(),
+            published: vec![PublishedKey {
+                key: NoteKey::of(&signer),
+                kid: "checkpoint-local".to_owned(),
+            }],
         };
         let mut sink = collector();
         write_export(
@@ -342,7 +358,7 @@ mod tests {
                 grant_events: &NoReceipts,
                 tenants: &[tenant],
                 originals: Value::Null,
-                checkpoint_key: Some(&key),
+                checkpoint_keys: Some(&keys),
             },
             user_id,
             &mut sink,
@@ -361,21 +377,44 @@ mod tests {
             Some(3),
             "bug: a record cannot be paired with its entries"
         );
-        let verify = |key: &[u8; 32], message: &[u8], sig: &[u8; 64]| {
-            UnparsedPublicKey::new(&ED25519, key)
-                .verify(message, sig)
-                .is_ok()
+        assert!(
+            proof.keys.same_as(&set),
+            "bug: the proof does not name the set in force: {:?}",
+            proof.keys
+        );
+        assert!(
+            proof.note.starts_with(&format!("{CHECKPOINT_ORIGIN}\n")),
+            "bug: the note is not the v2 tree's: {}",
+            proof.note
+        );
+        let verify = |alg: SignatureAlg, key: &[u8], message: &[u8], sig: &[u8]| {
+            alg == SignatureAlg::Ed25519
+                && UnparsedPublicKey::new(&ED25519, key)
+                    .verify(message, sig)
+                    .is_ok()
         };
-        let verified = verify_export(&entries, &proof, &verify).unwrap();
+        let in_force = |_: &str, _: u64| Some(set.clone());
+        let verified = verify_export(&entries, &proof, &in_force, &verify).unwrap();
         assert_eq!(
             verified.anchored, 3,
             "bug: the checkpoint does not cover the log"
         );
 
+        let other = KeySet::require_all(vec![NoteKey::of(&LocalSigner::random().unwrap())]);
+        assert!(
+            verify_export(
+                &entries,
+                &proof,
+                &|_: &str, _: u64| Some(other.clone()),
+                &verify
+            )
+            .is_err(),
+            "bug: the proof verifies under a key set that did not sign it"
+        );
         let mut forged = entries;
         forged[1].content = Some(Sha256::of(b"rewritten"));
         assert!(
-            verify_export(&forged, &proof, &verify).is_err(),
+            verify_export(&forged, &proof, &in_force, &verify).is_err(),
             "bug: a rewritten entry still verifies"
         );
     }
@@ -400,7 +439,7 @@ mod tests {
                 grant_events: &NoReceipts,
                 tenants: &[tenant],
                 originals: json!({ "bundle_id": "b" }),
-                checkpoint_key: None,
+                checkpoint_keys: None,
             },
             user_id,
             &mut sink,
@@ -433,6 +472,15 @@ mod tests {
         assert!(
             position(&sink, "originals") < position(&sink, "tables"),
             "bug: the originals bundle is named in the head, before the tables"
+        );
+        assert_eq!(
+            (&doc["format_version"], &doc["key_transitions"]),
+            (&json!(2), &json!([])),
+            "bug: the head is not format 2 with its key transition statements, none yet"
+        );
+        assert!(
+            position(&sink, "key_transitions") < position(&sink, "tables"),
+            "bug: the key transition statements are not in the head, before the tables"
         );
         assert_eq!(
             doc["originals"]["bundle_id"], "b",
@@ -477,7 +525,7 @@ mod tests {
                 grant_events: &NoReceipts,
                 tenants: &[tenant],
                 originals: Value::Null,
-                checkpoint_key: None,
+                checkpoint_keys: None,
             },
             user_id,
             &mut sink,

@@ -202,7 +202,7 @@ async fn last_outcome(fx: &Fixture, routine: &Routine) -> Option<RunOutcome> {
 
 /// How many rows a statement counting by one text id finds. The stores
 /// answer only "the latest" of these, and the tests need "how many".
-async fn count(fx: &Fixture, sql: &str, id: &str) -> i64 {
+async fn count(fx: &Fixture, sql: &'static str, id: &str) -> i64 {
     match fx.resources.agent.database.backend() {
         DatabaseBackend::SQLite(db) => sqlx::query_scalar(sql)
             .bind(id)

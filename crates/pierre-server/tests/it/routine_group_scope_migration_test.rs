@@ -72,11 +72,15 @@ fn statements(migration: &str) -> Vec<String> {
 async fn execute(db: &Database, statement: &str) -> Result<(), sqlx::Error> {
     match db.backend() {
         DatabaseBackend::SQLite(inner) => {
-            sqlx::query(statement).execute(inner.pool()).await?;
+            sqlx::query(sqlx::AssertSqlSafe(statement))
+                .execute(inner.pool())
+                .await?;
         }
         #[cfg(feature = "postgresql")]
         DatabaseBackend::PostgreSQL(inner) => {
-            sqlx::query(statement).execute(inner.pool()).await?;
+            sqlx::query(sqlx::AssertSqlSafe(statement))
+                .execute(inner.pool())
+                .await?;
         }
     }
     Ok(())

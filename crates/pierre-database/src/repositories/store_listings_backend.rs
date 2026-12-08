@@ -35,12 +35,12 @@ macro_rules! impl_store_listings_repository {
             ) -> AppResult<Vec<AgentWithListing>> {
                 let rows = match (sort_by, cursor) {
                     (StoreSortOrder::Newest, Some(c)) => {
-                        sqlx::query(&published_page_sql(
+                        sqlx::query(sqlx::AssertSqlSafe(published_page_sql(
                             category_filter,
                             NEWEST_AFTER,
                             NEWEST_ORDER,
                             3,
-                        ))
+                        )))
                         .bind(c.published_at)
                         .bind(&c.id)
                         .bind(fetch_limit)
@@ -48,18 +48,23 @@ macro_rules! impl_store_listings_repository {
                         .await
                     }
                     (StoreSortOrder::Newest, None) => {
-                        sqlx::query(&published_page_sql(category_filter, "", NEWEST_ORDER, 1))
-                            .bind(fetch_limit)
-                            .fetch_all(self.pool())
-                            .await
+                        sqlx::query(sqlx::AssertSqlSafe(published_page_sql(
+                            category_filter,
+                            "",
+                            NEWEST_ORDER,
+                            1,
+                        )))
+                        .bind(fetch_limit)
+                        .fetch_all(self.pool())
+                        .await
                     }
                     (StoreSortOrder::Popular, Some(c)) => {
-                        sqlx::query(&published_page_sql(
+                        sqlx::query(sqlx::AssertSqlSafe(published_page_sql(
                             category_filter,
                             POPULAR_AFTER,
                             POPULAR_ORDER,
                             4,
-                        ))
+                        )))
                         .bind(i64::from(c.install_count.unwrap_or(0)))
                         .bind(c.published_at)
                         .bind(&c.id)
@@ -68,18 +73,23 @@ macro_rules! impl_store_listings_repository {
                         .await
                     }
                     (StoreSortOrder::Popular, None) => {
-                        sqlx::query(&published_page_sql(category_filter, "", POPULAR_ORDER, 1))
-                            .bind(fetch_limit)
-                            .fetch_all(self.pool())
-                            .await
+                        sqlx::query(sqlx::AssertSqlSafe(published_page_sql(
+                            category_filter,
+                            "",
+                            POPULAR_ORDER,
+                            1,
+                        )))
+                        .bind(fetch_limit)
+                        .fetch_all(self.pool())
+                        .await
                     }
                     (StoreSortOrder::Title, Some(c)) => {
-                        sqlx::query(&published_page_sql(
+                        sqlx::query(sqlx::AssertSqlSafe(published_page_sql(
                             category_filter,
                             TITLE_AFTER,
                             TITLE_ORDER,
                             3,
-                        ))
+                        )))
                         .bind(c.title.as_deref().unwrap_or(""))
                         .bind(&c.id)
                         .bind(fetch_limit)
@@ -87,10 +97,15 @@ macro_rules! impl_store_listings_repository {
                         .await
                     }
                     (StoreSortOrder::Title, None) => {
-                        sqlx::query(&published_page_sql(category_filter, "", TITLE_ORDER, 1))
-                            .bind(fetch_limit)
-                            .fetch_all(self.pool())
-                            .await
+                        sqlx::query(sqlx::AssertSqlSafe(published_page_sql(
+                            category_filter,
+                            "",
+                            TITLE_ORDER,
+                            1,
+                        )))
+                        .bind(fetch_limit)
+                        .fetch_all(self.pool())
+                        .await
                     }
                 }
                 .map_err(|e| {
@@ -401,10 +416,10 @@ macro_rules! impl_store_listings_repository {
                     Some("title") => "c.title ASC",
                     _ => "sl.published_at DESC",
                 };
-                let rows = sqlx::query(&published_agents_sql(
+                let rows = sqlx::query(sqlx::AssertSqlSafe(published_agents_sql(
                     &listing_filter(category, coach_tools),
                     order_clause,
-                ))
+                )))
                 .bind(page_limit(limit, 50))
                 .bind(page_offset(offset))
                 .fetch_all(self.pool())

@@ -132,7 +132,8 @@ macro_rules! impl_chat_read_marker {
                     rooms.len(),
                     readable.len(),
                 );
-                let mut query = sqlx::query(&sql).bind($ids::bind(coach));
+                let mut query =
+                    sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind($ids::bind(coach));
                 for room in rooms {
                     query = query
                         .bind($ids::bind(room.group_id))

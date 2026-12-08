@@ -541,7 +541,7 @@ macro_rules! impl_recipe_repository {
                     return Ok(HashMap::new());
                 }
                 let sql = ingredients_batch_sql(recipe_ids.len());
-                let mut query = sqlx::query(&sql);
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
                 for recipe_id in recipe_ids {
                     query = query.bind(recipe_id);
                 }

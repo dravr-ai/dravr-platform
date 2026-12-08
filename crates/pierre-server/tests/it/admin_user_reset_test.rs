@@ -748,7 +748,7 @@ async fn an_archived_group_a_former_member_joined_is_kept_and_its_agent_blocks()
 
 /// How many rows `sql` counts for `owner`: `sql` selects `COUNT(*) AS n` with
 /// the account's id bound to `$1` as text.
-pub(crate) async fn count_for(resources: &ServerContext, sql: &str, owner: &str) -> i64 {
+pub(crate) async fn count_for(resources: &ServerContext, sql: &'static str, owner: &str) -> i64 {
     match resources.agent.database.backend() {
         DatabaseBackend::SQLite(db) => sqlx::query(sql)
             .bind(owner)

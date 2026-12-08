@@ -42,7 +42,10 @@ async fn run_backfill(db: &Database) {
             let statements = backfill_statements(SQLITE_MIGRATION_SQL);
             assert_eq!(statements.len(), 2, "role backfill then style reset");
             for stmt in statements {
-                sqlx::raw_sql(&stmt).execute(sqlite.pool()).await.unwrap();
+                sqlx::raw_sql(sqlx::AssertSqlSafe(stmt.as_str()))
+                    .execute(sqlite.pool())
+                    .await
+                    .unwrap();
             }
         }
         #[cfg(feature = "postgresql")]
@@ -50,7 +53,10 @@ async fn run_backfill(db: &Database) {
             let statements = backfill_statements(POSTGRES_MIGRATION_SQL);
             assert_eq!(statements.len(), 2, "role backfill then style reset");
             for stmt in statements {
-                sqlx::raw_sql(&stmt).execute(postgres.pool()).await.unwrap();
+                sqlx::raw_sql(sqlx::AssertSqlSafe(stmt.as_str()))
+                    .execute(postgres.pool())
+                    .await
+                    .unwrap();
             }
         }
     }

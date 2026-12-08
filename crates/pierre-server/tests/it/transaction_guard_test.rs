@@ -56,10 +56,10 @@ macro_rules! with_test_pool {
 }
 
 /// Create the simple table the tests insert into, in the backend's dialect.
-async fn create_items_table<DB: sqlx::Database>(pool: &sqlx::Pool<DB>, ddl: &str)
+async fn create_items_table<DB: sqlx::Database>(pool: &sqlx::Pool<DB>, ddl: &'static str)
 where
     for<'c> &'c sqlx::Pool<DB>: sqlx::Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: sqlx::IntoArguments<'q, DB>,
+    DB::Arguments: sqlx::IntoArguments<DB>,
 {
     sqlx::query(ddl)
         .execute(pool)
@@ -71,7 +71,7 @@ where
 async fn count_items<DB: sqlx::Database>(pool: &sqlx::Pool<DB>) -> i64
 where
     for<'c> &'c sqlx::Pool<DB>: sqlx::Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: sqlx::IntoArguments<'q, DB>,
+    DB::Arguments: sqlx::IntoArguments<DB>,
     for<'r> i64: sqlx::Decode<'r, DB> + sqlx::Type<DB>,
     for<'s> &'s str: sqlx::ColumnIndex<DB::Row>,
 {

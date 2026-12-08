@@ -112,9 +112,12 @@ async fn sqlite_before_migration(url: &str) -> (sqlx::SqlitePool, String) {
         .unwrap();
     for migration in MIGRATOR.iter() {
         if migration.version == EMAIL_CASE_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the email-case migration is in migrations/");
 }
@@ -141,7 +144,7 @@ async fn plant_sqlite_allow(pool: &sqlx::SqlitePool, email: &str) {
     .unwrap();
 }
 
-async fn sqlite_texts(pool: &sqlx::SqlitePool, sql: &str) -> Vec<String> {
+async fn sqlite_texts(pool: &sqlx::SqlitePool, sql: &'static str) -> Vec<String> {
     sqlx::query(sql)
         .fetch_all(pool)
         .await
@@ -180,7 +183,10 @@ async fn lowercases_on_sqlite(url: &str) {
     .await
     .unwrap();
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let mut wanted: Vec<String> = ACCOUNTS.iter().map(|(_, s)| (*s).to_owned()).collect();
     wanted.sort();
@@ -236,7 +242,10 @@ async fn lowercases_on_sqlite(url: &str) {
     );
 
     // Applying it again finds nothing to do.
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         sqlite_texts(&pool, "SELECT email FROM users ORDER BY email").await,
         wanted
@@ -252,7 +261,11 @@ async fn collision_on_sqlite(url: &str) {
     plant_sqlite_allow(&pool, "Allowed@Case.Test").await;
     plant_sqlite_allow(&pool, " allowed@case.test").await;
 
-    let refused = refusal(sqlx::raw_sql(&sql).execute(&pool).await);
+    let refused = refusal(
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+            .execute(&pool)
+            .await,
+    );
     assert_names(
         &refused,
         "users.email",
@@ -271,7 +284,11 @@ async fn collision_on_sqlite(url: &str) {
         .execute(&pool)
         .await
         .unwrap();
-    let refused = refusal(sqlx::raw_sql(&sql).execute(&pool).await);
+    let refused = refusal(
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+            .execute(&pool)
+            .await,
+    );
     assert_names(
         &refused,
         "pre_approved_emails.email",
@@ -288,7 +305,10 @@ async fn collision_on_sqlite(url: &str) {
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         sqlite_texts(&pool, "SELECT email FROM users ORDER BY id").await,
         vec!["jane@case.test", "other@case.test"]
@@ -320,9 +340,12 @@ async fn postgres_before_migration(url: &str) -> (sqlx::PgPool, String) {
         .unwrap();
     for migration in PG_MIGRATOR.iter() {
         if migration.version == EMAIL_CASE_MIGRATION {
-            return (pool, migration.sql.to_string());
+            return (pool, migration.sql.as_str().to_owned());
         }
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     panic!("the email-case migration is in migrations_pg/");
 }
@@ -351,7 +374,7 @@ async fn plant_postgres_allow(pool: &sqlx::PgPool, email: &str) {
 /// The first column of every row `sql` reads, in byte order: the database's
 /// collation is the server's, and would order mixed case its own way.
 #[cfg(feature = "postgresql")]
-async fn postgres_texts(pool: &sqlx::PgPool, sql: &str) -> Vec<String> {
+async fn postgres_texts(pool: &sqlx::PgPool, sql: &'static str) -> Vec<String> {
     let mut texts: Vec<String> = sqlx::query(sql)
         .fetch_all(pool)
         .await
@@ -397,7 +420,10 @@ async fn lowercases_on_postgres(url: &str) {
     .await
     .unwrap();
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let mut wanted: Vec<String> = ACCOUNTS.iter().map(|(_, s)| (*s).to_owned()).collect();
     wanted.sort();
@@ -442,7 +468,10 @@ async fn lowercases_on_postgres(url: &str) {
         "the lower(email) index refuses a case variant of a pre-approval"
     );
 
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         postgres_texts(&pool, "SELECT email FROM users").await,
         wanted
@@ -459,7 +488,11 @@ async fn collision_on_postgres(url: &str) {
     plant_postgres_allow(&pool, "Allowed@Case.Test").await;
     plant_postgres_allow(&pool, " allowed@case.test").await;
 
-    let refused = refusal(sqlx::raw_sql(&sql).execute(&pool).await);
+    let refused = refusal(
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+            .execute(&pool)
+            .await,
+    );
     assert_names(
         &refused,
         "users.email",
@@ -476,7 +509,11 @@ async fn collision_on_postgres(url: &str) {
         .execute(&pool)
         .await
         .unwrap();
-    let refused = refusal(sqlx::raw_sql(&sql).execute(&pool).await);
+    let refused = refusal(
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+            .execute(&pool)
+            .await,
+    );
     assert_names(
         &refused,
         "pre_approved_emails.email",
@@ -492,7 +529,10 @@ async fn collision_on_postgres(url: &str) {
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         postgres_texts(&pool, "SELECT email FROM users").await,
         vec!["jane@case.test", "other@case.test"]

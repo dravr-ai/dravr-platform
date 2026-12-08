@@ -448,7 +448,7 @@ macro_rules! impl_user_onboarding_repository {
                 })?;
                 let mut reset = OnboardingReset::default();
                 for (label, statement) in ONBOARDING_RESET_STATEMENTS.iter().chain(memory) {
-                    let changed = sqlx::query(statement)
+                    let changed = sqlx::query(*statement)
                         .bind(user_id)
                         .execute(&mut *tx)
                         .await
