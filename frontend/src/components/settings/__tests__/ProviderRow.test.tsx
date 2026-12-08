@@ -32,12 +32,10 @@ function renderRow(provider: ProviderStatus, onLinkKey = vi.fn()) {
         provider={provider}
         importsOverview={undefined}
         isConnecting={false}
-        aiConsentPending={false}
         onConnect={vi.fn()}
         onAddHistory={vi.fn()}
         onDisconnect={vi.fn()}
         onLinkKey={onLinkKey}
-        onWithdrawAiConsent={vi.fn()}
       />
     </ThemeProvider>,
   );

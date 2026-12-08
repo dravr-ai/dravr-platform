@@ -6,7 +6,6 @@
 
 import { useTranslation } from '@pierre/i18n';
 import {
-  AI_CONSENT_KEYS,
   HISTORY_ACTION_KEYS,
   IMPORT_HISTORY_ON_CARD_KEYS,
   cardStatus,
@@ -35,7 +34,6 @@ interface ProviderRowProps {
   importsOverview: ImportsOverview | undefined;
   /** The card's connect is on its way to the provider. */
   isConnecting: boolean;
-  aiConsentPending: boolean;
   /** Connect, reconnect, authorize or move the card, the way its plan says. */
   onConnect: () => void;
   /** Open the account sign-in that copies the card's history (`connectPlan(card).history.signIn`). */
@@ -47,19 +45,16 @@ interface ProviderRowProps {
    * so the card needs a way to the key short of disconnecting first.
    */
   onLinkKey: () => void;
-  onWithdrawAiConsent: () => void;
 }
 
 export default function ProviderRow({
   provider,
   importsOverview,
   isConnecting,
-  aiConsentPending,
   onConnect,
   onAddHistory,
   onDisconnect,
   onLinkKey,
-  onWithdrawAiConsent,
 }: ProviderRowProps) {
   const { t, language } = useTranslation();
   const { scheme } = useTheme();
@@ -186,20 +181,6 @@ export default function ProviderRow({
         <div className="flex-shrink-0">
           {servesNow ? (
             <div className="flex flex-wrap items-center justify-end gap-1">
-              {/* Withdrawing the consent to AI use is one tap; the connection
-                  stays, and the card then asks for the authorization again to
-                  give it back (carnet#726). */}
-              {provider.ai_consent === true && (
-                <Button
-                  variant="tertiary"
-                  size="sm"
-                  onClick={onWithdrawAiConsent}
-                  disabled={aiConsentPending}
-                  data-testid={`provider-ai-consent-withdraw-${provider.provider}`}
-                >
-                  {t(AI_CONSENT_KEYS.withdraw)}
-                </Button>
-              )}
               {/* A push-fed grant (Garmin) carries only what comes after it:
                   while the history is needed, or its last copy did not finish,
                   the card opens the sign-in that copies it. */}

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The web binding of the AI-consent hook — the shared React Query mutation over this client's OAuth API
-// ABOUTME: One call either way (carnet#726) — the privacy settings toggle and the connection card's action share it
+// ABOUTME: One call either way (carnet#726) — the privacy settings switch and the chat's consent card share it
 
 import { createAiConsentHook, createAiConsentStateHook } from '@pierre/ui-logic';
 import { oauthApi } from '../services/api';

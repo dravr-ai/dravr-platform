@@ -391,7 +391,7 @@ export {
 } from './notificationHooks';
 export { type UseFeatureFlagsResult, createFeatureFlagsHook } from './featureFlagsHook';
 export { type UseHomePreferencesResult, createHomePreferencesHook } from './homePreferencesHook';
-// Consent to AI use of one provider's data: the privacy toggle and the connection card share it (carnet#726).
+// Consent to AI use of one provider's data: the privacy switch and the chat's consent card share it (carnet#726).
 export {
   type AiConsentChange,
   type TransferConsentChange,

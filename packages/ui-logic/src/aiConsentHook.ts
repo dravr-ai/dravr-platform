@@ -17,8 +17,8 @@ export interface AiConsentChange {
 /**
  * Build `useAiConsent` over one client's OAuth API.
  *
- * The mutation behind every AI-consent control — the privacy toggle and the
- * connection card's withdraw action alike. On settle it rereads the one
+ * The mutation behind every AI-consent control — the privacy switch and the
+ * chat's consent card alike. On settle it rereads the one
  * provider-status query, so every surface that shows a provider's consent
  * shows the server's answer rather than the tap, whichever control made it.
  */

@@ -27,7 +27,6 @@ import type {
 import {
   ACCOUNT_ROLE_LABEL_KEY,
   ACTIVE_TOKEN_COUNT_KEYS,
-  AI_CONSENT_KEYS,
   APP_VERSION,
   countKey,
   CREDENTIAL_CONSENT_KEYS,
@@ -56,7 +55,6 @@ import MemoryPanel from './memory/MemoryPanel';
 import { PROVIDER_BRAND } from '@pierre/shared-constants';
 import { formatCompactNumber, formatCount, formatDate, formatDateTime, formatResetTime } from '@pierre/chat-utils';
 import { useUsageStatus } from '../hooks/useUsageStatus';
-import { useAiConsent } from '../hooks/useAiConsent';
 import { useConnectedApps, useRevokeConnectedApps } from '../hooks/useAccessFeed';
 import { useStandingPolicies } from '../hooks/useGrantHistory';
 import StandingPoliciesSection from './settings/StandingPoliciesSection';
@@ -116,7 +114,6 @@ export default function UserSettings({
   const { t, language } = useTranslation();
   const showErrorToast = useErrorToast();
   const queryClient = useQueryClient();
-  const aiConsent = useAiConsent();
 
   // Flip the theme locally, then tell the server which scheme was pinned so
   // the preference follows the athlete to their other devices. The write is
@@ -447,19 +444,6 @@ export default function UserSettings({
     }
   };
 
-  // Withdraw the consent to AI use of a provider's data from its card
-  const handleWithdrawAiConsent = (providerId: string, displayName: string) => {
-    setProviderMessage(null);
-    aiConsent.mutate(
-      { provider: providerId, allow: false },
-      {
-        onSuccess: () =>
-          setProviderMessage({ type: 'success', text: t(AI_CONSENT_KEYS.withdrawn, { provider: displayName }) }),
-        onError: () => setProviderMessage({ type: 'error', text: t(AI_CONSENT_KEYS.failed) }),
-      },
-    );
-  };
-
   const copyToClipboard = async (text: string) => {
     await navigator.clipboard.writeText(text);
     setCopied(true);
@@ -665,12 +649,10 @@ export default function UserSettings({
                       provider={provider}
                       importsOverview={importsOverview}
                       isConnecting={providerConnect.connectingProvider === provider.provider}
-                      aiConsentPending={aiConsent.isPending}
                       onConnect={() => providerConnect.connect(provider)}
                       onAddHistory={() => providerConnect.openHistorySignIn(provider)}
                       onDisconnect={() => setProviderToDisconnect({ id: provider.provider, name: provider.display_name })}
                       onLinkKey={() => providerConnect.openKeyForm(provider)}
-                      onWithdrawAiConsent={() => handleWithdrawAiConsent(provider.provider, provider.display_name)}
                     />
                   ))}
                 </div>

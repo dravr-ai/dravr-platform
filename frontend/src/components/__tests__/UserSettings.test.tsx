@@ -1269,26 +1269,17 @@ describe('UserSettings Component', () => {
       expect(screen.queryByTestId('provider-authorization-owed-whoop')).not.toBeInTheDocument();
     });
 
-    it('withdraws the consent to AI use in one tap and keeps the connection', async () => {
+    // The consent to AI use is withdrawn from the privacy settings' switch,
+    // never from the connection row (JF 2026-12-08): the row offers only the
+    // connection's own actions, whatever the consent.
+    it('offers no AI withdrawal on a connection row, consent given or not', async () => {
       getProvidersStatus.mockResolvedValue({ providers: [{ ...whoopCard(false), ai_consent: true }] });
-      const user = userEvent.setup();
-      await act(async () => {
-        renderUserSettings({ initialTab: 'connections', hideTabNav: true });
-      });
-
-      await user.click(await screen.findByTestId('provider-ai-consent-withdraw-whoop'));
-      expect(withdrawAiConsent).toHaveBeenCalledWith('whoop');
-      expect(disconnectProvider).not.toHaveBeenCalled();
-      expect(await screen.findByText('AI use withdrawn. Your agent no longer reads WHOOP data.')).toBeInTheDocument();
-    });
-
-    it('offers no withdrawal for a provider that asks no AI consent', async () => {
-      getProvidersStatus.mockResolvedValue({ providers: [whoopCard(false)] });
       await act(async () => {
         renderUserSettings({ initialTab: 'connections', hideTabNav: true });
       });
       expect(await screen.findByTestId('provider-disconnect-whoop')).toBeInTheDocument();
       expect(screen.queryByTestId('provider-ai-consent-withdraw-whoop')).not.toBeInTheDocument();
+      expect(screen.queryByText('Withdraw AI use')).not.toBeInTheDocument();
     });
   });
 

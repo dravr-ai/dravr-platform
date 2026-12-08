@@ -315,7 +315,7 @@ export function syncAuthorizationOwed(
 
 /**
  * The catalogue keys of the consent-to-AI-use controls the web app shows in
- * the privacy settings and on the connection card (carnet#726).
+ * the privacy settings and in the chat's consent card (carnet#726, carnet#1968).
  * `relayedThrough` captions the switch of a provider that is not connected
  * but whose recordings reach Dravr through connected services (`relayed_by`,
  * carnet#1953), so the athlete sees why the switch is there.
@@ -324,7 +324,6 @@ export const AI_CONSENT_KEYS = {
   title: 'providers.aiConsent.title',
   blurb: 'providers.aiConsent.blurb',
   label: 'providers.aiConsent.label',
-  withdraw: 'providers.aiConsent.withdraw',
   withdrawn: 'providers.aiConsent.withdrawn',
   allowed: 'providers.aiConsent.allowed',
   failed: 'providers.aiConsent.failed',
