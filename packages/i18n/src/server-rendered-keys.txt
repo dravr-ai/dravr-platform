@@ -1080,7 +1080,6 @@ persona.summary.casual
 persona.summary.enthusiast
 persona.summary.power_athlete
 platform_post.activity_landed.light_prompt
-platform_post.activity_landed.prompt
 platform_post.announcement.workout_credit
 platform_post.baseline_nudge.close
 platform_post.baseline_nudge.days
