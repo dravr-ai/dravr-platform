@@ -37,7 +37,7 @@ use std::time::Duration;
 use dravr_tronc::dates::Timestamp;
 use dravr_tronc::http_client::describe_request_error;
 use dravr_tronc::iam::GoogleKeySet;
-use jsonwebtoken::{Algorithm, Header, Validation};
+use jsonwebtoken::{Algorithm, Validation};
 use pierre_core::constant_time::secrets_equal;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::http_client::api_inner_client;
@@ -384,16 +384,15 @@ impl AppleOidcClient {
     ///
     /// Returns an internal error when the key fails to sign.
     pub fn client_secret(&self, now: i64) -> AppResult<String> {
-        let mut header = Header::new(Algorithm::ES256);
-        header.kid = Some(self.config.key_id.clone());
+        let key = self.config.key();
         let claims = ClientSecretClaims {
-            iss: &self.config.team_id,
+            iss: key.team_id(),
             iat: now,
             exp: now.saturating_add(CLIENT_SECRET_TTL_SECS),
             aud: CLIENT_SECRET_AUDIENCE,
             sub: &self.config.services_id,
         };
-        jsonwebtoken::encode(&header, &claims, self.config.signing_key())
+        key.sign(&claims)
             .map_err(|e| AppError::internal(format!("Sign in with Apple client secret: {e}")))
     }
 

@@ -1,18 +1,13 @@
 // ABOUTME: The Sign in with Apple Services ID the hosted authorization server signs athletes in through
-// ABOUTME: Read from APPLE_SIGN_IN_*; the .p8 key is proven at load, and Debug fingerprints it, never prints it
+// ABOUTME: Read from APPLE_SIGN_IN_*; the .p8 key loads through tronc's AppleP8Key, proven to sign at load
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
 use std::env;
-use std::fmt;
 
-use jsonwebtoken::{Algorithm, EncodingKey, Header};
-use secrecy::{ExposeSecret, SecretString};
-use serde_json::json;
+use dravr_tronc::apple::{AppleKeyError, AppleP8Key};
 use tracing::error;
-
-use super::oauth::secret_fingerprint;
 
 /// Apple's authorization endpoint, where the athlete signs in with Apple.
 pub const APPLE_AUTHORIZATION_ENDPOINT: &str = "https://appleid.apple.com/auth/authorize";
@@ -35,19 +30,14 @@ pub const APPLE_ISSUER: &str = "https://appleid.apple.com";
 /// page, and the key that authenticates it.
 ///
 /// The endpoints default to Apple's own; a test points them at a local stand-in.
-#[derive(Clone)]
+/// `Debug` names the key by its ids, length and fingerprint, never by its text.
+#[derive(Clone, Debug)]
 pub struct AppleSignInConfig {
     /// The Services ID (Apple's `client_id`, also the ID token audience)
     pub services_id: String,
-    /// The Apple Developer Team ID, the client secret's issuer
-    pub team_id: String,
-    /// The id of the Sign in with Apple key, the client secret's `kid`
-    pub key_id: String,
-    /// The key itself (the `.p8` PEM), read only for its length and
-    /// fingerprint in log lines
-    private_key: SecretString,
-    /// The key, parsed and proven to sign once at load
-    signing_key: EncodingKey,
+    /// The Sign in with Apple key, with the Team ID that issues the client
+    /// secret and the key id it names as `kid`, proven to sign at load
+    key: AppleP8Key,
     /// Where the athlete is sent to sign in with Apple
     pub authorization_endpoint: String,
     /// Where the authorization code is exchanged
@@ -104,25 +94,30 @@ impl AppleSignInConfig {
         private_key: Option<&str>,
     ) -> Option<Self> {
         let services_id = present(services_id)?;
-        let team_id = present(team_id)?;
-        let key_id = present(key_id)?;
-        let private_key = present(private_key)?.replace("\\n", "\n");
-
-        let Some(signing_key) = proven_signing_key(&private_key) else {
-            error!(
+        let key = match AppleP8Key::from_pem(
+            team_id.unwrap_or_default(),
+            key_id.unwrap_or_default(),
+            private_key.unwrap_or_default(),
+        ) {
+            Ok(key) => key,
+            Err(AppleKeyError::NotAnEs256Key {
                 key_id,
-                key_length = private_key.len(),
-                key_fingerprint = %secret_fingerprint(&private_key),
-                "APPLE_SIGN_IN_PRIVATE_KEY is not an ES256 private key that signs; Sign in with Apple stays off"
-            );
-            return None;
+                key_length,
+                key_fingerprint,
+            }) => {
+                error!(
+                    key_id = %key_id,
+                    key_length,
+                    key_fingerprint = %key_fingerprint,
+                    "APPLE_SIGN_IN_PRIVATE_KEY is not an ES256 private key that signs; Sign in with Apple stays off"
+                );
+                return None;
+            }
+            Err(_) => return None,
         };
         Some(Self {
             services_id: services_id.to_owned(),
-            team_id: team_id.to_owned(),
-            key_id: key_id.to_owned(),
-            private_key: SecretString::from(private_key),
-            signing_key,
+            key,
             authorization_endpoint: APPLE_AUTHORIZATION_ENDPOINT.to_owned(),
             token_endpoint: APPLE_TOKEN_ENDPOINT.to_owned(),
             revocation_endpoint: APPLE_REVOCATION_ENDPOINT.to_owned(),
@@ -132,54 +127,17 @@ impl AppleSignInConfig {
         })
     }
 
-    /// The key that signs the client secret.
+    /// The Sign in with Apple key: it signs the client secret, and names
+    /// its Team ID, key id, length and fingerprint for log lines.
     #[must_use]
-    pub const fn signing_key(&self) -> &EncodingKey {
-        &self.signing_key
-    }
-
-    /// The length of the key, for spotting a truncated one in a log line.
-    #[must_use]
-    pub fn key_length(&self) -> usize {
-        self.private_key.expose_secret().len()
-    }
-
-    /// The first 8 hex characters of the key's SHA-256, for telling deployed
-    /// keys apart in a log line.
-    #[must_use]
-    pub fn key_fingerprint(&self) -> String {
-        secret_fingerprint(self.private_key.expose_secret())
+    pub const fn key(&self) -> &AppleP8Key {
+        &self.key
     }
 }
 
 /// `value` trimmed, unless it is absent or blank.
 fn present(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|v| !v.is_empty())
-}
-
-/// `pem` parsed as an EC private key, when it signs an ES256 token.
-fn proven_signing_key(pem: &str) -> Option<EncodingKey> {
-    let key = EncodingKey::from_ec_pem(pem.as_bytes()).ok()?;
-    jsonwebtoken::encode(&Header::new(Algorithm::ES256), &json!({}), &key).ok()?;
-    Some(key)
-}
-
-impl fmt::Debug for AppleSignInConfig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("AppleSignInConfig")
-            .field("services_id", &self.services_id)
-            .field("team_id", &self.team_id)
-            .field("key_id", &self.key_id)
-            .field("key_length", &self.key_length())
-            .field("key_fingerprint", &self.key_fingerprint())
-            .field("authorization_endpoint", &self.authorization_endpoint)
-            .field("token_endpoint", &self.token_endpoint)
-            .field("revocation_endpoint", &self.revocation_endpoint)
-            .field("jwks_url", &self.jwks_url)
-            .field("issuer", &self.issuer)
-            .field("app_id", &self.app_id)
-            .finish_non_exhaustive()
-    }
 }
 
 #[cfg(test)]
@@ -247,7 +205,7 @@ mod tests {
         let printed = format!("{loaded:?}");
         let body = key.lines().nth(1).unwrap();
         assert!(!printed.contains(body), "{printed}");
-        assert!(printed.contains(&loaded.key_fingerprint()), "{printed}");
+        assert!(printed.contains(loaded.key().fingerprint()), "{printed}");
         assert!(printed.contains("KEY1234567"), "{printed}");
     }
 }

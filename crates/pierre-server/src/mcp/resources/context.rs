@@ -384,10 +384,10 @@ impl ServerContext {
         }
         info!(
             services_id = %apple.services_id,
-            team_id = %apple.team_id,
-            key_id = %apple.key_id,
-            key_length = apple.key_length(),
-            key_fingerprint = %apple.key_fingerprint(),
+            team_id = %apple.key().team_id(),
+            key_id = %apple.key().key_id(),
+            key_length = apple.key().key_length(),
+            key_fingerprint = %apple.key().fingerprint(),
             redirect_uri = %apple_callback_url(&oauth2_server.issuer_url),
             "Apple sign-in on the OAuth login page: enabled"
         );

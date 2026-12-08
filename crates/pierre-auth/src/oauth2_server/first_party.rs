@@ -48,10 +48,29 @@ pub const MOBILE_CLIENT_ID: &str = "dravr-mobile";
 /// asks for it on every sign-in; the web app never does.
 pub const OFFLINE_ACCESS_SCOPE: &str = OFFLINE_ACCESS;
 
+/// The literal behind [`MOBILE_TEAM_ID`], a macro so `concat!` can compose it.
+macro_rules! mobile_team_id {
+    () => {
+        "RGDD7MLAK7"
+    };
+}
+
+/// The literal behind [`MOBILE_BUNDLE_ID`], a macro so `concat!` can compose it.
+macro_rules! mobile_bundle_id {
+    () => {
+        "ai.dravr.app"
+    };
+}
+
+/// The Apple Developer Team ID dravr-ios signs Dravr's iOS app with.
+pub const MOBILE_TEAM_ID: &str = mobile_team_id!();
+
+/// The bundle id of Dravr's iOS app, the APNs topic its pushes are sent to.
+pub const MOBILE_BUNDLE_ID: &str = mobile_bundle_id!();
+
 /// The App Attest app id of Dravr's iOS app: its Apple Team ID and bundle
 /// id, which every attestation and assertion it signs names (carnet#810).
-/// The Team ID is the one dravr-ios signs the app with.
-pub const MOBILE_APP_ATTEST_APP_ID: &str = "RGDD7MLAK7.ai.dravr.app";
+pub const MOBILE_APP_ATTEST_APP_ID: &str = concat!(mobile_team_id!(), ".", mobile_bundle_id!());
 
 /// The path both apps receive their authorization code on.
 pub const CALLBACK_PATH: &str = "/auth/callback";
@@ -257,6 +276,16 @@ mod tests {
         assert!(
             !policy.accepts(WEB_CLIENT_ID, "https://evil.run.app/auth/callback"),
             "bug: an origin nobody configured is accepted for the web app"
+        );
+    }
+
+    #[test]
+    fn the_app_attest_app_id_is_the_team_id_and_the_bundle_id() {
+        // Wire value: Apple names this app id in every attestation and
+        // assertion the signed iOS app makes, so it is pinned literally.
+        assert_eq!(
+            MOBILE_APP_ATTEST_APP_ID, "RGDD7MLAK7.ai.dravr.app",
+            "bug: the App Attest app id no longer matches the one the iOS app is signed with"
         );
     }
 }

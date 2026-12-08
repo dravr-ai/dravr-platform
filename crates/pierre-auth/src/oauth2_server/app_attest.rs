@@ -437,6 +437,8 @@ mod tests {
     use ring::rand::SystemRandom;
     use ring::signature::{EcdsaKeyPair, KeyPair as _, ECDSA_P256_SHA256_ASN1_SIGNING};
 
+    use crate::oauth2_server::first_party::MOBILE_APP_ATTEST_APP_ID;
+
     /// A real attestation from an iPhone, published with the MIT-licensed
     /// `appattest-rs` crate's examples: app `762U5G7236.network.gandalf.connect`,
     /// production service, credential certificate valid 2024-06-29 to 2025-01-24.
@@ -446,7 +448,7 @@ mod tests {
     const ATTESTATION_CHALLENGE: &str = "2f04f0ba-aa3a-42e4-8de1-7625c929faae";
 
     /// The app id the synthetic assertions below are made for.
-    const DRAVR_APP_ID: &str = "RGDD7MLAK7.ai.dravr.app";
+    const DRAVR_APP_ID: &str = MOBILE_APP_ATTEST_APP_ID;
 
     /// A Secure Enclave stand-in: a P-256 key that signs assertions the way
     /// Apple specifies them, `ECDSA-SHA256(SHA-256(authenticatorData ‖
