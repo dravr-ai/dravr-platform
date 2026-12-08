@@ -24,16 +24,18 @@ use crate::constants::legal::{
     PRIVACY_ACCEPTANCE_VERSION, PRIVACY_URL, TERMS_ACCEPTANCE_VERSION, TERMS_URL,
 };
 
-/// `details.action` on a refusal that an acceptance answers: a stale version
-/// on a form, an unconfirmed age, or a credential refused because its
-/// account has no acceptance in force. A client matches it to show the
-/// accept screen again with the current versions.
+/// `details.action` on a refusal that an acceptance answers.
+///
+/// A stale version on a form, an unconfirmed age, or a credential refused
+/// because its account has no acceptance in force. A client matches it to
+/// show the accept screen again with the current versions.
 pub const LEGAL_ACCEPTANCE_ACTION: &str = "accept_legal_terms";
 
-/// The reason a third-party client is given when its account has no
-/// acceptance in force: the `error_description` of the `/mcp` challenge and
-/// the `reason` `/oauth2/validate-and-refresh` answers. Frozen: the SDK
-/// bridge matches it to tell the person to accept the Terms.
+/// The reason a third-party client is given when its account has no acceptance in force.
+///
+/// The `error_description` of the `/mcp` challenge and the `reason`
+/// `/oauth2/validate-and-refresh` answers. Frozen: the SDK bridge matches it
+/// to tell the person to accept the Terms.
 pub const TERMS_NOT_ACCEPTED_REASON: &str = "terms_not_accepted";
 
 /// Where an acceptance was given.

@@ -11,12 +11,12 @@ use pierre_database::RepositoryRegistry;
 use pierre_services::legal_acceptance::seed_legal_acceptance;
 use uuid::Uuid;
 
-/// Record `user_id`'s acceptance of the current Terms of Service and Privacy
-/// Policy, as the server does for an account it seeds
-/// ([`seed_legal_acceptance`]): what a test
-/// whose account presents an API key, a personal MCP token or an OAuth grant
-/// needs, since the legal gate refuses those for an account that never
-/// accepted (carnet#1081).
+/// Record `user_id`'s acceptance of the current Terms and Privacy Policy.
+///
+/// As the server does for an account it seeds ([`seed_legal_acceptance`]):
+/// what a test whose account presents an API key, a personal MCP token or an
+/// OAuth grant needs, since the legal gate refuses those for an account that
+/// never accepted (carnet#1081).
 ///
 /// # Errors
 ///

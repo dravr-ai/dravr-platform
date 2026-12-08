@@ -34,11 +34,13 @@ pub const TERMS_ACCEPTANCE_VERSION: &str = "2026-11-06";
 /// must have accepted: the page's "Updated" date.
 pub const PRIVACY_ACCEPTANCE_VERSION: &str = "2026-11-23";
 
-/// The day, `YYYY-MM-DD` in UTC, from which an account must have accepted
-/// [`TERMS_ACCEPTANCE_VERSION`] and [`PRIVACY_ACCEPTANCE_VERSION`] to be
-/// served: before it, an acceptance of [`PREVIOUS_ACCEPTANCE_VERSIONS`] is
-/// still in force. The day the current versions were first required
-/// (carnet#1081 slice 1), since no earlier versions were ever accepted.
+/// The day, `YYYY-MM-DD` in UTC, from which the current versions are required.
+///
+/// From it an account must have accepted [`TERMS_ACCEPTANCE_VERSION`] and
+/// [`PRIVACY_ACCEPTANCE_VERSION`] to be served: before it, an acceptance of
+/// [`PREVIOUS_ACCEPTANCE_VERSIONS`] is still in force. The day the current
+/// versions were first required (carnet#1081 slice 1), since no earlier
+/// versions were ever accepted.
 pub const LEGAL_EFFECTIVE_AT: &str = "2026-12-08";
 
 /// The notice a version bump gives, in days, before its versions block: the
