@@ -446,6 +446,7 @@ pub mod legal_acceptance;
 pub use legal_acceptance::{
     LegalAcceptance, LegalAcceptanceInput, LegalAcceptanceSource, LegalAcceptanceSurface,
     LegalAcceptedVersions, LegalRequirement, LegalStatus, LEGAL_ACCEPTANCE_ACTION,
+    TERMS_NOT_ACCEPTED_REASON,
 };
 
 /// What's New: the product-updates email choice and the posts it announces (carnet#2015, carnet#2016)

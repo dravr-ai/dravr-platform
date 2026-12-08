@@ -10,18 +10,31 @@
 //! act. The standing answer names the versions accepted; an account whose
 //! answer names other versions than [`TERMS_ACCEPTANCE_VERSION`] and
 //! [`PRIVACY_ACCEPTANCE_VERSION`], or that has none, owes an acceptance.
+//!
+//! Owing is not yet blocking: an acceptance of the versions the current ones
+//! replaced stays in force until the requirement's `effective_at`, the notice
+//! a bump gives ([`crate::constants::legal`]). [`LegalStatus::blocking`] is
+//! what the gate refuses on.
 
-use dravr_tronc::dates::Timestamp;
+use dravr_tronc::dates::{CivilDate, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::constants::legal::{
-    MIN_AGE, PRIVACY_ACCEPTANCE_VERSION, PRIVACY_URL, TERMS_ACCEPTANCE_VERSION, TERMS_URL,
+    LegalVersions, LEGAL_EFFECTIVE_AT, MIN_AGE, PREVIOUS_ACCEPTANCE_VERSIONS,
+    PRIVACY_ACCEPTANCE_VERSION, PRIVACY_URL, TERMS_ACCEPTANCE_VERSION, TERMS_URL,
 };
 
 /// `details.action` on a refusal that an acceptance answers: a stale version
-/// on a form, or an unconfirmed age. A client matches it to show the accept
-/// screen again with the current versions.
+/// on a form, an unconfirmed age, or a credential refused because its
+/// account has no acceptance in force. A client matches it to show the
+/// accept screen again with the current versions.
 pub const LEGAL_ACCEPTANCE_ACTION: &str = "accept_legal_terms";
+
+/// The reason a third-party client is given when its account has no
+/// acceptance in force: the `error_description` of the `/mcp` challenge and
+/// the `reason` `/oauth2/validate-and-refresh` answers. Frozen: the SDK
+/// bridge matches it to tell the person to accept the Terms.
+pub const TERMS_NOT_ACCEPTED_REASON: &str = "terms_not_accepted";
 
 /// Where an acceptance was given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -143,12 +156,12 @@ impl LegalAcceptance {
     /// Whether it accepts the current versions of both documents.
     #[must_use]
     pub fn is_current(&self) -> bool {
-        self.terms_version == TERMS_ACCEPTANCE_VERSION
-            && self.privacy_version == PRIVACY_ACCEPTANCE_VERSION
+        LegalRequirement::CURRENT.is_met_by(self)
     }
 }
 
-/// What every account must have accepted, as the clients render it.
+/// What every account must have accepted, as the clients render it, and
+/// from which day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct LegalRequirement {
     /// [`TERMS_ACCEPTANCE_VERSION`]
@@ -161,6 +174,13 @@ pub struct LegalRequirement {
     pub terms_url: &'static str,
     /// [`PRIVACY_URL`]
     pub privacy_url: &'static str,
+    /// [`LEGAL_EFFECTIVE_AT`]: the day, `YYYY-MM-DD` in UTC, from which these
+    /// versions block. Frozen on the wire as `required.effective_at`.
+    pub effective_at: &'static str,
+    /// [`PREVIOUS_ACCEPTANCE_VERSIONS`]: the versions still in force until
+    /// [`Self::effective_at`]. Server-side policy, never sent.
+    #[serde(skip)]
+    pub previous: Option<LegalVersions>,
 }
 
 impl LegalRequirement {
@@ -171,7 +191,36 @@ impl LegalRequirement {
         min_age: MIN_AGE,
         terms_url: TERMS_URL,
         privacy_url: PRIVACY_URL,
+        effective_at: LEGAL_EFFECTIVE_AT,
+        previous: PREVIOUS_ACCEPTANCE_VERSIONS,
     };
+
+    /// Whether `acceptance` names the required versions.
+    #[must_use]
+    pub fn is_met_by(&self, acceptance: &LegalAcceptance) -> bool {
+        acceptance.terms_version == self.terms_version
+            && acceptance.privacy_version == self.privacy_version
+    }
+
+    /// Whether `acceptance` is in force on `today` (UTC): it names the
+    /// required versions, or the previous ones while `today` is before
+    /// [`Self::effective_at`].
+    ///
+    /// An `effective_at` that is no `YYYY-MM-DD` date honours no previous
+    /// acceptance: the gate fails closed.
+    #[must_use]
+    pub fn in_force(&self, acceptance: &LegalAcceptance, today: CivilDate) -> bool {
+        if self.is_met_by(acceptance) {
+            return true;
+        }
+        let names_previous = self.previous.is_some_and(|previous| {
+            acceptance.terms_version == previous.terms_version
+                && acceptance.privacy_version == previous.privacy_version
+        });
+        names_previous
+            && CivilDate::parse_from_str(self.effective_at, "%Y-%m-%d")
+                .is_ok_and(|effective| today < effective)
+    }
 }
 
 /// The versions an account accepted, as the clients read them.
@@ -195,22 +244,43 @@ pub struct LegalStatus {
     /// What the account accepted last; `None` when it never accepted.
     pub accepted: Option<LegalAcceptedVersions>,
     /// Whether the account owes an acceptance: none recorded, or one of
-    /// other versions.
+    /// other versions. The accept screen is shown while it is.
     pub outstanding: bool,
+    /// Whether the account's credentials are refused for it: it owes an
+    /// acceptance and has none in force, the notice period of a bump being
+    /// over or the account never having accepted anything. Frozen on the
+    /// wire as `legal.blocking`.
+    pub blocking: bool,
 }
 
 impl LegalStatus {
-    /// The status of an account whose standing acceptance is `accepted`.
+    /// The status, now, of an account whose standing acceptance is
+    /// `accepted`, under the current requirement.
     #[must_use]
     pub fn of(accepted: Option<&LegalAcceptance>) -> Self {
+        Self::under(LegalRequirement::CURRENT, accepted, Timestamp::now())
+    }
+
+    /// The status at `now` of an account whose standing acceptance is
+    /// `accepted`, under `required`.
+    #[must_use]
+    pub fn under(
+        required: LegalRequirement,
+        accepted: Option<&LegalAcceptance>,
+        now: Timestamp,
+    ) -> Self {
+        let outstanding = !accepted.is_some_and(|acceptance| required.is_met_by(acceptance));
+        let in_force =
+            accepted.is_some_and(|acceptance| required.in_force(acceptance, now.utc_date()));
         Self {
-            required: LegalRequirement::CURRENT,
+            required,
             accepted: accepted.map(|acceptance| LegalAcceptedVersions {
                 terms_version: acceptance.terms_version.clone(),
                 privacy_version: acceptance.privacy_version.clone(),
                 accepted_at: acceptance.accepted_at.to_rfc3339(),
             }),
-            outstanding: !accepted.is_some_and(LegalAcceptance::is_current),
+            outstanding,
+            blocking: outstanding && !in_force,
         }
     }
 }
@@ -227,11 +297,115 @@ mod tests {
         }
     }
 
+    /// A bumped requirement whose previous versions are the current
+    /// constants, blocking from `effective_at`.
+    const fn bumped(effective_at: &'static str) -> LegalRequirement {
+        LegalRequirement {
+            terms_version: "2099-01-01",
+            privacy_version: "2099-01-02",
+            effective_at,
+            previous: Some(LegalVersions {
+                terms_version: TERMS_ACCEPTANCE_VERSION,
+                privacy_version: PRIVACY_ACCEPTANCE_VERSION,
+            }),
+            ..LegalRequirement::CURRENT
+        }
+    }
+
+    fn at(day: &str) -> Timestamp {
+        Timestamp::parse_from_rfc3339(&format!("{day}T12:00:00Z")).expect("a test instant")
+    }
+
     #[test]
     fn an_account_that_never_accepted_owes_it() {
         let status = LegalStatus::of(None);
         assert!(status.outstanding, "bug: no acceptance must be outstanding");
         assert!(status.accepted.is_none(), "bug: nothing was accepted");
+        assert!(status.blocking, "bug: no acceptance is in force");
+    }
+
+    #[test]
+    fn an_account_that_never_accepted_blocks_even_inside_a_notice_window() {
+        let status = LegalStatus::under(bumped("2099-02-01"), None, at("2099-01-15"));
+        assert!(status.outstanding, "bug: nothing was accepted");
+        assert!(
+            status.blocking,
+            "bug: the notice honours an earlier acceptance, not none"
+        );
+    }
+
+    #[test]
+    fn the_previous_versions_stay_in_force_until_effective_at() {
+        let previous = accepted(TERMS_ACCEPTANCE_VERSION, PRIVACY_ACCEPTANCE_VERSION);
+        let required = bumped("2099-02-01");
+        let before = LegalStatus::under(required, Some(&previous), at("2099-01-31"));
+        assert!(before.outstanding, "bug: the new versions are owed");
+        assert!(
+            !before.blocking,
+            "bug: the previous versions are in force before effective_at"
+        );
+        for day in ["2099-02-01", "2099-03-01"] {
+            let after = LegalStatus::under(required, Some(&previous), at(day));
+            assert!(
+                after.blocking,
+                "bug: the previous versions lapse on effective_at: {day}"
+            );
+        }
+    }
+
+    #[test]
+    fn versions_older_than_the_previous_pair_block_inside_the_window() {
+        let older = accepted("2000-01-01", "2000-01-01");
+        let status = LegalStatus::under(bumped("2099-02-01"), Some(&older), at("2099-01-15"));
+        assert!(
+            status.blocking,
+            "bug: only the previous pair is honoured during the notice"
+        );
+    }
+
+    #[test]
+    fn the_required_versions_never_block() {
+        let current = accepted("2099-01-01", "2099-01-02");
+        let status = LegalStatus::under(bumped("2000-01-01"), Some(&current), at("2099-06-01"));
+        assert!(
+            !status.outstanding,
+            "bug: the required versions were accepted"
+        );
+        assert!(!status.blocking, "bug: the required versions block nothing");
+    }
+
+    #[test]
+    fn an_unparseable_effective_at_honours_no_previous_acceptance() {
+        let previous = accepted(TERMS_ACCEPTANCE_VERSION, PRIVACY_ACCEPTANCE_VERSION);
+        let status = LegalStatus::under(bumped("soon"), Some(&previous), at("2000-01-01"));
+        assert!(
+            status.blocking,
+            "bug: a broken effective_at must fail closed"
+        );
+    }
+
+    #[test]
+    fn the_current_effective_at_is_a_date() {
+        assert!(
+            CivilDate::parse_from_str(LegalRequirement::CURRENT.effective_at, "%Y-%m-%d").is_ok(),
+            "bug: LEGAL_EFFECTIVE_AT must be YYYY-MM-DD"
+        );
+    }
+
+    #[test]
+    fn the_wire_names_effective_at_and_blocking_but_not_the_previous_pair() {
+        let status = serde_json::to_value(LegalStatus::under(
+            bumped("2099-02-01"),
+            None,
+            at("2099-01-15"),
+        ))
+        .expect("serializes");
+        assert_eq!(status["required"]["effective_at"], "2099-02-01");
+        assert_eq!(status["blocking"], true);
+        assert!(
+            status["required"].get("previous").is_none(),
+            "bug: the previous pair is server-side policy: {status}"
+        );
     }
 
     #[test]
@@ -242,6 +416,7 @@ mod tests {
             !status.outstanding,
             "bug: the current versions were accepted"
         );
+        assert!(!status.blocking, "bug: the current versions block nothing");
         assert_eq!(
             status.accepted.map(|a| a.terms_version).as_deref(),
             Some(TERMS_ACCEPTANCE_VERSION),
@@ -255,9 +430,14 @@ mod tests {
             accepted("2000-01-01", PRIVACY_ACCEPTANCE_VERSION),
             accepted(TERMS_ACCEPTANCE_VERSION, "2000-01-01"),
         ] {
+            let status = LegalStatus::of(Some(&stale));
             assert!(
-                LegalStatus::of(Some(&stale)).outstanding,
+                status.outstanding,
                 "bug: a stale version must be asked again: {stale:?}"
+            );
+            assert!(
+                status.blocking,
+                "bug: with no previous pair a stale version is in force nowhere: {stale:?}"
             );
         }
     }

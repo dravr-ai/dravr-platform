@@ -38,7 +38,9 @@ use pierre_auth::dto::auth::LoginRequest;
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
 use pierre_auth::oauth2_server::models::ClientRegistrationRequest;
 use pierre_auth::security::cookies::auth_cookie_name;
-use pierre_core::constants::legal::{PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION};
+use pierre_core::constants::legal::{
+    LEGAL_EFFECTIVE_AT, PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION,
+};
 use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
 use pierre_core::models::{
     LegalAcceptanceSource, LegalAcceptanceSurface, User, UserStatus, LEGAL_ACCEPTANCE_ACTION,
@@ -296,6 +298,7 @@ async fn a_sign_up_without_the_box_records_nothing_and_owes_it() {
     );
     let legal = signed_in_legal(&resources, email, PASSWORD).await;
     assert_eq!(legal["outstanding"], true, "{legal}");
+    assert_eq!(legal["blocking"], true, "{legal}");
     assert_eq!(legal["accepted"], Value::Null, "{legal}");
     assert_eq!(
         legal["required"],
@@ -305,6 +308,7 @@ async fn a_sign_up_without_the_box_records_nothing_and_owes_it() {
             "min_age": 16,
             "terms_url": "https://dravr.ai/terms",
             "privacy_url": "https://dravr.ai/privacy",
+            "effective_at": LEGAL_EFFECTIVE_AT,
         }),
         "{legal}"
     );

@@ -369,6 +369,12 @@ export interface LegalRequirement {
   min_age: number;
   terms_url: string;
   privacy_url: string;
+  /**
+   * The day (`YYYY-MM-DD`, UTC) from which these versions block: until then
+   * an acceptance of the versions they replaced stays in force (the notice a
+   * version bump gives).
+   */
+  effective_at: string;
 }
 
 /** The versions an account accepted last, and when (RFC 3339). */
@@ -388,6 +394,12 @@ export interface LegalStatus {
   /** `null` when the account never accepted. */
   accepted: LegalAcceptedVersions | null;
   outstanding: boolean;
+  /**
+   * True when the account's credentials are refused for it: it owes an
+   * acceptance and none is in force (never accepted, or the notice of a
+   * version bump has run out).
+   */
+  blocking: boolean;
 }
 
 /**

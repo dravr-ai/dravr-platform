@@ -13,6 +13,16 @@
 //! accept screen is on every surface: the web app, the hosted sign-in pages
 //! iOS and the MCP clients use, and the messaging link page.
 //!
+//! **A bump gives notice before it blocks.** Asking is not refusing: an
+//! account that owes the new versions is shown the accept screen at once,
+//! but the gate refuses its credentials only from [`LEGAL_EFFECTIVE_AT`].
+//! Until that day an acceptance of the versions the bump replaced
+//! ([`PREVIOUS_ACCEPTANCE_VERSIONS`]) stays in force. A bump therefore moves
+//! three constants together: the two versions, the previous pair (set to the
+//! versions being replaced), and [`LEGAL_EFFECTIVE_AT`], at least
+//! [`LEGAL_NOTICE_DAYS`] after the bump ships. An account that never accepted
+//! any version has no acceptance in force and is refused from the start.
+//!
 //! The values are persisted: every acceptance row and receipt carries the
 //! versions it was given under.
 
@@ -23,6 +33,31 @@ pub const TERMS_ACCEPTANCE_VERSION: &str = "2026-11-06";
 /// The version of the Privacy Policy (<https://dravr.ai/privacy>) an account
 /// must have accepted: the page's "Updated" date.
 pub const PRIVACY_ACCEPTANCE_VERSION: &str = "2026-11-23";
+
+/// The day, `YYYY-MM-DD` in UTC, from which an account must have accepted
+/// [`TERMS_ACCEPTANCE_VERSION`] and [`PRIVACY_ACCEPTANCE_VERSION`] to be
+/// served: before it, an acceptance of [`PREVIOUS_ACCEPTANCE_VERSIONS`] is
+/// still in force. The day the current versions were first required
+/// (carnet#1081 slice 1), since no earlier versions were ever accepted.
+pub const LEGAL_EFFECTIVE_AT: &str = "2026-12-08";
+
+/// The notice a version bump gives, in days, before its versions block: the
+/// least gap between the bump shipping and its [`LEGAL_EFFECTIVE_AT`].
+pub const LEGAL_NOTICE_DAYS: u32 = 30;
+
+/// A pair of legal versions an account may have accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LegalVersions {
+    /// The Terms of Service version.
+    pub terms_version: &'static str,
+    /// The Privacy Policy version.
+    pub privacy_version: &'static str,
+}
+
+/// The versions the current ones replaced, whose acceptance stays in force
+/// until [`LEGAL_EFFECTIVE_AT`]; `None` while the current versions are the
+/// first ever required.
+pub const PREVIOUS_ACCEPTANCE_VERSIONS: Option<LegalVersions> = None;
 
 /// The minimum age to use Dravr, which both legal pages state and every
 /// acceptance confirms.

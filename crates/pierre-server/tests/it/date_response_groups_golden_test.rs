@@ -23,7 +23,9 @@
 use axum::http::StatusCode;
 use axum::Router;
 use pierre_a2a::ClientRegistrationRequest;
-use pierre_core::constants::legal::{PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION};
+use pierre_core::constants::legal::{
+    LEGAL_EFFECTIVE_AT, PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION,
+};
 use pierre_core::permissions::UserRole;
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use serde_json::{json, Value};
@@ -244,12 +246,14 @@ async fn the_session_and_a_registered_a2a_client_answer_their_accounts_instants(
 
     let (status, session) = send(app.clone(), get("/api/auth/session", &account.token)).await;
     assert_eq!(status, StatusCode::OK, "{session}");
-    // The legal versions are named by the date of the page they version: an
-    // identifier, never an instant, compared as the constants (carnet#1081).
+    // The legal versions are named by the date of the page they version, and
+    // the notice ends on a civil date: identifiers, never instants, compared
+    // as the constants (carnet#1081).
     assert_eq!(
         dates_in(&session),
         table(&[
             ("/user/created_at", "2026-08-02T10:00:00.250125+00:00"),
+            ("/user/legal/required/effective_at", LEGAL_EFFECTIVE_AT),
             (
                 "/user/legal/required/privacy_version",
                 PRIVACY_ACCEPTANCE_VERSION

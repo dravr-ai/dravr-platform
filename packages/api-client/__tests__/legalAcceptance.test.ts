@@ -16,6 +16,7 @@ const STATUS: LegalStatus = {
     min_age: 16,
     terms_url: 'https://dravr.ai/terms',
     privacy_url: 'https://dravr.ai/privacy',
+    effective_at: '2026-12-08',
   },
   accepted: {
     terms_version: '2026-11-06',
@@ -23,6 +24,7 @@ const STATUS: LegalStatus = {
     accepted_at: '2026-12-07T12:00:00+00:00',
   },
   outstanding: false,
+  blocking: false,
 };
 
 describe('user domain — acceptLegal', () => {

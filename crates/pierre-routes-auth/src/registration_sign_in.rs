@@ -26,7 +26,6 @@ use pierre_auth::dto::auth::{RegisterResponse, RegistrationActivation};
 use pierre_auth::oauth2_server::first_party::is_first_party;
 use pierre_auth::oauth2_server::models::AuthorizeRequest;
 use pierre_core::redaction::redact_url;
-use pierre_services::legal_acceptance::outstanding_legal;
 use serde::Serialize;
 use tracing::warn;
 use uuid::Uuid;
@@ -98,7 +97,13 @@ pub(crate) async fn registration_sign_in_code(
 /// accept page asks before a code is issued (carnet#1081). Read from the
 /// store, never from the request, so only what was recorded counts.
 async fn legal_accepted(resources: &AuthRoutesContext, user_id: Uuid) -> bool {
-    match outstanding_legal(resources.data.repos(), user_id).await {
+    match resources
+        .data
+        .repos()
+        .legal_acceptances
+        .outstanding_legal(user_id)
+        .await
+    {
         Ok(None) => true,
         Ok(Some(_)) => {
             warn!(%user_id, "Registration sign-in skipped: no stored legal acceptance");

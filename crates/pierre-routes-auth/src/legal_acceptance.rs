@@ -24,7 +24,7 @@ use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
     LegalAcceptanceInput, LegalAcceptanceSource, LegalAcceptanceSurface, LegalStatus,
 };
-use pierre_services::legal_acceptance::{legal_status, record_legal_acceptance};
+use pierre_services::legal_acceptance::record_legal_acceptance;
 
 use crate::pending_session::session_account;
 use crate::AuthRoutesContext;
@@ -69,5 +69,11 @@ pub(crate) async fn handle_accept_legal(
         body.surface,
     )
     .await?;
-    Ok(Json(legal_status(&resources.repos, user.id).await?))
+    Ok(Json(
+        resources
+            .repos
+            .legal_acceptances
+            .legal_status(user.id)
+            .await?,
+    ))
 }

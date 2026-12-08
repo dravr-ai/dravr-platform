@@ -20,13 +20,19 @@
 //! Neither table carries a `tenant_id`: every statement is scoped by
 //! `user_id`, since the acceptance is the person's whichever tenant they are
 //! signed in to.
+//!
+//! [`LegalAcceptanceRepository::legal_status`] is the read every surface
+//! shares: the session payload, the accept screens and the gate that refuses
+//! a credential whose account has no acceptance in force.
 
 use std::fmt::Display;
 
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{LegalAcceptance, LegalAcceptanceSource, LegalAcceptanceSurface};
+use pierre_core::models::{
+    LegalAcceptance, LegalAcceptanceSource, LegalAcceptanceSurface, LegalRequirement, LegalStatus,
+};
 use sqlx::{ColumnIndex, Decode, Row, Type};
 use uuid::Uuid;
 
@@ -35,6 +41,41 @@ use uuid::Uuid;
 pub trait LegalAcceptanceRepository: Send + Sync {
     /// The person's standing acceptance, or `None` when they never accepted.
     async fn get_legal_acceptance(&self, user_id: Uuid) -> AppResult<Option<LegalAcceptance>>;
+
+    /// The person's legal status now under the current requirement, as the
+    /// session and sign-in responses carry it and the gate reads it.
+    ///
+    /// # Errors
+    /// Returns an error when the acceptance cannot be read.
+    async fn legal_status(&self, user_id: Uuid) -> AppResult<LegalStatus> {
+        self.legal_status_under(user_id, LegalRequirement::CURRENT, Timestamp::now())
+            .await
+    }
+
+    /// The person's legal status at `now` under `required`.
+    ///
+    /// # Errors
+    /// Returns an error when the acceptance cannot be read.
+    async fn legal_status_under(
+        &self,
+        user_id: Uuid,
+        required: LegalRequirement,
+        now: Timestamp,
+    ) -> AppResult<LegalStatus> {
+        let accepted = self.get_legal_acceptance(user_id).await?;
+        Ok(LegalStatus::under(required, accepted.as_ref(), now))
+    }
+
+    /// What the person must still accept: the current requirement when they
+    /// never accepted or accepted other versions, `None` when they accepted
+    /// the current ones.
+    ///
+    /// # Errors
+    /// Returns an error when the acceptance cannot be read.
+    async fn outstanding_legal(&self, user_id: Uuid) -> AppResult<Option<LegalRequirement>> {
+        let status = self.legal_status(user_id).await?;
+        Ok(status.outstanding.then_some(status.required))
+    }
 
     /// Store the acceptance of `terms_version` and `privacy_version` with the
     /// 16+ confirmation, replacing any earlier one, and append its receipt,
