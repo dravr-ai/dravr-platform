@@ -1,5 +1,5 @@
 // ABOUTME: `pierre-cli deletion` — verify the account-deletion receipt chain and its signed anchor, and list or clear tombstones
-// ABOUTME: The chain is recomputed and the anchor's note checked here, never taken on the server's word
+// ABOUTME: The chain is recomputed, the anchor's leaf proven in the signed tree and its note checked here, never taken on the server's word
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -22,10 +22,12 @@
 //! band (`--pin`, `--pin-did`, `--pin-fingerprint`); with no pin it is read
 //! from the server's `/.well-known/did.json`, and the result is graded
 //! "integrity only, not authenticity" (`checkpoint_verify`).
-//! LIMITATION(registre#2044): that the anchor's leaf is in the signed tree is
-//! not checked: a checkpoint appends the anchor's leaf at the size of the
-//! checkpoint before it, and neither that index nor the leaf's inclusion path
-//! is in the anchor row the admin API serves.
+//!
+//! The anchor's leaf is proven in that signed tree (carnet#2044). The server
+//! serves the leaf's index and audit path beside the anchor, and the leaf is
+//! recomputed here from the anchored receipt and checked against the tree
+//! size and head the note states (`verify_anchor_inclusion`). A path that
+//! does not verify, and an anchor served with no path, both fail.
 //!
 //! `tombstones` lists the import tombstones deleted accounts left, and
 //! `clear-tombstone` clears one as the admin, when the person who holds
@@ -36,6 +38,7 @@ use pierre_core::errors::{AppError, AppResult};
 use pierre_database::repositories::{
     verify_receipt_chain, ChainVerification, DeletionReceipt, ImportTombstone, ReceiptAnchor,
 };
+use pierre_services::receipt_anchor::{verify_anchor_inclusion, AnchorInclusion};
 use secrecy::SecretString;
 use serde::Deserialize;
 use serde_json::Value;
@@ -55,7 +58,7 @@ const RECEIPT_PAGE: usize = 1000;
 #[non_exhaustive]
 #[derive(Subcommand)]
 pub(crate) enum DeletionCommand {
-    /// Recompute the whole deletion receipt chain and report its first broken link, then check the signed note of its anchor (super-admin)
+    /// Recompute the whole deletion receipt chain and report its first broken link, then prove its anchor in the signed tree and check that tree's note (super-admin)
     VerifyReceipts {
         /// Server base URL (defaults to the cached login)
         #[arg(long, env = "PIERRE_SERVER")]
@@ -109,9 +112,9 @@ pub(crate) enum DeletionCommand {
 ///
 /// Returns the client's error when a call fails, an external-service error
 /// for an answer of an unexpected shape, an internal error naming the first
-/// broken link when the chain does not verify or why the anchor's note
-/// fails, and an invalid-input error for a malformed pin or a clear not
-/// confirmed with `--yes`.
+/// broken link when the chain does not verify, or why the anchor's leaf is
+/// not proven in the signed tree or its note fails, and an invalid-input
+/// error for a malformed pin or a clear not confirmed with `--yes`.
 pub(crate) async fn dispatch(command: DeletionCommand) -> AppResult<()> {
     match command {
         DeletionCommand::VerifyReceipts {
@@ -169,7 +172,8 @@ pub(crate) async fn dispatch(command: DeletionCommand) -> AppResult<()> {
 }
 
 /// `verify-receipts`: recompute the chain, check that the anchored receipt
-/// is the chain's own, and grade the anchor's signed note.
+/// is the chain's own and its leaf is in the signed tree, and grade the
+/// anchor's signed note.
 ///
 /// # Errors
 ///
@@ -181,13 +185,17 @@ async fn verify_receipts(
 ) -> AppResult<()> {
     let pins = Pins::from_args(pins)?;
     let client = admin_client(server, token)?;
-    let (receipts, anchor) = fetch_receipts(&client).await?;
+    let (receipts, anchor, inclusion) = fetch_receipts(&client).await?;
     let verification = verify_receipt_chain(&receipts);
     for line in verification_lines(&verification) {
         println!("{line}");
     }
     let anchored = anchor_lines(anchor.as_ref(), &receipts);
     for line in &anchored.lines {
+        println!("{line}");
+    }
+    let included = inclusion_lines(anchor.as_ref(), inclusion.as_ref());
+    for line in &included.lines {
         println!("{line}");
     }
     let mut note_fault = None;
@@ -209,11 +217,14 @@ async fn verify_receipts(
     if let Some(fault) = anchored.fault {
         return Err(AppError::internal(fault));
     }
-    note_fault.map_or(Ok(()), |why| {
-        Err(AppError::internal(format!(
+    if let Some(why) = note_fault {
+        return Err(AppError::internal(format!(
             "the anchor's signed checkpoint note fails: {why}"
-        )))
-    })
+        )));
+    }
+    included
+        .fault
+        .map_or(Ok(()), |fault| Err(AppError::internal(fault)))
 }
 
 /// The grade of `anchor`'s signed note under `pins`, reading the server's
@@ -265,12 +276,18 @@ fn note_lines(grade: &Grade, pins: &Pins) -> Vec<String> {
     lines
 }
 
-/// Every receipt, page after page, in `seq` order, and the newest anchor.
+/// Every receipt, page after page, in `seq` order, the newest anchor, and
+/// its leaf's audit path, which the first page carries.
 async fn fetch_receipts(
     client: &RemoteClient,
-) -> AppResult<(Vec<DeletionReceipt>, Option<ReceiptAnchor>)> {
+) -> AppResult<(
+    Vec<DeletionReceipt>,
+    Option<ReceiptAnchor>,
+    Option<AnchorInclusion>,
+)> {
     let mut receipts: Vec<DeletionReceipt> = Vec::new();
     let mut anchor = None;
+    let mut inclusion = None;
     loop {
         let after = receipts.last().map_or(0, |r| r.seq);
         let body = client
@@ -281,11 +298,12 @@ async fn fetch_receipts(
         let page = receipts_from(&body)?;
         if receipts.is_empty() {
             anchor = anchor_from(&body)?;
+            inclusion = inclusion_from(&body)?;
         }
         let full = page.len() >= RECEIPT_PAGE;
         receipts.extend(page);
         if !full {
-            return Ok((receipts, anchor));
+            return Ok((receipts, anchor, inclusion));
         }
     }
 }
@@ -339,6 +357,57 @@ fn anchor_from(body: &Value) -> AppResult<Option<ReceiptAnchor>> {
         Some(anchor) => ReceiptAnchor::deserialize(anchor)
             .map(Some)
             .map_err(|e| shape_error("/admin/deletion-receipts", &e.to_string())),
+    }
+}
+
+/// The anchor's leaf index and audit path in a `/admin/deletion-receipts`
+/// answer; `None` when it is `null` or absent, which fails a served anchor.
+///
+/// # Errors
+///
+/// Returns an external-service error when `data.anchor_inclusion` is not one.
+fn inclusion_from(body: &Value) -> AppResult<Option<AnchorInclusion>> {
+    match body.pointer("/data/anchor_inclusion") {
+        None | Some(Value::Null) => Ok(None),
+        Some(inclusion) => AnchorInclusion::deserialize(inclusion)
+            .map(Some)
+            .map_err(|e| shape_error("/admin/deletion-receipts", &e.to_string())),
+    }
+}
+
+/// What `verify-receipts` prints about the anchor's leaf, and the fault when
+/// it is not proven in the signed tree: a path that does not verify, or an
+/// anchor served with none.
+fn inclusion_lines(
+    anchor: Option<&ReceiptAnchor>,
+    inclusion: Option<&AnchorInclusion>,
+) -> AnchorCheck {
+    let Some(anchor) = anchor else {
+        return AnchorCheck {
+            lines: Vec::new(),
+            fault: None,
+        };
+    };
+    let fault = match inclusion {
+        None => "the server serves no audit path for the anchor's leaf, so it is not proven \
+                 in the signed tree"
+            .to_owned(),
+        Some(inclusion) => match verify_anchor_inclusion(anchor, inclusion) {
+            Ok(()) => {
+                return AnchorCheck {
+                    lines: vec![format!(
+                        "Anchor leaf {} is in the signed tree of {} leaves.",
+                        inclusion.leaf_index, anchor.tree_size
+                    )],
+                    fault: None,
+                };
+            }
+            Err(why) => format!("the anchor's leaf is not in the signed tree: {why}"),
+        },
+    };
+    AnchorCheck {
+        lines: vec![format!("Anchor leaf NOT PROVEN: {fault}")],
+        fault: Some(fault),
     }
 }
 

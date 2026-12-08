@@ -31,6 +31,7 @@ use tracing::error;
 use pierre_core::admin::models::{AdminAction, AdminTokenUsage, ValidatedAdminToken};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_services::import_tombstones::clear_by_admin;
+use pierre_services::receipt_anchor::anchor_inclusion;
 
 use super::api_keys::json_response;
 use super::strava_pool::deny_if_not_super_admin;
@@ -64,13 +65,21 @@ pub struct TombstoneListQuery {
 /// `GET /admin/deletion-receipts` — one page of the receipt chain, in `seq` order.
 ///
 /// It carries the newest anchor: the receipt a signed `record_log`
-/// checkpoint appended as its first leaf, at the size the checkpoint before
-/// it left (carnet#1542, carnet#1959), `null` before the first.
+/// checkpoint appended as its first leaf (carnet#1542, carnet#1959), `null`
+/// before the first. The first page (`after_seq` 0) also carries
+/// `anchor_inclusion`, that leaf's index and audit path under the anchored
+/// tree (carnet#2044), which
+/// `pierre-cli deletion verify-receipts` checks. It is `null` with no anchor,
+/// with no `record_log` wired, or when the anchored checkpoint is older than
+/// the newest page of checkpoints. It is read on the first page only because
+/// it reads the whole tree.
 /// Answers 403 for anything but a super-admin token.
 ///
 /// # Errors
 ///
-/// Returns a database error when the receipts cannot be read.
+/// Returns a database error when the receipts cannot be read, and an
+/// internal error when the anchor row does not name its checkpoint's tree or
+/// the stored tree does not rebuild that checkpoint's head.
 pub async fn handle_list_deletion_receipts(
     State(context): State<Arc<AdminApiContext>>,
     Extension(admin_token): Extension<ValidatedAdminToken>,
@@ -89,11 +98,21 @@ pub async fn handle_list_deletion_receipts(
         .list_deletion_receipts(query.after_seq.max(0), limit)
         .await?;
     let anchor = context.repos.account_deletion.latest_anchor().await?;
+    let inclusion = match (&anchor, context.record_log.as_deref()) {
+        (Some(anchor), Some(log)) if query.after_seq <= 0 => anchor_inclusion(log, anchor).await?,
+        _ => None,
+    };
     Ok(json_response(
         AdminResponse {
             success: true,
             message: format!("{} deletion receipts", receipts.len()),
-            data: to_value(json!({ "receipts": receipts, "limit": limit, "anchor": anchor })).ok(),
+            data: to_value(json!({
+                "receipts": receipts,
+                "limit": limit,
+                "anchor": anchor,
+                "anchor_inclusion": inclusion,
+            }))
+            .ok(),
         },
         StatusCode::OK,
     )

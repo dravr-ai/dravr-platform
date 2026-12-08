@@ -14,6 +14,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use dravr_barrage::record_log::RecordLog;
 use pierre_auth::auth::AuthManager;
 use pierre_auth::config::oauth::OAuthConfig;
 use pierre_auth::config::rate_limit::RateLimitConfig;
@@ -117,6 +118,12 @@ pub struct AdminApiContext {
     /// composition root; `None` until wired, in which case the adoption
     /// route refuses).
     pub live_activities: Option<Arc<dyn LiveActivityStore>>,
+    /// The `record_log` the deletion receipts' anchor is checkpointed in.
+    ///
+    /// The receipts route serves the anchor's audit path from it (carnet#2044;
+    /// injected by the composition root, `None` until wired, in which case the
+    /// route serves no path and `verify-receipts` fails).
+    pub record_log: Option<Arc<dyn RecordLog>>,
     /// The group service, through which an account reset archives the groups
     /// the account owns when asked to (injected by the composition root;
     /// `None` until wired, in which case such a reset refuses).
@@ -335,6 +342,7 @@ impl AdminApiContext {
             archive_eraser: None,
             provider_purge: None,
             live_activities: None,
+            record_log: None,
             group_service: None,
             session_installer: None,
             sign_in_limiter: Arc::new(OAuth2RateLimiter::new(

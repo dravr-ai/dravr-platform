@@ -25,7 +25,7 @@ use dravr_barrage::digest::Sha256 as BarrageSha256;
 use dravr_barrage::keyed::{SignatureAlg, Signer};
 use dravr_barrage::record::{StreamsState, SummaryWindow, TotalsFrom};
 use dravr_barrage::record_log::checkpoint::{verify_note, Anchor, Checkpoint, KeySet, NoteKey};
-use dravr_barrage::record_log::{all_tree_leaves, merkle, RecordLog};
+use dravr_barrage::record_log::{all_tree_leaves, latest_checkpoint_anchor, merkle, RecordLog};
 use dravr_barrage::store::memory::{MemoryActivityRecordStore, MemoryImportJobStore};
 use dravr_barrage::store::{ActivityRecordStore, BarrageStores};
 use dravr_barrage::{ActivityId, ActivityRecord, Provenance, Scope, SourceKey};
@@ -1083,21 +1083,18 @@ async fn a_checkpoint_anchors_the_receipt_chain_head() {
 }
 
 /// The newest checkpoint `records` holds, the global tree's leaves it
-/// covers, and the index of the anchor leaf it appended first: the size the
-/// checkpoint before it left, 0 for the first.
+/// covers, and the index of the anchor leaf its cut appended, as barrage
+/// places it.
 async fn newest_checkpoint(
     records: &MemoryActivityRecordStore,
 ) -> (Checkpoint, Vec<BarrageSha256>, u64) {
-    let mut newest = records
-        .checkpoints_covering(0, 2)
+    let newest = latest_checkpoint_anchor(records)
         .await
         .unwrap()
-        .into_iter();
-    let checkpoint = newest.next().expect("premise: a checkpoint is cut");
-    let anchor_index = newest.next().map_or(0, |previous| previous.size);
+        .expect("premise: a checkpoint is cut");
     let mut leaves = all_tree_leaves(records).await.unwrap();
-    leaves.truncate(usize::try_from(checkpoint.size).unwrap());
-    (checkpoint, leaves, anchor_index)
+    leaves.truncate(usize::try_from(newest.checkpoint.size).unwrap());
+    (newest.checkpoint, leaves, newest.index)
 }
 
 /// Check what a later tick anchored, after `before` was the newest

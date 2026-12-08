@@ -1,23 +1,28 @@
-// ABOUTME: carnet#1959 — `deletion verify-receipts` checks the anchor's signed checkpoint note and grades whom it is trusted from
-// ABOUTME: The real binary against a stub admin API serving a hybrid note (Ed25519 + the Cloud KMS ML-DSA-44 spike line)
+// ABOUTME: carnet#1959, carnet#2044 — `deletion verify-receipts` proves the anchor's leaf in the signed tree and grades its note
+// ABOUTME: The real binary against a stub admin API serving an anchor, its audit path, and the did.json with both checkpoint keys
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! The anchor's note is checked end to end: the real binary reads the
-//! receipts and their anchor from a local stub of the admin API, and, when
-//! no key is pinned outright, the server's `/.well-known/did.json`. The note
-//! is the hybrid one a deployment cuts once its ML-DSA-44 key signs: an
-//! Ed25519 `#checkpoint` line, and the ML-DSA-44 line Cloud KMS signed in
-//! spike 1a (fixtures copied from barrage). Before any key transition
-//! statement only `#checkpoint` is in force, so pinning it grades the note
-//! "classically authentic", nothing pinned grades it "integrity only, not
-//! authenticity", and a forged note fails.
+//! The anchor is checked end to end: the real binary reads the receipts,
+//! their anchor and its leaf's audit path from a local stub of the admin
+//! API, and, when no key is pinned outright, the server's
+//! `/.well-known/did.json`, which publishes both checkpoint keys, the
+//! ML-DSA-44 one being the key Cloud KMS signed with in spike 1a (fixtures
+//! copied from barrage).
 //!
-//! The grading's every branch is covered by `checkpoint_verify`'s unit
-//! tests; this suite pins what the binary does with it: the flags, the
-//! did.json fetch only when a pin needs it, the lines printed and the exit
-//! status.
+//! The anchored tree is a real one, so its audit path can be checked: five
+//! leaves, the anchor's at index 2, its note signed by the Ed25519
+//! `#checkpoint` key. Before any key transition statement only `#checkpoint`
+//! is in force, so pinning it grades the note "classically authentic",
+//! nothing pinned grades it "integrity only, not authenticity", and a forged
+//! note fails. An audit path that does not lead to the signed root, and an
+//! anchor served with no path, fail.
+//!
+//! The grading's every branch, the hybrid note with the spike's ML-DSA-44
+//! line included, is covered by `checkpoint_verify`'s unit tests. This suite
+//! pins what the binary does with it: the flags, the did.json fetch only when
+//! a pin needs it, the lines printed and the exit status.
 
 use std::env;
 use std::fs;
@@ -31,7 +36,8 @@ use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use dravr_barrage::digest::Sha256;
 use dravr_barrage::keyed::SignatureAlg;
-use dravr_barrage::record_log::checkpoint::{self, NoteKey, NoteSignature};
+use dravr_barrage::record_log::checkpoint::{self, Anchor, NoteKey, NoteSignature};
+use dravr_barrage::record_log::merkle;
 use dravr_tronc::dates::Timestamp;
 use pierre_database::repositories::ReceiptAnchor;
 use pierre_services::barrage_keys::CHECKPOINT_ORIGIN;
@@ -39,28 +45,38 @@ use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-// Read as data: the real Cloud KMS ML-DSA-44 signature of spike 1a, which
-// pierre-cli never produces itself (tests/fixtures/mldsa44/README.md).
+// Read as data: the Cloud KMS ML-DSA-44 public key of spike 1a, which the
+// served did.json publishes (tests/fixtures/mldsa44/README.md).
 const PQ_PUBLIC_KEY: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/mldsa44/pk.raw"
 ));
-const PQ_SIGNATURE: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/mldsa44/subtree.sig"
-));
-const PQ_SIGNED_AT: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/mldsa44/ts.txt"
-));
 
-/// The tree size the spike's signed subtree message states.
-const SPIKE_SIZE: u64 = 42;
+/// The anchored tree's size.
+const TREE_SIZE: u64 = 5;
+
+/// Where the anchor's leaf sits in the fixture tree: an interior leaf, so
+/// its audit path has nodes on both sides.
+const ANCHOR_INDEX: u64 = 2;
 
 const DID_PATH: &str = "/.well-known/did.json";
 
-fn spike_root() -> Sha256 {
-    Sha256::of(b"spike root")
+/// The anchored tree's leaves: the anchor's, for a chain with no receipt
+/// yet, at [`ANCHOR_INDEX`], athletes' around it.
+fn tree_leaves() -> Vec<Sha256> {
+    (0..TREE_SIZE)
+        .map(|i| {
+            if i == ANCHOR_INDEX {
+                Anchor::empty().leaf()
+            } else {
+                Sha256::of(format!("athlete {i}").as_bytes())
+            }
+        })
+        .collect()
+}
+
+fn tree_root() -> Sha256 {
+    merkle::root(&tree_leaves())
 }
 
 fn cli_binary() -> String {
@@ -76,51 +92,53 @@ fn ed_public(pair: &Ed25519KeyPair) -> &[u8] {
     pair.public_key().as_ref()
 }
 
-/// The spike's checkpoint as a hybrid note: an Ed25519 `#checkpoint` line
-/// by `pair` over its body, then the KMS ML-DSA-44 line.
-fn hybrid_note(pair: &Ed25519KeyPair) -> String {
-    let body = checkpoint::note_body(CHECKPOINT_ORIGIN, SPIKE_SIZE, &spike_root());
+/// The anchored tree's checkpoint note, signed by `pair` as `#checkpoint`.
+fn tree_note(pair: &Ed25519KeyPair) -> String {
+    let body = checkpoint::note_body(CHECKPOINT_ORIGIN, TREE_SIZE, &tree_root());
     let ed = NoteKey {
         name: CHECKPOINT_ORIGIN.to_owned(),
         alg: SignatureAlg::Ed25519,
         public_key: ed_public(pair).to_vec(),
     };
-    let pq = NoteKey {
-        name: CHECKPOINT_ORIGIN.to_owned(),
-        alg: SignatureAlg::MlDsa44,
-        public_key: PQ_PUBLIC_KEY.to_vec(),
-    };
     checkpoint::signed_note(
         &body,
-        &[
-            NoteSignature {
-                key: ed,
-                timestamp: 0,
-                signature: pair.sign(body.as_bytes()).as_ref().to_vec(),
-            },
-            NoteSignature {
-                key: pq,
-                timestamp: PQ_SIGNED_AT.trim().parse().unwrap(),
-                signature: PQ_SIGNATURE.to_vec(),
-            },
-        ],
+        &[NoteSignature {
+            key: ed,
+            timestamp: 0,
+            signature: pair.sign(body.as_bytes()).as_ref().to_vec(),
+        }],
     )
     .unwrap()
 }
 
-/// The admin API's answer: no receipt yet, and an anchor whose checkpoint
-/// is `note`, said to state a tree of `size` leaves with the spike's head.
-fn receipts_answer(note: &str, size: i64) -> Value {
+/// The anchor leaf's index and audit path under the anchored tree, as the
+/// admin API serves them.
+fn audit_path() -> Value {
+    let path: Vec<String> = merkle::inclusion_proof(ANCHOR_INDEX, &tree_leaves())
+        .unwrap()
+        .iter()
+        .map(Sha256::to_hex)
+        .collect();
+    json!({ "leaf_index": ANCHOR_INDEX, "path": path })
+}
+
+/// The admin API's answer: no receipt yet, an anchor whose checkpoint is
+/// `note`, said to state a tree of `size` leaves with the anchored tree's
+/// head, and `inclusion`, its leaf's audit path.
+fn receipts_answer(note: &str, size: i64, inclusion: &Value) -> Value {
     let anchor = ReceiptAnchor {
         receipt_seq: 0,
         receipt_hash: "0".repeat(64),
         checkpoint_id: 7,
         tree_size: size,
-        tree_root: spike_root().to_hex(),
+        tree_root: tree_root().to_hex(),
         note: note.to_owned(),
         anchored_at: Timestamp::now(),
     };
-    json!({ "success": true, "data": { "receipts": [], "limit": 1000, "anchor": anchor } })
+    json!({
+        "success": true,
+        "data": { "receipts": [], "limit": 1000, "anchor": anchor, "anchor_inclusion": inclusion },
+    })
 }
 
 /// The did.json a deployment publishes with both checkpoint keys, the
@@ -244,12 +262,17 @@ fn read_request_line(stream: &mut TcpStream) -> String {
 }
 
 /// The stub answering the receipts route with `note` (a tree of `size`) and
-/// the did.json route with `did`.
+/// the anchor leaf's true audit path, and the did.json route with `did`.
 fn serve_anchor(note: &str, size: i64, did: Value) -> StubServer {
+    serve_anchor_with(note, size, did, &audit_path())
+}
+
+/// [`serve_anchor`], with `inclusion` served as the anchor leaf's audit path.
+fn serve_anchor_with(note: &str, size: i64, did: Value, inclusion: &Value) -> StubServer {
     StubServer::serve(vec![
         (
             "GET /admin/deletion-receipts".to_owned(),
-            receipts_answer(note, size),
+            receipts_answer(note, size, inclusion),
         ),
         (format!("GET {DID_PATH}"), did),
     ])
@@ -294,7 +317,7 @@ fn ed_pin(pair: &Ed25519KeyPair) -> String {
 #[test]
 fn no_pin_grades_the_note_integrity_only_from_the_servers_own_key() {
     let pair = ed_pair(7);
-    let stub = serve_anchor(&hybrid_note(&pair), 42, did_document(&pair));
+    let stub = serve_anchor(&tree_note(&pair), 5, did_document(&pair));
 
     let (code, stdout, stderr) = verify_receipts(&stub, &[]);
 
@@ -307,6 +330,10 @@ fn no_pin_grades_the_note_integrity_only_from_the_servers_own_key() {
         "bug: a key read from the server is not graded integrity only: {stdout}"
     );
     assert!(
+        stdout.contains("Anchor leaf 2 is in the signed tree of 5 leaves."),
+        "bug: the anchor leaf's audit path is not reported proven: {stdout}"
+    );
+    assert!(
         stub.asked_for(DID_PATH),
         "bug: with no pin the key is not read from the server's did.json: {:?}",
         stub.requests()
@@ -314,16 +341,16 @@ fn no_pin_grades_the_note_integrity_only_from_the_servers_own_key() {
 }
 
 #[test]
-fn an_ed25519_pin_over_a_hybrid_note_grades_it_classically_authentic() {
+fn an_ed25519_pin_grades_the_note_classically_authentic() {
     let pair = ed_pair(7);
-    let stub = serve_anchor(&hybrid_note(&pair), 42, did_document(&pair));
+    let stub = serve_anchor(&tree_note(&pair), 5, did_document(&pair));
 
     let (code, stdout, stderr) = verify_receipts(&stub, &["--pin", &ed_pin(&pair)]);
 
     assert_eq!(code, 0, "bug: a pinned intact note fails: {stdout}{stderr}");
     assert!(
         stdout.contains("Anchor note: classically authentic."),
-        "bug: a pinned #checkpoint key over a hybrid note is not classically authentic: {stdout}"
+        "bug: a pinned #checkpoint key is not classically authentic: {stdout}"
     );
     assert!(
         !stub.asked_for(DID_PATH),
@@ -335,11 +362,11 @@ fn an_ed25519_pin_over_a_hybrid_note_grades_it_classically_authentic() {
 #[test]
 fn a_saved_did_or_a_fingerprint_pins_the_key_as_well() {
     let pair = ed_pair(7);
-    let note = hybrid_note(&pair);
+    let note = tree_note(&pair);
 
     let saved = format!("{}/did.json", scratch_dir());
     fs::write(&saved, did_document(&pair).to_string()).unwrap();
-    let stub_did = serve_anchor(&note, 42, did_document(&pair));
+    let stub_did = serve_anchor(&note, 5, did_document(&pair));
     let (code, stdout, stderr) = verify_receipts(&stub_did, &["--pin-did", &saved]);
     assert_eq!(code, 0, "bug: a saved did.json pin fails: {stdout}{stderr}");
     assert!(
@@ -352,7 +379,7 @@ fn a_saved_did_or_a_fingerprint_pins_the_key_as_well() {
     );
 
     let fingerprint = format!("checkpoint={}", Sha256::of(ed_public(&pair)).to_hex());
-    let stub_fp = serve_anchor(&note, 42, did_document(&pair));
+    let stub_fp = serve_anchor(&note, 5, did_document(&pair));
     let (code, stdout, stderr) = verify_receipts(&stub_fp, &["--pin-fingerprint", &fingerprint]);
     assert_eq!(
         code, 0,
@@ -372,8 +399,8 @@ fn a_saved_did_or_a_fingerprint_pins_the_key_as_well() {
 #[test]
 fn a_forged_note_fails_and_exits_non_zero() {
     let pair = ed_pair(7);
-    let forged = hybrid_note(&pair).replacen("\n42\n", "\n43\n", 1);
-    let stub = serve_anchor(&forged, 43, did_document(&pair));
+    let forged = tree_note(&pair).replacen("\n5\n", "\n6\n", 1);
+    let stub = serve_anchor(&forged, 6, did_document(&pair));
 
     let (code, stdout, stderr) = verify_receipts(&stub, &["--pin", &ed_pin(&pair)]);
 
@@ -394,7 +421,7 @@ fn a_forged_note_fails_and_exits_non_zero() {
 #[test]
 fn a_note_the_served_key_did_not_sign_fails() {
     let signer = ed_pair(7);
-    let stub = serve_anchor(&hybrid_note(&signer), 42, did_document(&ed_pair(8)));
+    let stub = serve_anchor(&tree_note(&signer), 5, did_document(&ed_pair(8)));
 
     let (code, stdout, stderr) = verify_receipts(&stub, &[]);
 
@@ -411,7 +438,7 @@ fn a_note_the_served_key_did_not_sign_fails() {
 #[test]
 fn a_pin_of_no_checkpoint_kid_is_refused_before_any_request() {
     let pair = ed_pair(7);
-    let stub = serve_anchor(&hybrid_note(&pair), 42, did_document(&pair));
+    let stub = serve_anchor(&tree_note(&pair), 5, did_document(&pair));
     let pin = format!("nobody={}", BASE64.encode(ed_public(&pair)));
 
     let (code, stdout, stderr) = verify_receipts(&stub, &["--pin", &pin]);
@@ -428,5 +455,52 @@ fn a_pin_of_no_checkpoint_kid_is_refused_before_any_request() {
         stub.requests().is_empty(),
         "bug: a malformed pin still calls the server: {:?}",
         stub.requests()
+    );
+}
+
+#[test]
+fn an_audit_path_that_does_not_reach_the_signed_root_fails() {
+    let pair = ed_pair(7);
+    let mut tampered = audit_path();
+    tampered["path"][0] = json!(Sha256::of(b"forged node").to_hex());
+    let moved = json!({ "leaf_index": ANCHOR_INDEX + 1, "path": audit_path()["path"] });
+
+    for (case, inclusion) in [("a tampered node", tampered), ("another leaf index", moved)] {
+        let stub = serve_anchor_with(&tree_note(&pair), 5, did_document(&pair), &inclusion);
+        let (code, stdout, stderr) = verify_receipts(&stub, &["--pin", &ed_pin(&pair)]);
+
+        assert_ne!(
+            code, 0,
+            "bug: an audit path with {case} passes: {stdout}{stderr}"
+        );
+        assert!(
+            stdout.contains("Anchor note: classically authentic."),
+            "bug: the note itself stops grading with {case}: {stdout}"
+        );
+        assert!(
+            stdout.contains("Anchor leaf NOT PROVEN: the anchor's leaf is not in the signed tree"),
+            "bug: an audit path with {case} is not reported unproven: {stdout}"
+        );
+        assert!(
+            stderr.contains("the anchor's leaf is not in the signed tree"),
+            "bug: the error does not name the unproven leaf with {case}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn an_anchor_served_with_no_audit_path_fails() {
+    let pair = ed_pair(7);
+    let stub = serve_anchor_with(&tree_note(&pair), 5, did_document(&pair), &Value::Null);
+
+    let (code, stdout, stderr) = verify_receipts(&stub, &["--pin", &ed_pin(&pair)]);
+
+    assert_ne!(
+        code, 0,
+        "bug: an anchor with no audit path passes: {stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains("the server serves no audit path for the anchor's leaf"),
+        "bug: a missing audit path is not named: {stderr}"
     );
 }

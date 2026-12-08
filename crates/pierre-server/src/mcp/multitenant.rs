@@ -445,6 +445,7 @@ impl ProviderToolRouter {
             use crate::routes::website_sign_in_link;
             use crate::services::archive_import::sweeps::ServerArchiveEraser;
             use crate::services::website_sign_in_link::CloudTasksSignInLinks;
+            use dravr_barrage::record_log::RecordLog;
             use pierre_routes_admin::tool_selection::{ToolSelectionContext, ToolSelectionRoutes};
             let admin_api_key_limit = resources
                 .common
@@ -519,6 +520,11 @@ impl ProviderToolRouter {
             // The cache adoption copies the rows cached before every read
             // went through the activity store into that same store.
             admin_context.live_activities = Some(Arc::clone(&resources.common.live_activities));
+            // The deletion receipts route serves the anchor's audit path from
+            // the same record store the record_log worker cuts checkpoints in.
+            let store = Arc::clone(&resources.common.activity_records);
+            let record_log: Arc<dyn RecordLog> = store;
+            admin_context.record_log = Some(record_log);
             // An account reset asked to delete the groups the account owns
             // archives each through the owner's own delete.
             admin_context.group_service = Some(Arc::clone(&resources.common.group_service));

@@ -146,6 +146,7 @@ mod ai_consent_in_thread_test;
 mod ai_source_policy_e2e_test;
 mod algorithm_integration_test;
 mod analytics_sink_test;
+mod anchor_inclusion_test;
 mod api_key_cleanup_test;
 mod api_key_integration_test;
 mod api_key_prefix_lookup_backend_test;

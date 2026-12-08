@@ -372,9 +372,10 @@ pub trait AccountDeletionRepository: Send + Sync {
 /// Where the receipt chain's head was anchored in a signed barrage
 /// `record_log` checkpoint (carnet#1542).
 ///
-/// The anchor is the first leaf the checkpoint appended, at the size the
-/// checkpoint before it left (carnet#1959). The `record_log` worker also
-/// writes it to Cloud Logging, outside the database's reach.
+/// The anchor is the first leaf the checkpoint's cut appended, at the slot
+/// dravr-barrage's `checkpoint_anchor` reads (carnet#1959, carnet#2044). The
+/// `record_log` worker also writes it to Cloud Logging, outside the
+/// database's reach.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReceiptAnchor {
     /// The anchored receipt's position in the chain (0: none yet).

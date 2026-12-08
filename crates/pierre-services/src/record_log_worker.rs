@@ -67,7 +67,7 @@ use dravr_barrage::digest::Sha256;
 use dravr_barrage::keyed::{KeyedDigest, Signer};
 use dravr_barrage::record_log::checkpoint::{Anchor, Checkpoint};
 use dravr_barrage::record_log::entry::EntryKind;
-use dravr_barrage::record_log::{cut_checkpoint, LOG_PAGE};
+use dravr_barrage::record_log::{cut_checkpoint, latest_checkpoint_anchor, LOG_PAGE};
 use dravr_barrage::store::{ActivityRecordStore, BarrageStores, RecordPlace};
 use dravr_barrage::{BarrageError, Importer, Scope, SourceKey, UserId};
 use dravr_tronc::dates::Timestamp;
@@ -987,49 +987,33 @@ impl RecordLogWorker {
     /// the next hour's cut.
     ///
     /// The row is written only when the newest checkpoint commits to the
-    /// chain head the tick read (`anchor`, at `seq` / `hash`). A v2
-    /// checkpoint appends its anchor's leaf first, at the size the
-    /// checkpoint before it left (0 for the first), so the newest one
-    /// commits to this head when the leaf at that index is this anchor's and
-    /// its size covers it: a checkpoint another instance cut over another
-    /// head is left to it. The checkpoints are read newest first in one
-    /// query, and the tree only at that one index, only when a row is
-    /// missing.
+    /// chain head the tick read (`anchor`, at `seq` / `hash`): when the leaf
+    /// its cut appended for its anchor is this anchor's. barrage's
+    /// `latest_checkpoint_anchor` finds that leaf, off the two newest
+    /// checkpoints. A checkpoint another instance cut over another head is
+    /// left to it.
     async fn repair_anchor(
         &self,
         seq: i64,
         hash: String,
         anchor: &Anchor,
     ) -> AppResult<Option<ReceiptAnchor>> {
-        let barrage =
-            |e: BarrageError| AppError::internal(format!("record_log anchor repair: {e}"));
-        let mut newest = self
-            .records
-            .checkpoints_covering(0, 2)
+        let newest = latest_checkpoint_anchor(self.records.as_ref())
             .await
-            .map_err(barrage)?
-            .into_iter();
-        let Some(latest) = newest.next() else {
+            .map_err(|e| AppError::internal(format!("record_log anchor repair: {e}")))?;
+        let Some(newest) = newest else {
             return Ok(None);
         };
-        if self
-            .receipts
-            .latest_anchor()
-            .await?
-            .is_some_and(|recorded| recorded.checkpoint_id == latest.id)
+        if newest.leaf != anchor.leaf()
+            || self
+                .receipts
+                .latest_anchor()
+                .await?
+                .is_some_and(|recorded| recorded.checkpoint_id == newest.checkpoint.id)
         {
             return Ok(None);
         }
-        let anchor_index = newest.next().map_or(0, |previous| previous.size);
-        let appended = self
-            .records
-            .tree_leaves(anchor_index, 1)
-            .await
-            .map_err(barrage)?;
-        if latest.size <= anchor_index || appended != [anchor.leaf()] {
-            return Ok(None);
-        }
-        let recorded = anchor_row(seq, hash, latest)?;
+        let recorded = anchor_row(seq, hash, newest.checkpoint)?;
         self.receipts.record_anchor(&recorded).await?;
         warn!(
             checkpoint_id = recorded.checkpoint_id,

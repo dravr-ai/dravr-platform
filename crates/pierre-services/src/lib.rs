@@ -247,6 +247,8 @@ pub mod barrage_keys;
 pub mod barrage_live_store;
 /// A consent grant's receipt as a compact JWS signed by the checkpoint key (carnet#1544).
 pub mod grant_receipt_jws;
+/// The deletion receipt anchor's place in the signed tree (carnet#2044).
+pub mod receipt_anchor;
 /// The hourly `record_log` worker: keyed backfills, baseline, orphan sweep, signed checkpoints (carnet#1542).
 pub mod record_log_worker;
 
