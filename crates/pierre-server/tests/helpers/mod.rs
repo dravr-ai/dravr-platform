@@ -49,6 +49,8 @@ pub(crate) mod impersonation;
 pub(crate) mod language_classification;
 /// Athletes who owe the legal acceptance, the bumped requirements a notice
 /// window is tested under, and the reads the legal gate suites share (carnet#1081).
+/// Only the `it` binary's legal gate suites use it.
+#[allow(dead_code)]
 pub(crate) mod legal_gate;
 /// The live lanes' waits and per-turn usage reads (contremaitre overlay, turn wait, `llm_usage`).
 pub(crate) mod live_lane;
