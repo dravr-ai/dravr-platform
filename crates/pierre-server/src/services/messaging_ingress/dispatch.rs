@@ -33,7 +33,7 @@ use super::addressing::{answer_reply_to, reply_recipient};
 use super::agent_proposal::maybe_send_agent_proposal;
 use super::agui::{setup_messaging_agui, MessagingAgUiWiring};
 use super::ambient_context::build_group_ambient_context;
-use super::block_render::{render_reply, RenderedReply};
+use super::block_render::render_reply;
 use super::connect;
 use super::held_follow;
 use super::identity_leak_notify::{emit_identity_leak, LeakContext};
@@ -50,6 +50,7 @@ use super::turn_guard::{
 };
 use super::{build_messaging_profile, outbound_retry, PendingDispatch};
 
+mod reply_delivery;
 mod room_hold;
 use crate::services::conversation_turn_lock::{acquire_turn_lock, evict_idle_turn_lock};
 use crate::services::failed_turn_notice::{close_failed_turn, FailedTurn, TurnThread};
@@ -58,6 +59,7 @@ use crate::services::turn_runner::turn_watchdog;
 use pierre_chat_pipeline::turn_stop::TurnStop;
 use pierre_services::onboarding_gate::user_has_connected_provider;
 use pierre_services::user_status_gate::messaging_key_for_status;
+use reply_delivery::deliver_reply;
 
 /// Send the tappable "Connect your account" card alongside a served turn, for
 /// as long as the athlete has no provider connected.
@@ -143,89 +145,6 @@ async fn maybe_send_intake_question(dispatch: &PendingDispatch, channel_config: 
 
     if let Err(e) = dispatch.adapter.send(&question, channel_config).await {
         warn!(error = %e, "intake: question failed to send; the ledger already charged the attempt");
-    }
-}
-
-/// Route the assistant reply back to the user.
-///
-/// Prefers finalizing the in-channel status placeholder when the
-/// bridge is active (so the user sees status and reply collapse into
-/// a single chat message). Falls back to the standard outbound send
-/// path when the bridge is disabled (`WhatsApp`/Messenger), inactive
-/// (credentials missing), or errored mid-turn (edit rejected).
-///
-/// `prose` arrives already split to what one message on this channel carries,
-/// so a long answer is several bubbles rather than a truncated one. They go
-/// out in order, and the status placeholder — which is a single editable
-/// message — settles the first of them.
-async fn deliver_reply(
-    dispatch: &PendingDispatch,
-    messaging_agui: Option<&MessagingAgUiWiring>,
-    channel_config: &ChannelConfig,
-    prose: Vec<String>,
-    turn_id: ConversationTurnId,
-    attachments: Vec<MessageContent>,
-    assistant_message_id: &str,
-) {
-    let mut parts = prose.into_iter();
-    let Some(first) = parts.next() else {
-        return;
-    };
-
-    // AG-UI streams the reply by editing the status message it already posted,
-    // so when it finalizes, the first part is delivered and a second send would
-    // duplicate it. It settles that PART only — the continuation and the
-    // attachments below are different messages and still have to go out.
-    //
-    // This used to `return` here, which silently dropped every chart on any
-    // channel with status streaming. Slack has it on always, so a granted agent
-    // could emit a perfectly valid chart, have it lifted and stored, and the
-    // athlete would still only ever see the paragraph (observed 2026-08-20).
-    let first_sent_by_agui = match messaging_agui {
-        Some(wiring) => {
-            wiring
-                .finalize_reply(&first, dispatch, Some(assistant_message_id))
-                .await
-        }
-        None => false,
-    };
-
-    if !first_sent_by_agui {
-        send_outbound_response(
-            dispatch,
-            channel_config,
-            &reply_message(dispatch, turn_id, MessageContent::Text { body: first }),
-            Some(assistant_message_id),
-        )
-        .await;
-    }
-
-    for continuation in parts {
-        send_outbound_response(
-            dispatch,
-            channel_config,
-            &reply_message(
-                dispatch,
-                turn_id,
-                MessageContent::Text { body: continuation },
-            ),
-            Some(assistant_message_id),
-        )
-        .await;
-    }
-
-    // Charts and controls follow the prose, in the order the agent placed
-    // them. Sent as separate messages because no channel here renders several
-    // images inside one text bubble, and the prose must land first — it is
-    // what makes the pictures mean something.
-    for attachment in attachments {
-        send_outbound_response(
-            dispatch,
-            channel_config,
-            &reply_message(dispatch, turn_id, attachment),
-            Some(assistant_message_id),
-        )
-        .await;
     }
 }
 
@@ -659,6 +578,10 @@ async fn run_turn(dispatch: &PendingDispatch) -> TurnClose {
 /// The admin-facing record of a served turn: the `messaging.response_sent`
 /// notify event and the identity-leak signal.
 ///
+/// Emitted when the pipeline has produced the reply, before it is laid out
+/// and sent, so it says the reply is ready rather than delivered: delivery is
+/// `deliver_reply`'s "messaging reply handed to the channel" line.
+///
 /// The security signal matters because the athlete received the canned
 /// withheld string, not the leak, so nothing about the turn looks unusual
 /// from outside — the alert is the only thing that makes it visible.
@@ -676,7 +599,7 @@ fn announce_served_turn(
         response_type = "llm",
         execution_time_ms = execution_time_ms,
         model = %dispatch_result.telemetry.model,
-        "messaging response sent"
+        "messaging reply ready"
     );
     emit_identity_leak(
         dispatch_result,
@@ -990,6 +913,7 @@ async fn serve_turn(
     let rendered = render_reply(
         &profile.render,
         &dispatch_result.assistant,
+        dispatch_result.answered_by.as_deref(),
         &dispatch.resources.mcp.messaging_strings_registry,
         &dispatch_result.locale,
     );
@@ -1013,6 +937,7 @@ async fn serve_turn(
             blocks = dispatch_result.assistant.blocks.len(),
             finish_reason = dispatch_result.assistant.message.finish_reason.as_deref().unwrap_or("none"),
             content_len = dispatch_result.assistant.message.content.len(),
+            quota_notice = rendered.notice.is_some(),
             "LLM returned empty response, sending fallback"
         );
         // The turn's own language, not the athlete's stored preference: the
@@ -1024,6 +949,11 @@ async fn serve_turn(
             .messaging_strings_registry
             .get(KEY_EMPTY_REPLY, &dispatch_result.locale);
         send_plain_reply(dispatch, channel_config, &empty_reply).await;
+        // The usage line is not the reply, but the athlete is still close to
+        // the cap: it follows the fallback rather than vanishing with the turn.
+        if let Some(notice) = rendered.notice.as_deref() {
+            send_plain_reply(dispatch, channel_config, notice).await;
+        }
         return Served::Ended(TurnClose::Finished);
     }
 
@@ -1034,14 +964,12 @@ async fn serve_turn(
     {
         return Served::Ended(TurnClose::Finished);
     }
-    let RenderedReply { prose, attachments } = rendered;
     deliver_reply(
         dispatch,
         messaging_agui,
         channel_config,
-        prose,
+        rendered,
         dispatch_result.turn_id,
-        attachments,
         &dispatch_result.assistant.message.id,
     )
     .await;
@@ -1084,13 +1012,17 @@ async fn send_plain_reply(dispatch: &PendingDispatch, channel_config: &ChannelCo
     send_outbound_response(dispatch, channel_config, &outgoing, None).await;
 }
 
-/// Load channel config, send outbound message, and persist the result
+/// Send one outbound message and persist the result.
+///
+/// Returns whether the channel accepted it. A refused send is queued for the
+/// retry worker, so `false` says the athlete does not have it yet, not that
+/// it is lost.
 pub(super) async fn send_outbound_response(
     dispatch: &PendingDispatch,
     channel_config: &ChannelConfig,
     outgoing: &OutgoingMessage,
     assistant_message_id: Option<&str>,
-) {
+) -> bool {
     let db: &dyn MessagingRepository = dispatch.resources.common.repos.messaging.as_ref();
 
     match dispatch.adapter.send(outgoing, channel_config).await {
@@ -1115,6 +1047,7 @@ pub(super) async fn send_outbound_response(
                 outgoing,
             )
             .await;
+            true
         }
         Err(e) => {
             warn!(
@@ -1123,6 +1056,7 @@ pub(super) async fn send_outbound_response(
                 "Failed to send outbound message, enqueuing for retry"
             );
             enqueue_failed_outbound(db, dispatch, outgoing).await;
+            false
         }
     }
 }

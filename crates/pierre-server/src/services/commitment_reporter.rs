@@ -256,10 +256,7 @@ impl ServerCommitmentReporter {
             Some(athlete.user_id),
         )
         .await;
-        let reply = RenderedReply {
-            prose: vec![self.compose(commitment, &locale)],
-            attachments: Vec::new(),
-        };
+        let reply = RenderedReply::plain(self.compose(commitment, &locale));
         let channel = group.route.channel_str.clone();
         let delivery = ChannelDelivery {
             repos,

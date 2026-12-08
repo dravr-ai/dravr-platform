@@ -66,7 +66,6 @@ use pierre_database::repositories::{
 };
 use pierre_services::lease_guard::LeaseGuard;
 use pierre_services::periodic::spawn_periodic;
-use tokio::sync::oneshot;
 use tokio::time::sleep;
 use tracing::{error, info, warn, Instrument};
 use uuid::Uuid;
@@ -667,9 +666,10 @@ async fn drop_unclaimable_turn(
 ///
 /// The turn is spawned through the in-flight tracker so a drain sees it and
 /// so the caller's own future — a request handler whose connection may drop —
-/// cannot cancel it by being dropped; the caller awaits its close through a
-/// channel. `None` when the row could not be turned back into a dispatch;
-/// [`rebuild_dispatch`] has already finished or released it.
+/// cannot cancel it by being dropped; the caller awaits the task itself.
+/// `None` when the row could not be turned back into a dispatch —
+/// [`rebuild_dispatch`] has already finished or released it — or the turn
+/// panicked.
 pub(crate) async fn run_recorded_turn(
     resources: &Arc<ServerContext>,
     adapters: &dyn ChannelAdapterFactory,
@@ -683,17 +683,11 @@ pub(crate) async fn run_recorded_turn(
         attempts = dispatch.record.as_ref().map_or(0, |r| r.attempts),
         "running a delivered messaging turn"
     );
-    let (tx, rx) = oneshot::channel();
-    resources.common.turns.spawn(
-        async move {
-            let close = Box::pin(dispatch_and_respond(dispatch)).await;
-            // A receiver that went away is a caller that stopped waiting; the
-            // turn's own bookkeeping already closed its row.
-            let _ = tx.send(close);
-        }
-        .in_current_span(),
-    );
-    rx.await.ok()
+    resources
+        .common
+        .turns
+        .run_awaited(Box::pin(dispatch_and_respond(dispatch)).in_current_span())
+        .await
 }
 
 /// Finish a row that can never be dispatched, logging a failure to do so.

@@ -208,6 +208,7 @@ fn an_over_limit_reply_is_split_into_ordered_messages_not_truncated() {
     let rendered = render_reply(
         &profile(ChannelType::Discord).render,
         &telegram.assistant,
+        None,
         &strings(),
         "fr",
     );
@@ -262,6 +263,7 @@ fn the_split_uses_each_channels_own_ceiling() {
         let rendered = render_reply(
             &profile(channel_type).render,
             &envelope(channel_type, turn_state(&reply)).assistant,
+            None,
             &strings(),
             "fr",
         );
@@ -284,6 +286,7 @@ fn a_short_reply_is_a_single_message() {
     let rendered = render_reply(
         &profile(ChannelType::Telegram).render,
         &telegram.assistant,
+        None,
         &strings(),
         "fr",
     );
@@ -366,6 +369,7 @@ fn a_turn_with_no_content_produces_no_prose_to_send() {
         let rendered = render_reply(
             &profile(ChannelType::Telegram).render,
             &turn.assistant,
+            None,
             &strings(),
             "fr",
         );
@@ -636,13 +640,25 @@ fn a_quota_warning_reaches_the_athlete_as_its_own_message() {
     let rendered = render_reply(
         &profile(ChannelType::Telegram).render,
         &turn.assistant,
+        None,
         &strings(),
         "fr",
     );
 
-    assert_eq!(rendered.prose.len(), 2, "coaching text, then the notice");
-    assert_eq!(rendered.prose[0], "Ta charge grimpe.");
-    let notice = &rendered.prose[1];
+    assert_eq!(
+        rendered.prose,
+        ["Ta charge grimpe."],
+        "the coaching text alone is the reply's words"
+    );
+    let notice = rendered
+        .notice
+        .clone()
+        .expect("the notice travels as a message of its own");
+    let last = rendered.into_messages().pop();
+    assert!(
+        matches!(&last, Some(MessageContent::Text { body }) if *body == notice),
+        "the notice is sent last, after the reply: {last:?}"
+    );
     assert!(
         notice.contains("45") && notice.contains("50"),
         "the notice carries the counters the cap is measured against: {notice:?}"
@@ -666,10 +682,11 @@ fn quota_notice(level: QuotaLevel, current: i64, limit: i64, locale: &str) -> St
     let rendered = render_reply(
         &profile(ChannelType::Telegram).render,
         &turn.assistant,
+        None,
         &strings(),
         locale,
     );
-    rendered.prose[1].clone()
+    rendered.notice.expect("a warning state renders a notice")
 }
 
 /// The notice speaks the athlete's language on every channel we ship.
@@ -751,6 +768,7 @@ fn a_published_chart_becomes_a_media_message_after_the_prose() {
     let rendered = render_reply(
         &profile(ChannelType::Telegram).render,
         &turn.assistant,
+        None,
         &strings(),
         "fr",
     );
@@ -792,7 +810,7 @@ fn a_reconnect_prompt_is_one_affordance_on_a_button_less_channel() {
     render.blocks.action_buttons = false;
     render.blocks.reconnect_cta = true;
 
-    let rendered = render_reply(&render, &turn.assistant, &strings(), "fr");
+    let rendered = render_reply(&render, &turn.assistant, None, &strings(), "fr");
 
     assert_eq!(
         rendered.prose[0]
@@ -824,7 +842,7 @@ fn a_reconnect_prompt_becomes_a_button_where_controls_render() {
         "fixture assumes a channel that draws controls"
     );
 
-    let rendered = render_reply(&render, &turn.assistant, &strings(), "fr");
+    let rendered = render_reply(&render, &turn.assistant, None, &strings(), "fr");
 
     assert_eq!(rendered.attachments.len(), 1);
     match &rendered.attachments[0] {
@@ -879,6 +897,7 @@ fn attached_controls_render_as_a_card_where_they_are_supported() {
     let rendered = render_reply(
         &profile(ChannelType::Slack).render,
         &turn.assistant,
+        None,
         &strings(),
         "fr",
     );
@@ -921,7 +940,13 @@ fn untitled_next_steps_are_listed_under_the_reply() {
 
     for channel in [ChannelType::Telegram, ChannelType::Slack] {
         let turn = envelope(channel, state.clone());
-        let rendered = render_reply(&profile(channel).render, &turn.assistant, &strings, "fr");
+        let rendered = render_reply(
+            &profile(channel).render,
+            &turn.assistant,
+            None,
+            &strings,
+            "fr",
+        );
         assert!(
             rendered.attachments.is_empty(),
             "{channel:?}: no headless card: {:?}",
@@ -938,9 +963,10 @@ fn untitled_next_steps_are_listed_under_the_reply() {
 }
 
 /// An add-to-team offer's links cannot be typed back, so a wrap-up carrying
-/// one stays buttons on every channel that draws them — on a card whose text
-/// is the reply itself, since Telegram and `WhatsApp` refuse a card with none
-/// (carnet#1097).
+/// one stays buttons on every channel that draws them (carnet#1097). The
+/// platform wrote the wrap-up, so no agent heads the card: the product's name
+/// does, since a channel refuses a card with an empty title. The words stay in
+/// the prose alone, sent once, where a status placeholder can carry them.
 #[test]
 fn untitled_steps_with_an_offer_ride_as_buttons_under_the_reply() {
     let mut state = turn_state("Ton profil est complet à 3 sur 6.");
@@ -968,11 +994,17 @@ fn untitled_steps_with_an_offer_ride_as_buttons_under_the_reply() {
         ChannelType::Slack,
     ] {
         let turn = envelope(channel, state.clone());
-        let rendered = render_reply(&profile(channel).render, &turn.assistant, &strings(), "fr");
-        assert!(
-            rendered.prose.is_empty(),
-            "{channel:?}: the reply rides on the card: {:?}",
-            rendered.prose
+        let rendered = render_reply(
+            &profile(channel).render,
+            &turn.assistant,
+            None,
+            &strings(),
+            "fr",
+        );
+        assert_eq!(
+            rendered.prose,
+            ["Ton profil est complet à 3 sur 6."],
+            "{channel:?}: the reply's only message stays in the prose"
         );
         assert_eq!(rendered.attachments.len(), 1, "{channel:?}");
         match &rendered.attachments[0] {
@@ -981,8 +1013,14 @@ fn untitled_steps_with_an_offer_ride_as_buttons_under_the_reply() {
                 body,
                 actions,
             } => {
-                assert_eq!(title, "", "{channel:?}");
-                assert_eq!(body, "Ton profil est complet à 3 sur 6.", "{channel:?}");
+                assert_eq!(
+                    title, "Dravr",
+                    "{channel:?}: a reply no agent wrote is headed by the product"
+                );
+                assert_eq!(
+                    body, "",
+                    "{channel:?}: the card never repeats the words the prose carries"
+                );
                 let values: Vec<&str> = actions.iter().map(|a| a.value.as_str()).collect();
                 assert_eq!(
                     values,
@@ -1005,6 +1043,7 @@ fn viz_markers_never_reach_the_channel() {
     let rendered = render_reply(
         &profile(ChannelType::Telegram).render,
         &turn.assistant,
+        None,
         &strings(),
         "fr",
     );
@@ -1057,6 +1096,7 @@ fn a_chart_with_no_prose_is_not_an_empty_reply() {
     let rendered = render_reply(
         &profile(ChannelType::Telegram).render,
         &envelope.assistant,
+        None,
         &strings(),
         "fr",
     );
@@ -1086,6 +1126,7 @@ fn a_turn_with_neither_prose_nor_attachments_is_empty() {
     let rendered = render_reply(
         &profile(ChannelType::Telegram).render,
         &envelope.assistant,
+        None,
         &strings(),
         "fr",
     );
@@ -1111,6 +1152,7 @@ fn a_reply_written_in_markdown_reaches_the_channel_as_plain_prose() {
     let rendered = render_reply(
         &profile(ChannelType::Telegram).render,
         &telegram.assistant,
+        None,
         &strings(),
         "fr",
     );

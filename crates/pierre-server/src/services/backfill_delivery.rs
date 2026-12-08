@@ -240,9 +240,10 @@ impl ChannelDelivery<'_> {
     /// A notice can be long — an agent answer over a deep window, or a
     /// templated list. The channel accepts a bounded message and rejects
     /// anything past it, so the notice goes out as ordered parts, each inside
-    /// the ceiling, rather than being dropped whole. The prose lands first and
-    /// the reply's attachments — the charts the agent drew — follow it, one
-    /// message each, exactly as the live reply path orders them. Every part
+    /// the ceiling, rather than being dropped whole. The parts go out in the
+    /// order the live reply path sends them ([`RenderedReply::into_messages`]):
+    /// the words, the card of buttons that answers them, the charts the agent
+    /// drew, the reconnect control, then any usage notice. Every part
     /// carries one fresh proactive turn id, not the originating turn's, so a
     /// split notice still reads as one turn in the transcript.
     ///
@@ -277,12 +278,11 @@ impl ChannelDelivery<'_> {
             reply_to: None,
             thread_id: None,
         };
-        let mut parts: Vec<OutgoingMessage> = reply
-            .prose
+        let parts: Vec<OutgoingMessage> = reply
+            .into_messages()
             .into_iter()
-            .flat_map(|body| fan_out(outgoing(MessageContent::Text { body }), ceiling))
+            .flat_map(|content| fan_out(outgoing(content), ceiling))
             .collect();
-        parts.extend(reply.attachments.into_iter().map(outgoing));
         if parts.is_empty() {
             warn!(
                 channel = %channel_str,
@@ -332,19 +332,27 @@ impl ChannelDelivery<'_> {
         .await
     }
 
-    /// Send the parts in order, stopping at the first failure. Returns whether
-    /// every part went out.
+    /// Send the parts in order. Returns whether every part went out.
+    ///
+    /// A part the channel refuses outright — an error that is not retryable,
+    /// such as a 4xx or Slack's `ok: false` naming a malformed block — does not
+    /// hold back the rest, which still go out now. Queuing everything behind
+    /// it would keep the words, charts and controls the channel accepts
+    /// waiting on a re-send that is refused the same way. The refused part
+    /// itself is still recorded and queued like any failure, so it is never
+    /// silently dropped: the worker dead-letters it after its attempts.
     ///
     /// The window is checked before a notice gets here: the caller sends a
     /// proactive notice only on a route whose window is open
     /// ([`ResolvedRoute::window_open`]) and delivers it in the app otherwise.
-    /// What fails here fails synchronously — a network error, a rate limit, a
-    /// 5xx — and is persisted and queued for the background retry worker,
-    /// never silently dropped, exactly as the synchronous reply does. The
-    /// message row lands on the user/session tenant, the queue row on the
-    /// bot/channel-owner tenant so the worker resolves the right channel
-    /// config on re-send. The parts after the failure are queued too: sending
-    /// them now would put a continuation in front of its own opening.
+    /// What fails here retryably fails synchronously — a network error, a
+    /// rate limit, a 5xx — and is persisted and queued for the background
+    /// retry worker, never silently dropped, exactly as the synchronous reply
+    /// does. The message row lands on the user/session tenant, the queue row
+    /// on the bot/channel-owner tenant so the worker resolves the right
+    /// channel config on re-send. The parts after a retryable failure are
+    /// queued too: sending them now would put a continuation in front of its
+    /// own opening.
     ///
     /// `WhatsApp`'s out-of-window refusal (error 131047) never arrives here:
     /// Meta accepts the send with HTTP 200 and fails it afterwards in a status
@@ -361,6 +369,7 @@ impl ChannelDelivery<'_> {
         failed: &FailedOutbound<'_>,
         ledger: Option<&NoticeLedger<'_>>,
     ) -> bool {
+        let mut every_part_sent = true;
         let mut remaining = parts.into_iter();
         while let Some(outgoing) = remaining.next() {
             let e = match adapter.send(&outgoing, channel_config).await {
@@ -372,22 +381,38 @@ impl ChannelDelivery<'_> {
                 }
                 Err(e) => e,
             };
+            every_part_sent = false;
+            if !e.is_retryable() {
+                warn!(
+                    error = %e,
+                    channel = %failed.channel,
+                    "The channel refused a part of a proactive notice; the rest still go out"
+                );
+                self.enqueue_dropped(adapter, &outgoing, failed).await;
+                continue;
+            }
             warn!(error = %e, channel = %failed.channel, "Failed to send a proactive notice on channel");
             for dropped in once(outgoing).chain(remaining.by_ref()) {
-                if let Err(enqueue_err) = enqueue_failed_outbound(
-                    self.repos.messaging.as_ref(),
-                    adapter,
-                    &dropped,
-                    failed,
-                )
-                .await
-                {
-                    error!(error = %enqueue_err, "Proactive push: failed to enqueue dropped notice for retry");
-                }
+                self.enqueue_dropped(adapter, &dropped, failed).await;
             }
             return false;
         }
-        true
+        every_part_sent
+    }
+
+    /// Record `dropped` and queue it for the retry worker, logging a failure
+    /// to do either.
+    async fn enqueue_dropped(
+        &self,
+        adapter: &dyn MessagingChannel,
+        dropped: &OutgoingMessage,
+        failed: &FailedOutbound<'_>,
+    ) {
+        if let Err(enqueue_err) =
+            enqueue_failed_outbound(self.repos.messaging.as_ref(), adapter, dropped, failed).await
+        {
+            error!(error = %enqueue_err, "Proactive push: failed to enqueue dropped notice for retry");
+        }
     }
 }
 
@@ -619,6 +644,13 @@ mod tests {
     use pierre_core::models::{AgentCategory, AnsweredBy, CreateAgentRequest, Tenant};
     use pierre_test_support::db::create_test_db;
     use pierre_test_support::server::create_test_user;
+    use std::sync::{Mutex, PoisonError};
+
+    use async_trait::async_trait;
+    use dravr_canot::error::{MessagingError, MessagingResult};
+    use http::HeaderMap;
+    use pierre_core::models::messaging::{DeliveryStatus, IncomingMessage};
+    use pierre_database::backends::CreateSessionParams;
 
     /// An athlete in their own tenant owning a thread bound to an agent of
     /// theirs (or to none), and the agent's id.
@@ -746,6 +778,202 @@ mod tests {
             stored_answerer(&repos, user_id, tenant_id, &conversation_id, &stored).await,
             None,
             "bug: a thread bound to no agent attributes its notice to one",
+        );
+    }
+
+    /// A Slack stand-in that refuses every card the way Slack answers a block
+    /// it will not draw (HTTP 200, `ok: false`, which canot maps to a
+    /// `ChannelApiError` that is not retryable) and takes everything else.
+    struct RefusesCards {
+        sent: Mutex<Vec<MessageContent>>,
+    }
+
+    #[async_trait]
+    impl MessagingChannel for RefusesCards {
+        fn channel_type(&self) -> ChannelType {
+            ChannelType::Slack
+        }
+
+        fn verify_signature(&self, _headers: &HeaderMap, _body: &[u8]) -> MessagingResult<()> {
+            Ok(())
+        }
+
+        async fn receive(
+            &self,
+            _headers: &HeaderMap,
+            _body: &[u8],
+        ) -> MessagingResult<Vec<IncomingMessage>> {
+            Ok(Vec::new())
+        }
+
+        fn render(&self, _msg: &OutgoingMessage) -> MessagingResult<Value> {
+            Ok(Value::Null)
+        }
+
+        async fn send(
+            &self,
+            msg: &OutgoingMessage,
+            _config: &ChannelConfig,
+        ) -> MessagingResult<DeliveryReceipt> {
+            if matches!(msg.content, MessageContent::Card { .. }) {
+                return Err(MessagingError::ChannelApiError {
+                    channel: "slack".to_owned(),
+                    status_code: 200,
+                    message: "invalid_blocks".to_owned(),
+                });
+            }
+            self.sent
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(msg.content.clone());
+            Ok(DeliveryReceipt {
+                message_id: "sent".to_owned(),
+                channel_message_id: None,
+                status: DeliveryStatus::Sent,
+                timestamp: Timestamp::now(),
+                turn_id: msg.turn_id,
+            })
+        }
+
+        async fn send_raw(
+            &self,
+            _payload: &Value,
+            turn_id: ConversationTurnId,
+            _config: &ChannelConfig,
+        ) -> MessagingResult<DeliveryReceipt> {
+            Ok(DeliveryReceipt {
+                message_id: "sent".to_owned(),
+                channel_message_id: None,
+                status: DeliveryStatus::Sent,
+                timestamp: Timestamp::now(),
+                turn_id,
+            })
+        }
+    }
+
+    /// Hands back the one adapter for every channel.
+    struct OneAdapter(Arc<dyn MessagingChannel>);
+
+    #[async_trait]
+    impl AdapterResolver for OneAdapter {
+        async fn resolve(
+            &self,
+            tenant_id: TenantId,
+            _channel_str: &str,
+            channel_type: ChannelType,
+        ) -> Option<(Arc<dyn MessagingChannel>, ChannelConfig)> {
+            let config = ChannelConfig {
+                id: "test-config".to_owned(),
+                tenant_id: tenant_id.to_string(),
+                channel_type,
+                api_key: None,
+                api_secret: None,
+                webhook_secret: None,
+                verify_token: None,
+                account_id: None,
+                phone_number: None,
+                bot_token: None,
+                is_active: true,
+            };
+            Some((Arc::clone(&self.0), config))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_card_is_queued_and_the_rest_of_the_notice_still_goes_out() {
+        let db = create_test_db().await.unwrap();
+        let repos = Arc::clone(db.repositories());
+        let (user_id, tenant_id, conversation_id, _) = thread(&repos, false).await;
+        let session_id = Uuid::new_v4().to_string();
+        repos
+            .messaging
+            .create_session(&CreateSessionParams {
+                id: &session_id,
+                user_id: &user_id.to_string(),
+                tenant_id,
+                channel_type: "slack",
+                channel_user_id: "U0REFUSED",
+                channel_conversation_id: Some("D0REFUSED"),
+                pierre_conversation_id: Some(&conversation_id),
+            })
+            .await
+            .unwrap();
+        let channel = Arc::new(RefusesCards {
+            sent: Mutex::default(),
+        });
+        let resolver = OneAdapter(Arc::<RefusesCards>::clone(&channel));
+        let delivery = ChannelDelivery {
+            repos: &repos,
+            resolver: &resolver,
+            purpose: "routine",
+        };
+        let reply = RenderedReply {
+            prose: vec!["Ta semaine est prête.".to_owned()],
+            attachments: vec![
+                MessageContent::Card {
+                    title: "Dravr".to_owned(),
+                    body: String::new(),
+                    actions: Vec::new(),
+                },
+                MessageContent::Media {
+                    url: "https://dravr.ai/viz/token".to_owned(),
+                    mime_type: "image/png".to_owned(),
+                    caption: Some("Charge".to_owned()),
+                },
+            ],
+            notice: None,
+        };
+
+        let all_sent = delivery
+            .send(
+                ResolvedRoute {
+                    session_id,
+                    channel_str: "slack".to_owned(),
+                    channel_type: ChannelType::Slack,
+                    recipient: "D0REFUSED".to_owned(),
+                    channel_user_id: "U0REFUSED".to_owned(),
+                    channel_tenant_id: tenant_id,
+                    last_inbound: Some(Timestamp::now()),
+                },
+                user_id,
+                tenant_id,
+                reply,
+                None,
+            )
+            .await;
+
+        assert!(
+            !all_sent,
+            "bug: a refused part must not report the notice sent whole"
+        );
+        let sent: Vec<&'static str> = channel
+            .sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|content| match content {
+                MessageContent::Text { .. } | MessageContent::RichText { .. } => "words",
+                MessageContent::Media { .. } => "chart",
+                MessageContent::Card { .. } => "card",
+                MessageContent::Location { .. } => "location",
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            ["words", "chart"],
+            "bug: the chart after a refused card must still go out, in order"
+        );
+        let queued = repos
+            .messaging
+            .claim_due_outbound(100, 60_000)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|entry| entry["tenant_id"].as_str() == Some(tenant_id.to_string().as_str()))
+            .count();
+        assert_eq!(
+            queued, 1,
+            "bug: only the refused card is queued, never the parts that went out"
         );
     }
 }

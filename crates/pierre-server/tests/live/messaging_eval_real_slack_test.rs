@@ -485,7 +485,8 @@ async fn run_probe(probe: &EvalProbe) {
              first: no `Slack Socket Mode: received message` line means the message \
              never reached the pipeline, so SLACK_ALLOWED_BOT_IDS must include the QA \
              driver bot's `bot_id` (from `auth.test`, not user_id); a received message \
-             with no `messaging response sent` line means the turn itself stalled.",
+             with no `messaging reply ready` line means the turn itself stalled, and one \
+             with no `messaging reply handed to the channel` after it means delivery did.",
             name = probe.name,
             agent = creds.coach_user_id,
         );

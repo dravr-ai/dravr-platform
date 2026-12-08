@@ -823,6 +823,8 @@ mod providers_utils_test;
 mod public_tool_surface_test;
 mod query_activities_tool_test;
 mod query_activities_transport_test;
+mod quick_reply_card_render_test;
+mod quick_reply_delivery_test;
 mod quick_reply_turn_test;
 mod quota_enforcement_test;
 mod quota_notice_suppression_test;

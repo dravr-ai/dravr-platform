@@ -27,10 +27,11 @@
 
 use std::fmt;
 
-use dravr_canot::rich_text::{escape_markdown, parse_markdown, render_plain};
+use dravr_canot::rich_text::{parse_markdown, render_plain};
 use pierre_chat_pipeline::suggestions::suggestion_lines;
 use pierre_chat_pipeline::{
     AssistantTurn, NoticeKind, QuotaLevel, QuotaWarningState, RenderCapabilities, ReplyBlock,
+    TurnAction,
 };
 use pierre_contremaitre::messaging_strings::{
     MessagingStringsRegistry, KEY_PROVIDER_RECONNECT_CTA, KEY_QUOTA_BURST, KEY_QUOTA_WARNING,
@@ -85,15 +86,29 @@ fn strip_heading_marker(line: &str) -> &str {
     line
 }
 
+/// The product's name, where a message needs a sender and no agent wrote it:
+/// the heading of a card on a reply the platform wrote, the sender of a push
+/// for a platform message, and the agent's own lines in a group transcript.
+pub(crate) const WRITTEN_BY_PLATFORM: &str = "Dravr";
+
+/// The most characters a card's title keeps: a header line, not a paragraph.
+const CARD_TITLE_MAX_CHARS: usize = 60;
+
 /// One assistant turn, laid out for one channel.
 pub struct RenderedReply {
     /// The coaching text, split into messages the channel will accept. Empty
     /// when the turn produced nothing readable — which is what the caller's
     /// empty-reply guard tests.
     pub prose: Vec<String>,
-    /// Everything that follows the prose, in reply order: charts the channel
-    /// fetches, and the reconnect control where the channel draws controls.
+    /// Everything that follows the prose, in reply order: the cards of
+    /// buttons that answer the words, charts the channel fetches, and the
+    /// reconnect control where the channel draws controls.
     pub attachments: Vec<MessageContent>,
+    /// A usage cap the athlete is close to, said in words and sent after the
+    /// reply. Kept apart from `prose` because it is not the reply: it never
+    /// settles a "thinking…" placeholder, and a turn whose reply has no words
+    /// is still a reply with no words when the athlete is near a cap.
+    pub notice: Option<String>,
 }
 
 // Attachments carry signed chart URLs and reconnect links, and the prose is
@@ -103,6 +118,7 @@ impl fmt::Debug for RenderedReply {
         f.debug_struct("RenderedReply")
             .field("prose_messages", &self.prose.len())
             .field("attachments", &self.attachments.len())
+            .field("notice", &self.notice.is_some())
             .finish()
     }
 }
@@ -119,7 +135,24 @@ impl RenderedReply {
         Self {
             prose: vec![body],
             attachments: Vec::new(),
+            notice: None,
         }
+    }
+
+    /// Every message of the reply, in the order a channel sends them: the
+    /// words first, then the attachments — the cards answering the words, the
+    /// charts, the reconnect control — and the notice last.
+    ///
+    /// The words lead, so when the prose is not empty the first message is
+    /// its first part: the one a status placeholder settles with.
+    #[must_use]
+    pub fn into_messages(self) -> Vec<MessageContent> {
+        self.prose
+            .into_iter()
+            .map(|body| MessageContent::Text { body })
+            .chain(self.attachments)
+            .chain(self.notice.map(|body| MessageContent::Text { body }))
+            .collect()
     }
 
     /// Whether this turn produced nothing the athlete can be sent.
@@ -128,7 +161,8 @@ impl RenderedReply {
     /// answers "fais-moi un graphique" completely, and testing `prose` alone
     /// discarded the chart and told the athlete the agent could not formulate a
     /// response. Empty prose *and* no attachments is the case the channel
-    /// itself rejects — Telegram refuses an empty message body.
+    /// itself rejects — Telegram refuses an empty message body. The notice
+    /// does not count: a usage line alone answers nothing the athlete asked.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.prose.is_empty() && self.attachments.is_empty()
@@ -139,16 +173,24 @@ impl RenderedReply {
 ///
 /// `registry` and `locale` resolve the one string this layout adds — the
 /// reconnect button's label. Everything else is text the pipeline already
-/// wrote in the athlete's language.
+/// wrote in the athlete's language. `answered_by` is the title of the agent
+/// the reply speaks as ([`pierre_chat_pipeline::TurnEnvelope::answered_by`]),
+/// which heads a card of buttons that has no title of its own; the product's
+/// name heads it when no agent wrote the reply.
 #[must_use]
 pub fn render_reply(
     render: &RenderCapabilities,
     assistant: &AssistantTurn,
+    answered_by: Option<&str>,
     registry: &MessagingStringsRegistry,
     locale: &str,
 ) -> RenderedReply {
     let mut prose = Vec::new();
     let mut attachments = Vec::new();
+    let mut notice = None;
+    // Untitled cards answer the words, so they lead the attachments, in the
+    // order they came, ahead of charts and the reconnect control.
+    let mut closing_cards = 0;
 
     // Blocks lay out as Text/RichText, Media and Card. No reply block carries a
     // place, so no reply is ever a `MessageContent::Location`: that variant is
@@ -191,38 +233,34 @@ pub fn render_reply(
             // Untitled suggestions — the next steps a reply ends on — are the
             // exception, listed as text: a channel card needs a heading they
             // do not have, and a listed command is one the athlete can type.
-            // An untitled set holding a link nothing typed reaches — the
-            // add-to-team offer (carnet#1097) — stays buttons, on a card whose
-            // body is the reply's last message: Telegram and WhatsApp refuse
-            // a card with no text, and the buttons answer those words.
+            // An untitled set nothing typed reaches — the model's quick
+            // replies, the add-to-team offer (carnet#1097), a routine card's
+            // buttons — stays buttons, on a card that follows the words
+            // ([`closing_card`]).
             ReplyBlock::Actions { title, actions } => {
                 match (title, suggestion_lines(actions, registry, locale)) {
                     (None, Some(lines)) => append_lines(&mut prose, &lines, render.max_reply_chars),
-                    _ => attachments.push(MessageContent::Card {
-                        title: title.clone().unwrap_or_default(),
-                        body: if title.is_none() {
-                            prose.pop().map_or_default(|last| escape_markdown(&last))
-                        } else {
-                            String::new()
-                        },
-                        actions: actions
-                            .iter()
-                            .map(|action| CardAction {
-                                label: action.label.clone(),
-                                action_type: action.kind.as_str().to_owned(),
-                                value: action.value.clone(),
-                            })
-                            .collect(),
+                    (Some(title), _) => attachments.push(MessageContent::Card {
+                        title: title.clone(),
+                        body: String::new(),
+                        actions: card_actions(actions),
                     }),
+                    (None, None) => {
+                        attachments.insert(
+                            closing_cards,
+                            closing_card(answered_by, card_actions(actions)),
+                        );
+                        closing_cards += 1;
+                    }
                 }
             }
             // A usage cap the athlete is close to. There is no notice element
             // on a chat channel, so it arrives as its own short message after
-            // the coaching text — the same standing the in-app client draws as
-            // a notice, said in words.
+            // the reply — the same standing the in-app client draws as a
+            // notice, said in words.
             ReplyBlock::Notice {
                 kind: NoticeKind::QuotaWarning(warning),
-            } => prose.push(quota_warning_line(registry, locale, warning)),
+            } => notice = Some(quota_warning_line(registry, locale, warning)),
             // An inline Scene, a plan card, an activity panel, verdict chips
             // and the envelope notice are all gated on a `BlockSupport` field
             // that is false for every messaging surface, so the pipeline
@@ -238,7 +276,73 @@ pub fn render_reply(
         }
     }
 
-    RenderedReply { prose, attachments }
+    RenderedReply {
+        prose,
+        attachments,
+        notice,
+    }
+}
+
+/// The card for buttons that carry no title of their own, sent right after the
+/// reply's words.
+///
+/// The words always stay in `prose`, never moved or copied onto the card.
+/// Prose is what settles a channel's "thinking…" placeholder, an edit that can
+/// only ever hold text: a card that takes the reply's only message as its body
+/// leaves the placeholder nothing (the turn that sent nothing at all, live
+/// incident corpus run 47800422648), and a card that copies it sends the words
+/// twice.
+///
+/// A card still needs words of its own, since Slack, Messenger, Discord and
+/// Telegram refuse one with an empty title. The answering agent's title heads
+/// it, the way it heads the reply in the app; a reply no agent wrote (the
+/// platform's own wrap-up, say) is headed by the product's name. The body is
+/// empty: the buttons answer the words just above them.
+fn closing_card(answered_by: Option<&str>, actions: Vec<CardAction>) -> MessageContent {
+    let heading = answered_by
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .unwrap_or(WRITTEN_BY_PLATFORM);
+    MessageContent::Card {
+        title: card_title(heading),
+        body: String::new(),
+        actions,
+    }
+}
+
+/// `heading` cut to [`CARD_TITLE_MAX_CHARS`] characters at the last word
+/// boundary that fits, so a long agent title never runs past what a card's
+/// header shows; a first word longer than the cap is cut mid-word rather than
+/// leaving the title empty.
+fn card_title(heading: &str) -> String {
+    if heading.chars().count() <= CARD_TITLE_MAX_CHARS {
+        return heading.to_owned();
+    }
+    let cut: String = heading.chars().take(CARD_TITLE_MAX_CHARS).collect();
+    // The character just past the cut decides whether `cut` ends on a word.
+    let ends_on_word = heading
+        .chars()
+        .nth(CARD_TITLE_MAX_CHARS)
+        .is_some_and(char::is_whitespace);
+    if ends_on_word {
+        return cut.trim_end().to_owned();
+    }
+    match cut.rfind(char::is_whitespace) {
+        Some(space) if !cut[..space].trim_end().is_empty() => cut[..space].trim_end().to_owned(),
+        _ => cut,
+    }
+}
+
+/// `actions` as the channel card's buttons.
+fn card_actions(actions: &[TurnAction]) -> Vec<CardAction> {
+    actions
+        .iter()
+        .map(|action| CardAction {
+            label: action.label.clone(),
+            action_type: action.kind.as_str().to_owned(),
+            value: action.value.clone(),
+        })
+        .collect()
 }
 
 /// Close the reply's last message with `lines` when the two fit the channel's
@@ -369,9 +473,250 @@ pub fn fan_out(message: OutgoingMessage, max_chars: usize) -> Vec<OutgoingMessag
 
 #[cfg(test)]
 mod tests {
-    use pierre_core::models::SUPPORTED_LOCALES;
+    use pierre_chat_pipeline::ActionKind;
+    use pierre_core::models::{MessageRecord, SUPPORTED_LOCALES};
+    use pierre_core::transport::TransportPolicy;
 
     use super::*;
+
+    const WORDS: &str = "Ta sortie était bien dosée. On garde ce rythme demain?";
+
+    fn assistant(blocks: Vec<ReplyBlock>) -> AssistantTurn {
+        AssistantTurn {
+            message: MessageRecord {
+                id: "msg-asst".to_owned(),
+                conversation_id: "conv-1".to_owned(),
+                role: "assistant".to_owned(),
+                content: WORDS.to_owned(),
+                token_count: None,
+                prompt_tokens: None,
+                model: None,
+                finish_reason: None,
+                content_blocks: None,
+                created_at: "2026-12-07T20:00:00Z".to_owned(),
+                transport_policy: TransportPolicy::AnyTransport,
+                channel_type: None,
+                about_user_id: None,
+                turn_attempted_write: None,
+                answered_by: None,
+                ai_consent_sources: Vec::new(),
+            },
+            blocks,
+            finish_reason: None,
+        }
+    }
+
+    /// A reply ending on the model's quick replies over a dead connection, in
+    /// the order the pipeline lays it out: the reconnect control is inserted
+    /// ahead of the reply's own controls (`reconnect::attach`).
+    fn quick_reply_turn(prose: &str) -> AssistantTurn {
+        assistant(vec![
+            ReplyBlock::Prose {
+                text: prose.to_owned(),
+            },
+            ReplyBlock::Reconnect {
+                provider: "sciotte_garmin".to_owned(),
+                display_name: "Garmin".to_owned(),
+                url: "https://dravr.ai/r/abc".to_owned(),
+                text: String::new(),
+            },
+            ReplyBlock::Actions {
+                title: None,
+                actions: ["Oui", "Plus facile"]
+                    .iter()
+                    .enumerate()
+                    .map(|(slot, label)| TurnAction {
+                        label: (*label).to_owned(),
+                        kind: ActionKind::Postback,
+                        value: format!("qr:{slot}:{label}"),
+                    })
+                    .collect(),
+            },
+        ])
+    }
+
+    fn slack() -> RenderCapabilities {
+        messaging_render_profile(ChannelType::Slack, "fr").render
+    }
+
+    /// (title, body, button values) of a card; panics on anything else.
+    fn card(content: &MessageContent) -> (&str, &str, Vec<&str>) {
+        match content {
+            MessageContent::Card {
+                title,
+                body,
+                actions,
+            } => (
+                title,
+                body,
+                actions.iter().map(|action| action.value.as_str()).collect(),
+            ),
+            other => panic!("bug: expected a card, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn quick_replies_follow_the_words_under_the_agents_title() {
+        let registry = MessagingStringsRegistry::new();
+        let rendered = render_reply(
+            &slack(),
+            &quick_reply_turn(WORDS),
+            Some("Coach Endurance"),
+            &registry,
+            "fr",
+        );
+        assert_eq!(
+            rendered.prose,
+            [WORDS],
+            "bug: the words must travel as prose, where a placeholder can carry them"
+        );
+        assert_eq!(rendered.attachments.len(), 2, "bug: {rendered:?}");
+        assert_eq!(
+            card(&rendered.attachments[0]),
+            ("Coach Endurance", "", vec!["qr:0:Oui", "qr:1:Plus facile"]),
+            "bug: the quick replies must come first, headed by the agent, with no copy of the words"
+        );
+        assert_eq!(
+            card(&rendered.attachments[1]).0,
+            "Garmin",
+            "bug: the reconnect control must follow the quick replies"
+        );
+    }
+
+    #[test]
+    fn with_no_agent_the_words_stay_once_and_the_card_is_headed_by_the_product() {
+        let registry = MessagingStringsRegistry::new();
+        let rendered = render_reply(&slack(), &quick_reply_turn(WORDS), None, &registry, "fr");
+        assert_eq!(
+            rendered.prose,
+            [WORDS],
+            "bug: a card must never take the reply's only message off the prose"
+        );
+        assert_eq!(
+            card(&rendered.attachments[0]),
+            (
+                WRITTEN_BY_PLATFORM,
+                "",
+                vec!["qr:0:Oui", "qr:1:Plus facile"]
+            ),
+            "bug: with no agent the card is headed by the product and never repeats the words"
+        );
+    }
+
+    #[test]
+    fn a_split_reply_keeps_every_message_in_the_prose() {
+        let registry = MessagingStringsRegistry::new();
+        let render = RenderCapabilities {
+            max_reply_chars: 40,
+            ..slack()
+        };
+        let rendered = render_reply(&render, &quick_reply_turn(WORDS), None, &registry, "fr");
+        assert!(
+            rendered.prose.len() > 1,
+            "fixture precondition: the reply splits at 40 characters: {:?}",
+            rendered.prose
+        );
+        assert_eq!(
+            rendered.prose.join(" "),
+            WORDS,
+            "bug: no message may be moved off the prose onto the card"
+        );
+        assert_eq!(
+            card(&rendered.attachments[0]).1,
+            "",
+            "bug: the card carries no copy of the reply's last message"
+        );
+    }
+
+    #[test]
+    fn a_blank_agent_title_is_headed_by_the_product() {
+        assert_eq!(
+            card(&closing_card(Some("  "), Vec::new())).0,
+            WRITTEN_BY_PLATFORM,
+            "bug: a blank agent title must never leave the card's title empty"
+        );
+        assert_eq!(
+            card(&closing_card(Some("  Coach Endurance \n"), Vec::new())).0,
+            "Coach Endurance",
+            "bug: the agent's title heads the card trimmed"
+        );
+    }
+
+    #[test]
+    fn a_long_agent_title_is_cut_at_a_word_within_sixty_characters() {
+        let title = "Entraîneur spécialisé en préparation hivernale et en récupération active";
+        assert!(
+            title.chars().count() > CARD_TITLE_MAX_CHARS,
+            "fixture precondition: the title runs past the cap"
+        );
+        let cut = card_title(title);
+        assert_eq!(
+            cut, "Entraîneur spécialisé en préparation hivernale et en",
+            "bug: the title is cut at the last whole word that fits"
+        );
+        assert!(
+            cut.chars().count() <= CARD_TITLE_MAX_CHARS,
+            "bug: the cut title is still past the cap: {cut:?}"
+        );
+    }
+
+    #[test]
+    fn a_title_at_the_cap_is_kept_whole_and_one_word_past_it_is_cut_mid_word() {
+        let at_cap = "a".repeat(CARD_TITLE_MAX_CHARS);
+        assert_eq!(
+            card_title(&at_cap),
+            at_cap,
+            "bug: a title of exactly the cap must be kept whole"
+        );
+        let one_word = "é".repeat(CARD_TITLE_MAX_CHARS + 1);
+        assert_eq!(
+            card_title(&one_word).chars().count(),
+            CARD_TITLE_MAX_CHARS,
+            "bug: a single word past the cap is cut at the cap, never emptied"
+        );
+        let word_ends_at_cap = format!("{at_cap} suite");
+        assert_eq!(
+            card_title(&word_ends_at_cap),
+            at_cap,
+            "bug: a word ending exactly at the cap is kept whole"
+        );
+    }
+
+    #[test]
+    fn a_quota_notice_on_a_reply_with_no_words_is_never_its_words() {
+        let registry = MessagingStringsRegistry::new();
+        let mut turn = quick_reply_turn(WORDS);
+        turn.blocks
+            .retain(|block| matches!(block, ReplyBlock::Actions { .. }));
+        turn.blocks.push(ReplyBlock::Notice {
+            kind: NoticeKind::QuotaWarning(QuotaWarningState {
+                level: QuotaLevel::Approaching,
+                current: 45,
+                limit: 50,
+                resets_at: "2026-12-08T00:00:00Z".to_owned(),
+            }),
+        });
+        let rendered = render_reply(&slack(), &turn, None, &registry, "fr");
+        assert!(
+            rendered.prose.is_empty(),
+            "bug: the quota line must not pass for the reply's words: {:?}",
+            rendered.prose
+        );
+        let notice = rendered.notice.clone();
+        assert!(notice.is_some(), "bug: the quota warning was dropped");
+        let messages = rendered.into_messages();
+        assert_eq!(messages.len(), 2, "bug: the card, then the notice");
+        assert_eq!(
+            card(&messages[0]).0,
+            WRITTEN_BY_PLATFORM,
+            "bug: the buttons' card leads"
+        );
+        assert!(
+            matches!(&messages[1], MessageContent::Text { body } if Some(body) == notice.as_ref()),
+            "bug: the notice is sent last: {:?}",
+            messages[1]
+        );
+    }
 
     /// `WhatsApp`'s `cta_url` button-label cap, a wire value Meta enforces and
     /// canot's renderer honours by falling back to text.

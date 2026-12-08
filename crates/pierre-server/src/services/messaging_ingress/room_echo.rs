@@ -70,7 +70,7 @@ async fn delete_room_command_echo(
 /// maps each failure to a fixed phrase, plus the HTTP status where the channel
 /// supplied one — enough to tell "the bot lacks admin rights" from "this
 /// channel cannot delete at all" without putting a credential in the log.
-fn deletion_failure_label(error: &MessagingError) -> String {
+pub(super) fn deletion_failure_label(error: &MessagingError) -> String {
     match error {
         MessagingError::OperationNotSupported { .. } => {
             "channel has no message-deletion API".to_owned()

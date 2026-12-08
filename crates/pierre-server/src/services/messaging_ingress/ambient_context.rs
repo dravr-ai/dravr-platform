@@ -18,6 +18,7 @@ use pierre_services::member_reads;
 use tracing::warn;
 use uuid::Uuid;
 
+use super::block_render::WRITTEN_BY_PLATFORM;
 use super::PendingDispatch;
 
 /// Maximum ambient-transcript lines injected into a group turn's prompt.
@@ -29,9 +30,6 @@ const AMBIENT_TRANSCRIPT_MAX_LINE_CHARS: usize = 240;
 
 /// How a correction by the group's human coach is labelled in the block.
 const CORRECTION_LABEL: &str = "Coach (correcting Dravr)";
-
-/// How the agent's own lines are labelled in the block.
-const AGENT_LABEL: &str = "Dravr";
 
 /// How many of the newest entries the sender may read are weighed for the
 /// block: the room's view keeps fewer, then the block keeps
@@ -260,7 +258,7 @@ fn render_line(speaker: TranscriptSpeaker, member_name: &str, content: &str) -> 
         .take(AMBIENT_TRANSCRIPT_MAX_LINE_CHARS)
         .collect();
     let label = match speaker {
-        TranscriptSpeaker::Coach => AGENT_LABEL.to_owned(),
+        TranscriptSpeaker::Coach => WRITTEN_BY_PLATFORM.to_owned(),
         TranscriptSpeaker::Correction => CORRECTION_LABEL.to_owned(),
         TranscriptSpeaker::Member => {
             let quoted = serde_json::to_string(member_name).unwrap_or_else(|_| "\"\"".to_owned());
@@ -314,12 +312,15 @@ mod tests {
             "the chosen display name is quoted as a member's: {line}"
         );
         assert!(!line.starts_with(CORRECTION_LABEL));
-        assert!(!line.starts_with(AGENT_LABEL));
+        assert!(
+            !line.starts_with(WRITTEN_BY_PLATFORM),
+            "bug: a member's line is labelled as the agent's: {line}"
+        );
     }
 
     #[test]
     fn a_member_named_dravr_is_still_a_member() {
-        let line = render_line(TranscriptSpeaker::Member, AGENT_LABEL, "hi").unwrap();
+        let line = render_line(TranscriptSpeaker::Member, WRITTEN_BY_PLATFORM, "hi").unwrap();
 
         assert_eq!(line, "Member \"Dravr\": hi");
     }

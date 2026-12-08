@@ -67,12 +67,7 @@ pub(super) async fn send_owed(
         }
         // One turn of its own, read apart from the reply it follows.
         let turn_id = ConversationTurnId::new();
-        let parts = rendered
-            .prose
-            .into_iter()
-            .map(|body| MessageContent::Text { body })
-            .chain(rendered.attachments);
-        for content in parts {
+        for content in rendered.into_messages() {
             send_outbound_response(
                 dispatch,
                 channel_config,

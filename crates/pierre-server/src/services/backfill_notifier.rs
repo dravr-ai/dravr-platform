@@ -714,6 +714,7 @@ impl BackfillNotifier for ServerBackfillNotifier {
                             render_reply(
                                 &messaging_render_profile(route.channel_type, &locale).render,
                                 &agent_reply.assistant,
+                                agent_reply.answered_by.as_deref(),
                                 &self.strings,
                                 &locale,
                             ),

@@ -298,6 +298,7 @@ fn a_rendered_reply_prints_how_many_messages_it_holds_never_their_content() {
                 body: "Reconnect: https://api.dravr.ai/r/sentinel-link-7f3a".to_owned(),
             },
         ],
+        notice: Some("sentinel-notice-7f3a 45 of 50 messages".to_owned()),
     };
     let printed = printed_without(
         &reply,
@@ -305,10 +306,12 @@ fn a_rendered_reply_prints_how_many_messages_it_holds_never_their_content() {
             "sentinel-prose-7f3a",
             "sentinel-chart-7f3a",
             "sentinel-link-7f3a",
+            "sentinel-notice-7f3a",
         ],
     );
     assert!(printed.contains("prose_messages: 1"), "{printed}");
     assert!(printed.contains("attachments: 2"), "{printed}");
+    assert!(printed.contains("notice: true"), "{printed}");
 }
 
 #[test]

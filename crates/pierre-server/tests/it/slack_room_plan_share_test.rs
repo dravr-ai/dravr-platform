@@ -11,9 +11,9 @@
 //! - the group signal is `event.channel_type` — canot reads only `"im"` as a
 //!   1:1 for message events, so the events below carry `"channel"` explicitly
 //!   and the ingress must treat them as a shared room;
-//! - Slack has no message-deletion API (`SlackChannel` keeps the trait
-//!   default), so a slash-command echo always survives and the room is always
-//!   owed the answered-privately notice;
+//! - a Slack bot may delete only its own messages, so `chat.delete` on the
+//!   member's slash-command echo is refused (`cant_delete_message`), the
+//!   echo survives, and the room is owed the answered-privately notice;
 //! - the private mechanism is an in-channel ephemeral (`chat.postEphemeral`
 //!   with a `user` field), never a DM redirect;
 //! - threading is `thread_ts` on the rendered payload, mapped from
@@ -43,6 +43,8 @@ mod slack_room {
     use crate::helpers::offline_channel::OfflineSendAdapters;
     use crate::helpers::room_reads;
     use axum::http::StatusCode;
+    use axum::routing::post;
+    use axum::{Json, Router};
     use dravr_canot::channel::MessagingChannel;
     use dravr_canot::channels::slack::{ephemeral_payload, SlackChannel};
     use dravr_canot::turn::ConversationTurnId as CanotTurnId;
@@ -77,8 +79,9 @@ mod slack_room {
     use serde_json::{json, Value};
     use sha2::Sha256;
     use std::collections::BTreeMap;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
+    use tokio::net::TcpListener;
     use tokio::task::spawn_blocking;
     use tokio::time::sleep;
     use uuid::Uuid;
@@ -600,9 +603,32 @@ mod slack_room {
         }
     }
 
+    /// A Slack Web API stand-in that refuses every `chat.delete` the way
+    /// Slack refuses a bot deleting a member's message, recording each body.
+    async fn refusing_chat_delete() -> (String, Arc<Mutex<Vec<Value>>>) {
+        let deletes = Arc::new(Mutex::new(Vec::new()));
+        let asked = Arc::clone(&deletes);
+        let app = Router::new().route(
+            "/chat.delete",
+            post(move |Json(body): Json<Value>| {
+                let asked = Arc::clone(&asked);
+                async move {
+                    asked.lock().unwrap().push(body);
+                    Json(json!({ "ok": false, "error": "cant_delete_message" }))
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        (format!("http://{addr}"), deletes)
+    }
+
     /// Bare `/plan` typed in a Slack channel is a private matter: nothing of
     /// the plan may reach any room-readable surface, and the room — whose
-    /// echo Slack cannot delete — is owed the one line saying where the
+    /// echo the bot may not delete — is owed the one line saying where the
     /// answer went.
     #[tokio::test]
     async fn plan_in_a_slack_channel_is_answered_privately_with_a_room_notice() {
@@ -702,12 +728,13 @@ mod slack_room {
         );
 
         // The room's half, at the seam the ingress calls, with the REAL Slack
-        // adapter: Slack has no message-deletion API (`SlackChannel` keeps
-        // the trait default), so the echo survives every time and the
-        // settlement must produce the room-addressed answered-privately
-        // notice.
+        // adapter on a stand-in Web API: a bot may delete only its own
+        // messages, so `chat.delete` on the member's echo is refused, the
+        // echo survives, and the settlement must produce the room-addressed
+        // answered-privately notice.
+        let (api_base, deletes) = refusing_chat_delete().await;
         let adapter: Arc<dyn MessagingChannel> =
-            Arc::new(SlackChannel::new(SIGNING_SECRET.to_owned()));
+            Arc::new(SlackChannel::new(SIGNING_SECRET.to_owned()).with_api_base(api_base));
         let sharer_id = room.sharer.to_string();
         let notice = settle_room_echo(RoomEchoSettlement {
             resources: &room.resources,
@@ -722,7 +749,12 @@ mod slack_room {
             sender_id: SHARER_SENDER,
         })
         .await
-        .expect("Slack cannot delete the echo, so the room must be told where the answer went");
+        .expect("Slack refused to delete the echo, so the room must be told where the answer went");
+        assert_eq!(
+            deletes.lock().unwrap().as_slice(),
+            [json!({ "channel": ROOM, "ts": "1700000100.000001" })],
+            "the settlement asks Slack to delete the echo before telling the room"
+        );
         assert_eq!(
             notice.recipient_id, ROOM,
             "the notice belongs to the channel, not to the caller's private surface"

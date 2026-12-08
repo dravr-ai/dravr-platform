@@ -1453,8 +1453,9 @@ async fn a_block_about_someone_else_or_with_a_half_hour_is_refused_in_a_line() {
 }
 
 /// On a channel the card's buttons are native buttons under its summary:
-/// the egress turns the untitled controls into a card whose body is the
-/// reply's last message.
+/// the summary goes out as the reply's words, and the egress turns the
+/// untitled controls into a card that follows them. The desk binds no agent,
+/// so the product's name heads the card; it never repeats the summary.
 #[tokio::test]
 async fn a_routine_card_reaches_telegram_as_buttons_under_its_summary() {
     let desk = desk().await;
@@ -1482,14 +1483,23 @@ async fn a_routine_card_reaches_telegram_as_buttons_under_its_summary() {
     let rendered = render_reply(
         &telegram.render,
         &envelope.assistant,
+        envelope.answered_by.as_deref(),
         &desk.res.mcp.messaging_strings_registry,
         "en",
+    );
+    assert_eq!(
+        envelope.answered_by, None,
+        "fixture precondition: the desk binds no agent, so none answers"
     );
     let cards: Vec<_> = rendered
         .attachments
         .iter()
         .filter_map(|content| match content {
-            MessageContent::Card { body, actions, .. } => Some((body, actions)),
+            MessageContent::Card {
+                title,
+                body,
+                actions,
+            } => Some((title, body, actions)),
             _ => None,
         })
         .collect();
@@ -1498,7 +1508,12 @@ async fn a_routine_card_reaches_telegram_as_buttons_under_its_summary() {
         1,
         "bug: the reply reaches Telegram without its card"
     );
-    let (body, actions) = cards[0];
+    let (title, body, actions) = cards[0];
+    assert_eq!(
+        (title.as_str(), body.as_str()),
+        ("Dravr", ""),
+        "bug: with no agent the card is headed by the product and carries no copy of the summary"
+    );
     let token = reply.token();
     assert_eq!(
         actions
@@ -1515,9 +1530,10 @@ async fn a_routine_card_reaches_telegram_as_buttons_under_its_summary() {
         actions.iter().all(|action| action.value.len() <= 64),
         "bug: a button's postback does not fit Telegram's callback data"
     );
+    let words = rendered.prose.join("\n");
     assert!(
-        body.contains(KEY_ROUTINES_CARD_PENDING) && body.contains("18:00"),
-        "bug: the buttons do not sit under the card's summary: {body}"
+        words.contains(KEY_ROUTINES_CARD_PENDING) && words.contains("18:00"),
+        "bug: the card's summary does not reach Telegram as the reply's words: {words}"
     );
     assert!(
         routines(&desk, &owner).await.is_empty(),

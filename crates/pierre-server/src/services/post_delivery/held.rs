@@ -222,7 +222,13 @@ impl HeldPost {
             blocks,
             finish_reason: None,
         };
-        Some(render_reply(&profile.render, &assistant, strings, locale))
+        Some(render_reply(
+            &profile.render,
+            &assistant,
+            None,
+            strings,
+            locale,
+        ))
     }
 }
 

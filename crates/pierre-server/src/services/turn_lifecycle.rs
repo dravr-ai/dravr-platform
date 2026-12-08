@@ -108,9 +108,10 @@ impl InFlightTurns {
 
     /// Spawn a turn onto the runtime under this tracker.
     ///
-    /// The `JoinHandle` is deliberately not returned: a turn has no result
-    /// worth awaiting at the call site (it delivers its own reply, and its
-    /// panic boundary lives inside `run_guarded`). What the caller gains by
+    /// The `JoinHandle` is deliberately not returned: a turn spawned here has
+    /// no result worth awaiting at the call site (it delivers its own reply,
+    /// and its panic boundary lives inside `run_guarded`); a caller that waits
+    /// for a turn's close uses [`Self::run_awaited`]. What the caller gains by
     /// going through here is that the turn is now *countable* — shutdown can
     /// see it and wait for it.
     ///
@@ -124,6 +125,28 @@ impl InFlightTurns {
         F: Future<Output = ()> + Send + 'static,
     {
         self.tracker.spawn(turn);
+    }
+
+    /// Run a turn under this tracker and wait for it to end.
+    ///
+    /// The turn runs as its own task, so a caller whose future is dropped —
+    /// a request whose connection went away — stops waiting without
+    /// cancelling the turn, and a drain still sees it. The wait ends only once
+    /// the task has ended and left the tracker, so a caller that has its
+    /// result also sees [`Self::len`] without it. `None`, logged, when the
+    /// turn panicked or the runtime cancelled it.
+    pub(crate) async fn run_awaited<F>(&self, turn: F) -> Option<F::Output>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        match self.tracker.spawn(turn).await {
+            Ok(close) => Some(close),
+            Err(e) => {
+                error!(error = %e, "an awaited turn ended without a result");
+                None
+            }
+        }
     }
 
     /// A handle on the tracker itself, for a crate below this one that spawns
@@ -401,4 +424,88 @@ pub fn run_to_exit<T>(runtime: Runtime, main: impl Future<Output = T>) -> T {
     let output = runtime.block_on(main);
     runtime.shutdown_timeout(RUNTIME_SHUTDOWN_GRACE);
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+    use std::thread;
+    use std::time::Duration;
+
+    use tokio::time::sleep;
+
+    use super::InFlightTurns;
+
+    /// A caller that has a delivered turn's result also sees the tracker without
+    /// it.
+    ///
+    /// The Cloud Tasks route answers once the turn ends. A turn that handed its
+    /// close over a channel was still a task, with its own teardown left to run,
+    /// when the route answered, so `turns.is_empty()` after a delivery was a race
+    /// (PG shard 4, `a_delivery_answers_the_athlete_once_and_a_repeat_answers_nobody`).
+    /// The teardown here is a future whose drop takes a while, which the runtime
+    /// runs after the turn's result exists and before the task leaves the tracker.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_turn_run_awaited_has_left_the_tracker_when_its_result_arrives() {
+        let turns = InFlightTurns::new();
+        let close = turns
+            .run_awaited(SlowTeardown(Box::pin(async {
+                sleep(Duration::from_millis(10)).await;
+                7
+            })))
+            .await;
+        assert_eq!(close, Some(7), "the caller gets the turn's own result");
+        assert!(
+            turns.is_empty(),
+            "the turn's own teardown ran before its caller stopped waiting"
+        );
+
+        // The race the route lost was scheduling alone: the waiting request woke
+        // on another worker while the turn's task was still returning. Many
+        // short turns make that window show up if the wait ends early.
+        for round in 0..2000 {
+            let close = turns.run_awaited(async move { round }).await;
+            assert_eq!(
+                close,
+                Some(round),
+                "round {round}: the caller gets the turn's own result"
+            );
+            assert!(
+                turns.is_empty(),
+                "round {round}: the turn was still counted after its caller had its result"
+            );
+        }
+
+        let panicked = turns
+            .run_awaited(async {
+                sleep(Duration::from_millis(1)).await;
+                panic!("the turn panicked");
+            })
+            .await;
+        assert_eq!(panicked, None::<()>, "a panicked turn closes with nothing");
+        assert!(
+            turns.is_empty(),
+            "a panicked turn was still counted after its caller stopped waiting"
+        );
+    }
+
+    /// A future whose drop takes a while: the teardown a task runs after its
+    /// result exists.
+    struct SlowTeardown<F>(Pin<Box<F>>);
+
+    impl<F: Future> Future for SlowTeardown<F> {
+        type Output = F::Output;
+
+        fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
+            self.0.as_mut().poll(cx)
+        }
+    }
+
+    impl<F> Drop for SlowTeardown<F> {
+        fn drop(&mut self) {
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
 }

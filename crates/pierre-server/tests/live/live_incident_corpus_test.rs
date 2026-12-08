@@ -356,7 +356,22 @@ enum Answered {
     /// it — so a judged expectation would be grading our own string as the
     /// agent's answer.
     Platform { finish_reason: String, body: String },
+    /// The turn stored its assistant row and then delivered nothing for
+    /// [`UNDELIVERED_GRACE`]. Delivery follows the row within milliseconds,
+    /// so this is the egress dropping a finished reply — a product defect the
+    /// athlete experiences as no answer at all, never an infra error.
+    Undelivered { waited: Duration },
 }
+
+/// How long a stored assistant row may go without any outbound row before
+/// the turn is reported as a reply that was never delivered.
+///
+/// Rendering and sending follow the row's write directly, so this only has to
+/// cover a slow send to the stand-in channel. Waiting out the whole
+/// [`turn_timeout`] instead (1080 s on the lane) reported the 2026-12-07
+/// quick-reply drop (run 47800422648, 9 DM turns) as INFRA, eighteen minutes
+/// a turn.
+const UNDELIVERED_GRACE: Duration = Duration::from_secs(45);
 
 /// `finish_reason` stamps that mean a deterministic platform branch wrote
 /// the reply rather than a model.
@@ -474,6 +489,8 @@ async fn latest_for_tenant(
 ///   the row. Neither a finding nor an infra error: the pipeline worked, the
 ///   model simply never spoke.
 /// - [`Answered::Model`] — a model's own text. The corpus grades this.
+/// - [`Answered::Undelivered`] — the assistant row was stored and nothing
+///   reached the channel within [`UNDELIVERED_GRACE`]: a gating finding.
 async fn drive_turn(
     resources: &Arc<ServerContext>,
     fixture: &Fixture,
@@ -508,10 +525,22 @@ async fn drive_turn(
     // grade depends on whether the poll fired between the prose and the
     // button that follows it.
     let mut previous_count = baseline;
+    // When the assistant row was first seen with nothing delivered behind it.
+    let mut stored_undelivered_since: Option<Instant> = None;
     while Instant::now() < deadline {
         let count = outbound_count(resources, fixture.athlete_tenant).await;
         let settled = count == previous_count;
         previous_count = count;
+        if count == baseline
+            && assistant_row_count(resources, fixture.athlete_tenant).await > assistant_baseline
+        {
+            let since = *stored_undelivered_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= UNDELIVERED_GRACE {
+                return Ok(Answered::Undelivered {
+                    waited: since.elapsed(),
+                });
+            }
+        }
         if count > baseline {
             // The turn delivered something. Whether the pipeline completed at
             // all is the question the assistant row count answers.
@@ -1115,6 +1144,27 @@ async fn run_turn(
                 turn_index,
                 finish_reason,
                 body,
+            });
+            return;
+        }
+        Ok(Answered::Undelivered { waited }) => {
+            let detail = format!(
+                "reply stored, never delivered: the assistant row was written and no \
+                 outbound row followed within {}s",
+                waited.as_secs()
+            );
+            println!("    FINDING: {detail}");
+            tally.turns_run += 1;
+            tally.findings.push(Finding {
+                pass: tally.pass,
+                episode: episode.name,
+                incident: episode.incident,
+                turn_index,
+                user: turn.user,
+                kind: "reply_undelivered",
+                gates: true,
+                detail,
+                delivered: String::new(),
             });
             return;
         }

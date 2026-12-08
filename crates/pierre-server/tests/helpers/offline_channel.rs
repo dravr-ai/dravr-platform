@@ -98,7 +98,8 @@ fn name_unnamed_bot(config: &Value) {
 /// calls out of the process are intercepted. Three are recorded as the kind
 /// of call each is ([`Egress`]): `send`, a private reply on the channels
 /// that have a private mechanism of their own, and a deletion on the
-/// channels that can delete. `send_raw`, the retry worker's re-send of a
+/// channels that can delete (Slack's is made on the factory's base and
+/// recorded once that base accepted it). `send_raw`, the retry worker's re-send of a
 /// stored payload, is answered with a receipt and not recorded, refusing
 /// adapter or not. The ones that are not the wrapper's to intercept, the
 /// status placeholder and what the inbound parse calls (`getMe`,
@@ -135,7 +136,8 @@ pub(crate) enum Egress {
         message: OutgoingMessage,
         recipient_user_id: String,
     },
-    /// `delete_message` on a channel that can delete (Telegram, Discord).
+    /// `delete_message` on a channel that can delete (Telegram, Discord), or
+    /// one Slack's `chat.delete` on the factory's base accepted.
     Delete {
         conversation_id: String,
         channel_message_id: String,
@@ -265,10 +267,13 @@ impl MessagingChannel for OfflineSendChannel {
     }
 
     /// Telegram and Discord can delete a message, so the deletion is
-    /// recorded and answered as done. Slack, `WhatsApp` and Messenger keep
-    /// canot's default, which reports that the channel has no deletion API:
-    /// what the ingress does next depends on that answer. Never delegated:
-    /// the real adapter would call the channel.
+    /// recorded and answered as done. Slack's deletion is delegated: the
+    /// adapter is built on the factory's base, a refused port or the
+    /// stand-in a test reads `chat.delete` from, never Slack itself, so the
+    /// test decides whether it is accepted, and only an accepted one is
+    /// recorded. `WhatsApp` and Messenger keep canot's default, which
+    /// reports that the channel has no deletion API: what the ingress does
+    /// next depends on that answer.
     async fn delete_message(
         &self,
         conversation_id: &str,
@@ -276,20 +281,24 @@ impl MessagingChannel for OfflineSendChannel {
         config: &ChannelConfig,
     ) -> MessagingResult<()> {
         match self.inner.channel_type() {
-            ChannelType::Telegram | ChannelType::Discord => {
-                self.sent.lock().unwrap().push(Egress::Delete {
-                    conversation_id: conversation_id.to_owned(),
-                    channel_message_id: channel_message_id.to_owned(),
-                });
-                Ok(())
+            ChannelType::Telegram | ChannelType::Discord => {}
+            ChannelType::Slack => {
+                self.inner
+                    .delete_message(conversation_id, channel_message_id, config)
+                    .await?;
             }
-            ChannelType::Slack | ChannelType::WhatsApp | ChannelType::Messenger => {
-                Err(MessagingError::OperationNotSupported {
+            ChannelType::WhatsApp | ChannelType::Messenger => {
+                return Err(MessagingError::OperationNotSupported {
                     channel: format!("{:?}", config.channel_type),
                     operation: "message deletion".to_owned(),
-                })
+                });
             }
         }
+        self.sent.lock().unwrap().push(Egress::Delete {
+            conversation_id: conversation_id.to_owned(),
+            channel_message_id: channel_message_id.to_owned(),
+        });
+        Ok(())
     }
 }
 

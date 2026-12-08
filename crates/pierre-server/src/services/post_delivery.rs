@@ -67,6 +67,8 @@ use crate::routes::chat::preview_text;
 use crate::services::adapter_resolver::AdapterResolver;
 use crate::services::backfill_delivery::{ChannelDelivery, InAppDelivery, ResolvedRoute};
 use crate::services::conversation_title::fresh_title_fallback;
+#[cfg(feature = "client-notifications")]
+use crate::services::messaging_ingress::block_render::WRITTEN_BY_PLATFORM;
 use crate::services::messaging_ingress::block_render::{render_reply, RenderedReply};
 use crate::services::messaging_ingress::surface::messaging_render_profile;
 use crate::services::platform_post::{
@@ -382,6 +384,7 @@ pub(crate) async fn post_in_thread(
     let rendered = render_reply(
         &messaging_render_profile(dm.channel_type, &locale).render,
         &reply.assistant,
+        reply.answered_by.as_deref(),
         &resources.mcp.messaging_strings_registry,
         &locale,
     );
@@ -552,6 +555,7 @@ pub(crate) async fn post_to_dm(
     let rendered = render_reply(
         &messaging_render_profile(dm.channel_type, &locale).render,
         &reply.assistant,
+        reply.answered_by.as_deref(),
         &resources.mcp.messaging_strings_registry,
         &locale,
     );
@@ -658,9 +662,6 @@ pub(crate) async fn post_to_one(
         .map(|posted| (PostSurface::InApp, posted))
 }
 
-/// Who a push names as the sender of a message the platform wrote itself.
-const WRITTEN_BY_PLATFORM: &str = "Dravr";
-
 /// A message the platform words itself: why it is said, and what it was
 /// written from.
 #[derive(Debug, Clone, Copy)]
@@ -730,10 +731,7 @@ pub(crate) async fn say_to_one(
                 resolver,
                 purpose: said.purpose.as_str(),
             };
-            let reply = RenderedReply {
-                prose: vec![body],
-                attachments: Vec::new(),
-            };
+            let reply = RenderedReply::plain(body);
             let sent = delivery
                 .send(
                     ResolvedRoute {

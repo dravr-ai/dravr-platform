@@ -394,7 +394,6 @@ mod delivery {
     use pierre_database::repositories::ResumableTurnRow;
     use pierre_services::call_room::CallRoom;
     use serde_json::Value;
-    use tokio::sync::oneshot;
     use tracing::{info, warn, Instrument};
     use uuid::Uuid;
 
@@ -467,18 +466,12 @@ mod delivery {
             attempts = row.attempts,
             "running a delivered in-app turn"
         );
-        let (tx, rx) = oneshot::channel();
         let question = row.question_message_id;
-        resources.common.turns.spawn(
-            async move {
-                let close = Box::pin(serve(rebuilt, held, question)).await;
-                // A receiver that went away is a caller that stopped waiting;
-                // the turn's own bookkeeping already settled its row.
-                let _ = tx.send(close);
-            }
-            .in_current_span(),
-        );
-        rx.await.ok()
+        resources
+            .common
+            .turns
+            .run_awaited(Box::pin(serve(rebuilt, held, question)).in_current_span())
+            .await
     }
 
     /// Settle a row that must not run again: one past its attempt cap, whose
