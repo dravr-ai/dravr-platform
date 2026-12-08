@@ -819,7 +819,7 @@ async fn send_app_half(
         .dispatch_in_app_with_tier(&request, PushTier::P1)
         .await
     {
-        Ok(DispatchOutcome::PersistedNoDevices { .. }) => AppHalf::NotReached,
+        Ok(DispatchOutcome::Persisted { .. }) => AppHalf::NotReached,
         Ok(DispatchOutcome::Suppressed(SuppressionReason::CategoryDisabled)) => {
             AppHalf::Suppressed(Reach::Settled)
         }

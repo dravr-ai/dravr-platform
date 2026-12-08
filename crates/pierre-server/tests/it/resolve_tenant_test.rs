@@ -37,6 +37,7 @@ fn auth_for(user_id: Uuid, active_tenant_id: Option<Uuid>) -> AuthResult {
         },
         active_tenant_id,
         client_grant_id: None,
+        session_family: None,
         ceiling: None,
     }
 }

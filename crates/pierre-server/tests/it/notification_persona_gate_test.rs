@@ -196,7 +196,7 @@ personas:
             .unwrap();
 
         assert!(
-            matches!(outcome, DispatchOutcome::PersistedNoDevices { .. }),
+            matches!(outcome, DispatchOutcome::Persisted { .. }),
             "gated dispatch persists without push: {outcome:?}"
         );
         assert!(
@@ -248,7 +248,7 @@ personas:
 
         let gated = service.dispatch_event(&event, PushTier::P1).await.unwrap();
         assert!(
-            matches!(gated.outcome, DispatchOutcome::PersistedNoDevices { .. }),
+            matches!(gated.outcome, DispatchOutcome::Persisted { .. }),
             "{gated:?}"
         );
         assert_eq!(gated.channels, 0);
@@ -292,7 +292,7 @@ personas:
             .unwrap();
 
         assert!(
-            matches!(outcome, DispatchOutcome::PersistedNoDevices { .. }),
+            matches!(outcome, DispatchOutcome::Persisted { .. }),
             "shadow mode runs the normal pipeline: {outcome:?}"
         );
         assert_eq!(
@@ -382,10 +382,7 @@ personas:
             )
             .await
             .unwrap();
-        assert!(matches!(
-            outcome,
-            DispatchOutcome::PersistedNoDevices { .. }
-        ));
+        assert!(matches!(outcome, DispatchOutcome::Persisted { .. }));
         let row = find_row(&service, user.id, tenant, "training_load_alert")
             .await
             .expect("gated P2 row persisted");
@@ -404,10 +401,7 @@ personas:
             )
             .await
             .unwrap();
-        assert!(matches!(
-            outcome,
-            DispatchOutcome::PersistedNoDevices { .. }
-        ));
+        assert!(matches!(outcome, DispatchOutcome::Persisted { .. }));
         let row = find_row(&service, user.id, tenant, "coach_message")
             .await
             .expect("gated P1 row persisted");

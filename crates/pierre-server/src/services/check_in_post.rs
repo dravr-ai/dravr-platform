@@ -125,13 +125,15 @@ pub(crate) struct RoutinePoster<'svc> {
 }
 
 /// Check in on `athlete` at `now`, whose clock is `zone`: claim the day,
-/// post, and mark the day posted.
+/// post, and mark the day posted. A push of the post stops being delivered
+/// at `push_until`, the end of the check-in's window.
 pub(crate) async fn run_check_in(
     resources: &ServerContext,
     poster: RoutinePoster<'_>,
     athlete: PostAthlete,
     zone: &Zone,
     now: Timestamp,
+    push_until: Timestamp,
 ) -> CheckInRun {
     let cadence = match chosen_cadence(resources, athlete).await {
         Ok(Some(cadence)) => cadence,
@@ -151,7 +153,11 @@ pub(crate) async fn run_check_in(
     else {
         return CheckInRun::AlreadyClaimed;
     };
-    post_claimed(resources, poster, athlete, cadence, &lease, now).await
+    let push = LandedPush::CheckIn {
+        date: zone.date_at(now),
+        expires_at: push_until,
+    };
+    post_claimed(resources, poster, athlete, cadence, &lease, now, push).await
 }
 
 /// Why the day's check-in asks nothing of `athlete`, if it does not: they
@@ -298,6 +304,7 @@ async fn post_claimed(
     cadence: CheckInCadence,
     lease: &str,
     now: Timestamp,
+    push: LandedPush<'_>,
 ) -> CheckInRun {
     let PostAthlete { user_id, tenant_id } = athlete;
     let prompt = |locale: &str| check_in_prompt(resources, cadence, locale);
@@ -306,9 +313,9 @@ async fn post_claimed(
         purpose: PostPurpose::CheckIn,
         access: PostAccess::SuggestOnly,
         findings: None,
-        // The athlete's own check-in: its first line is theirs to read on
-        // the lock screen.
-        push: LandedPush::Preview { title: None },
+        // Generic words the lock screen may show, never the post's first
+        // line: it reads the athlete's sleep and recovery.
+        push,
         admission: ReplyAdmission::Grounded,
         tools: ToolOffer::Offered,
         stored_as: StoredAs::Turn,

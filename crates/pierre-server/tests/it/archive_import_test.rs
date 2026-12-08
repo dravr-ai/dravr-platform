@@ -1507,6 +1507,7 @@ async fn the_web_apps_own_session_manages_imports() {
             &resources.auth.jwks_manager,
             Some(tenant.to_string()),
             Some("dravr-web"),
+            None,
         )
         .expect("a web session");
 

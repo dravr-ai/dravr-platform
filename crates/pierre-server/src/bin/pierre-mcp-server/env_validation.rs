@@ -77,6 +77,18 @@ pub(crate) fn validate_required_environment() -> Result<()> {
             description: "Comma-separated client ids of the confidential OAuth clients (resource servers, created with `pierre-cli oauth2-client create --name <resource server>`) allowed to call RFC 7662 /oauth2/introspect. Any other caller is refused 401 invalid_client. Unset: none.",
         },
         EnvValidation {
+            name: "APNS_KEY_ID",
+            value: env::var("APNS_KEY_ID").ok(),
+            required: false,
+            description: "Key ID of the APNs .p8 key the iOS app is pushed with, issued to the app's team and created for \"Sandbox & Production\" so development and TestFlight/App Store builds are both reached. Set together with APNS_PRIVATE_KEY; unset: no push, devices still register.",
+        },
+        EnvValidation {
+            name: "APNS_PRIVATE_KEY",
+            value: env::var("APNS_PRIVATE_KEY").ok(),
+            required: false,
+            description: "PEM of the APNs .p8 key APNS_KEY_ID names (newlines kept or written as \\n). Set together with APNS_KEY_ID; a key that does not sign leaves push off.",
+        },
+        EnvValidation {
             name: "PROVIDER_LINK_WEBHOOK_URL",
             value: env::var("PROVIDER_LINK_WEBHOOK_URL").ok(),
             required: false,

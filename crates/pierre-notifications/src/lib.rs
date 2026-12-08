@@ -13,7 +13,14 @@
 //!
 //! `dravr-commere`'s dispatcher has exactly one sink: it persists the
 //! notification row, which the clients read through their notification feed.
-//! No device is pushed (Apple push is carnet#1857).
+//!
+//! The native app's phones are pushed through APNs (carnet#1857) once
+//! [`NotificationService::with_apns`] attaches a client: a persisted
+//! notification whose recipient's door opens the app, and that is not a
+//! product update, goes to each of the recipient's active devices in the
+//! tenant that allows alerts and whose sign-in is still live. A device whose
+//! sign-in ended is deactivated instead. Without a client nothing is pushed
+//! and the stored row is all there is.
 //!
 //! An athlete who talks to Dravr on Telegram, Slack or `WhatsApp` would
 //! therefore see a notification only when they next open the app — not for
@@ -33,16 +40,18 @@
 //! startup. This mirrors how `pierre_services::provider_refresh` takes its push
 //! notifier as a trait.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::ops::Deref;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use pierre_core::errors::AppError;
+use dravr_tronc::notifications::apns::ApnsClient;
+use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{DoorReach, DoorTopic, NotificationRoom};
 use pierre_core::transport::TransportPolicy;
 use serde_json::json;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 // Re-export all public modules from dravr-commere
@@ -64,10 +73,21 @@ pub mod triggers;
 
 // Re-export primary public types at crate root
 pub use dravr_commere::{
-    CommereError, CommereResult, DispatchOutcome, DispatchRequest, SuppressionReason, TenantId,
+    CommereError, CommereResult, DispatchOutcome, DispatchRequest, PushOptions, SuppressionReason,
+    TenantId,
 };
 pub use events::{EventDispatch, NotificationActionSpec, NotificationEvent, SubjectAthlete};
 pub use policy::{DigestCadence, PersonaPolicyGate, PushPolicy, PushTier};
+
+/// The push routing field naming the event, its stored `notification_type`
+/// (`check_in`, `coach_digest`, …): every push carries it beside the `v` and
+/// `notification_id` dravr-commere sets.
+const PUSH_EVENT_FIELD: &str = "event";
+
+/// The route keys a product event's push carries as routing fields when its
+/// route sets them as strings: where tapping the notification opens, as the
+/// feed's own `data` names it.
+const PUSH_ROUTE_FIELDS: [&str; 3] = ["screen", "action", "id"];
 
 /// JSON key marking a persisted notification the persona policy withheld from
 /// every channel.
@@ -145,6 +165,46 @@ impl RoomDelivery {
             posted_in_chat: false,
         }
     }
+
+    /// The day's check-in in the recipient's personal room: once it was
+    /// answered on the chat, the app door stays shut on it for the day.
+    #[must_use]
+    pub(crate) const fn check_in() -> Self {
+        Self {
+            room: NotificationRoom::Personal,
+            topic: DoorTopic::CheckIn,
+            posted_in_chat: false,
+        }
+    }
+}
+
+/// Whether the sign-in a device was registered under is still live.
+///
+/// Implemented once, by `pierre_services::device_sign_ins::SessionFamilies`,
+/// and consumed once, by the push step behind every dispatch: an SPI for the
+/// reason [`DoorGate`] is one, the sign-ins live above this crate. A device
+/// whose sign-in ended — signed out, revoked with the account's other
+/// sign-ins, replayed, or lapsed — is never pushed again and is deactivated.
+#[async_trait]
+pub trait DeviceSignIns: Send + Sync {
+    /// Whether `user_id`'s sign-in `grant_id` is still live.
+    ///
+    /// # Errors
+    ///
+    /// When the sign-in cannot be read: the device is then skipped for this
+    /// push and kept.
+    async fn sign_in_live(&self, user_id: Uuid, grant_id: &str) -> AppResult<bool>;
+}
+
+/// The APNs client every push goes through, and the sign-ins each device is
+/// checked against before it is sent to.
+struct Apns {
+    /// Shared with the composition root that built it; one client, and its
+    /// cached provider token, serves every concurrent dispatch.
+    client: Arc<ApnsClient>,
+    /// Shared with the composition root: the one reader of the sign-ins,
+    /// called from every concurrent dispatch.
+    sign_ins: Arc<dyn DeviceSignIns>,
 }
 
 /// Both doors: what a dispatch reaches with no door gate attached.
@@ -176,7 +236,7 @@ pub trait NotificationChannelSink: Send + Sync {
 /// How far one [`NotificationService::dispatch_event`] got.
 #[derive(Debug)]
 pub struct Delivery {
-    /// The pipeline's verdict. [`DispatchOutcome::PersistedNoDevices`] also
+    /// The pipeline's verdict. [`DispatchOutcome::Persisted`] also
     /// stands for a notification the persona gate withheld from every
     /// channel.
     pub outcome: DispatchOutcome,
@@ -185,16 +245,22 @@ pub struct Delivery {
     /// alone, kept off the chat by the recipient's door or already carried by
     /// the room's chat, or the recipient links no channel.
     pub channels: usize,
+    /// The recipient's phones APNs accepted it for; zero when it was
+    /// suppressed, persona-gated, kept off the app by the recipient's door,
+    /// a product update, or no APNs client is attached, and when no device
+    /// of theirs allows alerts under a live sign-in. Accepted is not read.
+    pub devices: usize,
 }
 
 impl Delivery {
     /// Whether the notification reached its recipient outside the app: a
-    /// message on at least one linked chat channel. A notification that was
-    /// only persisted is in the in-app list, which the recipient sees only when
+    /// message on at least one linked chat channel, or an alert APNs accepted
+    /// for at least one of their phones. A notification that was only
+    /// persisted is in the in-app list, which the recipient sees only when
     /// they next open the app.
     #[must_use]
     pub const fn reached_outside_the_app(&self) -> bool {
-        self.channels > 0
+        self.channels > 0 || self.devices > 0
     }
 }
 
@@ -287,6 +353,9 @@ pub struct NotificationService {
     /// on a bare service, whose rows then carry only the stamp their caller
     /// names.
     provenance: Option<ProvenanceProbe>,
+    /// Pushes the recipient's phones. `None` when no APNs key is configured
+    /// (and on bare test services): nothing is pushed.
+    apns: Option<Apns>,
 }
 
 impl fmt::Debug for NotificationService {
@@ -294,6 +363,7 @@ impl fmt::Debug for NotificationService {
         f.debug_struct("NotificationService")
             .field("channel_sink", &self.channel_sink.is_some())
             .field("localizer", &self.localizer.is_some())
+            .field("apns", &self.apns.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -325,6 +395,7 @@ impl NotificationService {
             door_gate: None,
             localizer: None,
             provenance: None,
+            apns: None,
         }
     }
 
@@ -340,6 +411,7 @@ impl NotificationService {
             door_gate: None,
             localizer: None,
             provenance: None,
+            apns: None,
         }
     }
 
@@ -392,6 +464,14 @@ impl NotificationService {
         self
     }
 
+    /// Attach the APNs client that pushes the recipient's phones, and the
+    /// sign-ins each device is checked against before it is sent to.
+    #[must_use]
+    pub fn with_apns(mut self, client: Arc<ApnsClient>, sign_ins: Arc<dyn DeviceSignIns>) -> Self {
+        self.apns = Some(Apns { client, sign_ins });
+        self
+    }
+
     /// Attach the probe that reads the stamp of the derivation each dispatch
     /// runs in, so a notification raised from what a turn served is stamped
     /// with it (carnet#769).
@@ -438,6 +518,7 @@ impl NotificationService {
             tier,
             ChannelFanOut::ChannelSink,
             RoomDelivery::personal(),
+            &PushOptions::default(),
         )
         .await
     }
@@ -459,8 +540,14 @@ impl NotificationService {
         tier: PushTier,
         room: RoomDelivery,
     ) -> CommereResult<Delivery> {
-        self.dispatch_event_to(dispatch, tier, ChannelFanOut::ChannelSink, room)
-            .await
+        self.dispatch_event_to(
+            dispatch,
+            tier,
+            ChannelFanOut::ChannelSink,
+            room,
+            &PushOptions::default(),
+        )
+        .await
     }
 
     /// Dispatch a product event at an explicit [`PushTier`] to the app alone.
@@ -480,27 +567,51 @@ impl NotificationService {
         dispatch: &EventDispatch,
         tier: PushTier,
     ) -> CommereResult<Delivery> {
-        self.dispatch_event_to(
+        self.dispatch_event_in_app_in(
             dispatch,
             tier,
-            ChannelFanOut::InAppOnly,
             RoomDelivery::personal(),
+            &PushOptions::default(),
         )
         .await
     }
 
+    /// [`Self::dispatch_event_in_app`] about `room`, whose door for the
+    /// recipient decides whether their phones are pushed, with the push
+    /// shaped by `push`: its category, collapse id, expiry and the routing
+    /// fields the app reads (carnet#1857).
+    ///
+    /// # Errors
+    ///
+    /// Returns the upstream [`CommereError`] when the pipeline itself fails.
+    pub(crate) async fn dispatch_event_in_app_in(
+        &self,
+        dispatch: &EventDispatch,
+        tier: PushTier,
+        room: RoomDelivery,
+        push: &PushOptions,
+    ) -> CommereResult<Delivery> {
+        self.dispatch_event_to(dispatch, tier, ChannelFanOut::InAppOnly, room, push)
+            .await
+    }
+
     /// Render `dispatch` for its recipient and route it, fanning out to the
-    /// linked chat channels only when `fan_out` says so.
+    /// linked chat channels only when `fan_out` says so, and pushing the
+    /// recipient's phones shaped by `push`.
     async fn dispatch_event_to(
         &self,
         dispatch: &EventDispatch,
         tier: PushTier,
         fan_out: ChannelFanOut,
         room: RoomDelivery,
+        push: &PushOptions,
     ) -> CommereResult<Delivery> {
-        let text = match &self.localizer {
-            Some(localizer) => localizer.localize(dispatch).await,
-            None => NotificationText::keys(dispatch),
+        let text = self.render(dispatch).await;
+        // Only a phone reads the pointer: with no APNs client nothing is
+        // pushed, so it is not rendered.
+        let pointer = match events::without_quoted_post(dispatch) {
+            Some(pointer) if self.apns.is_some() => Some(self.render(&pointer).await),
+            Some(_) | None => None,
         };
         let actions = dispatch.actions.as_ref().map(|specs| {
             specs
@@ -529,7 +640,18 @@ impl NotificationService {
             bypass_frequency_cap: dispatch.bypass_frequency_cap,
             transport_policy: events::push_policy(dispatch.transport_policy),
         };
-        self.route(&request, tier, fan_out, room).await
+        let push = with_route(push, &dispatch.route);
+        self.route(&request, tier, fan_out, room, &push, pointer.as_ref())
+            .await
+    }
+
+    /// `dispatch` in its recipient's words, or its catalogue keys on a
+    /// service without a localizer.
+    async fn render(&self, dispatch: &EventDispatch) -> NotificationText {
+        match &self.localizer {
+            Some(localizer) => localizer.localize(dispatch).await,
+            None => NotificationText::keys(dispatch),
+        }
     }
     /// Dispatch a notification at an explicit [`PushTier`] through the persona
     /// gate, the upstream pipeline, and every platform sink.
@@ -539,7 +661,7 @@ impl NotificationService {
     /// ≤ `Pn` only), the notification is persisted directly — visible in-app
     /// and returned by the persona digest, its `data` carrying
     /// [`PERSONA_GATED_DATA_KEY`] — and the channel sink does not run. The
-    /// returned [`DispatchOutcome::PersistedNoDevices`] is then
+    /// returned [`DispatchOutcome::Persisted`] is then
     /// indistinguishable from an ungated dispatch: the true verdict lives in
     /// this method's structured logs, not in the outcome.
     /// [`Self::dispatch_event`] returns the whole [`Delivery`], whose channel
@@ -568,6 +690,8 @@ impl NotificationService {
             tier,
             ChannelFanOut::ChannelSink,
             RoomDelivery::personal(),
+            &PushOptions::default(),
+            None,
         )
         .await
         .map(|delivery| delivery.outcome)
@@ -599,6 +723,8 @@ impl NotificationService {
             tier,
             ChannelFanOut::InAppOnly,
             RoomDelivery::personal(),
+            &PushOptions::default(),
+            None,
         )
         .await
         .map(|delivery| delivery.outcome)
@@ -630,15 +756,18 @@ impl NotificationService {
     }
 
     /// The persona gate, the recipient's door, then the pipeline and every
-    /// sink `fan_out` and the door allow: the body of
-    /// [`Self::dispatch_with_tier`] and of every event dispatch, reporting
-    /// the whole [`Delivery`].
+    /// sink `fan_out` and the door allow, the push shaped by `push` and
+    /// worded as `pointer` when the row quotes a post: the body of
+    /// [`Self::dispatch_with_tier`] and of every event dispatch, reporting the
+    /// whole [`Delivery`].
     async fn route(
         &self,
         request: &DispatchRequest,
         tier: PushTier,
         fan_out: ChannelFanOut,
         room: RoomDelivery,
+        push: &PushOptions,
+        pointer: Option<&NotificationText>,
     ) -> CommereResult<Delivery> {
         // The stored row carries the restriction of what it was derived from:
         // the caller's, tightened to the derivation this dispatch runs in, so
@@ -684,7 +813,7 @@ impl NotificationService {
                 "notification door decided where the notification goes"
             );
         }
-        self.deliver(request, fan_out, reach, room.posted_in_chat)
+        self.deliver(request, fan_out, reach, room.posted_in_chat, push, pointer)
             .await
     }
 
@@ -735,23 +864,28 @@ impl NotificationService {
             "persona notification policy gated a notification; persisted for the digest"
         );
         Ok(Delivery {
-            outcome: DispatchOutcome::PersistedNoDevices {
+            outcome: DispatchOutcome::Persisted {
                 notification_id: notification.id,
             },
             channels: 0,
+            devices: 0,
         })
     }
 
     /// Run the upstream pipeline, which stores the row the app lists whatever
     /// the door, then the channel sink when it accepted, the door `reach`
     /// opens the chat, `fan_out` runs the channel sink, and the room's chat
-    /// does not already carry it (`posted_in_chat`).
+    /// does not already carry it (`posted_in_chat`); then push the stored row
+    /// to the recipient's phones, shaped by `push`, when the door opens the
+    /// app and the words may show on a lock screen ([`lock_screen_alert`]).
     async fn deliver(
         &self,
         request: &DispatchRequest,
         fan_out: ChannelFanOut,
         reach: DoorReach,
         posted_in_chat: bool,
+        push: &PushOptions,
+        pointer: Option<&NotificationText>,
     ) -> CommereResult<Delivery> {
         let outcome = self.inner.dispatch(request).await?;
 
@@ -764,29 +898,192 @@ impl NotificationService {
             return Ok(Delivery {
                 outcome,
                 channels: 0,
+                devices: 0,
             });
         }
 
         let chat = reach.chat
             && !posted_in_chat
             && fan_out == ChannelFanOut::ChannelSink
-            && reaches_chats(request.category);
+            && leaves_the_app(request.category);
         let channels = match &self.channel_sink {
             Some(sink) if chat => sink.deliver(request).await,
             Some(_) | None => 0,
         };
 
-        Ok(Delivery { outcome, channels })
+        let devices = match (&self.apns, &outcome) {
+            (Some(apns), DispatchOutcome::Persisted { notification_id })
+                if reach.app && leaves_the_app(request.category) =>
+            {
+                if let Some(alert) = lock_screen_alert(request, pointer) {
+                    let push = push
+                        .clone()
+                        .field(PUSH_EVENT_FIELD, request.notification_type.as_str());
+                    self.push(apns, *notification_id, &alert, &push).await
+                } else {
+                    debug!(
+                        user_id = %request.user_id,
+                        notification_type = %request.notification_type,
+                        "APNs push held back: its words stay off the lock screen"
+                    );
+                    0
+                }
+            }
+            _ => 0,
+        };
+
+        Ok(Delivery {
+            outcome,
+            channels,
+            devices,
+        })
+    }
+
+    /// Push the stored notification `notification_id` to `request`'s
+    /// recipient's phones, shaped by `push`, returning how many APNs
+    /// accepted.
+    ///
+    /// Best-effort, as a sink is: the row is stored and listed whatever this
+    /// does. Only active devices that allow alerts are read; one whose
+    /// sign-in has ended is deactivated and not sent to, one whose sign-in
+    /// cannot be read is skipped and kept.
+    async fn push(
+        &self,
+        apns: &Apns,
+        notification_id: Uuid,
+        request: &DispatchRequest,
+        push: &PushOptions,
+    ) -> usize {
+        let live = self.live_devices(apns, request).await;
+        if live.is_empty() {
+            return 0;
+        }
+        let user_id = request.user_id;
+        match self
+            .inner
+            .push_to_devices(&apns.client, notification_id, request, &live, push)
+            .await
+        {
+            Ok(report) => {
+                info!(
+                    %user_id,
+                    %notification_id,
+                    notification_type = %request.notification_type,
+                    accepted = report.accepted,
+                    retired = report.retired,
+                    failed = report.failed,
+                    "APNs push sent"
+                );
+                report.accepted
+            }
+            Err(e) => {
+                warn!(%user_id, %notification_id, error = %e, "APNs push refused before sending");
+                0
+            }
+        }
+    }
+
+    /// `request`'s recipient's active devices that allow alerts under a
+    /// sign-in still live; those whose sign-in ended are deactivated.
+    async fn live_devices(
+        &self,
+        apns: &Apns,
+        request: &DispatchRequest,
+    ) -> Vec<models::ApnsDevice> {
+        let (user_id, tenant_id) = (request.user_id, request.tenant_id);
+        let devices = match self.inner.active_apns_devices(user_id, tenant_id).await {
+            Ok(devices) => devices,
+            Err(e) => {
+                warn!(%user_id, error = %e, "APNs push: the recipient's devices are unreadable");
+                return Vec::new();
+            }
+        };
+        let mut live = Vec::with_capacity(devices.len());
+        let mut ended = Vec::new();
+        for device in devices {
+            match apns.sign_ins.sign_in_live(user_id, &device.grant_id).await {
+                Ok(true) => live.push(device),
+                Ok(false) => ended.push(device.id),
+                Err(e) => warn!(
+                    %user_id,
+                    device_id = %device.id,
+                    error = %e,
+                    "APNs push: the device's sign-in is unreadable; skipped and kept"
+                ),
+            }
+        }
+        if !ended.is_empty() {
+            self.retire_ended(user_id, tenant_id, &ended).await;
+        }
+        live
+    }
+
+    /// Deactivate `user_id`'s devices `ended`, whose sign-in is over.
+    async fn retire_ended(&self, user_id: Uuid, tenant_id: TenantId, ended: &[Uuid]) {
+        match self
+            .inner
+            .deactivate_apns_devices(user_id, tenant_id, ended)
+            .await
+        {
+            Ok(retired) => {
+                info!(%user_id, retired, "APNs push: deactivated the devices whose sign-in ended");
+            }
+            Err(e) => {
+                warn!(%user_id, error = %e, "APNs push: deactivating the devices whose sign-in ended failed");
+            }
+        }
     }
 }
 
-/// Whether a notification of `category` may reach a linked chat at all.
+/// `push` with the string-valued [`PUSH_ROUTE_FIELDS`] of `route` added as
+/// routing fields, so a tap opens where the feed's row would. Nothing else
+/// of the event leaves the server: its parameters may name people.
+fn with_route(push: &PushOptions, route: &serde_json::Value) -> PushOptions {
+    PUSH_ROUTE_FIELDS
+        .into_iter()
+        .filter_map(|key| Some((key, route.get(key)?.as_str()?)))
+        .fold(push.clone(), |push, (key, value)| push.field(key, value))
+}
+
+/// What a phone's lock screen shows of `request`, or `None` when nothing
+/// may show there and the phone is not pushed (carnet#1857).
+///
+/// A row that quotes a post shows `pointer` instead, the words that only
+/// say who wrote, since a post can read the athlete's sleep or recovery;
+/// the pointer carries nothing of the post, so it is pushed whatever the
+/// post's own restriction. Any other row whose event keeps its words off
+/// the lock screen ([`NotificationEvent::shows_on_a_lock_screen`]), or that
+/// is restricted to Dravr's own surfaces, is not pushed. A pre-rendered
+/// type no event owns (the backfill count, the reconnect notice) shows its
+/// own words, which its caller writes for any surface.
+fn lock_screen_alert<'request>(
+    request: &'request DispatchRequest,
+    pointer: Option<&NotificationText>,
+) -> Option<Cow<'request, DispatchRequest>> {
+    if let Some(pointer) = pointer {
+        return Some(Cow::Owned(DispatchRequest {
+            title: pointer.title.clone(),
+            body: pointer.body.clone(),
+            ..request.clone()
+        }));
+    }
+    let shows = NotificationEvent::from_wire(&request.notification_type)
+        .is_none_or(NotificationEvent::shows_on_a_lock_screen)
+        && !request.transport_policy.is_first_party_only()
+        && !events::event_params(request.data.as_ref())
+            .is_some_and(|params| params.contains_key(events::AGENT_MESSAGE_PREVIEW_PARAM));
+    shows.then_some(Cow::Borrowed(request))
+}
+
+/// Whether a notification of `category` may leave the app at all: reach a
+/// linked chat or a phone's lock screen.
 ///
 /// A product update never does (carnet#2016), whichever caller raised it and
 /// whatever the recipient's door says: `WhatsApp` and Messenger forbid
-/// promotion outside their 24-hour window, and the privacy policy promises
-/// product updates never come through a messaging app. It stays in the app.
-const fn reaches_chats(category: models::NotificationCategory) -> bool {
+/// promotion outside their 24-hour window, the privacy policy promises
+/// product updates never come through a messaging app, and they are not
+/// pushed (carnet#1857). It stays in the app.
+const fn leaves_the_app(category: models::NotificationCategory) -> bool {
     !matches!(category, models::NotificationCategory::ProductUpdates)
 }
 
@@ -805,24 +1102,24 @@ pub fn to_app_error(err: CommereError) -> AppError {
 
 #[cfg(test)]
 mod tests {
+    use super::leaves_the_app;
     use super::models::NotificationCategory;
-    use super::reaches_chats;
 
     #[test]
-    fn a_product_update_never_reaches_a_chat() {
+    fn a_product_update_never_leaves_the_app() {
         assert!(
-            !reaches_chats(NotificationCategory::ProductUpdates),
-            "bug: a product update could reach a linked chat"
+            !leaves_the_app(NotificationCategory::ProductUpdates),
+            "bug: a product update could reach a linked chat or a phone"
         );
     }
 
     #[test]
-    fn every_other_category_still_reaches_chats() {
+    fn every_other_category_still_leaves_the_app() {
         for category in NotificationCategory::all() {
             if *category != NotificationCategory::ProductUpdates {
                 assert!(
-                    reaches_chats(*category),
-                    "bug: the product-update guard closed chats to {category:?}"
+                    leaves_the_app(*category),
+                    "bug: the product-update guard closed chats and phones to {category:?}"
                 );
             }
         }

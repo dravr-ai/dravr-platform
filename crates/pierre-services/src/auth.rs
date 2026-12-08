@@ -842,7 +842,8 @@ impl AuthService {
     /// device holds past that. It is returned once, in plaintext, and stored
     /// only as its HMAC. `tenant_id` is the tenant the login resolved and
     /// `client_id` the client it signed in to, so the JWTs a refresh mints
-    /// later carry the same ones.
+    /// later carry the same ones. `family_id` names the family, which the
+    /// sign-in's own JWT already carries as its `session_family`.
     ///
     /// # Errors
     /// Returns an error if the RNG fails or the token cannot be stored.
@@ -851,10 +852,11 @@ impl AuthService {
         user_id: uuid::Uuid,
         tenant_id: Option<String>,
         client_id: String,
+        family_id: String,
     ) -> AppResult<String> {
         let now = Timestamp::now();
         let record = SessionRefreshToken {
-            family_id: uuid::Uuid::new_v4().to_string(),
+            family_id,
             user_id,
             tenant_id,
             client_id: Some(client_id),
@@ -924,6 +926,7 @@ impl AuthService {
                 &self.jwks_manager,
                 tenant_id.clone(),
                 record.client_id.as_deref(),
+                Some(&record.family_id),
             )
             .map_err(|e| AppError::internal(format!("Failed to generate token: {e}")))?;
         let expires_at = now + Elapsed::hours(limits::DEFAULT_SESSION_HOURS);

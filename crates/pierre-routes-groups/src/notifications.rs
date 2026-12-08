@@ -1,4 +1,4 @@
-// ABOUTME: Route handlers for the notification REST API (preferences, feed)
+// ABOUTME: Route handlers for the notification REST API (preferences, feed, the iOS app's APNs device)
 // ABOUTME: Generic over GroupsCtx + MiddlewareCtx; mounted by the composition root
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -6,9 +6,10 @@
 
 //! Notification routes
 //!
-//! This module handles notification endpoints for preference management and
-//! the notification feed. All endpoints require JWT authentication and
-//! enforce tenant-scoped data access.
+//! This module handles notification endpoints for preference management,
+//! the notification feed, and the registration of the iOS app's APNs device
+//! (carnet#1857). All endpoints require JWT authentication and enforce
+//! tenant-scoped data access.
 
 use pierre_providers::ai_scope;
 use pierre_runtime_context::require_tenant;
@@ -18,24 +19,28 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
-use serde::Serialize;
+use dravr_tronc::notifications::apns::ApnsEnvironment;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use tracing::info;
 use uuid::Uuid;
 
 use pierre_auth::auth::AuthResult;
-use pierre_core::errors::AppError;
+use pierre_auth::oauth2_server::first_party::{MOBILE_BUNDLE_ID, MOBILE_CLIENT_ID};
+use pierre_core::errors::{AppError, ErrorCode, ErrorResponse};
 use pierre_core::models::default_locale;
 use pierre_middleware::AuthenticatedUser;
 use pierre_notifications::events::event_params;
 use pierre_notifications::models::{
     collapse_notifications, ListNotificationsQuery, NotificationCategory, NotificationFeedResponse,
-    NotificationItem, NotificationPreferenceItem, NotificationPreferencesResponse, TenantId,
-    UpdateNotificationPreferenceRequest, UpsertNotificationPreferenceParams,
+    NotificationItem, NotificationPreferenceItem, NotificationPreferencesResponse,
+    RegisterApnsDevice, TenantId, UpdateNotificationPreferenceRequest,
+    UpsertNotificationPreferenceParams,
 };
-use pierre_notifications::{to_app_error, NotificationEvent, NotificationService};
+use pierre_notifications::{to_app_error, CommereError, NotificationEvent, NotificationService};
 use pierre_runtime_context::{GroupsCtx, MiddlewareCtx};
 use pierre_services::notification_text::NotificationTextRenderer;
 use pierre_services::units::resolve_user_units;
@@ -94,6 +99,62 @@ struct MarkAllReadResponse {
     updated_count: u64,
 }
 
+/// `PUT /api/notifications/devices/{installation_id}`: the iOS app's APNs
+/// device as it stands now.
+#[derive(Deserialize)]
+struct RegisterDeviceRequest {
+    /// The APNs device token, hex.
+    token: String,
+    /// The APNs environment the token was issued in: `sandbox` or
+    /// `production`.
+    environment: String,
+    /// The app's bundle id, which must be the topic pushes name.
+    bundle_id: String,
+    /// Whether the person lets the app show alerts; a device that does not
+    /// is kept and never pushed to.
+    alerts_allowed: bool,
+}
+
+/// `details.reason` of a device registration a non-app caller made.
+const REASON_NOT_THE_APP: &str = "not_the_app";
+
+/// `details.reason` of a device registration whose session names no refresh
+/// family: the app refreshes its session, then registers again.
+const REASON_REFRESH_SESSION: &str = "refresh_session";
+
+/// `details.reason` of a device registration the server cannot store.
+const REASON_INVALID_DEVICE: &str = "invalid_device";
+
+/// `error` answered with `status`, `details.reason` naming `reason` for the
+/// app.
+fn device_refusal(status: StatusCode, mut error: AppError, reason: &str) -> Response {
+    error.details = Some(Box::new(json!({ "reason": reason })));
+    (status, Json(ErrorResponse::from(error))).into_response()
+}
+
+/// 422 for a device the request describes wrongly, naming the field.
+fn invalid_device(message: &str) -> Response {
+    device_refusal(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        AppError::new(ErrorCode::InvalidInput, message),
+        REASON_INVALID_DEVICE,
+    )
+}
+
+/// 403 unless the caller is Dravr's iOS app: only it holds an APNs device.
+fn refuse_unless_the_app(auth: &AuthResult) -> Option<Response> {
+    (auth.client_id.as_deref() != Some(MOBILE_CLIENT_ID)).then(|| {
+        device_refusal(
+            StatusCode::FORBIDDEN,
+            AppError::new(
+                ErrorCode::PermissionDenied,
+                "Only the Dravr iOS app registers a device for push",
+            ),
+            REASON_NOT_THE_APP,
+        )
+    })
+}
+
 impl NotificationRoutes {
     /// Create all notification routes
     ///
@@ -106,6 +167,8 @@ impl NotificationRoutes {
     /// - `POST /api/notifications/:id/read` - Mark notification as read
     /// - `POST /api/notifications/read-all` - Mark all as read
     /// - `DELETE /api/notifications/:id` - Delete notification
+    /// - `PUT /api/notifications/devices/:installation_id` - Register the iOS app's APNs device
+    /// - `DELETE /api/notifications/devices/:installation_id` - Stop pushing to it
     pub fn routes<C: GroupsCtx + MiddlewareCtx>(resources: Arc<C>) -> Router {
         Router::new()
             // Preferences management
@@ -133,6 +196,11 @@ impl NotificationRoutes {
             .route(
                 "/api/notifications/{id}",
                 delete(Self::handle_delete_notification::<C>),
+            )
+            // LIMITATION(registre#2049): /api/notifications/devices/{installation_id} has no caller in this tree until dravr-ios registers its device
+            .route(
+                "/api/notifications/devices/{installation_id}",
+                put(Self::handle_register_device::<C>).delete(Self::handle_forget_device::<C>),
             )
             .with_state(resources)
     }
@@ -437,5 +505,112 @@ impl NotificationRoutes {
         }
 
         Ok((StatusCode::OK, Json(serde_json::json!({"success": true}))).into_response())
+    }
+
+    /// Handle `PUT /api/notifications/devices/{installation_id}`: register the
+    /// iOS app's APNs device.
+    ///
+    /// `installation_id` is the app's `identifierForVendor`, stable across
+    /// token rotation, so one install holds one row per tenant: the app puts
+    /// it on every launch and the row follows. The device is bound to the
+    /// sign-in the session token names (its refresh family), and every push
+    /// first checks that sign-in is still live, so signing out or a password
+    /// change or reset stops the pushes without a hook.
+    ///
+    /// 204 once stored; 403 `not_the_app` for any caller but the iOS app;
+    /// 409 `refresh_session` when the session names no refresh family (a
+    /// session minted before families were named: refresh, then register
+    /// again); 422 `invalid_device` for a token that is not hex, an unknown
+    /// environment, another app's bundle id, or an installation id that is
+    /// empty or too long.
+    async fn handle_register_device<C: GroupsCtx + MiddlewareCtx>(
+        State(resources): State<Arc<C>>,
+        auth: AuthenticatedUser,
+        Path(installation_id): Path<String>,
+        Json(request): Json<RegisterDeviceRequest>,
+    ) -> Result<Response, AppError> {
+        let auth = auth.into_inner();
+        if let Some(refused) = refuse_unless_the_app(&auth) {
+            return Ok(refused);
+        }
+        let Some(environment) = ApnsEnvironment::parse(request.environment.trim()) else {
+            return Ok(invalid_device(
+                "environment: must be `sandbox` or `production`",
+            ));
+        };
+        if request.bundle_id.trim() != MOBILE_BUNDLE_ID {
+            return Ok(invalid_device(&format!(
+                "bundle_id: must be {MOBILE_BUNDLE_ID}"
+            )));
+        }
+        let Some(grant_id) = auth.session_family.clone() else {
+            return Ok(device_refusal(
+                StatusCode::CONFLICT,
+                AppError::new(
+                    ErrorCode::ResourceLocked,
+                    "This session names no sign-in to bind the device to: refresh it, then register again",
+                ),
+                REASON_REFRESH_SESSION,
+            ));
+        };
+        let tenant_id = Self::tenant_of(&resources, &auth).await?;
+
+        let service = Self::get_service(&resources)?;
+        let registered = service
+            .register_apns_device(&RegisterApnsDevice {
+                user_id: auth.user_id,
+                tenant_id,
+                installation_id,
+                token: request.token,
+                environment,
+                alerts_allowed: request.alerts_allowed,
+                grant_id,
+            })
+            .await;
+        match registered {
+            Ok(device) => {
+                info!(
+                    user_id = %auth.user_id,
+                    device_id = %device.id,
+                    environment = %device.environment,
+                    alerts_allowed = device.alerts_allowed,
+                    "APNs device registered"
+                );
+                Ok(StatusCode::NO_CONTENT.into_response())
+            }
+            // The token's hex, the installation id's length or the binding:
+            // the app described its device wrongly.
+            Err(CommereError::Validation { field, reason }) => {
+                Ok(invalid_device(&format!("{field}: {reason}")))
+            }
+            Err(other) => Err(to_app_error(other)),
+        }
+    }
+
+    /// Handle `DELETE /api/notifications/devices/{installation_id}`: stop
+    /// pushing to the iOS app's device, as on sign-out.
+    ///
+    /// 204 whether or not the installation held an active row, so a retried
+    /// sign-out reads the same; 403 `not_the_app` for any caller but the iOS
+    /// app.
+    async fn handle_forget_device<C: GroupsCtx + MiddlewareCtx>(
+        State(resources): State<Arc<C>>,
+        auth: AuthenticatedUser,
+        Path(installation_id): Path<String>,
+    ) -> Result<Response, AppError> {
+        let auth = auth.into_inner();
+        if let Some(refused) = refuse_unless_the_app(&auth) {
+            return Ok(refused);
+        }
+        let tenant_id = Self::tenant_of(&resources, &auth).await?;
+
+        let service = Self::get_service(&resources)?;
+        let deactivated = notif(
+            service
+                .deactivate_apns_device(auth.user_id, tenant_id, &installation_id)
+                .await,
+        )?;
+        info!(user_id = %auth.user_id, deactivated, "APNs device forgotten");
+        Ok(StatusCode::NO_CONTENT.into_response())
     }
 }

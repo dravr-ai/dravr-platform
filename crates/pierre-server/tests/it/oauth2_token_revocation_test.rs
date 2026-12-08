@@ -1181,6 +1181,7 @@ fn app_session(world: &World, app: &str) -> String {
             &world.resources.auth.jwks_manager,
             Some(world.tenant_id.to_string()),
             Some(app),
+            None,
         )
         .unwrap()
 }

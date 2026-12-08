@@ -40,6 +40,11 @@ pub trait SessionRefreshTokenRepository: Send + Sync {
     /// Revoke every live token the user holds, on any device — the password
     /// changed, so every session minted under the old one ends.
     async fn revoke_user_tokens(&self, user_id: Uuid, now: Timestamp) -> AppResult<u64>;
+    /// Whether the sign-in `family_id` names is still live for `user_id` at
+    /// `now`: one of its tokens is neither revoked nor expired. A family that
+    /// logged out, was replayed, was revoked with the user's other sign-ins
+    /// or simply lapsed is not; neither is one of another user.
+    async fn family_live(&self, family_id: &str, user_id: Uuid, now: Timestamp) -> AppResult<bool>;
 }
 
 /// Standing per-email pre-approvals — an admin "allow" recorded before the

@@ -49,7 +49,9 @@ impl AuthService {
     /// checks the password (or Google), and redeem the code it issues
     /// (carnet#787). `user_id` and `tenant_id` are what that code recorded,
     /// and `client_id` the app that redeemed it, which the session's JWT
-    /// names in its `client_id` claim. The session is the one a sign-in has
+    /// names in its `client_id` claim, with `session_family`, the
+    /// refresh-token family the device will hold when it asked for one, in
+    /// its `session_family` claim. The session is the one a sign-in has
     /// always opened: the self grant, 24 hours, the tenant the code names
     /// while the athlete still belongs to it. A suspended account is refused;
     /// a pending one signs in, so the app can show the approval it awaits.
@@ -64,6 +66,7 @@ impl AuthService {
         user_id: uuid::Uuid,
         tenant_id: &str,
         client_id: &str,
+        session_family: Option<&str>,
     ) -> AppResult<LoginResponse> {
         let repos = self.data.repos();
         let user = repos.users.get_global(user_id).await?.ok_or_else(|| {
@@ -83,6 +86,7 @@ impl AuthService {
                 &self.jwks_manager,
                 tenant_id.clone(),
                 Some(client_id),
+                session_family,
             )
             .map_err(|e| AppError::internal(format!("Failed to generate token: {e}")))?;
         let expires_at = Timestamp::now() + Elapsed::hours(limits::DEFAULT_SESSION_HOURS);

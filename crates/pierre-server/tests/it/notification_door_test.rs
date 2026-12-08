@@ -193,7 +193,7 @@ mod notification_door_tests {
     }
 
     fn stored(outcome: &DispatchOutcome) -> bool {
-        matches!(outcome, DispatchOutcome::PersistedNoDevices { .. })
+        matches!(outcome, DispatchOutcome::Persisted { .. })
     }
 
     fn agent_message(m: &Member) -> EventDispatch {

@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
+use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp, Zone};
 use pierre_contremaitre::messaging_strings::{
     KEY_CHECK_IN_ANSWER_FATIGUE, KEY_CHECK_IN_ANSWER_PAIN_OR_ILL, KEY_CHECK_IN_ANSWER_PLAN_OK,
     KEY_CHECK_IN_ENERGY_LABEL, KEY_CHECK_IN_ENERGY_LOW, KEY_CHECK_IN_LEGS_HEAVY,
@@ -425,6 +425,63 @@ async fn the_days_answer_changes_in_place_and_a_second_is_refused() {
         2,
         "an edit that changes nothing asks for no proposal"
     );
+}
+
+/// An answer tapped on a check-in pushed for a day that is no longer the
+/// athlete's today is refused `stale_check_in`, never taken as today's; the
+/// day's own date is answered as usual (carnet#1857).
+#[tokio::test]
+async fn an_answer_for_a_day_that_is_no_longer_today_is_refused() {
+    let fx = fixture().await;
+    let who = athlete(&fx, "stale-answer@example.com").await;
+    let today_body: Value = AxumTestRequest::get("/api/me/check-in/today")
+        .header("Authorization", &who.token)
+        .send(fx.router.clone())
+        .await
+        .json();
+    let today: CivilDate = today_body["date"]
+        .as_str()
+        .expect("today's date")
+        .parse()
+        .unwrap();
+    let yesterday = today.checked_add_days(-1).unwrap();
+
+    let (status, refused) = answer(
+        &fx,
+        &who,
+        json!({ "answer": "fatigue", "for_date": yesterday.to_string() }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["details"]["reason"], "stale_check_in", "{refused}");
+    assert!(
+        fx.post.asked().is_empty(),
+        "bug: a stale answer asked for a proposal"
+    );
+
+    let (status, first) = answer(
+        &fx,
+        &who,
+        json!({ "answer": "plan_ok", "for_date": today.to_string() }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    assert_eq!(
+        first["date"],
+        today.to_string(),
+        "bug: an answer naming today was not taken as today's"
+    );
+
+    let id = first["id"].as_str().unwrap();
+    let (status, refused) = change(
+        &fx,
+        &who,
+        id,
+        json!({ "answer": "fatigue", "for_date": yesterday.to_string() }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["details"]["reason"], "stale_check_in", "{refused}");
 }
 
 /// Fifteen minutes after the first answer it is locked; another athlete's

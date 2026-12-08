@@ -49,6 +49,7 @@ fn create_test_auth_result(user_id: Uuid) -> AuthResult {
         },
         active_tenant_id: None,
         client_grant_id: None,
+        session_family: None,
         ceiling: None,
     }
 }

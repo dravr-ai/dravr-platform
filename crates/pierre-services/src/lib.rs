@@ -515,6 +515,10 @@ pub mod persona_notification_policy_gate;
 /// the room's chat app, or both (carnet#1860).
 pub mod notification_door;
 
+/// Whether the sign-in a phone registered for push under is still live, read
+/// before every APNs push (carnet#1857).
+pub mod device_sign_ins;
+
 /// The exposure-notice version an account must accept before a provider login.
 pub mod provider_notice;
 

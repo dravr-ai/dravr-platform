@@ -49,6 +49,7 @@ const EXPIRED_AT: Pattern<Timestamp> = date_pattern!(Timestamp, "%Y-%m-%d %H:%M:
 
 mod delegated_token;
 mod method;
+mod session_mint;
 mod session_token;
 pub use delegated_token::{TokenLineage, OAUTH_ACCESS_TOKEN_LIFETIME_SECS};
 pub use method::{
@@ -237,6 +238,16 @@ pub struct Claims {
     /// before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_grant_id: Option<String>,
+    /// The first-party sign-in a session token belongs to: the
+    /// `session_refresh_tokens` family its device refreshes with, which every
+    /// token refreshed or restored from it keeps (carnet#1857). A device the
+    /// session registers for push is retired once that family is no longer
+    /// live. Not [`Self::grant_id`], an OAuth delegation's family, which binds
+    /// support sessions. `None` on a session opened without a refresh token
+    /// (the web app), on every other token, and on one minted before this
+    /// claim existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_family: Option<String>,
     /// The key the token is bound to (RFC 9449 §6.1, RFC 7800): present on a
     /// token minted under a `DPoP` proof. The resource server then admits it
     /// only under the `DPoP` scheme with a proof signed by that key, never as
@@ -382,6 +393,11 @@ pub struct AuthResult {
     /// ([`Claims::client_grant_id`]); `None` for every other credential, and
     /// for a delegated token minted before the claim existed.
     pub client_grant_id: Option<String>,
+    /// The first-party sign-in a session token belongs to
+    /// ([`Claims::session_family`]); `None` for every other credential, and
+    /// for a session opened without a refresh token or minted before the
+    /// claim existed.
+    pub session_family: Option<String>,
     /// What a delegated token under a detailed consent grant may reach;
     /// `None` for a plain grant and every other credential.
     pub ceiling: Option<GrantCeiling>,
@@ -455,181 +471,6 @@ impl AuthManager {
             && (claims.is_delegated() || claims.client_credentials_client().is_some())
     }
 
-    /// Generate a `JWT` token for a user with RS256 asymmetric signing
-    ///
-    /// # Arguments
-    /// * `user` - The user to generate a token for
-    /// * `jwks_manager` - JWKS manager for signing
-    /// * `active_tenant_id` - Optional active tenant ID for this session
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if:
-    /// - JWT encoding fails due to invalid claims
-    /// - System time is unavailable for timestamp generation
-    /// - JWKS manager has no active key
-    pub fn generate_token(&self, user: &User, jwks_manager: &JwksManager) -> AppResult<String> {
-        self.generate_token_with_tenant(user, jwks_manager, None)
-    }
-
-    /// Generate a `JWT` token for a user with a specific active tenant
-    ///
-    /// # Arguments
-    /// * `user` - The user to generate a token for
-    /// * `jwks_manager` - JWKS manager for signing
-    /// * `active_tenant_id` - The tenant ID to set as active for this session
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if:
-    /// - JWT encoding fails due to invalid claims
-    /// - System time is unavailable for timestamp generation
-    /// - JWKS manager has no active key
-    pub fn generate_token_with_tenant(
-        &self,
-        user: &User,
-        jwks_manager: &JwksManager,
-        active_tenant_id: Option<String>,
-    ) -> AppResult<String> {
-        self.generate_session_for(user, jwks_manager, active_tenant_id, MCP, None, None)
-    }
-
-    /// [`Self::generate_token_with_tenant`] for a session a client signed in
-    /// to: `client_id` is the first-party app that redeemed the code, or, on
-    /// a refresh or restore, the client the session named.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::generate_token_with_tenant`], and when `client_id` names a
-    /// client that is not one of Dravr's own apps: a session holds every
-    /// scope, and a token naming a third party is that party's delegation.
-    pub fn generate_client_session_token(
-        &self,
-        user: &User,
-        jwks_manager: &JwksManager,
-        active_tenant_id: Option<String>,
-        client_id: Option<&str>,
-    ) -> AppResult<String> {
-        self.generate_session_for(user, jwks_manager, active_tenant_id, MCP, client_id, None)
-    }
-
-    /// Generate the authorization server's own sign-in token: the one the
-    /// `/oauth2/login` form and its Google sign-in set in the
-    /// `pierre_session` cookie (carnet#787).
-    ///
-    /// It carries the self grant, because the consent screen it signs in
-    /// approves new grants, but its audience is [`OAUTH2_AUTHORIZE`], which
-    /// only [`Self::validate_authorization_session_token`] accepts. A script
-    /// that signs in through the hosted login form and lifts the cookie
-    /// holds a token chat, REST, MCP and A2A all refuse, rather than a
-    /// first-party session.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::generate_token_with_tenant`].
-    pub fn generate_authorization_session_token(
-        &self,
-        user: &User,
-        jwks_manager: &JwksManager,
-        active_tenant_id: Option<String>,
-    ) -> AppResult<String> {
-        self.generate_authorization_session_token_at(
-            user,
-            jwks_manager,
-            active_tenant_id,
-            Some(Timestamp::now().epoch_seconds()),
-        )
-    }
-
-    /// [`Self::generate_authorization_session_token`] recording `auth_time`
-    /// (Unix seconds) as when the athlete authenticated, or no sign-in time
-    /// when `None`.
-    ///
-    /// A federated sign-in passes the upstream provider's own authentication
-    /// time, never the time its callback ran: a step-up reads `auth_time` as
-    /// proof of a fresh sign-in, and an upstream session of any age would
-    /// otherwise pass for one.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::generate_token_with_tenant`].
-    pub fn generate_authorization_session_token_at(
-        &self,
-        user: &User,
-        jwks_manager: &JwksManager,
-        active_tenant_id: Option<String>,
-        auth_time: Option<i64>,
-    ) -> AppResult<String> {
-        self.generate_session_for(
-            user,
-            jwks_manager,
-            active_tenant_id,
-            OAUTH2_AUTHORIZE,
-            None,
-            auth_time,
-        )
-    }
-
-    /// Mint a self-grant session token for `user` addressed to `audience`,
-    /// naming the client it was signed in to, if any, and recording
-    /// `auth_time` on the hosted login's audience only.
-    ///
-    /// Refuses a third-party `client_id` by the rule [`Claims::is_delegated`]
-    /// reads a token with, so no token this signs is a delegation holding
-    /// the `admin` scope.
-    fn generate_session_for(
-        &self,
-        user: &User,
-        jwks_manager: &JwksManager,
-        active_tenant_id: Option<String>,
-        audience: &str,
-        client_id: Option<&str>,
-        auth_time: Option<i64>,
-    ) -> AppResult<String> {
-        if names_third_party(client_id) {
-            return Err(AppError::internal(
-                "A session names one of Dravr's own apps or no client",
-            ));
-        }
-
-        let now = Timestamp::now();
-        let expiry = now + Elapsed::hours(self.token_expiry_hours);
-
-        let claims = Claims {
-            sub: user.id.to_string(),
-            email: user.email.clone(),
-            iat: now.epoch_seconds(),
-            exp: expiry.epoch_seconds(),
-            iss: PIERRE_MCP_SERVER.to_owned(),
-            jti: Uuid::new_v4().to_string(),
-            scope: Self::session_scope(),
-            aud: audience.to_owned(),
-            active_tenant_id,
-            impersonator_id: None,
-            impersonation_session_id: None,
-            client_id: client_id.map(str::to_owned),
-            grant_id: None,
-            client_grant_id: None,
-            cnf: None,
-            // Only the hosted login's sign-in records when it happened: a
-            // step-up reads it, and no other session may satisfy one.
-            auth_time: auth_time.filter(|_| audience == OAUTH2_AUTHORIZE),
-        };
-
-        // Get active RSA key from JWKS manager
-        let active_key = jwks_manager.get_active_key()?;
-        let encoding_key = active_key.encoding_key()?;
-
-        // Create RS256 header with kid
-        let mut header = Header::new(Algorithm::RS256);
-        header.kid = Some(active_key.kid.clone());
-
-        let token = encode(&header, &claims, &encoding_key)
-            .map_err(|e| AppError::internal(format!("Failed to encode JWT token: {e}")))?;
-
-        Ok(token)
-    }
-
     /// Generate an impersonation `JWT` token for an admin impersonating another user
     ///
     /// # Errors
@@ -685,6 +526,7 @@ impl AuthManager {
             client_id: None,
             grant_id: None,
             client_grant_id: None,
+            session_family: None,
             cnf: None,
             auth_time: None,
         };
@@ -1148,6 +990,7 @@ impl AuthManager {
             client_id: Some(client_id.to_owned()),
             grant_id: None,
             client_grant_id: None,
+            session_family: None,
             cnf: None,
             auth_time: None,
         };

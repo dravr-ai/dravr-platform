@@ -22,6 +22,7 @@ use common::{
     create_test_server_resources, create_test_server_resources_with_config,
     create_test_user_with_email, test_server_config,
 };
+use dravr_tronc::dates::{Elapsed, Timestamp};
 use helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use helpers::first_party_sign_in::{
     authorize_uri, callback_param, first_party_router, fresh_state, is_redirect, location, redeem,
@@ -297,6 +298,114 @@ async fn the_mobile_app_gets_a_refresh_token_only_with_offline_access() {
     assert_eq!(
         session_client(&resources, &refreshed).await.as_deref(),
         Some(MOBILE_CLIENT_ID)
+    );
+}
+
+/// The mobile app's session names the sign-in it belongs to, its refresh
+/// family, which a phone registered for push is bound to (carnet#1857): the
+/// same family through every refresh, live until the sign-in ends. It is not
+/// the support-session `grant_id`, which stays unset.
+#[tokio::test]
+async fn the_mobile_session_names_the_sign_in_its_phone_binds_to() {
+    let resources = create_test_server_resources().await.unwrap();
+    let email = format!("phone-{}@example.com", Uuid::new_v4());
+    let (user_id, _) = create_test_user_with_email(&resources.agent.database, &email)
+        .await
+        .unwrap();
+    let claims_of = |body: &Value| {
+        let token = body["access_token"]
+            .as_str()
+            .expect("an access token")
+            .to_owned();
+        resources
+            .auth
+            .auth_manager
+            .validate_token(&token, &resources.auth.jwks_manager)
+            .expect("a session this server signed")
+    };
+
+    let with = SignIn::new(&email, PASSWORD)
+        .client(FirstPartyClient::Mobile)
+        .offline_access()
+        .run(&resources)
+        .await
+        .signed_in();
+    let claims = claims_of(&with);
+    let family = claims
+        .session_family
+        .clone()
+        .expect("an offline sign-in names its refresh family");
+    assert_eq!(claims.grant_id, None, "a sign-in is no support session");
+    let sessions = &resources.common.repos.session_refresh_tokens;
+    assert!(
+        sessions
+            .family_live(&family, user_id, Timestamp::now())
+            .await
+            .unwrap(),
+        "bug: a fresh sign-in's family reads as ended"
+    );
+    assert!(
+        !sessions
+            .family_live(&family, Uuid::new_v4(), Timestamp::now())
+            .await
+            .unwrap(),
+        "bug: another user's family reads as live"
+    );
+    assert!(
+        !sessions
+            .family_live(&family, user_id, Timestamp::now() + Elapsed::days(3650))
+            .await
+            .unwrap(),
+        "bug: a sign-in that lapsed unused still reads as live"
+    );
+
+    let refresh_token = with["refresh_token"].as_str().expect("a refresh token");
+    let refreshed = AxumTestRequest::post("/oauth/token")
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+        ])
+        .send(first_party_router(&resources, DEFAULT_PEER))
+        .await;
+    assert_eq!(refreshed.status(), 200, "{}", refreshed.body_text());
+    let refreshed: Value = refreshed.json();
+    assert_eq!(
+        claims_of(&refreshed).session_family.as_deref(),
+        Some(family.as_str()),
+        "bug: a refresh opened another sign-in"
+    );
+    assert!(
+        sessions
+            .family_live(&family, user_id, Timestamp::now())
+            .await
+            .unwrap(),
+        "bug: rotating the refresh token ended the sign-in"
+    );
+
+    let current = refreshed["refresh_token"]
+        .as_str()
+        .expect("a rotated token");
+    sessions
+        .revoke_token_family(current, Timestamp::now())
+        .await
+        .unwrap();
+    assert!(
+        !sessions
+            .family_live(&family, user_id, Timestamp::now())
+            .await
+            .unwrap(),
+        "bug: a signed-out sign-in still reads as live"
+    );
+
+    let without = SignIn::new(&email, PASSWORD)
+        .client(FirstPartyClient::Mobile)
+        .run(&resources)
+        .await
+        .signed_in();
+    assert_eq!(
+        claims_of(&without).session_family,
+        None,
+        "a sign-in with no refresh token has no family to name"
     );
 }
 

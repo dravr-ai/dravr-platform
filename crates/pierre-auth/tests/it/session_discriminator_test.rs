@@ -117,7 +117,7 @@ fn claims_of(token: &str) -> Claims {
 /// The session one of Dravr's apps holds, naming `client_id` if any.
 fn session(client_id: Option<&str>) -> String {
     auth()
-        .generate_client_session_token(&athlete(), &JWKS, None, client_id)
+        .generate_client_session_token(&athlete(), &JWKS, None, client_id, None)
         .unwrap()
 }
 
@@ -260,7 +260,7 @@ const NOT_DRAVRS_APPS: [&str; 9] = [
 fn the_session_minter_names_no_third_party() {
     for client_id in NOT_DRAVRS_APPS {
         // Matched, never `expect_err`: that would print a minted token.
-        match auth().generate_client_session_token(&athlete(), &JWKS, None, Some(client_id)) {
+        match auth().generate_client_session_token(&athlete(), &JWKS, None, Some(client_id), None) {
             Ok(token) => {
                 let claims = claims_of(&token);
                 panic!(

@@ -33,7 +33,7 @@ pierre-services = { version = "0.3.0", path = "../pierre-services" }
 pierre-tool-runtime = { version = "0.3.0", path = "../pierre-tool-runtime", features = ["tools-groups"] }
 
 axum = { version = "0.8", features = ["macros"] }
-dravr-tronc = { workspace = true, features = ["zones"] }
+dravr-tronc = { workspace = true, features = ["zones", "apns"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # rt + time + macros power the weekly-digest background scheduler (tokio::spawn + interval).

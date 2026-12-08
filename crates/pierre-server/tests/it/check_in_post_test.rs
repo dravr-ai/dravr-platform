@@ -802,29 +802,32 @@ pub(crate) async fn choose_the_app_door(fx: &Fixture, user_id: Uuid, tenant_id: 
 #[cfg(feature = "client-notifications")]
 mod pointer {
     //! carnet#1947: a check-in that lands in the app tells the athlete, as
-    //! every routine's post there does.
+    //! every routine's post there does: as the day's check-in, in generic
+    //! words, never the post's first line, which reads their sleep and
+    //! recovery (carnet#1857).
 
     use std::time::Duration;
 
+    use pierre_notifications::models::Notification;
     use pierre_notifications::TenantId as NoticeTenantId;
     use tokio::time;
 
     use super::*;
 
-    /// The notification type an agent's message raises: a persisted value,
+    /// The notification type the day's check-in raises: a persisted value,
     /// stored on every notification row.
-    const AGENT_MESSAGE: &str = "coach_message";
+    const CHECK_IN: &str = "check_in";
 
-    /// How many agent-message notifications `user_id` has, once the
-    /// dispatch spawned for one has had time to store it.
-    async fn agent_messages(fx: &Fixture, user_id: Uuid, tenant_id: TenantId) -> usize {
+    /// The check-in notifications `user_id` has, once the dispatch spawned
+    /// for one has had time to store it.
+    async fn check_ins(fx: &Fixture, user_id: Uuid, tenant_id: TenantId) -> Vec<Notification> {
         let service = fx
             .resources
             .common
             .notification_service
             .as_ref()
             .expect("bug: the test server booted without its notification service");
-        let mut stored = 0;
+        let mut stored = Vec::new();
         for _ in 0..40 {
             let (rows, _, _) = service
                 .list_notifications(
@@ -838,10 +841,10 @@ mod pointer {
                 .await
                 .unwrap();
             stored = rows
-                .iter()
-                .filter(|row| row.notification_type == AGENT_MESSAGE)
-                .count();
-            if stored > 0 {
+                .into_iter()
+                .filter(|row| row.notification_type == CHECK_IN)
+                .collect();
+            if !stored.is_empty() {
                 break;
             }
             time::sleep(Duration::from_millis(50)).await;
@@ -859,10 +862,17 @@ mod pointer {
         let asked = asked_for(&fx, user_id);
         assert_eq!(asked.len(), 1, "premise: one check-in: {asked:?}");
         assert_eq!(asked[0].surface, PostSurface::InApp, "premise: no DM");
+        let told = check_ins(&fx, user_id, tenant_id).await;
         assert_eq!(
-            agent_messages(&fx, user_id, tenant_id).await,
+            told.len(),
             1,
             "bug: a check-in landed in the app and nobody was told"
+        );
+        let data = told[0].data.as_ref().expect("the row names its route");
+        let params = data.get("params").and_then(serde_json::Value::as_object);
+        assert!(
+            params.is_none_or(serde_json::Map::is_empty),
+            "bug: the check-in's notification quotes the post: {data}"
         );
     }
 }

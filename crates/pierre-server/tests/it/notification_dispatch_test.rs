@@ -176,11 +176,11 @@ mod dispatch_tests {
 
         // No device is ever pushed: the notification is persisted for the feed
         match outcome {
-            DispatchOutcome::PersistedNoDevices { notification_id } => {
+            DispatchOutcome::Persisted { notification_id } => {
                 assert!(!notification_id.is_nil(), "Notification ID should be valid");
             }
             DispatchOutcome::Suppressed(reason) => {
-                panic!("Expected PersistedNoDevices, got Suppressed({reason:?})")
+                panic!("Expected Persisted, got Suppressed({reason:?})")
             }
         }
     }
@@ -252,8 +252,8 @@ mod dispatch_tests {
             DispatchOutcome::Suppressed(reason) => {
                 assert_eq!(reason, SuppressionReason::CategoryDisabled);
             }
-            DispatchOutcome::PersistedNoDevices { notification_id } => {
-                panic!("Expected Suppressed(CategoryDisabled), got PersistedNoDevices({notification_id})")
+            DispatchOutcome::Persisted { notification_id } => {
+                panic!("Expected Suppressed(CategoryDisabled), got Persisted({notification_id})")
             }
         }
     }
@@ -299,7 +299,7 @@ mod dispatch_tests {
             .unwrap();
 
         match outcome {
-            DispatchOutcome::PersistedNoDevices { .. } => {
+            DispatchOutcome::Persisted { .. } => {
                 // Expected: training is not disabled, so the row is persisted
             }
             DispatchOutcome::Suppressed(reason) => {
@@ -371,8 +371,10 @@ mod dispatch_tests {
             DispatchOutcome::Suppressed(reason) => {
                 assert_eq!(reason, SuppressionReason::FrequencyCapExceeded);
             }
-            DispatchOutcome::PersistedNoDevices { notification_id } => {
-                panic!("Expected Suppressed(FrequencyCapExceeded), got PersistedNoDevices({notification_id})")
+            DispatchOutcome::Persisted { notification_id } => {
+                panic!(
+                    "Expected Suppressed(FrequencyCapExceeded), got Persisted({notification_id})"
+                )
             }
         }
     }
@@ -444,8 +446,8 @@ mod dispatch_tests {
             DispatchOutcome::Suppressed(reason) => {
                 assert_eq!(reason, SuppressionReason::QuietHours);
             }
-            DispatchOutcome::PersistedNoDevices { notification_id } => {
-                panic!("Expected Suppressed(QuietHours), got PersistedNoDevices({notification_id})")
+            DispatchOutcome::Persisted { notification_id } => {
+                panic!("Expected Suppressed(QuietHours), got Persisted({notification_id})")
             }
         }
     }

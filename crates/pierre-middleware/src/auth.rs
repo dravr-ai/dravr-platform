@@ -652,15 +652,14 @@ impl McpAuthMiddleware {
                     tier: format!("{:?}", db_key.tier).to_lowercase(),
                 },
                 active_tenant_id,
-                // The athlete acting directly, not a third party acting for
-                // them, so the credential is not a narrowed delegation. The
+                // The athlete acting directly, not a narrowed delegation; the
                 // role gate still decides admin independently.
                 scopes: OAuthScope::self_grant(),
-                // An API key is issued to the athlete, not to a registered
-                // client, so it names none.
+                // Issued to the athlete, not a registered client: names none.
                 client_id: None,
                 grant_id: None,
                 client_grant_id: None,
+                session_family: None,
                 ceiling: None,
             },
             budget,
@@ -755,6 +754,7 @@ impl McpAuthMiddleware {
                 client_id: None,
                 grant_id: None,
                 client_grant_id: None,
+                session_family: None,
                 ceiling: None,
             },
             budget,
@@ -891,13 +891,13 @@ impl McpAuthMiddleware {
                 tier: format!("{:?}", user.tier).to_lowercase(),
             },
             active_tenant_id,
-            // The athlete acting directly, not a third party acting for them,
-            // so the credential is not a narrowed delegation. The role gate
-            // still decides admin independently.
+            // The athlete acting directly, not a narrowed delegation; the
+            // role gate still decides admin independently.
             scopes: OAuthScope::self_grant(),
             client_id: None,
             grant_id: None,
             client_grant_id: None,
+            session_family: None,
             ceiling: None,
         })
     }
@@ -1034,6 +1034,7 @@ impl McpAuthMiddleware {
                 client_id: claims.client_id,
                 grant_id: claims.grant_id,
                 client_grant_id: claims.client_grant_id,
+                session_family: claims.session_family,
                 ceiling,
             },
             budget,
@@ -1169,6 +1170,7 @@ mod tests {
             client_id: client_id.map(str::to_owned),
             grant_id: None,
             client_grant_id: None,
+            session_family: None,
             cnf: None,
             auth_time: None,
         }

@@ -30,9 +30,13 @@ use crate::services::turn_lifecycle::InFlightTurns;
 use crate::services::turn_runner::{turn_watchdog, TurnRunner};
 use pierre_auth::admin::jwks::{load_or_store_first_keypair, JwksManager};
 use pierre_auth::auth::AuthManager;
+#[cfg(feature = "client-notifications")]
+use pierre_auth::config::apns::ApnsKeySetup;
 use pierre_auth::dpop::DpopProofs;
 use pierre_auth::firebase::FirebaseAuth;
 use pierre_auth::human_check::{HumanCheck, TurnstileCheck};
+#[cfg(feature = "client-notifications")]
+use pierre_auth::oauth2_server::first_party::MOBILE_BUNDLE_ID;
 use pierre_auth::oauth2_server::grant_standing::GrantStandings;
 use pierre_auth::oauth2_server::rate_limiting::OAuth2RateLimiter;
 use pierre_auth::oauth2_server::KnownDeviceKey;
@@ -90,6 +94,8 @@ use crate::mcp::tool_selection::start_tool_def_hash_task;
 use dravr_canot::commands::CommandRegistry;
 #[cfg(feature = "client-messaging")]
 use dravr_canot::ChannelRegistry;
+#[cfg(feature = "client-notifications")]
+use dravr_tronc::notifications::apns::ApnsClient;
 use pierre_contremaitre::persona_contracts::PersonaContractRegistry;
 use pierre_core::billing::dummy::DummyProvider;
 use pierre_core::constants::oauth_providers;
@@ -125,6 +131,8 @@ use pierre_services::api_key_cleanup::start_api_key_cleanup_task;
 #[cfg(feature = "client-messaging")]
 use pierre_services::channel_adapters::ChannelAdapterFactory;
 use pierre_services::coach_read_retention::start_coach_read_retention_task;
+#[cfg(feature = "client-notifications")]
+use pierre_services::device_sign_ins::SessionFamilies;
 #[cfg(feature = "health-sync")]
 use pierre_services::health_sync::{PierreSyncStorage, WellnessOrigins};
 #[cfg(all(feature = "client-notifications", feature = "client-messaging"))]
@@ -960,6 +968,22 @@ impl ServerContext {
         // A notification raised from what a turn or tool served carries its
         // stamp, so an external reader of the feed is withheld it (carnet#769).
         let service = service.with_provenance(Arc::new(ai_scope::derived_policy));
+        // Push reaches the iOS app only once its APNs key is configured and
+        // signs; without it devices still register and nothing is pushed
+        // (carnet#1857).
+        let service = match ApnsKeySetup::from_env().into_key() {
+            Some(key) => match ApnsClient::try_new(key, MOBILE_BUNDLE_ID) {
+                Ok(client) => service.with_apns(
+                    Arc::new(client),
+                    Arc::new(SessionFamilies::new(Arc::clone(repos))),
+                ),
+                Err(e) => {
+                    error!(error = %e, "APNs push is off: the APNs client could not be built");
+                    service
+                }
+            },
+            None => service,
+        };
         info!("Notification service initialized");
         Arc::new(service)
     }

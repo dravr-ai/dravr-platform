@@ -119,6 +119,7 @@ impl AuthManager {
             client_grant_id: lineage
                 .and_then(|lineage| lineage.client_grant_id)
                 .map(str::to_owned),
+            session_family: None,
             cnf: lineage
                 .and_then(|lineage| lineage.dpop_jkt)
                 .map(|jkt| Confirmation {

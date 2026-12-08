@@ -4,6 +4,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+/// The APNs provider key Dravr's iOS app is pushed with (carnet#1857)
+pub mod apns;
+
 /// The Sign in with Apple Services ID behind "Continue with Apple" on the hosted login page
 pub mod apple_sign_in;
 

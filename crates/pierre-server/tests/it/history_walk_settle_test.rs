@@ -326,7 +326,7 @@ async fn a_walk_never_sends_the_per_session_digest() {
         .await
         .unwrap();
     assert!(
-        matches!(held, DispatchOutcome::PersistedNoDevices { .. }),
+        matches!(held, DispatchOutcome::Persisted { .. }),
         "the armed gate holds the push: {held:?}"
     );
     let digests = || {

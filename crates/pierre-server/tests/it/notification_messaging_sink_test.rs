@@ -150,7 +150,7 @@ mod sink_tests {
             .await
             .unwrap();
         assert!(
-            matches!(outcome, DispatchOutcome::PersistedNoDevices { .. }),
+            matches!(outcome, DispatchOutcome::Persisted { .. }),
             "the row is persisted, and no device is pushed: {outcome:?}"
         );
 
@@ -350,7 +350,7 @@ mod sink_tests {
             .await
             .unwrap();
         assert!(
-            matches!(unlinked.outcome, DispatchOutcome::PersistedNoDevices { .. }),
+            matches!(unlinked.outcome, DispatchOutcome::Persisted { .. }),
             "{unlinked:?}"
         );
         assert_eq!(unlinked.channels, 0, "no link, no channel reached");

@@ -1488,7 +1488,12 @@ async fn proving_an_unverified_accounts_email_retires_every_credential_it_held()
     repos.users.update(&squatted).await.unwrap();
     let accounts = f.resources.account_service();
     let session_refresh = accounts
-        .issue_refresh_token(squatted.id, None, MOBILE_CLIENT_ID.to_owned())
+        .issue_refresh_token(
+            squatted.id,
+            None,
+            MOBILE_CLIENT_ID.to_owned(),
+            Uuid::new_v4().to_string(),
+        )
         .await
         .unwrap();
     let tenant_id = repos.tenants.list_for_user(squatted.id).await.unwrap()[0]

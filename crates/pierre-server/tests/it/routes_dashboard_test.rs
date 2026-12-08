@@ -415,6 +415,7 @@ impl DashboardTestSetup {
             },
             active_tenant_id: None,
             client_grant_id: None,
+            session_family: None,
             ceiling: None,
         }
     }
@@ -594,6 +595,7 @@ async fn test_get_usage_analytics_invalid_auth() -> Result<()> {
                 },
                 active_tenant_id: None,
                 client_grant_id: None,
+                session_family: None,
                 ceiling: None,
             },
             7,
@@ -616,6 +618,7 @@ async fn test_get_usage_analytics_invalid_auth() -> Result<()> {
                 },
                 active_tenant_id: None,
                 client_grant_id: None,
+                session_family: None,
                 ceiling: None,
             },
             7,

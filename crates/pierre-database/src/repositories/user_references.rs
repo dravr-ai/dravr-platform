@@ -319,6 +319,7 @@ user_owned_tables!(
     "a2a_clients",
     "push_receipts_pending",
     "device_tokens",
+    "apns_devices",
     "notifications",
     "notification_preferences",
     "scheduled_notifications",

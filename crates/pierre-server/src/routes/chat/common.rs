@@ -325,6 +325,7 @@ mod tests {
             client_id: client_id.map(str::to_owned),
             grant_id: None,
             client_grant_id: None,
+            session_family: None,
             ceiling: None,
         }
     }

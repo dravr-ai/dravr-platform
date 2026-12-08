@@ -408,6 +408,48 @@ mod notification_event_locale_tests {
         }
     }
 
+    /// The check-in push reads on a lock screen in each of the five
+    /// languages, in its own generic words: nothing of sleep, recovery or
+    /// health (carnet#1857).
+    #[tokio::test]
+    async fn the_check_in_reads_generic_in_every_language() {
+        let resources = create_test_server_resources().await.unwrap();
+        let strings = &resources.mcp.messaging_strings_registry;
+        // Sleep, HRV, recovery and health, in each of the five languages.
+        let health_words = [
+            "sleep",
+            "hrv",
+            "recovery",
+            "health",
+            "sommeil",
+            "récup",
+            "santé",
+            "sueño",
+            "recuper",
+            "salud",
+            "schlaf",
+            "erholung",
+            "gesundheit",
+            "sono",
+            "saúde",
+        ];
+        for locale in ["en", "fr", "es", "de", "pt"] {
+            for key in [
+                NotificationEvent::CheckIn.title_key(),
+                NotificationEvent::CheckIn.body_key(),
+            ] {
+                let text = strings
+                    .get_exact(key, locale)
+                    .unwrap_or_else(|| panic!("bug: {key} has no {locale} text"));
+                let lower = text.to_lowercase();
+                assert!(
+                    health_words.iter().all(|word| !lower.contains(word)),
+                    "bug: the {locale} check-in names health on a lock screen: {text}"
+                );
+            }
+        }
+    }
+
     /// Every event the vocabulary declares round-trips through its wire form,
     /// so a stored `notification_type` always resolves back to its event.
     #[tokio::test]
@@ -443,6 +485,7 @@ mod notification_event_locale_tests {
             NotificationEvent::CheckInAlert,
             NotificationEvent::CoachDigest,
             NotificationEvent::WhatsNewPublished,
+            NotificationEvent::CheckIn,
         ] {
             assert_eq!(NotificationEvent::from_wire(event.wire()), Some(event));
         }

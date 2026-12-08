@@ -17,6 +17,7 @@ postgresql = ["dravr-commere/postgresql", "sqlx/postgres"]
 
 [dependencies]
 dravr-commere = { workspace = true }
+dravr-tronc = { workspace = true, features = ["apns"] }
 pierre-core = { version = "0.3.0", path = "../pierre-core", features = ["all-errors"] }
 
 async-trait = "0.1"

@@ -1154,12 +1154,11 @@ pub fn build_mcp_server(resources: Arc<ServerContext>) -> Arc<McpServer<dyn Tool
 
 #[cfg(test)]
 mod tests {
+    use super::{tool_auth_method, AuthMethod};
     use pierre_auth::auth::{AuthMethod as Credential, AuthResult};
     use pierre_auth::oauth2_server::first_party::{MOBILE_CLIENT_ID, WEB_CLIENT_ID};
     use pierre_core::permissions::scopes::OAuthScope;
     use uuid::Uuid;
-
-    use super::{tool_auth_method, AuthMethod};
 
     /// A JWT's authentication naming `client_id`, with `scopes`.
     fn jwt(client_id: Option<&str>, scopes: Vec<OAuthScope>) -> AuthResult {
@@ -1174,6 +1173,7 @@ mod tests {
             client_id: client_id.map(str::to_owned),
             grant_id: None,
             client_grant_id: None,
+            session_family: None,
             ceiling: None,
         }
     }

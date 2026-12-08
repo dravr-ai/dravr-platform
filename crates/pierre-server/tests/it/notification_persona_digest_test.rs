@@ -223,7 +223,7 @@ personas:
             )
             .await
             .unwrap();
-        let DispatchOutcome::PersistedNoDevices { notification_id } = outcome else {
+        let DispatchOutcome::Persisted { notification_id } = outcome else {
             panic!("the armed gate must hold a {tier} push: {outcome:?}");
         };
         notification_id

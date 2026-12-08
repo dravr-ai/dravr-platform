@@ -449,6 +449,7 @@ pub(crate) async fn handle_session(
             &resources.jwks_manager,
             active_tenant_id,
             auth_result.client_id.as_deref(),
+            auth_result.session_family.as_deref(),
         )
         .map_err(|e| AppError::internal(format!("Failed to generate token: {e}")))?;
 

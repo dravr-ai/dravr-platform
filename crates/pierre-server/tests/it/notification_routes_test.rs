@@ -1,5 +1,5 @@
 // ABOUTME: Integration tests for notification route handlers
-// ABOUTME: Tests preferences, the notification feed, multi-tenant isolation, and that no device route is served
+// ABOUTME: Tests preferences, the notification feed, multi-tenant isolation, and the iOS app's APNs device routes
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -19,9 +19,13 @@
 #[cfg(feature = "client-notifications")]
 mod notification_routes_tests {
     use crate::common::{create_test_server_resources, create_test_tenant};
-    use crate::helpers::axum_test::AxumTestRequest;
+    use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
+    use crate::helpers::first_party_sign_in::{FirstPartyClient, SignIn};
     use axum::http::StatusCode;
+    use dravr_tronc::notifications::apns::ApnsEnvironment;
+    use pierre_auth::oauth2_server::first_party::MOBILE_BUNDLE_ID;
     use pierre_database::backends::factory::{Database, DatabaseBackend};
+    use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_notifications::models::TransportPolicy as PushTransportPolicy;
     use pierre_notifications::models::{CreateNotificationParams, NotificationCategory};
     use pierre_notifications::NotificationService;
@@ -79,10 +83,10 @@ mod notification_routes_tests {
         }
     }
 
-    /// No device is pushed, so no route registers, lists or revokes a push
-    /// device.
+    /// The Expo-era device routes stay gone: the app registers its APNs
+    /// device by installation, never by an Expo token.
     #[tokio::test]
-    async fn test_device_routes_are_gone() {
+    async fn test_expo_device_routes_stay_gone() {
         let (router, token, _user_id) = setup_notification_router().await;
 
         let register = AxumTestRequest::post("/api/notifications/device")
@@ -111,6 +115,272 @@ mod notification_routes_tests {
         ] {
             assert_eq!(response.status_code(), status, "{what}");
         }
+    }
+
+    /// The installation id the tests register: an `identifierForVendor`.
+    const INSTALLATION: &str = "6F9619FF-8B86-D011-B42D-00C04FC964FF";
+
+    /// A 64-hex-digit APNs token, uppercase as a client may send it.
+    fn apns_token() -> String {
+        "A1".repeat(32)
+    }
+
+    /// The registration body the app sends.
+    fn device_body() -> serde_json::Value {
+        json!({
+            "token": apns_token(),
+            "environment": "sandbox",
+            "bundle_id": MOBILE_BUNDLE_ID,
+            "alerts_allowed": true,
+        })
+    }
+
+    /// A user who signed in on the iOS app, with a refresh token when
+    /// `offline`: the resources, the bearer, the user and the session claims'
+    /// refresh family.
+    async fn signed_in_on_the_app(
+        offline: bool,
+    ) -> (Arc<ServerContext>, String, uuid::Uuid, Option<String>) {
+        let resources = create_test_server_resources().await.unwrap();
+        let email = format!("phone-{}@example.com", uuid::Uuid::new_v4());
+        let (user, _web_token) = create_test_tenant(&resources, &email).await.unwrap();
+        let sign_in = SignIn::new(&email, "password123").client(FirstPartyClient::Mobile);
+        let sign_in = if offline {
+            sign_in.offline_access()
+        } else {
+            sign_in
+        };
+        let body = sign_in.run(&resources).await.signed_in();
+        let access = body["access_token"]
+            .as_str()
+            .expect("the sign-in answers a session")
+            .to_owned();
+        let claims = resources
+            .auth
+            .auth_manager
+            .validate_token(&access, &resources.auth.jwks_manager)
+            .expect("the session validates");
+        (
+            resources,
+            format!("Bearer {access}"),
+            user.id,
+            claims.session_family,
+        )
+    }
+
+    async fn put_device(
+        resources: &Arc<ServerContext>,
+        bearer: &str,
+        body: &serde_json::Value,
+    ) -> AxumTestResponse {
+        AxumTestRequest::put(&format!("/api/notifications/devices/{INSTALLATION}"))
+            .header("authorization", bearer)
+            .json(body)
+            .send(NotificationRoutes::routes(Arc::clone(resources)))
+            .await
+    }
+
+    async fn delete_device(resources: &Arc<ServerContext>, bearer: &str) -> AxumTestResponse {
+        AxumTestRequest::delete(&format!("/api/notifications/devices/{INSTALLATION}"))
+            .header("authorization", bearer)
+            .send(NotificationRoutes::routes(Arc::clone(resources)))
+            .await
+    }
+
+    fn reason_of(response: &AxumTestResponse) -> String {
+        let body: serde_json::Value =
+            serde_json::from_str(&response.body_text()).expect("the refusal is JSON");
+        body["details"]["reason"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the refusal names a reason: {body}"))
+            .to_owned()
+    }
+
+    /// Only Dravr's iOS app holds an APNs device: a web session is refused
+    /// both routes, and nothing is stored.
+    #[tokio::test]
+    async fn test_only_the_ios_app_registers_a_device() {
+        let resources = create_test_server_resources().await.unwrap();
+        let (user, token) = create_test_tenant(&resources, "web-device@example.com")
+            .await
+            .unwrap();
+        let bearer = format!("Bearer {token}");
+
+        let put = put_device(&resources, &bearer, &device_body()).await;
+        assert_eq!(
+            put.status_code(),
+            StatusCode::FORBIDDEN,
+            "{}",
+            put.body_text()
+        );
+        assert_eq!(
+            reason_of(&put),
+            "not_the_app",
+            "bug: the refusal does not tell the client it is not the app"
+        );
+        let delete = delete_device(&resources, &bearer).await;
+        assert_eq!(
+            delete.status_code(),
+            StatusCode::FORBIDDEN,
+            "bug: a web session deleted an app device"
+        );
+        assert_eq!(
+            reason_of(&delete),
+            "not_the_app",
+            "bug: the refusal does not tell the client it is not the app"
+        );
+
+        let tenant = resources
+            .common
+            .repos
+            .tenants
+            .list_for_user(user.id)
+            .await
+            .unwrap()[0]
+            .id;
+        let devices = notification_service(&resources.agent.database)
+            .active_apns_devices(user.id, CommereTenantId(tenant.as_uuid()))
+            .await
+            .unwrap();
+        assert!(devices.is_empty(), "bug: a web session stored a device");
+    }
+
+    /// The app's device is stored under the sign-in its session names (its
+    /// refresh family), the token lowercase; a phone that stops allowing
+    /// alerts keeps its row and is no longer listed for a push; signing out
+    /// deletes it, twice the same.
+    #[tokio::test]
+    async fn test_the_app_registers_its_device_under_its_sign_in() {
+        let (resources, bearer, user_id, family) = signed_in_on_the_app(true).await;
+        let family = family.expect("an offline sign-in names its refresh family");
+        let tenant = resources
+            .common
+            .repos
+            .tenants
+            .list_for_user(user_id)
+            .await
+            .unwrap()[0]
+            .id;
+        let tenant = CommereTenantId(tenant.as_uuid());
+        let service = notification_service(&resources.agent.database);
+
+        let put = put_device(&resources, &bearer, &device_body()).await;
+        assert_eq!(
+            put.status_code(),
+            StatusCode::NO_CONTENT,
+            "{}",
+            put.body_text()
+        );
+        let devices = service.active_apns_devices(user_id, tenant).await.unwrap();
+        assert_eq!(devices.len(), 1, "bug: the registration stored no device");
+        assert_eq!(
+            devices[0].installation_id, INSTALLATION,
+            "bug: the device is not keyed by its installation"
+        );
+        assert_eq!(
+            devices[0].token,
+            apns_token().to_ascii_lowercase(),
+            "bug: the token is not stored in lowercase hex"
+        );
+        assert_eq!(
+            devices[0].environment,
+            ApnsEnvironment::Sandbox,
+            "bug: the device lost the environment its token was issued in"
+        );
+        assert_eq!(
+            devices[0].grant_id, family,
+            "bug: the device is not bound to the sign-in that registered it"
+        );
+
+        let mut refusing = device_body();
+        refusing["alerts_allowed"] = json!(false);
+        let put = put_device(&resources, &bearer, &refusing).await;
+        assert_eq!(
+            put.status_code(),
+            StatusCode::NO_CONTENT,
+            "bug: a phone that stops allowing alerts was refused: {}",
+            put.body_text()
+        );
+        assert!(
+            service
+                .active_apns_devices(user_id, tenant)
+                .await
+                .unwrap()
+                .is_empty(),
+            "bug: a phone that refuses alerts is still listed for a push"
+        );
+
+        let put = put_device(&resources, &bearer, &device_body()).await;
+        assert_eq!(
+            put.status_code(),
+            StatusCode::NO_CONTENT,
+            "bug: a phone allowing alerts again was refused: {}",
+            put.body_text()
+        );
+        for attempt in ["first", "second"] {
+            let delete = delete_device(&resources, &bearer).await;
+            assert_eq!(delete.status_code(), StatusCode::NO_CONTENT, "{attempt}");
+        }
+        assert!(
+            service
+                .active_apns_devices(user_id, tenant)
+                .await
+                .unwrap()
+                .is_empty(),
+            "bug: a signed-out device is still listed for a push"
+        );
+    }
+
+    /// A device the server could never push is refused 422, naming the
+    /// field: a token that is not hex, an unknown environment, another app.
+    #[tokio::test]
+    async fn test_a_device_the_server_cannot_push_is_refused() {
+        let (resources, bearer, _user_id, _family) = signed_in_on_the_app(true).await;
+        for (field, value) in [
+            ("token", json!("not-hex")),
+            ("environment", json!("development")),
+            ("bundle_id", json!("com.example.other")),
+        ] {
+            let mut body = device_body();
+            body[field] = value;
+            let put = put_device(&resources, &bearer, &body).await;
+            assert_eq!(
+                put.status_code(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{field}: {}",
+                put.body_text()
+            );
+            assert_eq!(reason_of(&put), "invalid_device", "{field}");
+            assert!(
+                put.body_text().contains(field),
+                "{field}: {}",
+                put.body_text()
+            );
+        }
+    }
+
+    /// A session that names no refresh family (one minted before sessions
+    /// named theirs, or one with no refresh token) cannot bind a device:
+    /// the app is told to refresh and register again.
+    #[tokio::test]
+    async fn test_a_session_with_no_sign_in_family_is_told_to_refresh() {
+        let (resources, bearer, _user_id, family) = signed_in_on_the_app(false).await;
+        assert_eq!(
+            family, None,
+            "a sign-in without a refresh token names no family"
+        );
+        let put = put_device(&resources, &bearer, &device_body()).await;
+        assert_eq!(
+            put.status_code(),
+            StatusCode::CONFLICT,
+            "{}",
+            put.body_text()
+        );
+        assert_eq!(
+            reason_of(&put),
+            "refresh_session",
+            "bug: a session with no sign-in family is not told to refresh"
+        );
     }
 
     // ════════════════════════════════════════════════════════════════

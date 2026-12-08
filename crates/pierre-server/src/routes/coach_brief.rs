@@ -136,6 +136,11 @@ pub struct DecisionRequest {
     pub athlete_user_id: Uuid,
     /// `validate` or `keep`.
     pub decision: Decision,
+    /// The version of the proposal decided, as a lock-screen push named it
+    /// (`dravr.proposal`): a proposal the coach saved again since is refused
+    /// `409 proposal_changed`. Absent, the proposal waiting is decided.
+    #[serde(default)]
+    pub proposal: Option<String>,
 }
 
 /// What a decision did.
@@ -182,6 +187,10 @@ struct ConflictReason {
 /// The code of a validation refused because the athlete's plan moved under
 /// the draft: the workspace publish's own code.
 const PLAN_PUBLISH_CONFLICT: &str = "plan_publish_conflict";
+
+/// The reason of a decision refused because the proposal it names is not the
+/// version waiting: the coach saved the draft again after the push.
+const PROPOSAL_CHANGED: &str = "proposal_changed";
 
 /// The refusal of the digest to an outside client: it carries athletes'
 /// check-ins, wellness and the coach's drafts, read on Dravr's own surfaces.
@@ -346,8 +355,10 @@ pub async fn handle_digest(
 /// 403 when the caller may not read a roster, may not act for the athlete,
 /// or is an outside client; 404 `nothing_pending` when no proposal of the
 /// athlete's waits on the coach; 409 `plan_publish_conflict` when the
-/// athlete's plan moved under the draft (nothing published); the repository
-/// and publish errors otherwise.
+/// athlete's plan moved under the draft (nothing published); 409
+/// `proposal_changed` when the request names a `proposal` version that is no
+/// longer the one waiting (nothing decided); the repository and publish
+/// errors otherwise.
 pub async fn handle_decision(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
@@ -355,7 +366,14 @@ pub async fn handle_decision(
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
     roster_groups(&resources.common.repos, auth.user_id).await?;
-    let decided = decide(&resources, &auth, request.athlete_user_id, request.decision).await?;
+    let decided = decide(
+        &resources,
+        &auth,
+        request.athlete_user_id,
+        request.decision,
+        request.proposal.as_deref(),
+    )
+    .await?;
     let (dates, published) = match decided {
         Decided::Validated { dates, report } => (dates, Some(report)),
         Decided::Kept { dates } => (dates, None),
@@ -370,6 +388,14 @@ pub async fn handle_decision(
                 state,
             };
             return Ok((StatusCode::CONFLICT, Json(body)).into_response());
+        }
+        Decided::ProposalChanged => {
+            let mut error = AppError::new(
+                ErrorCode::ResourceLocked,
+                "This proposal changed since you were notified; open the brief to see it",
+            );
+            error.details = Some(Box::new(json!({ "reason": PROPOSAL_CHANGED })));
+            return Err(error);
         }
         Decided::NothingPending => {
             let mut error = AppError::not_found("A proposal waiting on you for this athlete");

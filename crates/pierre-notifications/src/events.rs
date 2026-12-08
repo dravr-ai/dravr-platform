@@ -155,6 +155,11 @@ pub enum NotificationEvent {
     /// one-line notice in the recipient's language. Sent to the app alone,
     /// never to a linked chat.
     WhatsNewPublished,
+    /// The day's check-in landed in the athlete's app thread (carnet#1857).
+    /// Its words are lock-screen safe and generic, never the post's first
+    /// line or anything about sleep or health; the post itself is read once
+    /// the phone is unlocked, and the push's actions answer it.
+    CheckIn,
 }
 
 impl NotificationEvent {
@@ -197,6 +202,58 @@ impl NotificationEvent {
             Self::SessionNotSynced => "session_not_synced",
             Self::CoachDigest => "coach_digest",
             Self::WhatsNewPublished => "whats_new_published",
+            Self::CheckIn => "check_in",
+        }
+    }
+
+    /// Whether this event's own words may show on a phone's lock screen,
+    /// read by whoever holds the phone (carnet#1857).
+    ///
+    /// Anything about the athlete's health stays off it: a recovery score, a
+    /// load or fatigue reading, a check-in that reported pain or illness, and
+    /// the digests and roll-ups that quote such notices or a member's
+    /// concerns. Those still reach the app, and a chat as the door says; the
+    /// phone is simply not pushed. A product update never leaves the app. No
+    /// arm is a wildcard, so a new event cannot ship unclassified.
+    #[must_use]
+    pub const fn shows_on_a_lock_screen(self) -> bool {
+        match self {
+            Self::TrainingLoadAlert
+            | Self::LowRecoveryScore
+            | Self::OvertrainingWarning
+            | Self::CheckInAlert
+            | Self::PersonaDigest
+            | Self::PersonaDailyDigest
+            | Self::PersonaSessionDigest
+            | Self::PersonaAthleteDigest
+            | Self::GroupWeeklyDigest
+            | Self::WhatsNewPublished => false,
+            Self::PersonalRecord
+            | Self::FitnessImprovement
+            | Self::AgentMessage
+            | Self::AgentUpdated
+            | Self::AgentAssigned
+            | Self::SyncFailure
+            | Self::SeatReleaseWarning
+            | Self::DataAccessRequestDueSoon
+            | Self::DataAccessRequestOverdue
+            | Self::DelegationProposed
+            | Self::DelegationConfirmed
+            | Self::DelegationDeclined
+            | Self::DelegationOffRoster
+            | Self::DelegationOffCoachRoster
+            | Self::CoachPlanPublished
+            | Self::CoachPlanPushed
+            | Self::CoachPhysiologySet
+            | Self::CoachAccessGranted
+            | Self::CoachAccessDeclined
+            | Self::PlanProposalApproved
+            | Self::PlanProposalCoachSilent
+            | Self::WatchPushFailed
+            | Self::WatchPushFailedCoach
+            | Self::SessionNotSynced
+            | Self::CoachDigest
+            | Self::CheckIn => true,
         }
     }
 
@@ -240,6 +297,7 @@ impl NotificationEvent {
             Self::SessionNotSynced,
             Self::CoachDigest,
             Self::WhatsNewPublished,
+            Self::CheckIn,
         ]
         .into_iter()
         .find(|event| event.wire() == wire)
@@ -293,6 +351,7 @@ impl NotificationEvent {
             Self::SessionNotSynced => "notifications.event.session_not_synced.title",
             Self::CoachDigest => "humanCoach.digest.push_title",
             Self::WhatsNewPublished => "notifications.event.whats_new_published.title",
+            Self::CheckIn => "notifications.event.check_in.title",
         }
     }
 
@@ -351,6 +410,7 @@ impl NotificationEvent {
             Self::SessionNotSynced => "notifications.event.session_not_synced.body",
             Self::CoachDigest => "humanCoach.digest.push_body",
             Self::WhatsNewPublished => "notifications.event.whats_new_published.body",
+            Self::CheckIn => "notifications.event.check_in.body",
         }
     }
 
@@ -395,7 +455,8 @@ impl NotificationEvent {
             | Self::CoachAccessGranted
             | Self::CoachAccessDeclined
             | Self::PlanProposalApproved
-            | Self::SessionNotSynced => &[],
+            | Self::SessionNotSynced
+            | Self::CheckIn => &[],
             Self::PersonalRecord => &["distance", "time_display"],
             Self::FitnessImprovement => &["metric_name", "value_display"],
             Self::AgentMessage | Self::AgentUpdated | Self::AgentAssigned => &["agent_name"],
@@ -518,6 +579,24 @@ pub const AGENT_MESSAGE_PREVIEW_PARAM: &str = "preview";
 /// The parameter an agent message with a preview carries its title under: the
 /// routine's own name, or the agent's.
 pub const AGENT_MESSAGE_PREVIEW_TITLE_PARAM: &str = "preview_title";
+
+/// `dispatch` without the post it quotes: the agent message that only says
+/// who wrote, or `None` when it quotes nothing. A lock screen shows this in
+/// place of the post, which can read the athlete's sleep or recovery
+/// (carnet#1857).
+pub(crate) fn without_quoted_post(dispatch: &EventDispatch) -> Option<EventDispatch> {
+    if dispatch.event != NotificationEvent::AgentMessage
+        || dispatch.params.get(AGENT_MESSAGE_PREVIEW_PARAM).is_none()
+    {
+        return None;
+    }
+    let mut pointer = dispatch.clone();
+    if let Value::Object(params) = &mut pointer.params {
+        params.remove(AGENT_MESSAGE_PREVIEW_PARAM);
+        params.remove(AGENT_MESSAGE_PREVIEW_TITLE_PARAM);
+    }
+    Some(pointer)
+}
 
 /// The parameter a What's New notice carries its post's week number under
 /// (`49`), which the title names.

@@ -664,6 +664,7 @@ async fn first_party_session(
             &resources.auth.jwks_manager,
             tenant.map(|tenant| tenant.to_string()),
             client_id,
+            None,
         )
         .unwrap()
 }

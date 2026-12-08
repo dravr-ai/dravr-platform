@@ -124,6 +124,10 @@ pub(crate) struct Proposal {
     /// When the coach's plan stays on its own: [`DECISION_HOUR`] of the
     /// athlete's today, when one of the dates is today.
     pub decide_by: Option<Timestamp>,
+    /// The version of the draft it reads, `<draft_id>:<updated_at millis>`:
+    /// a decision tapped on a push naming another version is refused, since
+    /// the coach saved the draft again after it.
+    pub stamp: String,
 }
 
 /// One proposed date: what the live plan holds on it and what the draft
@@ -501,7 +505,23 @@ pub(crate) fn proposal_of(view: &CoachPlanView, today: CivilDate, zone: &Zone) -
         .live
         .as_ref()
         .map_or(&[][..], |live| live.weeks.as_slice());
-    proposal_over(view.proposed_dates(), live, &draft.weeks, today, zone)
+    proposal_over(view.proposed_dates(), live, &draft.weeks, today, zone).map(|over| Proposal {
+        dates: over.dates,
+        decide_by: over.decide_by,
+        stamp: proposal_stamp(&draft.state),
+    })
+}
+
+/// The version a proposal read from the draft at `state` carries.
+fn proposal_stamp(state: &DraftState) -> String {
+    format!("{}:{}", state.draft_id, state.updated_at.epoch_millis())
+}
+
+/// The dates a draft proposes and when the coach's silence decides them,
+/// before the draft's version is known.
+struct ProposalOver {
+    dates: Vec<ProposedDate>,
+    decide_by: Option<Timestamp>,
 }
 
 /// What waits on the coach among the `proposed` dates, from `today` on, at
@@ -512,7 +532,7 @@ fn proposal_over(
     draft: &[PlanWeek],
     today: CivilDate,
     zone: &Zone,
-) -> Option<Proposal> {
+) -> Option<ProposalOver> {
     let dates: Vec<ProposedDate> = proposed
         .into_iter()
         .filter(|date| *date >= today)
@@ -534,7 +554,7 @@ fn proposal_over(
         .any(|date| date.today)
         .then(|| decision_deadline(zone, today))
         .flatten();
-    Some(Proposal { dates, decide_by })
+    Some(ProposalOver { dates, decide_by })
 }
 
 /// The `proposed` dates the coach's silence has decided at `now`: every
@@ -737,6 +757,10 @@ pub(crate) enum Decided {
     /// The athlete's plan moved under the draft: nothing was published. The
     /// coach resolves it in the athlete's workspace.
     Conflict(DraftState),
+    /// The proposal the decision named is not the one waiting: the coach
+    /// saved the draft again since the push that offered it. Nothing was
+    /// decided.
+    ProposalChanged,
     /// Nothing of the athlete's plan waits on the coach.
     NothingPending,
     /// The coach may not act for this athlete.
@@ -748,6 +772,8 @@ pub(crate) enum Decided {
 /// The coaching gates run again first: the athlete must share their training
 /// with the coach in a group the coach still coaches. The read is recorded on
 /// the athlete's log as the morning brief's before anything of theirs is read.
+/// With `proposal`, the version a lock-screen push offered, a proposal of
+/// another version is [`Decided::ProposalChanged`] and left alone.
 ///
 /// # Errors
 ///
@@ -758,6 +784,7 @@ pub(crate) async fn decide(
     auth: &AuthResult,
     athlete: Uuid,
     decision: Decision,
+    proposal: Option<&str>,
 ) -> AppResult<Decided> {
     if auth.acts_for_outside_client() {
         return Err(plan_scope::external_write_error("plan"));
@@ -783,9 +810,13 @@ pub(crate) async fn decide(
     let today = zone.date_at(Timestamp::now());
     let target = CoachDraftTarget::new(access.tenant, athlete, coach);
     let view = coach_plan_view(repos, &target).await?;
-    let Some(proposal) = proposal_of(&view, today, &zone) else {
+    let Some(waiting) = proposal_of(&view, today, &zone) else {
         return Ok(Decided::NothingPending);
     };
+    if proposal.is_some_and(|offered| offered != waiting.stamp) {
+        return Ok(Decided::ProposalChanged);
+    }
+    let proposal = waiting;
     let dates: Vec<CivilDate> = proposal.dates.iter().map(|date| date.date).collect();
     let decided = match decision {
         Decision::Validate => validate(resources, auth, &access, &target, &proposal).await?,

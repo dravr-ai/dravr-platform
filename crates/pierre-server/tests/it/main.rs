@@ -652,6 +652,7 @@ mod narration_vocab_overlay_test;
 mod native_tool_declarations_test;
 mod new_user_cohort_test;
 mod no_provider_connected_locale_test;
+mod notification_apns_push_test;
 mod notification_collapse_test;
 mod notification_dispatch_test;
 mod notification_door_test;

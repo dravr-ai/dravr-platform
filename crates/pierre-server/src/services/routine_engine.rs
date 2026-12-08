@@ -470,7 +470,9 @@ impl RoutineEngine {
                     user_id: routine.owner_user_id,
                     tenant_id: routine.tenant_id,
                 };
-                match run_check_in(resources, poster, athlete, &firing.zone, now).await {
+                let push_until = firing.slot + firing.window;
+                match run_check_in(resources, poster, athlete, &firing.zone, now, push_until).await
+                {
                     CheckInRun::Posted(surface) => WakeOutcome::Posted(surface),
                     CheckInRun::Withheld(surface) => WakeOutcome::Withheld(surface),
                     CheckInRun::Unattempted => {

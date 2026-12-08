@@ -47,13 +47,13 @@
 
 use std::fmt;
 
-use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
+use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp, Zone};
 use pierre_chat_pipeline::hooks::{ClosingCard, ReplyAdmission, StoredAs, ToolOffer};
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{PostPurpose, TenantId};
 use pierre_core::transport::TransportPolicy;
 #[cfg(feature = "client-notifications")]
-use pierre_notifications::triggers::{self as notification_triggers, PostPreview};
+use pierre_notifications::triggers::{self as notification_triggers, CheckInPush, PostPreview};
 use pierre_providers::ai_scope::Provenance;
 use pierre_services::locale::{resolve_channel_locale, resolve_user_locale};
 use pierre_services::personal_thread::{
@@ -146,6 +146,15 @@ pub(crate) enum LandedPush<'title> {
     /// coach's brief about their athletes, whose words a lock screen must
     /// not show.
     Pointer,
+    /// The day's check-in, in generic words that never quote the post (it
+    /// reads the athlete's sleep and recovery), answerable from the lock
+    /// screen for `date` until `expires_at` (carnet#1857).
+    CheckIn {
+        /// The athlete's local day it asks about.
+        date: CivilDate,
+        /// When the push stops being worth delivering.
+        expires_at: Timestamp,
+    },
 }
 
 /// How a post whose turn was attempted ended.
@@ -440,6 +449,21 @@ async fn push_landed_post(
         LandedPush::Silent => return,
         LandedPush::Preview { .. } => Some(preview_text(&reply.assistant.message.content)),
         LandedPush::Pointer => None,
+        LandedPush::CheckIn { date, expires_at } => {
+            let date = date.to_string();
+            notification_triggers::trigger_check_in(
+                service,
+                athlete.user_id,
+                pierre_notifications::TenantId(athlete.tenant_id.as_uuid()),
+                thread_id,
+                CheckInPush {
+                    date: &date,
+                    expires_at,
+                },
+            )
+            .await;
+            return;
+        }
     };
     let preview = line.as_deref().map(|line| PostPreview {
         title: match push {

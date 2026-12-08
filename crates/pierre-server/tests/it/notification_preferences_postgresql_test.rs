@@ -1,5 +1,5 @@
 // ABOUTME: PostgreSQL-lane tests for the notification tables — the category CHECK and the service round trip
-// ABOUTME: Every notification table is written and read back through dravr-commere on the engine prod runs
+// ABOUTME: Every notification table, apns_devices included, is written and read back through dravr-commere on the engine prod runs
 
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -14,10 +14,11 @@
 #![cfg(feature = "postgresql")]
 
 use dravr_tronc::dates::{CivilTime, Timestamp};
+use dravr_tronc::notifications::apns::ApnsEnvironment;
 use pierre_notifications::models::TransportPolicy as PushTransportPolicy;
 use pierre_notifications::models::{
-    CreateNotificationParams, CreateScheduledNotificationParams, DevicePlatform, DeviceRegistrar,
-    NotificationCategory, UpsertNotificationPreferenceParams,
+    CreateNotificationParams, CreateScheduledNotificationParams, NotificationCategory,
+    RegisterApnsDevice, UpsertNotificationPreferenceParams,
 };
 use pierre_notifications::{NotificationService, TenantId};
 use pierre_test_support::db::create_test_db;
@@ -191,14 +192,14 @@ async fn test_pg_category_check_matches_the_enum() {
     assert!(prefs.iter().all(|p| !p.enabled));
 }
 
-// On PostgreSQL device_tokens, notification_preferences and
-// scheduled_notifications store their id as TEXT holding a UUID string while
-// notifications.id alone is a native UUID (20260401000002), and the
-// preference JSON and quiet hours are TEXT on every table. dravr-commere's
-// PostgreSQL repository followed none of that until 0.3.3 — ids bound and
-// decoded as the wrong type, the preference columns read back as None — and
-// nothing in the SQLite-only suite could tell. Each table is written and read
-// back here through the service, on PostgreSQL, field by field.
+// On PostgreSQL notification_preferences and scheduled_notifications store
+// their id as TEXT holding a UUID string while notifications.id alone is a
+// native UUID (20260401000002), and the preference JSON and quiet hours are
+// TEXT on every table. dravr-commere's PostgreSQL repository followed none of
+// that until 0.3.3 — ids bound and decoded as the wrong type, the preference
+// columns read back as None — and nothing in the SQLite-only suite could
+// tell. Each table is written and read back here through the service, on
+// PostgreSQL, field by field; apns_devices (20261208150000) with them.
 #[tokio::test]
 async fn test_pg_notification_service_round_trips_every_table() {
     let db = create_test_db().await.unwrap();
@@ -207,38 +208,62 @@ async fn test_pg_notification_service_round_trips_every_table() {
     let user_id = Uuid::new_v4();
     let tenant_id = TenantId(Uuid::new_v4());
 
-    // device_tokens: no route registers a device, so the row is written
-    // directly, with every column a registration filled, then read and
-    // revoked through the service.
-    let device_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO device_tokens \
-         (id, user_id, tenant_id, expo_push_token, platform, device_name, first_party) \
-         VALUES ($1, $2, $3, $4, 'ios', 'Phone', TRUE)",
-    )
-    .bind(device_id.to_string())
-    .bind(user_id.to_string())
-    .bind(tenant_id.to_string())
-    .bind("ExponentPushToken[pg-lane]")
-    .execute(pool)
-    .await
-    .unwrap();
-    let tokens = service.get_device_tokens(user_id, tenant_id).await.unwrap();
-    assert_eq!(tokens.len(), 1);
-    assert_eq!(tokens[0].id, device_id);
-    assert_eq!(tokens[0].expo_push_token, "ExponentPushToken[pg-lane]");
-    assert_eq!(tokens[0].platform, DevicePlatform::Ios);
-    assert_eq!(tokens[0].device_name.as_deref(), Some("Phone"));
-    assert_eq!(tokens[0].registrar, DeviceRegistrar::FirstParty);
-    assert!(service
-        .deactivate_device_token(user_id, tenant_id, device_id)
+    // apns_devices: registered, read back and deactivated through the
+    // service, every column the registration fills checked.
+    let device = service
+        .register_apns_device(&RegisterApnsDevice {
+            user_id,
+            tenant_id,
+            installation_id: "6F9619FF-8B86-D011-B42D-00C04FC964FF".to_owned(),
+            token: "AB".repeat(32),
+            environment: ApnsEnvironment::Production,
+            alerts_allowed: true,
+            grant_id: "pg-lane-family".to_owned(),
+        })
         .await
-        .unwrap());
-    assert!(service
-        .get_device_tokens(user_id, tenant_id)
+        .unwrap();
+    let devices = service
+        .active_apns_devices(user_id, tenant_id)
         .await
-        .unwrap()
-        .is_empty());
+        .unwrap();
+    assert_eq!(devices.len(), 1, "bug: the device is not listed");
+    assert_eq!(
+        devices[0].id, device.id,
+        "bug: the listed device is not the one registered"
+    );
+    assert_eq!(
+        devices[0].token,
+        "ab".repeat(32),
+        "the token is stored lowercase"
+    );
+    assert_eq!(
+        devices[0].environment,
+        ApnsEnvironment::Production,
+        "bug: the device lost its token's environment"
+    );
+    assert_eq!(
+        devices[0].grant_id, "pg-lane-family",
+        "bug: the device lost the sign-in it registered under"
+    );
+    assert!(
+        devices[0].alerts_allowed && devices[0].active,
+        "bug: a registered device allowing alerts is not active"
+    );
+    assert!(
+        service
+            .deactivate_apns_device(user_id, tenant_id, "6F9619FF-8B86-D011-B42D-00C04FC964FF")
+            .await
+            .unwrap(),
+        "bug: deactivating the active device reported nothing deactivated"
+    );
+    assert!(
+        service
+            .active_apns_devices(user_id, tenant_id)
+            .await
+            .unwrap()
+            .is_empty(),
+        "bug: a deactivated device is still listed for a push"
+    );
 
     // notification_preferences
     service
@@ -339,30 +364,47 @@ async fn test_pg_notification_service_round_trips_every_table() {
         .is_empty());
 }
 
-// A device row written without naming `first_party` — every row from before
-// 20261012153700, and any writer that predates it — reads as externally
-// registered (carnet#789).
+// A phone whose owner refuses alerts keeps its row, and is never listed for
+// a push: an APNs 200 to it would count as reaching someone who sees nothing
+// (carnet#1857). Registering the install again with alerts allowed lists it.
 #[tokio::test]
-async fn test_pg_a_device_registered_without_a_registrar_reads_as_external() {
+async fn test_pg_a_device_that_refuses_alerts_is_never_listed_for_push() {
     let db = create_test_db().await.unwrap();
     let pool = db.postgres_pool().expect("PG lane");
     let service = NotificationService::from_postgres(pool.clone());
     let user_id = Uuid::new_v4();
     let tenant_id = TenantId(Uuid::new_v4());
+    let register = |alerts_allowed| RegisterApnsDevice {
+        user_id,
+        tenant_id,
+        installation_id: "pg-install".to_owned(),
+        token: "cd".repeat(32),
+        environment: ApnsEnvironment::Sandbox,
+        alerts_allowed,
+        grant_id: "pg-family".to_owned(),
+    };
 
-    sqlx::query(
-        "INSERT INTO device_tokens (id, user_id, tenant_id, expo_push_token, platform) \
-         VALUES ($1, $2, $3, $4, 'android')",
-    )
-    .bind(Uuid::new_v4().to_string())
-    .bind(user_id.to_string())
-    .bind(tenant_id.to_string())
-    .bind("ExponentPushToken[pg-unvouched]")
-    .execute(pool)
-    .await
-    .unwrap();
+    service
+        .register_apns_device(&register(false))
+        .await
+        .unwrap();
+    assert!(
+        service
+            .active_apns_devices(user_id, tenant_id)
+            .await
+            .unwrap()
+            .is_empty(),
+        "bug: a device that refuses alerts was listed for a push"
+    );
 
-    let tokens = service.get_device_tokens(user_id, tenant_id).await.unwrap();
-    assert_eq!(tokens.len(), 1);
-    assert_eq!(tokens[0].registrar, DeviceRegistrar::External);
+    service.register_apns_device(&register(true)).await.unwrap();
+    let devices = service
+        .active_apns_devices(user_id, tenant_id)
+        .await
+        .unwrap();
+    assert_eq!(devices.len(), 1, "one install holds one row");
+    assert!(
+        devices[0].alerts_allowed,
+        "bug: registering again with alerts allowed did not update the row"
+    );
 }

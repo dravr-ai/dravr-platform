@@ -247,7 +247,8 @@ pub async fn trigger_fitness_improvement(
 
 mod agent;
 
-pub use agent::{trigger_coach_digest, trigger_routine_post, PostPreview};
+pub use agent::{trigger_check_in, trigger_coach_digest, trigger_routine_post};
+pub use agent::{CheckInPush, DigestDecision, PostPreview};
 
 // ============================================================================
 // Agent Administration Triggers
@@ -1128,7 +1129,7 @@ mod tests {
                 None,
             )
             .await;
-            trigger_coach_digest(&service, user_id, tenant_id, "conversation-1", 2).await;
+            trigger_coach_digest(&service, user_id, tenant_id, "conversation-1", 2, None).await;
 
             let (_, total, _) = service
                 .list_notifications(user_id, tenant_id, 10, 0, None, false)

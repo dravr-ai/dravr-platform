@@ -1596,8 +1596,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-commere"
-version = "0.15.1"
-source = "git+https://github.com/dravr-ai/dravr-commere.git?tag=v0.15.1#2f8f15811b945828ff47d90585d83d1c2a0304ee"
+version = "0.16.0"
+source = "git+https://github.com/dravr-ai/dravr-commere.git?tag=v0.16.0#2567b1470a3e0edd175514f354651dfc7b106207"
 dependencies = [
  "async-trait",
  "croner",
@@ -4402,6 +4402,7 @@ version = "0.3.0"
 dependencies = [
  "async-trait",
  "dravr-commere",
+ "dravr-tronc",
  "pierre-core",
  "pierre-test-support",
  "serde_json",
@@ -5258,7 +5259,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash 2.1.3",
  "rustls",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -5296,7 +5297,7 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "tracing",
  "windows-sys 0.61.2",
 ]

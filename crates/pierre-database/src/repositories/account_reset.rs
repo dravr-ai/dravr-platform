@@ -220,6 +220,7 @@ account_reset_tables!(
     "a2a_clients",
     "push_receipts_pending",
     "device_tokens",
+    "apns_devices",
     "persona_digest_returns",
     "notifications",
     "notification_preferences",

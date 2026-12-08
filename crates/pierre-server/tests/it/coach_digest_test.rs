@@ -39,6 +39,7 @@ use pierre_mcp_server::routes::coach_brief::CoachBriefRoutes;
 use pierre_mcp_server::services::routine_engine::WakeOutcome;
 use pierre_mcp_server::services::routine_waker::Wake;
 use pierre_memory::training_plans::PlannedDay;
+use pierre_services::coach_plan_draft::{coach_plan_view, CoachDraftTarget};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -458,6 +459,61 @@ async fn garder_keeps_the_coachs_plan_on_every_proposed_date_and_records_each() 
         (status, &body["details"]["reason"]),
         (404, &json!("nothing_pending")),
         "bug: a decided proposal can be decided again: {body:#}"
+    );
+}
+
+/// A decision tapped on the digest's lock-screen push names the version of
+/// the proposal it offered: a version the coach saved over since is refused
+/// `proposal_changed` and nothing is decided; the version waiting is decided
+/// (carnet#1857).
+#[tokio::test]
+async fn a_decision_naming_a_proposal_saved_over_since_is_refused() {
+    let d = desk("stamp").await;
+    let lea = d.athlete("Lea", true).await;
+    d.proposal(&lea, 0, &[0]).await;
+    let target = CoachDraftTarget::new(lea.tenant, lea.id, d.coach.id);
+    let view = coach_plan_view(&d.res().common.repos, &target)
+        .await
+        .unwrap();
+    let state = view.draft.expect("the coach drafted a proposal").state;
+    let stamp = format!("{}:{}", state.draft_id, state.updated_at.epoch_millis());
+
+    let (status, body) = post(
+        &d.router(),
+        "/api/coach/brief/decisions",
+        &d.coach.auth,
+        &json!({ "athlete_user_id": lea.id, "decision": "keep", "proposal": format!("{}:1", state.draft_id) }),
+    )
+    .await;
+    assert_eq!(
+        (status, &body["details"]["reason"]),
+        (409, &json!("proposal_changed")),
+        "bug: a decision on an older proposal was taken: {body:#}"
+    );
+    assert!(
+        decision_for(&d.digest().await, &lea).is_some(),
+        "bug: a refused decision cleared the proposal"
+    );
+    assert_eq!(
+        d.live_on(&lea, day_at(0)).await,
+        [PLANNED],
+        "bug: a refused decision changed the athlete's plan"
+    );
+
+    let (status, body) = post(
+        &d.router(),
+        "/api/coach/brief/decisions",
+        &d.coach.auth,
+        &json!({ "athlete_user_id": lea.id, "decision": "keep", "proposal": stamp }),
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "bug: the proposal waiting was refused: {body:#}"
+    );
+    assert!(
+        decision_for(&body["digest"], &lea).is_none(),
+        "bug: the decided proposal still waits: {body:#}"
     );
 }
 

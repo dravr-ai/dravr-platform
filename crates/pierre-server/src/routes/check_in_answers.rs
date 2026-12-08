@@ -34,6 +34,11 @@
 //!   fifteen minutes run. `200` with the answer; `404` for an answer that is
 //!   not the caller's; `409` once the window has closed.
 //!
+//! Either body may name the day it answers, `"for_date": "2026-11-29"`, as an
+//! answer tapped on a check-in's push does (its `dravr.check_in_date`): a day
+//! that is no longer the athlete's today is refused `409` with
+//! `details.reason` `stale_check_in`, never taken as today's (carnet#1857).
+//!
 //! Both answer with the stored answer and its card:
 //!
 //! ```json
@@ -64,7 +69,7 @@ use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_providers::ai_scope;
 use pierre_runtime_context::require_tenant;
 use pierre_services::notification_door::DoorResolver;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -209,32 +214,81 @@ fn refuse_outside_answer(auth: &AuthenticatedUser) -> AppResult<()> {
     Ok(())
 }
 
+/// A check-in answer's body: the answer, and the day it answers when the app
+/// knows it.
+#[derive(Deserialize)]
+struct AnswerRequest {
+    #[serde(flatten)]
+    answer: CheckInAnswer,
+    /// The athlete's local day the answer is for, as the check-in's push
+    /// named it; absent, the answer is today's.
+    #[serde(default)]
+    for_date: Option<CivilDate>,
+}
+
+/// The `details.reason` of an answer naming a day that is no longer today.
+const STALE_CHECK_IN: &str = "stale_check_in";
+
+/// Refuse an answer naming `for_date` once the athlete's today at `now` is
+/// another day: a check-in pushed yesterday and tapped today would otherwise
+/// answer today's in yesterday's words.
+async fn refuse_stale(
+    resources: &ServerContext,
+    athlete: PostAthlete,
+    for_date: Option<CivilDate>,
+    now: Timestamp,
+) -> AppResult<()> {
+    let Some(for_date) = for_date else {
+        return Ok(());
+    };
+    let today = athlete_day(resources, athlete, now).await;
+    if for_date == today {
+        return Ok(());
+    }
+    let mut error = AppError::new(
+        ErrorCode::ResourceLocked,
+        format!("This check-in was for {for_date}; today's is {today}"),
+    );
+    error.details = Some(Box::new(json!({
+        "reason": STALE_CHECK_IN,
+        "for_date": for_date,
+        "today": today,
+    })));
+    Err(error)
+}
+
 /// `POST /api/me/check-in/answers`; refused to an outside credential
-/// ([`refuse_outside_answer`]).
+/// ([`refuse_outside_answer`]) and for a day that is no longer today
+/// ([`refuse_stale`]).
 async fn post_answer(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
-    Json(answer): Json<CheckInAnswer>,
+    Json(request): Json<AnswerRequest>,
 ) -> AppResult<(StatusCode, Json<AnswerBody>)> {
     refuse_outside_answer(&auth)?;
     let athlete = caller(&resources, &auth).await?;
-    let answered = answer_check_in(&resources, athlete, &answer, Timestamp::now()).await?;
+    let now = Timestamp::now();
+    refuse_stale(&resources, athlete, request.for_date, now).await?;
+    let answered = answer_check_in(&resources, athlete, &request.answer, now).await?;
     let body = AnswerBody::from(answered.stored.clone());
     queue_proposal(&resources, athlete, answered).await;
     Ok((StatusCode::CREATED, Json(body)))
 }
 
 /// `PUT /api/me/check-in/answers/{id}`; refused to an outside credential
-/// ([`refuse_outside_answer`]).
+/// ([`refuse_outside_answer`]) and for a day that is no longer today
+/// ([`refuse_stale`]).
 async fn put_answer(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
     Path(id): Path<Uuid>,
-    Json(answer): Json<CheckInAnswer>,
+    Json(request): Json<AnswerRequest>,
 ) -> AppResult<Json<AnswerBody>> {
     refuse_outside_answer(&auth)?;
     let athlete = caller(&resources, &auth).await?;
-    let answered = edit_check_in_answer(&resources, athlete, id, &answer, Timestamp::now()).await?;
+    let now = Timestamp::now();
+    refuse_stale(&resources, athlete, request.for_date, now).await?;
+    let answered = edit_check_in_answer(&resources, athlete, id, &request.answer, now).await?;
     let body = AnswerBody::from(answered.stored.clone());
     if answered.changed {
         queue_proposal(&resources, athlete, answered).await;

@@ -12,6 +12,7 @@ use axum::{
 };
 use secrecy::{ExposeSecret, SecretString};
 use tracing::{debug, field, field::Empty, warn, Span};
+use uuid::Uuid;
 
 use crate::token_errors::{grant_error_response, oauth2_error};
 use crate::AuthRoutesContext;
@@ -164,28 +165,37 @@ pub(crate) async fn handle_oauth2_token(
                     Span::current().record("app_attest", "unrecorded");
                 }
             }
+            // A refresh token only for the client that asked for one. The
+            // web app never does: its session is the cookie, and a token it
+            // would discard is a live credential in a table. Its family is
+            // named before the session is minted, so the session's JWT
+            // carries it (carnet#1857).
+            let session_family = requests_offline_access(request.scope.as_deref())
+                .then(|| Uuid::new_v4().to_string());
             match auth_service
-                .sign_in_with_code(redeemed.user_id, &redeemed.tenant_id, &redeemed.client_id)
+                .sign_in_with_code(
+                    redeemed.user_id,
+                    &redeemed.tenant_id,
+                    &redeemed.client_id,
+                    session_family.as_deref(),
+                )
                 .await
             {
                 Err(e) => Err(e),
                 Ok(response) => {
                     record_signed_in_user(&response);
-                    // A refresh token only for the client that asked for one.
-                    // The web app never does: its session is the cookie, and a
-                    // token it would discard is a live credential in a table.
-                    let refresh_token = if requests_offline_access(request.scope.as_deref()) {
-                        Some(SecretString::from(
+                    let refresh_token = match session_family {
+                        Some(family_id) => Some(SecretString::from(
                             auth_service
                                 .issue_refresh_token(
                                     redeemed.user_id,
                                     response.user.tenant_id.clone(),
                                     redeemed.client_id,
+                                    family_id,
                                 )
                                 .await?,
-                        ))
-                    } else {
-                        None
+                        )),
+                        None => None,
                     };
                     Ok((response, refresh_token))
                 }
@@ -250,7 +260,7 @@ fn issue_tokens(
     let expires_in = (expires_at - Timestamp::now()).num_seconds();
 
     // Generate CSRF token for web clients (stateless HMAC — no server storage)
-    let user_id = uuid::Uuid::parse_str(&response.user.user_id)
+    let user_id = Uuid::parse_str(&response.user.user_id)
         .map_err(|e| AppError::internal(format!("Invalid user ID format: {e}")))?;
     let csrf_token = resources
         .csrf_manager

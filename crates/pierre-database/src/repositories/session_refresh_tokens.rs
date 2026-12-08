@@ -93,6 +93,27 @@ macro_rules! revoke_user_tokens_sql {
 }
 pub(crate) use revoke_user_tokens_sql;
 
+/// One live token of a family the user holds. `$uuid` as in
+/// [`store_token_sql`]. Unscoped by tenant: the family id is a server-minted
+/// UUID the caller holds only in its own signed session's claim, and the read
+/// is narrowed to that session's user.
+macro_rules! family_live_sql {
+    ($uuid:literal) => {
+        concat!(
+            "
+            SELECT family_id FROM session_refresh_tokens
+            WHERE family_id = $1
+              AND user_id = $2",
+            $uuid,
+            " AND revoked_at IS NULL
+              AND expires_at > $3
+            LIMIT 1
+            "
+        )
+    };
+}
+pub(crate) use family_live_sql;
+
 /// Decode the record a consumed token returned. `user_id` arrives as text on
 /// both backends (see [`consume_token_sql`]) and is parsed here, so one
 /// extractor serves both drivers. `try_get` throughout, never `Row::get`, so a
@@ -223,6 +244,25 @@ macro_rules! impl_session_refresh_token_repository {
                     })?;
 
                 Ok(result.rows_affected())
+            }
+
+            async fn family_live(
+                &self,
+                family_id: &str,
+                user_id: Uuid,
+                now: Timestamp,
+            ) -> AppResult<bool> {
+                let row = sqlx::query(family_live_sql!($uuid))
+                    .bind(family_id)
+                    .bind(user_id.to_string())
+                    .bind(now)
+                    .fetch_optional(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to read a session refresh family: {e}"))
+                    })?;
+
+                Ok(row.is_some())
             }
         }
     };

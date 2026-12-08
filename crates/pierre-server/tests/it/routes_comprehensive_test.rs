@@ -929,6 +929,7 @@ async fn test_token_refresh_success() -> Result<()> {
             user_uuid,
             login_response.user.tenant_id.clone(),
             MOBILE_CLIENT_ID.to_owned(),
+            Uuid::new_v4().to_string(),
         )
         .await?;
     let refreshed = auth_routes.refresh_session(&first).await?;
@@ -1171,6 +1172,7 @@ async fn test_token_refresh_suspended_user() -> Result<()> {
             user_id,
             login_response.user.tenant_id.clone(),
             MOBILE_CLIENT_ID.to_owned(),
+            Uuid::new_v4().to_string(),
         )
         .await?;
 
@@ -1697,6 +1699,7 @@ async fn test_complete_auth_flow() -> Result<()> {
             user_id,
             login_response.user.tenant_id.clone(),
             MOBILE_CLIENT_ID.to_owned(),
+            Uuid::new_v4().to_string(),
         )
         .await?;
     let refresh_response = auth_routes.refresh_session(&refresh_token).await?.login;

@@ -48,7 +48,7 @@ use pierre_database::repositories::{
     CoachReadSurface, HeldAtListing, ListedItem, NewBuiltinRoutine,
 };
 #[cfg(feature = "client-notifications")]
-use pierre_notifications::triggers::trigger_coach_digest;
+use pierre_notifications::triggers::{trigger_coach_digest, DigestDecision};
 use pierre_providers::ai_scope::{self, Provenance};
 use pierre_services::coach_attention::{AttentionHorizon, AttentionKind};
 use pierre_services::coach_roster::{
@@ -525,7 +525,7 @@ pub(crate) async fn run_morning_brief(
     }
     day.mark_posted(now).await;
     if surface == PostSurface::InApp {
-        push_digest(resources, routine, &digest).await;
+        push_digest(resources, routine, &digest, zone, now).await;
     }
     BriefRun::Posted {
         surface,
@@ -708,8 +708,20 @@ async fn post_brief(
 ///
 /// Its words are what a lock screen may show, never an athlete
 /// (carnet#1856). A brief with none was pushed as the agent's message.
+///
+/// When exactly one proposal waits, the push lets the coach decide it from
+/// the lock screen (carnet#1857): it names the athlete and the proposal's
+/// version for the decision the app sends back, and expires when the
+/// decision stops mattering, the hour the coach's silence keeps the plan or
+/// the end of the coach's day on their clock `zone`.
 #[cfg(feature = "client-notifications")]
-async fn push_digest(resources: &ServerContext, routine: &Routine, digest: &DigestFindings) {
+async fn push_digest(
+    resources: &ServerContext,
+    routine: &Routine,
+    digest: &DigestFindings,
+    zone: &Zone,
+    now: Timestamp,
+) {
     let pending = u32::try_from(digest.pending()).unwrap_or(u32::MAX);
     if pending == 0 {
         return;
@@ -724,19 +736,46 @@ async fn push_digest(resources: &ServerContext, routine: &Routine, digest: &Dige
     let Some(thread) = personal_thread_id(resources, coach).await else {
         return;
     };
+    let mut proposals = digest.proposals();
+    let decision = match (proposals.next(), proposals.next()) {
+        (Some((athlete, proposal)), None) => proposal
+            .decide_by
+            .or_else(|| end_of_day(zone, now))
+            .map(|expires_at| DigestDecision {
+                athlete_user_id: athlete.athlete,
+                proposal: &proposal.stamp,
+                expires_at,
+            }),
+        _ => None,
+    };
     trigger_coach_digest(
         service,
         coach.user_id,
         pierre_notifications::TenantId(coach.tenant_id.as_uuid()),
         &thread,
         pending,
+        decision,
     )
     .await;
 }
 
+/// The end of the day `now` falls on at `zone`: the next local midnight.
+#[cfg(feature = "client-notifications")]
+fn end_of_day(zone: &Zone, now: Timestamp) -> Option<Timestamp> {
+    let tomorrow = zone.date_at(now).checked_add_days(1)?;
+    zone.start_of_day(tomorrow).ok()
+}
+
 /// Without notifications compiled in, a digest pushes nothing.
 #[cfg(not(feature = "client-notifications"))]
-async fn push_digest(_resources: &ServerContext, _routine: &Routine, _digest: &DigestFindings) {}
+async fn push_digest(
+    _resources: &ServerContext,
+    _routine: &Routine,
+    _digest: &DigestFindings,
+    _zone: &Zone,
+    _now: Timestamp,
+) {
+}
 
 /// Give every coach who reads a roster their morning brief, active at
 /// [`MORNING_BRIEF_HOUR`] every day, unless they already have one in whatever

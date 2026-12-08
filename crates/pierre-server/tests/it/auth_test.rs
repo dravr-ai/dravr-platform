@@ -494,7 +494,7 @@ async fn test_session_token_names_the_client_it_was_signed_in_to() {
     let jwks_manager = common::get_shared_test_jwks();
 
     let token = auth_manager
-        .generate_client_session_token(&user, &jwks_manager, None, Some("dravr-mobile"))
+        .generate_client_session_token(&user, &jwks_manager, None, Some("dravr-mobile"), None)
         .unwrap();
     let claims = auth_manager
         .validate_session_token(

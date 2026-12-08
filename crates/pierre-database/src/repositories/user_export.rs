@@ -527,6 +527,8 @@ user_export_tables_sql!(
     "notifications" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 200, key: [uuid "id"] },
     "oauth_notifications" { rows: [uuid "user_id"], tenant: none, except: [], page: 200, key: [text "id"] },
     "device_tokens" { rows: [text "user_id"], tenant: "tenant_id", except: ["expo_push_token"], page: 50, key: [text "id"] },
+    // The phone's APNs token is a delivery address, never the person's data.
+    "apns_devices" { rows: [text "user_id"], tenant: "tenant_id", except: ["token"], page: 50, key: [text "id"] },
     "usage_counters" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 500, key: [text "tenant_id", text "user_id", text "counter_key", text "period"] },
     "subscriptions" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 20, key: [uuid "id"] },
     "user_llm_credentials_audit" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [text "id"] },

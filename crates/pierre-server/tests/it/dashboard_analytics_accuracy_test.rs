@@ -153,6 +153,7 @@ impl AnalyticsFixture {
             },
             active_tenant_id: Some(self.tenant_id),
             client_grant_id: None,
+            session_family: None,
             ceiling: None,
         }
     }
