@@ -318,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    fn sessions_and_third_party_credentials_are_gated() {
+    fn sessions_third_party_credentials_and_channel_links_are_gated() {
         for gated in [
             Credential::Session,
             Credential::McpGrant,
@@ -326,14 +326,11 @@ mod tests {
             Credential::McpToken,
             Credential::ApiKey,
             Credential::RefreshGrant,
+            Credential::ChannelLink,
         ] {
             assert!(gated.legal_gated(), "bug: {gated:?} must be gated");
         }
-        for open in [
-            Credential::ExemptSession,
-            Credential::ChannelLink,
-            Credential::AgentWrite,
-        ] {
+        for open in [Credential::ExemptSession, Credential::AgentWrite] {
             assert!(
                 !open.legal_gated(),
                 "bug: {open:?} must pass the legal gate"
