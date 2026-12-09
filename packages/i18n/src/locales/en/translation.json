@@ -3106,7 +3106,9 @@
       "terms": "Terms",
       "privacy": "Privacy Policy",
       "submit": "Agree and continue",
-      "required": "Tick the box to continue."
+      "required": "Tick the box to continue.",
+      "doneTitle": "You're all set",
+      "doneBody": "Thanks. Go back to your chat and send your message again."
     }
   },
   "humanCoach": {
@@ -3899,6 +3901,12 @@
     "telegram": {
       "bot_description": "Dravr reads your training and coaches you right here in chat. Connect your watch or training app, then ask anything: how your last workout went, whether you're recovered, what today's session should be, how to plan your season. Answers come from your own data. Your agent sees only what your connected services share and what you tell it, and it doesn't replace a doctor. Type / for commands.",
       "bot_short_description": "Dravr reads your training and coaches you right here: workouts, recovery and plan, in plain words."
+    },
+    "legal": {
+      "title": "Accept Dravr's Terms",
+      "prompt": "Before we keep chatting, read Dravr's Terms and Privacy Policy and agree to them. It only takes a moment: tap the button below.",
+      "button": "Review and agree",
+      "group": "Before I can answer you, read Dravr's Terms and Privacy Policy and agree to them. Send me a direct message and I'll give you the link."
     }
   },
   "msgChan": {
@@ -6748,6 +6756,37 @@
       "held": "Your new passkey can approve this from {0}. Connect this app again then.",
       "unavailable": "Approving this needs a passkey, and passkeys are not available on this server.",
       "working": "Waiting for your device…"
+    },
+    "settings": {
+      "title": "Passkeys",
+      "hint": "A passkey confirms the access you give apps outside Dravr. A new passkey can confirm only after 24 hours.",
+      "loadFailed": "Your passkeys could not be loaded.",
+      "empty": "No passkey yet. Add one to approve access for apps outside Dravr.",
+      "add": "Add a passkey",
+      "replace": "Replace my passkeys",
+      "replaceQ": "Replace your passkeys?",
+      "replaceConfirm": "We'll email you a link. The passkey you add with it replaces all your other passkeys.",
+      "replaceAction": "Email the link",
+      "linkSent": "Check your email: the link works once, for 1 hour.",
+      "linkFailed": "The link could not be sent.",
+      "rateLimited": "Too many links were requested. Try again in an hour.",
+      "addedOn": "Added {{date}}",
+      "lastUsedOn": "Last used {{date}}",
+      "neverUsed": "Not used yet",
+      "onHoldUntil": "Can confirm from {{date}}",
+      "cancel": "Cancel passkey",
+      "cancelLabel": "Cancel the passkey {{name}}",
+      "cancelQ": "Cancel this passkey?",
+      "cancelConfirm": "{{name}} is removed before it can confirm anything.",
+      "keep": "Keep it",
+      "remove": "Remove",
+      "removeLabel": "Remove the passkey {{name}}",
+      "removeQ": "Remove this passkey?",
+      "removeConfirm": "To remove {{name}}, confirm with one of your passkeys on this device.",
+      "removeFailed": "The passkey was not removed.",
+      "notConfirmed": "Your passkey did not confirm this. Try again.",
+      "needsActivePasskey": "Removing it needs a passkey that is past its 24-hour hold.",
+      "unsupported": "This browser cannot use passkeys. Open Settings in an up-to-date browser on your phone or computer."
     }
   }
 }

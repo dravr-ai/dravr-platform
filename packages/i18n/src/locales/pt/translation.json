@@ -3106,7 +3106,9 @@
       "terms": "Termos",
       "privacy": "Política de Privacidade",
       "submit": "Aceitar e continuar",
-      "required": "Marque a caixa para continuar."
+      "required": "Marque a caixa para continuar.",
+      "doneTitle": "Tudo pronto",
+      "doneBody": "Obrigado. Volta ao teu chat e envia a tua mensagem de novo."
     }
   },
   "humanCoach": {
@@ -3899,6 +3901,12 @@
     "telegram": {
       "bot_description": "O Dravr lê o teu treino e acompanha-te aqui mesmo, no chat. Liga o teu relógio ou a tua app de treino e pergunta o que quiseres: como correu o teu último treino, se estás recuperado, que sessão fazer hoje, como planear a tua temporada. As respostas vêm dos teus próprios dados. O teu agente só vê o que os teus serviços ligados partilham e o que lhe contas, e não substitui um médico. Escreve / para os comandos.",
       "bot_short_description": "O Dravr lê o teu treino e acompanha-te aqui: treinos, recuperação e plano, em palavras simples."
+    },
+    "legal": {
+      "title": "Aceita os Termos do Dravr",
+      "prompt": "Antes de continuarmos, lê os Termos e a Política de Privacidade do Dravr e aceita-os. Demora só um instante: toca no botão abaixo.",
+      "button": "Ler e aceitar",
+      "group": "Antes de eu te poder responder, lê os Termos e a Política de Privacidade do Dravr e aceita-os. Envia-me uma mensagem direta e eu dou-te o link."
     }
   },
   "msgChan": {
@@ -6748,6 +6756,37 @@
       "held": "A sua nova chave de acesso pode aprovar isto a partir de {0}. Volte a ligar esta app nessa altura.",
       "unavailable": "Para aprovar isto, precisa de uma chave de acesso, e as chaves de acesso não estão disponíveis neste servidor.",
       "working": "À espera do seu dispositivo…"
+    },
+    "settings": {
+      "title": "Chaves de acesso",
+      "hint": "Uma chave de acesso confirma o acesso que dás a apps fora do Dravr. Uma chave de acesso nova só o pode fazer após 24 horas.",
+      "loadFailed": "Não foi possível carregar as tuas chaves de acesso.",
+      "empty": "Ainda não tens nenhuma chave de acesso. Adiciona uma para aprovar o acesso de apps fora do Dravr.",
+      "add": "Adicionar uma chave de acesso",
+      "replace": "Substituir as minhas chaves de acesso",
+      "replaceQ": "Substituir as tuas chaves de acesso?",
+      "replaceConfirm": "Vamos enviar-te uma ligação por e-mail. A chave de acesso que adicionares com ela substitui todas as tuas outras chaves de acesso.",
+      "replaceAction": "Enviar a ligação",
+      "linkSent": "Vê o teu e-mail: a ligação só funciona uma vez e expira em 1 hora.",
+      "linkFailed": "Não foi possível enviar a ligação.",
+      "rateLimited": "Foram pedidas demasiadas ligações. Tenta novamente daqui a uma hora.",
+      "addedOn": "Adicionada a {{date}}",
+      "lastUsedOn": "Usada pela última vez a {{date}}",
+      "neverUsed": "Ainda não usada",
+      "onHoldUntil": "Pode confirmar acessos a partir de {{date}}",
+      "cancel": "Cancelar chave de acesso",
+      "cancelLabel": "Cancelar a chave de acesso {{name}}",
+      "cancelQ": "Cancelar esta chave de acesso?",
+      "cancelConfirm": "A chave de acesso {{name}} é removida antes de poder confirmar o que quer que seja.",
+      "keep": "Manter",
+      "remove": "Remover",
+      "removeLabel": "Remover a chave de acesso {{name}}",
+      "removeQ": "Remover esta chave de acesso?",
+      "removeConfirm": "Para remover {{name}}, confirma com uma das tuas chaves de acesso neste dispositivo.",
+      "removeFailed": "A chave de acesso não foi removida.",
+      "notConfirmed": "A tua chave de acesso não confirmou isto. Tenta novamente.",
+      "needsActivePasskey": "Para a remover, precisas de uma chave de acesso cujo período de espera de 24 horas já tenha terminado.",
+      "unsupported": "Este navegador não consegue usar chaves de acesso. Abre as Definições num navegador atualizado no teu telemóvel ou computador."
     }
   }
 }

@@ -478,6 +478,8 @@ hosted.intervals.saveFailed
 hosted.intervals.storageNote
 hosted.intervals.tombstoned
 hosted.intervals.unavailable
+hosted.legalAccept.doneBody
+hosted.legalAccept.doneTitle
 hosted.legalAccept.intro
 hosted.legalAccept.label
 hosted.legalAccept.privacy
@@ -765,6 +767,10 @@ messaging.intake.parq.medication
 messaging.intake.parq.supervised_only
 messaging.intake.retry
 messaging.intake.yesno_hint
+messaging.legal.button
+messaging.legal.group
+messaging.legal.prompt
+messaging.legal.title
 messaging.link.cancelled
 messaging.link.confirm_prompt
 messaging.link.email_not_configured

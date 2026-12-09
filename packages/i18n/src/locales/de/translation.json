@@ -3106,7 +3106,9 @@
       "terms": "Nutzungsbedingungen",
       "privacy": "Datenschutzerklärung",
       "submit": "Zustimmen und fortfahren",
-      "required": "Setze das Häkchen, um fortzufahren."
+      "required": "Setze das Häkchen, um fortzufahren.",
+      "doneTitle": "Alles erledigt",
+      "doneBody": "Danke. Geh zurück in deinen Chat und sende deine Nachricht noch einmal."
     }
   },
   "humanCoach": {
@@ -3899,6 +3901,12 @@
     "telegram": {
       "bot_description": "Dravr liest dein Training und coacht dich direkt hier im Chat. Verbinde deine Uhr oder Trainings-App und frag, was du willst: wie dein letztes Training lief, ob du erholt bist, welche Einheit heute dran ist, wie du deine Saison planst. Die Antworten kommen aus deinen eigenen Daten. Dein Agent sieht nur, was deine verbundenen Dienste teilen und was du ihm erzählst, und er ersetzt keinen Arzt. Tippe / für Befehle.",
       "bot_short_description": "Dravr liest dein Training und coacht dich hier: Einheiten, Erholung und Plan, in klaren Worten."
+    },
+    "legal": {
+      "title": "Dravrs Nutzungsbedingungen akzeptieren",
+      "prompt": "Bevor wir weiterschreiben, lies die Nutzungsbedingungen und die Datenschutzerklärung von Dravr und stimme ihnen zu. Das dauert nur einen Moment: Tippe unten auf den Button.",
+      "button": "Lesen und zustimmen",
+      "group": "Bevor ich dir antworten kann, lies die Nutzungsbedingungen und die Datenschutzerklärung von Dravr und stimme ihnen zu. Schick mir eine Direktnachricht, dann bekommst du den Link."
     }
   },
   "msgChan": {
@@ -6748,6 +6756,37 @@
       "held": "Ihr neuer Passkey kann das ab {0} genehmigen. Verbinden Sie diese App dann erneut.",
       "unavailable": "Zum Genehmigen brauchen Sie einen Passkey, und Passkeys sind auf diesem Server nicht verfügbar.",
       "working": "Warten auf Ihr Gerät …"
+    },
+    "settings": {
+      "title": "Passkeys",
+      "hint": "Ein Passkey genehmigt den Zugriff, den du Apps außerhalb von Dravr gibst. Ein neuer Passkey kann den Zugriff erst nach 24 Stunden genehmigen.",
+      "loadFailed": "Deine Passkeys konnten nicht geladen werden.",
+      "empty": "Noch kein Passkey. Füge einen hinzu, um den Zugriff von Apps außerhalb von Dravr zu genehmigen.",
+      "add": "Passkey hinzufügen",
+      "replace": "Meine Passkeys ersetzen",
+      "replaceQ": "Deine Passkeys ersetzen?",
+      "replaceConfirm": "Wir schicken dir einen Link per E-Mail. Der Passkey, den du damit hinzufügst, ersetzt alle deine anderen Passkeys.",
+      "replaceAction": "Link per E-Mail senden",
+      "linkSent": "Schau in deine E-Mails: Der Link funktioniert einmal und läuft in 1 Stunde ab.",
+      "linkFailed": "Der Link konnte nicht gesendet werden.",
+      "rateLimited": "Es wurden zu viele Links angefordert. Versuche es in einer Stunde erneut.",
+      "addedOn": "Hinzugefügt am {{date}}",
+      "lastUsedOn": "Zuletzt verwendet am {{date}}",
+      "neverUsed": "Noch nicht verwendet",
+      "onHoldUntil": "Kann ab {{date}} genehmigen",
+      "cancel": "Passkey widerrufen",
+      "cancelLabel": "Den Passkey {{name}} widerrufen",
+      "cancelQ": "Diesen Passkey widerrufen?",
+      "cancelConfirm": "Der Passkey „{{name}}“ wird entfernt, bevor er etwas genehmigen kann.",
+      "keep": "Behalten",
+      "remove": "Entfernen",
+      "removeLabel": "Den Passkey {{name}} entfernen",
+      "removeQ": "Diesen Passkey entfernen?",
+      "removeConfirm": "Um „{{name}}“ zu entfernen, bestätige mit einem deiner Passkeys auf diesem Gerät.",
+      "removeFailed": "Der Passkey wurde nicht entfernt.",
+      "notConfirmed": "Dein Passkey hat das nicht bestätigt. Versuche es erneut.",
+      "needsActivePasskey": "Zum Entfernen brauchst du einen Passkey, dessen 24-Stunden-Wartezeit abgelaufen ist.",
+      "unsupported": "Dieser Browser kann keine Passkeys verwenden. Öffne die Einstellungen in einem aktuellen Browser auf deinem Telefon oder Computer."
     }
   }
 }
