@@ -237,7 +237,7 @@ export type {
 } from './domains/groups';
 
 // Re-export platform adapters
-export { createWebAdapter } from './adapters/web';
+export { createWebAdapter, LEGAL_ACCEPTANCE_REQUIRED_EVENT } from './adapters/web';
 export type { WebAdapterOptions } from './adapters/web';
 
 // Import for unified API service

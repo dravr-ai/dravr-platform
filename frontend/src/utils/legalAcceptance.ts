@@ -40,9 +40,14 @@ export function isLegalAcceptanceRefusal(err: unknown): boolean {
  * server did not resolve it for carries no `legal`. A suspended account and an
  * admin's impersonation are refused by the accept endpoint, so the screen
  * would be a dead end for them.
+ *
+ * A request the server refuses for what the account owes (403
+ * `LegalAcceptanceRequired`) re-reads the session, so the screen comes up
+ * with the `legal` it carries (the AuthContext's listener).
  */
 export function legalGateStatus(user: User | null, isImpersonating: boolean): LegalStatus | null {
   const legal = user?.legal;
   if (!legal?.outstanding || user?.user_status === 'suspended' || isImpersonating) return null;
   return legal;
 }
+

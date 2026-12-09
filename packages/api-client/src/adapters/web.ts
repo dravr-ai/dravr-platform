@@ -19,6 +19,13 @@ const STORAGE_KEYS = {
 const AUTH_FAILURE_EVENT = 'pierre:auth:failure';
 
 /**
+ * The window event a refusal of an account owing the Terms and Privacy
+ * acceptance raises (carnet#1081): the app re-reads its session, whose
+ * `legal` brings up the accept screen.
+ */
+export const LEGAL_ACCEPTANCE_REQUIRED_EVENT = 'pierre:legal:required';
+
+/**
  * Creates an AuthStorage implementation for browser environment.
  *
  * JWT tokens are NOT stored in localStorage (security: prevents XSS token theft).
@@ -82,6 +89,10 @@ function createWebAuthFailureHandler(): AuthFailureHandler {
   return {
     onAuthFailure(): void {
       window.dispatchEvent(new CustomEvent(AUTH_FAILURE_EVENT));
+    },
+
+    onLegalAcceptanceRequired(): void {
+      window.dispatchEvent(new CustomEvent(LEGAL_ACCEPTANCE_REQUIRED_EVENT));
     },
 
     subscribe(listener: () => void): () => void {

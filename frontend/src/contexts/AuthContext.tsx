@@ -4,7 +4,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { accountStatusRefusal, classifyApiError, type SignInFailure } from '@pierre/ui-logic';
-import { readSignInCallback, type CompleteSignIn } from '@pierre/api-client';
+import { LEGAL_ACCEPTANCE_REQUIRED_EVENT, readSignInCallback, type CompleteSignIn } from '@pierre/api-client';
 import { hasAdminRole } from '@pierre/shared-types';
 import type { LoginResponse, ViewMode } from '@pierre/shared-types';
 import { authApi, adminApi, pierreApi, userApi } from '../services/api';
@@ -533,6 +533,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return next;
     });
   }, []);
+
+  // A request refused because the account owes the Terms and Privacy
+  // acceptance (403 LegalAcceptanceRequired, carnet#1081), from any screen or
+  // the turn stream: the session is good and stays. Re-read it — the session
+  // route is open to an owing account and carries `legal` — so the accept
+  // screen comes up with the versions the server names. One read at a time:
+  // a dashboard drawing several routes gets several refusals at once.
+  const legalReread = useRef<Promise<void> | null>(null);
+  useEffect(() => {
+    const handleLegalRequired = () => {
+      if (legalReread.current) return;
+      legalReread.current = authApi
+        .getSession()
+        .then(({ user: current }) => {
+          if (current.legal) updateUser({ legal: current.legal });
+        })
+        .catch(() => {})
+        .finally(() => {
+          legalReread.current = null;
+        });
+    };
+    window.addEventListener(LEGAL_ACCEPTANCE_REQUIRED_EVENT, handleLegalRequired);
+    return () => window.removeEventListener(LEGAL_ACCEPTANCE_REQUIRED_EVENT, handleLegalRequired);
+  }, [updateUser]);
 
   const value = {
     user,

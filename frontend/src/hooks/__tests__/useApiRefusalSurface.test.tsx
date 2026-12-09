@@ -18,6 +18,10 @@ import { AuthProvider } from '../../contexts/AuthContext'
 import { ToastProvider } from '../../components/ui'
 import { queryClient } from '../../services/queryClient'
 import { useApiRefusalSurface } from '../useApiRefusalSurface'
+import { useAuth } from '../useAuth'
+import { authApi } from '../../services/api'
+import { legalGateStatus } from '../../utils/legalAcceptance'
+import { ACCEPTED_CURRENT, NEVER_ACCEPTED } from '../../test/legalFixtures'
 
 const { mockAuthStorage } = vi.hoisted(() => ({
   mockAuthStorage: {
@@ -93,6 +97,12 @@ function refusedCall(status: number, data: unknown, headers: Record<string, stri
 function Surface() {
   useApiRefusalSurface()
   return null
+}
+
+/** Whether the app shell would show the accept screen for the session's user. */
+function LegalProbe() {
+  const { user } = useAuth()
+  return <div data-testid="legal-gate-probe">{legalGateStatus(user, false) ? 'owing' : 'settled'}</div>
 }
 
 function Probe({ id, queryFn }: { id: string; queryFn: () => Promise<unknown> }) {
@@ -185,6 +195,44 @@ describe('useApiRefusalSurface', () => {
     expect(screen.queryByText('Scope fitness:write required')).not.toBeInTheDocument()
     expect(screen.queryByText('Error')).not.toBeInTheDocument()
     expect(queryFn).toHaveBeenCalledTimes(1)
+  })
+
+  it('brings up the accept screen for a 403 an owing account gets, keeping the session and saying nothing', async () => {
+    // A signed-in athlete whose cached session predates the refusal: the
+    // restore reads a settled status, then the server starts refusing.
+    const cached = { id: 'u-1', email: 'athlete@example.com', role: 'user', user_status: 'active', legal: ACCEPTED_CURRENT }
+    localStorage.setItem('pierre_user', JSON.stringify(cached))
+    vi.mocked(authApi.getSession)
+      .mockResolvedValueOnce({ user: cached, access_token: 't', csrf_token: 'c' } as never)
+      .mockResolvedValue({ user: { ...cached, legal: NEVER_ACCEPTED }, access_token: 't', csrf_token: 'c' } as never)
+    const refusal = {
+      code: 'LegalAcceptanceRequired',
+      message: 'Accept Dravr\u2019s current Terms of Service and Privacy Policy to continue',
+      details: { action: 'accept_legal_terms', required: NEVER_ACCEPTED.required, accept_url: 'https://app.test' },
+    }
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <ToastProvider>
+            <Surface />
+            <LegalProbe />
+            <Probe id="legal-a" queryFn={vi.fn(refusedCall(403, refusal))} />
+            <Probe id="legal-b" queryFn={vi.fn(refusedCall(403, refusal))} />
+          </ToastProvider>
+        </AuthProvider>
+      </QueryClientProvider>,
+    )
+
+    // The session was re-read and its `legal` now brings up the accept screen.
+    await waitFor(() => {
+      expect(screen.getByTestId('legal-gate-probe')).toHaveTextContent('owing')
+    })
+    // Kept: never signed out, and no toast behind the screen.
+    expect(mockAuthStorage.clear).not.toHaveBeenCalled()
+    expect(screen.queryByText('Error')).not.toBeInTheDocument()
+    // The restore, then one re-read for both refusals in flight at once.
+    expect(authApi.getSession).toHaveBeenCalledTimes(2)
   })
 
   it('stays open for a role refusal after a scope refusal has been recovered', async () => {

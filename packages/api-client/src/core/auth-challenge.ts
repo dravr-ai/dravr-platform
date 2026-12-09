@@ -173,16 +173,41 @@ export function droveReauthentication(error: unknown): boolean {
 export async function recoverFromRefusal(
   recovery: {
     authStorage: { clear(): Promise<void> };
-    authFailure: { onAuthFailure(): void };
+    authFailure: { onAuthFailure(): void; onLegalAcceptanceRequired?(): void };
   },
   status: number,
   headerValue: string | undefined,
   error: unknown
 ): Promise<void> {
+  // An account owing the Terms and Privacy acceptance authenticated: the
+  // session stays, and the app is told so it shows its accept screen.
+  if (isLegalAcceptanceRefusal(status, error)) {
+    recovery.authFailure.onLegalAcceptanceRequired?.();
+    return;
+  }
   if (refusalRecovery(status, headerValue) !== 'reauthenticate') return;
   markDroveReauthentication(error);
   await recovery.authStorage.clear();
   recovery.authFailure.onAuthFailure();
+}
+
+/** The code a refusal of an account owing the legal acceptance carries. */
+export const LEGAL_ACCEPTANCE_REQUIRED_CODE = 'LegalAcceptanceRequired';
+
+/**
+ * Whether a refusal is the account owing the Terms and Privacy acceptance:
+ * a 403 whose body carries `LEGAL_ACCEPTANCE_REQUIRED_CODE`. Read from the
+ * body's stable code, which an `AxiosError` and a refused turn both carry as
+ * `response.data`.
+ */
+function isLegalAcceptanceRefusal(status: number, error: unknown): boolean {
+  if (status !== 403 || typeof error !== 'object' || error === null) return false;
+  const data = (error as { response?: { data?: unknown } }).response?.data;
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    (data as { code?: unknown }).code === LEGAL_ACCEPTANCE_REQUIRED_CODE
+  );
 }
 
 /**

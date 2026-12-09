@@ -49,6 +49,12 @@ export interface AuthStorage {
 export interface AuthFailureHandler {
   /** Called when authentication fails (401 response) */
   onAuthFailure(): void;
+  /**
+   * Called when a request is refused because the account owes the Terms and
+   * Privacy acceptance (403 `LegalAcceptanceRequired`, carnet#1081). The
+   * session is good and stays: the app shows its accept screen.
+   */
+  onLegalAcceptanceRequired?(): void;
   /** Subscribe to auth failure events */
   subscribe(listener: () => void): () => void;
 }
