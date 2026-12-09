@@ -264,7 +264,8 @@ pub async fn handle_self_get(
 
     // Best-effort like the rest, never a guess: an unreadable lookup is
     // unknown, not "nobody coaches them".
-    let self_coached = match coach_sharing::self_coached(&resources.common.repos, auth.user_id).await
+    let self_coached = match coach_sharing::self_coached(&resources.common.repos, auth.user_id)
+        .await
     {
         Ok(alone) => Some(alone.is_some()),
         Err(e) => {

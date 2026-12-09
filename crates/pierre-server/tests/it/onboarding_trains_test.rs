@@ -90,7 +90,11 @@ async fn the_chat_intakes_coach_only_answer_reads_false() {
     let (router, token) = coach().await;
     put_step(&router, &token, "parq", "not_applicable").await;
 
-    assert_eq!(status(&router, &token).await["trains"], false);
+    assert_eq!(
+        status(&router, &token).await["trains"],
+        false,
+        "the PAR-Q waiver alone is the coach-only answer"
+    );
 }
 
 /// No role answer recorded: the field is present and `null`, so a client can
@@ -114,7 +118,10 @@ async fn a_skipped_role_question_reads_null() {
     let (router, token) = coach().await;
     put_step(&router, &token, "profile_type", "skipped").await;
 
-    assert!(status(&router, &token).await["trains"].is_null());
+    assert!(
+        status(&router, &token).await["trains"].is_null(),
+        "a role put off is no answer"
+    );
 }
 
 /// Coach access granted (carnet#1521) changes nothing of the answer: whether
@@ -133,11 +140,18 @@ async fn a_granted_coach_reads_the_answer_they_gave() {
     let token = format!("Bearer {}", generate_test_token(&resources, &user).await);
     let router = OnboardingRoutes::routes(Arc::clone(&resources));
 
-    assert!(status(&router, &token).await["trains"].is_null());
+    assert!(
+        status(&router, &token).await["trains"].is_null(),
+        "access granted is no role answer"
+    );
     put_step(&router, &token, "about_you", "not_applicable").await;
     put_step(&router, &token, "parq", "not_applicable").await;
     put_step(&router, &token, "profile_type", "complete").await;
-    assert_eq!(status(&router, &token).await["trains"], false);
+    assert_eq!(
+        status(&router, &token).await["trains"],
+        false,
+        "access never overrides the answer"
+    );
 }
 
 /// A coach in no one else's group owns their plan.
@@ -172,7 +186,11 @@ async fn a_coach_whose_plan_another_coach_writes_is_not_self_coached() {
     let token = format!("Bearer {}", generate_test_token(&resources, &user).await);
     let router = OnboardingRoutes::routes(Arc::clone(&resources));
     put_step(&router, &token, "profile_type", "complete").await;
-    assert_eq!(status(&router, &token).await["self_coached"], true);
+    assert_eq!(
+        status(&router, &token).await["self_coached"],
+        true,
+        "in no group yet, the plan is theirs"
+    );
 
     let invite = head.invite(&resources, None).await;
     resources
