@@ -16,7 +16,8 @@ import { ACCEPT_INVITATION_PATH, TAKEOVER_PATH, VERIFY_EMAIL_PATH, parseInvitati
 import { isRegisterLandingPath, parseSignupCode } from './utils/signupLink';
 import PendingApproval from './components/PendingApproval';
 import LegalAcceptanceGate from './components/LegalAcceptanceGate';
-import { legalGateStatus } from './utils/legalAcceptance';
+import LegalAcceptanceNotice from './components/LegalAcceptanceNotice';
+import { legalGateStatus, legalNoticeStatus } from './utils/legalAcceptance';
 import Dashboard from './components/Dashboard';
 import OnboardingFlow from './components/OnboardingFlow';
 import ImpersonationBanner from './components/ImpersonationBanner';
@@ -433,11 +434,13 @@ function AppContent() {
 
   // An account that owes the Terms and Privacy acceptance (carnet#1081) sees
   // the accept screen before anything else, Pending and admin accounts
-  // included (legalGateStatus says who).
+  // included (legalGateStatus says who). During a bump's notice it is asked,
+  // not refused: the app shell carries a dismissible notice instead.
   const owedLegal = legalGateStatus(user, impersonation.isImpersonating);
   if (owedLegal) {
     return <LegalAcceptanceGate status={owedLegal} />;
   }
+  const noticedLegal = legalNoticeStatus(user, impersonation.isImpersonating);
 
   // Authenticated but pending approval
   if (user?.user_status === 'pending') {
@@ -507,6 +510,12 @@ function AppContent() {
   return (
     <div className="min-h-dvh bg-surface">
       <OfflineBanner />
+      {noticedLegal && (
+        <LegalAcceptanceNotice
+          key={`${noticedLegal.required.terms_version}/${noticedLegal.required.privacy_version}`}
+          status={noticedLegal}
+        />
+      )}
       <InstallAppBanner />
       <ImpersonationBanner />
       <OnboardingFlow

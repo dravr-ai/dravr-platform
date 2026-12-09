@@ -14,6 +14,7 @@ export const LEGAL_REQUIREMENT = {
   min_age: 16,
   terms_url: 'https://dravr.ai/terms',
   privacy_url: 'https://dravr.ai/privacy',
+  effective_at: '2026-12-08',
 } as const;
 
 /** What a ticked legal box sends for `LEGAL_REQUIREMENT`, read in English. */

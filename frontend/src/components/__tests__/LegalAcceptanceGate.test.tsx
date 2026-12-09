@@ -17,6 +17,14 @@ vi.mock('../../hooks/useAuth', () => ({
   useAuth: vi.fn(),
 }))
 
+// The privacy pane's own export and deletion, pinned in their own suites.
+vi.mock('../DataExportSection', () => ({
+  default: () => <div data-testid="data-export-section" />,
+}))
+vi.mock('../AccountDeletionSection', () => ({
+  default: () => <div data-testid="account-deletion-section" />,
+}))
+
 import LegalAcceptanceGate from '../LegalAcceptanceGate'
 import { authApi, userApi } from '../../services/api'
 import { useAuth } from '../../hooks/useAuth'
@@ -119,5 +127,25 @@ describe('LegalAcceptanceGate', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Sign Out' }))
 
     expect(logout).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets a person who does not agree download their data or delete their account', () => {
+    render(<LegalAcceptanceGate status={NEVER_ACCEPTED} />)
+
+    const wayOut = screen.getByTestId('legal-gate-way-out')
+    expect(wayOut).toContainElement(screen.getByTestId('data-export-section'))
+    expect(wayOut).toContainElement(screen.getByTestId('account-deletion-section'))
+  })
+
+  it('offers a Pending account sign-out alone, since its state refuses export and deletion', () => {
+    vi.mocked(useAuth).mockReturnValue({
+      updateUser,
+      logout,
+      user: { user_status: 'pending' },
+    } as unknown as ReturnType<typeof useAuth>)
+    render(<LegalAcceptanceGate status={NEVER_ACCEPTED} />)
+
+    expect(screen.queryByTestId('legal-gate-way-out')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Sign Out' })).toBeInTheDocument()
   })
 })
