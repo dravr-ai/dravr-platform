@@ -794,7 +794,6 @@
     "signInOnProviderPageHint": "{{provider}}'s own sign-in page opens in a tab of this browser.",
     "confirmRevokeAlwaysAllowedApp": "Revoke access for “{{app}}”? You always allow it, so Dravr renews its access the next time it connects. Stop always allowing it to end that too.",
     "signInExtensionStepBody": "That didn't work. The Dravr extension signs you in on {{provider}}'s own page, in this browser, and hands the session to Dravr.",
-    "installSigninExtension": "Add the Dravr extension",
     "installSigninExtensionFor": "Install the Dravr extension for {{browser}}",
     "signinExtensionInstalled": "I've added it",
     "signInProviderPageStepBody": "That didn't work. Sign in on {{provider}}'s own page instead, right here in the app."
@@ -3024,7 +3023,6 @@
       "tryAgain": "Try Again",
       "extensionStepBody": "That didn't work. The Dravr extension signs you in on {0}'s own page, in this browser, and hands the session to Dravr.",
       "signInOnProviderPage": "Sign in on {0}'s page",
-      "installExtension": "Add the Dravr extension",
       "installExtensionFor": "Install the Dravr extension for {0}",
       "extensionInstalled": "I've added it",
       "continueWithProvider": "Continue with {0}"
@@ -4128,6 +4126,10 @@
       "whats_new_published": {
         "title": "What's new · week {0}",
         "body": "{0}"
+      },
+      "passkey_added": {
+        "title": "Passkey added",
+        "body": "The passkey “{0}” was added to your account. It can approve access for apps outside Dravr after 24 hours; if this wasn't you, cancel it in Settings."
       }
     },
     "group_digest": {
@@ -6667,6 +6669,43 @@
       "footer_unsubscribe": "Unsubscribe in one click",
       "footer_settings": "Choose in Settings",
       "footer_address": "Dravr Inc. · {0}"
+    }
+  },
+  "passkeys": {
+    "enrol": {
+      "title": "Add a passkey",
+      "intro": "Add a passkey to your Dravr account. Your device will ask you to confirm with your fingerprint, your face or your screen lock.",
+      "introRecover": "Add a new passkey to your Dravr account. Once it is added, your other passkeys are removed.",
+      "holdNote": "It can approve access for apps outside Dravr after 24 hours.",
+      "nameLabel": "Passkey name",
+      "addButton": "Add passkey",
+      "working": "Waiting for your device…",
+      "failed": "The passkey was not added. Try again, or ask for a new link in Settings.",
+      "unsupported": "This browser cannot create passkeys. Open the link in an up-to-date browser on your phone or computer.",
+      "doneTitle": "Passkey added",
+      "doneBody": "Your passkey was added. It can approve access for apps outside Dravr after 24 hours; until then you can cancel it in Settings.",
+      "backToSettings": "Back to Settings",
+      "linkInvalidTitle": "This link no longer works",
+      "linkInvalidBody": "The link is invalid, expired or already used. Ask for a new one in Settings.",
+      "unavailable": "Passkeys are not available on this server."
+    },
+    "email": {
+      "request": {
+        "subject": "Confirm adding a passkey to Dravr",
+        "subjectRecover": "Confirm recovering your Dravr passkey",
+        "body": "Someone asked to add a passkey to your Dravr account.",
+        "bodyRecover": "Someone asked to add a new passkey to your Dravr account and to remove the others.",
+        "button": "Add the passkey",
+        "expiry": "This link works once and expires in 1 hour.",
+        "notYou": "If this wasn't you, ignore this email: nothing changes."
+      },
+      "added": {
+        "subject": "A passkey was added to your Dravr account",
+        "body": "The passkey “{0}” was added to your account on {1}.",
+        "hold": "It can approve access for apps outside Dravr only after 24 hours. Until then you can cancel it in Settings.",
+        "notYou": "If this wasn't you, cancel it now and change your password.",
+        "button": "Review your passkeys"
+      }
     }
   }
 }

@@ -794,7 +794,6 @@
     "signInOnProviderPageHint": "A página de login de {{provider}} abre numa aba deste navegador.",
     "confirmRevokeAlwaysAllowedApp": "Revogar o acesso de “{{app}}”? Permite-a sempre, por isso a Dravr renova o acesso na próxima ligação. Deixe de a permitir sempre para terminar também isso.",
     "signInExtensionStepBody": "Não funcionou. A extensão Dravr inicia sessão na própria página de {{provider}}, neste navegador, e passa a sessão para o Dravr.",
-    "installSigninExtension": "Adicionar a extensão Dravr",
     "installSigninExtensionFor": "Instalar a extensão Dravr para {{browser}}",
     "signinExtensionInstalled": "Já a adicionei",
     "signInProviderPageStepBody": "Não funcionou. Inicia antes sessão na própria página de {{provider}}, aqui mesmo na app."
@@ -3024,7 +3023,6 @@
       "tryAgain": "Tentar de novo",
       "extensionStepBody": "Não funcionou. A extensão Dravr inicia sessão na própria página de {0}, neste navegador, e passa a sessão para o Dravr.",
       "signInOnProviderPage": "Entrar na página de {0}",
-      "installExtension": "Adicionar a extensão Dravr",
       "installExtensionFor": "Instalar a extensão Dravr para {0}",
       "extensionInstalled": "Já a adicionei",
       "continueWithProvider": "Continuar com {0}"
@@ -4128,6 +4126,10 @@
       "whats_new_published": {
         "title": "Novidades · semana {0}",
         "body": "{0}"
+      },
+      "passkey_added": {
+        "title": "Chave de acesso adicionada",
+        "body": "A chave de acesso “{0}” foi adicionada à sua conta. Poderá aprovar o acesso de apps fora da Dravr após 24 horas; se não foi você, cancele-a nas Definições."
       }
     },
     "group_digest": {
@@ -6667,6 +6669,43 @@
       "footer_unsubscribe": "Cancelar a subscrição com um clique",
       "footer_settings": "Escolher em Definições",
       "footer_address": "Dravr Inc. · {0}"
+    }
+  },
+  "passkeys": {
+    "enrol": {
+      "title": "Adicionar uma chave de acesso",
+      "intro": "Adicione uma chave de acesso à sua conta Dravr. O seu dispositivo vai pedir que confirme com a sua impressão digital, o seu rosto ou o bloqueio de ecrã.",
+      "introRecover": "Adicione uma nova chave de acesso à sua conta Dravr. Depois de adicionada, as suas outras chaves de acesso são removidas.",
+      "holdNote": "Poderá aprovar o acesso de apps fora da Dravr após 24 horas.",
+      "nameLabel": "Nome da chave de acesso",
+      "addButton": "Adicionar chave de acesso",
+      "working": "À espera do seu dispositivo…",
+      "failed": "A chave de acesso não foi adicionada. Tente novamente ou peça uma nova ligação nas Definições.",
+      "unsupported": "Este navegador não consegue criar chaves de acesso. Abra a ligação num navegador atualizado no seu telemóvel ou computador.",
+      "doneTitle": "Chave de acesso adicionada",
+      "doneBody": "A sua chave de acesso foi adicionada. Poderá aprovar o acesso de apps fora da Dravr após 24 horas; até lá, pode cancelá-la nas Definições.",
+      "backToSettings": "Voltar às Definições",
+      "linkInvalidTitle": "Esta ligação já não funciona",
+      "linkInvalidBody": "A ligação é inválida, expirou ou já foi usada. Peça uma nova nas Definições.",
+      "unavailable": "As chaves de acesso não estão disponíveis neste servidor."
+    },
+    "email": {
+      "request": {
+        "subject": "Confirme a adição de uma chave de acesso à Dravr",
+        "subjectRecover": "Confirme a recuperação da sua chave de acesso Dravr",
+        "body": "Alguém pediu para adicionar uma chave de acesso à sua conta Dravr.",
+        "bodyRecover": "Alguém pediu para adicionar uma nova chave de acesso à sua conta Dravr e remover as outras.",
+        "button": "Adicionar a chave de acesso",
+        "expiry": "Esta ligação funciona uma vez e expira em 1 hora.",
+        "notYou": "Se não foi você, ignore este email: nada muda."
+      },
+      "added": {
+        "subject": "Foi adicionada uma chave de acesso à sua conta Dravr",
+        "body": "A chave de acesso “{0}” foi adicionada à sua conta em {1}.",
+        "hold": "Só poderá aprovar o acesso de apps fora da Dravr após 24 horas. Até lá, pode cancelá-la nas Definições.",
+        "notYou": "Se não foi você, cancele-a agora e altere a sua palavra-passe.",
+        "button": "Rever as suas chaves de acesso"
+      }
     }
   }
 }

@@ -794,7 +794,6 @@
     "signInOnProviderPageHint": "La page de connexion de {{provider}} s’ouvre dans un onglet de ce navigateur.",
     "confirmRevokeAlwaysAllowedApp": "Révoquer l'accès de « {{app}} » ? Vous l’autorisez toujours : Dravr renouvellera son accès à sa prochaine connexion. Ne l’autorisez plus toujours pour y mettre fin aussi.",
     "signInExtensionStepBody": "Ça n'a pas marché. L'extension Dravr te connecte sur la page de {{provider}}, dans ce navigateur, et transmet la session à Dravr.",
-    "installSigninExtension": "Ajouter l'extension Dravr",
     "installSigninExtensionFor": "Installer l'extension Dravr pour {{browser}}",
     "signinExtensionInstalled": "C'est fait, je l'ai ajoutée",
     "signInProviderPageStepBody": "Ça n'a pas marché. Connecte-toi plutôt sur la page de {{provider}}, directement dans l'app."
@@ -3024,7 +3023,6 @@
       "tryAgain": "Réessayer",
       "extensionStepBody": "Ça n'a pas marché. L'extension Dravr te connecte sur la page de {0}, dans ce navigateur, et transmet la session à Dravr.",
       "signInOnProviderPage": "Se connecter sur la page de {0}",
-      "installExtension": "Ajouter l'extension Dravr",
       "installExtensionFor": "Installer l'extension Dravr pour {0}",
       "extensionInstalled": "C'est fait, je l'ai ajoutée",
       "continueWithProvider": "Continuer avec {0}"
@@ -4128,6 +4126,10 @@
       "whats_new_published": {
         "title": "Nouveautés · semaine {0}",
         "body": "{0}"
+      },
+      "passkey_added": {
+        "title": "Clé d’accès ajoutée",
+        "body": "La clé d’accès « {0} » a été ajoutée à votre compte. Elle pourra approuver l’accès d’applications hors de Dravr après 24 heures ; si ce n’était pas vous, annulez-la dans les Réglages."
       }
     },
     "group_digest": {
@@ -6667,6 +6669,43 @@
       "footer_unsubscribe": "Me désabonner en un clic",
       "footer_settings": "Choisir dans Réglages",
       "footer_address": "Dravr Inc. · {0}"
+    }
+  },
+  "passkeys": {
+    "enrol": {
+      "title": "Ajouter une clé d’accès",
+      "intro": "Ajoutez une clé d’accès à votre compte Dravr. Votre appareil vous demandera de confirmer avec votre empreinte, votre visage ou le verrouillage de votre écran.",
+      "introRecover": "Ajoutez une nouvelle clé d’accès à votre compte Dravr. Une fois ajoutée, vos autres clés d’accès sont retirées.",
+      "holdNote": "Elle pourra approuver l’accès d’applications hors de Dravr après 24 heures.",
+      "nameLabel": "Nom de la clé d’accès",
+      "addButton": "Ajouter la clé d’accès",
+      "working": "En attente de votre appareil…",
+      "failed": "La clé d’accès n’a pas été ajoutée. Réessayez, ou demandez un nouveau lien dans les Réglages.",
+      "unsupported": "Ce navigateur ne peut pas créer de clé d’accès. Ouvrez le lien dans un navigateur à jour sur votre téléphone ou votre ordinateur.",
+      "doneTitle": "Clé d’accès ajoutée",
+      "doneBody": "Votre clé d’accès a été ajoutée. Elle pourra approuver l’accès d’applications hors de Dravr après 24 heures ; d’ici là, vous pouvez l’annuler dans les Réglages.",
+      "backToSettings": "Retour aux Réglages",
+      "linkInvalidTitle": "Ce lien ne fonctionne plus",
+      "linkInvalidBody": "Le lien est invalide, expiré ou déjà utilisé. Demandez-en un nouveau dans les Réglages.",
+      "unavailable": "Les clés d’accès ne sont pas offertes sur ce serveur."
+    },
+    "email": {
+      "request": {
+        "subject": "Confirmez l’ajout d’une clé d’accès à Dravr",
+        "subjectRecover": "Confirmez la récupération de votre clé d’accès Dravr",
+        "body": "Quelqu’un a demandé d’ajouter une clé d’accès à votre compte Dravr.",
+        "bodyRecover": "Quelqu’un a demandé d’ajouter une nouvelle clé d’accès à votre compte Dravr et de retirer les autres.",
+        "button": "Ajouter la clé d’accès",
+        "expiry": "Ce lien ne fonctionne qu’une fois et expire dans 1 heure.",
+        "notYou": "Si ce n’était pas vous, ignorez ce courriel : rien ne change."
+      },
+      "added": {
+        "subject": "Une clé d’accès a été ajoutée à votre compte Dravr",
+        "body": "La clé d’accès « {0} » a été ajoutée à votre compte le {1}.",
+        "hold": "Elle ne pourra approuver l’accès d’applications hors de Dravr qu’après 24 heures. D’ici là, vous pouvez l’annuler dans les Réglages.",
+        "notYou": "Si ce n’était pas vous, annulez-la maintenant et changez votre mot de passe.",
+        "button": "Voir vos clés d’accès"
+      }
     }
   }
 }

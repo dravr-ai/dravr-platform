@@ -794,7 +794,6 @@
     "signInOnProviderPageHint": "Die Anmeldeseite von {{provider}} öffnet sich in einem Tab dieses Browsers.",
     "confirmRevokeAlwaysAllowedApp": "Zugriff für „{{app}}“ widerrufen? Sie erlauben sie immer, daher verlängert Dravr ihren Zugriff bei der nächsten Verbindung. Erlauben Sie sie nicht mehr immer, um auch das zu beenden.",
     "signInExtensionStepBody": "Das hat nicht geklappt. Die Dravr-Erweiterung meldet dich auf der Seite von {{provider}} in diesem Browser an und übergibt die Sitzung an Dravr.",
-    "installSigninExtension": "Dravr-Erweiterung hinzufügen",
     "installSigninExtensionFor": "Dravr-Erweiterung für {{browser}} installieren",
     "signinExtensionInstalled": "Ich habe sie hinzugefügt",
     "signInProviderPageStepBody": "Das hat nicht geklappt. Melde dich stattdessen direkt hier in der App auf der Seite von {{provider}} an."
@@ -3024,7 +3023,6 @@
       "tryAgain": "Erneut versuchen",
       "extensionStepBody": "Das hat nicht geklappt. Die Dravr-Erweiterung meldet dich auf der Seite von {0} in diesem Browser an und übergibt die Sitzung an Dravr.",
       "signInOnProviderPage": "Auf der Seite von {0} anmelden",
-      "installExtension": "Dravr-Erweiterung hinzufügen",
       "installExtensionFor": "Dravr-Erweiterung für {0} installieren",
       "extensionInstalled": "Ich habe sie hinzugefügt",
       "continueWithProvider": "Weiter mit {0}"
@@ -4128,6 +4126,10 @@
       "whats_new_published": {
         "title": "Neuigkeiten · Woche {0}",
         "body": "{0}"
+      },
+      "passkey_added": {
+        "title": "Passkey hinzugefügt",
+        "body": "Der Passkey „{0}“ wurde deinem Konto hinzugefügt. Er kann den Zugriff von Apps außerhalb von Dravr nach 24 Stunden genehmigen; warst du das nicht, widerrufe ihn in den Einstellungen."
       }
     },
     "group_digest": {
@@ -6667,6 +6669,43 @@
       "footer_unsubscribe": "Mit einem Klick abmelden",
       "footer_settings": "In den Einstellungen wählen",
       "footer_address": "Dravr Inc. · {0}"
+    }
+  },
+  "passkeys": {
+    "enrol": {
+      "title": "Passkey hinzufügen",
+      "intro": "Füge deinem Dravr-Konto einen Passkey hinzu. Dein Gerät bittet dich, mit Fingerabdruck, Gesicht oder Bildschirmsperre zu bestätigen.",
+      "introRecover": "Füge deinem Dravr-Konto einen neuen Passkey hinzu. Sobald er hinzugefügt ist, werden deine anderen Passkeys entfernt.",
+      "holdNote": "Er kann den Zugriff von Apps außerhalb von Dravr erst nach 24 Stunden genehmigen.",
+      "nameLabel": "Name des Passkeys",
+      "addButton": "Passkey hinzufügen",
+      "working": "Warte auf dein Gerät …",
+      "failed": "Der Passkey wurde nicht hinzugefügt. Versuche es erneut oder fordere in den Einstellungen einen neuen Link an.",
+      "unsupported": "Dieser Browser kann keine Passkeys erstellen. Öffne den Link in einem aktuellen Browser auf deinem Telefon oder Computer.",
+      "doneTitle": "Passkey hinzugefügt",
+      "doneBody": "Dein Passkey wurde hinzugefügt. Er kann den Zugriff von Apps außerhalb von Dravr nach 24 Stunden genehmigen; bis dahin kannst du ihn in den Einstellungen widerrufen.",
+      "backToSettings": "Zurück zu den Einstellungen",
+      "linkInvalidTitle": "Dieser Link funktioniert nicht mehr",
+      "linkInvalidBody": "Der Link ist ungültig, abgelaufen oder wurde bereits verwendet. Fordere in den Einstellungen einen neuen an.",
+      "unavailable": "Passkeys sind auf diesem Server nicht verfügbar."
+    },
+    "email": {
+      "request": {
+        "subject": "Bestätige das Hinzufügen eines Passkeys zu Dravr",
+        "subjectRecover": "Bestätige die Wiederherstellung deines Dravr-Passkeys",
+        "body": "Jemand hat angefragt, deinem Dravr-Konto einen Passkey hinzuzufügen.",
+        "bodyRecover": "Jemand hat angefragt, deinem Dravr-Konto einen neuen Passkey hinzuzufügen und die anderen zu entfernen.",
+        "button": "Passkey hinzufügen",
+        "expiry": "Dieser Link funktioniert einmal und läuft in 1 Stunde ab.",
+        "notYou": "Warst du das nicht, ignoriere diese E-Mail: Es ändert sich nichts."
+      },
+      "added": {
+        "subject": "Deinem Dravr-Konto wurde ein Passkey hinzugefügt",
+        "body": "Der Passkey „{0}“ wurde deinem Konto am {1} hinzugefügt.",
+        "hold": "Er kann den Zugriff von Apps außerhalb von Dravr erst nach 24 Stunden genehmigen. Bis dahin kannst du ihn in den Einstellungen widerrufen.",
+        "notYou": "Warst du das nicht, widerrufe ihn jetzt und ändere dein Passwort.",
+        "button": "Deine Passkeys ansehen"
+      }
     }
   }
 }
