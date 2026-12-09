@@ -6512,11 +6512,14 @@
     },
     "notification": {
       "checkIn": {
-        "notSent": "Your answer wasn't sent: your iPhone hasn't been unlocked since it restarted. Open Dravr to send it."
+        "notSent": "Your answer wasn't sent: your iPhone hasn't been unlocked since it restarted. Open Dravr to send it.",
+        "dayOver": "Your answer wasn't sent: that check-in was for a day that's over."
       },
       "coachDecision": {
         "validate": "Approve",
-        "keep": "Keep"
+        "keep": "Keep",
+        "conflict": "The plan changed since this proposal: decide on the web.",
+        "notCoached": "This athlete no longer shares their training with you."
       }
     }
   },

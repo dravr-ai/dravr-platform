@@ -6512,11 +6512,14 @@
     },
     "notification": {
       "checkIn": {
-        "notSent": "Ta réponse n'a pas été envoyée : ton iPhone n'a pas été déverrouillé depuis son redémarrage. Ouvre Dravr pour l'envoyer."
+        "notSent": "Ta réponse n'a pas été envoyée : ton iPhone n'a pas été déverrouillé depuis son redémarrage. Ouvre Dravr pour l'envoyer.",
+        "dayOver": "Ta réponse n'a pas été envoyée : ce check-in portait sur une journée terminée."
       },
       "coachDecision": {
         "validate": "Valider",
-        "keep": "Garder"
+        "keep": "Garder",
+        "conflict": "Le plan a changé depuis cette proposition : décide sur le web.",
+        "notCoached": "Cet athlète ne partage plus son entraînement avec toi."
       }
     }
   },

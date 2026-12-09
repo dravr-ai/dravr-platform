@@ -6512,11 +6512,14 @@
     },
     "notification": {
       "checkIn": {
-        "notSent": "Deine Antwort wurde nicht gesendet, weil dein iPhone seit dem Neustart nicht entsperrt wurde. Öffne Dravr, um sie zu senden."
+        "notSent": "Deine Antwort wurde nicht gesendet, weil dein iPhone seit dem Neustart nicht entsperrt wurde. Öffne Dravr, um sie zu senden.",
+        "dayOver": "Deine Antwort wurde nicht gesendet, weil dieser Check-in einen vergangenen Tag betraf."
       },
       "coachDecision": {
         "validate": "Übernehmen",
-        "keep": "Behalten"
+        "keep": "Behalten",
+        "conflict": "Der Plan hat sich seit diesem Vorschlag geändert: entscheide im Web.",
+        "notCoached": "Diese Person teilt das Training nicht mehr mit dir."
       }
     }
   },

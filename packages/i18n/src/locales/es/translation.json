@@ -6512,11 +6512,14 @@
     },
     "notification": {
       "checkIn": {
-        "notSent": "Tu respuesta no se envió: tu iPhone no se ha desbloqueado desde que se reinició. Abre Dravr para enviarla."
+        "notSent": "Tu respuesta no se envió: tu iPhone no se ha desbloqueado desde que se reinició. Abre Dravr para enviarla.",
+        "dayOver": "Tu respuesta no se envió: ese check-in era de un día que ya terminó."
       },
       "coachDecision": {
         "validate": "Validar",
-        "keep": "Mantener"
+        "keep": "Mantener",
+        "conflict": "El plan cambió desde esta propuesta: decide en la web.",
+        "notCoached": "Este atleta ya no comparte su entrenamiento contigo."
       }
     }
   },
