@@ -1,5 +1,5 @@
 // ABOUTME: The legal gate on /oauth2/validate-and-refresh: an owing account's token is invalid with reason terms_not_accepted
-// ABOUTME: Covers a live token and an expired one refreshed through the route, the notice window, and the session exemption (carnet#1081)
+// ABOUTME: Covers a live token and an expired one refreshed through the route, the notice window, and the session, A2A and agent-write exemptions (carnet#1081)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -16,12 +16,14 @@
 //! person to sign in again and accept instead of reporting an expiry. The
 //! refresh family is not rotated by that refusal. Status comes first: a
 //! pending or suspended account is never told to re-authorize (carnet#1884);
-//! a token bound to the A2A resource is not declared dead either.
+//! a token bound to the A2A resource is not declared dead either, nor one
+//! bound to the agent-write resource, which stage 1 does not gate.
 
 use crate::common;
 use crate::legal_gate::{
-    accepting_athlete, active_just_now, backdate_last_active, connect, connect_bound, expired,
-    owing_athlete, server_under, server_with_unreadable_acceptances, NOTICE_OPEN, NOTICE_OVER,
+    accepting_athlete, active_just_now, backdate_last_active, connect, connect_agent_write,
+    connect_bound, expired, owing_athlete, server_under, server_with_unreadable_acceptances,
+    NOTICE_OPEN, NOTICE_OVER,
 };
 
 use pierre_auth::oauth2_server::models::{
@@ -260,6 +262,57 @@ async fn an_a2a_bound_token_is_not_declared_dead_for_the_terms() {
         "bug: an A2A-bound grant renews, its agent being told at /a2a where to accept: {:?}",
         refreshed.reason
     );
+}
+
+#[tokio::test]
+async fn an_agent_write_bound_token_is_not_declared_dead_for_the_terms() {
+    // Stage 1 does not gate agent-write: its door and introspection let it
+    // through, so this route must not tell its client to throw it away.
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = owing_athlete(&resources, "validate-agent-write").await;
+    let connection = connect_agent_write(&resources, &athlete).await;
+
+    let live = verdict(
+        &resources,
+        LegalRequirement::CURRENT,
+        &connection.access_token,
+        None,
+    )
+    .await;
+    assert_eq!(
+        live.status,
+        ValidationStatus::Valid,
+        "bug: a live agent-write-bound token is not declared dead for the Terms, which its door does not ask: {:?}",
+        live.reason
+    );
+
+    // Its family is DPoP-bound, so an expired token is sent to the token
+    // endpoint before any legal read: that answer must not name the Terms.
+    let stale = expired(&resources, &connection.access_token);
+    let sent_on = verdict(
+        &resources,
+        LegalRequirement::CURRENT,
+        &stale,
+        Some(&connection.refresh_token),
+    )
+    .await;
+    assert_ne!(
+        sent_on.reason.as_deref(),
+        Some(TERMS_NOT_ACCEPTED_REASON),
+        "bug: an agent-write-bound grant is declared dead for the Terms: {:?}",
+        sent_on.status
+    );
+
+    // The MCP-bound token of the same account is.
+    let mcp = connect(&resources, &athlete).await;
+    let refused = verdict(
+        &resources,
+        LegalRequirement::CURRENT,
+        &mcp.access_token,
+        None,
+    )
+    .await;
+    assert_terms_refusal(&refused);
 }
 
 #[tokio::test]

@@ -9,11 +9,13 @@ use base64::{engine::general_purpose, Engine as _};
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use jsonwebtoken::dangerous::insecure_decode;
 use jsonwebtoken::{encode, Algorithm, Header};
-use pierre_auth::auth::Claims;
+use pierre_auth::auth::{Claims, DelegatedGrant, TokenLineage};
+use pierre_auth::oauth2_server::authorization_details::AGENT_WRITE_TYPE;
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
 use pierre_auth::oauth2_server::endpoints::{OAuth2AuthorizationServer, OAuth2Repositories};
 use pierre_auth::oauth2_server::models::{
-    AuthorizeRequest, ClientRegistrationRequest, TokenRequest,
+    AuthorizeRequest, ClientRegistrationRequest, ClientRegistrationResponse, OAuth2RefreshToken,
+    TokenRequest,
 };
 use pierre_core::constants::legal::{
     LegalVersions, PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION,
@@ -21,14 +23,16 @@ use pierre_core::constants::legal::{
 use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
-    LegalAcceptance, LegalAcceptanceSource, LegalAcceptanceSurface, LegalRequirement, Tenant,
-    TenantId, User, UserStatus,
+    GrantApproval, LegalAcceptance, LegalAcceptanceSource, LegalAcceptanceSurface,
+    LegalRequirement, OAuthClientGrant, Tenant, TenantId, User, UserStatus, AGENT_WRITE_SCOPE,
 };
 use pierre_database::backends::factory::DatabaseBackend;
 use pierre_database::repositories::LegalAcceptanceRepository;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_test_support::account::accept_current_terms;
+use pierre_test_support::dpop::{Key, A};
 use secrecy::{ExposeSecret, SecretString};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -255,20 +259,7 @@ pub(crate) async fn connect_bound(
     athlete: &Athlete,
     resource: Option<&str>,
 ) -> Connection {
-    let registered = ClientRegistrationManager::new(resources.common.repos.oauth2_server.clone())
-        .register_client(
-            ClientRegistrationRequest {
-                redirect_uris: vec![REDIRECT.to_owned()],
-                client_name: Some("Legal gate client".to_owned()),
-                client_uri: None,
-                grant_types: None,
-                response_types: None,
-                scope: Some(SCOPE.to_owned()),
-            },
-            MAX_PENDING_REGISTRATIONS,
-        )
-        .await
-        .unwrap();
+    let registered = register(resources).await;
     let server = server_under(resources, LegalRequirement::CURRENT);
     let code = server
         .authorize(
@@ -313,6 +304,134 @@ pub(crate) async fn connect_bound(
         client_secret,
         refresh_token: token.refresh_token.unwrap().expose_secret().to_owned(),
         access_token: token.access_token.expose_secret().to_owned(),
+    }
+}
+
+/// Register the client an athlete connects.
+async fn register(resources: &ServerContext) -> ClientRegistrationResponse {
+    ClientRegistrationManager::new(resources.common.repos.oauth2_server.clone())
+        .register_client(
+            ClientRegistrationRequest {
+                redirect_uris: vec![REDIRECT.to_owned()],
+                client_name: Some("Legal gate client".to_owned()),
+                client_uri: None,
+                grant_types: None,
+                response_types: None,
+                scope: Some(SCOPE.to_owned()),
+            },
+            MAX_PENDING_REGISTRATIONS,
+        )
+        .await
+        .expect("test setup: the client registers")
+}
+
+/// The `DPoP` key an agent-write connection is bound to.
+pub(crate) const AGENT_WRITE_KEY: Key = A;
+
+/// A binding A agent-write connection of `athlete` (owl PDPP §4.5): the
+/// profile grant of scope `pdpp:agent_write`, its refresh family bound to the
+/// agent-write resource and to [`AGENT_WRITE_KEY`], and the access token its
+/// code exchange mints, as the approval and the redemption store them.
+///
+/// Stored straight through the repository: the hosted consent needs a fresh
+/// sign-in and a worded write section, which `agent_write_grant_test` covers
+/// end to end; the legal gate reads only the rows they leave.
+pub(crate) async fn connect_agent_write(
+    resources: &ServerContext,
+    athlete: &Athlete,
+) -> Connection {
+    let registered = register(resources).await;
+    let repos = &resources.common.repos;
+    let tenant_id = athlete.tenant_id.to_string();
+    let resource = resources
+        .common
+        .config
+        .oauth2_server
+        .agent_write_resource_url();
+    let jkt = AGENT_WRITE_KEY
+        .thumbprint()
+        .expect("test setup: the DPoP key has a thumbprint");
+    let detail = json!([{
+        "type": AGENT_WRITE_TYPE,
+        "critical": true,
+        "token_kind": "agent_write",
+        "targets": [{
+            "stream": "health.vault.recovery.daily.summary",
+            "fields": ["local_date", "soreness", "fatigue"],
+        }],
+        "max_tier": "T1",
+        "rate": {"records_per_day": 5},
+        "lifetime": "P30D",
+        "review": "owner_confirm",
+        "sender_constraint": "dpop",
+    }]);
+    let grant_id = repos
+        .oauth2_server
+        .store_client_grant(
+            &OAuthClientGrant {
+                id: Uuid::new_v4().to_string(),
+                user_id: athlete.user.id.to_string(),
+                tenant_id: tenant_id.clone(),
+                client_id: registered.client_id.clone(),
+                scope: AGENT_WRITE_SCOPE.to_owned(),
+                granted_at: Timestamp::now(),
+                revoked_at: None,
+                consent_version: Some("digest".to_owned()),
+                consent_locale: Some("en".to_owned()),
+                authorization_details: Some(detail.to_string()),
+                expires_at: Some(Timestamp::now() + Elapsed::days(30)),
+            },
+            &GrantApproval::by_user(),
+        )
+        .await
+        .expect("test setup: the profile grant is stored");
+    let family_id = Uuid::new_v4().to_string();
+    let refresh_token = format!("agent-write-{}", Uuid::new_v4());
+    repos
+        .oauth2_server
+        .store_refresh_token(&OAuth2RefreshToken {
+            token: SecretString::from(refresh_token.clone()),
+            client_id: registered.client_id.clone(),
+            user_id: athlete.user.id,
+            tenant_id: tenant_id.clone(),
+            scope: Some(AGENT_WRITE_SCOPE.to_owned()),
+            expires_at: Timestamp::now() + Elapsed::days(30),
+            created_at: Timestamp::now(),
+            revoked: false,
+            family_id: family_id.clone(),
+            resource: Some(resource.clone()),
+            family_created_at: Some(Timestamp::now()),
+            client_grant_id: Some(grant_id.clone()),
+            dpop_jkt: Some(jkt.clone()),
+        })
+        .await
+        .expect("test setup: the agent-write refresh family is stored");
+    let scopes = vec![AGENT_WRITE_SCOPE.to_owned()];
+    let access_token = resources
+        .auth
+        .auth_manager
+        .generate_oauth_access_token_in_grant(
+            &resources.auth.jwks_manager,
+            &DelegatedGrant {
+                client_id: &registered.client_id,
+                scopes: &scopes,
+                audience: Some(&resource),
+            },
+            &TokenLineage {
+                family_id: &family_id,
+                client_grant_id: Some(&grant_id),
+                dpop_jkt: Some(&jkt),
+                agent_write: true,
+            },
+            &athlete.user.id,
+            Some(tenant_id),
+        )
+        .expect("test setup: the agent-write access token is minted");
+    Connection {
+        client_id: registered.client_id,
+        client_secret: registered.client_secret.expose_secret().to_owned(),
+        refresh_token,
+        access_token,
     }
 }
 

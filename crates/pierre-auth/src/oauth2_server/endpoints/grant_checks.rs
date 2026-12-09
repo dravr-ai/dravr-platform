@@ -347,7 +347,10 @@ impl OAuth2AuthorizationServer {
     /// `/oauth2/authorize` refuses it (carnet#1884). A grant bound to the A2A
     /// resource renews regardless: its agent cannot show the accept page, and
     /// `/a2a` refuses its calls naming where to accept, so once the person
-    /// accepts on the web it works again without re-authorizing.
+    /// accepts on the web it works again without re-authorizing. So does one
+    /// bound to the agent-write resource, whose door the legal gate does not
+    /// cover ([`Credential::AgentWrite`]): refusing its renewal would strand a
+    /// grant nothing else refuses.
     ///
     /// # Errors
     /// Returns an error when the acceptance cannot be read.
@@ -359,7 +362,7 @@ impl OAuth2AuthorizationServer {
     ) -> AppResult<bool> {
         let a2a_bound =
             resource.is_some_and(|resource| self.a2a_resources.iter().any(|a2a| a2a == resource));
-        if a2a_bound {
+        if a2a_bound || self.is_agent_write_resource(resource) {
             return Ok(false);
         }
         let refused = self.legal_gate.refuses_account(user, credential).await?;

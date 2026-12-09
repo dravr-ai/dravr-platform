@@ -147,7 +147,8 @@ impl OAuth2AuthorizationServer {
     /// Read as a renewal of the token's resource ([`Self::refuses_renewal`]):
     /// a pending or suspended account is not told to re-authorize, and a
     /// token bound to the A2A resource is not declared dead (its agent is
-    /// told at `/a2a` where to accept). A session ([`Claims::is_session`]) is
+    /// told at `/a2a` where to accept), nor one bound to the agent-write
+    /// resource, whose door the gate does not cover. A session ([`Claims::is_session`]) is
     /// Dravr's own app, which the gate passes ([`Credential::legal_gated`]).
     async fn owes_legal_acceptance(&self, user: &User, claims: &Claims) -> AppResult<bool> {
         if claims.is_session() {

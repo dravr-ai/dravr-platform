@@ -1,5 +1,5 @@
 // ABOUTME: The legal gate on the OAuth refresh grant: an account with no acceptance in force gets invalid_grant, nothing rotated
-// ABOUTME: The family is kept and refreshes once the athlete accepted; status comes first, and A2A-bound or first-party refreshes pass (carnet#1081)
+// ABOUTME: The family is kept and refreshes once the athlete accepted; status comes first, and A2A-, agent-write-bound or first-party refreshes pass (carnet#1081)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -16,13 +16,14 @@
 //! Nothing is rotated or revoked: once the athlete accepts, the same refresh
 //! token works again. Status first: a pending or suspended account keeps
 //! refreshing (carnet#1884). A family bound to the A2A resource refreshes
-//! too: its agent is told at `/a2a` where to accept.
+//! too: its agent is told at `/a2a` where to accept. So does one bound to
+//! the agent-write resource, which stage 1 does not gate at its door.
 
 use crate::common;
 use crate::legal_gate::{
-    accepting_athlete, active_just_now, backdate_last_active, connect, connect_bound,
-    owing_athlete, server_under, server_with_unreadable_acceptances, Connection, NOTICE_OPEN,
-    NOTICE_OVER,
+    accepting_athlete, active_just_now, backdate_last_active, connect, connect_agent_write,
+    connect_bound, owing_athlete, server_under, server_with_unreadable_acceptances, Connection,
+    AGENT_WRITE_KEY, NOTICE_OPEN, NOTICE_OVER,
 };
 
 use pierre_auth::oauth2_server::endpoints::TERMS_NOT_ACCEPTED_DESCRIPTION;
@@ -40,18 +41,23 @@ async fn refresh(
     connection: &Connection,
 ) -> Result<TokenResponse, OAuth2Error> {
     server_under(resources, required)
-        .token(TokenRequest {
-            grant_type: "refresh_token".to_owned(),
-            code: None,
-            redirect_uri: None,
-            client_id: connection.client_id.clone(),
-            client_secret: SecretString::from(connection.client_secret.clone()),
-            scope: None,
-            refresh_token: Some(SecretString::from(connection.refresh_token.clone())),
-            code_verifier: None,
-            resource: None,
-        })
+        .token(refresh_request(connection))
         .await
+}
+
+/// The refresh grant `connection`'s client presents.
+fn refresh_request(connection: &Connection) -> TokenRequest {
+    TokenRequest {
+        grant_type: "refresh_token".to_owned(),
+        code: None,
+        redirect_uri: None,
+        client_id: connection.client_id.clone(),
+        client_secret: SecretString::from(connection.client_secret.clone()),
+        scope: None,
+        refresh_token: Some(SecretString::from(connection.refresh_token.clone())),
+        code_verifier: None,
+        resource: None,
+    }
 }
 
 fn assert_terms_refusal(refused: &OAuth2Error) {
@@ -233,6 +239,42 @@ async fn an_a2a_bound_family_refreshes_while_the_account_owes() {
     let refused = refresh(&resources, LegalRequirement::CURRENT, &mcp)
         .await
         .expect_err("an MCP-bound family of an owing account is refused");
+    assert_terms_refusal(&refused);
+}
+
+#[tokio::test]
+async fn an_agent_write_bound_family_refreshes_while_the_account_owes() {
+    // Stage 1 does not gate agent-write: its door and introspection let it
+    // through, so refusing its renewal would strand a grant nothing else
+    // refuses. The family is DPoP-bound (binding A): it rotates with its key.
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = owing_athlete(&resources, "refresh-agent-write").await;
+    let connection = connect_agent_write(&resources, &athlete).await;
+    let jkt = AGENT_WRITE_KEY
+        .thumbprint()
+        .expect("test setup: the DPoP key has a thumbprint");
+
+    let refreshed = server_under(&resources, LegalRequirement::CURRENT)
+        .token_with_dpop(refresh_request(&connection), Some(&jkt))
+        .await;
+    let refreshed = refreshed.unwrap_or_else(|refused| {
+        panic!("bug: an agent-write-bound family is not refused for the Terms: {refused:?}")
+    });
+    assert_ne!(
+        refreshed.refresh_token.unwrap().expose_secret(),
+        connection.refresh_token.as_str(),
+        "bug: the agent-write family's refresh rotates as usual"
+    );
+    assert_eq!(
+        refreshed.token_type, "DPoP",
+        "test setup: the refresh ran on the key-bound agent-write family"
+    );
+
+    // The MCP-bound family of the same account is.
+    let mcp = connect(&resources, &athlete).await;
+    let refused = refresh(&resources, LegalRequirement::CURRENT, &mcp)
+        .await
+        .expect_err("bug: an MCP-bound family of an owing account is refused");
     assert_terms_refusal(&refused);
 }
 
