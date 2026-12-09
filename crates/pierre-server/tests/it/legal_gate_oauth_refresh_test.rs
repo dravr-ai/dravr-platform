@@ -33,6 +33,7 @@ use pierre_core::models::{LegalRequirement, UserStatus};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_test_support::account::accept_current_terms;
 use secrecy::{ExposeSecret, SecretString};
+use uuid::Uuid;
 
 /// The refresh grant at the token endpoint, under `required`.
 async fn refresh(
@@ -163,6 +164,7 @@ async fn the_first_party_session_refresh_is_not_gated_in_stage_one() {
             athlete.user.id,
             Some(athlete.tenant_id.to_string()),
             MOBILE_CLIENT_ID.to_owned(),
+            Uuid::new_v4().to_string(),
         )
         .await
         .unwrap();
