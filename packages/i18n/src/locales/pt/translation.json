@@ -5027,6 +5027,12 @@
       "workout_credit": "Novidade: os treinos que ponho no teu calendário do intervals.icu têm agora um título curto que termina em «· Dravr», como «Resistência 2h Z2 · Dravr». Quando fazes um no Zwift, é esse o título que o Strava mostra. Todos os detalhes da sessão ficam na descrição do treino. Se preferires não mencionar a Dravr, desativa «Mencionar a Dravr nos meus treinos» em Definições, em Fontes de dados."
     }
   },
+  "privately": {
+    "app_fallback": "Respondi-te na app Dravr.",
+    "card_drafted_in_home": "Deixei o cartão da rotina no teu Início — confirma-o lá.",
+    "slack_only_you": "Respondi-te em privado, numa mensagem que só tu podes ver. Uma sala pode juntar vários atletas, por isso as respostas pessoais não aparecem aqui para todos.",
+    "walk_open_in_home": "Já tens um percurso guiado a decorrer no teu Início — vamos terminá-lo lá."
+  },
   "profile": {
     "accountStatus": "Estado da conta",
     "daysActive": "Dias ativo",

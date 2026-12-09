@@ -5027,6 +5027,12 @@
       "workout_credit": "Neu: Workouts, die ich in deinen intervals.icu-Kalender eintrage, haben jetzt einen kurzen Titel, der auf „· Dravr“ endet, etwa „Grundlage 2h Z2 · Dravr“. Wenn du eines auf Zwift fährst, zeigt Strava genau diesen Titel. Alle Details der Einheit bleiben in der Beschreibung des Workouts. Wenn du Dravr lieber nicht nennen willst, schalte „Dravr in meinen Workouts nennen“ in den Einstellungen unter Datenquellen aus."
     }
   },
+  "privately": {
+    "app_fallback": "Ich habe dir in der Dravr-App geantwortet.",
+    "card_drafted_in_home": "Ich habe die Karte für die Routine auf deine Startseite gelegt — bestätige sie dort.",
+    "slack_only_you": "Ich habe dir privat geantwortet, in einer Nachricht, die nur du sehen kannst. In einem Raum können mehrere Athleten sein, deshalb werden persönliche Antworten hier nicht allen angezeigt.",
+    "walk_open_in_home": "Auf deiner Startseite läuft schon ein geführter Ablauf — bringen wir ihn dort zu Ende."
+  },
   "profile": {
     "accountStatus": "Kontostatus",
     "daysActive": "Aktive Tage",

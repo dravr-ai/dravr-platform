@@ -5027,6 +5027,12 @@
       "workout_credit": "Something new: workouts I put on your intervals.icu calendar now get a short title ending in “· Dravr”, such as “Endurance 2h Z2 · Dravr”. When you ride one on Zwift, that is the title Strava shows. All the session details stay in the workout description. If you would rather not credit Dravr, turn off “Credit Dravr on my workouts” in Settings, under Data providers."
     }
   },
+  "privately": {
+    "app_fallback": "I've answered you in the Dravr app.",
+    "card_drafted_in_home": "I've put the routine card in your Home — confirm it there.",
+    "slack_only_you": "I've answered you privately, in a reply only you can see. A room can hold several athletes, so personal answers aren't shown to everyone here.",
+    "walk_open_in_home": "You already have a guided walk open in your Home — let's finish it there."
+  },
   "profile": {
     "accountStatus": "Account Status",
     "daysActive": "Days Active",

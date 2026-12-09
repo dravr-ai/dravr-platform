@@ -5027,6 +5027,12 @@
       "workout_credit": "Du nouveau : les séances que je mets sur ton calendrier intervals.icu ont maintenant un titre court qui se termine par « · Dravr », comme « Endurance 2h Z2 · Dravr ». Quand tu en fais une sur Zwift, c’est ce titre que Strava affiche. Tous les détails de la séance restent dans sa description. Si tu préfères ne pas créditer Dravr, désactive « Créditer Dravr sur mes séances » dans Réglages, sous Sources de données."
     }
   },
+  "privately": {
+    "app_fallback": "Je t'ai répondu dans l'app Dravr.",
+    "card_drafted_in_home": "J'ai mis la carte de la routine sur ton Accueil — confirme-la là-bas.",
+    "slack_only_you": "Je t'ai répondu en privé, dans un message que toi seul peux voir. Une salle peut réunir plusieurs athlètes, alors les réponses personnelles ne sont pas montrées à tout le monde ici.",
+    "walk_open_in_home": "Tu as déjà un parcours guidé en cours sur ton Accueil — finissons-le là-bas."
+  },
   "profile": {
     "accountStatus": "Statut du compte",
     "daysActive": "Jours d’activité",

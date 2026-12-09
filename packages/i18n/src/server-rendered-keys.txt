@@ -1188,6 +1188,10 @@ platform_post.routine.nothing_to_report
 platform_post.routine.roster_cut
 platform_post.routine.roster_not_included
 platform_post.routine.roster_prompt
+privately.app_fallback
+privately.card_drafted_in_home
+privately.slack_only_you
+privately.walk_open_in_home
 providerDescription.coros
 providerDescription.garmin
 providerDescription.generic

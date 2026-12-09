@@ -5027,6 +5027,12 @@
       "workout_credit": "Novedad: los entrenamientos que pongo en tu calendario de intervals.icu ahora tienen un título corto que termina en «· Dravr», como «Fondo 2h Z2 · Dravr». Cuando haces uno en Zwift, ese es el título que muestra Strava. Todos los detalles de la sesión siguen en la descripción del entrenamiento. Si prefieres no mencionar a Dravr, desactiva «Mencionar a Dravr en mis entrenamientos» en Ajustes, en Fuentes de datos."
     }
   },
+  "privately": {
+    "app_fallback": "Te he respondido en la app de Dravr.",
+    "card_drafted_in_home": "He dejado la tarjeta de la rutina en tu Inicio — confírmala allí.",
+    "slack_only_you": "Te he respondido en privado, en un mensaje que solo tú puedes ver. Una sala puede reunir a varios atletas, así que las respuestas personales no se muestran a todos aquí.",
+    "walk_open_in_home": "Ya tienes un recorrido guiado abierto en tu Inicio — terminémoslo allí."
+  },
   "profile": {
     "accountStatus": "Estado de la cuenta",
     "daysActive": "Días activo",
