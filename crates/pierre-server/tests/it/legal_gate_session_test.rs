@@ -139,6 +139,28 @@ fn assert_legal_refusal(resources: &ServerContext, answer: &Answer, what: &str) 
         "bug: {what}: the refusal names where to accept: {}",
         answer.body
     );
+    // The web app builds its accept screen from `details.required` alone when
+    // the session re-read fails, and takes it only whole: five strings and a
+    // numeric `min_age` (packages/api-client `asLegalRequirement`).
+    let required = &details["required"];
+    for key in [
+        "terms_version",
+        "privacy_version",
+        "terms_url",
+        "privacy_url",
+        "effective_at",
+    ] {
+        assert!(
+            required[key].is_string(),
+            "bug: {what}: `details.required.{key}` is the string the web app reads: {}",
+            answer.body
+        );
+    }
+    assert!(
+        required["min_age"].is_u64(),
+        "bug: {what}: `details.required.min_age` is the number the web app reads: {}",
+        answer.body
+    );
 }
 
 #[tokio::test]
@@ -689,4 +711,111 @@ async fn a_session_is_served_inside_the_notice_window_and_refused_after() {
     over.authenticate_request_owing_terms(&headers)
         .await
         .expect("past effective_at the session still reaches an exempt route");
+}
+
+/// `method uri` with `body` by the web app's cookie and, when given, its CSRF token.
+async fn cookie_write(
+    resources: &Arc<ServerContext>,
+    method: Method,
+    uri: &str,
+    body: &Value,
+    token: &str,
+    csrf: Option<&str>,
+) -> Answer {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(COOKIE, format!("{}={token}", auth_cookie_name()))
+        .header(CONTENT_TYPE, "application/json");
+    if let Some(csrf) = csrf {
+        request = request.header("X-CSRF-Token", csrf);
+    }
+    send(resources, request.body(Body::from(body.to_string())).unwrap()).await
+}
+
+#[tokio::test]
+async fn the_accept_screens_way_out_works_for_an_owing_account_by_cookie() {
+    // The web accept screen offers "Download my data" and "Delete my
+    // account" (carnet#1081 decision 3). Both are the web app's cookie, a
+    // delete carries its CSRF token: driven here as the browser sends them.
+    let resources = server_with_web_app().await;
+    let athlete = owing_athlete(&resources, "session-way-out").await;
+    let token = session(&resources, &athlete).await;
+
+    let export = call(
+        &resources,
+        Method::GET,
+        "/api/user/export",
+        None,
+        &token,
+        Presented::Cookie,
+    )
+    .await;
+    assert_eq!(
+        export.status, 200,
+        "bug: an owing account downloads its data by cookie: {}",
+        export.body
+    );
+    assert!(
+        export.body.is_object() && export.body != Value::Null,
+        "bug: the export is the account's document, not an empty answer: {}",
+        export.body
+    );
+
+    let confirm = json!({
+        "confirm_email": athlete.user.email,
+        "password": "password123",
+    });
+    // A cookie write without its CSRF token is refused for that, never as
+    // the account's legal state.
+    let unguarded = cookie_write(
+        &resources,
+        Method::POST,
+        "/api/user/account-deletion",
+        &confirm,
+        &token,
+        None,
+    )
+    .await;
+    assert_ne!(
+        unguarded.status, 200,
+        "bug: a cookie delete without its CSRF token is refused: {}",
+        unguarded.body
+    );
+    assert_ne!(
+        unguarded.body["code"], "LegalAcceptanceRequired",
+        "bug: the missing CSRF token is the refusal, not the Terms: {}",
+        unguarded.body
+    );
+
+    let csrf = resources
+        .auth
+        .csrf_manager
+        .generate_token(athlete.user.id)
+        .unwrap();
+    let deleted = cookie_write(
+        &resources,
+        Method::POST,
+        "/api/user/account-deletion",
+        &confirm,
+        &token,
+        Some(&csrf),
+    )
+    .await;
+    assert_eq!(
+        deleted.status, 200,
+        "bug: an owing account deletes itself from the accept screen: {}",
+        deleted.body
+    );
+    assert!(
+        resources
+            .common
+            .repos
+            .users
+            .get_global(athlete.user.id)
+            .await
+            .unwrap()
+            .is_none(),
+        "bug: the account an owing person deleted is gone"
+    );
 }
