@@ -123,11 +123,12 @@ impl Credential {
     /// A2A agent's, a key's or a personal token's refusal names the web app,
     /// where the person accepts and the same credential works again. Dravr's
     /// own sessions too: the web and iOS apps keep the session on the 403 and
-    /// show their accept screen. An exempt session, messaging and agent-write
-    /// pass: an exempt route is how an owing account accepts, reads its
-    /// rights, takes something back or leaves, and the other surfaces have no
-    /// way to send a refused person to accept, so a refusal there would
-    /// strand them.
+    /// show their accept screen. A channel link too: a direct message gets a
+    /// card linking to the hosted accept page, a group a line asking for a
+    /// direct message. An exempt session and agent-write pass: an exempt
+    /// route is how an owing account accepts, reads its rights, takes
+    /// something back or leaves, and agent-write has no way to send a refused
+    /// person to accept, so a refusal there would strand them.
     #[must_use]
     pub const fn legal_gated(self) -> bool {
         match self {
