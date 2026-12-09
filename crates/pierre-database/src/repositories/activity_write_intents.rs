@@ -1,5 +1,5 @@
-// ABOUTME: Repository trait, statements and shared body for walk steps' writes to the activity store, recorded before they land
-// ABOUTME: A row a step could not clear after its write is settled by the resume sweep; written once, emitted per backend
+// ABOUTME: Repository trait, statements and shared body for writes and deletions owed to the activity store, recorded before they land
+// ABOUTME: A row its writer could not clear is settled by the resume sweep; written once, emitted per backend
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -14,6 +14,13 @@
 //! to write and from when the attestations answer for it, and clears the
 //! row once its check was read. A row still standing is settled by the
 //! resume sweep once the attestations read again.
+//!
+//! A deletion of an activity is recorded here too, before it starts, under
+//! an id its kind and target name (carnet#2034): its parts commit in two
+//! stores, the platform's rows in one transaction and barrage's record
+//! after, so a failure or a crash between them leaves a row that the sweep
+//! re-runs until both agree. Recording an id already held changes nothing,
+//! so a re-run never adds a second row and its attempts keep counting.
 
 use std::fmt::Display;
 
@@ -22,10 +29,12 @@ use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::TenantId;
 use uuid::Uuid;
 
-/// One walk step's write, recorded before it landed.
+/// One walk step's write, or one deletion of an activity, recorded before
+/// it landed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivityWriteIntent {
-    /// The intent's id (UUID string), minted by the step.
+    /// The intent's id: a UUID string the step mints, or a deletion's kind
+    /// and target, so one deletion keeps one row.
     pub id: String,
     /// The step's tenant.
     pub tenant_id: TenantId,
@@ -56,10 +65,12 @@ pub struct ActivityWriteIntent {
     pub attempts: i64,
 }
 
-/// Walk steps' writes, recorded before they land.
+/// Walk steps' writes and activities' deletions, recorded before they land.
 #[async_trait]
 pub trait ActivityWriteIntentRepository: Send + Sync {
-    /// Record `intent`, before the step writes.
+    /// Record `intent`, before the step writes. An intent whose id is
+    /// already recorded is left as it stands, its attempts and due time
+    /// unchanged.
     async fn record_write_intent(&self, intent: &ActivityWriteIntent) -> AppResult<()>;
 
     /// Remove the tenant's intent `id`: its step, or the sweep, settled the
@@ -93,6 +104,7 @@ pub(crate) const RECORD_WRITE_INTENT_SQL: &str = r"
                 (id, tenant_id, user_id, provider, kind, page_ids, added_ids, written_at_us,
                  purges_since_ms, attested_before, created_at_ms, due_at_ms, attempts)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 0)
+            ON CONFLICT (id) DO NOTHING
             ";
 
 /// Remove the tenant `$2`'s intent `$1`.

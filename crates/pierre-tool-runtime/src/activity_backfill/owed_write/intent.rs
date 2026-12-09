@@ -25,13 +25,20 @@
 //! the step makes of them ([`super::inserted_every_one`]); the stamp is what
 //! spares a ride another writer stored after the write.
 //!
+//! The same table holds the activities' deletions the activity store owes
+//! ([`owed_deletion`], carnet#2034); the sweep re-runs one of those through
+//! the store instead of reading the attestations.
+//!
 //! [`LiveActivityStore::discard_written`]: pierre_services::live_activities::LiveActivityStore::discard_written
 
 use std::sync::Arc;
 
 use dravr_tronc::dates::Timestamp;
+use pierre_core::constants::oauth_providers;
 use pierre_core::models::Activity;
 use pierre_database::repositories::{ActivityWriteIntent, ActivityWriteIntentRepository};
+use pierre_providers::backend_resolver::activity_origin;
+use pierre_services::owed_deletion;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
@@ -110,10 +117,11 @@ pub(super) async fn clear_intent(job: &ActivityBackfillJob, id: &str) {
     }
 }
 
-/// Settle the steps' records due at `now_ms`, earliest first: each one whose
-/// step's check after its write stayed unreadable. A record whose
-/// attestations cannot be read, or whose page could not all be taken back,
-/// is tried again later.
+/// Settle the records due at `now_ms`, earliest first: each one whose
+/// step's check after its write stayed unreadable, and each deletion that
+/// did not finish ([`settle_deletion`]). A record whose attestations cannot
+/// be read, whose page could not all be taken back, or whose deletion failed
+/// again, is tried again later.
 pub(crate) async fn settle_write_intents(resources: &Arc<dyn ToolRuntime>, now_ms: i64) {
     let intents = &resources.repos().activity_write_intents;
     let due = match intents.due_write_intents(now_ms, SWEEP_BATCH).await {
@@ -124,26 +132,63 @@ pub(crate) async fn settle_write_intents(resources: &Arc<dyn ToolRuntime>, now_m
         }
     };
     for intent in due {
-        let settled = settle_intent(resources, &intent).await.is_ok();
-        if settled || intent.attempts.saturating_add(1) >= MAX_INTENT_ATTEMPTS {
-            if !settled {
-                error!(user_id = %intent.user_id, provider = %intent.provider, kind = %intent.kind, attempts = intent.attempts.saturating_add(1), "Walk write sweep: a step's write could not be settled after every attempt; its page stays");
-            }
-            clear_settled(intents.as_ref(), &intent).await;
-        } else {
-            postpone(intents.as_ref(), &intent, now_ms).await;
-        }
+        settle_due(resources, intents.as_ref(), &intent, now_ms).await;
     }
 }
 
-/// The record of a write the sweep settled, or gave up on, goes. One that
-/// could not be cleared is settled again by the next pass.
+/// Settle one due record, or count the failed attempt: a walk write is given
+/// up past [`MAX_INTENT_ATTEMPTS`], an owed deletion never is.
+async fn settle_due(
+    resources: &Arc<dyn ToolRuntime>,
+    intents: &dyn ActivityWriteIntentRepository,
+    intent: &ActivityWriteIntent,
+    now_ms: i64,
+) {
+    let deletion = owed_deletion::is_deletion(&intent.kind);
+    let settled = if deletion {
+        settle_deletion(resources, intent).await.is_ok()
+    } else {
+        settle_intent(resources, intent).await.is_ok()
+    };
+    if settled {
+        clear_settled(intents, intent).await;
+    } else {
+        count_failure(intents, intent, deletion, now_ms).await;
+    }
+}
+
+/// A failed attempt on `intent`: a walk write is given up past
+/// [`MAX_INTENT_ATTEMPTS`]; an owed deletion never is, since dropping it is
+/// the disagreement it exists to end, so it is reported once at the cap and
+/// retried at the longest wait.
+async fn count_failure(
+    intents: &dyn ActivityWriteIntentRepository,
+    intent: &ActivityWriteIntent,
+    deletion: bool,
+    now_ms: i64,
+) {
+    let attempts = intent.attempts.saturating_add(1);
+    if deletion {
+        if attempts == MAX_INTENT_ATTEMPTS {
+            error!(user_id = %intent.user_id, provider = %intent.provider, kind = %intent.kind, attempts, "Owed deletion sweep: an activity's deletion keeps failing; barrage and the platform disagree about it until it finishes, and it is still retried");
+        }
+        postpone(intents, intent, now_ms).await;
+    } else if attempts >= MAX_INTENT_ATTEMPTS {
+        error!(user_id = %intent.user_id, provider = %intent.provider, kind = %intent.kind, attempts, "Walk write sweep: a step's write could not be settled after every attempt; its page stays");
+        clear_settled(intents, intent).await;
+    } else {
+        postpone(intents, intent, now_ms).await;
+    }
+}
+
+/// The record of a write or a deletion the sweep settled, or gave up on,
+/// goes. One that could not be cleared is settled again by the next pass.
 async fn clear_settled(intents: &dyn ActivityWriteIntentRepository, intent: &ActivityWriteIntent) {
     if let Err(e) = intents
         .clear_write_intent(intent.tenant_id, &intent.id)
         .await
     {
-        warn!(user_id = %intent.user_id, provider = %intent.provider, error = %e, "Walk write sweep: a settled write's record could not be cleared; the next pass settles it again");
+        warn!(user_id = %intent.user_id, provider = %intent.provider, kind = %intent.kind, error = %e, "Walk write sweep: a settled record could not be cleared; the next pass settles it again");
     }
 }
 
@@ -159,8 +204,72 @@ async fn postpone(
         .postpone_write_intent(intent.tenant_id, &intent.id, now_ms.saturating_add(wait))
         .await
     {
-        warn!(user_id = %intent.user_id, provider = %intent.provider, error = %e, "Walk write sweep: a failed attempt could not be counted");
+        warn!(user_id = %intent.user_id, provider = %intent.provider, kind = %intent.kind, error = %e, "Walk write sweep: a failed attempt could not be counted");
     }
+}
+
+/// Re-run one owed deletion (carnet#2034) through the activity store, which
+/// finds what the last run left and finishes it. `Err` (logged) when it
+/// fails again; a record naming no activity is dropped.
+async fn settle_deletion(
+    resources: &Arc<dyn ToolRuntime>,
+    intent: &ActivityWriteIntent,
+) -> Result<(), ()> {
+    let Some(activity_id) = intent.page_ids.first() else {
+        warn!(user_id = %intent.user_id, provider = %intent.provider, "Owed deletion sweep: a record names no activity; it is dropped");
+        return Ok(());
+    };
+    if intent.kind == owed_deletion::ERASE_STRAVA_COPY
+        && !copy_is_stravas(resources, intent, activity_id).await?
+    {
+        return Ok(());
+    }
+    let rerun = resources
+        .live_activities()
+        .erase(
+            intent.user_id,
+            intent.tenant_id,
+            &intent.provider,
+            activity_id,
+        )
+        .await;
+    match rerun {
+        Ok(_) => {
+            info!(user_id = %intent.user_id, provider = %intent.provider, kind = %intent.kind, "Owed deletion sweep: an activity's deletion finished");
+            Ok(())
+        }
+        Err(e) => {
+            warn!(user_id = %intent.user_id, provider = %intent.provider, kind = %intent.kind, error = %e, "Owed deletion sweep: an activity's deletion failed again; it is retried later");
+            Err(())
+        }
+    }
+}
+
+/// Whether the mirror key's cached copy `activity_id` the owed erase names
+/// is Strava's: the bare mirror key can hold another service's row under
+/// the same id, which a Strava delete never reaches. A copy gone since, or
+/// another service's, leaves nothing to erase (`Ok(false)`); `Err` (logged)
+/// when it cannot be read, for a later pass.
+async fn copy_is_stravas(
+    resources: &Arc<dyn ToolRuntime>,
+    intent: &ActivityWriteIntent,
+    activity_id: &str,
+) -> Result<bool, ()> {
+    let cached = resources
+        .repos()
+        .activity_cache
+        .get_cached_activity(intent.user_id, &intent.tenant_id, &intent.provider, activity_id)
+        .await
+        .map_err(|e| {
+            warn!(user_id = %intent.user_id, provider = %intent.provider, error = %e, "Owed deletion sweep: a mirror's copy of a Strava delete could not be read; it is retried later");
+        })?;
+    let stravas = cached.is_some_and(|activity| {
+        activity_origin(activity.provider(), activity.source()) == oauth_providers::STRAVA
+    });
+    if !stravas {
+        info!(user_id = %intent.user_id, provider = %intent.provider, "Owed deletion sweep: the mirror holds no Strava copy of a deleted activity; nothing to erase");
+    }
+    Ok(stravas)
 }
 
 /// Settle one step's record: read the purges of its key attested since its

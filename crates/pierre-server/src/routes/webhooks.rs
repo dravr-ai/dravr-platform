@@ -32,6 +32,7 @@ use pierre_core::models::{Activity, TenantId};
 use pierre_providers::backend_resolver::{activity_origin, backend_pair_for};
 use pierre_providers::core::ActivityQueryParams;
 use pierre_services::oauth_flow::OAuthService;
+use pierre_services::owed_deletion;
 use pierre_services::personal_bests::is_measured_sport;
 use pierre_services::provider_revocation::DisconnectReason;
 use pierre_services::sync_failure_notice::health_sync_failure_is_told;
@@ -624,7 +625,10 @@ async fn erase_strava_copy(
         match holds_strava_copy(resources, user_id, tenant, key, activity_id).await {
             Ok(true) => {}
             Ok(false) => return ErasureOutcome::Done,
-            Err(()) => return ErasureOutcome::Failed,
+            Err(()) => {
+                owe_unreadable_copy(resources, user_id, tenant, key, activity_id).await;
+                return ErasureOutcome::Failed;
+            }
         }
     }
     match resources
@@ -664,6 +668,31 @@ enum ErasureOutcome {
     /// A copy could not be erased, or could not be read, or the owner could
     /// not be looked up: the event is answered so Strava pushes it again.
     Failed,
+}
+
+/// Owe the erase of the mirror key `key`'s copy of Strava's activity
+/// `activity_id`, which could not be read: past Strava's redeliveries the
+/// resume sweep reads the copy again and erases it once it reads as
+/// Strava's (carnet#2034).
+async fn owe_unreadable_copy(
+    resources: &ServerContext,
+    user_id: Uuid,
+    tenant: TenantId,
+    key: &str,
+    activity_id: &str,
+) {
+    if let Err(e) = owed_deletion::record(
+        &resources.common.repos,
+        owed_deletion::ERASE_STRAVA_COPY,
+        tenant,
+        user_id,
+        key,
+        activity_id,
+    )
+    .await
+    {
+        warn!(user_id = %user_id, activity_id = %activity_id, source = %key, error = %e, "Strava webhook: an unreadable session copy's erase could not be owed; only Strava's redelivery re-runs it");
+    }
 }
 
 /// Whether the mirror key `key` holds a cached copy of Strava's activity
