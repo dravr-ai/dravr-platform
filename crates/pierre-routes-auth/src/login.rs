@@ -913,9 +913,13 @@ pub(crate) async fn handle_analytics_consent(
 ) -> Result<Response, AppError> {
     let middleware = &resources.auth_middleware;
     let auth = if request.enabled {
-        middleware.authenticate_request_with_headers(&headers).await?
+        middleware
+            .authenticate_request_with_headers(&headers)
+            .await?
     } else {
-        middleware.authenticate_request_owing_terms(&headers).await?
+        middleware
+            .authenticate_request_owing_terms(&headers)
+            .await?
     };
     // A consent is the athlete's to give; an admin's support session may
     // turn it off, never on (carnet#1634).

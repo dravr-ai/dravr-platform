@@ -725,7 +725,11 @@ async fn cookie_write(
     if let Some(csrf) = csrf {
         request = request.header("X-CSRF-Token", csrf);
     }
-    send(resources, request.body(Body::from(body.to_string())).unwrap()).await
+    send(
+        resources,
+        request.body(Body::from(body.to_string())).unwrap(),
+    )
+    .await
 }
 
 #[tokio::test]
