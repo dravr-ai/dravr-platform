@@ -91,9 +91,13 @@ async fn accept_url(resources: &ServerContext, target: &LegalCardTarget<'_>) -> 
     if !target.is_direct_message {
         return None;
     }
-    let (user_id, active_tenant): (Uuid, Uuid) =
-        resolve_user_and_tenant(resources, target.tenant_id, target.channel, target.sender_id)
-            .await?;
+    let (user_id, active_tenant): (Uuid, Uuid) = resolve_user_and_tenant(
+        resources,
+        target.tenant_id,
+        target.channel,
+        target.sender_id,
+    )
+    .await?;
     let token = mint_legal_accept_link_token(
         user_id,
         active_tenant,

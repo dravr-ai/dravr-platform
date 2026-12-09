@@ -46,8 +46,7 @@ use uuid::Uuid;
 use crate::mcp::resources::ServerContext;
 
 /// The page's template, embedded at compile time.
-const LEGAL_ACCEPT_TEMPLATE: &str =
-    include_str!("../../../templates/messaging_legal_accept.html");
+const LEGAL_ACCEPT_TEMPLATE: &str = include_str!("../../../templates/messaging_legal_accept.html");
 
 /// The query the card's link carries.
 #[derive(Deserialize)]
@@ -90,10 +89,18 @@ pub(super) async fn legal_accept_page(
 ) -> Response {
     let strings = &resources.mcp.messaging_strings_registry;
     let Some(token) = query.token.filter(|token| !token.is_empty()) else {
-        return render(strings, None, &PageState::Error(KEY_HOSTED_ERROR_MISSING_TOKEN));
+        return render(
+            strings,
+            None,
+            &PageState::Error(KEY_HOSTED_ERROR_MISSING_TOKEN),
+        );
     };
     let Some(user) = token_account(&resources, &token).await else {
-        return render(strings, None, &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK));
+        return render(
+            strings,
+            None,
+            &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK),
+        );
     };
     let locale = Some(user.locale.as_str());
     match resources
@@ -115,7 +122,11 @@ pub(super) async fn legal_accept_page(
         ),
         Err(e) => {
             error!(user_id = %user.id, "Terms page could not read the acceptance: {e}");
-            render(strings, locale, &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK))
+            render(
+                strings,
+                locale,
+                &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK),
+            )
         }
     }
 }
@@ -128,7 +139,11 @@ pub(super) async fn legal_accept_submit(
 ) -> Response {
     let strings = &resources.mcp.messaging_strings_registry;
     let Some(user) = token_account(&resources, &form.token).await else {
-        return render(strings, None, &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK));
+        return render(
+            strings,
+            None,
+            &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK),
+        );
     };
     let locale = user.locale.clone();
     let repos = &resources.common.repos;
@@ -136,7 +151,11 @@ pub(super) async fn legal_accept_submit(
         Ok(status) => status,
         Err(e) => {
             error!(user_id = %user.id, "Terms page could not read the acceptance: {e}");
-            return render(strings, Some(&locale), &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK));
+            return render(
+                strings,
+                Some(&locale),
+                &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK),
+            );
         }
     };
     let ticked = form.legal_accept.as_deref() == Some("yes");
@@ -179,7 +198,11 @@ pub(super) async fn legal_accept_submit(
     .await
     {
         error!(user_id = %user.id, "Terms acceptance on the messaging page not recorded: {e}");
-        return render(strings, Some(&locale), &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK));
+        return render(
+            strings,
+            Some(&locale),
+            &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK),
+        );
     }
     info!(user_id = %user.id, "Legal acceptance recorded on the messaging page");
     render(strings, Some(&locale), &PageState::Done)

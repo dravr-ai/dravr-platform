@@ -13,9 +13,9 @@
 mod config;
 /// Connecting a web coaching group to a group chat: status, connect code, disconnect (carnet#1683).
 mod group_connect;
-pub(crate) mod linking;
 /// The hosted accept page the Terms card links to (carnet#1081).
 mod legal_accept;
+pub(crate) mod linking;
 /// Notification doors: each person's door per room, and the room's sheet (carnet#1860).
 mod notification_doors;
 /// The channels a tenant's people can link — Getting started's chat-app row reads it too.

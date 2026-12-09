@@ -32,14 +32,13 @@ mod legal_gate_messaging_tests {
         KEY_LEGAL_CARD_TITLE,
     };
     use pierre_core::constants::legal::{PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION};
+    use pierre_core::html::escape_html_attribute;
     use pierre_core::models::groups::GroupRespondMode;
     use pierre_core::models::messaging::{MessageContent, OutgoingMessage};
     use pierre_core::models::{LegalAcceptanceSource, LegalAcceptanceSurface};
     use pierre_database::backends::{CreateChannelLinkParams, MessagingRepository};
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
-    use pierre_middleware::provider_link_token::{
-        mint_legal_accept_link_token, LEGAL_ACCEPT_PATH,
-    };
+    use pierre_middleware::provider_link_token::{mint_legal_accept_link_token, LEGAL_ACCEPT_PATH};
     use serial_test::serial;
     use tokio::time::sleep;
     use uuid::Uuid;
@@ -123,6 +122,12 @@ mod legal_gate_messaging_tests {
         e2e.resources.mcp.messaging_strings_registry.get(key, "fr")
     }
 
+    /// A catalogue string as the hosted page renders it: escaped, so a French
+    /// apostrophe reads `&#x27;` in the HTML.
+    fn on_page(e2e: &CommandE2e, key: &str) -> String {
+        escape_html_attribute(&catalogue(e2e, key))
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     #[serial]
     async fn an_owing_athletes_dm_gets_the_terms_card_and_never_the_agent() {
@@ -139,7 +144,11 @@ mod legal_gate_messaging_tests {
             panic!("bug: a DM gets the Terms card: {reply:?}");
         };
         assert_eq!(*title, catalogue(&e2e, KEY_LEGAL_CARD_TITLE));
-        assert_eq!(actions.len(), 1, "bug: the card has one button: {actions:?}");
+        assert_eq!(
+            actions.len(),
+            1,
+            "bug: the card has one button: {actions:?}"
+        );
         assert_eq!(actions[0].label, catalogue(&e2e, KEY_LEGAL_CARD_BUTTON));
         assert_eq!(actions[0].action_type, "url");
         assert!(
@@ -167,8 +176,15 @@ mod legal_gate_messaging_tests {
         let member = owing_member(&e2e, "91002").await;
 
         // Addressed in a group that answers mentions: the line, no link.
-        let room = RoomE2e::bind_room(Arc::clone(&e2e), -1_009_100, GroupRespondMode::Mentions, &owner).await;
-        room.add_member(&member, pierre_core::models::groups::GroupRole::Member).await;
+        let room = RoomE2e::bind_room(
+            Arc::clone(&e2e),
+            -1_009_100,
+            GroupRespondMode::Mentions,
+            &owner,
+        )
+        .await;
+        room.add_member(&member, pierre_core::models::groups::GroupRole::Member)
+            .await;
         room.send_room_addressed(&member, "how was my ride?").await;
         let mut group_reply = None;
         for _ in 0..50 {
@@ -263,14 +279,14 @@ mod legal_gate_messaging_tests {
 
         // An unticked box is asked again and records nothing.
         let (_, html) = agree(&e2e, &token, false).await;
-        assert!(html.contains(&catalogue(&e2e, KEY_HOSTED_LEGAL_ACCEPT_REQUIRED)));
+        assert!(html.contains(&on_page(&e2e, KEY_HOSTED_LEGAL_ACCEPT_REQUIRED)));
         assert!(receipts(&e2e.resources, member.user_id).await.is_empty());
 
         // The ticked box records one receipt from the messaging page.
         let (status, html) = agree(&e2e, &token, true).await;
         assert_eq!(status, StatusCode::OK);
         assert!(
-            html.contains(&catalogue(&e2e, KEY_HOSTED_LEGAL_ACCEPT_DONE_TITLE)),
+            html.contains(&on_page(&e2e, KEY_HOSTED_LEGAL_ACCEPT_DONE_TITLE)),
             "bug: the agreement shows the done page: {html}"
         );
         let user = e2e
@@ -294,7 +310,7 @@ mod legal_gate_messaging_tests {
 
         // The same page posted again records nothing more and says done.
         let (_, html) = agree(&e2e, &token, true).await;
-        assert!(html.contains(&catalogue(&e2e, KEY_HOSTED_LEGAL_ACCEPT_DONE_TITLE)));
+        assert!(html.contains(&on_page(&e2e, KEY_HOSTED_LEGAL_ACCEPT_DONE_TITLE)));
         assert_eq!(receipts(&e2e.resources, member.user_id).await.len(), 1);
 
         // The next turn reaches the agent.
@@ -311,7 +327,7 @@ mod legal_gate_messaging_tests {
         let e2e = start().await;
         let (status, html) = page(&e2e, "not-a-token").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(html.contains(&catalogue(&e2e, KEY_HOSTED_ERROR_INVALID_LINK)));
+        assert!(html.contains(&on_page(&e2e, KEY_HOSTED_ERROR_INVALID_LINK)));
         assert!(!html.contains(r#"name="legal_accept""#));
     }
 }
