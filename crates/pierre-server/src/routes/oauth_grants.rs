@@ -47,7 +47,7 @@ use pierre_core::models::{
     ChildGrant, GrantActor, GrantEvent, HostProfileBasis, OAuthClientGrant, OAuthGrantEvent,
     OAuthStandingPolicy, AGENT_WRITE_SCOPE,
 };
-use pierre_middleware::extract_auth_from_headers;
+use pierre_middleware::{extract_auth_from_headers, extract_auth_owing_terms};
 use pierre_runtime_context::require_tenant;
 
 /// One connected MCP OAuth client in the caller's "connected apps" list.
@@ -221,12 +221,15 @@ async fn handle_list_grants(
 }
 
 /// `DELETE /api/me/oauth-grants/{id}` — revoke one of the caller's grants.
+///
+/// Reached by an account that owes the legal acceptance (carnet#1081): an
+/// athlete can always take an application's access back.
 async fn handle_revoke_grant(
     State(resources): State<Arc<ServerContext>>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Response, AppError> {
-    let auth = extract_auth_from_headers(&headers, &resources).await?;
+    let auth = extract_auth_owing_terms(&headers, &resources).await?;
     // The tenant a grant is keyed under: the one the session names when the
     // account still belongs to it, otherwise the account's first, which is how
     // the consent flow keys a grant whose session names none.

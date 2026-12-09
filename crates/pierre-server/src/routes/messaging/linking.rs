@@ -43,7 +43,7 @@ use link_account::resolve_user_from_form;
 use oauth_link::{complete_oauth_link, pending_oauth_link, require_starter, signed_in_account};
 use pierre_auth::auth::AuthResult;
 use pierre_core::errors::AppError;
-use pierre_middleware::{extract_auth_from_headers, PeerAddress};
+use pierre_middleware::{extract_auth_from_headers, extract_auth_owing_terms, PeerAddress};
 use pierre_runtime_context::{resolve_tenant, tenant::require, TenantMode};
 
 /// Length of the cryptographically random linking code
@@ -377,6 +377,7 @@ pub(crate) async fn list_channel_links(
 /// DELETE /api/messaging/links/:channel
 ///
 /// Unlinks a channel for the authenticated user.
+/// Reached by an account that owes the legal acceptance (carnet#1081).
 ///
 /// Authorized the way [`list_channel_links`] is: by `user_id = auth.user_id`,
 /// across the tenants that hold the caller's links. Every link of this channel
@@ -389,7 +390,7 @@ pub(crate) async fn delete_channel_link(
     Path(channel): Path<String>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, AppError> {
-    let auth = extract_auth_from_headers(&headers, &resources).await?;
+    let auth = extract_auth_owing_terms(&headers, &resources).await?;
     let user_id = auth.user_id.to_string();
 
     let channel_type = ChannelType::from_str(&channel)

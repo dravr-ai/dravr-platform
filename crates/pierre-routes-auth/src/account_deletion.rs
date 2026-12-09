@@ -105,6 +105,8 @@ pub(crate) struct AccountDeletionPreview {
 /// does (carnet#1589); the deletion refuses the platform's last active
 /// admin. Refused to an admin's support session when `deleting` names the
 /// deletion.
+/// Reached by an account that owes the legal acceptance (carnet#1081): a
+/// person who does not agree can always leave.
 async fn session_user(
     resources: &AuthRoutesContext,
     headers: &HeaderMap,
@@ -112,7 +114,7 @@ async fn session_user(
 ) -> AppResult<User> {
     let auth = resources
         .auth_middleware
-        .authenticate_request_with_headers(headers)
+        .authenticate_request_owing_terms(headers)
         .await?;
     // An admin deletes an account from the admin console, where it is
     // audited as theirs, never by acting as its owner (carnet#1634).

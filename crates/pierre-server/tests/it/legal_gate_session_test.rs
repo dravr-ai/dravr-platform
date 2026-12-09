@@ -1,0 +1,520 @@
+// ABOUTME: The legal gate on Dravr's own sessions: an owing account's cookie or Bearer session is refused 403 and kept
+// ABOUTME: The routes an owing account must still reach pass, a support session passes, pending and suspended keep their codes (carnet#1081)
+//
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(missing_docs)]
+
+//! # The legal gate on first-party sessions
+//!
+//! An account with no acceptance of the Terms of Service and the Privacy
+//! Policy in force is refused on its own session, the web app's cookie or the
+//! iOS app's Bearer, with `403 LegalAcceptanceRequired` naming the action and
+//! where to accept. The session is kept: a 401 would sign the app out, and
+//! the app answers the 403 with its accept screen.
+//!
+//! An owing account still reaches its session (which carries `legal`), its
+//! data rights, its language and analytics consent, the revocation of an
+//! application's access, a channel unlink and sign-out. An admin's support
+//! session is not gated, and a pending or suspended account is named for its
+//! state first.
+
+use crate::common;
+use crate::helpers::impersonation::impersonation_of;
+use crate::legal_gate::{
+    accept_url, accepting_athlete, active_just_now, backdate_last_active, owing_athlete,
+    server_with_web_app, Athlete, NOTICE_OPEN, NOTICE_OVER,
+};
+
+use std::sync::Arc;
+
+use axum::body::{to_bytes, Body};
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE};
+use axum::http::{HeaderMap, HeaderValue, Method, Request};
+use pierre_auth::oauth2_server::first_party::MOBILE_CLIENT_ID;
+use pierre_auth::security::cookies::auth_cookie_name;
+use pierre_core::errors::ErrorCode;
+use pierre_core::models::{LegalRequirement, UserStatus, LEGAL_ACCEPTANCE_ACTION};
+use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
+use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_middleware::auth::McpAuthMiddleware;
+use serde_json::{json, Value};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+/// A gated chat route behind the `AuthenticatedUser` extractor, and a gated
+/// route that authenticates its headers itself (cookie first).
+const GATED: [&str; 2] = ["/api/chat/conversations", "/api/user/stats"];
+
+/// How a request presents the session.
+#[derive(Clone, Copy, Debug)]
+enum Presented {
+    /// `Authorization: Bearer`, as the iOS app sends it.
+    Bearer,
+    /// The web app's httpOnly cookie alone, no `Authorization` header.
+    Cookie,
+}
+
+/// What a request was answered with.
+struct Answer {
+    status: u16,
+    body: Value,
+}
+
+async fn send(resources: &Arc<ServerContext>, request: Request<Body>) -> Answer {
+    let response = ProviderToolRouter::build_http_app(resources)
+        .oneshot(request)
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    Answer {
+        status,
+        body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    }
+}
+
+/// `method uri` with `body`, the session `token` presented as `presented`.
+async fn call(
+    resources: &Arc<ServerContext>,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+    token: &str,
+    presented: Presented,
+) -> Answer {
+    let mut request = Request::builder().method(method).uri(uri);
+    request = match presented {
+        Presented::Bearer => request.header(AUTHORIZATION, format!("Bearer {token}")),
+        Presented::Cookie => request.header(COOKIE, format!("{}={token}", auth_cookie_name())),
+    };
+    let request = match body {
+        Some(body) => request
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string())),
+        None => request.body(Body::empty()),
+    }
+    .unwrap();
+    send(resources, request).await
+}
+
+/// The athlete's first-party session token.
+async fn session(resources: &Arc<ServerContext>, athlete: &Athlete) -> String {
+    common::generate_test_token(resources, &athlete.user).await
+}
+
+/// Assert `answer` is the legal refusal: 403, its code, the action, the
+/// requirement and where to accept.
+fn assert_legal_refusal(resources: &ServerContext, answer: &Answer, what: &str) {
+    assert_eq!(
+        answer.status, 403,
+        "bug: {what}: an owing account's session is refused with 403, never a 401 that signs the app out: {}",
+        answer.body
+    );
+    assert_eq!(
+        answer.body["code"], "LegalAcceptanceRequired",
+        "bug: {what}: the refusal names what the account owes: {}",
+        answer.body
+    );
+    let details = &answer.body["details"];
+    assert_eq!(
+        details["action"], LEGAL_ACCEPTANCE_ACTION,
+        "bug: {what}: the refusal names the action the app answers: {}",
+        answer.body
+    );
+    assert_eq!(
+        details["required"]["terms_version"],
+        LegalRequirement::CURRENT.terms_version,
+        "bug: {what}: the refusal names the versions to accept: {}",
+        answer.body
+    );
+    assert_eq!(
+        details["accept_url"],
+        accept_url(resources),
+        "bug: {what}: the refusal names where to accept: {}",
+        answer.body
+    );
+}
+
+#[tokio::test]
+async fn an_owing_session_is_refused_with_where_to_accept_and_kept() {
+    let resources = server_with_web_app().await;
+    let athlete = owing_athlete(&resources, "session-refused").await;
+    let token = session(&resources, &athlete).await;
+
+    for presented in [Presented::Bearer, Presented::Cookie] {
+        for uri in GATED {
+            let answer = call(&resources, Method::GET, uri, None, &token, presented).await;
+            assert_legal_refusal(&resources, &answer, &format!("GET {uri} by {presented:?}"));
+        }
+
+        // The session is kept: it still reads itself, carrying what it owes.
+        let restored = call(
+            &resources,
+            Method::GET,
+            "/api/auth/session",
+            None,
+            &token,
+            presented,
+        )
+        .await;
+        assert_eq!(
+            restored.status, 200,
+            "bug: an owing account restores its session by {presented:?}: {}",
+            restored.body
+        );
+        assert_eq!(
+            restored.body["user"]["legal"]["blocking"], true,
+            "bug: the session says the account is held, which the accept screen reads: {}",
+            restored.body
+        );
+    }
+
+    // Once accepted, the same session is served.
+    pierre_test_support::account::accept_current_terms(&resources.common.repos, athlete.user.id)
+        .await
+        .unwrap();
+    for presented in [Presented::Bearer, Presented::Cookie] {
+        for uri in GATED {
+            let answer = call(&resources, Method::GET, uri, None, &token, presented).await;
+            assert_eq!(
+                answer.status, 200,
+                "bug: GET {uri} by {presented:?} is served once the account accepted: {}",
+                answer.body
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_refused_session_still_counts_as_activity() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = owing_athlete(&resources, "session-activity").await;
+    let token = session(&resources, &athlete).await;
+
+    backdate_last_active(&resources, athlete.user.id).await;
+    assert!(
+        !active_just_now(&resources, athlete.user.id).await,
+        "test setup: last_active is a month old"
+    );
+    let answer = call(
+        &resources,
+        Method::GET,
+        GATED[0],
+        None,
+        &token,
+        Presented::Bearer,
+    )
+    .await;
+    assert_eq!(answer.status, 403, "test setup: {}", answer.body);
+    assert!(
+        active_just_now(&resources, athlete.user.id).await,
+        "bug: a session refused for the terms is a person at the accept screen, not an idle seat"
+    );
+}
+
+#[tokio::test]
+async fn a_cookie_alone_answers_the_accounts_state_never_a_401() {
+    // The web app sends the cookie alone. A refusal of it that fell through
+    // to the missing Authorization header answered 401, which signs the
+    // athlete out of a good session (carnet#1081 critique #1): true for a
+    // pending or suspended account before the legal gate, too.
+    let resources = server_with_web_app().await;
+    let cases = [
+        (None, "LegalAcceptanceRequired"),
+        (Some(UserStatus::Pending), "AccountPending"),
+        (Some(UserStatus::Suspended), "AccountSuspended"),
+    ];
+    for (status, code) in cases {
+        let athlete = owing_athlete(&resources, "cookie-alone").await;
+        if let Some(status) = status {
+            resources
+                .common
+                .repos
+                .users
+                .update_status(athlete.user.id, status, None)
+                .await
+                .unwrap();
+        }
+        let token = session(&resources, &athlete).await;
+        for uri in GATED {
+            let answer = call(
+                &resources,
+                Method::GET,
+                uri,
+                None,
+                &token,
+                Presented::Cookie,
+            )
+            .await;
+            assert_eq!(
+                answer.status, 403,
+                "bug: GET {uri} by cookie alone for {status:?}: the account's state is the answer, not a 401: {}",
+                answer.body
+            );
+            assert_eq!(
+                answer.body["code"], code,
+                "bug: GET {uri} by cookie alone for {status:?}: named as itself: {}",
+                answer.body
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_route_an_owing_account_must_reach_passes() {
+    let resources = server_with_web_app().await;
+    let athlete = owing_athlete(&resources, "session-exempt").await;
+    let token = session(&resources, &athlete).await;
+    let grant = Uuid::new_v4();
+
+    let routes: Vec<(Method, String, Option<Value>)> = vec![
+        (Method::GET, "/api/auth/session".to_owned(), None),
+        (
+            Method::PUT,
+            "/api/user/locale".to_owned(),
+            Some(json!({"locale": "fr"})),
+        ),
+        (
+            Method::PUT,
+            "/api/user/analytics-consent".to_owned(),
+            Some(json!({"enabled": false})),
+        ),
+        (
+            Method::PUT,
+            "/api/user/analytics-consent".to_owned(),
+            Some(json!({"enabled": true})),
+        ),
+        (Method::GET, "/api/user/account-deletion".to_owned(), None),
+        (Method::GET, "/api/user/export".to_owned(), None),
+        (Method::GET, "/api/user/export/originals".to_owned(), None),
+        (
+            Method::GET,
+            "/api/user/data-access-requests".to_owned(),
+            None,
+        ),
+        (
+            Method::DELETE,
+            format!("/api/me/oauth-grants/{grant}"),
+            None,
+        ),
+        (
+            Method::DELETE,
+            "/api/messaging/links/telegram".to_owned(),
+            None,
+        ),
+        (Method::POST, "/api/auth/logout".to_owned(), None),
+    ];
+    for (method, uri, body) in routes {
+        let answer = call(
+            &resources,
+            method.clone(),
+            &uri,
+            body,
+            &token,
+            Presented::Bearer,
+        )
+        .await;
+        assert!(
+            answer.status != 401 && answer.status != 403,
+            "bug: {method} {uri} is reached by an owing account's session: {} {}",
+            answer.status,
+            answer.body
+        );
+    }
+
+    // Read-only exempt routes by the web app's cookie alone (a cookie write
+    // also needs its CSRF token, which is not what this pins).
+    for uri in [
+        "/api/auth/session",
+        "/api/user/account-deletion",
+        "/api/user/data-access-requests",
+    ] {
+        let answer = call(
+            &resources,
+            Method::GET,
+            uri,
+            None,
+            &token,
+            Presented::Cookie,
+        )
+        .await;
+        assert!(
+            answer.status != 401 && answer.status != 403,
+            "bug: GET {uri} by cookie is reached by an owing account: {} {}",
+            answer.status,
+            answer.body
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_exempt_route_still_names_a_pending_or_suspended_account() {
+    for (status, code) in [
+        (UserStatus::Pending, "AccountPending"),
+        (UserStatus::Suspended, "AccountSuspended"),
+    ] {
+        let resources = common::create_test_server_resources().await.unwrap();
+        let athlete = owing_athlete(&resources, "exempt-status").await;
+        resources
+            .common
+            .repos
+            .users
+            .update_status(athlete.user.id, status, None)
+            .await
+            .unwrap();
+        let token = session(&resources, &athlete).await;
+        for uri in ["/api/auth/session", "/api/user/data-access-requests"] {
+            let answer = call(
+                &resources,
+                Method::GET,
+                uri,
+                None,
+                &token,
+                Presented::Bearer,
+            )
+            .await;
+            assert_eq!(
+                answer.status, 403,
+                "bug: GET {uri}: the exemption lifts the legal gate, never the status: {}",
+                answer.body
+            );
+            assert_eq!(
+                answer.body["code"], code,
+                "bug: GET {uri}: the account is named for its state: {}",
+                answer.body
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_admins_support_session_is_not_gated() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = owing_athlete(&resources, "support-session").await;
+    let own = format!("Bearer {}", session(&resources, &athlete).await);
+    let support = impersonation_of(&resources, &own).await;
+    let token = support.trim_start_matches("Bearer ");
+
+    let answer = call(
+        &resources,
+        Method::GET,
+        GATED[0],
+        None,
+        token,
+        Presented::Bearer,
+    )
+    .await;
+    assert_eq!(
+        answer.status, 200,
+        "bug: an admin cannot accept for the athlete, so a support session is not gated: {}",
+        answer.body
+    );
+    let answer = call(
+        &resources,
+        Method::GET,
+        GATED[0],
+        None,
+        &own["Bearer ".len()..],
+        Presented::Bearer,
+    )
+    .await;
+    assert_eq!(
+        answer.status, 403,
+        "test setup: the athlete's own session is gated: {}",
+        answer.body
+    );
+}
+
+#[tokio::test]
+async fn the_first_party_refresh_keeps_the_session_and_carries_legal() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = owing_athlete(&resources, "session-refresh").await;
+    let presented = resources
+        .account_service()
+        .issue_refresh_token(
+            athlete.user.id,
+            Some(athlete.tenant_id.to_string()),
+            MOBILE_CLIENT_ID.to_owned(),
+        )
+        .await
+        .unwrap();
+
+    let request = Request::post("/oauth/token")
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(format!(
+            "grant_type=refresh_token&refresh_token={presented}"
+        )))
+        .unwrap();
+    let answer = send(&resources, request).await;
+    assert_eq!(
+        answer.status, 200,
+        "bug: Dravr's own app renews its session while the account owes, never signed out: {}",
+        answer.body
+    );
+    assert_eq!(
+        answer.body["user"]["legal"]["blocking"], true,
+        "bug: the renewed session says the account is held, which the app's accept screen reads: {}",
+        answer.body
+    );
+}
+
+/// The web app's cookie alone, as headers.
+fn cookie_headers(token: &str) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        COOKIE,
+        HeaderValue::from_str(&format!("{}={token}", auth_cookie_name())).unwrap(),
+    );
+    headers
+}
+
+/// The middleware the server builds, holding accounts to `required`.
+fn gate_under(resources: &ServerContext, required: LegalRequirement) -> McpAuthMiddleware {
+    McpAuthMiddleware::new(
+        (*resources.auth.auth_manager).clone(),
+        Arc::clone(&resources.common.repos),
+        Arc::clone(&resources.auth.jwks_manager),
+        accept_url(resources),
+    )
+    .with_legal_requirement(required)
+}
+
+#[tokio::test]
+async fn a_session_is_served_inside_the_notice_window_and_refused_after() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    // Accepted the versions in force today, which a bump makes the previous pair.
+    let athlete = accepting_athlete(&resources, "session-window").await;
+    let token = session(&resources, &athlete).await;
+    let headers = cookie_headers(&token);
+    let bearer = format!("Bearer {token}");
+
+    let open = gate_under(&resources, NOTICE_OPEN);
+    open.authenticate_request_with_headers(&headers)
+        .await
+        .expect("inside the notice the web app's session is served");
+    open.authenticate_request(Some(&bearer))
+        .await
+        .expect("inside the notice the iOS app's session is served");
+
+    let over = gate_under(&resources, NOTICE_OVER);
+    for refused in [
+        over.authenticate_request_with_headers(&headers)
+            .await
+            .expect_err("past effective_at the cookie session is refused"),
+        over.authenticate_request(Some(&bearer))
+            .await
+            .expect_err("past effective_at the Bearer session is refused"),
+    ] {
+        assert_eq!(
+            refused.code,
+            ErrorCode::LegalAcceptanceRequired,
+            "bug: a session with no acceptance in force is refused for the Terms: {refused}"
+        );
+    }
+    over.authenticate_request_owing_terms(&headers)
+        .await
+        .expect("past effective_at the session still reaches an exempt route");
+}

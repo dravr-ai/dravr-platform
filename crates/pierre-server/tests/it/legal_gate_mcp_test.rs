@@ -7,7 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
-//! # The legal gate on third-party credentials (stage 1)
+//! # The legal gate on third-party credentials
 //!
 //! An account with no acceptance of the Terms of Service and the Privacy
 //! Policy in force is refused on the credentials a third-party client holds:
@@ -19,8 +19,9 @@
 //!   API key: a 403 `LegalAcceptanceRequired` naming the web app, where the
 //!   person accepts.
 //!
-//! Dravr's own sessions are not gated in stage 1, and a refused request
-//! still counts as activity for the Strava seat reclaimer.
+//! Dravr's own sessions are gated too, with a 403 that keeps the session
+//! (`legal_gate_session_test`), and a refused request still counts as
+//! activity for the Strava seat reclaimer.
 
 use crate::common;
 use crate::legal_gate::{
@@ -251,7 +252,7 @@ async fn every_third_party_credential_passes_once_the_account_accepted() {
 }
 
 #[tokio::test]
-async fn dravr_own_session_is_not_gated_in_stage_one() {
+async fn dravr_own_session_is_refused_with_403_and_never_sent_to_reauthorize() {
     let resources = common::create_test_server_resources().await.unwrap();
     let athlete = owing_athlete(&resources, "mcp-boundary").await;
 
@@ -261,8 +262,23 @@ async fn dravr_own_session_is_not_gated_in_stage_one() {
     );
     let answer = get(&resources, "/api/chat/conversations", &session).await;
     assert_eq!(
-        answer.status, 200,
-        "bug: a first-party session is gated in stage 3, not before: {}",
+        answer.status, 403,
+        "bug: an owing account's own session is refused with 403, which keeps it: {}",
+        answer.body
+    );
+    assert!(
+        answer.challenge.is_none(),
+        "bug: the app keeps its session and shows its accept screen; no challenge sends it to re-authorize: {:?}",
+        answer.challenge
+    );
+    assert_eq!(
+        answer.body["code"], "LegalAcceptanceRequired",
+        "bug: the refusal names what the account owes: {}",
+        answer.body
+    );
+    assert!(
+        answer.body["details"].get("reauthorize").is_none(),
+        "bug: a session is never marked to re-authorize: {}",
         answer.body
     );
 }

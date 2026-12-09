@@ -26,16 +26,23 @@ pub enum ScopedDoor {
     A2a,
 }
 
-/// The credential a valid JWT is under `policy`: a first-party session, or a
-/// delegated grant at the door it was presented to.
+/// The credential a valid JWT is under `policy`: a first-party session,
+/// exempt from the legal gate on a route an owing account must still reach
+/// or as an admin's support session, or a delegated grant at the door it was
+/// presented to.
 ///
 /// A delegated grant never passes a path that reads no scope, and a session
-/// never passes a scoped one ([`super::policy_admits`]), so the session arm
-/// is the only one a direct path reaches.
+/// never passes a scoped one ([`super::policy_admits`]), so the session arms
+/// are the only ones a direct path reaches. The support session is the
+/// admin's, already found live ([`McpAuthMiddleware::live_impersonation`]):
+/// the athlete it acts for accepts for themselves, never the admin for them.
 pub(super) fn credential_of(claims: &Claims, policy: GrantPolicy<'_>) -> Credential {
+    let session = claims.is_session();
     match policy {
-        _ if claims.is_session() => Credential::Session,
-        GrantPolicy::DirectOnly => Credential::Session,
+        _ if session && claims.impersonation_session_id.is_some() => Credential::ExemptSession,
+        GrantPolicy::DirectOwingTerms if session => Credential::ExemptSession,
+        GrantPolicy::DirectOnly | GrantPolicy::DirectOwingTerms => Credential::Session,
+        _ if session => Credential::Session,
         GrantPolicy::ScopesEnforced {
             door: ScopedDoor::Mcp,
             ..

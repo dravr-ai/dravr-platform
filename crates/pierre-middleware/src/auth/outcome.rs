@@ -6,7 +6,7 @@
 
 use pierre_auth::auth::AuthResult;
 use pierre_auth::rate_limiting::RequestBudget;
-use pierre_core::errors::AppError;
+use pierre_core::errors::{AppError, ErrorCode};
 use uuid::Uuid;
 
 use crate::rate_limiting::report_request_budget;
@@ -45,6 +45,24 @@ impl Refused {
             Self::OverBudget { error, .. }
             | Self::Failed { error, .. }
             | Self::Dpop { error, .. } => error,
+        }
+    }
+
+    /// Whether this refusal of the only credential presented is the
+    /// request's answer: a spent budget, or an account refused for its
+    /// state (pending, suspended, owing the legal acceptance). Falling
+    /// through to a missing `Authorization` header would turn it into a 401,
+    /// which signs the web app out of a session that is good.
+    pub(super) fn answers_alone(&self) -> bool {
+        match self {
+            Self::OverBudget { .. } => true,
+            Self::Failed { error, .. } => matches!(
+                error.code,
+                ErrorCode::AccountPending
+                    | ErrorCode::AccountSuspended
+                    | ErrorCode::LegalAcceptanceRequired
+            ),
+            Self::Dpop { .. } => false,
         }
     }
 

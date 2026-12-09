@@ -149,7 +149,9 @@ impl OAuth2AuthorizationServer {
     /// token bound to the A2A resource is not declared dead (its agent is
     /// told at `/a2a` where to accept), nor one bound to the agent-write
     /// resource, whose door the gate does not cover. A session ([`Claims::is_session`]) is
-    /// Dravr's own app, which the gate passes ([`Credential::legal_gated`]).
+    /// Dravr's own app, never told here to re-authorize: its REST calls are
+    /// refused 403 with the session kept, and the app shows its accept
+    /// screen ([`Credential::Session`]).
     async fn owes_legal_acceptance(&self, user: &User, claims: &Claims) -> AppResult<bool> {
         if claims.is_session() {
             return Ok(false);

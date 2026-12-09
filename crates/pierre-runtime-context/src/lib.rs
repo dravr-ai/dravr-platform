@@ -136,6 +136,14 @@ pub trait MiddlewareCtx: Send + Sync + 'static {
     /// checks.
     async fn authenticate_request(&self, auth_header: Option<&str>) -> AppResult<AuthResult>;
 
+    /// [`Self::authenticate_request`] on a route an account that owes the
+    /// legal acceptance must still reach with its session (carnet#1081): a
+    /// first-party session passes the legal gate, never the status check.
+    async fn authenticate_request_owing_terms(
+        &self,
+        auth_header: Option<&str>,
+    ) -> AppResult<AuthResult>;
+
     /// The tronc `allowlist` fetch policy a user-supplied LLM `base_url` (the
     /// `local`/OpenAI-compatible provider) must pass: the host must be on the
     /// admin's list, and an empty list denies every custom `base_url`, closing the

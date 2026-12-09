@@ -57,6 +57,16 @@ impl pierre_runtime_context::MiddlewareCtx for ServerContext {
             .authenticate_request(auth_header)
             .await
     }
+
+    async fn authenticate_request_owing_terms(
+        &self,
+        auth_header: Option<&str>,
+    ) -> AppResult<AuthResult> {
+        self.auth
+            .auth_middleware
+            .authenticate_request_value_owing_terms(auth_header)
+            .await
+    }
 }
 
 impl pierre_runtime_context::BillingCtx for ServerContext {

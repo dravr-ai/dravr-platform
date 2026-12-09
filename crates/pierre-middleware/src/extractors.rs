@@ -99,17 +99,43 @@ pub async fn extract_auth_from_headers<C: MiddlewareCtx>(
     resources
         .authenticate_request(Some(&auth_value))
         .await
-        .map_err(|e| {
-            // A refused delegation is a genuine credential used where it does not
-            // apply: 403, carrying the sentence that says where it does. Folded
-            // into a 401 it would send the application back to re-authenticate
-            // for a token that would be refused again.
-            if e.code == ErrorCode::PermissionDenied {
-                e
-            } else {
-                e.into_auth_refusal("Authentication failed")
-            }
-        })
+        .map_err(rest_refusal)
+}
+
+/// [`extract_auth_from_headers`] on a route an account that owes the legal
+/// acceptance must still reach with its session (carnet#1081): revoking an
+/// application's access, unlinking a chat channel. Its status is still
+/// enforced and an API key still gated; only a first-party session passes
+/// the legal gate.
+///
+/// # Errors
+///
+/// As [`extract_auth_from_headers`], less the legal refusal of a session.
+pub async fn extract_auth_owing_terms<C: MiddlewareCtx>(
+    headers: &HeaderMap,
+    resources: &Arc<C>,
+) -> Result<AuthResult, AppError> {
+    let auth_value = request_credential(headers)
+        .ok_or_else(|| AppError::auth_invalid("Missing authorization header or cookie"))?;
+
+    resources
+        .authenticate_request_owing_terms(Some(&auth_value))
+        .await
+        .map_err(rest_refusal)
+}
+
+/// A REST authentication refusal as the request's answer.
+///
+/// A refused delegation is a genuine credential used where it does not
+/// apply: 403, carrying the sentence that says where it does. Folded into a
+/// 401 it would send the application back to re-authenticate for a token
+/// that would be refused again.
+fn rest_refusal(e: AppError) -> AppError {
+    if e.code == ErrorCode::PermissionDenied {
+        e
+    } else {
+        e.into_auth_refusal("Authentication failed")
+    }
 }
 
 /// The credential a REST request authenticates with, as an `Authorization`

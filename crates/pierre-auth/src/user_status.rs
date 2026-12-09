@@ -31,10 +31,13 @@
 //!   [`AppError::legal_acceptance_required`] (`ErrorCode::LegalAcceptanceRequired`).
 //!
 //! The legal gate covers a credential kind only once the surface it serves
-//! can show the accept screen or name where to accept: today the
-//! third-party credentials, whose client re-authorizes through the hosted
-//! accept page or is told where to accept. Gating another kind is one arm of
-//! [`Credential::legal_gated`].
+//! can show the accept screen or name where to accept: the third-party
+//! credentials, whose client re-authorizes through the hosted accept page or
+//! is told where to accept, and Dravr's own sessions, whose web and iOS apps
+//! keep the session and answer the 403 with their accept screen. A session
+//! on a route an owing account must still reach, and an admin's support
+//! session, pass ([`Credential::ExemptSession`]). Gating another kind is one
+//! arm of [`Credential::legal_gated`].
 //!
 //! Renewing a grant reads the account's status before what it owes, as
 //! admission does: a pending or suspended account is never sent to
@@ -83,8 +86,13 @@ pub fn enforce_user_status(status: UserStatus) -> AppResult<()> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Credential {
     /// A first-party session: Dravr's own web or iOS app, its cookie or its
-    /// bearer, an impersonation included.
+    /// bearer.
     Session,
+    /// A first-party session the legal gate lets through: on a route an
+    /// account owing the acceptance must still reach (reading its session,
+    /// its data rights, its language, leaving), or an admin's support
+    /// session, which cannot accept for the athlete.
+    ExemptSession,
     /// A delegated OAuth access token a third-party client presents to
     /// `/mcp`.
     McpGrant,
@@ -112,18 +120,21 @@ impl Credential {
     /// accept: an MCP client re-authorizes through the hosted accept page; an
     /// A2A agent's, a key's or a personal token's refusal names the web app,
     /// where the person accepts and the same credential works again. Dravr's
-    /// own sessions, messaging and agent-write pass: their surfaces have no
-    /// way to send a refused person to accept, so a refusal there would
-    /// strand them.
+    /// own sessions too: the web and iOS apps keep the session on the 403 and
+    /// show their accept screen. An exempt session, messaging and agent-write
+    /// pass: an exempt route is how an owing account accepts, reads its
+    /// rights or leaves, and the other surfaces have no way to send a refused
+    /// person to accept, so a refusal there would strand them.
     #[must_use]
     pub const fn legal_gated(self) -> bool {
         match self {
-            Self::McpGrant
+            Self::Session
+            | Self::McpGrant
             | Self::A2aGrant
             | Self::McpToken
             | Self::ApiKey
             | Self::RefreshGrant => true,
-            Self::Session | Self::ChannelLink | Self::AgentWrite => false,
+            Self::ExemptSession | Self::ChannelLink | Self::AgentWrite => false,
         }
     }
 
@@ -282,8 +293,9 @@ mod tests {
     }
 
     #[test]
-    fn stage_one_gates_third_party_credentials_only() {
+    fn sessions_and_third_party_credentials_are_gated() {
         for gated in [
+            Credential::Session,
             Credential::McpGrant,
             Credential::A2aGrant,
             Credential::McpToken,
@@ -293,7 +305,7 @@ mod tests {
             assert!(gated.legal_gated(), "bug: {gated:?} must be gated");
         }
         for open in [
-            Credential::Session,
+            Credential::ExemptSession,
             Credential::ChannelLink,
             Credential::AgentWrite,
         ] {
@@ -313,6 +325,7 @@ mod tests {
             );
         }
         for told in [
+            Credential::Session,
             Credential::A2aGrant,
             Credential::McpToken,
             Credential::ApiKey,

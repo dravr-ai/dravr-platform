@@ -4,8 +4,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-use axum::http::header::AUTHORIZATION;
-use axum::http::HeaderMap;
 use dravr_tronc::dates::Timestamp;
 use futures_util::future::BoxFuture;
 use pierre_auth::activity;
@@ -17,7 +15,6 @@ use pierre_auth::oauth2_server::grant_standing::GrantStandings;
 use pierre_auth::rate_limiting::{
     api_key_window_start, calculate_api_key_rate_limit, calculate_jwt_rate_limit,
 };
-use pierre_auth::security::cookies::{auth_cookie_name, get_cookie_value};
 use pierre_auth::user_status::{Credential, LegalGate};
 use pierre_core::auth_header::{is_api_key_format, is_user_mcp_token_format};
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
@@ -41,6 +38,8 @@ mod agent_write;
 mod dpop_binding;
 /// The consent grant a delegated token is admitted under, and its ceiling
 mod grant;
+/// The REST doors over a request's headers: the web cookie, then `Authorization`
+mod headers;
 mod impersonation;
 /// The account admission gate a request's owner passes, by credential
 mod legal;
@@ -72,6 +71,10 @@ enum GrantPolicy<'a> {
     /// The athlete's own credential only: a session, an API key. A delegated
     /// grant is refused with 403.
     DirectOnly,
+    /// As [`Self::DirectOnly`], on a route an account that owes the legal
+    /// acceptance must still reach ([`legal::credential_of`]): its session
+    /// passes the legal gate, never its status.
+    DirectOwingTerms,
     /// A delegated grant, because the caller enforces its scopes — and never
     /// a first-party session token, which is the app's credential, not an
     /// integration's (carnet#768).
@@ -136,7 +139,7 @@ fn policy_admits(
 ) -> Result<(), Refused> {
     let is_session = claims.is_session();
     match policy {
-        GrantPolicy::DirectOnly if !is_session => {
+        GrantPolicy::DirectOnly | GrantPolicy::DirectOwingTerms if !is_session => {
             warn!(
                 user_id = %user_id,
                 granted = %OAuthScope::render_granted(scopes),
@@ -171,7 +174,9 @@ fn policy_admits(
                 "token_kind_unauthorized: an agent_write token is accepted only by the agent-write endpoint",
             )));
         }
-        GrantPolicy::DirectOnly | GrantPolicy::ScopesEnforced { .. } => {}
+        GrantPolicy::DirectOnly
+        | GrantPolicy::DirectOwingTerms
+        | GrantPolicy::ScopesEnforced { .. } => {}
     }
     Ok(())
 }
@@ -282,83 +287,6 @@ impl McpAuthMiddleware {
     pub fn with_grant_standings(mut self, standings: GrantStandings) -> Self {
         self.grant_standings = Some(standings);
         self
-    }
-
-    /// Authenticate request using headers (supports cookies and Authorization header)
-    ///
-    /// Only the athlete's own credential authenticates here; a delegated OAuth
-    /// grant is refused, as on [`Self::authenticate_request`].
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if:
-    /// - Authentication credentials missing (no cookie or header)
-    /// - The credential is a delegated OAuth grant (403 `PermissionDenied`)
-    /// - JWT token validation fails
-    /// - API key validation fails
-    /// - Database queries fail
-    /// - Rate limit calculations fail
-    /// - User lookup fails
-    #[tracing::instrument(
-        skip(self, headers),
-        fields(
-            auth_method = Empty,
-            user_id = Empty,
-            tenant_id = Empty,
-            impersonator_id = Empty,
-            success = Empty,
-        )
-    )]
-    pub async fn authenticate_request_with_headers(
-        &self,
-        headers: &HeaderMap,
-    ) -> AppResult<AuthResult> {
-        debug!("=== AUTH MIDDLEWARE AUTHENTICATE_REQUEST_WITH_HEADERS START ===");
-
-        // Try cookie authentication first (preferred for web clients)
-        if let Some(jwt_token) = get_cookie_value(headers, &auth_cookie_name()) {
-            debug!("Found JWT in httpOnly cookie, attempting authentication");
-            tracing::Span::current().record("auth_method", "JWT_COOKIE");
-            match self
-                .authenticate_jwt_token(&jwt_token, GrantPolicy::DirectOnly, Presented::BEARER)
-                .await
-            {
-                Ok(admitted) => {
-                    tracing::Span::current().record("success", true);
-                    record_authenticated(&admitted.auth);
-                    info!(
-                        "JWT cookie authentication successful for user: {}",
-                        admitted.auth.user_id
-                    );
-                    return settle(Ok(admitted)).map_err(|refusal| refusal.error);
-                }
-                // A spent budget on the only credential presented is the
-                // answer: falling through would turn it into "missing
-                // authorization header", a 401 that signs the client out.
-                Err(refused @ Refused::OverBudget { .. })
-                    if !headers.contains_key(AUTHORIZATION) =>
-                {
-                    return settle(Err(refused)).map_err(|refusal| refusal.error);
-                }
-                Err(refused) => {
-                    // Cookie auth failed — fall through to Authorization header
-                    // instead of returning immediately. This handles cases where a
-                    // stale/invalid cookie is present alongside a valid header.
-                    // The cookie is superseded and never settled: whatever the
-                    // header's outcome, it is not answered with the cookie's
-                    // budget.
-                    debug!(
-                        "JWT cookie authentication failed ({}), trying Authorization header",
-                        refused.error()
-                    );
-                }
-            }
-        }
-
-        // Fall back to Authorization header for API clients
-        let auth_header = headers.get("authorization").and_then(|h| h.to_str().ok());
-
-        self.authenticate_request(auth_header).await
     }
 
     /// Authenticate a request on a path that reads no scope — every REST route
@@ -688,7 +616,7 @@ impl McpAuthMiddleware {
     /// A2A never reaches here with one: it checks a JWT's signature before
     /// calling the scoped entry point, and a personal MCP token is no JWT.
     async fn authenticate_user_mcp_token(&self, token: &str, policy: GrantPolicy<'_>) -> Checked {
-        if policy == GrantPolicy::DirectOnly {
+        if let GrantPolicy::DirectOnly | GrantPolicy::DirectOwingTerms = policy {
             warn!("Personal MCP token refused on a path that does not enforce scopes");
             return Err(Refused::from(mcp_token_refused()));
         }
@@ -917,7 +845,7 @@ impl McpAuthMiddleware {
             // protected resource also takes a token bound to itself — never one
             // bound to another resource.
             let claims = match policy {
-                GrantPolicy::DirectOnly => self
+                GrantPolicy::DirectOnly | GrantPolicy::DirectOwingTerms => self
                     .auth_manager
                     .validate_token_detailed(token, &self.jwks_manager),
                 GrantPolicy::ScopesEnforced { resources, .. } => self

@@ -505,13 +505,15 @@ pub(crate) struct OwnSession {
 
 /// The signed-in athlete and their session's tenant, refusing every
 /// credential that is not their own first-party session.
+/// Reached by an account that owes the legal acceptance (carnet#1081): its
+/// data rights do not wait on an agreement.
 pub(crate) async fn own_session(
     resources: &AuthRoutesContext,
     headers: &HeaderMap,
 ) -> AppResult<OwnSession> {
     let auth = resources
         .auth_middleware
-        .authenticate_request_with_headers(headers)
+        .authenticate_request_owing_terms(headers)
         .await?;
     let first_party_client = !names_third_party(auth.client_id.as_deref());
     let own_session = matches!(
