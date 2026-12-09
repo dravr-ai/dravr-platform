@@ -142,9 +142,6 @@ opt-level = 2
 [profile.dev.package.rsa]
 opt-level = 2
 
-[profile.dev.package.num-bigint-dig]
-opt-level = 2
-
 [profile.dev.package.aes]
 opt-level = 2
 
