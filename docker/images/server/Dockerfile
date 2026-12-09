@@ -205,7 +205,10 @@ WORKDIR /app
 # and CVE-2026-124709, HIGH, QUIC denial of service; libssl3t64, libssl-dev,
 # openssl, openssl-provider-legacy): the dev deploy of c6f786c88 was gated on
 # them with "apt security epoch: 2026-11-25" built.
-ARG APT_SECURITY_EPOCH=2026-12-04
+# 2026-12-09: glibc 2.41-12+deb13u5 -> +deb13u6 (CVE-2026-136270, HIGH, an
+# unsanitized OUTPUT_CHARSET; libc-bin, libc6): the dev deploys of 830ca1228
+# and 03cc26dab were gated on it with "apt security epoch: 2026-12-04" built.
+ARG APT_SECURITY_EPOCH=2026-12-09
 
 # Upgrade all system packages to patch CVEs, then install runtime dependencies
 # nodejs + npm: needed for copilot CLI and claude-code CLI (LLM providers via embacle)
