@@ -36,13 +36,13 @@ use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE};
 use axum::http::{HeaderMap, HeaderValue, Method, Request};
 use pierre_auth::oauth2_server::first_party::MOBILE_CLIENT_ID;
 use pierre_auth::security::cookies::auth_cookie_name;
+use pierre_core::constants::legal::{PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION};
 use pierre_core::constants::oauth_providers::{SCIOTTE_GARMIN, STRAVA};
 use pierre_core::errors::ErrorCode;
 use pierre_core::models::{LegalRequirement, UserStatus, LEGAL_ACCEPTANCE_ACTION};
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::auth::McpAuthMiddleware;
-use pierre_test_support::account::accept_current_terms;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -175,10 +175,32 @@ async fn an_owing_session_is_refused_with_where_to_accept_and_kept() {
         );
     }
 
-    // Once accepted, the same session is served.
-    accept_current_terms(&resources.common.repos, athlete.user.id)
-        .await
-        .unwrap();
+    // The refused session accepts through the app's own accept route, and
+    // the same session is served from then on.
+    let accepted = call(
+        &resources,
+        Method::POST,
+        "/api/user/legal-acceptance",
+        Some(json!({
+            "terms_version": TERMS_ACCEPTANCE_VERSION,
+            "privacy_version": PRIVACY_ACCEPTANCE_VERSION,
+            "age_16_plus": true,
+            "surface": "ios",
+        })),
+        &token,
+        Presented::Bearer,
+    )
+    .await;
+    assert_eq!(
+        accepted.status, 200,
+        "bug: a session refused for the terms cannot accept them: {}",
+        accepted.body
+    );
+    assert_eq!(
+        accepted.body["blocking"], false,
+        "bug: the acceptance answers a status that no longer holds the account: {}",
+        accepted.body
+    );
     for presented in [Presented::Bearer, Presented::Cookie] {
         for uri in GATED {
             let answer = call(&resources, Method::GET, uri, None, &token, presented).await;

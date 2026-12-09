@@ -91,8 +91,9 @@ pub enum Credential {
     /// A first-party session the legal gate lets through.
     ///
     /// On a route an account owing the acceptance must still reach (reading
-    /// its session, its data rights, its language, leaving), or an admin's
-    /// support session, which cannot accept for the athlete.
+    /// its session, its data rights, its language, taking something back,
+    /// leaving), or an admin's support session, which cannot accept for the
+    /// athlete.
     ExemptSession,
     /// A delegated OAuth access token a third-party client presents to
     /// `/mcp`.

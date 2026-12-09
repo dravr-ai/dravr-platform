@@ -60,7 +60,8 @@ function owedLegal(user: User | null, isImpersonating: boolean): LegalStatus | n
  *
  * A request the server refuses for what the account owes (403
  * `LegalAcceptanceRequired`) re-reads the session, so the screen comes up
- * with the `legal` it carries (the AuthContext's listener).
+ * with the `legal` it carries, or with the refusal's own requirement when
+ * that read fails (the AuthContext's listener, `legalStatusFromRefusal`).
  */
 export function legalGateStatus(user: User | null, isImpersonating: boolean): LegalStatus | null {
   const legal = owedLegal(user, isImpersonating);
