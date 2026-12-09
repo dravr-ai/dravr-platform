@@ -74,7 +74,7 @@ test.describe('Originals bundle', () => {
     await page.getByTestId('originals-request').click();
 
     // An empty passphrase asks for no seal.
-    expect(asked).toEqual([{}]);
+    await expect.poll(() => asked, { message: 'the panel asked for one bundle' }).toEqual([{}]);
     await expect(page.getByTestId('originals-state')).toContainText('Preparing your files');
     await expect(page.getByTestId('originals-passphrase')).toBeDisabled();
 
@@ -108,7 +108,9 @@ test.describe('Originals bundle', () => {
     await field.fill('correct horse battery staple');
     await page.getByTestId('originals-request').click();
 
-    expect(asked).toEqual([{ passphrase: 'correct horse battery staple' }]);
+    await expect
+      .poll(() => asked, { message: 'the panel asked for one sealed bundle' })
+      .toEqual([{ passphrase: 'correct horse battery staple' }]);
     await expect(page.getByTestId('originals-state')).toContainText('protected with your passphrase');
     await expect(field, 'the passphrase is not kept in the field').toHaveValue('');
   });
