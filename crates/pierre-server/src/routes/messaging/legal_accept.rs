@@ -186,8 +186,8 @@ pub(super) async fn legal_accept_submit(
     render(strings, Some(&locale), &state)
 }
 
-/// Spend the link and record the acceptance from `messaging_page`: the done
-/// page, or the error the athlete sees.
+/// Spend the link, then record the acceptance: the done page, or the error
+/// the athlete sees.
 async fn spend_and_record(
     resources: &ServerContext,
     user_id: Uuid,
@@ -204,6 +204,15 @@ async fn spend_and_record(
             PageState::Done
         };
     }
+    record_from_page(resources, user_id, input).await
+}
+
+/// Record the acceptance from `messaging_page`, for a link already spent.
+async fn record_from_page(
+    resources: &ServerContext,
+    user_id: Uuid,
+    input: &LegalAcceptanceInput,
+) -> PageState<'static> {
     match record_legal_acceptance(
         &resources.common.repos,
         user_id,
