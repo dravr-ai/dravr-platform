@@ -27,7 +27,7 @@ use pierre_core::errors::{AppError, AppResult};
 use super::{decoding_key, encoding_key, ProviderLinkTokenClaims, PROVIDER_LINK_TOKEN_ISSUER};
 
 /// Lifetime of a Terms link-token (1 hour), as a connect link's.
-pub const LEGAL_ACCEPT_LINK_TOKEN_TTL_MINUTES: i64 = 60;
+const LEGAL_ACCEPT_LINK_TOKEN_TTL_MINUTES: i64 = 60;
 
 /// Audience of a Terms link-token.
 const LEGAL_ACCEPT_LINK_TOKEN_AUDIENCE: &str = "pierre-hosted-legal";
@@ -111,7 +111,11 @@ mod tests {
         let token =
             mint_legal_accept_link_token(user, Uuid::new_v4(), "telegram", None, SECRET).unwrap();
         let claims = verify_legal_accept_link_token(&token, SECRET).unwrap();
-        assert_eq!(claims.sub, user.to_string());
+        assert_eq!(
+            claims.sub,
+            user.to_string(),
+            "bug: a Terms token names another athlete"
+        );
         assert!(
             verify_link_token(&token, SECRET, CONNECT_PROVIDER).is_err(),
             "bug: a Terms token opened the connect picker"

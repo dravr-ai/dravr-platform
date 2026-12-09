@@ -32,7 +32,10 @@ use pierre_contremaitre::hosted_strings::{
 use pierre_contremaitre::legal_strings::{
     KEY_HOSTED_LEGAL_ACCEPT_DONE_BODY, KEY_HOSTED_LEGAL_ACCEPT_DONE_TITLE,
 };
-use pierre_contremaitre::messaging_strings::{format_template, MessagingStringsRegistry};
+use pierre_contremaitre::messaging_strings::{
+    format_template, MessagingStringsRegistry, DEFAULT_LOCALE,
+};
+use pierre_core::errors::AppResult;
 use pierre_core::html::{escape_html_attribute, with_hosted_page_css};
 use pierre_core::models::{
     LegalAcceptanceInput, LegalAcceptanceSource, LegalAcceptanceSurface, LegalStatus, User,
@@ -214,19 +217,22 @@ async fn token_account(resources: &ServerContext, token: &str) -> Option<User> {
     let claims = verify_legal_accept_link_token(token, &resources.auth.admin_jwt_secret)
         .map_err(|e| warn!("Terms link refused: {e}"))
         .ok()?;
-    let user_id = Uuid::parse_str(&claims.sub).ok()?;
+    let user_id = Uuid::parse_str(&claims.sub)
+        .map_err(|e| warn!("Terms link names no account id: {e}"))
+        .ok()?;
     resources
         .common
         .repos
         .users
         .get_global(user_id)
         .await
+        .map_err(|e| error!(user_id = %user_id, "Terms page could not read the account: {e}"))
         .ok()
         .flatten()
 }
 
 /// Spend the link: its `jti`, once.
-async fn burn_link(resources: &ServerContext, token: &str) -> pierre_core::errors::AppResult<()> {
+async fn burn_link(resources: &ServerContext, token: &str) -> AppResult<()> {
     let claims = verify_legal_accept_link_token(token, &resources.auth.admin_jwt_secret)?;
     resources.auth.nonce_store.burn(&claims.jti).await
 }
@@ -237,7 +243,7 @@ fn render(
     locale: Option<&str>,
     state: &PageState<'_>,
 ) -> Response {
-    let locale = locale.unwrap_or(pierre_contremaitre::messaging_strings::DEFAULT_LOCALE);
+    let locale = locale.unwrap_or(DEFAULT_LOCALE);
     let text = |key: &str| escape_html_attribute(&strings.get(key, locale));
     let (title, content) = match state {
         PageState::Form {

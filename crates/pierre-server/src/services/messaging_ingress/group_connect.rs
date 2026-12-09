@@ -214,7 +214,9 @@ async fn handle_connect_code(
             return reply;
         }
         Err(e) => {
-            if e.code != ErrorCode::AuthInvalid {
+            if e.is_server_fault() {
+                error!(error = %e, channel, "group connect: the sender could not be authenticated");
+            } else if e.code != ErrorCode::AuthInvalid {
                 warn!(error = %e, channel, "group connect: the sender could not be authenticated");
             }
             let body = registry.render(

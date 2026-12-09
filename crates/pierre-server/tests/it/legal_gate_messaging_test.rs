@@ -33,7 +33,7 @@ mod legal_gate_messaging_tests {
     };
     use pierre_core::constants::legal::{PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION};
     use pierre_core::html::escape_html_attribute;
-    use pierre_core::models::groups::GroupRespondMode;
+    use pierre_core::models::groups::{GroupRespondMode, GroupRole};
     use pierre_core::models::messaging::{MessageContent, OutgoingMessage};
     use pierre_core::models::{LegalAcceptanceSource, LegalAcceptanceSurface};
     use pierre_database::backends::{CreateChannelLinkParams, MessagingRepository};
@@ -135,7 +135,11 @@ mod legal_gate_messaging_tests {
         let member = owing_member(&e2e, "91001").await;
 
         let outcome = e2e.send_dm(&member, "How was my ride?").await;
-        assert_eq!(outcome.status, StatusCode::OK);
+        assert_eq!(
+            outcome.status,
+            StatusCode::OK,
+            "bug: the webhook refused an owing athlete's DM"
+        );
 
         let reply = first_send_to(&e2e, "91001")
             .await
@@ -143,14 +147,25 @@ mod legal_gate_messaging_tests {
         let MessageContent::Card { title, actions, .. } = &reply.content else {
             panic!("bug: a DM gets the Terms card: {reply:?}");
         };
-        assert_eq!(*title, catalogue(&e2e, KEY_LEGAL_CARD_TITLE));
+        assert_eq!(
+            *title,
+            catalogue(&e2e, KEY_LEGAL_CARD_TITLE),
+            "bug: the card is titled in the athlete's language"
+        );
         assert_eq!(
             actions.len(),
             1,
             "bug: the card has one button: {actions:?}"
         );
-        assert_eq!(actions[0].label, catalogue(&e2e, KEY_LEGAL_CARD_BUTTON));
-        assert_eq!(actions[0].action_type, "url");
+        assert_eq!(
+            actions[0].label,
+            catalogue(&e2e, KEY_LEGAL_CARD_BUTTON),
+            "bug: the button reads the catalogue label"
+        );
+        assert_eq!(
+            actions[0].action_type, "url",
+            "bug: the button opens a link"
+        );
         assert!(
             actions[0].value.contains("/r/"),
             "bug: the button opens the shortened accept link: {}",
@@ -183,8 +198,7 @@ mod legal_gate_messaging_tests {
             &owner,
         )
         .await;
-        room.add_member(&member, pierre_core::models::groups::GroupRole::Member)
-            .await;
+        room.add_member(&member, GroupRole::Member).await;
         room.send_room_addressed(&member, "how was my ride?").await;
         let mut group_reply = None;
         for _ in 0..50 {
@@ -270,7 +284,7 @@ mod legal_gate_messaging_tests {
         // A chat's link preview, then the athlete's own open: both the form.
         for open in ["preview", "athlete"] {
             let (status, html) = page(&e2e, &token).await;
-            assert_eq!(status, StatusCode::OK, "{open}");
+            assert_eq!(status, StatusCode::OK, "bug: the {open} open failed");
             assert!(
                 html.contains(r#"name="legal_accept""#),
                 "bug: the {open} open shows the box: {html}"
@@ -279,12 +293,18 @@ mod legal_gate_messaging_tests {
 
         // An unticked box is asked again and records nothing.
         let (_, html) = agree(&e2e, &token, false).await;
-        assert!(html.contains(&on_page(&e2e, KEY_HOSTED_LEGAL_ACCEPT_REQUIRED)));
-        assert!(receipts(&e2e.resources, member.user_id).await.is_empty());
+        assert!(
+            html.contains(&on_page(&e2e, KEY_HOSTED_LEGAL_ACCEPT_REQUIRED)),
+            "bug: an unticked box is asked again: {html}"
+        );
+        assert!(
+            receipts(&e2e.resources, member.user_id).await.is_empty(),
+            "bug: an unticked box recorded a receipt"
+        );
 
         // The ticked box records one receipt from the messaging page.
         let (status, html) = agree(&e2e, &token, true).await;
-        assert_eq!(status, StatusCode::OK);
+        assert_eq!(status, StatusCode::OK, "bug: the agreement page failed");
         assert!(
             html.contains(&on_page(&e2e, KEY_HOSTED_LEGAL_ACCEPT_DONE_TITLE)),
             "bug: the agreement shows the done page: {html}"
@@ -310,8 +330,15 @@ mod legal_gate_messaging_tests {
 
         // The same page posted again records nothing more and says done.
         let (_, html) = agree(&e2e, &token, true).await;
-        assert!(html.contains(&on_page(&e2e, KEY_HOSTED_LEGAL_ACCEPT_DONE_TITLE)));
-        assert_eq!(receipts(&e2e.resources, member.user_id).await.len(), 1);
+        assert!(
+            html.contains(&on_page(&e2e, KEY_HOSTED_LEGAL_ACCEPT_DONE_TITLE)),
+            "bug: a second post of an agreed page says done: {html}"
+        );
+        assert_eq!(
+            receipts(&e2e.resources, member.user_id).await.len(),
+            1,
+            "bug: a second post of the same page recorded again"
+        );
 
         // The next turn reaches the agent.
         e2e.llm.set_turn_replies(&["Nice ride."]);
@@ -326,8 +353,18 @@ mod legal_gate_messaging_tests {
     async fn a_token_that_is_not_a_terms_link_opens_nothing() {
         let e2e = start().await;
         let (status, html) = page(&e2e, "not-a-token").await;
-        assert_eq!(status, StatusCode::OK);
-        assert!(html.contains(&on_page(&e2e, KEY_HOSTED_ERROR_INVALID_LINK)));
-        assert!(!html.contains(r#"name="legal_accept""#));
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "bug: an invalid link renders the error page"
+        );
+        assert!(
+            html.contains(&on_page(&e2e, KEY_HOSTED_ERROR_INVALID_LINK)),
+            "bug: an invalid link says so: {html}"
+        );
+        assert!(
+            !html.contains(r#"name="legal_accept""#),
+            "bug: an invalid link showed the box: {html}"
+        );
     }
 }
