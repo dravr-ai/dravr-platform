@@ -20,6 +20,7 @@ use pierre_core::models::{TurnOrigin, UsageAttribution};
 use pierre_core::permissions::UserRole;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_admin::LlmConsumptionRoutes;
+use pierre_test_support::account::accept_current_terms;
 use serde_json::Value;
 use serial_test::serial;
 use uuid::Uuid;
@@ -35,6 +36,9 @@ async fn owner_and_token(resources: &Arc<ServerContext>) -> (Uuid, TenantId, Str
     user.approved_at = Some(Timestamp::now());
     let user_id = user.id;
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
 
     let tenant_id = TenantId::generate();
     let tenant = Tenant {

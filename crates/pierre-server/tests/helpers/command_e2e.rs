@@ -20,6 +20,7 @@
 #![allow(dead_code)]
 
 use pierre_core::transport::TransportPolicy;
+use pierre_test_support::account::accept_current_terms;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -290,6 +291,9 @@ async fn create_user_with_own_tenant(resources: &ServerContext, email: &str) -> 
     user.approved_at = Some(Timestamp::now());
     let user_id = user.id;
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
 
     let tenant_id = TenantId::generate();
     let tenant = Tenant {

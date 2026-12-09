@@ -25,6 +25,7 @@ use pierre_core::models::{TurnOrigin, UsageAttribution};
 use pierre_core::permissions::UserRole;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_web_admin::WebAdminRoutes;
+use pierre_test_support::account::accept_current_terms;
 use serial_test::serial;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -56,6 +57,9 @@ async fn create_user_with_role(
 
     let user_id = user.id;
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
 
     let tenant_id = TenantId::generate();
     let tenant = Tenant {

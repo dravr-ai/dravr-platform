@@ -156,6 +156,7 @@ use pierre_routes_auth::{AuthRoutes, OAuthService};
 use pierre_services::channel_adapters::ChannelAdapterFactory;
 use pierre_services::provider_revocation::{revoke_for_disconnect, RevocationOutcome};
 use pierre_services::weather_backfill::WeatherBackfill;
+use pierre_test_support::account::accept_current_terms;
 use pierre_test_support::fit::FitWorkout;
 use pierre_tool_runtime::protocol::auth::AuthService;
 use pierre_tool_runtime::protocol::{UniversalRequest, UniversalToolExecutor};
@@ -451,6 +452,9 @@ async fn approve_the_linked_user(resources: &Arc<ServerContext>, user: &User) {
     admin.role = UserRole::Admin;
     admin.user_status = UserStatus::Active;
     resources.common.repos.users.create(&admin).await.unwrap();
+    accept_current_terms(&resources.common.repos, admin.id)
+        .await
+        .unwrap();
     let admin_token = generate_test_token(resources, &admin).await;
 
     let approve = Request::post(format!("/api/admin/approve-user/{}", user.id))

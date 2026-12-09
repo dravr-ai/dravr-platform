@@ -56,6 +56,7 @@ use pierre_routes_admin::{AdminApiContext, AdminApiContextInit, AdminRoutes, Imp
 use pierre_routes_auth::AuthRoutes;
 use pierre_routes_web_admin::WebAdminRoutes;
 use pierre_services::admin_ops::{self, AccountCaller, ADMIN_CREDENTIALS_REVOKED};
+use pierre_test_support::account::accept_current_terms;
 use secrecy::ExposeSecret;
 use serde_json::{json, Value};
 use serial_test::serial;
@@ -72,6 +73,9 @@ async fn account(resources: &Arc<ServerContext>, email: &str, role: UserRole) ->
     user.user_status = UserStatus::Active;
     user.role = role;
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
     let bearer = format!("Bearer {}", generate_test_token(resources, &user).await);
     (user, bearer)
 }
@@ -734,6 +738,7 @@ async fn desk_token(resources: &Arc<ServerContext>, members: &[Uuid]) -> String 
     );
     owner.user_status = UserStatus::Active;
     repos.users.create(&owner).await.unwrap();
+    accept_current_terms(repos, owner.id).await.unwrap();
     let desk = TenantId::generate();
     repos
         .tenants
@@ -763,6 +768,9 @@ async fn pending_account(resources: &Arc<ServerContext>, email: &str, role: User
     user.user_status = UserStatus::Pending;
     user.role = role;
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
     user
 }
 

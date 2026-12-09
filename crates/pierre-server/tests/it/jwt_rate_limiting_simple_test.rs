@@ -13,6 +13,7 @@
 #![allow(missing_docs)]
 
 use crate::common;
+use pierre_test_support::account::accept_current_terms;
 
 use dravr_tronc::dates::Timestamp;
 use pierre_auth::auth::AuthManager;
@@ -51,6 +52,9 @@ async fn test_jwt_tokens_now_have_rate_limiting() {
         Some("JWT Test User".to_owned()),
     );
     database.repositories().users.create(&user).await.unwrap();
+    accept_current_terms(database.repositories(), user.id)
+        .await
+        .unwrap();
 
     // Create a JWT token for the user (using same secret for consistency)
     let token_auth_manager = AuthManager::new(24);

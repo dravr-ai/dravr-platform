@@ -58,6 +58,7 @@ use pierre_database::repositories::{IdentityCleanupKind, PendingFirebaseDeletion
 use pierre_services::firebase_identity_outbox::{
     sweep_firebase_identity_deletions, ALERT_AFTER_ATTEMPTS,
 };
+use pierre_test_support::account::accept_current_terms;
 use pierre_test_support::account::delete_account;
 use tracing::Level;
 
@@ -256,6 +257,7 @@ async fn seed_account(repos: &RepositoryRegistry, password_hash: String) -> (Use
     let mut user = User::new(email, password_hash, Some("Athlete".to_owned()));
     user.user_status = UserStatus::Active;
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     let tenant_id = TenantId::generate();
     repos
         .tenants

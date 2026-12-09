@@ -25,6 +25,7 @@ use pierre_core::models::{Tenant, TenantId, User, UserStatus};
 use pierre_core::permissions::UserRole;
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_test_support::account::accept_current_terms;
 use serde_json::{json, Value};
 use serial_test::serial;
 use uuid::Uuid;
@@ -52,6 +53,7 @@ async fn session(resources: &Arc<ServerContext>, email: &str, role: UserRole) ->
     user.approved_at = Some(Timestamp::now());
     let user_id = user.id;
     resources.common.repos.users.create(&user).await?;
+    accept_current_terms(&resources.common.repos, user.id).await?;
 
     let tenant_id = TenantId::generate();
     resources

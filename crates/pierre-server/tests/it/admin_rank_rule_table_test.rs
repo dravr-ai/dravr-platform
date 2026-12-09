@@ -46,6 +46,7 @@ use pierre_mcp_server::constants::system_config::STARTER_MONTHLY_LIMIT;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_admin::{AdminApiContext, AdminApiContextInit, AdminRoutes};
 use pierre_services::user_removal::held_providers;
+use pierre_test_support::account::accept_current_terms;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -295,6 +296,7 @@ async fn seed(
     user.user_status = status;
     let repos = &resources.common.repos;
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     let tenant_id = TenantId::generate();
     repos
         .tenants
@@ -326,6 +328,7 @@ async fn member(
     user.user_status = status;
     let repos = &resources.common.repos;
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     repos.users.update_tenant_id(user.id, tenant).await.unwrap();
     user
 }

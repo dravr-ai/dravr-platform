@@ -36,6 +36,7 @@ use uuid::Uuid;
 use crate::common::{create_test_server_resources, generate_test_token};
 use crate::helpers::axum_test::AxumTestRequest;
 use dravr_tronc::dates::Timestamp;
+use pierre_test_support::account::accept_current_terms;
 
 /// A signed-in admin: the bearer header and the account id.
 struct Admin {
@@ -54,6 +55,7 @@ async fn admin(resources: &Arc<ServerContext>, email: &str, role: UserRole) -> R
     user.user_status = UserStatus::Active;
     let user_id = user.id;
     resources.common.repos.users.create(&user).await?;
+    accept_current_terms(&resources.common.repos, user.id).await?;
     let tenant_id = TenantId::generate();
     resources
         .common
@@ -89,6 +91,7 @@ async fn athlete(resources: &Arc<ServerContext>, email: &str) -> Result<Uuid> {
     user.user_status = UserStatus::Active;
     let user_id = user.id;
     resources.common.repos.users.create(&user).await?;
+    accept_current_terms(&resources.common.repos, user.id).await?;
     Ok(user_id)
 }
 

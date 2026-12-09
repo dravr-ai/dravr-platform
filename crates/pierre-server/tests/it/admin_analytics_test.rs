@@ -28,6 +28,7 @@ use pierre_core::transport::TransportPolicy;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_web_admin::WebAdminRoutes;
 use pierre_services::pricing::cost_for_record;
+use pierre_test_support::account::accept_current_terms;
 use serde_json::Value;
 use serial_test::serial;
 use std::sync::Arc;
@@ -58,6 +59,9 @@ async fn create_admin_user_and_token(
 
     let user_id = user.id;
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
 
     // Create tenant for the admin user
     let tenant_id = TenantId::generate();
@@ -105,6 +109,9 @@ async fn create_regular_user_and_token(resources: &Arc<ServerContext>, email: &s
 
     let user_id = user.id;
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
 
     // Create tenant for the regular user
     let tenant_id = TenantId::generate();

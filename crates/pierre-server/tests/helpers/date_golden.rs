@@ -50,6 +50,7 @@
 //! untouched. [`restamp`] writes whatever the date type's sqlx encoding
 //! produces, which is part of what the restamped goldens compare.
 
+use pierre_test_support::account::accept_current_terms;
 use std::future::Future;
 use std::panic::{panic_any, resume_unwind, AssertUnwindSafe};
 use std::sync::{Arc, LazyLock};
@@ -601,7 +602,8 @@ pub(crate) async fn seed_athlete(
 
 /// An account whose own stamps the suite chooses: created and approved at
 /// `created`, last active at `last_active`, owning one tenant created at
-/// `created`.
+/// `created`, its acceptance of the current legal versions recorded now
+/// (carnet#1081).
 pub(crate) async fn seed_account(
     resources: &Arc<ServerContext>,
     label: &str,
@@ -621,6 +623,7 @@ pub(crate) async fn seed_account(
     user.approved_at = Some(created);
     let repos = &resources.common.repos;
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     let tenant = TenantId::generate();
     repos
         .tenants

@@ -19,6 +19,7 @@ use pierre_core::permissions::UserRole;
 use pierre_mcp_server::constants::system_config::STARTER_MONTHLY_LIMIT;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_admin::{AdminApiContext, AdminApiContextInit, AdminRoutes};
+use pierre_test_support::account::accept_current_terms;
 use serde_json::{json, Value};
 use serial_test::serial;
 use std::sync::Arc;
@@ -62,6 +63,7 @@ async fn admin_session(resources: &Arc<ServerContext>, email: &str) -> Result<St
     admin.approved_by = Some(admin.id);
     admin.approved_at = Some(Timestamp::now());
     resources.common.repos.users.create(&admin).await?;
+    accept_current_terms(&resources.common.repos, admin.id).await?;
     Ok(format!(
         "Bearer {}",
         generate_test_token(resources, &admin).await

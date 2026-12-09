@@ -20,6 +20,8 @@
 
 use crate::common;
 use crate::helpers;
+use crate::legal_acceptance_test::current_box;
+use pierre_test_support::account::accept_current_terms;
 use pierre_test_support::messaging_strings::shared_messaging_strings;
 
 use anyhow::Result;
@@ -281,10 +283,14 @@ impl Harness {
         (status, response.json())
     }
 
+    /// Accept as the web form does, its legal box ticked.
     async fn accept(&self, token: &str) -> (u16, Value) {
-        self.accept_with(
-            json!({ "token": token, "password": PASSWORD, "display_name": "Coach Phil" }),
-        )
+        self.accept_with(json!({
+            "token": token,
+            "password": PASSWORD,
+            "display_name": "Coach Phil",
+            "legal_acceptance": current_box(),
+        }))
         .await
     }
 
@@ -323,6 +329,7 @@ async fn seed_user(repos: &Arc<RepositoryRegistry>, email: &str, role: UserRole)
     user.role = role;
     let id = user.id;
     repos.users.create(&user).await?;
+    accept_current_terms(repos, user.id).await?;
     Ok(id)
 }
 

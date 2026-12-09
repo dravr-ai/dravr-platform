@@ -41,6 +41,7 @@ use pierre_routes_admin::{
 };
 use pierre_routes_dashboard::DashboardRoutes;
 use pierre_routes_web_admin::WebAdminRoutes;
+use pierre_test_support::account::accept_current_terms;
 use serde_json::Value;
 use serial_test::serial;
 use uuid::Uuid;
@@ -162,6 +163,9 @@ async fn admin(resources: &Arc<ServerContext>, role: UserRole) -> (User, TenantI
     user.approved_by = Some(user.id);
     user.approved_at = Some(Timestamp::now());
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
 
     let tenant_id = TenantId::generate();
     let tenant = Tenant {
@@ -249,6 +253,7 @@ async fn member_of(
     user.approved_at = Some(Timestamp::now());
     let repos = &resources.common.repos;
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     repos.users.update_tenant_id(user.id, tenant).await.unwrap();
     assert_eq!(
         repos
