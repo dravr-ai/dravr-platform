@@ -1,0 +1,316 @@
+// ABOUTME: The hosted accept page of the Terms card: a messaging athlete reads the Terms and Privacy Policy and agrees, 16+ included
+// ABOUTME: Opening it only verifies the link-token, so a chat's link preview spends nothing; the agreement burns it (carnet#1081)
+//
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+//! `GET` and `POST /messaging/legal-accept` (carnet#1081, stage 2).
+//!
+//! An athlete whose account owes an acceptance and who reaches Dravr only
+//! from a chat may hold no password and no web session, so the Terms card
+//! links here with a link-token minted for them
+//! ([`pierre_middleware::provider_link_token::mint_legal_accept_link_token`]).
+//!
+//! The `GET` verifies the token and shows the box; it burns nothing, because
+//! a chat app fetches the link to preview it before the athlete taps it. The
+//! form carries the token back in its body; the `POST` burns its `jti` and
+//! records the agreement from `messaging_page`, surface `messaging`, in the
+//! athlete's language. The page sends no `Referer`, so the token in its URL
+//! does not follow the athlete to the Terms or the Privacy Policy.
+
+use std::sync::Arc;
+
+use axum::extract::{Form, Query, State};
+use axum::response::{Html, IntoResponse, Response};
+use pierre_contremaitre::hosted_strings::{
+    KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_ERROR_LINK_ALREADY_OPENED,
+    KEY_HOSTED_ERROR_MISSING_TOKEN, KEY_HOSTED_LEGAL_ACCEPT_INTRO, KEY_HOSTED_LEGAL_ACCEPT_LABEL,
+    KEY_HOSTED_LEGAL_ACCEPT_PRIVACY, KEY_HOSTED_LEGAL_ACCEPT_REQUIRED,
+    KEY_HOSTED_LEGAL_ACCEPT_SUBMIT, KEY_HOSTED_LEGAL_ACCEPT_TERMS, KEY_HOSTED_LEGAL_ACCEPT_TITLE,
+    KEY_HOSTED_LEGAL_ACCEPT_UPDATED_INTRO,
+};
+use pierre_contremaitre::legal_strings::{
+    KEY_HOSTED_LEGAL_ACCEPT_DONE_BODY, KEY_HOSTED_LEGAL_ACCEPT_DONE_TITLE,
+};
+use pierre_contremaitre::messaging_strings::{format_template, MessagingStringsRegistry};
+use pierre_core::html::{escape_html_attribute, with_hosted_page_css};
+use pierre_core::models::{
+    LegalAcceptanceInput, LegalAcceptanceSource, LegalAcceptanceSurface, LegalStatus, User,
+};
+use pierre_middleware::provider_link_token::{verify_legal_accept_link_token, LEGAL_ACCEPT_PATH};
+use pierre_services::legal_acceptance::record_legal_acceptance;
+use serde::Deserialize;
+use tracing::{error, info, warn};
+use uuid::Uuid;
+
+use crate::mcp::resources::ServerContext;
+
+/// The page's template, embedded at compile time.
+const LEGAL_ACCEPT_TEMPLATE: &str =
+    include_str!("../../../templates/messaging_legal_accept.html");
+
+/// The query the card's link carries.
+#[derive(Deserialize)]
+pub(super) struct LegalAcceptQuery {
+    token: Option<String>,
+}
+
+/// The form the page posts back.
+#[derive(Deserialize)]
+pub(super) struct LegalAcceptForm {
+    token: String,
+    #[serde(default)]
+    terms_version: String,
+    #[serde(default)]
+    privacy_version: String,
+    /// `yes` when the box was ticked.
+    legal_accept: Option<String>,
+}
+
+/// What a page shows.
+enum PageState<'a> {
+    /// The box, with the token the form carries back; `missing_tick` says the
+    /// form came back without the box ticked.
+    Form {
+        token: &'a str,
+        status: &'a LegalStatus,
+        missing_tick: bool,
+    },
+    /// The agreement is recorded, or none is owed.
+    Done,
+    /// The catalogue key of what went wrong.
+    Error(&'static str),
+}
+
+/// `GET /messaging/legal-accept?token=…`: the box for the athlete the token
+/// names, or the done page when they owe nothing.
+pub(super) async fn legal_accept_page(
+    State(resources): State<Arc<ServerContext>>,
+    Query(query): Query<LegalAcceptQuery>,
+) -> Response {
+    let strings = &resources.mcp.messaging_strings_registry;
+    let Some(token) = query.token.filter(|token| !token.is_empty()) else {
+        return render(strings, None, &PageState::Error(KEY_HOSTED_ERROR_MISSING_TOKEN));
+    };
+    let Some(user) = token_account(&resources, &token).await else {
+        return render(strings, None, &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK));
+    };
+    let locale = Some(user.locale.as_str());
+    match resources
+        .common
+        .repos
+        .legal_acceptances
+        .legal_status(user.id)
+        .await
+    {
+        Ok(status) if !status.outstanding => render(strings, locale, &PageState::Done),
+        Ok(status) => render(
+            strings,
+            locale,
+            &PageState::Form {
+                token: &token,
+                status: &status,
+                missing_tick: false,
+            },
+        ),
+        Err(e) => {
+            error!(user_id = %user.id, "Terms page could not read the acceptance: {e}");
+            render(strings, locale, &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK))
+        }
+    }
+}
+
+/// `POST /messaging/legal-accept`: record the ticked box from
+/// `messaging_page`, once per link.
+pub(super) async fn legal_accept_submit(
+    State(resources): State<Arc<ServerContext>>,
+    Form(form): Form<LegalAcceptForm>,
+) -> Response {
+    let strings = &resources.mcp.messaging_strings_registry;
+    let Some(user) = token_account(&resources, &form.token).await else {
+        return render(strings, None, &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK));
+    };
+    let locale = user.locale.clone();
+    let repos = &resources.common.repos;
+    let status = match repos.legal_acceptances.legal_status(user.id).await {
+        Ok(status) => status,
+        Err(e) => {
+            error!(user_id = %user.id, "Terms page could not read the acceptance: {e}");
+            return render(strings, Some(&locale), &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK));
+        }
+    };
+    let ticked = form.legal_accept.as_deref() == Some("yes");
+    let input = LegalAcceptanceInput {
+        terms_version: form.terms_version,
+        privacy_version: form.privacy_version,
+        age_16_plus: true,
+        locale: Some(locale.clone()),
+    };
+    // An unticked box, or a page rendered before a version moved, is asked
+    // again with the versions in force; the link stays unspent.
+    if !ticked || !input.names_current_versions() {
+        return render(
+            strings,
+            Some(&locale),
+            &PageState::Form {
+                token: &form.token,
+                status: &status,
+                missing_tick: !ticked,
+            },
+        );
+    }
+    if let Err(e) = burn_link(&resources, &form.token).await {
+        // A second post of the same page: done when the first one recorded.
+        warn!(user_id = %user.id, "Terms link reused: {e}");
+        let state = if status.outstanding {
+            PageState::Error(KEY_HOSTED_ERROR_LINK_ALREADY_OPENED)
+        } else {
+            PageState::Done
+        };
+        return render(strings, Some(&locale), &state);
+    }
+    if let Err(e) = record_legal_acceptance(
+        repos,
+        user.id,
+        &input,
+        LegalAcceptanceSource::MessagingPage,
+        LegalAcceptanceSurface::Messaging,
+    )
+    .await
+    {
+        error!(user_id = %user.id, "Terms acceptance on the messaging page not recorded: {e}");
+        return render(strings, Some(&locale), &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK));
+    }
+    info!(user_id = %user.id, "Legal acceptance recorded on the messaging page");
+    render(strings, Some(&locale), &PageState::Done)
+}
+
+/// The account a valid Terms link-token names; `None` for a token that does
+/// not verify or an account that is gone.
+async fn token_account(resources: &ServerContext, token: &str) -> Option<User> {
+    let claims = verify_legal_accept_link_token(token, &resources.auth.admin_jwt_secret)
+        .map_err(|e| warn!("Terms link refused: {e}"))
+        .ok()?;
+    let user_id = Uuid::parse_str(&claims.sub).ok()?;
+    resources
+        .common
+        .repos
+        .users
+        .get_global(user_id)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Spend the link: its `jti`, once.
+async fn burn_link(resources: &ServerContext, token: &str) -> pierre_core::errors::AppResult<()> {
+    let claims = verify_legal_accept_link_token(token, &resources.auth.admin_jwt_secret)?;
+    resources.auth.nonce_store.burn(&claims.jti).await
+}
+
+/// The page in `locale` (the default language when the account is unknown).
+fn render(
+    strings: &MessagingStringsRegistry,
+    locale: Option<&str>,
+    state: &PageState<'_>,
+) -> Response {
+    let locale = locale.unwrap_or(pierre_contremaitre::messaging_strings::DEFAULT_LOCALE);
+    let text = |key: &str| escape_html_attribute(&strings.get(key, locale));
+    let (title, content) = match state {
+        PageState::Form {
+            token,
+            status,
+            missing_tick,
+        } => (
+            text(KEY_HOSTED_LEGAL_ACCEPT_TITLE),
+            form_html(strings, locale, token, status, *missing_tick),
+        ),
+        PageState::Done => (
+            text(KEY_HOSTED_LEGAL_ACCEPT_DONE_TITLE),
+            format!(
+                r#"<div class="status-icon status-icon-success" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
+        <h1>{}</h1>
+        <p>{}</p>"#,
+                text(KEY_HOSTED_LEGAL_ACCEPT_DONE_TITLE),
+                text(KEY_HOSTED_LEGAL_ACCEPT_DONE_BODY)
+            ),
+        ),
+        PageState::Error(key) => (
+            text(KEY_HOSTED_LEGAL_ACCEPT_TITLE),
+            format!(
+                r#"<h1>{}</h1>
+        <div class="alert alert-error" role="alert">{}</div>"#,
+                text(KEY_HOSTED_LEGAL_ACCEPT_TITLE),
+                text(key)
+            ),
+        ),
+    };
+    Html(
+        with_hosted_page_css(LEGAL_ACCEPT_TEMPLATE)
+            .replace("{{LANG}}", &escape_html_attribute(locale))
+            .replace("{{T_TITLE}}", &title)
+            .replace("{{CONTENT}}", &content),
+    )
+    .into_response()
+}
+
+/// The form: the intro, the box with the Terms and Privacy Policy links, and
+/// the token and versions it carries back.
+fn form_html(
+    strings: &MessagingStringsRegistry,
+    locale: &str,
+    token: &str,
+    status: &LegalStatus,
+    missing_tick: bool,
+) -> String {
+    let text = |key: &str| escape_html_attribute(&strings.get(key, locale));
+    let anchor = |url: &str, key: &str| {
+        format!(
+            r#"<a href="{}" target="_blank" rel="noopener noreferrer">{}</a>"#,
+            escape_html_attribute(url),
+            text(key)
+        )
+    };
+    let label = format_template(
+        &text(KEY_HOSTED_LEGAL_ACCEPT_LABEL),
+        &[
+            &anchor(status.required.terms_url, KEY_HOSTED_LEGAL_ACCEPT_TERMS),
+            &anchor(status.required.privacy_url, KEY_HOSTED_LEGAL_ACCEPT_PRIVACY),
+        ],
+    );
+    // An account that accepted older versions is told they changed.
+    let intro = if status.accepted.is_some() {
+        KEY_HOSTED_LEGAL_ACCEPT_UPDATED_INTRO
+    } else {
+        KEY_HOSTED_LEGAL_ACCEPT_INTRO
+    };
+    let error = if missing_tick {
+        format!(
+            r#"<div class="alert alert-error" role="alert">{}</div>"#,
+            text(KEY_HOSTED_LEGAL_ACCEPT_REQUIRED)
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        r#"<h1>{title}</h1>
+        <p class="lead">{intro}</p>
+        {error}
+        <form method="post" action="{action}">
+            <input type="hidden" name="token" value="{token}">
+            <input type="hidden" name="terms_version" value="{terms}">
+            <input type="hidden" name="privacy_version" value="{privacy}">
+            <label class="check"><input type="checkbox" name="legal_accept" value="yes" required> {label}</label>
+            <div class="actions">
+                <button type="submit" class="btn btn-primary btn-block">{submit}</button>
+            </div>
+        </form>"#,
+        action = LEGAL_ACCEPT_PATH,
+        title = text(KEY_HOSTED_LEGAL_ACCEPT_TITLE),
+        intro = text(intro),
+        token = escape_html_attribute(token),
+        terms = escape_html_attribute(status.required.terms_version),
+        privacy = escape_html_attribute(status.required.privacy_version),
+        submit = text(KEY_HOSTED_LEGAL_ACCEPT_SUBMIT),
+    )
+}

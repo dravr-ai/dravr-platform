@@ -136,8 +136,9 @@ impl Credential {
             | Self::A2aGrant
             | Self::McpToken
             | Self::ApiKey
-            | Self::RefreshGrant => true,
-            Self::ExemptSession | Self::ChannelLink | Self::AgentWrite => false,
+            | Self::RefreshGrant
+            | Self::ChannelLink => true,
+            Self::ExemptSession | Self::AgentWrite => false,
         }
     }
 

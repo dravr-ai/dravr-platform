@@ -19,6 +19,7 @@ mod connect;
 pub(crate) mod consent_ask;
 /// Platform-asked intake: profile type then the PAR-Q+, verbatim and strictly parsed.
 mod intake;
+mod legal_card;
 /// Resolves a messaging channel's `SurfaceProfile` from the canot descriptor.
 pub mod surface;
 /// Per-channel fidelity negotiation: cards natively or as rich text, charts as media.

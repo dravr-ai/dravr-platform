@@ -74,8 +74,13 @@ use uuid::Uuid;
 use pierre_core::errors::{AppError, AppResult};
 
 mod connect_session;
+mod legal_accept;
 
 pub use connect_session::{mint_connect_session_token, verify_connect_session_token};
+pub use legal_accept::{
+    mint_legal_accept_link_token, verify_legal_accept_link_token, LEGAL_ACCEPT_LINK_TOKEN_TTL_MINUTES,
+    LEGAL_ACCEPT_PATH,
+};
 
 /// Default TTL for provider-specific link-tokens (24 hours).
 ///
