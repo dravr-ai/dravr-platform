@@ -88,7 +88,9 @@ pub enum Credential {
     /// A delegated OAuth access token a third-party client presents to
     /// `/mcp`.
     McpGrant,
-    /// A delegated OAuth access token an agent presents to `/a2a`.
+    /// A delegated OAuth access token an agent presents to `/a2a`, or an A2A
+    /// client's `client_credentials` token, which acts as the user who
+    /// registered the client.
     A2aGrant,
     /// A personal MCP token (`pmcp_`) an athlete minted for an MCP client.
     McpToken,

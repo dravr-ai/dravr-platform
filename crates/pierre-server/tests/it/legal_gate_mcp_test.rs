@@ -34,7 +34,7 @@ use axum::body::{to_bytes, Body};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
 use axum::http::Request;
 use pierre_core::errors::ErrorCode;
-use pierre_core::models::{CreateUserMcpTokenRequest, LegalRequirement};
+use pierre_core::models::{CreateUserMcpTokenRequest, LegalRequirement, UserStatus};
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::auth::{McpAuthMiddleware, ScopedDoor};
@@ -351,6 +351,132 @@ async fn an_api_key_or_a_personal_token_is_no_credential_at_a2a() {
             );
         }
     }
+}
+
+/// An A2A client the athlete registered, and the `client_credentials` token
+/// it holds: the agent acts as the athlete who registered it.
+async fn a2a_client_token(resources: &ServerContext, athlete: &Athlete) -> String {
+    let credentials = resources
+        .a2a
+        .a2a_client_manager
+        .register_client(
+            pierre_a2a::ClientRegistrationRequest {
+                name: format!("legal-gate-cc-{}", athlete.user.id),
+                description: "an agent acting for the athlete who registered it".into(),
+                capabilities: vec!["fitness-data-analysis".into()],
+                redirect_uris: vec![],
+                contact_email: "cc@example.com".into(),
+            },
+            athlete.user.id,
+        )
+        .await
+        .unwrap();
+    let token = resources
+        .auth
+        .auth_manager
+        .generate_client_credentials_token(
+            &resources.auth.jwks_manager,
+            &credentials.client_id,
+            &["fitness:read".to_owned()],
+            None,
+            None,
+        )
+        .unwrap();
+    format!("Bearer {token}")
+}
+
+#[tokio::test]
+async fn an_a2a_client_credential_of_an_owing_account_is_told_where_to_accept() {
+    let resources = server_with_web_app().await;
+    let athlete = owing_athlete(&resources, "a2a-client-credentials").await;
+    let client = a2a_client_token(&resources, &athlete).await;
+
+    // The client acts as the athlete who registered it, so it is a
+    // third-party credential reaching that account's data, as a grant is.
+    let answer = a2a(&resources, &client).await;
+    assert_eq!(
+        answer.status, 403,
+        "bug: an A2A client acting for an account with no acceptance in force is served: {}",
+        answer.body
+    );
+    assert_eq!(
+        answer.body["error"]["data"][0]["reason"], "LEGAL_ACCEPTANCE_REQUIRED",
+        "bug: the refusal names its reason: {}",
+        answer.body
+    );
+    let message = answer.body["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains(WEB_APP),
+        "bug: the refusal names where to accept ({WEB_APP}): {}",
+        answer.body
+    );
+
+    // The person accepts on the web; the same client token works.
+    accept_current_terms(&resources.common.repos, athlete.user.id)
+        .await
+        .unwrap();
+    let answer = a2a(&resources, &client).await;
+    assert_eq!(
+        answer.status, 200,
+        "bug: the client is served once its owner accepted: {}",
+        answer.body
+    );
+}
+
+#[tokio::test]
+async fn an_a2a_client_of_a_pending_or_suspended_account_is_refused_for_its_status() {
+    // Before the gate a client-credentials token read no account status: a
+    // pending or suspended owner's agent was served. Status comes first, so
+    // the refusal names the status even when the account also owes.
+    let resources = server_with_web_app().await;
+    for (status, reason) in [
+        (UserStatus::Pending, "ACCOUNT_PENDING"),
+        (UserStatus::Suspended, "ACCOUNT_SUSPENDED"),
+    ] {
+        let athlete = owing_athlete(&resources, "a2a-client-held").await;
+        let client = a2a_client_token(&resources, &athlete).await;
+        resources
+            .common
+            .repos
+            .users
+            .update_status(athlete.user.id, status, None)
+            .await
+            .unwrap();
+
+        let answer = a2a(&resources, &client).await;
+        assert_eq!(
+            answer.status, 403,
+            "bug: an A2A client of a {status:?} account is served: {}",
+            answer.body
+        );
+        assert_eq!(
+            answer.body["error"]["data"][0]["reason"], reason,
+            "bug: the refusal names the account's status first: {}",
+            answer.body
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_a2a_client_owners_previous_acceptance_holds_until_the_notice_runs_out() {
+    // The middleware's admission of an A2A client's owner, which `/a2a`
+    // runs for a client-credentials token, held to a bumped requirement.
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = accepting_athlete(&resources, "a2a-client-window").await;
+
+    gate_under(&resources, NOTICE_OPEN)
+        .admit_a2a_client_owner(athlete.user.id)
+        .await
+        .expect("inside the notice the previous acceptance is in force");
+    let refused = gate_under(&resources, NOTICE_OVER)
+        .admit_a2a_client_owner(athlete.user.id)
+        .await
+        .expect_err("past effective_at the previous acceptance lapsed");
+    assert_eq!(
+        refused.code,
+        ErrorCode::LegalAcceptanceRequired,
+        "{refused}"
+    );
 }
 
 #[tokio::test]

@@ -135,3 +135,76 @@ async fn a_pending_or_suspended_accounts_token_reads_as_before() {
         assert_eq!(validated, json!({"valid": true}), "{status:?}: {validated}");
     }
 }
+
+/// An A2A client `athlete` registered and the `client_credentials` token it
+/// holds, which acts as the athlete.
+async fn a2a_client_token(world: &Introspected, athlete: &Athlete) -> String {
+    let resources = &world.resources;
+    let credentials = resources
+        .a2a
+        .a2a_client_manager
+        .register_client(
+            pierre_a2a::ClientRegistrationRequest {
+                name: format!("introspect-cc-{}", athlete.user.id),
+                description: "an agent acting for the athlete who registered it".into(),
+                capabilities: vec!["fitness-data-analysis".into()],
+                redirect_uris: vec![],
+                contact_email: "cc@example.com".into(),
+            },
+            athlete.user.id,
+        )
+        .await
+        .unwrap();
+    resources
+        .auth
+        .auth_manager
+        .generate_client_credentials_token(
+            &resources.auth.jwks_manager,
+            &credentials.client_id,
+            &["fitness:read".to_owned()],
+            None,
+            None,
+        )
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_a2a_client_token_of_a_blocked_owner_is_inactive_until_it_accepts() {
+    // The client acts as its owner, and `/a2a` refuses it while the owner
+    // owes the Terms: a resource server reads it the same way.
+    let world = introspected().await;
+    let athlete = owing_athlete(&world.resources, "introspect-cc-owing").await;
+    let token = a2a_client_token(&world, &athlete).await;
+
+    let (introspection, _) = readings(&world, &token).await;
+    assert_eq!(
+        introspection,
+        json!({"active": false, "health_inactive_cause": "unknown"}),
+        "bug: a resource server must read the client's token as /a2a serves it: refused"
+    );
+
+    accept_current_terms(&world.resources.common.repos, athlete.user.id)
+        .await
+        .unwrap();
+    let (introspection, _) = readings(&world, &token).await;
+    assert_eq!(
+        introspection["active"], true,
+        "bug: the same token is active once its owner accepted: {introspection}"
+    );
+}
+
+#[tokio::test]
+async fn an_a2a_client_token_of_a_pending_or_suspended_owner_reads_as_before() {
+    let world = introspected().await;
+    for status in [UserStatus::Pending, UserStatus::Suspended] {
+        let athlete = owing_athlete(&world.resources, "introspect-cc-held").await;
+        let token = a2a_client_token(&world, &athlete).await;
+        set_status(&world, &athlete, status).await;
+
+        let (introspection, _) = readings(&world, &token).await;
+        assert_eq!(
+            introspection["active"], true,
+            "bug: a {status:?} owner's client token reads as a delegated token of that account does: {introspection}"
+        );
+    }
+}

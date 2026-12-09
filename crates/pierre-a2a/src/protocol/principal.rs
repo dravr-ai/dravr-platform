@@ -119,7 +119,8 @@ impl A2AServer {
     /// budget, the usage row the budget counts, and the report the
     /// `X-RateLimit-*` headers render. A client-credentials token spends its
     /// client's own budget instead (see
-    /// [`resolve_client_principal`](Self::resolve_client_principal)). Either
+    /// [`resolve_client_principal`](Self::resolve_client_principal)), after
+    /// the client's owner passes the same account-status and legal gates. Either
     /// way a spent budget is refused with the `RATE_LIMIT_EXCEEDED` reason and
     /// a retry window, which the bindings answer with 429 and `Retry-After`.
     ///
@@ -285,6 +286,12 @@ impl A2AServer {
     /// client must exist and be active; the principal acts as the client's
     /// registering user with the client identity kept for task scoping.
     ///
+    /// That user is admitted as a delegated A2A grant's account is
+    /// ([`McpAuthMiddleware::admit_a2a_client_owner`](pierre_middleware::McpAuthMiddleware::admit_a2a_client_owner)):
+    /// a pending or suspended owner is refused for its status, an owner with
+    /// no legal acceptance in force with a 403 naming where to accept, and a
+    /// deleted owner as an unauthenticated call.
+    ///
     /// The call spends the client's own request budget, the shape an API key
     /// has: its row's `rate_limit_requests` over a sliding
     /// `rate_limit_window_seconds`, counted over the client's `a2a_usage`
@@ -325,6 +332,19 @@ impl A2AServer {
                 )),
             });
         }
+
+        // The client acts as its owner, so the owner is admitted as a
+        // delegated A2A grant's account is, before the client's budget is
+        // spent: status first, then the legal gate (carnet#1081). An owner
+        // whose account is gone is refused as a deleted account's grant is.
+        resources
+            .auth_middleware
+            .admit_a2a_client_owner(client.user_id)
+            .await
+            .map_err(|refusal| RefusedCall {
+                caller: Some(client.user_id),
+                response: Box::new(Self::auth_refusal(&refusal, request_id.clone())),
+            })?;
 
         Self::admit_client_call(&client, &scopes, method, resources, &request_id)
             .await

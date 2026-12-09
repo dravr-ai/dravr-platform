@@ -9,6 +9,7 @@ use pierre_auth::user_status::{admit_account, Credential};
 use pierre_core::errors::{AppResult, ErrorCode};
 use pierre_core::models::User;
 use tracing::warn;
+use uuid::Uuid;
 
 use super::{GrantPolicy, McpAuthMiddleware};
 
@@ -70,5 +71,18 @@ impl McpAuthMiddleware {
             );
         }
         admitted
+    }
+
+    /// Admit the account an A2A client acts for: the user who registered it,
+    /// whose `client_credentials` token speaks for them as a delegated A2A
+    /// grant does ([`Credential::A2aGrant`]). Its status first, then the
+    /// legal gate, naming where to accept.
+    ///
+    /// # Errors
+    /// `NotFound` when the owner's account is gone, the admission gate's
+    /// refusal for one that is pending, suspended or has no legal acceptance
+    /// in force, a database error when it cannot be read.
+    pub async fn admit_a2a_client_owner(&self, owner: Uuid) -> AppResult<User> {
+        self.standing_account(owner, Credential::A2aGrant).await
     }
 }

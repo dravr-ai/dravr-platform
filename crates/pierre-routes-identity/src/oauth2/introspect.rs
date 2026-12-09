@@ -19,7 +19,9 @@
 //!   and its active account has a legal acceptance in force wherever the
 //!   door it is bound to gates one (carnet#1081): a pending or suspended
 //!   account reads as before, its status being refused where it is served;
-//! - a client-credentials token's client is still registered and unexpired.
+//! - a client-credentials token's client is still registered and unexpired,
+//!   and, for an A2A client, the user who registered it, whom it acts as,
+//!   has a legal acceptance in force under the same status-first rule.
 //!
 //! Anything else is `{"active": false}` with `health_inactive_cause`
 //! (`revoked`, `expired` or `unknown`). `grant_id` is the token's
@@ -350,6 +352,12 @@ impl OAuth2Routes {
 
     /// Whether a client-credentials token's client still stands: `None` when
     /// it does, else why not.
+    ///
+    /// An A2A client acts as the user who registered it, so `/a2a` admits
+    /// that user as it admits a delegated A2A grant's account: a token whose
+    /// owner owes the legal acceptance reads inactive, as
+    /// [`Self::owes_legal_acceptance`] reads a delegated token. A client with
+    /// no A2A registration (a resource server's own) has no owner to read.
     async fn client_standing(
         context: &OAuth2Context,
         client_id: &str,
@@ -360,7 +368,21 @@ impl OAuth2Routes {
         let expired = client
             .expires_at
             .is_some_and(|expires_at| expires_at <= Timestamp::now());
-        Ok(expired.then_some(InactiveCause::Expired))
+        if expired {
+            return Ok(Some(InactiveCause::Expired));
+        }
+        let repos = context.database.repositories();
+        let Some(a2a_client) = repos.a2a.get_client(client_id).await? else {
+            return Ok(None);
+        };
+        // SECURITY: Global lookup — introspection names no tenant context
+        let Some(owner) = context.users.get_global(a2a_client.user_id).await? else {
+            return Ok(None);
+        };
+        let owes = LegalGate::new(repos.legal_acceptances.clone())
+            .refuses_account(&owner, Credential::A2aGrant)
+            .await?;
+        Ok(owes.then_some(InactiveCause::Unknown))
     }
 
     /// Whether a delegated token's consent grant stands, read as `/mcp` reads
