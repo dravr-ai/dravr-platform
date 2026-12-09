@@ -155,8 +155,10 @@ pub(crate) struct HoldGroupInviteRequest {
 ///
 /// # Errors
 ///
-/// Returns an authentication error without a valid first-party session, a
-/// rate-limit error past the per-address allowance, the uniform invalid-code
+/// Returns an authentication error without a valid first-party session, the
+/// legal-acceptance refusal while the Terms in force are not accepted
+/// (carnet#1081), a rate-limit error past the per-address allowance, the
+/// uniform invalid-code
 /// error for a code no one could hold, and the repository's error when the
 /// hold cannot be written.
 pub(crate) async fn handle_hold_group_invite(
@@ -166,6 +168,7 @@ pub(crate) async fn handle_hold_group_invite(
     Json(body): Json<HoldGroupInviteRequest>,
 ) -> AppResult<Response> {
     let user = session_account(&resources, &headers, "hold a group invite").await?;
+    resources.auth_middleware.admit_session_legal(&user).await?;
     let client = client_address(&resources.rate_limiter, peer, &headers);
     meter_signup_code(&resources.rate_limiter, client).await?;
     let invite =
@@ -207,8 +210,10 @@ pub(crate) async fn handle_get_held_group_invite(
 ///
 /// # Errors
 ///
-/// Returns an authentication error without a valid first-party session, a
-/// rate-limit error past the per-address allowance, and every error
+/// Returns an authentication error without a valid first-party session, the
+/// legal-acceptance refusal while the Terms in force are not accepted
+/// (carnet#1081), a rate-limit error past the per-address allowance, and every
+/// error
 /// [`pierre_services::auth::AuthService::redeem_signup_code`] returns.
 pub(crate) async fn handle_redeem_signup_code(
     State(resources): State<AuthRoutesContext>,
@@ -217,6 +222,7 @@ pub(crate) async fn handle_redeem_signup_code(
     Json(body): Json<RedeemSignupCodeRequest>,
 ) -> AppResult<Response> {
     let user = session_account(&resources, &headers, "redeem a signup code").await?;
+    resources.auth_middleware.admit_session_legal(&user).await?;
     let client = client_address(&resources.rate_limiter, peer, &headers);
     meter_signup_code(&resources.rate_limiter, client).await?;
 

@@ -93,4 +93,20 @@ impl McpAuthMiddleware {
     pub async fn admit_a2a_client_owner(&self, owner: Uuid) -> AppResult<User> {
         self.standing_account(owner, Credential::A2aGrant).await
     }
+
+    /// Refuse `user`'s first-party session, whatever its approval status, an
+    /// action that waits for the acceptance in force: the waiting screen's
+    /// routes, which verify the session without the status gate, joining a
+    /// group or holding an invite (carnet#1081). The refusal is the one the
+    /// gate answers everywhere else, naming where to accept.
+    ///
+    /// # Errors
+    /// [`pierre_core::errors::AppError::legal_acceptance_required`] while the
+    /// account has no acceptance in force, a database error when it cannot be
+    /// read.
+    pub async fn admit_session_legal(&self, user: &User) -> AppResult<()> {
+        self.legal_gate
+            .admit_session_whatever_status(user, &self.legal_accept_url)
+            .await
+    }
 }

@@ -19,7 +19,8 @@
 //! data rights, its language and analytics consent, its applications and the
 //! revocation of their access, its channels and their unlink, the withdrawal
 //! of a provider consent, a provider disconnect and sign-out. Giving a consent
-//! or connecting a provider stays gated. An admin's support session is not
+//! or connecting a provider stays gated, and so does a Pending account
+//! joining a group from the waiting screen. An admin's support session is not
 //! gated, and a pending or suspended account is named for its state first.
 
 use crate::common;
@@ -847,4 +848,58 @@ async fn turning_analytics_on_waits_for_the_acceptance_turning_it_off_does_not()
     )
     .await;
     assert_legal_refusal(&resources, &on, "PUT /api/user/analytics-consent enabled");
+}
+
+#[tokio::test]
+async fn a_pending_account_joins_no_group_until_it_accepts() {
+    // A Pending account reaches the waiting screen's routes without the
+    // status gate; redeeming a code or holding a group invite ties it to a
+    // coach's group, so both wait for the acceptance in force. The code is
+    // checked only after the gate: any code shows which side of it a request
+    // lands on.
+    let resources = server_with_web_app().await;
+    let routes = [
+        (Method::POST, "/api/user/signup-code/redeem"),
+        (Method::PUT, "/api/user/group-invite"),
+    ];
+    for (owes, label) in [(true, "pending-owing"), (false, "pending-accepted")] {
+        let athlete = if owes {
+            owing_athlete(&resources, label).await
+        } else {
+            accepting_athlete(&resources, label).await
+        };
+        resources
+            .common
+            .repos
+            .users
+            .update_status(athlete.user.id, UserStatus::Pending, None)
+            .await
+            .unwrap();
+        let token = session(&resources, &athlete).await;
+        for (method, uri) in routes.clone() {
+            let answer = call(
+                &resources,
+                method.clone(),
+                uri,
+                Some(json!({"code": "NOT-A-REAL-CODE"})),
+                &token,
+                Presented::Bearer,
+            )
+            .await;
+            if owes {
+                assert_legal_refusal(&resources, &answer, &format!("{method} {uri}"));
+            } else {
+                assert_ne!(
+                    answer.body["code"], "LegalAcceptanceRequired",
+                    "bug: {method} {uri}: a Pending account that ticked the box at sign-up reaches the code check: {}",
+                    answer.body
+                );
+                assert!(
+                    answer.status != 401,
+                    "bug: {method} {uri}: the session stays valid: {}",
+                    answer.body
+                );
+            }
+        }
+    }
 }

@@ -208,6 +208,26 @@ impl LegalGate {
         self.refuses(user.id, credential).await
     }
 
+    /// Refuse `user`'s first-party session an action that waits for the
+    /// acceptance in force, whatever the account's approval status: what a
+    /// Pending account does from the waiting screen to join a group, which
+    /// [`admit_account`] never reaches (carnet#1081).
+    ///
+    /// # Errors
+    /// [`AppError::legal_acceptance_required`] naming `accept_url` while the
+    /// account has no acceptance in force, and an error when the acceptance
+    /// cannot be read.
+    pub async fn admit_session_whatever_status(
+        &self,
+        user: &User,
+        accept_url: &str,
+    ) -> AppResult<()> {
+        if self.refuses(user.id, Credential::Session).await? {
+            return Err(self.refusal(Credential::Session, accept_url));
+        }
+        Ok(())
+    }
+
     /// Whether `credential`, acting for `user_id`, is refused for want of an
     /// acceptance in force. `false` without a read for a credential the gate
     /// does not cover.
