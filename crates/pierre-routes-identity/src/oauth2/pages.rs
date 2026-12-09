@@ -12,6 +12,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use pierre_auth::oauth2_server::{
+    authorization_details::AGENT_WRITE_SCOPE,
     endpoints::{without_admin, OAuth2AuthorizationServer},
     models::{AuthorizeRequest, OAuth2Error},
 };
@@ -201,6 +202,19 @@ impl fmt::Debug for ConsentHtmlParams<'_> {
             .field("grant_choice", &self.grant_choice)
             .finish()
     }
+}
+
+/// The scope the consent form posts back: what the screen shows, less
+/// [`AGENT_WRITE_SCOPE`]. The authorization server puts that scope on an
+/// agent-write request itself and refuses it from a client
+/// (`step_up_scope`), so echoing it made every agent-write Allow from a
+/// browser `invalid_scope`; the submit derives it again from the request.
+fn echoed_scope(displayed: &str) -> String {
+    displayed
+        .split_whitespace()
+        .filter(|scope| *scope != AGENT_WRITE_SCOPE)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 impl OAuth2Routes {
@@ -539,7 +553,10 @@ impl OAuth2Routes {
                 &escape_html_attribute(params.response_type),
             )
             .replace("{{STATE}}", &escape_html_attribute(params.state))
-            .replace("{{SCOPE}}", &escape_html_attribute(&displayed_scope))
+            .replace(
+                "{{SCOPE}}",
+                &escape_html_attribute(&echoed_scope(&displayed_scope)),
+            )
             .replace(
                 "{{CODE_CHALLENGE}}",
                 &escape_html_attribute(params.code_challenge),
