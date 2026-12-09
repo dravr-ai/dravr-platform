@@ -580,6 +580,45 @@ async fn a_profile_grant_stored_over_a_live_write_child_ends_it_first() {
 /// a profile grant of scope `pdpp:agent_write` beside the read grant, whose
 /// code redeems only with its key's proof for an `agent_write` token bound
 /// to the agent-write resource, and refreshes keeping that scope.
+/// A browser posts every hidden field the screen renders, its `scope`
+/// included. The authorization server puts `pdpp:agent_write` on the
+/// request itself and refuses it from a client, so the screen must not echo
+/// it: before this, every agent-write Allow from a browser came back
+/// `invalid_scope`.
+#[tokio::test]
+async fn an_agent_write_allow_posting_the_screens_own_scope_is_approved() {
+    let world = world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    read_parent(&world, &client).await;
+    let extra = profile_request(&world, Some(A));
+    let page = screen(&world, &client, &extra).await;
+    let echoed = hidden_field(&page, "scope").unwrap_or_default();
+    assert!(
+        !echoed
+            .split_whitespace()
+            .any(|scope| scope == AGENT_WRITE_SCOPE),
+        "bug: the screen echoes the scope the server refuses from a client: {echoed:?}"
+    );
+    let mut posted = extra.clone();
+    posted.retain(|(name, _)| name != "scope");
+    posted.push(("scope".to_owned(), echoed));
+    let approved = approve(&world, &client, &hosted_sign_in(&world), &page, &posted).await;
+    assert_eq!(approved.status(), 303, "{}", approved.body_text());
+    assert!(
+        param(&approved, "error").is_empty(),
+        "bug: a browser's Allow, posting the screen's own scope, was refused: {:?}",
+        approved.header("location")
+    );
+    assert!(
+        live_grants(&world)
+            .await
+            .iter()
+            .any(|grant| grant.scope == AGENT_WRITE_SCOPE),
+        "bug: no agent-write grant was stored"
+    );
+}
+
 #[tokio::test]
 async fn binding_a_mints_an_agent_write_token_bound_to_its_key() {
     let world = world().await;
