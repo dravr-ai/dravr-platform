@@ -63,7 +63,6 @@ use crate::routes::routines;
 use crate::routes::sign_in_follow_up;
 use axum::Extension;
 use pierre_core::errors::AppError;
-use pierre_middleware::provider_link_token::LEGAL_ACCEPT_PATH;
 use pierre_services::channel_adapters::ChannelAdapterFactory;
 
 /// Mount the refused sign-in's follow-up (carnet#1837).
@@ -237,9 +236,11 @@ impl MessagingRoutes {
             .route("/messaging/link/{code}", get(linking::channel_link_page))
             .route("/messaging/link/auth", post(linking::channel_link_auth))
             // The Terms card's hosted accept page (public; the link-token
-            // names the athlete, and only the post spends it)
+            // names the athlete, and only the post spends it). The path is
+            // `LEGAL_ACCEPT_PATH`, written out for the route scan; the
+            // suite reaches the page through the constant.
             .route(
-                LEGAL_ACCEPT_PATH,
+                "/messaging/legal-accept",
                 get(legal_accept::legal_accept_page).post(legal_accept::legal_accept_submit),
             )
             // Slack interactive actions: ops approve/reject, command postbacks,
