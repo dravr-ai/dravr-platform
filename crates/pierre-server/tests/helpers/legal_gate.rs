@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use async_trait::async_trait;
 use base64::{engine::general_purpose, Engine as _};
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use jsonwebtoken::dangerous::insecure_decode;
@@ -18,8 +19,13 @@ use pierre_core::constants::legal::{
     LegalVersions, PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION,
 };
 use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
-use pierre_core::models::{LegalRequirement, Tenant, TenantId, User, UserStatus};
+use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::{
+    LegalAcceptance, LegalAcceptanceSource, LegalAcceptanceSurface, LegalRequirement, Tenant,
+    TenantId, User, UserStatus,
+};
 use pierre_database::backends::factory::DatabaseBackend;
+use pierre_database::repositories::LegalAcceptanceRepository;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_test_support::account::accept_current_terms;
 use secrecy::{ExposeSecret, SecretString};
@@ -184,6 +190,47 @@ pub(crate) fn server_under(
         30,
     )
     .with_legal_requirement(required)
+}
+
+/// A legal acceptance store whose every read and write fails: the database
+/// gone mid-request.
+struct UnreadableAcceptances;
+
+#[async_trait]
+impl LegalAcceptanceRepository for UnreadableAcceptances {
+    async fn get_legal_acceptance(&self, _user_id: Uuid) -> AppResult<Option<LegalAcceptance>> {
+        Err(AppError::database("legal_acceptances is unreachable"))
+    }
+
+    async fn record_legal_acceptance(
+        &self,
+        _user_id: Uuid,
+        _terms_version: &str,
+        _privacy_version: &str,
+        _source: LegalAcceptanceSource,
+        _surface: LegalAcceptanceSurface,
+        _locale: Option<&str>,
+    ) -> AppResult<LegalAcceptance> {
+        Err(AppError::database("legal_acceptances is unreachable"))
+    }
+}
+
+/// The authorization server the token routes build, whose legal acceptance
+/// reads fail.
+pub(crate) fn server_with_unreadable_acceptances(
+    resources: &ServerContext,
+) -> OAuth2AuthorizationServer {
+    let repos = OAuth2Repositories {
+        legal_acceptances: Arc::new(UnreadableAcceptances),
+        ..OAuth2Repositories::from(&*resources.common.repos)
+    };
+    OAuth2AuthorizationServer::from_config(
+        &resources.common.config.oauth2_server,
+        repos,
+        resources.auth.auth_manager.clone(),
+        resources.auth.jwks_manager.clone(),
+        30,
+    )
 }
 
 /// A client the athlete connected: its credentials and the refresh token

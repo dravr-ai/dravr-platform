@@ -39,6 +39,24 @@ pub(super) fn is_terms_not_accepted(refusal: &OAuth2Error) -> bool {
         && refusal.error_description.as_deref() == Some(TERMS_NOT_ACCEPTED_DESCRIPTION)
 }
 
+/// The `error_description` of a refresh whose account or legal acceptance
+/// could not be read: a `server_error` that says nothing about the grant, so
+/// its client keeps the tokens it holds and retries.
+const LEGAL_READ_FAILED_DESCRIPTION: &str = "Failed to read the legal acceptance";
+
+/// The refusal of a renewal whose account or legal acceptance could not be
+/// read.
+pub(super) fn legal_read_failed() -> OAuth2Error {
+    OAuth2Error::server_error(LEGAL_READ_FAILED_DESCRIPTION)
+}
+
+/// Whether `refusal` is a renewal whose account or legal acceptance could not
+/// be read ([`legal_read_failed`]).
+pub(super) fn is_legal_read_failure(refusal: &OAuth2Error) -> bool {
+    refusal.error == "server_error"
+        && refusal.error_description.as_deref() == Some(LEGAL_READ_FAILED_DESCRIPTION)
+}
+
 /// Whose consent, to which client and in which tenant, a token rides on.
 #[derive(Debug, Clone)]
 pub struct TokenGrant {
@@ -291,7 +309,7 @@ impl OAuth2AuthorizationServer {
     ) -> Result<(), OAuth2Error> {
         let read_failed = |e: AppError| {
             error!(%user_id, error = %e, "Could not read the legal acceptance a refresh needs");
-            OAuth2Error::server_error("Failed to read the legal acceptance")
+            legal_read_failed()
         };
         // SECURITY: Global lookup — a refresh carries no tenant context yet
         let Some(user) = self.users.get_global(user_id).await.map_err(read_failed)? else {

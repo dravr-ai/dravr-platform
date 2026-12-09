@@ -13,7 +13,7 @@ use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 use super::admin_grant::holds_admin;
-use super::grant_checks::is_terms_not_accepted;
+use super::grant_checks::{is_legal_read_failure, is_terms_not_accepted, legal_read_failed};
 use super::OAuth2AuthorizationServer;
 use crate::auth::{Claims, JwtValidationError, TokenLineage, OAUTH_ACCESS_TOKEN_LIFETIME_SECS};
 use crate::oauth2_server::authorization_details::is_agent_write_scope;
@@ -64,8 +64,10 @@ impl OAuth2AuthorizationServer {
         };
         // SECURITY: Global lookup — OAuth2 token validation, no tenant context
         match self.users.get_global(user_id).await {
-            Ok(Some(user)) => match self.refusal_of_live_token(&user, &claims).await {
-                Ok(None) => Ok(ValidateRefreshResponse {
+            Ok(Some(user)) => Ok(self
+                .refusal_of_live_token(&user, &claims)
+                .await
+                .unwrap_or_else(|| ValidateRefreshResponse {
                     status: ValidationStatus::Valid,
                     expires_in: Some(claims.exp - Timestamp::now().epoch_seconds()),
                     access_token: None,
@@ -74,13 +76,7 @@ impl OAuth2AuthorizationServer {
                     reason: None,
                     requires_full_reauth: None,
                     retry_after: None,
-                }),
-                Ok(Some(reason)) => Ok(Self::create_invalid_response(reason)),
-                Err(e) => {
-                    error!("Database error while validating token: {}", e);
-                    Ok(Self::create_invalid_response("database_error"))
-                }
-            },
+                })),
             Ok(None) => Ok(Self::create_invalid_response("user_not_found")),
             Err(e) => {
                 error!("Database error while validating token: {}", e);
@@ -89,22 +85,34 @@ impl OAuth2AuthorizationServer {
         }
     }
 
-    /// Why `/mcp` would refuse a live token of an existing user, `None` when
-    /// it would serve it: the consent it rides on was withdrawn
-    /// (`grant_revoked`), or its account owes the legal acceptance
+    /// The answer `/mcp`'s refusal of a live token of an existing user calls
+    /// for, `None` when it would serve it: the consent it rides on was
+    /// withdrawn (`grant_revoked`), or its account owes the legal acceptance
     /// ([`TERMS_NOT_ACCEPTED_REASON`]).
+    ///
+    /// An acceptance that cannot be read decides nothing about the token: it
+    /// is `retry_later`, never a verdict that drops the client's tokens.
     async fn refusal_of_live_token(
         &self,
         user: &User,
         claims: &Claims,
-    ) -> AppResult<Option<&'static str>> {
-        if self.access_was_withdrawn(user.id, claims).await? {
-            return Ok(Some("grant_revoked"));
+    ) -> Option<ValidateRefreshResponse> {
+        match self.access_was_withdrawn(user.id, claims).await {
+            Ok(true) => return Some(Self::create_invalid_response("grant_revoked")),
+            Ok(false) => {}
+            Err(e) => {
+                error!("Database error while validating token: {}", e);
+                return Some(Self::create_invalid_response("database_error"));
+            }
         }
-        if self.owes_legal_acceptance(user, claims).await? {
-            return Ok(Some(TERMS_NOT_ACCEPTED_REASON));
+        match self.owes_legal_acceptance(user, claims).await {
+            Ok(true) => Some(Self::create_invalid_response(TERMS_NOT_ACCEPTED_REASON)),
+            Ok(false) => None,
+            Err(e) => {
+                error!(user_id = %user.id, error = %e, "Could not read the legal acceptance a token validation needs");
+                Some(Self::create_retry_later_response(legal_read_failed()))
+            }
         }
-        Ok(None)
     }
 
     /// Whether the athlete withdrew the consent a delegated token rides on, as
@@ -166,8 +174,9 @@ impl OAuth2AuthorizationServer {
         }
     }
 
-    /// The answer to a refresh its user's window refused, or could not count.
-    /// It never reads as a dead token: nothing was rotated and the client keeps
+    /// The answer to a refresh its user's window refused, or could not count,
+    /// or to a token whose account or legal acceptance could not be read. It
+    /// never reads as a dead token: nothing was rotated and the client keeps
     /// what it holds.
     fn create_retry_later_response(refusal: OAuth2Error) -> ValidateRefreshResponse {
         ValidateRefreshResponse {
@@ -209,6 +218,11 @@ impl OAuth2AuthorizationServer {
             Ok(checked) => checked,
             Err(refusal) if is_terms_not_accepted(&refusal) => {
                 return Ok(Self::create_invalid_response(TERMS_NOT_ACCEPTED_REASON));
+            }
+            // The account or its acceptance could not be read: nothing was
+            // decided or rotated, so the client keeps its tokens and retries.
+            Err(refusal) if is_legal_read_failure(&refusal) => {
+                return Ok(Self::create_retry_later_response(refusal));
             }
             Err(refusal) => return Err(refusal_error(refusal)),
         };

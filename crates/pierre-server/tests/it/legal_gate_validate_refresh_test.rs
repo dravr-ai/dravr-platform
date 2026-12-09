@@ -21,7 +21,7 @@
 use crate::common;
 use crate::legal_gate::{
     accepting_athlete, active_just_now, backdate_last_active, connect, connect_bound, expired,
-    owing_athlete, server_under, NOTICE_OPEN, NOTICE_OVER,
+    owing_athlete, server_under, server_with_unreadable_acceptances, NOTICE_OPEN, NOTICE_OVER,
 };
 
 use pierre_auth::oauth2_server::models::{
@@ -279,4 +279,70 @@ async fn a_verdict_refused_for_the_terms_counts_as_activity() {
             "bug: {path} refused for the Terms is a person in the accept loop, not an idle seat"
         );
     }
+}
+
+#[tokio::test]
+async fn an_unreadable_acceptance_asks_to_retry_and_keeps_the_tokens() {
+    // A failed read decides nothing about the token: `invalid` with
+    // `requires_full_reauth` would make the SDK bridge drop the session over
+    // an outage. `retry_later` keeps it, live or expired.
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = accepting_athlete(&resources, "validate-unreadable").await;
+    let connection = connect(&resources, &athlete).await;
+    let stale = expired(&resources, &connection.access_token);
+    let unreadable = server_with_unreadable_acceptances(&resources);
+
+    for (label, token, refresh_token) in [
+        ("a live token", connection.access_token.as_str(), None),
+        (
+            "an expired token with its refresh token",
+            stale.as_str(),
+            Some(connection.refresh_token.as_str()),
+        ),
+    ] {
+        let answer = unreadable
+            .validate_and_refresh(
+                token,
+                ValidateRefreshRequest {
+                    refresh_token: refresh_token.map(|value| SecretString::from(value.to_owned())),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            answer.status,
+            ValidationStatus::RetryLater,
+            "bug: {label} is judged over an outage: {:?}",
+            answer.reason
+        );
+        assert_eq!(
+            answer.requires_full_reauth,
+            Some(false),
+            "bug: {label} must not be told to re-authenticate"
+        );
+        assert!(answer.access_token.is_none(), "bug: nothing is minted");
+    }
+
+    let kept = resources
+        .common
+        .repos
+        .oauth2_server
+        .get_refresh_token_by_value(&connection.refresh_token)
+        .await
+        .unwrap()
+        .expect("the refresh token is kept");
+    assert!(!kept.revoked, "bug: an outage keeps the family");
+    let refreshed = verdict(
+        &resources,
+        LegalRequirement::CURRENT,
+        &stale,
+        Some(&connection.refresh_token),
+    )
+    .await;
+    assert_eq!(
+        refreshed.status,
+        ValidationStatus::Refreshed,
+        "the kept family refreshes once the store answers: {:?}",
+        refreshed.reason
+    );
 }

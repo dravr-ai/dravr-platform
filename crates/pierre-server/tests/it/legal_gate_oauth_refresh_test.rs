@@ -21,7 +21,8 @@
 use crate::common;
 use crate::legal_gate::{
     accepting_athlete, active_just_now, backdate_last_active, connect, connect_bound,
-    owing_athlete, server_under, Connection, NOTICE_OPEN, NOTICE_OVER,
+    owing_athlete, server_under, server_with_unreadable_acceptances, Connection, NOTICE_OPEN,
+    NOTICE_OVER,
 };
 
 use pierre_auth::oauth2_server::endpoints::TERMS_NOT_ACCEPTED_DESCRIPTION;
@@ -251,4 +252,42 @@ async fn a_refresh_refused_for_the_terms_counts_as_activity() {
         active_just_now(&resources, athlete.user.id).await,
         "bug: a client refused for the Terms is a person in the accept loop, not an idle seat"
     );
+}
+
+#[tokio::test]
+async fn an_unreadable_acceptance_is_a_server_error_that_keeps_the_family() {
+    // A failed read decides nothing about the grant: `invalid_grant` would
+    // tell the client to drop the family and send the athlete through
+    // consent again over an outage.
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = accepting_athlete(&resources, "refresh-unreadable").await;
+    let connection = connect(&resources, &athlete).await;
+
+    let refused = server_with_unreadable_acceptances(&resources)
+        .token(TokenRequest {
+            grant_type: "refresh_token".to_owned(),
+            code: None,
+            redirect_uri: None,
+            client_id: connection.client_id.clone(),
+            client_secret: SecretString::from(connection.client_secret.clone()),
+            scope: None,
+            refresh_token: Some(SecretString::from(connection.refresh_token.clone())),
+            code_verifier: None,
+            resource: None,
+        })
+        .await
+        .expect_err("test setup: the acceptance cannot be read");
+    assert_eq!(
+        refused.error, "server_error",
+        "bug: an outage reading the acceptance is no verdict on the grant: {refused:?}"
+    );
+    assert_eq!(refused.http_status().as_u16(), 500, "{refused:?}");
+    assert!(
+        still_live(&resources, &connection.refresh_token).await,
+        "bug: nothing is rotated or revoked when the acceptance cannot be read"
+    );
+
+    refresh(&resources, LegalRequirement::CURRENT, &connection)
+        .await
+        .expect("the kept family refreshes once the store answers");
 }
