@@ -8,7 +8,7 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::HeaderMap;
 use dravr_tronc::dates::Timestamp;
 use futures_util::future::BoxFuture;
-use pierre_auth::activity::note_activity;
+use pierre_auth::activity;
 use pierre_auth::admin::jwks::JwksManager;
 use pierre_auth::api_keys::ApiKeyManager;
 use pierre_auth::auth::{AuthManager, AuthMethod, AuthResult, Claims, AGENT_WRITE_TOKEN_KIND};
@@ -1068,10 +1068,10 @@ impl McpAuthMiddleware {
         &self.auth_manager
     }
 
-    /// Record that `user` is using Dravr ([`note_activity`]): every request
+    /// Record that `user` is using Dravr ([`activity::note_activity`]): every request
     /// authenticated here is activity.
     async fn note_activity(&self, user: &User) {
-        note_activity(&*self.repos.users, user).await;
+        activity::note_activity(&*self.repos.users, user).await;
     }
 }
 

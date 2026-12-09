@@ -18,7 +18,8 @@
 //!   it (`ClientGrantStanding::admits_token`, the `client_grant_id` rule),
 //!   and its active account has a legal acceptance in force wherever the
 //!   door it is bound to gates one (carnet#1081): a pending or suspended
-//!   account reads as before, its status being refused where it is served;
+//!   account's token reads by its grant alone, its status being refused
+//!   where it is served;
 //! - a client-credentials token's client is still registered and unexpired,
 //!   and, for an A2A client, the user who registered it, whom it acts as,
 //!   has a legal acceptance in force under the same status-first rule.

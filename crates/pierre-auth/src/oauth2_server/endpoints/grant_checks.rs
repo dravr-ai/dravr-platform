@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::details::granted_details;
 use super::OAuth2AuthorizationServer;
-use crate::activity::note_activity;
+use crate::activity;
 use crate::dpop::{BEARER_SCHEME, DPOP_SCHEME};
 use crate::oauth2_server::authorization_details::{GrantDocument, AGENT_WRITE_SCOPE};
 use crate::oauth2_server::models::{OAuth2Error, OAuth2RefreshToken};
@@ -40,20 +40,27 @@ pub(super) fn is_terms_not_accepted(refusal: &OAuth2Error) -> bool {
 }
 
 /// The `error_description` of a refresh whose account or legal acceptance
-/// could not be read: a `server_error` that says nothing about the grant, so
-/// its client keeps the tokens it holds and retries.
+/// could not be read: a `temporarily_unavailable` that says nothing about the
+/// grant, so its client keeps the tokens it holds and retries.
 const LEGAL_READ_FAILED_DESCRIPTION: &str = "Failed to read the legal acceptance";
 
 /// The refusal of a renewal whose account or legal acceptance could not be
-/// read.
+/// read: `temporarily_unavailable` (503), as
+/// [`OAuth2AuthorizationServer::admit_grant_user`]
+/// answers a limiter it cannot count with.
+///
+/// Not `server_error`: the MCP TypeScript SDK treats a `server_error` on
+/// refresh as a dead refresh and starts a new authorization, which would
+/// send the athlete through consent again over an outage, while it re-throws
+/// `temporarily_unavailable` with the tokens kept.
 pub(super) fn legal_read_failed() -> OAuth2Error {
-    OAuth2Error::server_error(LEGAL_READ_FAILED_DESCRIPTION)
+    OAuth2Error::temporarily_unavailable(LEGAL_READ_FAILED_DESCRIPTION)
 }
 
 /// Whether `refusal` is a renewal whose account or legal acceptance could not
 /// be read ([`legal_read_failed`]).
 pub(super) fn is_legal_read_failure(refusal: &OAuth2Error) -> bool {
-    refusal.error == "server_error"
+    refusal.error == "temporarily_unavailable"
         && refusal.error_description.as_deref() == Some(LEGAL_READ_FAILED_DESCRIPTION)
 }
 
@@ -250,8 +257,10 @@ impl OAuth2AuthorizationServer {
     /// `invalid_target` for a resource outside the grant's resource server,
     /// `invalid_grant` for a tenant the user left, a consent grant revoked
     /// or expired, or an acceptance owed ([`TERMS_NOT_ACCEPTED_DESCRIPTION`]);
-    /// `server_error` when the token, the membership, the consent grant, the
-    /// acceptance or the revocation cannot be read or written.
+    /// `temporarily_unavailable` when the account or its acceptance cannot be
+    /// read ([`legal_read_failed`]); `server_error` when the token, the
+    /// membership, the consent grant or the revocation cannot be read or
+    /// written.
     pub(super) async fn check_refresh_grant(
         &self,
         presented: &str,
@@ -300,8 +309,8 @@ impl OAuth2AuthorizationServer {
     ///
     /// # Errors
     /// `invalid_grant` naming [`TERMS_NOT_ACCEPTED_DESCRIPTION`]; nothing is
-    /// rotated or revoked. `server_error` when the account or the acceptance
-    /// cannot be read.
+    /// rotated or revoked. `temporarily_unavailable` when the account or the
+    /// acceptance cannot be read ([`legal_read_failed`]).
     pub(super) async fn require_legal_acceptance(
         &self,
         user_id: Uuid,
@@ -355,7 +364,7 @@ impl OAuth2AuthorizationServer {
         }
         let refused = self.legal_gate.refuses_account(user, credential).await?;
         if refused {
-            note_activity(&*self.users, user).await;
+            activity::note_activity(&*self.users, user).await;
         }
         Ok(refused)
     }

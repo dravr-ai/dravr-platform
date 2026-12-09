@@ -67,13 +67,23 @@ async fn readings(world: &Introspected, token: &str) -> (Value, Value) {
         .form(&[("token", token), ("token_type_hint", "access_token")])
         .send(app(&world.resources))
         .await;
-    assert_eq!(introspection.status(), 200, "{}", introspection.body_text());
+    assert_eq!(
+        introspection.status(),
+        200,
+        "test setup: introspection answers: {}",
+        introspection.body_text()
+    );
     let validated = AxumTestRequest::post("/oauth2/token-validate")
         .header("authorization", &format!("Bearer {token}"))
         .json(&json!({}))
         .send(app(&world.resources))
         .await;
-    assert_eq!(validated.status(), 200, "{}", validated.body_text());
+    assert_eq!(
+        validated.status(),
+        200,
+        "test setup: token-validate answers: {}",
+        validated.body_text()
+    );
     (
         serde_json::from_str(&introspection.body_text()).unwrap(),
         serde_json::from_str(&validated.body_text()).unwrap(),
@@ -116,11 +126,15 @@ async fn a_blocked_accounts_delegated_token_is_inactive_until_it_accepts() {
         introspection["active"], true,
         "bug: the same token is active once the account accepted: {introspection}"
     );
-    assert_eq!(validated, json!({"valid": true}), "{validated}");
+    assert_eq!(
+        validated,
+        json!({"valid": true}),
+        "bug: the same token validates once the account accepted: {validated}"
+    );
 }
 
 #[tokio::test]
-async fn a_pending_or_suspended_accounts_token_reads_as_before() {
+async fn a_pending_or_suspended_accounts_token_reads_by_its_grant_alone() {
     let world = introspected().await;
     for status in [UserStatus::Pending, UserStatus::Suspended] {
         let athlete = owing_athlete(&world.resources, "introspect-held").await;
@@ -130,9 +144,13 @@ async fn a_pending_or_suspended_accounts_token_reads_as_before() {
         let (introspection, validated) = readings(&world, &connection.access_token).await;
         assert_eq!(
             introspection["active"], true,
-            "bug: a {status:?} account's token reads as before the legal gate: {introspection}"
+            "bug: a {status:?} account's token is active by its grant alone, its status being refused where it is served: {introspection}"
         );
-        assert_eq!(validated, json!({"valid": true}), "{status:?}: {validated}");
+        assert_eq!(
+            validated,
+            json!({"valid": true}),
+            "bug: a {status:?} account's token validates by its grant alone: {validated}"
+        );
     }
 }
 
@@ -194,7 +212,7 @@ async fn an_a2a_client_token_of_a_blocked_owner_is_inactive_until_it_accepts() {
 }
 
 #[tokio::test]
-async fn an_a2a_client_token_of_a_pending_or_suspended_owner_reads_as_before() {
+async fn an_a2a_client_token_of_a_pending_or_suspended_owner_reads_by_its_client_alone() {
     let world = introspected().await;
     for status in [UserStatus::Pending, UserStatus::Suspended] {
         let athlete = owing_athlete(&world.resources, "introspect-cc-held").await;

@@ -221,14 +221,27 @@ async fn test_a_legal_refusal_renders_its_code_details_and_accept_url() {
         accept_url,
     ))
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert_eq!(body["code"], "LegalAcceptanceRequired", "{body}");
-    assert_eq!(body["details"]["action"], "accept_legal_terms", "{body}");
-    assert_eq!(body["details"]["accept_url"], accept_url, "{body}");
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: a legal refusal keeps the session, so it is a 403: {body}"
+    );
+    assert_eq!(
+        body["code"], "LegalAcceptanceRequired",
+        "bug: the frozen code the clients match on: {body}"
+    );
+    assert_eq!(
+        body["details"]["action"], "accept_legal_terms",
+        "bug: the frozen action the clients match on: {body}"
+    );
+    assert_eq!(
+        body["details"]["accept_url"], accept_url,
+        "bug: the refusal names where to accept: {body}"
+    );
     assert_eq!(
         body["details"]["required"]["effective_at"],
         LegalRequirement::CURRENT.effective_at,
-        "{body}"
+        "bug: the refusal names the day the required versions block from: {body}"
     );
     assert!(
         body["message"]

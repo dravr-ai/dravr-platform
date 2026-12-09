@@ -55,7 +55,10 @@ async fn refresh(
 }
 
 fn assert_terms_refusal(refused: &OAuth2Error) {
-    assert_eq!(refused.error, "invalid_grant", "{refused:?}");
+    assert_eq!(
+        refused.error, "invalid_grant",
+        "bug: an acceptance owed sends the client to authorize again: {refused:?}"
+    );
     assert_eq!(
         refused.error_description.as_deref(),
         Some(TERMS_NOT_ACCEPTED_DESCRIPTION),
@@ -255,10 +258,11 @@ async fn a_refresh_refused_for_the_terms_counts_as_activity() {
 }
 
 #[tokio::test]
-async fn an_unreadable_acceptance_is_a_server_error_that_keeps_the_family() {
+async fn an_unreadable_acceptance_is_temporarily_unavailable_and_keeps_the_family() {
     // A failed read decides nothing about the grant: `invalid_grant` would
     // tell the client to drop the family and send the athlete through
-    // consent again over an outage.
+    // consent again over an outage, and so would `server_error`, which the
+    // MCP TypeScript SDK reads as a refresh to give up on.
     let resources = common::create_test_server_resources().await.unwrap();
     let athlete = accepting_athlete(&resources, "refresh-unreadable").await;
     let connection = connect(&resources, &athlete).await;
@@ -278,10 +282,14 @@ async fn an_unreadable_acceptance_is_a_server_error_that_keeps_the_family() {
         .await
         .expect_err("test setup: the acceptance cannot be read");
     assert_eq!(
-        refused.error, "server_error",
+        refused.error, "temporarily_unavailable",
         "bug: an outage reading the acceptance is no verdict on the grant: {refused:?}"
     );
-    assert_eq!(refused.http_status().as_u16(), 500, "{refused:?}");
+    assert_eq!(
+        refused.http_status().as_u16(),
+        503,
+        "bug: an outage reading the acceptance answers 503, for the client to retry: {refused:?}"
+    );
     assert!(
         still_live(&resources, &connection.refresh_token).await,
         "bug: nothing is rotated or revoked when the acceptance cannot be read"

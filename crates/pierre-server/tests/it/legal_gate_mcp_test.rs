@@ -190,27 +190,31 @@ async fn a_personal_token_and_an_api_key_of_an_owing_account_are_told_where_to_a
         &api_key(&resources, &athlete).await,
     )
     .await;
-    assert_eq!(answer.status, 403, "{}", answer.body);
+    assert_eq!(
+        answer.status, 403,
+        "bug: an API key of an owing account authenticated, so it is a 403: {}",
+        answer.body
+    );
     assert_eq!(
         answer.body["code"], "LegalAcceptanceRequired",
-        "{}",
+        "bug: the refusal carries the frozen code the clients match on: {}",
         answer.body
     );
     assert_eq!(
         answer.body["details"]["action"], "accept_legal_terms",
-        "{}",
+        "bug: the refusal carries the frozen action the clients match on: {}",
         answer.body
     );
     assert_eq!(
         answer.body["details"]["accept_url"],
         url.as_str(),
-        "{}",
+        "bug: the refusal names the web app as where to accept: {}",
         answer.body
     );
     assert_eq!(
         answer.body["details"]["required"]["effective_at"],
         LegalRequirement::CURRENT.effective_at,
-        "{}",
+        "bug: the refusal names the day the required versions block from: {}",
         answer.body
     );
 }
@@ -475,7 +479,7 @@ async fn an_a2a_client_owners_previous_acceptance_holds_until_the_notice_runs_ou
     assert_eq!(
         refused.code,
         ErrorCode::LegalAcceptanceRequired,
-        "{refused}"
+        "bug: an account with no acceptance in force is refused for the Terms: {refused}"
     );
 }
 
@@ -543,7 +547,7 @@ async fn an_acceptance_of_the_previous_versions_holds_until_the_notice_runs_out(
     assert_eq!(
         refused.code,
         ErrorCode::LegalAcceptanceRequired,
-        "{refused}"
+        "bug: an account with no acceptance in force is refused for the Terms: {refused}"
     );
     let refused = over
         .authenticate_request(Some(&key))
@@ -552,7 +556,7 @@ async fn an_acceptance_of_the_previous_versions_holds_until_the_notice_runs_out(
     assert_eq!(
         refused.code,
         ErrorCode::LegalAcceptanceRequired,
-        "{refused}"
+        "bug: an account with no acceptance in force is refused for the Terms: {refused}"
     );
     assert_eq!(
         refused.details.as_deref().unwrap()["required"]["effective_at"],
@@ -573,7 +577,7 @@ async fn an_acceptance_of_the_previous_versions_holds_until_the_notice_runs_out(
     assert_eq!(
         refused.code,
         ErrorCode::LegalAcceptanceRequired,
-        "{refused}"
+        "bug: an account with no acceptance in force is refused for the Terms: {refused}"
     );
 
     // A2A holds the same notice: served inside it, told where to accept after.
@@ -589,7 +593,7 @@ async fn an_acceptance_of_the_previous_versions_holds_until_the_notice_runs_out(
     assert_eq!(
         refused.code,
         ErrorCode::LegalAcceptanceRequired,
-        "{refused}"
+        "bug: an account with no acceptance in force is refused for the Terms: {refused}"
     );
     assert!(
         refused

@@ -302,7 +302,10 @@ async fn a_sign_up_without_the_box_records_nothing_and_owes_it() {
     );
     let legal = signed_in_legal(&resources, email, PASSWORD).await;
     assert_eq!(legal["outstanding"], true, "{legal}");
-    assert_eq!(legal["blocking"], true, "{legal}");
+    assert_eq!(
+        legal["blocking"], true,
+        "bug: an account that never accepted has no acceptance in force: {legal}"
+    );
     assert_eq!(legal["accepted"], Value::Null, "{legal}");
     assert_eq!(
         legal["required"],

@@ -55,7 +55,7 @@ fn assert_terms_refusal(verdict: &ValidateRefreshResponse) {
     assert_eq!(
         verdict.status,
         ValidationStatus::Invalid,
-        "{:?}",
+        "bug: an owing account's token is invalid until it accepts: {:?}",
         verdict.reason
     );
     assert_eq!(
@@ -93,7 +93,7 @@ async fn a_live_token_of_an_owing_account_is_invalid_for_the_terms() {
     assert_eq!(
         accepted.status,
         ValidationStatus::Valid,
-        "{:?}",
+        "bug: the same token is valid once the account accepted: {:?}",
         accepted.reason
     );
 }
@@ -152,7 +152,12 @@ async fn an_acceptance_of_the_previous_versions_validates_until_the_notice_runs_
     let connection = connect(&resources, &athlete).await;
 
     let open = verdict(&resources, NOTICE_OPEN, &connection.access_token, None).await;
-    assert_eq!(open.status, ValidationStatus::Valid, "{:?}", open.reason);
+    assert_eq!(
+        open.status,
+        ValidationStatus::Valid,
+        "bug: inside the notice the previous acceptance is in force: {:?}",
+        open.reason
+    );
 
     let over = verdict(&resources, NOTICE_OVER, &connection.access_token, None).await;
     assert_terms_refusal(&over);
@@ -234,7 +239,12 @@ async fn an_a2a_bound_token_is_not_declared_dead_for_the_terms() {
         None,
     )
     .await;
-    assert_eq!(live.status, ValidationStatus::Valid, "{:?}", live.reason);
+    assert_eq!(
+        live.status,
+        ValidationStatus::Valid,
+        "bug: a live A2A-bound token is not declared dead, its agent is told at /a2a where to accept: {:?}",
+        live.reason
+    );
 
     let stale = expired(&resources, &connection.access_token);
     let refreshed = verdict(
@@ -247,7 +257,7 @@ async fn an_a2a_bound_token_is_not_declared_dead_for_the_terms() {
     assert_eq!(
         refreshed.status,
         ValidationStatus::Refreshed,
-        "{:?}",
+        "bug: an A2A-bound grant renews, its agent being told at /a2a where to accept: {:?}",
         refreshed.reason
     );
 }

@@ -1,5 +1,5 @@
 // ABOUTME: Admits an authenticated account through pierre_auth's admission gate: its status, then the legal gate for the credential presented
-// ABOUTME: Split from auth.rs; names which credential a request carries and keeps a legal refusal counted as activity (carnet#1081)
+// ABOUTME: Names which credential a request carries, and keeps a legal refusal counted as activity (carnet#1081)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
