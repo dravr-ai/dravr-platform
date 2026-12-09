@@ -4159,7 +4159,9 @@
       },
       "passkey_added": {
         "title": "Clé d’accès ajoutée",
-        "body": "La clé d’accès « {0} » a été ajoutée à votre compte. Elle pourra approuver l’accès d’applications hors de Dravr après 24 heures ; si ce n’était pas vous, annulez-la dans les Réglages."
+        "body": "La clé d’accès « {0} » a été ajoutée à ton compte. Elle pourra approuver l’accès d’applications hors de Dravr après 24 heures ; si ce n’était pas toi, annule-la dans les Réglages.",
+        "lock_title": "Clé d’accès ajoutée",
+        "lock_body": "Une clé d’accès a été ajoutée à ton compte. Ouvre Dravr pour la vérifier."
       }
     },
     "group_digest": {
@@ -4316,7 +4318,7 @@
       "express": "Renseignements personnels sensibles demandés : {2}. En choisissant {0}, vous consentez expressément à ce que Dravr les communique à {1}."
     },
     "signIn": {
-      "stepUpReason": "{0} a demandé des données de santé sensibles. Connectez-vous pour confirmer qu’il s’agit bien de vous, même si votre session Dravr est déjà ouverte."
+      "stepUpReason": "{0} a demandé des données de santé sensibles. Connectez-vous, puis confirmez avec votre clé d’accès."
     },
     "agentWrite": {
       "title": "{0} demande à vous proposer des données à vérifier",
@@ -6704,38 +6706,48 @@
   "passkeys": {
     "enrol": {
       "title": "Ajouter une clé d’accès",
-      "intro": "Ajoutez une clé d’accès à votre compte Dravr. Votre appareil vous demandera de confirmer avec votre empreinte, votre visage ou le verrouillage de votre écran.",
-      "introRecover": "Ajoutez une nouvelle clé d’accès à votre compte Dravr. Une fois ajoutée, vos autres clés d’accès sont retirées.",
+      "intro": "Ajoute une clé d’accès à ton compte Dravr. Ton appareil te demandera de confirmer avec ton empreinte, ton visage ou le verrouillage de ton écran.",
+      "introRecover": "Ajoute une nouvelle clé d’accès à ton compte Dravr. Une fois ajoutée, tes autres clés d’accès sont retirées.",
       "holdNote": "Elle pourra approuver l’accès d’applications hors de Dravr après 24 heures.",
       "nameLabel": "Nom de la clé d’accès",
       "addButton": "Ajouter la clé d’accès",
-      "working": "En attente de votre appareil…",
-      "failed": "La clé d’accès n’a pas été ajoutée. Réessayez, ou demandez un nouveau lien dans les Réglages.",
-      "unsupported": "Ce navigateur ne peut pas créer de clé d’accès. Ouvrez le lien dans un navigateur à jour sur votre téléphone ou votre ordinateur.",
+      "working": "En attente de ton appareil…",
+      "failed": "La clé d’accès n’a pas été ajoutée. Réessaie, ou demande un nouveau lien dans les Réglages.",
+      "unsupported": "Ce navigateur ne peut pas créer de clé d’accès. Ouvre le lien dans un navigateur à jour sur ton téléphone ou ton ordinateur.",
       "doneTitle": "Clé d’accès ajoutée",
-      "doneBody": "Votre clé d’accès a été ajoutée. Elle pourra approuver l’accès d’applications hors de Dravr après 24 heures ; d’ici là, vous pouvez l’annuler dans les Réglages.",
+      "doneBody": "Ta clé d’accès a été ajoutée. Elle pourra approuver l’accès d’applications hors de Dravr après 24 heures ; d’ici là, tu peux l’annuler dans les Réglages.",
       "backToSettings": "Retour aux Réglages",
       "linkInvalidTitle": "Ce lien ne fonctionne plus",
-      "linkInvalidBody": "Le lien est invalide, expiré ou déjà utilisé. Demandez-en un nouveau dans les Réglages.",
+      "linkInvalidBody": "Le lien est invalide, expiré ou déjà utilisé. Demandes-en un nouveau dans les Réglages.",
       "unavailable": "Les clés d’accès ne sont pas offertes sur ce serveur."
     },
     "email": {
       "request": {
-        "subject": "Confirmez l’ajout d’une clé d’accès à Dravr",
-        "subjectRecover": "Confirmez la récupération de votre clé d’accès Dravr",
-        "body": "Quelqu’un a demandé d’ajouter une clé d’accès à votre compte Dravr.",
-        "bodyRecover": "Quelqu’un a demandé d’ajouter une nouvelle clé d’accès à votre compte Dravr et de retirer les autres.",
+        "subject": "Confirme l’ajout d’une clé d’accès à Dravr",
+        "subjectRecover": "Confirme la récupération de ta clé d’accès Dravr",
+        "body": "Quelqu’un a demandé d’ajouter une clé d’accès à ton compte Dravr.",
+        "bodyRecover": "Quelqu’un a demandé d’ajouter une nouvelle clé d’accès à ton compte Dravr et de retirer les autres.",
         "button": "Ajouter la clé d’accès",
         "expiry": "Ce lien ne fonctionne qu’une fois et expire dans 1 heure.",
-        "notYou": "Si ce n’était pas vous, ignorez ce courriel : rien ne change."
+        "notYou": "Si ce n’était pas toi, ignore ce courriel : rien ne change."
       },
       "added": {
-        "subject": "Une clé d’accès a été ajoutée à votre compte Dravr",
-        "body": "La clé d’accès « {0} » a été ajoutée à votre compte le {1}.",
-        "hold": "Elle ne pourra approuver l’accès d’applications hors de Dravr qu’après 24 heures. D’ici là, vous pouvez l’annuler dans les Réglages.",
-        "notYou": "Si ce n’était pas vous, annulez-la maintenant et changez votre mot de passe.",
-        "button": "Voir vos clés d’accès"
+        "subject": "Une clé d’accès a été ajoutée à ton compte Dravr",
+        "body": "La clé d’accès « {0} » a été ajoutée à ton compte le {1}.",
+        "hold": "Elle ne pourra approuver l’accès d’applications hors de Dravr qu’après 24 heures. D’ici là, tu peux l’annuler dans les Réglages.",
+        "notYou": "Si ce n’était pas toi, annule-la maintenant et change ton mot de passe.",
+        "button": "Voir tes clés d’accès"
       }
+    },
+    "approval": {
+      "prompt": "Pour approuver, il faut votre clé d’accès. Quand vous choisissez « Autoriser l’accès », votre appareil vous demande de confirmer avec votre empreinte, votre visage ou le verrouillage de votre écran.",
+      "failed": "Votre clé d’accès n’a pas confirmé. Choisissez « Autoriser l’accès » pour réessayer.",
+      "unsupported": "Ce navigateur ne peut pas utiliser de clé d’accès. Ouvrez cette page dans un navigateur à jour sur votre téléphone ou votre ordinateur.",
+      "none": "Pour approuver, il faut une clé d’accès, et votre compte n’en a pas encore. Ajoutez-en une dans les Réglages, puis connectez de nouveau cette application.",
+      "addLink": "Ajouter une clé d’accès dans les Réglages",
+      "held": "Votre nouvelle clé d’accès pourra approuver ceci à partir du {0}. Connectez de nouveau cette application à ce moment-là.",
+      "unavailable": "Pour approuver, il faut une clé d’accès, et les clés d’accès ne sont pas offertes sur ce serveur.",
+      "working": "En attente de votre appareil…"
     }
   }
 }

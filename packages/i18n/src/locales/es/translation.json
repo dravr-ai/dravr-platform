@@ -4159,7 +4159,9 @@
       },
       "passkey_added": {
         "title": "Llave de acceso añadida",
-        "body": "La llave de acceso «{0}» se añadió a tu cuenta. Podrá aprobar el acceso de apps fuera de Dravr pasadas 24 horas; si no fuiste tú, cancélala en Ajustes."
+        "body": "La llave de acceso «{0}» se añadió a tu cuenta. Podrá aprobar el acceso de apps fuera de Dravr pasadas 24 horas; si no fuiste tú, cancélala en Ajustes.",
+        "lock_title": "Llave de acceso añadida",
+        "lock_body": "Se ha añadido una llave de acceso a tu cuenta. Abre Dravr para revisarla."
       }
     },
     "group_digest": {
@@ -4316,7 +4318,7 @@
       "express": "Información personal sensible solicitada: {2}. Al elegir {0}, usted consiente expresamente que Dravr la comparta con {1}."
     },
     "signIn": {
-      "stepUpReason": "{0} solicitó datos de salud sensibles. Inicie sesión para confirmar que es usted, aunque ya tenga una sesión abierta en Dravr."
+      "stepUpReason": "{0} solicitó datos de salud sensibles. Inicie sesión y luego confirme con su llave de acceso."
     },
     "agentWrite": {
       "title": "{0} pide proponerte registros para que los revises",
@@ -6736,6 +6738,16 @@
         "notYou": "Si no fuiste tú, cancélala ahora y cambia tu contraseña.",
         "button": "Revisar tus llaves de acceso"
       }
+    },
+    "approval": {
+      "prompt": "Para aprobar esto necesita su llave de acceso. Cuando elija «Permitir el acceso», su dispositivo le pedirá que confirme con su huella, su rostro o el bloqueo de pantalla.",
+      "failed": "Su llave de acceso no lo confirmó. Elija «Permitir el acceso» para volver a intentarlo.",
+      "unsupported": "Este navegador no puede usar llaves de acceso. Abra esta página en un navegador actualizado en su teléfono o su ordenador.",
+      "none": "Para aprobar esto necesita una llave de acceso, y su cuenta aún no tiene ninguna. Añada una en Ajustes y vuelva a conectar esta app.",
+      "addLink": "Añadir una llave de acceso en Ajustes",
+      "held": "Su nueva llave de acceso podrá aprobar esto a partir del {0}. Vuelva a conectar esta app entonces.",
+      "unavailable": "Para aprobar esto necesita una llave de acceso, y las llaves de acceso no están disponibles en este servidor.",
+      "working": "Esperando a su dispositivo…"
     }
   }
 }

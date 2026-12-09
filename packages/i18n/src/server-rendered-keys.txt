@@ -925,6 +925,8 @@ notifications.event.low_recovery_score.title
 notifications.event.overtraining_warning.body
 notifications.event.overtraining_warning.title
 notifications.event.passkey_added.body
+notifications.event.passkey_added.lock_body
+notifications.event.passkey_added.lock_title
 notifications.event.passkey_added.title
 notifications.event.personal_record.body
 notifications.event.personal_record.lock_body
@@ -1092,6 +1094,14 @@ oauth.stepUp.stream.workout
 oauth.stepUp.streamsTitle
 oauth.stepUp.t2Disclosure
 oauth.stepUp.title
+passkeys.approval.addLink
+passkeys.approval.failed
+passkeys.approval.held
+passkeys.approval.none
+passkeys.approval.prompt
+passkeys.approval.unavailable
+passkeys.approval.unsupported
+passkeys.approval.working
 passkeys.email.added.body
 passkeys.email.added.button
 passkeys.email.added.hold

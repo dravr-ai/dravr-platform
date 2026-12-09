@@ -4159,7 +4159,9 @@
       },
       "passkey_added": {
         "title": "Passkey hinzugefügt",
-        "body": "Der Passkey „{0}“ wurde deinem Konto hinzugefügt. Er kann den Zugriff von Apps außerhalb von Dravr nach 24 Stunden genehmigen; warst du das nicht, widerrufe ihn in den Einstellungen."
+        "body": "Der Passkey „{0}“ wurde deinem Konto hinzugefügt. Er kann den Zugriff von Apps außerhalb von Dravr nach 24 Stunden genehmigen; warst du das nicht, widerrufe ihn in den Einstellungen.",
+        "lock_title": "Passkey hinzugefügt",
+        "lock_body": "Deinem Konto wurde ein Passkey hinzugefügt. Öffne Dravr, um ihn zu prüfen."
       }
     },
     "group_digest": {
@@ -4316,7 +4318,7 @@
       "express": "Angeforderte sensible personenbezogene Informationen: {2}. Indem Sie {0} wählen, willigen Sie ausdrücklich ein, dass Dravr sie an {1} weitergibt."
     },
     "signIn": {
-      "stepUpReason": "{0} hat sensible Gesundheitsdaten angefordert. Melden Sie sich an, um zu bestätigen, dass Sie es sind, auch wenn Sie bereits bei Dravr angemeldet sind."
+      "stepUpReason": "{0} hat sensible Gesundheitsdaten angefordert. Melden Sie sich an und bestätigen Sie dann mit Ihrem Passkey."
     },
     "agentWrite": {
       "title": "{0} möchte dir Einträge zur Prüfung vorschlagen",
@@ -6736,6 +6738,16 @@
         "notYou": "Warst du das nicht, widerrufe ihn jetzt und ändere dein Passwort.",
         "button": "Deine Passkeys ansehen"
       }
+    },
+    "approval": {
+      "prompt": "Zum Genehmigen brauchen Sie Ihren Passkey. Wenn Sie „Zugriff erlauben“ wählen, bittet Ihr Gerät Sie, mit Fingerabdruck, Gesicht oder Bildschirmsperre zu bestätigen.",
+      "failed": "Ihr Passkey hat das nicht bestätigt. Wählen Sie „Zugriff erlauben“, um es erneut zu versuchen.",
+      "unsupported": "Dieser Browser kann keine Passkeys verwenden. Öffnen Sie diese Seite in einem aktuellen Browser auf Ihrem Telefon oder Computer.",
+      "none": "Zum Genehmigen brauchen Sie einen Passkey, und Ihr Konto hat noch keinen. Fügen Sie in den Einstellungen einen hinzu und verbinden Sie diese App dann erneut.",
+      "addLink": "Passkey in den Einstellungen hinzufügen",
+      "held": "Ihr neuer Passkey kann das ab {0} genehmigen. Verbinden Sie diese App dann erneut.",
+      "unavailable": "Zum Genehmigen brauchen Sie einen Passkey, und Passkeys sind auf diesem Server nicht verfügbar.",
+      "working": "Warten auf Ihr Gerät …"
     }
   }
 }

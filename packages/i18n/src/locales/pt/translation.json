@@ -4159,7 +4159,9 @@
       },
       "passkey_added": {
         "title": "Chave de acesso adicionada",
-        "body": "A chave de acesso “{0}” foi adicionada à sua conta. Poderá aprovar o acesso de apps fora da Dravr após 24 horas; se não foi você, cancele-a nas Definições."
+        "body": "A chave de acesso “{0}” foi adicionada à tua conta. Poderá aprovar o acesso de apps fora do Dravr após 24 horas; se não foste tu, cancela-a nas Definições.",
+        "lock_title": "Chave de acesso adicionada",
+        "lock_body": "Foi adicionada uma chave de acesso à tua conta. Abre o Dravr para a reveres."
       }
     },
     "group_digest": {
@@ -4316,7 +4318,7 @@
       "express": "Informações pessoais sensíveis pedidas: {2}. Ao escolher {0}, consente expressamente que a Dravr as partilhe com {1}."
     },
     "signIn": {
-      "stepUpReason": "{0} pediu dados de saúde sensíveis. Inicie sessão para confirmar que é você, mesmo que já tenha sessão iniciada na Dravr."
+      "stepUpReason": "{0} pediu dados de saúde sensíveis. Inicie sessão e depois confirme com a sua chave de acesso."
     },
     "agentWrite": {
       "title": "{0} pede para propor registos para você rever",
@@ -6704,38 +6706,48 @@
   "passkeys": {
     "enrol": {
       "title": "Adicionar uma chave de acesso",
-      "intro": "Adicione uma chave de acesso à sua conta Dravr. O seu dispositivo vai pedir que confirme com a sua impressão digital, o seu rosto ou o bloqueio de ecrã.",
-      "introRecover": "Adicione uma nova chave de acesso à sua conta Dravr. Depois de adicionada, as suas outras chaves de acesso são removidas.",
-      "holdNote": "Poderá aprovar o acesso de apps fora da Dravr após 24 horas.",
+      "intro": "Adiciona uma chave de acesso à tua conta Dravr. O teu dispositivo vai pedir que confirmes com a tua impressão digital, o teu rosto ou o bloqueio de ecrã.",
+      "introRecover": "Adiciona uma nova chave de acesso à tua conta Dravr. Depois de adicionada, as tuas outras chaves de acesso são removidas.",
+      "holdNote": "Poderá aprovar o acesso de apps fora do Dravr após 24 horas.",
       "nameLabel": "Nome da chave de acesso",
       "addButton": "Adicionar chave de acesso",
-      "working": "À espera do seu dispositivo…",
-      "failed": "A chave de acesso não foi adicionada. Tente novamente ou peça uma nova ligação nas Definições.",
-      "unsupported": "Este navegador não consegue criar chaves de acesso. Abra a ligação num navegador atualizado no seu telemóvel ou computador.",
+      "working": "À espera do teu dispositivo…",
+      "failed": "A chave de acesso não foi adicionada. Tenta novamente ou pede uma nova ligação nas Definições.",
+      "unsupported": "Este navegador não consegue criar chaves de acesso. Abre a ligação num navegador atualizado no teu telemóvel ou computador.",
       "doneTitle": "Chave de acesso adicionada",
-      "doneBody": "A sua chave de acesso foi adicionada. Poderá aprovar o acesso de apps fora da Dravr após 24 horas; até lá, pode cancelá-la nas Definições.",
+      "doneBody": "A tua chave de acesso foi adicionada. Poderá aprovar o acesso de apps fora do Dravr após 24 horas; até lá, podes cancelá-la nas Definições.",
       "backToSettings": "Voltar às Definições",
       "linkInvalidTitle": "Esta ligação já não funciona",
-      "linkInvalidBody": "A ligação é inválida, expirou ou já foi usada. Peça uma nova nas Definições.",
+      "linkInvalidBody": "A ligação é inválida, expirou ou já foi usada. Pede uma nova nas Definições.",
       "unavailable": "As chaves de acesso não estão disponíveis neste servidor."
     },
     "email": {
       "request": {
-        "subject": "Confirme a adição de uma chave de acesso à Dravr",
-        "subjectRecover": "Confirme a recuperação da sua chave de acesso Dravr",
-        "body": "Alguém pediu para adicionar uma chave de acesso à sua conta Dravr.",
-        "bodyRecover": "Alguém pediu para adicionar uma nova chave de acesso à sua conta Dravr e remover as outras.",
+        "subject": "Confirma a adição de uma chave de acesso ao Dravr",
+        "subjectRecover": "Confirma a recuperação da tua chave de acesso Dravr",
+        "body": "Alguém pediu para adicionar uma chave de acesso à tua conta Dravr.",
+        "bodyRecover": "Alguém pediu para adicionar uma nova chave de acesso à tua conta Dravr e remover as outras.",
         "button": "Adicionar a chave de acesso",
         "expiry": "Esta ligação funciona uma vez e expira em 1 hora.",
-        "notYou": "Se não foi você, ignore este email: nada muda."
+        "notYou": "Se não foste tu, ignora este e-mail: nada muda."
       },
       "added": {
-        "subject": "Foi adicionada uma chave de acesso à sua conta Dravr",
-        "body": "A chave de acesso “{0}” foi adicionada à sua conta em {1}.",
-        "hold": "Só poderá aprovar o acesso de apps fora da Dravr após 24 horas. Até lá, pode cancelá-la nas Definições.",
-        "notYou": "Se não foi você, cancele-a agora e altere a sua palavra-passe.",
-        "button": "Rever as suas chaves de acesso"
+        "subject": "Foi adicionada uma chave de acesso à tua conta Dravr",
+        "body": "A chave de acesso “{0}” foi adicionada à tua conta em {1}.",
+        "hold": "Só poderá aprovar o acesso de apps fora do Dravr após 24 horas. Até lá, podes cancelá-la nas Definições.",
+        "notYou": "Se não foste tu, cancela-a agora e altera a tua palavra-passe.",
+        "button": "Rever as tuas chaves de acesso"
       }
+    },
+    "approval": {
+      "prompt": "Para aprovar isto, precisa da sua chave de acesso. Quando escolher “Permitir o acesso”, o seu dispositivo pede que confirme com a sua impressão digital, o seu rosto ou o bloqueio de ecrã.",
+      "failed": "A sua chave de acesso não confirmou. Escolha “Permitir o acesso” para tentar novamente.",
+      "unsupported": "Este navegador não consegue usar chaves de acesso. Abra esta página num navegador atualizado no seu telemóvel ou computador.",
+      "none": "Para aprovar isto, precisa de uma chave de acesso, e a sua conta ainda não tem nenhuma. Adicione uma nas Definições e volte a ligar esta app.",
+      "addLink": "Adicionar uma chave de acesso nas Definições",
+      "held": "A sua nova chave de acesso pode aprovar isto a partir de {0}. Volte a ligar esta app nessa altura.",
+      "unavailable": "Para aprovar isto, precisa de uma chave de acesso, e as chaves de acesso não estão disponíveis neste servidor.",
+      "working": "À espera do seu dispositivo…"
     }
   }
 }

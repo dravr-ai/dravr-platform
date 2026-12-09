@@ -4159,7 +4159,9 @@
       },
       "passkey_added": {
         "title": "Passkey added",
-        "body": "The passkey “{0}” was added to your account. It can approve access for apps outside Dravr after 24 hours; if this wasn't you, cancel it in Settings."
+        "body": "The passkey “{0}” was added to your account. It can approve access for apps outside Dravr after 24 hours; if this wasn't you, cancel it in Settings.",
+        "lock_title": "Passkey added",
+        "lock_body": "A passkey was added to your account. Open Dravr to review it."
       }
     },
     "group_digest": {
@@ -4316,7 +4318,7 @@
       "express": "Sensitive personal information requested: {2}. By choosing {0} you expressly consent to Dravr sharing it with {1}."
     },
     "signIn": {
-      "stepUpReason": "{0} asked for sensitive health data. Sign in to confirm it is you, even if you are already signed in to Dravr."
+      "stepUpReason": "{0} asked for sensitive health data. Sign in, then confirm with your passkey."
     },
     "agentWrite": {
       "title": "{0} asks to propose records for you to review",
@@ -6736,6 +6738,16 @@
         "notYou": "If this wasn't you, cancel it now and change your password.",
         "button": "Review your passkeys"
       }
+    },
+    "approval": {
+      "prompt": "Approving this needs your passkey. When you choose Allow access, your device asks you to confirm with your fingerprint, your face or your screen lock.",
+      "failed": "Your passkey did not confirm this. Choose Allow access to try again.",
+      "unsupported": "This browser cannot use passkeys. Open this page in an up-to-date browser on your phone or computer.",
+      "none": "Approving this needs a passkey, and your account has none yet. Add one in Settings, then connect this app again.",
+      "addLink": "Add a passkey in Settings",
+      "held": "Your new passkey can approve this from {0}. Connect this app again then.",
+      "unavailable": "Approving this needs a passkey, and passkeys are not available on this server.",
+      "working": "Waiting for your device…"
     }
   }
 }
