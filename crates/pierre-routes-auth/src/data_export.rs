@@ -503,10 +503,8 @@ pub(crate) struct OwnSession {
     pub(crate) tenant_id: Option<TenantId>,
 }
 
-/// The signed-in athlete and their session's tenant, refusing every
-/// credential that is not their own first-party session.
-/// Reached by an account that owes the legal acceptance (carnet#1081): its
-/// data rights do not wait on an agreement.
+/// The signed-in athlete and their session's tenant, refusing every credential
+/// but their own first-party session, even one owing the Terms (carnet#1081).
 pub(crate) async fn own_session(
     resources: &AuthRoutesContext,
     headers: &HeaderMap,
