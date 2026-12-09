@@ -172,7 +172,7 @@ async fn pillar_coverage(
 /// Whether `user_id` owns their plan, for the status read: best-effort like
 /// the rest of it, never a guess. An unreadable lookup is unknown (`None`),
 /// not "nobody coaches them".
-async fn self_coached(resources: &ServerContext, user_id: Uuid) -> Option<bool> {
+async fn self_coached(resources: &ServerContext, user_id: uuid::Uuid) -> Option<bool> {
     coach_sharing::self_coached(&resources.common.repos, user_id)
         .await
         .inspect_err(
