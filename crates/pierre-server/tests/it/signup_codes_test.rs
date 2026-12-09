@@ -23,6 +23,7 @@
 
 use crate::common;
 use crate::helpers;
+use crate::legal_acceptance_test::current_box;
 
 use std::iter;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -79,8 +80,14 @@ fn auth_routes(resources: &ServerContext) -> Router {
     auth_routes_from(resources, Ipv4Addr::new(198, 18, hi, lo))
 }
 
+/// `POST /api/auth/register` the way the web form sends it: the Terms box
+/// ticked, which the waiting screen's code needs (carnet#1081).
 async fn register(router: Router, email: &str, code: Option<&str>) -> (u16, Value) {
-    let mut body = json!({ "email": email, "password": PASSWORD });
+    let mut body = json!({
+        "email": email,
+        "password": PASSWORD,
+        "legal_acceptance": current_box(),
+    });
     if let Some(code) = code {
         body["signup_code"] = json!(code);
     }
