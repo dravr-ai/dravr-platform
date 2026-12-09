@@ -15,8 +15,6 @@ import AcceptInvitation from './components/AcceptInvitation';
 import { ACCEPT_INVITATION_PATH, TAKEOVER_PATH, VERIFY_EMAIL_PATH, parseInvitationKind, parseLinkToken } from './utils/tokenLink';
 import { isRegisterLandingPath, parseSignupCode } from './utils/signupLink';
 import PendingApproval from './components/PendingApproval';
-import LegalAcceptanceGate from './components/LegalAcceptanceGate';
-import LegalAcceptanceNotice from './components/LegalAcceptanceNotice';
 import { legalGateStatus, legalNoticeStatus } from './utils/legalAcceptance';
 import Dashboard from './components/Dashboard';
 import OnboardingFlow from './components/OnboardingFlow';
@@ -51,6 +49,10 @@ const SignInCheck = lazy(() => import('./components/SignInCheck'));
 const ViewModePicker = lazy(() => import('./components/ViewModePicker'));
 // Only a load that opened on an invite link shows the invite card (carnet#1649).
 const InviteCard = lazy(() => import('./components/InviteCard'));
+// Only an account that owes the Terms (carnet#1081) meets these; the gate
+// carries the data export and the account deletion, kept out of the entry.
+const LegalAcceptanceGate = lazy(() => import('./components/LegalAcceptanceGate'));
+const LegalAcceptanceNotice = lazy(() => import('./components/LegalAcceptanceNotice'));
 
 /**
  * Check if the current URL has OAuth callback parameters
@@ -438,7 +440,11 @@ function AppContent() {
   // not refused: the app shell carries a dismissible notice instead.
   const owedLegal = legalGateStatus(user, impersonation.isImpersonating);
   if (owedLegal) {
-    return <LegalAcceptanceGate status={owedLegal} />;
+    return (
+      <Suspense fallback={null}>
+        <LegalAcceptanceGate status={owedLegal} />
+      </Suspense>
+    );
   }
   const noticedLegal = legalNoticeStatus(user, impersonation.isImpersonating);
 
@@ -511,10 +517,12 @@ function AppContent() {
     <div className="min-h-dvh bg-surface">
       <OfflineBanner />
       {noticedLegal && (
-        <LegalAcceptanceNotice
-          key={`${noticedLegal.required.terms_version}/${noticedLegal.required.privacy_version}`}
-          status={noticedLegal}
-        />
+        <Suspense fallback={null}>
+          <LegalAcceptanceNotice
+            key={`${noticedLegal.required.terms_version}/${noticedLegal.required.privacy_version}`}
+            status={noticedLegal}
+          />
+        </Suspense>
       )}
       <InstallAppBanner />
       <ImpersonationBanner />
