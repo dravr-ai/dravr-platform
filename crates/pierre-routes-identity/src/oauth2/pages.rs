@@ -204,11 +204,13 @@ impl fmt::Debug for ConsentHtmlParams<'_> {
     }
 }
 
-/// The scope the consent form posts back: what the screen shows, less
+/// The scope the browser may send back, in the consent form and in its
+/// switch-account link: what the screen shows, less
 /// [`AGENT_WRITE_SCOPE`]. The authorization server puts that scope on an
 /// agent-write request itself and refuses it from a client
-/// (`step_up_scope`), so echoing it made every agent-write Allow from a
-/// browser `invalid_scope`; the submit derives it again from the request.
+/// (`step_up_scope::split`), so a form echoing it would turn every
+/// agent-write Allow or Deny from a browser into `invalid_scope`; the submit
+/// derives it again from the request's agent-write detail.
 fn echoed_scope(displayed: &str) -> String {
     displayed
         .split_whitespace()
@@ -290,7 +292,17 @@ impl OAuth2Routes {
             grant_choice,
         } = reader;
         let client_label = client_label(client_name, &request.client_id);
-        let switch_account_url = Self::authorize_params_url("/oauth2/login", request);
+        // The link starts the same request over on the sign-in page, so it
+        // carries the scope the browser may send back, as the form does.
+        let returned = AuthorizeRequest {
+            scope: request
+                .scope
+                .as_deref()
+                .map(echoed_scope)
+                .filter(|scope| !scope.is_empty()),
+            ..request.clone()
+        };
+        let switch_account_url = Self::authorize_params_url("/oauth2/login", &returned);
         let html = Self::generate_consent_html(ConsentHtmlParams {
             client_id: &request.client_id,
             redirect_uri: &request.redirect_uri,

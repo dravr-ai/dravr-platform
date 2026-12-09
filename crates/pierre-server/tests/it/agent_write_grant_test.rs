@@ -576,14 +576,10 @@ async fn a_profile_grant_stored_over_a_live_write_child_ends_it_first() {
 // Binding A: a DPoP-bound profile grant
 // ============================================================================
 
-/// The athlete approves a DPoP-bound request after a fresh hosted sign-in:
-/// a profile grant of scope `pdpp:agent_write` beside the read grant, whose
-/// code redeems only with its key's proof for an `agent_write` token bound
-/// to the agent-write resource, and refreshes keeping that scope.
 /// A browser posts every hidden field the screen renders, its `scope`
 /// included. The authorization server puts `pdpp:agent_write` on the
-/// request itself and refuses it from a client, so the screen must not echo
-/// it: before this, every agent-write Allow from a browser came back
+/// request itself and refuses it from a client, so the screen does not echo
+/// it: an Allow posting the screen's own scope is approved, not
 /// `invalid_scope`.
 #[tokio::test]
 async fn an_agent_write_allow_posting_the_screens_own_scope_is_approved() {
@@ -619,6 +615,85 @@ async fn an_agent_write_allow_posting_the_screens_own_scope_is_approved() {
     );
 }
 
+/// The consent screen's "use another account" link starts the same request
+/// over on the sign-in page, so it must not carry `pdpp:agent_write` either:
+/// the sign-in page echoes the link's scope and the next authorize refuses
+/// that scope from a client.
+#[tokio::test]
+async fn an_agent_write_screens_switch_account_link_carries_no_server_set_scope() {
+    let world = world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    read_parent(&world, &client).await;
+    let extra = profile_request(&world, Some(A));
+    let page = screen(&world, &client, &extra).await;
+    let link = page
+        .split("href=\"/oauth2/login?")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the screen links to signing in as another account");
+    assert!(
+        !link.contains("pdpp%3Aagent_write") && !link.contains("pdpp:agent_write"),
+        "bug: the switch-account link carries the scope the server refuses from a client: {link}"
+    );
+}
+
+/// Deny posted as a browser posts it, the screen's own fields included, is
+/// answered `access_denied`, never `invalid_scope`.
+#[tokio::test]
+async fn an_agent_write_deny_posting_the_screens_own_scope_is_access_denied() {
+    let world = world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    read_parent(&world, &client).await;
+    let extra = profile_request(&world, Some(A));
+    let page = screen(&world, &client, &extra).await;
+    let csrf = world
+        .resources
+        .auth
+        .csrf_manager
+        .generate_token(world.user.id)
+        .unwrap();
+    let challenge = challenge();
+    let state = fresh_state();
+    let mut form: Vec<(String, String)> = vec![
+        ("response_type".to_owned(), "code".to_owned()),
+        ("client_id".to_owned(), client.id.clone()),
+        ("redirect_uri".to_owned(), REDIRECT.to_owned()),
+        ("state".to_owned(), state),
+        ("code_challenge".to_owned(), challenge),
+        ("code_challenge_method".to_owned(), "S256".to_owned()),
+        ("decision".to_owned(), "deny".to_owned()),
+        ("csrf_token".to_owned(), csrf),
+        (
+            "scope".to_owned(),
+            hidden_field(&page, "scope").unwrap_or_default(),
+        ),
+    ];
+    for field in ["agent_write_digest", "review_digest"] {
+        if let Some(digest) = hidden_field(&page, field) {
+            form.push((field.to_owned(), digest));
+        }
+    }
+    form.extend(extra.iter().filter(|(name, _)| name != "scope").cloned());
+    let denied = AxumTestRequest::post("/oauth2/consent")
+        .header("cookie", &hosted_sign_in(&world))
+        .form(&borrowed(&form))
+        .send(app(&world.resources))
+        .await;
+    assert_eq!(denied.status(), 303, "{}", denied.body_text());
+    assert_eq!(
+        param(&denied, "error"),
+        "access_denied",
+        "bug: a browser's Deny was refused for something else: {:?}",
+        denied.header("location")
+    );
+}
+
+/// The athlete approves a DPoP-bound request after a fresh hosted sign-in:
+/// a profile grant of scope `pdpp:agent_write` beside the read grant, whose
+/// code redeems only with its key's proof for an `agent_write` token bound
+/// to the agent-write resource, and refreshes keeping that scope.
 #[tokio::test]
 async fn binding_a_mints_an_agent_write_token_bound_to_its_key() {
     let world = world().await;
