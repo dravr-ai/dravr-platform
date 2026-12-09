@@ -31,19 +31,19 @@
 # The chain bumps embacle and embacle-tool-host to their latest release in
 # the same commit, after checking that release is on the target tronc; if it
 # is not, the run says which crate to release first and rewrites nothing.
-# dravr-stripe is NOT moved here, though it depends on dravr-tronc (it
-# dropped the dependency at v0.1.15 and took it back at v0.2.0, carnet#511).
-# It needs no lockstep entry because tronc is on 1.x: stripe asks for
-# ^1.3.0 and this repo for ^1.x, and a caret on a 1.x version admits every
-# later 1.y, so the lockfile always resolves both to one tronc without a
-# stripe release. carnet#338's hand commits were a 0.x problem, where each
-# minor was its own compatibility range. Only a tronc 2.0 would split the
-# lockfile, and consumer-bump.yml's single-version assertion refuses that.
-# `lockstep_crates` below lists only the two embacle crates. Nothing moved the
-# stripe pin at all until bump-stripe.yml, and check-satellite-drift.sh's lane
-# table meanwhile claimed this workflow owned it and suppressed its drift on
-# that basis. Adding `git:dravr-stripe` here would mean two chains moving one
-# pin, so the lane is the single owner and this is the note that says why.
+# No satellite is moved here, though most of them pin dravr-tronc too: each
+# satellite pin has one owner, declared by its satellites.toml stanza (its own
+# bump-<name>.yml lane, or for a diamond pin the lane of the `upstream`
+# satellite that moves it as a companion; a satellite with no lane moves by
+# hand), and adding `git:dravr-<name>` here would mean two chains moving one
+# pin. Within a tronc major that costs nothing, because a caret on N.x admits
+# every later N.y and the lockfile resolves every satellite and this repo to
+# one tronc without a satellite release. A tronc major splits the lockfile
+# instead: this chain refuses it (consumer-bump.yml's single-version
+# assertion), each satellite lane stands down on it (satellite-bump.yml's
+# duplicate check), and the platform lands it in one hand commit that moves
+# tronc and every satellite released on the new major, as tronc 9.0.0 did on
+# 2026-12-09.
 #
 # The schedule is a safety net for a dispatch that never arrived; offset off
 # the top of the hour and staggered against the other consumers.
