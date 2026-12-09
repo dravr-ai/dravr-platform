@@ -690,8 +690,6 @@ async fn answer_stored_turn(
         replay: replay_scope,
         subject_turn,
     } = stages::history_scope::load_history(ctx, &input, &conv, &user_message.id).await?;
-    let readable_about = replay_scope.readable_about();
-    let recorded_only = replay_scope.recorded_only();
 
     append_platform_prompt(&mut history, &user_message, input.origin);
 
@@ -726,8 +724,7 @@ async fn answer_stored_turn(
             history: &history,
             onboarding: onboarding_turn.as_ref(),
             subject_turn,
-            readable_about,
-            recorded_only,
+            replay: &replay_scope,
             connections: &connections,
         },
     )

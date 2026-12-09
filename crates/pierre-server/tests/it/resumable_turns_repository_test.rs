@@ -19,6 +19,7 @@
 
 use anyhow::Result;
 use pierre_core::models::AddMessageParams;
+use pierre_core::models::CarriedReads;
 use pierre_core::models::TenantId;
 use pierre_core::transport::TransportPolicy;
 use pierre_database::backends::factory::Database;
@@ -711,7 +712,7 @@ async fn a_reply_is_written_only_while_its_run_still_holds_the_turn() -> Result<
     assert!(
         repos
             .chat
-            .add_fenced_message_about(&reply, &[], &fence("run-a"))
+            .add_fenced_message_about(&reply, &CarriedReads::default(), &fence("run-a"))
             .await?
             .is_some(),
         "the run holding the row replies"
@@ -739,7 +740,7 @@ async fn a_reply_is_written_only_while_its_run_still_holds_the_turn() -> Result<
     assert!(
         repos
             .chat
-            .add_fenced_message_about(&reply, &[], &fence("run-a"))
+            .add_fenced_message_about(&reply, &CarriedReads::default(), &fence("run-a"))
             .await?
             .is_none(),
         "bug: a run that lost its row stored a second reply"

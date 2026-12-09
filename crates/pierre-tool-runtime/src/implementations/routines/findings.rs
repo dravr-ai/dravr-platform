@@ -756,10 +756,14 @@ impl McpTool<dyn ToolRuntime> for GetRoutineFindingsTool {
 // coach the reasons their brief listed athletes for. The tool serves everyone
 // and decides its coach part inside, so it is not declared a coach tool and
 // an athlete is offered it. Each run carries the title its owner gave the
-// routine, which is written text.
+// routine, which is written text. A coach's call reads every athlete their
+// brief listed, whom no argument names, so it reads others (carnet#2041): a
+// coach's thread about one athlete withholds it.
 crate::declare_security!(
     GetRoutineFindingsTool => empty,
-    reads: ToolData::own(&[Stream::Workout, Stream::TrainingLoad]).with_athlete_text(),
+    reads: ToolData::own(&[Stream::Workout, Stream::TrainingLoad])
+        .with_athlete_text()
+        .reading_others(),
 );
 
 #[cfg(test)]

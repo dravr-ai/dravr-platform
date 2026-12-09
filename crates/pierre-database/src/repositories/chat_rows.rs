@@ -6,6 +6,7 @@
 
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::RowPlace;
 
 /// The error one column read raises.
 pub(crate) fn chat_column_error(column: &str, e: &sqlx::Error) -> AppError {
@@ -29,6 +30,26 @@ where
         .try_get(column)
         .map_err(|e| chat_column_error(column, &e))?;
     Ok(at.to_rfc3339())
+}
+
+/// Read a row's place in its conversation from its `id` and `created_at`
+/// columns (carnet#2041).
+///
+/// # Errors
+/// Returns a database error naming the column when it cannot be decoded.
+pub(crate) fn row_place<R>(row: &R) -> AppResult<RowPlace>
+where
+    R: sqlx::Row,
+    for<'a> &'a str: sqlx::ColumnIndex<R>,
+    Timestamp: sqlx::Type<R::Database> + for<'a> sqlx::Decode<'a, R::Database>,
+    String: sqlx::Type<R::Database> + for<'a> sqlx::Decode<'a, R::Database>,
+{
+    Ok(RowPlace {
+        at: row
+            .try_get("created_at")
+            .map_err(|e| chat_column_error("created_at", &e))?,
+        id: row.try_get("id").map_err(|e| chat_column_error("id", &e))?,
+    })
 }
 
 /// Parse the RFC 3339 instant a caller hands the repository as text.

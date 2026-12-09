@@ -66,6 +66,7 @@ use sha2::Sha256;
 use tracing::warn;
 use uuid::Uuid;
 
+use crate::clean_room::HeldWrites;
 use crate::coach_seat::{self, TurnSeat};
 use crate::deployment_tools;
 use crate::implementations::call_room::CallRoom;
@@ -76,10 +77,8 @@ use crate::tool_access::{self, Caller, CallerRole};
 use crate::tool_selection::ToolSelectionService;
 use dravr_tronc::mcp::canonical::to_canonical_value;
 
-mod held;
-pub use held::{held_after_member_reads, HeldWrites};
 mod listing;
-pub use listing::TurnListing;
+pub use listing::{Offer, TurnListing};
 
 /// Hex characters of the SHA-256 kept as the catalogue digest
 const DIGEST_HEX_LEN: usize = 16;
@@ -443,21 +442,25 @@ pub struct OfferedTo<'grant> {
 /// only where the caller alone reads the reply, so in a group's room, or a
 /// conversation not confirmed private, every name would be refused.
 ///
-/// A turn on the subject's own seat that read another member's data wider
-/// than its room's own view, by a tool or by replaying rows about them
-/// (`to.member_reads`), is offered no write that could only act on the
-/// caller's own account, and one that read any other member at all, the
-/// room's view included, no write that stores free text a later prompt
-/// reads ([`WriteKind::FreeText`](crate::tool_data::WriteKind::FreeText),
-/// carnet#1511 call 16); the
-/// coach's seats already withhold those writes, and a coach's thread about
-/// one athlete writes the athlete's plan with `athlete` left out ([`coach_seat::after_member_read_refusal`],
-/// carnet#1422). A write that may name someone else is offered with `athlete`
-/// required instead, since dispatch takes it then only naming them
+/// On a turn that answers a stored question, a write the turn's reads of
+/// other members would hold is offered as it is: dispatch composes it in the
+/// turn's clean room ([`crate::clean_room`], carnet#2041). Every other turn
+/// ([`HeldWrites::Withheld`]) on the subject's own seat that read another
+/// member's data wider than its room's own view, by a tool or by replaying
+/// rows about them (`to.member_reads`), is offered no write that could only
+/// act on the caller's own account, and one that read any other member at
+/// all, the room's view included, no write that stores free text a later
+/// prompt reads ([`WriteKind::FreeText`](crate::tool_data::WriteKind::FreeText),
+/// carnet#1511 call 16); the coach's seats already withhold those writes. A
+/// write that may name someone else is offered with `athlete` required
+/// instead, since dispatch takes it then only naming them
 /// ([`coach_seat::offer_after_member_read`]). The declarations are built once
 /// the history is loaded, so a replayed read is known then; a read a tool
 /// makes later in the turn narrows every later model call of the turn
 /// ([`UniversalExecutor::offered_now`](crate::protocol::UniversalExecutor::offered_now)).
+///
+/// A clean room's listing ([`Offer::CleanRoom`]) offers its held write and
+/// the reads of no one but the person and the write's target.
 ///
 /// The one set a turn's declarations, its names index and its loopback listing
 /// are built from, so the three cannot disagree, and none offers a tool the
@@ -466,17 +469,17 @@ pub struct OfferedTo<'grant> {
 /// makes later in the turn refuses a write at dispatch, saying why, on those
 /// tiers alone (carnet#1511 call 25, one of the two recorded exceptions to
 /// I7; the grant taint of call 34 is the other). No input moves from turn
-/// to turn but a member read, which holds until the topic's next divider, so
-/// the set stays byte-stable and the provider's cached prefix survives
-/// (carnet#1256).
+/// to turn but a member read, which holds while its origin is in the replay
+/// window, so the set stays byte-stable and the provider's cached prefix
+/// survives (carnet#1256).
 #[must_use]
 pub fn offered_schemas(
     registry: &ToolRegistry,
-    seat: TurnSeat,
-    switched_off: &SwitchedOff,
+    listing: &TurnListing,
     to: OfferedTo<'_>,
     deployment: &ServerConfig,
 ) -> Vec<ToolSchema> {
+    let (seat, held) = (listing.seat(), listing.held_writes());
     let OfferedTo {
         transport,
         grant,
@@ -502,9 +505,13 @@ pub fn offered_schemas(
     // read the reply is it offered at all, where every room gate refuses a
     // name, a plan tool's own `athlete` included.
     let private = readers == TurnReaders::CallerAlone;
+    // A clean room reads its person and its write's target alone: no read
+    // is offered the argument that names anyone else (carnet#2041).
+    let clean_room = matches!(listing.offer(), Offer::CleanRoom { .. });
     let chat_callable = if transport.is_some_and(Transport::is_first_party)
         || seat == TurnSeat::AthleteThread
         || !private
+        || clean_room
     {
         registry.chat_callable_schemas()
     } else {
@@ -513,8 +520,9 @@ pub fn offered_schemas(
     let mut schemas: Vec<ToolSchema> = chat_callable
         .into_iter()
         .filter(|schema| {
-            !switched_off.contains(&schema.name)
-                && !seat.withholds(registry, &schema.name)
+            !listing.switched_off().contains(&schema.name)
+                && !seat.withholds(registry, &schema.name, held)
+                && listing.offer().admits(registry, &schema.name)
                 && registry.room_reach(&schema.name).admits(readers)
                 && deployment_tools::answers_with(registry, &schema.name, deployment)
         })
@@ -523,7 +531,7 @@ pub fn offered_schemas(
         schemas.retain_mut(|schema| strip_athlete_argument(&mut schema.input_schema));
     }
     tool_access::retain_offered(registry, &mut schemas, &caller);
-    if seat.sender_is_subject() {
+    if seat.sender_is_subject() && held == HeldWrites::Withheld {
         schemas.retain_mut(|schema| {
             coach_seat::offer_after_member_read(registry, schema, member_reads)
         });
@@ -989,8 +997,7 @@ mod tests {
         };
         offered_schemas(
             &registry,
-            TurnSeat::Subject,
-            &SwitchedOff::default(),
+            &TurnListing::new(TurnSeat::Subject, SwitchedOff::default()),
             OfferedTo {
                 transport: Some(transport),
                 grant: &OAuthScope::self_grant(),

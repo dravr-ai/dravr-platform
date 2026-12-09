@@ -247,6 +247,8 @@ mod claim_verification_judge_error_test;
 mod claim_verification_judge_test;
 mod claim_verification_panic_boundary_test;
 mod claim_verification_service_test;
+mod clean_room_turn_signals_test;
+mod clean_room_write_test;
 mod cli_catalogue_refresh_test;
 mod cloud_tasks_enqueue_test;
 mod coach_access_request_test;

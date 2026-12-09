@@ -192,9 +192,12 @@ fn room_reads_members(
 /// It is when the reply, stored in `conversation` for `author`, carries a
 /// read the whole room may not read now: every read it was stored with
 /// (`chat_message_members`, a member card in the prompt among them,
-/// carnet#1511 design call 4) and a legacy row's `about_user_id`, each
-/// decided by the one rule for a room reader
-/// ([`member_reads::Reader::Room`], design call 6, call 19).
+/// carnet#1511 design call 4), a legacy row's `about_user_id`, and its
+/// unknown mark, recorded or by the transitional rule, which no reader's
+/// rule admits (carnet#2041), each decided by the one rule for a room reader
+/// ([`member_reads::Reader::Room`], design call 6, call 19). The row's own
+/// reads decide it, whatever the replay window holds by the time it is
+/// delivered (carnet#2041).
 ///
 /// A row bound to no group is held by nothing here. A group, read or rule
 /// lookup that fails holds the reply: what cannot be decided is not posted
@@ -222,7 +225,7 @@ pub async fn reply_held_from_chat(
             ctx.repos.groups.get_group(group_id, tenant),
             ctx.repos
                 .chat
-                .list_member_reads(&conversation.id, &reader, tenant),
+                .list_message_reads(&conversation.id, &reader, tenant, reply_id),
         )?;
         let Some(group) = group else {
             warn!(
@@ -234,12 +237,7 @@ pub async fn reply_held_from_chat(
         let keys: Vec<String> = about_user_id
             .map(CarriedRead::legacy_about_key)
             .into_iter()
-            .chain(
-                reads
-                    .into_iter()
-                    .filter(|read| read.message_id == reply_id)
-                    .map(|read| read.key),
-            )
+            .chain(reads)
             .collect();
         let readable = member_reads::readable_keys(
             &ctx.repos,

@@ -193,12 +193,16 @@ impl UniversalExecutor {
     /// external transport; the coach's seat; a write after a member read
     /// (carnet#1422, carnet#1511 call 16); and last, an /mcp or A2A
     /// free-text write by a grant that read another member (call 30).
+    ///
+    /// On a turn with a clean-room writer, a write the coach's seat in their
+    /// thread about one athlete, or a member read, would hold is answered by
+    /// the writer instead ([`Self::held_write`], carnet#2041): the answer
+    /// stands in this refusal's place.
     pub(super) async fn call_refusal(
         &self,
         tool: &dyn RuntimeTool,
-        tool_name: &str,
-        args: &Value,
-        user_uuid: Uuid,
+        (tool_name, args): (&str, &Value),
+        (user_uuid, tenant_uuid): (Uuid, Option<Uuid>),
         is_admin: bool,
         ceiling: Option<&GrantCeiling>,
     ) -> Result<Option<UniversalResponse>, ProtocolError> {
@@ -206,28 +210,39 @@ impl UniversalExecutor {
             .access_refusal(tool, (tool_name, args), user_uuid, is_admin, ceiling)
             .await?
             .or_else(|| self.external_athlete_write_refusal(tool, tool_name, args))
-            .or_else(|| self.seat.refusal(self.resources.tool_registry(), tool_name))
             .or_else(|| {
-                coach_seat::after_member_read_refusal(
+                self.seat.refusal(
                     self.resources.tool_registry(),
                     tool_name,
-                    args,
-                    // Off the subject's own seat the seat decides the
-                    // caller's writes: a coach's room keeps only the group
-                    // tools and the agent catalogue, whose writes store no
-                    // free text (an agent installed from the store is a
-                    // structured row, carnet#742), and a coach's thread
-                    // withholds every write on the caller's account while
-                    // its plan tools act on its athlete (carnet#1070), whose
-                    // free text `plan_scope` decides by the athlete named
-                    // (carnet#1511 call 16).
-                    if self.seat.sender_is_subject() {
-                        self.member_reads(user_uuid)
-                    } else {
-                        coach_seat::MemberReads::default()
-                    },
+                    self.held_writes(),
                 )
             });
+        if refusal.is_none() {
+            if let Some(held) = self.held_write(tool_name, args, user_uuid) {
+                return Ok(Some(self.answer_held(held, tenant_uuid).await));
+            }
+        }
+        let refusal = refusal.or_else(|| {
+            coach_seat::after_member_read_refusal(
+                self.resources.tool_registry(),
+                tool_name,
+                args,
+                // Off the subject's own seat the seat decides the
+                // caller's writes: a coach's room keeps only the group
+                // tools and the agent catalogue, whose writes store no
+                // free text (an agent installed from the store is a
+                // structured row, carnet#742), and a coach's thread
+                // withholds every write on the caller's account while
+                // its plan tools act on its athlete (carnet#1070), whose
+                // free text `plan_scope` decides by the athlete named
+                // (carnet#1511 call 16).
+                if self.seat.sender_is_subject() {
+                    self.member_reads(user_uuid)
+                } else {
+                    coach_seat::MemberReads::default()
+                },
+            )
+        });
         match refusal {
             Some(refusal) => Ok(Some(refusal)),
             None => self.grant_taint_refusal(tool_name, user_uuid).await,

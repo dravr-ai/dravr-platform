@@ -33,11 +33,13 @@ use pierre_core::errors::AppError;
 use pierre_core::models::{CarriedRead, TenantId};
 use pierre_llm::{FunctionCall, FunctionResponse, Tool};
 use pierre_providers::ai_scope;
-use pierre_services::chat_stream::{TurnEventSink, TOOL_STATUS_IN_PROGRESS};
+use pierre_services::chat_stream::{TurnEventSink, TOOL_STATUS_IN_PROGRESS, TOOL_STATUS_NOT_RUN};
 
 use crate::chat_catalogue;
+use crate::clean_room::{self, HeldWrite};
 use crate::protocol::types::{
     auth_required_provider, failed_dispatch, guardian_block_reason, metadata_str,
+    stamped_state_block, state_block,
 };
 use crate::protocol::{UniversalExecutor, UniversalRequest, UniversalResponse};
 use crate::protocols::ProtocolError;
@@ -76,6 +78,10 @@ pub struct ExecutedFunctionCalls {
     /// The member reads the batch made, each with how it was made
     /// (carnet#1174, carnet#1511 call 19): what the round's rows carry.
     pub members_read: BTreeSet<CarriedRead>,
+    /// The places in `responses` of the calls refused on the conversation's
+    /// state ([`state_block`], carnet#2041): the round keeps their results
+    /// in a row of their own, which never replays.
+    pub refused_on_state: BTreeSet<usize>,
 }
 
 /// Lift a provider-emitted `{"parameters": {...}}` envelope off a tool call's
@@ -172,13 +178,15 @@ fn capture_guardian_block(
 ///
 /// The shape a name the registry does not hold gets ([`ProtocolError::ToolNotFound`]),
 /// counted against what the turn offered: to the model it is a name it was
-/// never given.
+/// never given. True of this turn's offer alone, so it is stamped as a
+/// refusal the conversation's state caused ([`state_block`]): its row never
+/// replays as a fact (carnet#2041).
 #[must_use]
 pub fn not_offered(tool_name: &str, offered_count: usize) -> UniversalResponse {
-    failed_dispatch(&ProtocolError::ToolNotFound {
+    stamped_state_block(failed_dispatch(&ProtocolError::ToolNotFound {
         tool_id: tool_name.to_owned(),
         available_count: offered_count,
-    })
+    }))
 }
 
 /// Execute a batch of function calls via the MCP executor and return responses.
@@ -195,6 +203,13 @@ pub fn not_offered(tool_name: &str, offered_count: usize) -> UniversalResponse {
 /// The call's id is minted here, unique across the turn, since the provider's
 /// own call id does not survive into a [`FunctionCall`].
 ///
+/// A write the turn's reads of other members hold is answered pending by
+/// dispatch, on a turn with a clean-room writer: once the batch is
+/// dispatched, its clean room runs here, on the same task, and its answer
+/// takes the pending one's place, its reads the batch's (carnet#2041). A
+/// batch that ends early (a Guardian block, a reconnect) runs none, and the
+/// held call counts as neither a write nor a tool that ran.
+///
 /// # Errors
 ///
 /// Returns error if any tool execution produces an unrecoverable failure.
@@ -206,34 +221,136 @@ pub async fn execute_function_calls(
     tenant_id: TenantId,
     sink: Option<&TurnEventSink>,
 ) -> Result<ExecutedFunctionCalls, AppError> {
-    let (executed, members_read) = ai_scope::reading_members(run_function_calls(
+    let batch = Batch {
         executor,
-        offered,
         function_calls,
-        user_id,
         tenant_id,
         sink,
-    ))
-    .await;
+    };
+    let (executed, members_read) =
+        ai_scope::reading_members(Box::pin(run_and_settle(batch, offered, user_id))).await;
     let mut executed = executed?;
     executed.members_read = members_read;
     Ok(executed)
 }
 
-/// [`execute_function_calls`]' body, inside the scope that collects the
-/// members the batch read.
-async fn run_function_calls(
-    executor: &UniversalExecutor,
-    offered: &Tool,
-    function_calls: &[FunctionCall],
-    user_id: &str,
+/// One batch of a turn's calls, as its settling reads it.
+#[derive(Clone, Copy)]
+struct Batch<'calls> {
+    executor: &'calls UniversalExecutor,
+    function_calls: &'calls [FunctionCall],
     tenant_id: TenantId,
-    sink: Option<&TurnEventSink>,
+    sink: Option<&'calls TurnEventSink>,
+}
+
+/// A call dispatch answered pending: where its answer and its name go.
+#[derive(Debug)]
+struct PendingCall {
+    /// Its place among the batch's calls and answers.
+    index: usize,
+    /// How many calls before it ran.
+    ran_before: usize,
+    /// The id its steps were reported under.
+    call_id: String,
+}
+
+/// [`run_function_calls`], then the clean room a pending answer waits on.
+async fn run_and_settle(
+    batch: Batch<'_>,
+    offered: &Tool,
+    user_id: &str,
 ) -> Result<ExecutedFunctionCalls, AppError> {
+    let (round, held) =
+        clean_room::settling_round(Box::pin(run_function_calls(batch, offered, user_id))).await;
+    let (mut executed, pending) = round?;
+    if let (Some(pending), Some(held)) = (pending, held) {
+        Box::pin(settle_pending(batch, &pending, held, &mut executed)).await;
+    }
+    Ok(executed)
+}
+
+/// Put the clean room's answer to `held` in `pending`'s place, or, when the
+/// batch ended early, drop it: the turn's one clean room is spent.
+async fn settle_pending(
+    batch: Batch<'_>,
+    pending: &PendingCall,
+    held: HeldWrite,
+    executed: &mut ExecutedFunctionCalls,
+) {
+    let Some(call) = batch.function_calls.get(pending.index) else {
+        return;
+    };
+    if executed.guardian_denied.is_some() || executed.auth_required_provider.is_some() {
+        report_call(
+            batch.sink,
+            &pending.call_id,
+            &call.name,
+            TOOL_STATUS_NOT_RUN,
+        );
+        return;
+    }
+    let Some(answer) = batch
+        .executor
+        .compose_pending_write(held, batch.tenant_id.as_uuid())
+        .await
+    else {
+        return;
+    };
+    report_call(
+        batch.sink,
+        &pending.call_id,
+        &call.name,
+        closing_status(&answer),
+    );
+    if executed.auth_required_provider.is_none() {
+        executed.auth_required_provider = auth_required_provider(&answer);
+    }
+    if executed.guardian_denied.is_none() {
+        executed.guardian_denied = capture_guardian_block(&call.name, &answer);
+    }
+    if answer.success && !clean_room::wrote_nothing(&answer) {
+        let at = pending.ran_before.min(executed.executed.len());
+        executed.executed.insert(at, call.name.clone());
+    }
+    if state_block(&answer) {
+        executed.refused_on_state.insert(pending.index);
+    }
+    // Logged here, as the batch logs each call it answers: a clean room
+    // returns on its write's answer before its own batch logs it.
+    let response = build_function_response(call, &answer);
+    log_tool_response_size(&response);
+    if !answer.success {
+        warn!(
+            tool_name = %call.name,
+            error = %response.response,
+            "Tool call failed; error payload returned to the model"
+        );
+    }
+    if let Some(slot) = executed.responses.get_mut(pending.index) {
+        *slot = response;
+    }
+}
+
+/// [`execute_function_calls`]' body, inside the scope that collects the
+/// members the batch read: the batch's answers, and the call dispatch
+/// answered pending, if one was.
+async fn run_function_calls(
+    batch: Batch<'_>,
+    offered: &Tool,
+    user_id: &str,
+) -> Result<(ExecutedFunctionCalls, Option<PendingCall>), AppError> {
+    let Batch {
+        executor,
+        function_calls,
+        tenant_id,
+        sink,
+    } = batch;
     let mut responses = Vec::with_capacity(function_calls.len());
     let mut executed: Vec<String> = Vec::new();
     let mut dead_provider: Option<String> = None;
     let mut guardian_denied: Option<GuardianDenial> = None;
+    let mut pending: Option<PendingCall> = None;
+    let mut refused_on_state = BTreeSet::new();
     for function_call in function_calls {
         info!(
             tool_name = %function_call.name,
@@ -244,6 +361,16 @@ async fn run_function_calls(
         report_call(sink, &call_id, &function_call.name, TOOL_STATUS_IN_PROGRESS);
         let tool_response =
             execute_offered_tool(executor, offered, function_call, user_id, tenant_id).await;
+        // A held write's step closes once its clean room answers.
+        if clean_room::is_pending(&tool_response) && pending.is_none() {
+            pending = Some(PendingCall {
+                index: responses.len(),
+                ran_before: executed.len(),
+                call_id,
+            });
+            responses.push(build_function_response(function_call, &tool_response));
+            continue;
+        }
         report_call(
             sink,
             &call_id,
@@ -290,6 +417,9 @@ async fn run_function_calls(
         if tool_response.success {
             executed.push(function_call.name.clone());
         }
+        if state_block(&tool_response) {
+            refused_on_state.insert(responses.len());
+        }
 
         responses.push(func_response);
 
@@ -300,13 +430,17 @@ async fn run_function_calls(
             break;
         }
     }
-    Ok(ExecutedFunctionCalls {
-        responses,
-        auth_required_provider: dead_provider,
-        guardian_denied,
-        executed,
-        members_read: BTreeSet::new(),
-    })
+    Ok((
+        ExecutedFunctionCalls {
+            responses,
+            auth_required_provider: dead_provider,
+            guardian_denied,
+            executed,
+            members_read: BTreeSet::new(),
+            refused_on_state,
+        },
+        pending,
+    ))
 }
 
 /// Run `function_call` when `offered` declares it, else refuse it
@@ -334,4 +468,30 @@ fn offers(offered: &Tool, tool_name: &str) -> bool {
         .function_declarations
         .iter()
         .any(|declaration| declaration.name == tool_name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tool_the_turn_did_not_offer_is_refused_on_the_turns_state() {
+        let refused = not_offered("list_agents", 12);
+        assert!(
+            !refused.success,
+            "bug: a call the turn did not offer reads as run"
+        );
+        assert!(
+            state_block(&refused),
+            "bug: the refusal is not stamped, so a later turn reads the tool as missing"
+        );
+        assert!(
+            refused
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("list_agents")),
+            "bug: the refusal does not name the tool the model called: {:?}",
+            refused.error
+        );
+    }
 }

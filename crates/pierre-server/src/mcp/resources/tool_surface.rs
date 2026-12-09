@@ -47,15 +47,20 @@ use embacle::types::RunnerError;
 use embacle::McpToolDefinition;
 use embacle_tool_host::{ToolHost, ToolHostConfig, ToolOutcome, ToolSession, ToolSurface};
 use pierre_chat_pipeline::stages::prompt_assembly::IDENTITY_ANCHOR;
-use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
-use pierre_chat_pipeline::{McpBridgeProvider, ToolSessionTurn};
+use pierre_chat_pipeline::stages::turn_tools::TurnTools;
+use pierre_chat_pipeline::McpBridgeProvider;
 use pierre_core::models::TenantId;
 use pierre_mcp_schema::ToolSchema;
 use pierre_tool_runtime::chat_catalogue::{self, SwitchedOff, TurnListing, TurnReaders};
+use pierre_tool_runtime::clean_room;
 use pierre_tool_runtime::coach_seat::{MemberReads, TurnSeat};
 use pierre_tool_runtime::function_dispatch;
-use pierre_tool_runtime::protocol::{UniversalRequest, UniversalToolExecutor};
+use pierre_tool_runtime::guardian::TurnKey;
+use pierre_tool_runtime::protocol::{
+    state_block, UniversalRequest, UniversalResponse, UniversalToolExecutor,
+};
 use pierre_tool_runtime::runtime::ToolRuntime;
+use pierre_tool_runtime::state_refusal::RefusedCall;
 use pierre_tool_runtime::tool_execution;
 use pierre_tool_runtime::tool_loop_io::PLATFORM_MCP_SERVER_NAME;
 use pierre_tool_runtime::tool_results;
@@ -86,7 +91,9 @@ const NATIVE_PROTOCOL: &str = "mcp";
 /// stale cache long before it, and a deep history ask is served from the
 /// durable cache while the capture runs on the rail in `activity_backfill`.
 /// Must stay below the ACP idle timeout so a bounded call can never read as a
-/// dead session.
+/// dead session, and above a clean room's own deadline
+/// ([`clean_room::LOOPBACK_DEADLINE`], carnet#2041): a clean room run inside a
+/// call answers the agent before this bound cuts it.
 ///
 /// Nothing detaches *here*, and this comment used to claim otherwise. A tool
 /// marked `task_capable` gets a task handle only on the `/mcp` JSON-RPC
@@ -97,6 +104,11 @@ const NATIVE_PROTOCOL: &str = "mcp";
 /// deliberate non-goal. Long work therefore has to be *started* and answered
 /// from what is already stored — not awaited behind this bound.
 const LOOPBACK_TOOL_TIMEOUT: Duration = Duration::from_secs(90);
+
+const _: () = assert!(
+    clean_room::LOOPBACK_DEADLINE.as_secs() < LOOPBACK_TOOL_TIMEOUT.as_secs(),
+    "bug: a clean room run inside a loopback call must answer before the call's bound"
+);
 
 /// One turn's view of Dravr's tools, and the executor that runs them.
 ///
@@ -124,13 +136,15 @@ pub struct TurnToolSurface {
     /// because they measure different things, and they must agree.
     calls: AtomicUsize,
     /// The half of the turn's offered set fixed when it starts: whose data
-    /// its tools run against, and what an admin switched off for the caller.
+    /// its tools run against, what an admin switched off for the caller, how
+    /// it treats a write its reads would hold, and what of the set it offers.
     /// The tools the seat withholds — the coach's own data tools on
     /// [`TurnSeat::Coach`] (carnet#742), every write on the coach's own
-    /// account on [`TurnSeat::AthleteThread`] (carnet#1070) — are left out of
-    /// the listing, and the executor this surface calls through refuses them
-    /// as well; what an admin switched off is left out as the turn's
-    /// declarations leave it out.
+    /// account on [`TurnSeat::AthleteThread`] on a turn with no clean-room
+    /// writer (carnet#1070, carnet#2041) — are left out of the listing, and
+    /// the executor this surface calls through refuses them as well; what an
+    /// admin switched off is left out as the turn's declarations leave it
+    /// out, and a clean room's surface lists only what it offers.
     listing: TurnListing,
 }
 
@@ -153,6 +167,9 @@ impl TurnToolSurface {
     /// `member_reads`: what `tools/list` answers under the reads the topic
     /// carries when the agent lists, and, under none, the set a call's name
     /// is checked against before it runs (carnet#1511 design calls 13, 25).
+    /// A turn with a clean-room writer lists what it composes whatever it
+    /// read (carnet#2041), and a clean room's own surface offers its held
+    /// write and the reads of no one else: the check enforces that too.
     async fn offered(&self, member_reads: MemberReads) -> Vec<ToolSchema> {
         // The room the executor's calls are decided in, read as dispatch
         // reads it, so a name is offered only where a call would take it. A
@@ -191,8 +208,75 @@ impl TurnToolSurface {
         })
     }
 
+    /// What the agent reads of a call `execute_tool` answered.
+    fn outcome_of(&self, tool_name: &str, response: UniversalResponse) -> ToolOutcome {
+        let on_state = state_block(&response);
+        let payload = response.result.unwrap_or(Value::Null);
+        if response.success {
+            // The fourth seam, and the one that matters: `copilot_headless`
+            // never reports FUNCTION_CALLING, so `tool_dispatch` takes the
+            // loopback branch and this is the path production runs. The
+            // three seams 3c2e5056a projected are the fallbacks, and the
+            // agent re-sends this payload on every pass of its own loop.
+            //
+            // Same projection as those seams, deliberately: it keeps
+            // id/name/sport_type/start_date per activity plus the envelope
+            // fields, which is exactly what the five tools taking a
+            // required `activity_id` need to chain. Those tools are
+            // reached through this very surface, so the agent's chaining
+            // requirement is the API loop's requirement.
+            //
+            // The plan-building tools (carnet#1197) go through the same
+            // dispatch, so a result is cut once, the same way, on every path.
+            //
+            // `None` for anything that is not a recognised envelope, and then
+            // the payload travels whole. The projection must never be the
+            // reason an agent has no data.
+            tool_execution::log_loopback_tool_response_size(tool_name, &payload);
+            return ToolOutcome::json(
+                tool_results::project_tool_payload(tool_name, &payload).unwrap_or(payload),
+            );
+        }
+        // The tool ran and declined — a Guardian block, a tenant
+        // disable, a provider needing reconnection. The model must
+        // read the reason and adapt, so the payload's JSON follows
+        // the reason in the text rather than being flattened to
+        // prose. In the text, not `structuredContent`: an error
+        // result carries no structured part on any surface, the
+        // rule `ProtocolConverter::error_result` states for `/mcp`.
+        let reason = response
+            .error
+            .unwrap_or_else(|| "the tool declined".to_owned());
+        if on_state {
+            self.note_state_refusal(tool_name, &reason);
+        }
+        ToolOutcome::refused(if payload.is_null() {
+            reason
+        } else {
+            format!("{reason}\n\n{payload}")
+        })
+    }
+
+    /// Record, under the turn this surface serves, that its call to
+    /// `tool_name` was refused on the conversation's state with `reason`:
+    /// the turn's round keeps that call apart, in a row that never replays
+    /// (carnet#2041). The agent's answer reaches the turn only as the text
+    /// its runtime reports, so the round finds the call by its tool and its
+    /// reason. A surface with no turn token has no round to tell.
+    fn note_state_refusal(&self, tool_name: &str, reason: &str) {
+        let Some(token) = self.executor.turn_token() else {
+            return;
+        };
+        let turn = TurnKey::new(Some(self.tenant_id.as_uuid()), token);
+        self.executor
+            .resources
+            .state_refusals()
+            .record(&turn, RefusedCall::new(tool_name, reason));
+    }
+
     /// Build the surface for one turn, bounded to `budget` tool calls,
-    /// listing the whole set `seat` and `switched_off` leave.
+    /// listing the whole set `seat` and `switched_off` leave, as a turn with
+    /// no clean-room writer lists it.
     #[must_use]
     pub const fn new(
         tool_registry: Arc<ToolRegistry>,
@@ -299,11 +383,13 @@ impl ToolSurface for TurnToolSurface {
         }
 
         // Only a name the turn offers runs, the check the in-process loop
-        // makes (`function_dispatch::not_offered`). A write the turn's member
-        // reads refuse passes this check and reaches dispatch, whose refusal
-        // names the read that took it away: the agent listed once, before a
-        // read made mid-turn, and would otherwise read only "not found"
-        // (carnet#1511 call 25).
+        // makes (`function_dispatch::not_offered`), a clean room's narrower
+        // offer included. A write the turn's member reads refuse passes this
+        // check and reaches dispatch, which composes it in the turn's clean
+        // room or, on a turn with none, refuses it naming the read that took
+        // it away: the agent listed once, before a read made mid-turn, and
+        // would otherwise read only "not found" (carnet#1511 call 25,
+        // carnet#2041).
         let offered = self.offered(MemberReads::default()).await;
         if !offered.iter().any(|schema| schema.name == tool_name) {
             warn!(
@@ -315,12 +401,11 @@ impl ToolSurface for TurnToolSurface {
                 reason = "not_offered",
                 "the agent called a tool this turn did not offer; refusing it"
             );
-            let refusal = function_dispatch::not_offered(tool_name, offered.len());
-            return ToolOutcome::refused(
-                refusal
-                    .error
-                    .unwrap_or_else(|| format!("'{tool_name}' is not offered here")),
-            );
+            let reason = function_dispatch::not_offered(tool_name, offered.len())
+                .error
+                .unwrap_or_else(|| format!("'{tool_name}' is not offered here"));
+            self.note_state_refusal(tool_name, &reason);
+            return ToolOutcome::refused(reason);
         }
 
         let request = UniversalRequest {
@@ -334,50 +419,7 @@ impl ToolSurface for TurnToolSurface {
         };
 
         match timeout(LOOPBACK_TOOL_TIMEOUT, self.executor.execute_tool(request)).await {
-            Ok(Ok(response)) => {
-                let payload = response.result.unwrap_or(Value::Null);
-                if response.success {
-                    // The fourth seam, and the one that matters: `copilot_headless`
-                    // never reports FUNCTION_CALLING, so `tool_dispatch` takes the
-                    // loopback branch and this is the path production runs. The
-                    // three seams 3c2e5056a projected are the fallbacks, and the
-                    // agent re-sends this payload on every pass of its own loop.
-                    //
-                    // Same projection as those seams, deliberately: it keeps
-                    // id/name/sport_type/start_date per activity plus the envelope
-                    // fields, which is exactly what the five tools taking a
-                    // required `activity_id` need to chain. Those tools are
-                    // reached through this very surface, so the agent's chaining
-                    // requirement is the API loop's requirement.
-                    //
-                    // The plan-building tools (carnet#1197) go through the same
-                    // dispatch, so a result is cut once, the same way, on every path.
-                    //
-                    // `None` for anything that is not a recognised envelope, and then
-                    // the payload travels whole. The projection must never be the
-                    // reason an agent has no data.
-                    tool_execution::log_loopback_tool_response_size(tool_name, &payload);
-                    ToolOutcome::json(
-                        tool_results::project_tool_payload(tool_name, &payload).unwrap_or(payload),
-                    )
-                } else {
-                    // The tool ran and declined — a Guardian block, a tenant
-                    // disable, a provider needing reconnection. The model must
-                    // read the reason and adapt, so the payload's JSON follows
-                    // the reason in the text rather than being flattened to
-                    // prose. In the text, not `structuredContent`: an error
-                    // result carries no structured part on any surface, the
-                    // rule `ProtocolConverter::error_result` states for `/mcp`.
-                    let reason = response
-                        .error
-                        .unwrap_or_else(|| "the tool declined".to_owned());
-                    ToolOutcome::refused(if payload.is_null() {
-                        reason
-                    } else {
-                        format!("{reason}\n\n{payload}")
-                    })
-                }
-            }
+            Ok(Ok(response)) => self.outcome_of(tool_name, response),
             Ok(Err(e)) => {
                 warn!(
                     target: "notify",
@@ -491,9 +533,11 @@ impl HostedToolBridge {
             .ok()
     }
 
-    /// The surface [`McpBridgeProvider::open_tool_session`] opens for a turn
-    /// offered the whole set it may call, with its executor bound to that
-    /// turn's conversation, Guardian turn token and answering agent.
+    /// The surface [`McpBridgeProvider::open_tool_session`] opens for the
+    /// turn `tools` describes.
+    ///
+    /// Its executor is bound to that turn's conversation, Guardian turn
+    /// token, answering agent and clean-room writer.
     ///
     /// Separate from [`McpBridgeProvider::open_tool_session`] because that one
     /// hands the surface to embacle's host and returns only a session guard,
@@ -501,13 +545,8 @@ impl HostedToolBridge {
     /// MCP. The binding is what the blast-radius budgets are keyed on,
     /// so it is reachable on its own.
     #[must_use]
-    pub fn turn_surface(&self, turn: ToolSessionTurn<'_>) -> TurnToolSurface {
-        self.surface(&TurnTools::new(
-            turn,
-            // This surface lists every tool loaded; the agents calling in load
-            // MCP tools by their own rules.
-            ToolLoading::AllLoaded,
-        ))
+    pub fn turn_surface(&self, tools: &TurnTools<'_>) -> TurnToolSurface {
+        self.surface(tools)
     }
 
     /// The surface the turn `tools` describes, bounded to its budget.

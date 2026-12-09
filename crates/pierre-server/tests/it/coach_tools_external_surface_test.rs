@@ -38,6 +38,7 @@ mod coach_tools_external_surface_tests {
     use axum::Router;
     use dravr_tronc::dates::{Elapsed, Timestamp};
     use embacle_tool_host::ToolSurface;
+    use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
     use pierre_chat_pipeline::ToolSessionTurn;
     use pierre_core::ai_policy::ProviderTerms;
     use pierre_core::constants::oauth::providers::{INTERVALS_ICU, STRAVA};
@@ -54,7 +55,7 @@ mod coach_tools_external_surface_tests {
         gather_roster, order_roster, roster_access, OrderedMember, RosterAccess,
     };
     use pierre_tool_runtime::chat_catalogue::{
-        declarations, offered_schemas, OfferedTo, SwitchedOff, TurnReaders,
+        declarations, offered_schemas, OfferedTo, SwitchedOff, TurnListing, TurnReaders,
     };
     use pierre_tool_runtime::coach_seat::{
         after_member_read_refusal, offer_declaration_after_member_read, MemberReads, TurnSeat,
@@ -415,8 +416,7 @@ mod coach_tools_external_surface_tests {
         let offered = |transport, role| -> BTreeSet<String> {
             offered_schemas(
                 &res.mcp.tool_registry,
-                TurnSeat::Subject,
-                &SwitchedOff::default(),
+                &TurnListing::new(TurnSeat::Subject, SwitchedOff::default()),
                 OfferedTo {
                     transport,
                     grant: &OAuthScope::self_grant(),
@@ -520,19 +520,22 @@ mod coach_tools_external_surface_tests {
             TURN_DIRECT_MESSAGE.scope(
                 Some(true),
                 ai_scope::serve_over(transport, async move {
-                    bridge.turn_surface(ToolSessionTurn {
-                        user_id,
-                        tenant_id: casey.tenant,
-                        conversation_tenant_id: casey.tenant,
-                        conversation_id: conversation,
-                        turn_id: ConversationTurnId(Uuid::new_v4()),
-                        turn_agent_id: None,
-                        budget: 64,
-                        seat: TurnSeat::Subject,
-                        switched_off: &SwitchedOff::default(),
-                        grant: &OAuthScope::self_grant(),
-                        role,
-                    })
+                    bridge.turn_surface(&TurnTools::new(
+                        ToolSessionTurn {
+                            user_id,
+                            tenant_id: casey.tenant,
+                            conversation_tenant_id: casey.tenant,
+                            conversation_id: conversation,
+                            turn_id: ConversationTurnId(Uuid::new_v4()),
+                            turn_agent_id: None,
+                            budget: 64,
+                            seat: TurnSeat::Subject,
+                            switched_off: &SwitchedOff::default(),
+                            grant: &OAuthScope::self_grant(),
+                            role,
+                        },
+                        ToolLoading::AllLoaded,
+                    ))
                 }),
             )
         };
@@ -625,19 +628,22 @@ mod coach_tools_external_surface_tests {
                 .scope(
                     Some(direct_message),
                     ai_scope::serve_over(Transport::ApiKey, async {
-                        bridge.turn_surface(ToolSessionTurn {
-                            user_id,
-                            tenant_id: casey.tenant,
-                            conversation_tenant_id: casey.tenant,
-                            conversation_id: &conversation_id,
-                            turn_id: ConversationTurnId(Uuid::new_v4()),
-                            turn_agent_id: None,
-                            budget: 64,
-                            seat: TurnSeat::Subject,
-                            switched_off: &SwitchedOff::default(),
-                            grant: &OAuthScope::self_grant(),
-                            role: coach_role,
-                        })
+                        bridge.turn_surface(&TurnTools::new(
+                            ToolSessionTurn {
+                                user_id,
+                                tenant_id: casey.tenant,
+                                conversation_tenant_id: casey.tenant,
+                                conversation_id: &conversation_id,
+                                turn_id: ConversationTurnId(Uuid::new_v4()),
+                                turn_agent_id: None,
+                                budget: 64,
+                                seat: TurnSeat::Subject,
+                                switched_off: &SwitchedOff::default(),
+                                grant: &OAuthScope::self_grant(),
+                                role: coach_role,
+                            },
+                            ToolLoading::AllLoaded,
+                        ))
                     }),
                 )
                 .await
@@ -1037,8 +1043,7 @@ mod coach_tools_external_surface_tests {
         let offered = |member_reads| {
             offered_schemas(
                 registry,
-                TurnSeat::Subject,
-                &SwitchedOff::default(),
+                &TurnListing::new(TurnSeat::Subject, SwitchedOff::default()),
                 OfferedTo {
                     transport: Some(Transport::WebApp),
                     grant: &OAuthScope::self_grant(),
@@ -1134,19 +1139,22 @@ mod coach_tools_external_surface_tests {
             TURN_DIRECT_MESSAGE.scope(
                 Some(true),
                 ai_scope::serve_over(Transport::WebApp, async {
-                    let surface = bridge.turn_surface(ToolSessionTurn {
-                        user_id: &user_id,
-                        tenant_id: alex.tenant,
-                        conversation_tenant_id: alex.tenant,
-                        conversation_id: &conversation,
-                        turn_id: ConversationTurnId(Uuid::new_v4()),
-                        turn_agent_id: None,
-                        budget: 64,
-                        seat: TurnSeat::Subject,
-                        switched_off: &SwitchedOff::default(),
-                        grant: &OAuthScope::self_grant(),
-                        role,
-                    });
+                    let surface = bridge.turn_surface(&TurnTools::new(
+                        ToolSessionTurn {
+                            user_id: &user_id,
+                            tenant_id: alex.tenant,
+                            conversation_tenant_id: alex.tenant,
+                            conversation_id: &conversation,
+                            turn_id: ConversationTurnId(Uuid::new_v4()),
+                            turn_agent_id: None,
+                            budget: 64,
+                            seat: TurnSeat::Subject,
+                            switched_off: &SwitchedOff::default(),
+                            grant: &OAuthScope::self_grant(),
+                            role,
+                        },
+                        ToolLoading::AllLoaded,
+                    ));
                     let listed_first = listed(&surface).await;
                     ai_scope::note_member_read(CarriedRead::peer(
                         squad.casey.id,

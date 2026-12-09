@@ -63,11 +63,11 @@ mod coach_tools_chat_surfaces_tests {
     use pierre_core::models::a2a::user_task_key;
     use pierre_core::models::groups::{CoachConsents, GroupMember, GroupRole, UpdateGroupRequest};
     use pierre_core::models::{
-        Activity, ActivityBuilder, AddMessageParams, AgentListItem, CarriedRead,
+        Activity, ActivityBuilder, AddMessageParams, AgentListItem, CarriedRead, CarriedReads,
         ConversationRecord, ConversationSubject, ConversationTurnId, DataSource, DeviceType,
-        ListAgentsFilter, MessageRecord, ReadWay, SportType, StoredSleepSession, TenantId,
-        UserPhysiologicalProfile, COMMAND_FINISH_REASON, DIVIDER_FINISH_REASON,
-        NOTICE_FINISH_REASON,
+        ListAgentsFilter, MessageRecord, ReadWay, RowPlace, SportType, StoredSleepSession,
+        TenantId, UserPhysiologicalProfile, COMMAND_FINISH_REASON, DIVIDER_FINISH_REASON,
+        NOTICE_FINISH_REASON, UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON,
     };
     use pierre_core::permissions::scopes::OAuthScope;
     use pierre_core::transport::Transport;
@@ -77,6 +77,7 @@ mod coach_tools_chat_surfaces_tests {
         CreateSessionParams, InsertCompactionBlockParams, InsertMessageParams, MemberReplay,
         NewSubjectConversation,
     };
+    use pierre_llm::prompts::CLEAN_ROOM_WRITE_PROMPT;
     use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::viz::{VizTarget, VizToken};
@@ -137,6 +138,10 @@ mod coach_tools_chat_surfaces_tests {
     /// writes the caller's own account (`coach_seat::after_member_read_refusal`).
     const MEMBER_READ_REFUSED: &str = "this conversation read another athlete's data";
 
+    /// What the model reads back when a held write's clean room wrote
+    /// nothing (`CleanRoomOutcome::into_answer`, carnet#2041).
+    const NOTHING_WRITTEN: &str = "nothing written";
+
     /// Alex's ride uploaded to Dravr, the one an external read by name
     /// reaches.
     const ALEX_UPLOAD: &str = "alex-upload-1";
@@ -176,6 +181,12 @@ mod coach_tools_chat_surfaces_tests {
         /// lines of its system prompt that name Alex: a reply restating the
         /// member cards the platform put into the prompt.
         echo_cards: Mutex<bool>,
+        /// The call a clean room makes in place of `call`, when a test sets
+        /// one (carnet#2041): a request whose system prompt carries the
+        /// `clean_room_write` prompt is a clean room's, and makes this call
+        /// until its result is in, then answers in a line. Its requests are
+        /// recorded in `requests` and `declared`, never in `conversations`.
+        clean_room_call: Mutex<Option<(String, Value)>>,
         models: Vec<String>,
     }
 
@@ -192,8 +203,47 @@ mod coach_tools_chat_surfaces_tests {
                 learning: Mutex::new(Vec::new()),
                 propose: Mutex::new(false),
                 echo_cards: Mutex::new(false),
+                clean_room_call: Mutex::new(None),
                 models: vec!["mock-model".to_owned()],
             }
+        }
+
+        /// What a clean room's `request` is answered with when a test set
+        /// [`Self::clean_room_call`]: the call, until its result follows the
+        /// stored question the clean room composes from, then a line. `None`
+        /// for any other request, or when no test set one.
+        fn clean_room_answer(&self, request: &ChatRequest) -> Option<ChatResponse> {
+            let composing = request.messages.iter().any(|m| {
+                matches!(m.role, MessageRole::System) && m.content.contains(clean_room_marker())
+            });
+            let (tool, arguments) = self
+                .clean_room_call
+                .lock()
+                .unwrap()
+                .clone()
+                .filter(|_| composing)?;
+            let question = request
+                .messages
+                .iter()
+                .rposition(|m| {
+                    matches!(m.role, MessageRole::User) && !m.content.starts_with("[Tool Result")
+                })
+                .unwrap_or(0);
+            let result = format!("[Tool Result for {tool}]");
+            if request.messages[question..]
+                .iter()
+                .any(|m| m.content.contains(&result))
+            {
+                return Some(reply("Wrote what they asked.".to_owned(), None));
+            }
+            Some(reply(
+                String::new(),
+                Some(vec![ToolCallRequest {
+                    id: "call-clean-room".to_owned(),
+                    function_name: tool,
+                    arguments,
+                }]),
+            ))
         }
 
         /// The tools declared to the turn's first request.
@@ -281,6 +331,9 @@ mod coach_tools_chat_surfaces_tests {
                     .map(|tool| tool.name.clone())
                     .collect(),
             );
+            if let Some(composed) = self.clean_room_answer(request) {
+                return Ok(composed);
+            }
             if *self.echo_cards.lock().unwrap() {
                 let cards = request
                     .messages
@@ -918,6 +971,92 @@ mod coach_tools_chat_surfaces_tests {
                 );
             }
         }
+    }
+
+    /// carnet#2041: a call the turn did not offer is refused on that turn's
+    /// state alone, and its row is kept apart and stamped, so it never
+    /// replays: the next turn in the same conversation is not told the tool
+    /// is missing, while the read the first turn made after it still
+    /// replays as evidence.
+    #[tokio::test]
+    async fn a_tool_not_offered_is_not_replayed_as_missing_on_the_next_turn() {
+        let squad = squad().await;
+        let bea = &squad.bea;
+        let conversation_id = squad
+            .res
+            .common
+            .repos
+            .chat
+            .create_conversation(
+                &bea.id.to_string(),
+                bea.tenant,
+                "Not offered",
+                "mock-model",
+                None,
+                None,
+            )
+            .await
+            .unwrap()
+            .id;
+        let grant = OAuthScope::self_grant();
+        // A read of Bea's own that reaches no provider: her activities would
+        // stop the turn on a reconnect before the model read their result.
+        let own_read = "recall_user_memory";
+        let refused_line = format!("Tool 'list_agents' {NOT_OFFERED}");
+        let read_marker = "[Tool Result for recall_user_memory]";
+
+        *squad.model.call.lock().unwrap() = ("list_agents".to_owned(), json!({}));
+        *squad.model.then.lock().unwrap() = Some((own_read.to_owned(), json!({})));
+        let first = turn_in(
+            &squad,
+            bea,
+            Transport::WebApp,
+            &grant,
+            conversation_id.clone(),
+            true,
+        )
+        .await;
+        assert!(
+            first.conversation.contains(&refused_line) && first.conversation.contains(read_marker),
+            "test setup bug: the first turn's model read the refusal and its read: {}",
+            first.conversation
+        );
+        let rows = squad
+            .res
+            .common
+            .repos
+            .chat
+            .get_messages(&conversation_id, &bea.id.to_string(), bea.tenant)
+            .await
+            .unwrap();
+        assert!(
+            rows.iter().any(|row| row.role == "tool_result"
+                && row.content.contains(&refused_line)
+                && row.finish_reason.as_deref() == Some(UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON)),
+            "the refusal is written in a row of its own, stamped: {rows:?}"
+        );
+
+        *squad.model.call.lock().unwrap() = (own_read.to_owned(), json!({}));
+        *squad.model.then.lock().unwrap() = None;
+        let before = squad.model.requests.lock().unwrap().len();
+        turn_in(
+            &squad,
+            bea,
+            Transport::WebApp,
+            &grant,
+            conversation_id,
+            true,
+        )
+        .await;
+        let next = squad.model.requests.lock().unwrap()[before].clone();
+        assert!(
+            !next.contains(&refused_line),
+            "the next turn is not told a tool it may be offered now is missing: {next}"
+        );
+        assert!(
+            next.contains(read_marker),
+            "the read the first turn made still replays: {next}"
+        );
     }
 
     /// The listing follows the account, not a stale turn: a coach whose
@@ -2832,7 +2971,7 @@ mod coach_tools_chat_surfaces_tests {
             .common
             .repos
             .chat
-            .list_member_reads(&own, &squad.casey.id.to_string(), squad.casey.tenant)
+            .list_member_reads(&own, &squad.casey.id.to_string(), squad.casey.tenant, None)
             .await
             .unwrap();
         for member in [squad.alex.id, squad.bea.id] {
@@ -3576,7 +3715,7 @@ mod coach_tools_chat_surfaces_tests {
             .id;
         let carried: BTreeSet<String> = repos
             .chat
-            .list_member_reads(&own, &casey, squad.casey.tenant)
+            .list_member_reads(&own, &casey, squad.casey.tenant, None)
             .await
             .unwrap()
             .into_iter()
@@ -3627,6 +3766,7 @@ mod coach_tools_chat_surfaces_tests {
                 conversation,
                 &squad.casey.id.to_string(),
                 squad.casey.tenant,
+                None,
             )
             .await
             .unwrap()
@@ -3649,14 +3789,16 @@ mod coach_tools_chat_surfaces_tests {
             .and_then(|profile| profile.ftp_watts)
     }
 
-    /// carnet#1422, writes after a read: a turn that read another member is
-    /// about that member, so a write that would land on the caller's own
-    /// account is refused there, and withheld from the listing of every later
-    /// turn that replays the read. The model reads Alex, then calls
-    /// `set_physiology` with Alex's FTP: refused, and the coach's own
-    /// physiology is unchanged; on the follow-up, which replays the read, the
-    /// write is not offered and is refused again. Without a read the same
-    /// write lands on the coach.
+    /// carnet#1422, writes after a read, with carnet#2041's clean room: a
+    /// turn that read another member holds a write that would land on the
+    /// caller's own account, and composes it in a clean room that never held
+    /// the member's data. The model reads Alex, then calls `set_physiology`
+    /// with Alex's FTP; the clean room it is composed in reads Alex again
+    /// (the scripted model asks for the same read), so its write is refused
+    /// by the same rule, and the coach's own physiology is unchanged. On the
+    /// follow-up, which replays the read, the write is listed, composed from
+    /// the coach's own words alone, and lands. Without a read the same write
+    /// lands on the coach.
     #[tokio::test]
     async fn a_turn_that_read_a_member_writes_nothing_on_the_coachs_account() {
         const WRITE: &str = "set_physiology";
@@ -3704,22 +3846,100 @@ mod coach_tools_chat_surfaces_tests {
         *squad.model.then.lock().unwrap() = None;
         squad.model.declared.lock().unwrap().clear();
         squad.model.conversations.lock().unwrap().clear();
+        squad.model.requests.lock().unwrap().clear();
         let (status, body) = post_text(&app, &api_key, &own, "Save that as my FTP").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
-            !squad.model.declared_first().contains(WRITE),
-            "the follow-up replays the read, so the write is not offered"
+            squad.model.declared_first().contains(WRITE),
+            "the follow-up replays the read, and a turn that answers a stored question still \
+             lists the write its clean room composes (carnet#2041)"
         );
-        let conversation = squad.model.conversation();
+        let clean_rooms = clean_room_requests(&squad);
+        assert_ne!(
+            clean_rooms.len(),
+            0,
+            "bug: the held write was not composed in a clean room"
+        );
         assert!(
-            conversation.contains(MEMBER_READ_REFUSED),
-            "and it is refused if called anyway: {conversation}"
+            clean_rooms
+                .iter()
+                .all(|request| !request.contains(ALEX_UPLOAD)),
+            "bug: the clean room read Alex's data: {clean_rooms:?}"
         );
         assert_eq!(
             coach_ftp(&squad).await,
-            Some(250),
-            "the coach's FTP is unchanged"
+            Some(320),
+            "the write composed from the coach's own words lands on the coach"
         );
+    }
+
+    /// A line of the clean room's prompt with no placeholder in it: what
+    /// marks the clean room's requests (carnet#2041).
+    fn clean_room_marker() -> &'static str {
+        CLEAN_ROOM_WRITE_PROMPT
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty() && !line.contains("{{"))
+            .expect("test setup bug: the clean_room_write prompt has a line with no placeholder")
+    }
+
+    /// Every clean room's request the model was sent since
+    /// `squad.model.requests` was last cleared, whole, its system prompt
+    /// included (carnet#2041).
+    fn clean_room_requests(squad: &Squad) -> Vec<String> {
+        squad
+            .model
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.contains(clean_room_marker()))
+            .cloned()
+            .collect()
+    }
+
+    /// A `remember_fact` call saving `object` on the caller's own account:
+    /// a free-text write.
+    fn remember(object: &str) -> (String, Value) {
+        (
+            "remember_fact".to_owned(),
+            json!({
+                "kind": "preference",
+                "predicate_code": "prefer",
+                "object": object,
+                "confidence": 0.9,
+            }),
+        )
+    }
+
+    /// The objects of every fact on the coach's own account, kept or draft.
+    async fn coach_facts(squad: &Squad) -> Vec<String> {
+        let memory = &squad.res.common.repos.memory;
+        let coach = squad.casey.id.to_string();
+        let kept = memory
+            .list_user_facts(
+                squad.casey.tenant,
+                &coach,
+                None,
+                None,
+                50,
+                TransportPolicy::FirstPartyOnly,
+            )
+            .await
+            .unwrap();
+        let drafts = memory
+            .list_draft_user_facts(
+                squad.casey.tenant,
+                &coach,
+                50,
+                TransportPolicy::FirstPartyOnly,
+            )
+            .await
+            .unwrap();
+        kept.into_iter()
+            .chain(drafts)
+            .map(|fact| fact.object)
+            .collect()
     }
 
     // ── A coach's morning brief in their own thread (carnet#1937) ──────────
@@ -3728,9 +3948,11 @@ mod coach_tools_chat_surfaces_tests {
     const BRIEF: &str =
         "morning-brief-1937: Alex has sent nothing for nine days; Bea missed Tuesday's session.";
 
-    /// The coach's own free-text writes, which a turn replaying reads of two
-    /// athletes withholds (`coach_seat::offer_after_member_read`): what it
-    /// writes may be theirs.
+    /// The coach's own free-text writes: what one writes after a turn
+    /// replays reads of two athletes may be theirs, so a turn the platform
+    /// composed withholds them (`coach_seat::offer_after_member_read`), and a
+    /// turn that answers a stored question lists them and composes the one
+    /// it calls in a clean room (carnet#2041).
     const OWN_FREE_TEXT_WRITES: [&str; 2] = ["save_training_plan", "remember_fact"];
 
     /// Store [`BRIEF`] in `conversation` as an assistant row of the coach's
@@ -3762,12 +3984,12 @@ mod coach_tools_chat_surfaces_tests {
                     answered_by: None,
                     ai_consent_sources: &[],
                 },
-                &[
+                &CarriedReads::made_here([
                     CarriedRead::coach(squad.alex.id, squad.group, squad.casey.id)
                         .beyond_activities(),
                     CarriedRead::coach(squad.bea.id, squad.group, squad.casey.id)
                         .beyond_activities(),
-                ],
+                ]),
             )
             .await
             .unwrap()
@@ -3845,8 +4067,7 @@ mod coach_tools_chat_surfaces_tests {
     /// shown there, yet it is never replayed: the coach's next typed turn
     /// sends the model none of its words, loads none of it into the prompt
     /// history, stores a reply carrying none of its reads, and is still
-    /// offered the coach's own free-text writes, which a turn replaying reads
-    /// of two athletes withholds until a divider.
+    /// offered the coach's own free-text writes.
     #[tokio::test]
     async fn a_brief_stored_as_a_notice_is_shown_and_the_next_turn_still_offers_the_coachs_writes()
     {
@@ -3929,12 +4150,17 @@ mod coach_tools_chat_surfaces_tests {
         );
     }
 
-    /// The control for carnet#1937, the rule of carnet#1511 as it stands: the
-    /// same brief stored as an ordinary reply replays into the coach's next
-    /// turn, whose reply carries its reads of Alex and Bea on, and which is
-    /// offered neither of the coach's own free-text writes.
+    /// The control for carnet#1937, the rule of carnet#1511 as carnet#2041
+    /// left it: the same brief stored as an ordinary reply replays into the
+    /// coach's next turn, whose reply carries its reads of Alex and Bea on.
+    /// That turn answers a stored question, so it lists the coach's own
+    /// free-text writes, and the save the coach makes there is held and
+    /// composed in a clean room that reads none of the brief: it lands with
+    /// the clean room's words, never pass 1's.
     #[tokio::test]
-    async fn a_brief_stored_as_a_reply_replays_and_withholds_the_coachs_writes() {
+    async fn a_brief_stored_as_a_reply_replays_and_a_save_after_it_is_composed_without_it() {
+        const PASS_ONE_OBJECT: &str = "pass-one-object-drawn-from-the-brief";
+        const CLEAN_OBJECT: &str = "sunday-morning-rides";
         let squad = squad().await;
         let own = own_conversation(&squad, "Personal thread").await;
         let brief = plant_brief(&squad, &own, "stop").await;
@@ -3952,19 +4178,43 @@ mod coach_tools_chat_surfaces_tests {
             "premise: an ordinary reply is in the prompt history a later turn loads"
         );
 
-        let next = next_typed_turn(&squad, &own).await;
-        let requests = squad.model.requests.lock().unwrap().clone();
+        let (conversation, rooms) = coach_turn_composing(
+            &squad,
+            &own,
+            (remember(PASS_ONE_OBJECT), None),
+            remember(CLEAN_OBJECT),
+        )
+        .await;
         assert!(
-            requests.iter().any(|request| request.contains(BRIEF)),
-            "premise: an ordinary reply replays into the next turn: {requests:?}"
+            conversation.contains(BRIEF),
+            "premise: an ordinary reply replays into the next turn: {conversation}"
         );
+        let declared = squad.model.declared_first();
         for write in OWN_FREE_TEXT_WRITES {
             assert!(
-                !next.declared.contains(write),
-                "bug: a turn replaying reads of two athletes offered the coach's own {write}: {:?}",
-                next.declared
+                declared.contains(write),
+                "bug: a turn that answers a stored question withheld the coach's own {write}, \
+                 which its clean room composes apart from the replayed reads: {declared:?}"
             );
         }
+        assert_ne!(
+            rooms.len(),
+            0,
+            "bug: the coach's save after a replayed read of two athletes was not held for a \
+             clean room: {conversation}"
+        );
+        for leaked in [BRIEF, "Alex", "Bea", PASS_ONE_OBJECT] {
+            assert!(
+                rooms.iter().all(|request| !request.contains(leaked)),
+                "bug: the clean room composing the coach's save was given {leaked:?}: {rooms:?}"
+            );
+        }
+        let facts = coach_facts(&squad).await;
+        assert!(
+            facts.iter().any(|fact| fact == CLEAN_OBJECT)
+                && !facts.iter().any(|fact| fact == PASS_ONE_OBJECT),
+            "bug: the coach's save did not land with the clean room's words alone: {facts:?}"
+        );
         let reply = reply_after(&squad, &own, &brief).await;
         assert_eq!(
             carried_members(&squad, &own, &reply).await,
@@ -4267,11 +4517,11 @@ mod coach_tools_chat_surfaces_tests {
                     answered_by: None,
                     ai_consent_sources: &[],
                 },
-                &[CarriedRead::coach(
+                &CarriedReads::made_here([CarriedRead::coach(
                     squad.alex.id,
                     squad.group,
                     squad.casey.id,
-                )],
+                )]),
             )
             .await
             .unwrap();
@@ -6022,52 +6272,94 @@ mod coach_tools_chat_surfaces_tests {
         );
     }
 
-    /// Round-13 still-works major: the tap is decided by the reads of the
-    /// topic the quick reply was offered in, as the offer is. Once a divider
-    /// opened a new topic, a quick reply offered by a turn that drew on no
-    /// one is the coach's own words, as on main, although an earlier topic
-    /// of the same thread read Alex.
-    #[tokio::test]
-    async fn a_tapped_model_quick_reply_after_a_divider_is_taken() {
-        let squad = squad().await;
-        let res = &squad.res;
-        let app = ProviderToolRouter::build_http_app(res);
-        let own = own_conversation(&squad, "Alex then me").await;
-        coach_row(&squad, &own, "user", "How did Alex sleep?", false).await;
-        coach_row(&squad, &own, "assistant", "Alex slept 4h, HRV 40.", true).await;
+    /// An assistant row of the coach's in `conversation_id` offering
+    /// `words` as its one model quick reply, stored as a reply's controls
+    /// are, about Alex when `about_alex`.
+    async fn offering_row(
+        squad: &Squad,
+        conversation_id: &str,
+        content: &str,
+        words: &str,
+        about_alex: bool,
+    ) {
         sleep(StdDuration::from_millis(5)).await;
-        res.common
+        let blocks = json!([{
+            "type": "actions",
+            "actions": [{ "label": words, "action_type": "postback", "value": format!("qr:0:{words}") }],
+        }])
+        .to_string();
+        squad
+            .res
+            .common
             .repos
             .chat
             .add_message(&AddMessageParams {
                 tenant_id: squad.casey.tenant,
-                conversation_id: &own,
+                conversation_id,
                 user_id: &squad.casey.id.to_string(),
-                role: "system",
-                content: "",
+                role: "assistant",
+                content,
                 token_count: None,
-                finish_reason: Some(DIVIDER_FINISH_REASON),
+                finish_reason: None,
                 prompt_tokens: None,
                 model: None,
-                content_blocks: None,
+                content_blocks: Some(&blocks),
                 transport_policy: TransportPolicy::AnyTransport,
-                channel_type: None,
-                about_user_id: None,
+                channel_type: Some("web"),
+                about_user_id: about_alex.then_some(squad.alex.id),
                 turn_attempted_write: None,
                 answered_by: None,
                 ai_consent_sources: &[],
             })
             .await
             .unwrap();
-        coach_row(&squad, &own, "user", "Plan my long run", false).await;
-        coach_row(&squad, &own, "assistant", "Two hours, easy.", false).await;
+    }
 
+    /// carnet#2041 at the tap (carnet#1511 call 21): a model quick reply is
+    /// decided by the reads of the row that offered it, the newest reply of
+    /// the replay window whose stored controls send it, as the offer is
+    /// decided by the reads of the turn that wrote it. Offered by a reply
+    /// that drew on no one, it is the coach's own words although an earlier
+    /// row of the thread read Alex; offered by a reply about Alex, it is
+    /// dropped although nothing after it read anyone.
+    #[tokio::test]
+    async fn a_tapped_model_quick_reply_is_checked_against_the_row_that_offered_it() {
+        const OWN_WORDS: &str = "Make it 90 minutes";
+        const ALEX_WORDS: &str = "Cut Alex's intervals this week";
+        let squad = squad().await;
+        let app = ProviderToolRouter::build_http_app(&squad.res);
+
+        let own = own_conversation(&squad, "Alex then me").await;
+        coach_row(&squad, &own, "user", "How did Alex sleep?", false).await;
+        coach_row(&squad, &own, "assistant", "Alex slept 4h, HRV 40.", true).await;
+        coach_row(&squad, &own, "user", "Plan my long run", false).await;
+        offering_row(&squad, &own, "Two hours, easy.", OWN_WORDS, false).await;
         let (status, body) =
-            post_text(&app, &squad.casey.auth, &own, "qr:0:Make it 90 minutes").await;
+            post_text(&app, &squad.casey.auth, &own, &format!("qr:0:{OWN_WORDS}")).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
-            history(&squad, &own).await.contains("Make it 90 minutes"),
-            "bug: a quick reply offered after a divider, by a turn that read no one, was dropped"
+            history(&squad, &own).await.contains(OWN_WORDS),
+            "bug: a quick reply offered by a reply that read no one was dropped for an earlier \
+             row's read"
+        );
+
+        let alex = own_conversation(&squad, "Alex's week").await;
+        coach_row(&squad, &alex, "user", "How is Alex's week?", false).await;
+        offering_row(&squad, &alex, "Alex is tired; ease off?", ALEX_WORDS, true).await;
+        coach_row(&squad, &alex, "user", "And my own week?", false).await;
+        coach_row(&squad, &alex, "assistant", "Yours looks steady.", false).await;
+        let (status, body) = post_text(
+            &app,
+            &squad.casey.auth,
+            &alex,
+            &format!("qr:0:{ALEX_WORDS}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(
+            !history(&squad, &alex).await.contains(ALEX_WORDS),
+            "bug: a quick reply offered by a reply about Alex was stored as the coach's own \
+             words"
         );
     }
 
@@ -6139,7 +6431,13 @@ mod coach_tools_chat_surfaces_tests {
             "bug: a session for Alex was written from a turn that read Bea: {after_bea}"
         );
         let after_replayed_bea = ai_scope::tracking(Provenance::new(), async {
-            ai_scope::note_replayed_member_read(bea.clone());
+            ai_scope::note_replayed_member_read(
+                bea.clone(),
+                RowPlace {
+                    at: Timestamp::now(),
+                    id: "row-that-read-bea".to_owned(),
+                },
+            );
             private_call(&squad, &squad.casey, &own, "prescribe_workout", &prescribe).await
         })
         .await;
@@ -6269,6 +6567,22 @@ mod coach_tools_chat_surfaces_tests {
             .unwrap_or_default()
     }
 
+    /// [`coach_turn_calling`], the clean room making `clean_room` when the
+    /// turn holds its write (carnet#2041): what the model read on pass 1's
+    /// last request, and every clean room's request the turn sent, whole.
+    async fn coach_turn_composing(
+        squad: &Squad,
+        own: &str,
+        (first, then): ((String, Value), Option<(String, Value)>),
+        clean_room: (String, Value),
+    ) -> (String, Vec<String>) {
+        squad.model.requests.lock().unwrap().clear();
+        *squad.model.clean_room_call.lock().unwrap() = Some(clean_room);
+        let conversation = Box::pin(coach_turn_calling(squad, own, first, then)).await;
+        *squad.model.clean_room_call.lock().unwrap() = None;
+        (conversation, clean_room_requests(squad))
+    }
+
     /// How many results of `tool` the model read on the turn itself in
     /// `conversation`: after the turn's own message, the history it replays
     /// left out.
@@ -6395,7 +6709,7 @@ mod coach_tools_chat_surfaces_tests {
             .common
             .repos
             .chat
-            .list_member_reads(&own, &squad.casey.id.to_string(), squad.casey.tenant)
+            .list_member_reads(&own, &squad.casey.id.to_string(), squad.casey.tenant, None)
             .await
             .unwrap()
             .into_iter()
@@ -6412,20 +6726,27 @@ mod coach_tools_chat_surfaces_tests {
         );
     }
 
-    /// carnet#1511 calls 24 and 35, end to end: a real read of the other
-    /// members (the roster overview, which reads Bea) followed by a
-    /// free-text session for Alex in the same turn is still refused; only
-    /// the coach's own writes stopped counting as reads.
+    /// carnet#1511 calls 24 and 35, end to end, with carnet#2041's clean
+    /// room: a real read of the other members (the roster overview, which
+    /// reads Bea) followed by a free-text session for Alex in the same turn
+    /// is still held, never run as pass 1 called it; only the coach's own
+    /// writes stopped counting as reads. The turn answers a stored question,
+    /// so a clean room composes the session for Alex from the coach's own
+    /// words and the rows that drew on no one but her, and none of what the
+    /// roster read of Bea reaches it.
     #[tokio::test]
-    async fn a_session_for_alex_after_a_real_read_of_bea_is_refused() {
+    async fn a_session_for_alex_after_a_real_read_of_bea_is_composed_without_her() {
         let squad = squad().await;
         alex_holds_a_profile(&squad).await;
         let own = own_conversation(&squad, "Read then write").await;
-        let conversation = coach_turn_calling(
+        let (conversation, rooms) = coach_turn_composing(
             &squad,
             &own,
-            (ROSTER.to_owned(), json!({})),
-            Some(prescribe_for("Alex", "2026-12-01")),
+            (
+                (ROSTER.to_owned(), json!({})),
+                Some(prescribe_for("Alex", "2026-12-01")),
+            ),
+            prescribe_for("Alex", "2026-12-05"),
         )
         .await;
         assert!(
@@ -6437,17 +6758,37 @@ mod coach_tools_chat_surfaces_tests {
             1,
             "premise: the model read the roster and then prescribed for Alex: {conversation}"
         );
-        assert!(
-            conversation.contains("it read another group member's data"),
-            "bug: a session for Alex was written after a real read of Bea: {conversation}"
+        assert_ne!(
+            rooms.len(),
+            0,
+            "bug: a session for Alex after a real read of Bea was not held for a clean room: \
+             {conversation}"
         );
+        assert!(
+            rooms.iter().all(|request| request.contains(ALEX_NAME)),
+            "bug: the clean room did not compose the session onto Alex: {rooms:?}"
+        );
+        assert!(
+            !conversation.contains("it read another group member's data")
+                && !conversation.contains(NOTHING_WRITTEN),
+            "bug: the clean room did not write the session for Alex: {conversation}"
+        );
+        for leaked in ["Bea", "bea-1"] {
+            assert!(
+                rooms.iter().all(|request| !request.contains(leaked)),
+                "bug: the clean room composing Alex's session was given {leaked:?}: {rooms:?}"
+            );
+        }
     }
 
     /// carnet#1511 call 30: the athlete-thread seat needs live coach access
-    /// at turn start. With it, the coach's thread about Bea withholds the
-    /// coach's own writes; once the coach's access is taken back, the
-    /// thread is the coach's private seat, and offers what their own
-    /// conversation does instead of athlete tools every call would refuse.
+    /// at turn start. With it, the coach's thread about Bea binds the plan
+    /// tools to her, and on a turn that answers a stored question lists the
+    /// coach's own reads, and their own writes for a clean room to compose
+    /// apart from the thread (carnet#2041). Once the coach's access is taken
+    /// back, the thread is the coach's private seat, and offers what their
+    /// own conversation does instead of athlete tools every call would
+    /// refuse.
     #[tokio::test]
     async fn an_athlete_thread_without_coach_access_is_the_coachs_private_seat() {
         let squad = squad().await;
@@ -6481,11 +6822,18 @@ mod coach_tools_chat_surfaces_tests {
             true,
         )
         .await;
-        assert!(
-            !live.declared.contains("remember_fact"),
-            "premise: the athlete thread withholds the coach's own writes: {:?}",
-            live.declared
-        );
+        // What tells the athlete-thread seat from the coach's private one is
+        // the plan tools bound to Bea, checked below: the coach's own tools
+        // are listed on both.
+        for own in ["remember_fact", "recall_user_memory"] {
+            assert!(
+                live.declared.contains(own),
+                "premise: on a turn that answers a stored question the athlete thread lists the \
+                 coach's own {own} (their own write is composed in a clean room apart from the \
+                 thread): {:?}",
+                live.declared
+            );
+        }
         squad
             .res
             .common
@@ -6505,7 +6853,8 @@ mod coach_tools_chat_surfaces_tests {
         .await;
         assert!(
             revoked.declared.contains("remember_fact"),
-            "bug: a thread whose coach access is gone still holds the athlete-thread seat: {:?}",
+            "bug: the coach's private seat in a thread whose coach access is gone withholds their \
+             own remember_fact, which their own conversation offers: {:?}",
             revoked.declared
         );
         // Offered is accepted: a tool bound to the thread's athlete is
@@ -6912,11 +7261,12 @@ mod coach_tools_chat_surfaces_tests {
 
     /// Write `content` as an agent row of the coach's conversation `own`
     /// about `about`, as main wrote it before rows carried their reads
-    /// (migration 20261124130000): no record, no author, and a member named
-    /// only when the turn read exactly one (`ai_scope::sole` on main).
+    /// (migration 20261124130000): no record, no author, no unknown mark
+    /// recorded (migration 20261208140000), and a member named only when the
+    /// turn read exactly one (`ai_scope::sole` on main).
     async fn coach_legacy_reply(squad: &Squad, own: &str, about: Option<Uuid>, content: &str) {
-        const SQL: &str =
-            "UPDATE chat_messages SET audience_recorded = FALSE, author_user_id = NULL WHERE id = $1";
+        const SQL: &str = "UPDATE chat_messages SET audience_recorded = FALSE, \
+                           author_user_id = NULL, unknown_recorded = FALSE WHERE id = $1";
         let res = &squad.res;
         let row = res
             .common
@@ -7006,65 +7356,144 @@ mod coach_tools_chat_surfaces_tests {
             && !conversation.contains("is not available in this topic")
     }
 
+    /// More rows in the coach's conversation `own` than any replay window
+    /// holds: the history load never reads more than 500, so every row
+    /// before these leaves the window (carnet#2041).
+    async fn fill_past_the_window(squad: &Squad, own: &str) {
+        let casey = squad.casey.id.to_string();
+        for n in 0..=500 {
+            let content = format!("filler {n}");
+            squad
+                .res
+                .common
+                .repos
+                .chat
+                .add_message(&AddMessageParams {
+                    tenant_id: squad.casey.tenant,
+                    conversation_id: own,
+                    user_id: &casey,
+                    role: "assistant",
+                    content: &content,
+                    token_count: None,
+                    finish_reason: None,
+                    prompt_tokens: None,
+                    model: None,
+                    content_blocks: None,
+                    transport_policy: TransportPolicy::AnyTransport,
+                    channel_type: Some("web"),
+                    about_user_id: None,
+                    turn_attempted_write: None,
+                    answered_by: None,
+                    ai_consent_sources: &[],
+                })
+                .await
+                .unwrap();
+        }
+        sleep(StdDuration::from_millis(5)).await;
+    }
+
+    /// That the coach's turn that answered `conversation` (`when`) held its
+    /// session for Bea and wrote it through a clean room, whose requests
+    /// `rooms` carry neither legacy reply (carnet#2041).
+    fn assert_composed_without_legacy(
+        squad: &Squad,
+        (conversation, rooms): (&str, &[String]),
+        when: &str,
+    ) {
+        assert_ne!(
+            rooms.len(),
+            0,
+            "bug: {when}, the session for Bea was not held for a clean room: {conversation}"
+        );
+        assert!(
+            wrote_a_session(squad, conversation) && !conversation.contains(NOTHING_WRITTEN),
+            "bug: {when}, the clean room did not write the session for Bea: {conversation}"
+        );
+        for legacy in [LEGACY_ABOUT_BEA, LEGACY_SEVERAL] {
+            assert!(
+                rooms.iter().all(|request| !request.contains(legacy)),
+                "bug: {when}, the clean room composing Bea's session was given {legacy:?}: \
+                 {rooms:?}"
+            );
+        }
+    }
+
     /// carnet#1511 A8: a legacy reply that drew on several members names
     /// none of them (main wrote `about_user_id` only for one), so replaying
     /// it recorded nothing and the turn read as drawing on nobody. In the
     /// coach's own conversation, which also holds a legacy reply about Bea,
     /// that unnamed reply drew on members the thread cannot name: the turn
-    /// draws on an unknown member, and no free-text session is written onto
-    /// any athlete, Bea herself included, until a new topic.
+    /// draws on an unknown member, and a free-text session onto any athlete,
+    /// Bea herself included, is held. The turn answers a stored question, so
+    /// a clean room composes the session (carnet#2041) from the coach's own
+    /// durable rows, which leave out every legacy row of a coach: neither
+    /// legacy reply reaches it.
     ///
-    /// In the topic holding both replies the session is not offered (the
-    /// topic also drew on Bea, so no named free-text write could pass). In a
-    /// later topic whose only legacy reply names no one, the session is
-    /// offered and refused at dispatch, the refusal saying to start a new
-    /// topic. After one more divider the session is taken.
+    /// carnet#2041: the hold follows the replay window. A divider starts the
+    /// replay over and ends nothing: the turn after it replays none of the
+    /// legacy replies and its session is still held for a clean room that
+    /// reads neither. Once the legacy replies have left the window, and every
+    /// reply carrying their mark with them, the session is no longer held:
+    /// pass 1's own call writes it, and no clean room runs.
     #[tokio::test]
-    async fn a_legacy_reply_that_names_no_one_refuses_free_text_onto_an_athlete() {
-        const LEGACY_LATER: &str = "legacy-later: the squad's long rides went well";
+    async fn a_session_after_a_legacy_reply_that_names_no_one_is_composed_without_it() {
         let squad = squad().await;
         let own = own_conversation(&squad, "Legacy squad talk").await;
         coach_legacy_reply(&squad, &own, Some(squad.bea.id), LEGACY_ABOUT_BEA).await;
         coach_legacy_reply(&squad, &own, None, LEGACY_SEVERAL).await;
-        let both = coach_turn_calling(&squad, &own, prescribe_for("Bea", "2026-12-02"), None).await;
+        let (both, rooms) = coach_turn_composing(
+            &squad,
+            &own,
+            (prescribe_for("Bea", "2026-12-02"), None),
+            prescribe_for("Bea", "2026-12-09"),
+        )
+        .await;
         assert!(
             both.contains(LEGACY_SEVERAL) && both.contains(LEGACY_ABOUT_BEA),
             "premise: the turn replays both legacy replies: {both}"
         );
-        assert!(
-            !wrote_a_session(&squad, &both),
-            "bug: a session for Bea was written from a topic replaying a legacy reply that drew \
-             on members no row names: {both}"
+        assert_composed_without_legacy(
+            &squad,
+            (&both, &rooms),
+            "on a topic replaying a legacy reply that drew on members no row names",
         );
 
         coach_divider(&squad, &own).await;
-        coach_legacy_reply(&squad, &own, None, LEGACY_LATER).await;
-        let later =
-            coach_turn_calling(&squad, &own, prescribe_for("Bea", "2026-12-03"), None).await;
+        let (after_divider, rooms) = coach_turn_composing(
+            &squad,
+            &own,
+            (prescribe_for("Bea", "2026-12-03"), None),
+            prescribe_for("Bea", "2026-12-10"),
+        )
+        .await;
         assert!(
-            later.contains(LEGACY_LATER) && !later.contains(LEGACY_SEVERAL),
-            "premise: the later topic replays only its own legacy reply: {later}"
+            !after_divider.contains("legacy-"),
+            "premise: the new topic replays nothing from before the divider: {after_divider}"
         );
-        assert!(
-            !wrote_a_session(&squad, &later),
-            "bug: a session for Bea was written from a topic replaying a legacy reply in a \
-             conversation whose legacy rows named another member: {later}"
-        );
-        assert!(
-            later.contains("is not available in this topic") && later.contains("Start a new topic"),
-            "bug: the session was not refused at dispatch with the remedy (a new topic): {later}"
+        assert_composed_without_legacy(
+            &squad,
+            (&after_divider, &rooms),
+            "after a divider, the legacy replies still in the replay window",
         );
 
-        coach_divider(&squad, &own).await;
-        let fresh =
-            coach_turn_calling(&squad, &own, prescribe_for("Bea", "2026-12-04"), None).await;
-        assert!(
-            !fresh.contains("legacy-"),
-            "premise: the new topic replays nothing from before the divider: {fresh}"
+        fill_past_the_window(&squad, &own).await;
+        let (fresh, rooms) = coach_turn_composing(
+            &squad,
+            &own,
+            (prescribe_for("Bea", "2026-12-04"), None),
+            prescribe_for("Bea", "2026-12-11"),
+        )
+        .await;
+        assert_eq!(
+            rooms.len(),
+            0,
+            "bug: the unknown member outlived its legacy reply's place in the replay window: the \
+             session for Bea was still held for a clean room: {fresh}"
         );
         assert!(
             wrote_a_session(&squad, &fresh),
-            "bug: the unknown member outlived the divider: {fresh}"
+            "bug: once the legacy replies left the replay window, pass 1's own session for Bea \
+             was not written: {fresh}"
         );
     }
 

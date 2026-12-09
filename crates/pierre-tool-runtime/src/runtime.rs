@@ -40,6 +40,8 @@ use crate::guardian::{Guardian, GuardianTurns};
 use crate::incomplete_window::IncompleteWindows;
 use crate::reconnect::ReconnectOffers;
 use crate::registry::ToolRegistry;
+#[cfg(feature = "client-chat")]
+use crate::state_refusal::StateRefusals;
 use crate::tool_selection::ToolSelectionService;
 use crate::turn_tools::TurnTools;
 use dravr_cageux::config::intelligence::IntelligenceConfig;
@@ -444,6 +446,18 @@ pub trait ToolRuntime: Send + Sync + 'static {
         static WINDOWS: LazyLock<Arc<IncompleteWindows>> =
             LazyLock::new(|| Arc::new(IncompleteWindows::new()));
         &WINDOWS
+    }
+
+    /// The process-wide store of the loopback calls each turn's state
+    /// refused (carnet#2041). Shared for the reason
+    /// [`Self::reconnect_offers`] is: a headless turn's tools run on the
+    /// tool-host surface's own executor, so its round learns which of them
+    /// were refused only through a shared store.
+    #[cfg(feature = "client-chat")]
+    fn state_refusals(&self) -> &Arc<StateRefusals> {
+        static REFUSALS: LazyLock<Arc<StateRefusals>> =
+            LazyLock::new(|| Arc::new(StateRefusals::default()));
+        &REFUSALS
     }
 
     /// Coaches repository (kept as a method because it returns `&dyn`).

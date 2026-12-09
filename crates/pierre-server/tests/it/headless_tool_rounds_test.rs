@@ -19,20 +19,30 @@ use embacle::types::{
     ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider as EmbacleLlmProvider,
     RunnerError,
 };
+use embacle_tool_host::ToolSurface;
 use pierre_chat_pipeline::hooks::StoredAs;
 use pierre_chat_pipeline::recorders::ChatRepoToolMessageRecorder;
-use pierre_chat_pipeline::TurnOrigin;
+use pierre_chat_pipeline::stages::prompt_builder::build_llm_messages;
+use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
+use pierre_chat_pipeline::{ToolSessionTurn, TurnOrigin};
 use pierre_core::models::PostPurpose;
-use pierre_core::models::{CarriedRead, MessageRecord, TenantId};
+use pierre_core::models::{
+    CarriedRead, ConversationTurnId, MessageRecord, TenantId,
+    UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON,
+};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_llm::{
     ChatProvider, EmbacleProvider, HeadlessEventStream, HeadlessToolResponse, HeadlessTurnProvider,
     ObservedToolCall, Tool,
 };
+use pierre_mcp_server::mcp::resources::tool_surface::HostedToolBridge;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_providers::ai_scope::{self, Provenance};
+use pierre_tool_runtime::chat_catalogue::SwitchedOff;
+use pierre_tool_runtime::coach_seat::TurnSeat;
 use pierre_tool_runtime::protocol::UniversalToolExecutor;
 use pierre_tool_runtime::runtime::ToolRuntime;
+use pierre_tool_runtime::tool_access::CallerRole;
 use pierre_tool_runtime::tool_execution::finalize_headless_turn;
 use pierre_tool_runtime::tool_loop_io::{ToolLoopParams, ToolLoopResult, ToolMessageRecorder};
 use serde_json::json;
@@ -181,6 +191,20 @@ impl Thread {
         first: HeadlessToolResponse,
         runtime: ScriptedRuntime,
     ) -> ToolLoopResult {
+        let tool_runtime: Arc<dyn ToolRuntime> = self.resources.clone();
+        let executor =
+            UniversalToolExecutor::new(tool_runtime).with_scopes(OAuthScope::self_grant());
+        self.finish_under(executor, first, runtime).await
+    }
+
+    /// [`Self::finish_turn`] with `executor` running the turn: one bound to a
+    /// turn's token reads what that turn's loopback surface recorded.
+    async fn finish_under(
+        &self,
+        executor: UniversalToolExecutor,
+        first: HeadlessToolResponse,
+        runtime: ScriptedRuntime,
+    ) -> ToolLoopResult {
         let recorder = Arc::new(ChatRepoToolMessageRecorder::new(
             Arc::clone(&self.resources.common.repos.chat),
             self.conversation_id.clone(),
@@ -188,10 +212,7 @@ impl Thread {
             self.tenant_id,
             TurnOrigin::Platform(PostPurpose::BackfillComplete),
         ));
-        let tool_runtime: Arc<dyn ToolRuntime> = self.resources.clone();
-        let executor = Arc::new(
-            UniversalToolExecutor::new(tool_runtime).with_scopes(OAuthScope::self_grant()),
-        );
+        let executor = Arc::new(executor);
         let runtime = Arc::new(runtime);
         let provider = ChatProvider::Embacle(EmbacleProvider::from_runner(
             Box::new(Arc::clone(&runtime)),
@@ -477,5 +498,134 @@ async fn a_headless_turn_without_an_activities_result_carries_no_list() {
     assert_eq!(
         result.activity_list, None,
         "no reported get_activities payload means no list"
+    );
+}
+
+/// carnet#2041: a call the loopback surface refused on the conversation's
+/// state — here a tool the turn did not offer — is split out of the round the
+/// runtime reported, into a `tool_result` row of its own stamped so no later
+/// turn replays it. The read reported beside it stays evidence, and both rows
+/// carry the reads the turn made.
+#[tokio::test]
+async fn a_loopback_call_refused_on_the_turns_state_is_kept_apart_and_dropped() {
+    let thread = Thread::new().await;
+    let alice = thread.member().await;
+    let group = Uuid::new_v4();
+    let switched_off = SwitchedOff::default();
+    let grant = OAuthScope::self_grant();
+    let turn = TurnTools::new(
+        ToolSessionTurn {
+            user_id: &thread.user_id,
+            tenant_id: thread.tenant_id,
+            conversation_tenant_id: thread.tenant_id,
+            conversation_id: &thread.conversation_id,
+            turn_id: ConversationTurnId(Uuid::new_v4()),
+            turn_agent_id: None,
+            budget: 8,
+            seat: TurnSeat::Subject,
+            switched_off: &switched_off,
+            grant: &grant,
+            role: CallerRole::default(),
+        },
+        ToolLoading::AllLoaded,
+    );
+    let tool_runtime: Arc<dyn ToolRuntime> = thread.resources.clone();
+    let bridge = HostedToolBridge::new(
+        true,
+        thread.resources.mcp.tool_registry.clone(),
+        Arc::clone(&tool_runtime),
+    );
+
+    // The agent calls a tool the turn never offered: the surface refuses it,
+    // and the runtime reports the call with the text it was handed back.
+    let refused = bridge
+        .turn_surface(&turn)
+        .call("list_agents", &json!({}))
+        .await;
+    assert!(
+        refused.is_error && refused.text.contains("not found"),
+        "test setup bug: the surface did not refuse a tool the turn never offered: {}",
+        refused.text
+    );
+    let round = reply(
+        ANSWER,
+        vec![
+            sdk_call("toolu_01", "list_agents", &refused.text),
+            sdk_call("toolu_02", "get_connection_status", STATUS),
+        ],
+    );
+    ai_scope::tracking(Provenance::new(), async {
+        ai_scope::note_member_read(CarriedRead::peer(alice, Some(group)));
+        thread
+            .finish_under(
+                turn.executor(Arc::clone(&tool_runtime)),
+                round,
+                ScriptedRuntime::new(None),
+            )
+            .await;
+    })
+    .await;
+
+    let rows = thread.rows().await;
+    let read_row = format!("[Tool Result for get_connection_status]: {STATUS}");
+    let refused_row = format!("[Tool Result for list_agents]: {}", refused.text);
+    let mut written = rows
+        .iter()
+        .map(|row| {
+            (
+                row.role.as_str(),
+                row.content.as_str(),
+                row.finish_reason.as_deref(),
+            )
+        })
+        .collect::<Vec<_>>();
+    written.sort_unstable();
+    assert_eq!(
+        written,
+        vec![
+            ("tool_result", read_row.as_str(), None),
+            (
+                "tool_result",
+                refused_row.as_str(),
+                Some(UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON),
+            ),
+        ],
+        "the read is the round's evidence; the refused call is kept apart, stamped"
+    );
+    let read = CarriedRead::peer(alice, Some(group)).key();
+    for row in &rows {
+        let carried = thread
+            .resources
+            .common
+            .repos
+            .chat
+            .list_message_reads(
+                &thread.conversation_id,
+                &thread.user_id,
+                thread.tenant_id,
+                &row.id,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            carried,
+            vec![read.clone()],
+            "bug: a split row does not carry the round's reads, so it would not hold: {}",
+            row.content
+        );
+    }
+
+    let (replayed, _) = build_llm_messages(Some("sys"), &rows);
+    assert!(
+        replayed
+            .iter()
+            .all(|message| !message.content.contains("not found")),
+        "bug: the refused loopback call replays into a later turn as a missing tool"
+    );
+    assert!(
+        replayed
+            .iter()
+            .any(|message| message.content.contains(STATUS)),
+        "bug: the read reported beside the refused call no longer replays"
     );
 }

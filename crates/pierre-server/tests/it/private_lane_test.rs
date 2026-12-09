@@ -1015,7 +1015,7 @@ async fn a_quoting_row_and_its_reply_name_the_quoted_athlete() {
     let reads = fx
         .repos()
         .chat
-        .list_member_reads(&fx.thread, &fx.coach.id.to_string(), fx.coach.tenant)
+        .list_member_reads(&fx.thread, &fx.coach.id.to_string(), fx.coach.tenant, None)
         .await
         .unwrap();
     let carried = |row: &str| -> Option<Uuid> {

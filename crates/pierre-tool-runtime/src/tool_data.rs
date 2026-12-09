@@ -91,6 +91,9 @@ pub struct ToolData {
     /// zones, maximum or resting heart rate) or their plan (carnet#1511
     /// calls 23 and 27).
     beyond_activities: bool,
+    /// Whether a call reads members beyond its caller that no argument
+    /// names: a coach's findings over every athlete their brief listed.
+    reads_others: bool,
 }
 
 impl ToolData {
@@ -107,6 +110,7 @@ impl ToolData {
             by_argument: None,
             writes: None,
             beyond_activities: false,
+            reads_others: false,
         }
     }
 
@@ -125,6 +129,7 @@ impl ToolData {
             by_argument: None,
             writes: None,
             beyond_activities: false,
+            reads_others: false,
         }
     }
 
@@ -211,6 +216,22 @@ impl ToolData {
     pub const fn with_beyond_activities(mut self) -> Self {
         self.beyond_activities = true;
         self
+    }
+
+    /// This tool, reading members beyond its caller that no argument names:
+    /// a call through it reads others' data, which a coach's thread about
+    /// one athlete withholds (carnet#2041).
+    #[must_use]
+    pub const fn reading_others(mut self) -> Self {
+        self.reads_others = true;
+        self
+    }
+
+    /// Whether a call reads members beyond its caller that no argument
+    /// names ([`Self::reading_others`]).
+    #[must_use]
+    pub(crate) const fn reads_others(&self) -> bool {
+        self.reads_others
     }
 
     /// This tool, writing what `kind` names (carnet#1511 call 16).

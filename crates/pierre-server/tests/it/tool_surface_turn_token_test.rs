@@ -30,6 +30,7 @@ use common::{
     create_test_user,
 };
 use embacle_tool_host::{ToolOutcome, ToolSurface};
+use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
 use pierre_chat_pipeline::ToolSessionTurn;
 use pierre_core::models::{ConversationTurnId, TenantId};
 use pierre_mcp_server::mcp::resources::tool_surface::HostedToolBridge;
@@ -106,19 +107,22 @@ async fn loopback_calls_in_one_turn_share_a_guardian_turn_key() {
     let bridge = HostedToolBridge::new(true, resources.mcp.tool_registry.clone(), tool_runtime);
 
     let turn = ConversationTurnId(Uuid::new_v4());
-    let surface = bridge.turn_surface(ToolSessionTurn {
-        user_id: &user_id.to_string(),
-        tenant_id: tenant,
-        conversation_tenant_id: tenant,
-        conversation_id: "conv-under-test",
-        turn_id: turn,
-        turn_agent_id: None,
-        budget: AMPLE_BUDGET,
-        seat: TurnSeat::Subject,
-        switched_off: &SwitchedOff::default(),
-        grant: &OAuthScope::self_grant(),
-        role: CallerRole::default(),
-    });
+    let surface = bridge.turn_surface(&TurnTools::new(
+        ToolSessionTurn {
+            user_id: &user_id.to_string(),
+            tenant_id: tenant,
+            conversation_tenant_id: tenant,
+            conversation_id: "conv-under-test",
+            turn_id: turn,
+            turn_agent_id: None,
+            budget: AMPLE_BUDGET,
+            seat: TurnSeat::Subject,
+            switched_off: &SwitchedOff::default(),
+            grant: &OAuthScope::self_grant(),
+            role: CallerRole::default(),
+        },
+        ToolLoading::AllLoaded,
+    ));
     let goal = json!({ "goal_type": "distance", "target_value": 100 });
 
     // Call 1: the write the budget allows. It has to succeed, or its charge comes
@@ -159,19 +163,22 @@ async fn loopback_calls_in_one_turn_share_a_guardian_turn_key() {
 
     // And the accumulation is scoped to the utterance, not to the process: a
     // second turn starts clean, so the same call is no longer a budget block.
-    let next_turn = bridge.turn_surface(ToolSessionTurn {
-        user_id: &user_id.to_string(),
-        tenant_id: tenant,
-        conversation_tenant_id: tenant,
-        conversation_id: "conv-under-test",
-        turn_id: ConversationTurnId(Uuid::new_v4()),
-        turn_agent_id: None,
-        budget: AMPLE_BUDGET,
-        seat: TurnSeat::Subject,
-        switched_off: &SwitchedOff::default(),
-        grant: &OAuthScope::self_grant(),
-        role: CallerRole::default(),
-    });
+    let next_turn = bridge.turn_surface(&TurnTools::new(
+        ToolSessionTurn {
+            user_id: &user_id.to_string(),
+            tenant_id: tenant,
+            conversation_tenant_id: tenant,
+            conversation_id: "conv-under-test",
+            turn_id: ConversationTurnId(Uuid::new_v4()),
+            turn_agent_id: None,
+            budget: AMPLE_BUDGET,
+            seat: TurnSeat::Subject,
+            switched_off: &SwitchedOff::default(),
+            grant: &OAuthScope::self_grant(),
+            role: CallerRole::default(),
+        },
+        ToolLoading::AllLoaded,
+    ));
     let fresh = next_turn.call(WRITE, &goal).await;
     assert_ne!(
         guardian_error_code(&fresh).as_deref(),
@@ -196,19 +203,22 @@ async fn a_denied_call_stops_the_agents_later_writes_in_the_same_turn() {
     let tenant = TenantId::from_uuid(Uuid::new_v4());
     let tool_runtime: Arc<dyn ToolRuntime> = resources.clone();
     let bridge = HostedToolBridge::new(true, resources.mcp.tool_registry.clone(), tool_runtime);
-    let surface = bridge.turn_surface(ToolSessionTurn {
-        user_id: &user_id.to_string(),
-        tenant_id: tenant,
-        conversation_tenant_id: tenant,
-        conversation_id: "conv-under-test",
-        turn_id: ConversationTurnId(Uuid::new_v4()),
-        turn_agent_id: None,
-        budget: AMPLE_BUDGET,
-        seat: TurnSeat::Subject,
-        switched_off: &SwitchedOff::default(),
-        grant: &OAuthScope::self_grant(),
-        role: CallerRole::default(),
-    });
+    let surface = bridge.turn_surface(&TurnTools::new(
+        ToolSessionTurn {
+            user_id: &user_id.to_string(),
+            tenant_id: tenant,
+            conversation_tenant_id: tenant,
+            conversation_id: "conv-under-test",
+            turn_id: ConversationTurnId(Uuid::new_v4()),
+            turn_agent_id: None,
+            budget: AMPLE_BUDGET,
+            seat: TurnSeat::Subject,
+            switched_off: &SwitchedOff::default(),
+            grant: &OAuthScope::self_grant(),
+            role: CallerRole::default(),
+        },
+        ToolLoading::AllLoaded,
+    ));
 
     let denied = surface
         .call(DESTRUCTIVE, &json!({ "provider": "strava" }))

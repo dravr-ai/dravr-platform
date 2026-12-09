@@ -240,6 +240,14 @@ impl ToolRegistry {
         self.tool_data(name).is_some_and(ToolData::activities_only)
     }
 
+    /// Whether a call through `name` reads members beyond its caller that no
+    /// argument names, as it declared ([`ToolData::reading_others`]).
+    /// `false` for an unknown tool.
+    #[must_use]
+    pub(crate) fn reads_others(&self, name: &str) -> bool {
+        self.tool_data(name).is_some_and(ToolData::reads_others)
+    }
+
     /// Whose data a tool reads, as it declared; `None` for an unknown tool
     /// and for one that declared no class.
     #[must_use]

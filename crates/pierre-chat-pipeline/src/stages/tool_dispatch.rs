@@ -34,6 +34,7 @@ use crate::{call_type_for_profile, ChatPipelineContext};
 use embacle_tool_host::ToolSession;
 
 use super::capability_retry::DispatchedSurface;
+use super::clean_room::WriterTurn;
 use super::compaction::apply_tier1_compaction;
 use super::peer_grounding::{
     inject_peer_grounding, mentioned_peers, PeerGroundingBlock, PEER_FETCH_TOOL,
@@ -73,8 +74,10 @@ pub(crate) fn turn_executor(
 pub(crate) struct TurnBinding {
     grant: Vec<OAuthScope>,
     role: CallerRole,
-    conversation_id: String,
-    conversation_tenant_id: TenantId,
+    /// The turn's conversation and the tenant its row is filed under; `None`
+    /// for a clean room that runs on the caller's own seat with no
+    /// conversation (carnet#2041).
+    conversation: Option<(String, TenantId)>,
     turn_id: String,
 }
 
@@ -84,8 +87,7 @@ impl TurnBinding {
         Self {
             grant: input.grant.clone(),
             role: input.role,
-            conversation_id: input.conversation_id.clone(),
-            conversation_tenant_id: input.conversation_tenant_id,
+            conversation: Some((input.conversation_id.clone(), input.conversation_tenant_id)),
             turn_id: input.turn_id.0.to_string(),
         }
     }
@@ -96,10 +98,14 @@ impl TurnBinding {
         Self {
             grant: turn.grant.to_vec(),
             role: turn.role,
-            conversation_id: turn.conversation_id.to_owned(),
-            conversation_tenant_id: turn.conversation_tenant_id,
+            conversation: Some((turn.conversation_id.to_owned(), turn.conversation_tenant_id)),
             turn_id: turn.turn_id.0.to_string(),
         }
+    }
+
+    /// This binding with no conversation: the executor binds none.
+    pub(crate) fn unbind_conversation(&mut self) {
+        self.conversation = None;
     }
 }
 
@@ -120,7 +126,7 @@ pub(crate) fn executor_on(
     binding: &TurnBinding,
     seat: TurnSeat,
 ) -> UniversalExecutor {
-    UniversalExecutor::new(runtime)
+    let executor = UniversalExecutor::new(runtime)
         // The turn's own grant: the self grant for the athlete in Dravr's own
         // surfaces, the token's scopes when a third party acts for them over
         // A2A.
@@ -128,20 +134,24 @@ pub(crate) fn executor_on(
         // Its calls are decided for the role its catalogue was built for, so
         // a listing read off the executor and every call read one value.
         .with_turn_role(binding.role)
-        // Bound so a tool that spawns detached work (e.g. a historical
-        // activity backfill) can route a completion notice back to the channel
-        // that triggered it, and so a coach's thread resolves its athlete.
-        .with_conversation_id(binding.conversation_id.clone())
-        // The room is read under the tenant the row is filed under, as the
-        // declarations and the names index read it.
-        .with_conversation_tenant(binding.conversation_tenant_id.as_uuid())
         // Guardian turn key = the per-utterance turn_id, so budgets
         // accumulate across THIS message's ReAct loop and reset next message
         // (not across the whole conversation).
         .with_turn_token(binding.turn_id.clone())
         // The coach's seats refuse what they withhold (carnet#742,
         // carnet#1070) and read the thread's athlete (carnet#1387).
-        .with_seat(seat)
+        .with_seat(seat);
+    match &binding.conversation {
+        // Bound so a tool that spawns detached work (e.g. a historical
+        // activity backfill) can route a completion notice back to the
+        // channel that triggered it, and so a coach's thread resolves its
+        // athlete. The room is read under the tenant the row is filed under,
+        // as the declarations and the names index read it.
+        Some((conversation_id, tenant)) => executor
+            .with_conversation_id(conversation_id.clone())
+            .with_conversation_tenant(tenant.as_uuid()),
+        None => executor,
+    }
 }
 
 /// Pre-dispatch prep plus the multi-turn tool execution loop.
@@ -302,10 +312,27 @@ pub(crate) async fn dispatch_llm_with_tools(
     // declarations below and a loopback session's listing both read; and
     // which of those go out loaded. The tool session below is opened on this
     // same value, so the loopback binds and lists nothing of its own.
+    // A turn that answers a stored question carries its clean-room writer:
+    // a write its reads of other members would hold is composed apart from
+    // them, on both executors (carnet#2041).
+    let writer = super::clean_room::turn_writer(
+        ctx,
+        WriterTurn {
+            input,
+            model: active_model,
+            temperature: agent_ctx.and_then(|c| c.temperature),
+            max_iterations,
+            seat,
+            readers,
+            switched_off,
+            turn_agent_id,
+        },
+    );
     let surface = TurnTools::new(
         ToolSessionTurn::of_input(input, turn_agent_id, max_iterations, seat, switched_off),
         ToolLoading::deferring(defer_tools),
-    );
+    )
+    .with_writer(writer.clone());
     let executor = Arc::new(surface.executor(Arc::clone(&ctx.tool_runtime)));
 
     // Stage 10: Deterministic activity prefetch driven by agent DataRequirements.
@@ -514,7 +541,8 @@ pub(crate) async fn dispatch_llm_with_tools(
             transport: ai_scope::declared_transport(),
             readers,
             // A write that could only act on the sender is withheld once the
-            // turn read another member, its replayed history included.
+            // turn read another member, its replayed history included, on a
+            // turn with no clean-room writer.
             member_reads: super::group_subject::member_reads(&input.user_id),
         },
     );
@@ -667,6 +695,7 @@ pub(crate) async fn dispatch_llm_with_tools(
             max_iterations,
             temperature: agent_ctx.and_then(|c| c.temperature),
             tool_rounds: Arc::clone(&tool_rounds),
+            writer,
             tools,
         },
         tool_rounds,

@@ -127,6 +127,7 @@ use uuid::Uuid;
 
 use super::call_room;
 use super::training_plan_authorship::resolve_turn_agent;
+use crate::clean_room;
 use crate::coach_seat;
 use crate::context::ToolExecutionContext;
 use crate::first_party_tools::EXTERNAL_TRANSPORT_REASON;
@@ -616,9 +617,18 @@ async fn acting_for(
         }))));
     }
 
+    // A clean room writes onto the account its write was held for alone
+    // (carnet#2041).
+    if clean_room::writes_onto_another(access.athlete_user_id).is_some() {
+        return Ok(Err(refusal(&clean_room::off_target_message(
+            request.tool_name,
+        ))));
+    }
     // Free text lands on the athlete's account only from a topic that drew
     // on no other member (carnet#1511 call 24), in every round of the turn;
-    // a read of the athlete is the write's own.
+    // a read of the athlete is the write's own. On a turn with a clean-room
+    // writer the chokepoint composes the write there instead, and answers
+    // in this refusal's place (carnet#2041).
     if let Some(message) = coach_seat::after_member_read_athlete_refusal(
         request.context.resources.tool_registry(),
         request.tool_name,
@@ -626,6 +636,7 @@ async fn acting_for(
         access.athlete_user_id,
         ai_scope::current_provenance().as_ref(),
     ) {
+        clean_room::hold_named_write(access.athlete_user_id);
         return Ok(Err(ToolResult::error(json!({
             "error": message,
             "error_code": coach_seat::MEMBER_READ_ERROR_CODE,

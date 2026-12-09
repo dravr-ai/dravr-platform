@@ -21,6 +21,7 @@ use tracing::{info, warn};
 use crate::consent_offers::ConsentOffers;
 use crate::envelope_notices::merge_notice_days;
 use crate::guardian::HeadlessBlock;
+use crate::state_refusal::RefusedCall;
 use crate::tool_execution::{headless_turn_key, parse_lenient_tool_call_blocks, run_cli_tool_loop};
 use crate::tool_loop_io::{
     observed_tool_name, GuardianDenial, ToolDiscovery, ToolLoopParams, ToolLoopResult,
@@ -235,11 +236,26 @@ pub async fn finalize_headless_turn(
 ///   a leg re-run on the chain's tail would otherwise lose along with its list
 ///   of tools.
 ///
+/// A loop that writes the turn's rounds drops here the loopback calls the
+/// conversation's state refused that none of its rounds claimed: they have no
+/// row to keep apart (carnet#2041). A loop that writes none — a clean room
+/// run under its turn's key — leaves them to the turn's own loop.
+///
+/// A clean room's loop settles nothing at all (carnet#2041). It runs under
+/// the key of the turn that held its write, so the Guardian's budgets carry
+/// over, and everything held there is that turn's: what the turn's calls left
+/// before the write, and what the clean room's own calls leave. The turn's own
+/// loop settles all of it, once, when it returns; taken here, a reconnect
+/// offer, a consent switch or a Guardian block would never reach its reply.
+///
 /// Called when the headless path assembles its result, so `is_lost_turn` reads
 /// the block, and again where every loop returns: a head that faulted after its
 /// block hands the turn to a tail that knows nothing of it. A turn with no token
 /// recorded nothing.
 pub(crate) fn settle_turn_signals(params: &ToolLoopParams<'_>, result: &mut ToolLoopResult) {
+    if params.executor.runs_clean_room() {
+        return;
+    }
     let Some(turn_key) = headless_turn_key(params) else {
         return;
     };
@@ -255,6 +271,9 @@ pub(crate) fn settle_turn_signals(params: &ToolLoopParams<'_>, result: &mut Tool
     result
         .ai_consent
         .merge(resources.consent_offers().take(&turn_key));
+    if params.tool_message_recorder.is_some() {
+        resources.state_refusals().discard(&turn_key);
+    }
     let turns = resources.guardian_turns();
     result.write_attempted |= turns.write_attempted(&turn_key);
     if let Some(HeadlessBlock { tool_name, reason }) = turns.take_block(&turn_key) {
@@ -286,20 +305,29 @@ pub(crate) fn settle_turn_signals(params: &ToolLoopParams<'_>, result: &mut Tool
 /// The round is about every group member the turn has read so far. The calls
 /// ran on the loopback task, where no per-round scope collects what they read,
 /// but they marked the turn's own provenance; the turn's set holds this
-/// round's, so a member who withdraws still takes the round's rows with them,
-/// and a turn that read several keeps no round (carnet#1174).
+/// round's, so a member who withdraws still takes the round's rows with them
+/// (carnet#1174). The recorder stamps each replayed read with where it began,
+/// from the same provenance, as it stamps an in-process round (carnet#2041).
+///
+/// A call the conversation's state refused is kept apart, in a row that never
+/// replays (carnet#2041): the loopback surface recorded it under the turn,
+/// and the round finds it among the calls the runtime reported by its tool
+/// and the reason it was handed back. Both rows carry the round's reads.
 async fn record_observed_round(params: &ToolLoopParams<'_>, calls: &[ObservedToolCall]) {
     let Some(recorder) = params.tool_message_recorder.as_ref() else {
         return;
     };
-    let tool_result_text = observed_tool_results(calls);
-    if tool_result_text.is_empty() {
+    let refused = headless_turn_key(params)
+        .map_or_default(|key| params.executor.resources.state_refusals().take(&key));
+    let (tool_result_text, refused_result_text) = observed_tool_results(calls, refused);
+    if tool_result_text.is_empty() && refused_result_text.is_empty() {
         return;
     }
     recorder
         .record(ToolRoundRecord {
             assistant_text: String::new(),
             tool_result_text,
+            refused_result_text,
             members_read: ai_scope::current_provenance()
                 .map_or_default(|provenance| provenance.carried_reads()),
         })
@@ -307,17 +335,33 @@ async fn record_observed_round(params: &ToolLoopParams<'_>, calls: &[ObservedToo
 }
 
 /// The `[Tool Result for <tool>]: <text>` blocks of every call in `calls`
-/// that reported its result, joined as the other loops join a round's.
-fn observed_tool_results(calls: &[ObservedToolCall]) -> String {
-    calls
-        .iter()
-        .filter_map(|call| {
-            call.result
-                .as_deref()
-                .map(|text| format!("[Tool Result for {}]: {text}", observed_tool_name(call)))
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n")
+/// that reported its result, joined as the other loops join a round's: those
+/// that replay, and apart from them those of the calls `refused` names, each
+/// naming one reported call at most.
+fn observed_tool_results(
+    calls: &[ObservedToolCall],
+    mut refused: Vec<RefusedCall>,
+) -> (String, String) {
+    let mut kept = Vec::with_capacity(calls.len());
+    let mut apart = Vec::new();
+    for call in calls {
+        let Some(text) = call.result.as_deref() else {
+            continue;
+        };
+        let name = observed_tool_name(call);
+        let block = format!("[Tool Result for {name}]: {text}");
+        match refused
+            .iter()
+            .position(|refusal| refusal.answered(&name, text))
+        {
+            Some(at) => {
+                refused.remove(at);
+                apart.push(block);
+            }
+            None => kept.push(block),
+        }
+    }
+    (kept.join("\n\n"), apart.join("\n\n"))
 }
 
 /// The activity list a `get_activities` call in `calls` returned, extracted as
@@ -437,9 +481,53 @@ mod tests {
         ];
 
         assert_eq!(
-            observed_tool_results(&calls),
-            "[Tool Result for get_stats]: {\"rides\":3}\n\n[Tool Result for get_athlete]: Ana",
+            observed_tool_results(&calls, Vec::new()),
+            (
+                "[Tool Result for get_stats]: {\"rides\":3}\n\n[Tool Result for get_athlete]: Ana"
+                    .to_owned(),
+                String::new()
+            ),
             "every reported result, and only those, must reach the round in order"
+        );
+    }
+
+    /// A call the conversation's state refused is kept apart, found by its
+    /// tool and the reason it was handed back; a refusal names one reported
+    /// call at most, and a call of the same tool that ran stays.
+    #[test]
+    fn a_refused_call_is_kept_apart_from_the_round() {
+        let walk = "the athlete is in the middle of their profile walk";
+        let handed_back = format!("Tool execution failed: {walk}");
+        let calls = [
+            call(
+                Some("dravr-save_training_plan"),
+                "Save training plan",
+                Some(handed_back.as_str()),
+            ),
+            call(Some("dravr-get_stats"), "Get stats", Some("{\"rides\":3}")),
+            call(
+                Some("dravr-save_training_plan"),
+                "Save training plan",
+                Some("{\"saved\":true}"),
+            ),
+        ];
+        let (kept, apart) = observed_tool_results(
+            &calls,
+            vec![
+                RefusedCall::new("save_training_plan", walk),
+                RefusedCall::new("list_agents", "Tool 'list_agents' not found"),
+            ],
+        );
+        assert_eq!(
+            kept,
+            "[Tool Result for get_stats]: {\"rides\":3}\n\n\
+             [Tool Result for save_training_plan]: {\"saved\":true}",
+            "bug: the round lost a call that ran, or kept the refused one"
+        );
+        assert_eq!(
+            apart,
+            format!("[Tool Result for save_training_plan]: Tool execution failed: {walk}"),
+            "bug: the refused call is not kept apart"
         );
     }
 
@@ -481,13 +569,13 @@ mod tests {
     #[test]
     fn calls_without_results_make_no_round() {
         assert_eq!(
-            observed_tool_results(&[call(None, "get_activities", None)]),
-            "",
+            observed_tool_results(&[call(None, "get_activities", None)], Vec::new()),
+            (String::new(), String::new()),
             "a call with no result carries no evidence"
         );
         assert_eq!(
-            observed_tool_results(&[]),
-            "",
+            observed_tool_results(&[], Vec::new()),
+            (String::new(), String::new()),
             "a turn that ran no tool has no round"
         );
     }

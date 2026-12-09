@@ -873,8 +873,10 @@ async fn the_tool_index_names_exactly_what_the_chat_surface_serves() {
     // needs an athlete to name is not theirs, carnet#1511).
     let callable: Vec<String> = chat_catalogue::offered_schemas(
         registry,
-        TurnSeat::Subject,
-        &chat_catalogue::SwitchedOff::default(),
+        &chat_catalogue::TurnListing::new(
+            TurnSeat::Subject,
+            chat_catalogue::SwitchedOff::default(),
+        ),
         chat_catalogue::OfferedTo {
             transport: Some(Transport::WebApp),
             grant: &OAuthScope::self_grant(),

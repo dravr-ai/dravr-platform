@@ -26,7 +26,9 @@
 //! again on 2026-07-28 — after the identity anchor shipped.
 
 use pierre_chat_pipeline::stages::prompt_builder::build_llm_messages;
-use pierre_core::models::{MessageRecord, WITHHELD_REPLY_FINISH_REASON};
+use pierre_core::models::{
+    MessageRecord, UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON, WITHHELD_REPLY_FINISH_REASON,
+};
 use pierre_core::transport::TransportPolicy;
 
 fn row(id: &str, role: &str, content: &str, finish_reason: Option<&str>) -> MessageRecord {
@@ -132,4 +134,71 @@ fn every_locale_default_is_dropped_by_the_stamp_not_by_its_wording() {
             "stamped row must be dropped regardless of wording: {text:?}"
         );
     }
+}
+
+/// What a guided walk answered a plan save it held (`guided_flow`), as the
+/// round's refused row keeps it.
+const WALK_REFUSAL: &str = "[Tool Result for save_training_plan]: {\"error\":\"Tool execution \
+                            failed: Invalid parameters: the athlete is in the middle of their \
+                            profile walk, so this plan was not saved.\"}";
+
+/// What a tool the turn did not offer was answered (`not_offered`).
+const NOT_OFFERED: &str = "[Tool Result for list_agents]: {\"error\":\"Tool execution failed: \
+                           Tool 'list_agents' not found. Available tools: 12\"}";
+
+/// The read the same round made, which stays evidence.
+const READ: &str = "[Tool Result for get_connection_status]: {\"strava\":\"connected\"}";
+
+/// carnet#2041: a round whose calls the conversation's state refused keeps
+/// their results in a row of its own, stamped like an unverified claim. The
+/// refusal was true of that turn alone — the walk ended, the tool is offered
+/// now — so it never replays as a fact about what the agent can do, while
+/// the read the same round made still does.
+#[test]
+fn a_rounds_refused_calls_are_dropped_and_its_read_replays() {
+    let history = vec![
+        row("m1", "user", "build me a plan for Big Red", None),
+        row("m2", "tool_call", "Checking your connections first.", None),
+        row("m3", "tool_result", READ, None),
+        row(
+            "m4",
+            "tool_result",
+            &format!("{WALK_REFUSAL}\n\n{NOT_OFFERED}"),
+            Some(UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON),
+        ),
+        row(
+            "m5",
+            "assistant",
+            "Shall I stop the questions and save your plan now?",
+            Some("stop"),
+        ),
+        row("m6", "user", "yes, save it", None),
+    ];
+
+    let (messages, source_ids) = build_llm_messages(Some("sys"), &history);
+
+    assert!(
+        messages.iter().all(|m| !m.content.contains("profile walk")),
+        "bug: the walk's refusal replays after the walk could have ended"
+    );
+    assert!(
+        messages.iter().all(|m| !m.content.contains("not found")),
+        "bug: a tool the turn did not offer replays as a tool that does not exist"
+    );
+    assert!(
+        !source_ids.iter().any(|s| s.as_deref() == Some("m4")),
+        "bug: the refused row is still a source of the prompt"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.content.contains("\"strava\":\"connected\"")),
+        "bug: the read the refused calls' round made no longer replays"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.content.contains("stop the questions and save")),
+        "bug: the reply that asked the athlete no longer replays"
+    );
 }

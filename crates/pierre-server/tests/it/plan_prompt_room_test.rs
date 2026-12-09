@@ -34,6 +34,7 @@ use embacle_tool_host::ToolSurface;
 use futures_util::stream;
 use helpers::agent_fixtures::{install_catalogue_agent, publish_catalogue_agent};
 use pierre_chat_pipeline::stages::agent_mention::resolve_agent_mention;
+use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
 use pierre_chat_pipeline::{
     InputSource, PipelineHooks, QuotaState, SurfaceId, SurfaceProfile, SurfaceRequest,
     ToolSessionTurn, TurnInput, TurnOrigin,
@@ -478,19 +479,22 @@ async fn the_headless_tool_surface_authors_a_save_as_the_turns_agent() {
 
     let tool_runtime: Arc<dyn ToolRuntime> = resources.clone();
     let bridge = HostedToolBridge::new(true, resources.mcp.tool_registry.clone(), tool_runtime);
-    let surface = bridge.turn_surface(ToolSessionTurn {
-        user_id: &user.to_string(),
-        tenant_id: tenant,
-        conversation_tenant_id: tenant,
-        conversation_id: "conv-under-test",
-        turn_id: ConversationTurnId(Uuid::new_v4()),
-        turn_agent_id: Some("taper-builder-agent"),
-        budget: 16,
-        seat: TurnSeat::Subject,
-        switched_off: &SwitchedOff::default(),
-        grant: &OAuthScope::self_grant(),
-        role: CallerRole::default(),
-    });
+    let surface = bridge.turn_surface(&TurnTools::new(
+        ToolSessionTurn {
+            user_id: &user.to_string(),
+            tenant_id: tenant,
+            conversation_tenant_id: tenant,
+            conversation_id: "conv-under-test",
+            turn_id: ConversationTurnId(Uuid::new_v4()),
+            turn_agent_id: Some("taper-builder-agent"),
+            budget: 16,
+            seat: TurnSeat::Subject,
+            switched_off: &SwitchedOff::default(),
+            grant: &OAuthScope::self_grant(),
+            role: CallerRole::default(),
+        },
+        ToolLoading::AllLoaded,
+    ));
     let outcome = surface
         .call("save_training_plan", &taper_week_payload())
         .await;

@@ -400,6 +400,11 @@ pub const WITHHELD_REPLY_FINISH_REASON: &str = "reply_withheld";
 /// A stamp set at write time by the verification stage cannot be mutated
 /// around: the row is dropped by [`build_llm_messages`] on its marker, in any
 /// language, whatever the sentence says.
+///
+/// A tool round's `tool_result` row carries it too when it holds the calls
+/// the conversation's state refused — a guided walk holding a plan save, the
+/// turn's one clean room already spent, a tool the turn did not offer: true
+/// only of the moment, so never replayed as a fact (carnet#2041).
 pub const UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON: &str = "capability_claim_unverified";
 
 /// `finish_reason` stamped on an assistant row the provider cut off at its

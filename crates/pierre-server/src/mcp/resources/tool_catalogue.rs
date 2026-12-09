@@ -26,6 +26,7 @@ impl ServerContext {
         use pierre_tool_runtime::chat_catalogue::{
             build_mcp_tools, defer_beyond_core, measure_catalogue,
         };
+        use pierre_tool_runtime::clean_room::HeldWrites;
         use pierre_tool_runtime::coach_seat::TurnSeat;
 
         /// How many of the largest tools the line names
@@ -47,7 +48,7 @@ impl ServerContext {
         );
         tools
             .function_declarations
-            .retain(|decl| !TurnSeat::Coach.withholds(registry, &decl.name));
+            .retain(|decl| !TurnSeat::Coach.withholds(registry, &decl.name, HeldWrites::Withheld));
         // LIMITATION(registre#1208): `coach_seat` sizes `TurnSeat::Coach`
         // (a group's room) only; `TurnSeat::AthleteThread` is sized per turn
         // by the dispatch line, never here.

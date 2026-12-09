@@ -22,6 +22,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use embacle_tool_host::ToolSurface;
 use pierre_auth::api_keys::{ApiKey, ApiKeyManager, ApiKeyTier};
 use pierre_chat_pipeline::stages::persistence::get_conversation_history;
+use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
 use pierre_chat_pipeline::ToolSessionTurn;
 use pierre_core::ai_policy::SourcePolicy;
 use pierre_core::config::profiles::FitnessLevel;
@@ -680,19 +681,22 @@ async fn mcp_over_http_is_external_whatever_credential_reaches_it() {
 fn copilot_surface(resources: &Arc<ServerContext>, rider: &Rider) -> TurnToolSurface {
     let tool_runtime: Arc<dyn ToolRuntime> = resources.clone();
     HostedToolBridge::new(true, resources.mcp.tool_registry.clone(), tool_runtime).turn_surface(
-        ToolSessionTurn {
-            user_id: &rider.user_id.to_string(),
-            tenant_id: rider.tenant,
-            conversation_tenant_id: rider.tenant,
-            conversation_id: "transport-gate-turn",
-            turn_id: ConversationTurnId(Uuid::new_v4()),
-            turn_agent_id: None,
-            budget: 64,
-            seat: TurnSeat::Subject,
-            switched_off: &SwitchedOff::default(),
-            grant: &OAuthScope::self_grant(),
-            role: CallerRole::default(),
-        },
+        &TurnTools::new(
+            ToolSessionTurn {
+                user_id: &rider.user_id.to_string(),
+                tenant_id: rider.tenant,
+                conversation_tenant_id: rider.tenant,
+                conversation_id: "transport-gate-turn",
+                turn_id: ConversationTurnId(Uuid::new_v4()),
+                turn_agent_id: None,
+                budget: 64,
+                seat: TurnSeat::Subject,
+                switched_off: &SwitchedOff::default(),
+                grant: &OAuthScope::self_grant(),
+                role: CallerRole::default(),
+            },
+            ToolLoading::AllLoaded,
+        ),
     )
 }
 

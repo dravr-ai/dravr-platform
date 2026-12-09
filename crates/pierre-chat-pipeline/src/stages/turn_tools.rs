@@ -25,12 +25,19 @@
 //! from. So does the provenance a call accumulates into: an executor takes the
 //! derivation scope it is built in, so a surface built inside a fresh
 //! `ai_scope::tracking` scope reads and records only what that scope does.
+//!
+//! A turn that answers a stored question carries its clean-room writer
+//! ([`Self::with_writer`], carnet#2041): both its executors hand a held write
+//! to it, and its listing offers the writes it composes. A clean room's own
+//! surface ([`Self::inside`]) offers its held write and the reads of no one
+//! else, and carries no writer.
 
 use std::sync::Arc;
 
 use pierre_core::transport::Transport;
 use pierre_llm::Tool;
-use pierre_tool_runtime::chat_catalogue::{self, OfferedTo, TurnListing, TurnReaders};
+use pierre_tool_runtime::chat_catalogue::{self, Offer, OfferedTo, TurnListing, TurnReaders};
+use pierre_tool_runtime::clean_room::{CleanRoomCall, HeldWrites, TurnWriter};
 use pierre_tool_runtime::coach_seat::MemberReads;
 use pierre_tool_runtime::protocol::UniversalExecutor;
 use pierre_tool_runtime::runtime::ToolRuntime;
@@ -98,18 +105,59 @@ pub struct TurnTools<'turn> {
     turn: ToolSessionTurn<'turn>,
     listing: TurnListing,
     loading: ToolLoading,
+    clean_room: SurfaceRoom,
+}
+
+/// What a surface's executor does with a write its turn would hold.
+#[derive(Debug, Clone, Default)]
+enum SurfaceRoom {
+    /// Refuse it, as the turn's reads and seat decide.
+    #[default]
+    Refused,
+    /// Hand it to the turn's clean-room writer.
+    Writer(TurnWriter),
+    /// The surface is a clean room's own: no write is held, and its held
+    /// write runs as the call says. `bound` is whether the executor binds the
+    /// turn's conversation.
+    Inside { call: CleanRoomCall, bound: bool },
 }
 
 impl<'turn> TurnTools<'turn> {
     /// The surface of `turn`: the set it may call, its declarations loaded as
-    /// `loading` says.
+    /// `loading` says. Holding the writes its reads would carry, until
+    /// [`Self::with_writer`] binds a writer.
     #[must_use]
     pub fn new(turn: ToolSessionTurn<'turn>, loading: ToolLoading) -> Self {
         Self {
             turn,
             listing: TurnListing::new(turn.seat, turn.switched_off.clone()),
             loading,
+            clean_room: SurfaceRoom::Refused,
         }
+    }
+
+    /// This surface with the turn's clean-room writer, when the turn has one:
+    /// its executors hand a held write to it, and its listing offers what the
+    /// writer composes (carnet#2041).
+    #[must_use]
+    pub fn with_writer(mut self, writer: Option<TurnWriter>) -> Self {
+        if let Some(writer) = writer {
+            self.listing = self.listing.with_held_writes(HeldWrites::Composed);
+            self.clean_room = SurfaceRoom::Writer(writer);
+        }
+        self
+    }
+
+    /// This surface as the clean room `call` runs: it offers the held write
+    /// and the reads of no one but the person and the write's target, and its
+    /// executor binds the turn's conversation only when `bound`.
+    #[must_use]
+    pub(crate) fn inside(mut self, call: CleanRoomCall, bound: bool) -> Self {
+        self.listing = self.listing.offering(Offer::CleanRoom {
+            write: call.held().tool_name.clone(),
+        });
+        self.clean_room = SurfaceRoom::Inside { call, bound };
+        self
     }
 
     /// The turn the surface serves: the caller its calls run as, under which
@@ -136,11 +184,19 @@ impl<'turn> TurnTools<'turn> {
     /// whatever task its calls run on.
     #[must_use]
     pub fn executor(&self, runtime: Arc<dyn ToolRuntime>) -> UniversalExecutor {
-        let binding = TurnBinding::of_session(&self.turn);
-        tool_dispatch::executor_on(runtime, &binding, self.turn.seat)
+        let mut binding = TurnBinding::of_session(&self.turn);
+        if matches!(self.clean_room, SurfaceRoom::Inside { bound: false, .. }) {
+            binding.unbind_conversation();
+        }
+        let executor = tool_dispatch::executor_on(runtime, &binding, self.turn.seat)
             // Bound, not inherited: the turn agent's task-local is scoped
             // only around a tool body, and a surface is built outside one.
-            .with_turn_agent(self.turn.turn_agent_id.map(ToOwned::to_owned))
+            .with_turn_agent(self.turn.turn_agent_id.map(ToOwned::to_owned));
+        match &self.clean_room {
+            SurfaceRoom::Refused => executor,
+            SurfaceRoom::Writer(writer) => executor.with_turn_writer(writer.clone()),
+            SurfaceRoom::Inside { call, .. } => executor.inside_clean_room(call.clone()),
+        }
     }
 
     /// The function declarations the turn sends, listed `at` the point they

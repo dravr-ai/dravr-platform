@@ -119,11 +119,16 @@ const GROUPS_CATEGORY: &str = "groups";
 /// never a list: a training or wellness read, which takes
 /// [`ATHLETE_ARGUMENT`] over MCP and A2A; a tool declaring that argument
 /// itself (a plan or calendar tool); a group tool; a coach tool
-/// ([`Audience::Coach`](crate::security::Audience::Coach)); or a tool this
-/// build no longer registers, whose reach cannot be known.
+/// ([`Audience::Coach`](crate::security::Audience::Coach)); a tool that
+/// declared it reads others no argument names
+/// ([`ToolData::reading_others`](crate::tool_data::ToolData::reading_others),
+/// a coach's routine findings); or a tool this build no longer registers,
+/// whose reach cannot be known.
 ///
 /// What a record that names no reader decides by: a legacy A2A tool task is
-/// exported as its caller's own only when its tool reads no one else.
+/// exported as its caller's own only when its tool reads no one else. And
+/// what a coach's thread about one athlete withholds of the coach's own reads
+/// (`coach_seat::reads_beyond_its_subject`, carnet#2041).
 #[must_use]
 pub fn may_read_others(registry: &ToolRegistry, name: &str) -> bool {
     let Some(tool) = registry.get(name) else {
@@ -137,6 +142,7 @@ pub fn may_read_others(registry: &ToolRegistry, name: &str) -> bool {
             .is_some()
         || registry.tools_in_category(GROUPS_CATEGORY).contains(&name)
         || tool.audience() == Audience::Coach
+        || registry.reads_others(name)
 }
 
 /// Whether `tool` declares [`ATHLETE_ARGUMENT`] at all. A tool that does

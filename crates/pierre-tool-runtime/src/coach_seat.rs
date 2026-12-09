@@ -47,10 +47,14 @@ use pierre_providers::ai_scope::Provenance;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::clean_room::HeldWrites;
 use crate::protocol::types::UniversalResponse;
 use crate::read_subject::{self, ATHLETE_ARGUMENT, WELLNESS_GRANT_WHERE};
 use crate::registry::ToolRegistry;
 use crate::tool_data::WriteKind;
+
+mod member_reads;
+pub use member_reads::MemberReads;
 
 /// Whose data a turn's tools run against.
 ///
@@ -108,16 +112,25 @@ impl TurnSeat {
         matches!(self, Self::Subject | Self::UnreachedThread)
     }
 
-    /// Whether `tool_name` is withheld on this seat.
+    /// Whether `tool_name` is withheld on this seat, on a turn that treats a
+    /// held write as `held` says.
     ///
     /// An unknown tool is not withheld here: the executor already refuses a
     /// name the registry does not resolve. [`Self::NoTools`] withholds every
-    /// name, known or not.
+    /// name, known or not. In a coach's thread about one athlete, a turn
+    /// with a clean-room writer ([`HeldWrites::Composed`], carnet#2041)
+    /// withholds only the reads of others no argument names
+    /// ([`reads_beyond_its_subject`]): the coach's own reads answer, and a
+    /// write onto the coach's own account is composed apart from the
+    /// thread. Every other turn withholds both, as it always did.
     #[must_use]
-    pub fn withholds(self, registry: &ToolRegistry, tool_name: &str) -> bool {
+    pub fn withholds(self, registry: &ToolRegistry, tool_name: &str, held: HeldWrites) -> bool {
         match self {
             Self::Subject => false,
             Self::Coach => is_withheld_on_coach_seat(registry, tool_name),
+            Self::AthleteThread if held == HeldWrites::Composed => {
+                reads_beyond_its_subject(registry, tool_name)
+            }
             Self::AthleteThread => {
                 writes_callers_own_data(registry, tool_name)
                     || reads_callers_own_data(registry, tool_name)
@@ -127,15 +140,17 @@ impl TurnSeat {
         }
     }
 
-    /// The in-band refusal for `tool_name` when this seat withholds it: an
-    /// ordinary refusal the model adapts to, not a security event.
+    /// The in-band refusal for `tool_name` when this seat withholds it, on
+    /// a turn that treats a held write as `held` says: an ordinary refusal
+    /// the model adapts to, not a security event.
     #[must_use]
     pub(crate) fn refusal(
         self,
         registry: &ToolRegistry,
         tool_name: &str,
+        held: HeldWrites,
     ) -> Option<UniversalResponse> {
-        if !self.withholds(registry, tool_name) {
+        if !self.withholds(registry, tool_name, held) {
             return None;
         }
         let (error_code, reason, message) = match self {
@@ -220,7 +235,7 @@ fn is_withheld_on_coach_seat(registry: &ToolRegistry, tool_name: &str) -> bool {
 /// takes no [`ATHLETE_ARGUMENT`] to act on anyone else. In a coach's thread
 /// about one athlete a tool that takes the argument acts on that athlete when
 /// it is left out, so only these write the coach's own account there.
-fn writes_callers_own_data(registry: &ToolRegistry, tool_name: &str) -> bool {
+pub(crate) fn writes_callers_own_data(registry: &ToolRegistry, tool_name: &str) -> bool {
     writes_on_caller(registry, tool_name, true).is_some()
 }
 
@@ -278,9 +293,9 @@ pub(crate) fn read_another_member(provenance: Option<&Provenance>, caller: Uuid)
 /// What refuses a write of free text onto `target`'s account (carnet#1511
 /// call 24). A coach's note or session written for Alex from Bea's data
 /// would reach Alex's calendar and plan, read by Alex with no consent of
-/// Bea's. Every read the topic carries since its newest divider counts, the
-/// turns before this one replayed included: "roster, then prescribe for
-/// Alex" in one topic is refused, and points at Alex's thread. A read of
+/// Bea's. Every read whose origin is in the replay window counts, the turns
+/// before this one replayed included (carnet#2041): "roster, then prescribe
+/// for Alex" is refused, and points at Alex's thread. A read of
 /// Alex herself is the write's own subject, and a write onto her draws on no
 /// one (call 26). A replayed legacy row whose reads no row names may carry
 /// anyone, so it draws on another than every target (carnet#1511 A8).
@@ -306,97 +321,6 @@ fn drew_on_named_others_than(provenance: Option<&Provenance>, caller: Uuid, targ
     })
 }
 
-/// What a turn read of other members, as the write refusals ask it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct MemberReads {
-    /// It read another member wider than its room's own view
-    /// ([`read_another_member`]).
-    pub beyond_room: bool,
-    /// It drew on another member at all, the room's own view included
-    /// ([`Provenance::members_drawn_on`] names one other than the caller):
-    /// what refuses fact extraction and every write that stores free text
-    /// a later prompt reads ([`WriteKind::FreeText`]), since room-visible
-    /// data relaxes only own-account writes (carnet#1511 calls 16 and 24).
-    pub any: bool,
-    /// It drew on two or more members other than the caller, on one the
-    /// caller did not read as their coach, or on members no row names (a
-    /// replayed legacy row, carnet#1511 A8): a free-text write onto any
-    /// athlete the caller may name then draws on another, and none is taken
-    /// ([`drew_on_others_than`], carnet#1511 call 24).
-    pub several: bool,
-}
-
-impl MemberReads {
-    /// What `provenance` read, for `caller`.
-    #[must_use]
-    pub fn of(provenance: Option<&Provenance>, caller: Uuid) -> Self {
-        let Some(provenance) = provenance else {
-            return Self::default();
-        };
-        let others: Vec<Uuid> = provenance
-            .members_drawn_on()
-            .into_iter()
-            .filter(|member| *member != caller)
-            .collect();
-        // A lone member read other than through the caller's coach view (a
-        // group-mate's activities, a clubmate's quoted words) is no athlete
-        // the caller may name: naming them fails the coaching gates, naming
-        // anyone else draws on them.
-        let lone_is_coached = match others.as_slice() {
-            [lone] => provenance.members_drawn_on_as_coach(caller).contains(lone),
-            _ => false,
-        };
-        Self {
-            beyond_room: read_another_member(Some(provenance), caller),
-            any: !others.is_empty(),
-            several: provenance.drew_on_unknown_member()
-                || others.len() > 1
-                || (others.len() == 1 && !lone_is_coached),
-        }
-    }
-
-    /// Every read made: what a turn whose caller cannot be read is taken to
-    /// have read, so nothing is offered that a read would refuse.
-    #[must_use]
-    pub const fn every_read() -> Self {
-        Self {
-            beyond_room: true,
-            any: true,
-            several: true,
-        }
-    }
-
-    /// Whether a write that names an athlete may still be taken after these
-    /// reads, for some athlete.
-    ///
-    /// A structured one always. Free text while at most one other member
-    /// was drawn on: a write onto that one member is taken, and dispatch
-    /// refuses one naming anyone else, saying why
-    /// ([`after_member_read_athlete_refusal`]).
-    #[must_use]
-    pub(crate) const fn takes_a_named_write(self, kind: WriteKind) -> bool {
-        match kind {
-            WriteKind::Structured => true,
-            WriteKind::FreeText => !self.several,
-        }
-    }
-
-    /// Whether a write of `kind` to the caller's own account is refused
-    /// after these reads, `None` for a call that writes nothing there.
-    ///
-    /// Free text a later prompt reads is refused once the topic drew on any
-    /// other member, as fact extraction is; a structured value only once it
-    /// read one wider than the room's own view (carnet#1511 calls 16, 24).
-    #[must_use]
-    pub(crate) fn refuses(self, kind: Option<WriteKind>) -> bool {
-        match kind {
-            None => false,
-            Some(WriteKind::FreeText) => self.any,
-            Some(WriteKind::Structured) => self.beyond_room,
-        }
-    }
-}
-
 /// The refusal of a call to `tool_name` with `args` that would write the
 /// caller's own account on a turn that read another member's data, or
 /// `None` when it may run.
@@ -409,7 +333,9 @@ impl MemberReads {
 /// caller's own, and reach every later turn that reads their account, a
 /// room's included. A write that names the member (a coach's plan tool in
 /// the app) acts on them and runs; one that names no one is refused. The
-/// listing withholds the same writes ([`offer_after_member_read`]).
+/// listing withholds the same writes ([`offer_after_member_read`]). On a
+/// turn with a clean-room writer, dispatch composes such a write there
+/// instead (`clean_room`, carnet#2041).
 #[must_use]
 pub fn after_member_read_refusal(
     registry: &ToolRegistry,
@@ -443,13 +369,13 @@ pub fn after_member_read_refusal(
 /// seat and every round of the turn: the listing withholds the same writes
 /// where no athlete could pass ([`MemberReads::takes_a_named_write`]), and a
 /// tier that lists its tools once learns of a read made mid-turn here, from
-/// the reason this refusal names (call 25).
+/// the reason this refusal names (call 25). On a turn with a clean-room
+/// writer the body hands the write there instead (carnet#2041).
 ///
 /// LIMITATION(registre#2041): `after_member_read_athlete_refusal` sends the
 /// caller to another thread or a new topic instead of making the write
 /// available again where it was asked. Replayed rows older than read records
-/// hold these writes until a divider, which neither the coach workspace pane
-/// nor a plan thread can write.
+/// hold these writes until they leave the replay window.
 #[must_use]
 pub(crate) fn after_member_read_athlete_refusal(
     registry: &ToolRegistry,
@@ -505,11 +431,14 @@ pub(crate) fn names_an_athlete(args: &Value) -> bool {
 /// as it is. Applying it twice changes nothing, so a set built under these
 /// reads stays byte-stable when they are applied again.
 ///
+/// Asked only on a turn with no clean-room writer ([`HeldWrites::Withheld`]):
+/// a turn with one lists these writes, and composes them apart from what it
+/// read (carnet#2041).
+///
 /// LIMITATION(registre#2033): `offer_after_member_read` withholds free-text
-/// writes to the caller's own account on every turn after a member read
-/// since the newest divider, because every reply re-records the reads. The
-/// prompt names what it holds
-/// ([`chat_catalogue::held_after_member_reads`](crate::chat_catalogue::held_after_member_reads)).
+/// writes to the caller's own account on a turn the platform composed after
+/// a member read whose origin is in the replay window, the reply that
+/// restates it carrying it on.
 #[must_use]
 pub(crate) fn offer_after_member_read(
     registry: &ToolRegistry,
@@ -538,7 +467,8 @@ pub(crate) fn offer_after_member_read(
 }
 
 /// [`offer_after_member_read`] over a declaration as the model receives it:
-/// the turn's set narrowed by a read a tool made after it was built.
+/// the turn's set narrowed by a read a tool made after it was built, on a
+/// turn with no clean-room writer.
 #[must_use]
 pub fn offer_declaration_after_member_read(
     registry: &ToolRegistry,
@@ -602,6 +532,21 @@ fn reads_callers_own_data(registry: &ToolRegistry, tool_name: &str) -> bool {
     tool.capabilities().contains(ToolCapabilities::READS_DATA)
         && registry.data_class(tool_name).is_none()
         && !takes_athlete_argument(&tool.definition().input_schema)
+}
+
+/// Whether `tool_name` reads others no argument names: a read of the
+/// caller's own account ([`reads_callers_own_data`]) that may read anyone
+/// but its caller ([`read_subject::may_read_others`]): the `groups` tools,
+/// the coach tools, a coach's routine findings over their roster.
+///
+/// What a coach's thread about one athlete still withholds of the coach's
+/// own reads on a turn with a clean-room writer, and what a clean room never
+/// offers: its reads are of the person and the write's target alone
+/// (carnet#2041).
+#[must_use]
+pub(crate) fn reads_beyond_its_subject(registry: &ToolRegistry, tool_name: &str) -> bool {
+    reads_callers_own_data(registry, tool_name)
+        && read_subject::may_read_others(registry, tool_name)
 }
 
 /// Whether `tool_name` acts on the athlete a thread is bound to: it takes
@@ -675,8 +620,17 @@ fn athlete_thread_message(tool_name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pierre_core::models::CarriedRead;
+    use dravr_tronc::dates::Timestamp;
+    use pierre_core::models::{CarriedRead, RowPlace};
     use pierre_providers::ai_scope;
+
+    /// The row a replayed read began at, in the replay window.
+    fn replayed_row() -> RowPlace {
+        RowPlace {
+            at: Timestamp::now(),
+            id: "replayed-row".to_owned(),
+        }
+    }
 
     /// carnet#1511 call 16: free text a later prompt reads is refused once a
     /// turn drew on any other member, a structured own-account value only
@@ -741,7 +695,7 @@ mod tests {
             ai_scope::tracking(provenance.clone(), async {
                 for (read, how) in reads {
                     match how {
-                        "replayed" => ai_scope::note_replayed_member_read(read),
+                        "replayed" => ai_scope::note_replayed_member_read(read, replayed_row()),
                         "written" => ai_scope::note_member_written(read),
                         _ => ai_scope::note_member_read(read),
                     }
@@ -837,7 +791,7 @@ mod tests {
         let (caller, alex) = (Uuid::new_v4(), Uuid::new_v4());
         let provenance = Provenance::new();
         ai_scope::tracking(provenance.clone(), async {
-            ai_scope::note_replayed_unknown_member();
+            ai_scope::note_replayed_unknown_member(replayed_row());
         })
         .await;
         assert!(
@@ -966,13 +920,35 @@ mod tests {
                 registry.register_with_category(Arc::from(tool), "memory");
             }
             assert!(
-                !TurnSeat::Coach.withholds(&registry, "get_group_member_plan_status"),
+                !TurnSeat::Coach.withholds(
+                    &registry,
+                    "get_group_member_plan_status",
+                    HeldWrites::Withheld
+                ),
                 "a groups tool stays callable on the coach seat"
             );
             assert!(
-                TurnSeat::Coach.withholds(&registry, "get_training_plan"),
+                TurnSeat::Coach.withholds(&registry, "get_training_plan", HeldWrites::Withheld),
                 "the plan itself stays withheld on the coach seat"
             );
+        }
+
+        // carnet#2041: with a clean-room writer, a coach's thread about one
+        // athlete still withholds a read of others no argument names.
+        #[test]
+        fn a_thread_with_a_writer_still_withholds_a_roster_read() {
+            let mut registry = ToolRegistry::new();
+            registry.register_with_category(Arc::new(GetGroupMemberPlanStatusTool), "groups");
+            for held in [HeldWrites::Withheld, HeldWrites::Composed] {
+                assert!(
+                    TurnSeat::AthleteThread.withholds(
+                        &registry,
+                        "get_group_member_plan_status",
+                        held
+                    ),
+                    "bug: a roster read is offered in a thread about one athlete ({held:?})"
+                );
+            }
         }
     }
 
@@ -1000,11 +976,11 @@ mod tests {
             let registry = registry();
             let own_write = "remember_fact";
             assert!(
-                TurnSeat::AthleteThread.withholds(&registry, own_write),
+                TurnSeat::AthleteThread.withholds(&registry, own_write, HeldWrites::Withheld),
                 "{own_write} files on the caller's own account"
             );
             let refusal = TurnSeat::AthleteThread
-                .refusal(&registry, own_write)
+                .refusal(&registry, own_write, HeldWrites::Withheld)
                 .expect("a withheld tool is refused");
             assert!(!refusal.success, "a withheld tool's refusal is no success");
             assert_eq!(
@@ -1021,24 +997,53 @@ mod tests {
             // athlete.
             for kept in ["save_training_plan", "get_training_plan"] {
                 assert!(
-                    !TurnSeat::AthleteThread.withholds(&registry, kept),
+                    !TurnSeat::AthleteThread.withholds(&registry, kept, HeldWrites::Withheld),
                     "{kept}"
                 );
                 assert!(
-                    TurnSeat::AthleteThread.refusal(&registry, kept).is_none(),
+                    TurnSeat::AthleteThread
+                        .refusal(&registry, kept, HeldWrites::Withheld)
+                        .is_none(),
                     "the athlete thread does not refuse the plan tool {kept}"
                 );
             }
             // Recall reads only the coach's own memory: it would answer a
             // question about the athlete with the coach's facts.
             let refusal = TurnSeat::AthleteThread
-                .refusal(&registry, "recall_user_memory")
+                .refusal(&registry, "recall_user_memory", HeldWrites::Withheld)
                 .expect("the coach's own read is withheld in the thread");
             assert_eq!(
                 refusal.result.unwrap()["reason"],
                 "athlete_thread_read",
                 "a read is refused with the read's own wording"
             );
+        }
+
+        // carnet#2041: on a turn with a clean-room writer the coach's own
+        // reads answer in their thread about one athlete, and their own
+        // writes are listed for the writer to compose apart from it; a turn
+        // with none withholds both.
+        #[test]
+        fn a_thread_with_a_writer_offers_the_coachs_own_reads_and_writes() {
+            let registry = registry();
+            for own in ["remember_fact", "recall_user_memory", "save_training_plan"] {
+                assert!(
+                    !TurnSeat::AthleteThread.withholds(&registry, own, HeldWrites::Composed),
+                    "bug: {own} is withheld from a thread whose turn has a writer"
+                );
+                assert!(
+                    TurnSeat::AthleteThread
+                        .refusal(&registry, own, HeldWrites::Composed)
+                        .is_none(),
+                    "bug: {own} is refused by the seat on a turn with a writer"
+                );
+            }
+            for own in ["remember_fact", "recall_user_memory"] {
+                assert!(
+                    TurnSeat::AthleteThread.withholds(&registry, own, HeldWrites::Withheld),
+                    "bug: a platform turn's thread offers the coach's own {own}"
+                );
+            }
         }
 
         #[cfg(feature = "tools-mobility")]
@@ -1065,7 +1070,7 @@ mod tests {
                 "premise: {reference} reads data"
             );
             assert!(
-                !TurnSeat::AthleteThread.withholds(&registry, reference),
+                !TurnSeat::AthleteThread.withholds(&registry, reference, HeldWrites::Withheld),
                 "a read that declares its class answers the same whoever asks"
             );
         }
@@ -1078,12 +1083,12 @@ mod tests {
             let registry = registry();
             for bound in ["save_training_plan", "get_training_plan"] {
                 assert!(
-                    TurnSeat::UnreachedThread.withholds(&registry, bound),
+                    TurnSeat::UnreachedThread.withholds(&registry, bound, HeldWrites::Withheld),
                     "bug: {bound} is offered where every call is refused"
                 );
                 assert_eq!(
                     TurnSeat::UnreachedThread
-                        .refusal(&registry, bound)
+                        .refusal(&registry, bound, HeldWrites::Withheld)
                         .unwrap()
                         .result
                         .unwrap()["reason"],
@@ -1092,7 +1097,7 @@ mod tests {
             }
             for own in ["remember_fact", "recall_user_memory"] {
                 assert!(
-                    !TurnSeat::UnreachedThread.withholds(&registry, own),
+                    !TurnSeat::UnreachedThread.withholds(&registry, own, HeldWrites::Withheld),
                     "{own}"
                 );
             }
@@ -1106,11 +1111,11 @@ mod tests {
             let registry = registry();
             for tool in ["get_training_plan", "recall_user_memory", "no_such_tool"] {
                 assert!(
-                    TurnSeat::NoTools.withholds(&registry, tool),
+                    TurnSeat::NoTools.withholds(&registry, tool, HeldWrites::Withheld),
                     "bug: {tool} is offered on a turn that is offered no tool"
                 );
                 let refused = TurnSeat::NoTools
-                    .refusal(&registry, tool)
+                    .refusal(&registry, tool, HeldWrites::Withheld)
                     .expect("bug: a call on a turn with no tools was let through");
                 assert!(!refused.success, "bug: the refusal reads as a success");
                 assert_eq!(
@@ -1164,12 +1169,23 @@ mod tests {
         fn the_subject_seat_withholds_nothing_and_the_coach_seat_every_data_tool() {
             let registry = registry();
             for name in ["remember_fact", "save_training_plan", "recall_user_memory"] {
-                assert!(!TurnSeat::Subject.withholds(&registry, name), "{name}");
-                assert!(TurnSeat::Subject.refusal(&registry, name).is_none());
-                assert!(TurnSeat::Coach.withholds(&registry, name), "{name}");
+                assert!(
+                    !TurnSeat::Subject.withholds(&registry, name, HeldWrites::Withheld),
+                    "{name}"
+                );
+                assert!(
+                    TurnSeat::Subject
+                        .refusal(&registry, name, HeldWrites::Withheld)
+                        .is_none(),
+                    "bug: the subject seat refused {name}"
+                );
+                assert!(
+                    TurnSeat::Coach.withholds(&registry, name, HeldWrites::Withheld),
+                    "{name}"
+                );
                 assert_eq!(
                     TurnSeat::Coach
-                        .refusal(&registry, name)
+                        .refusal(&registry, name, HeldWrites::Withheld)
                         .unwrap()
                         .result
                         .unwrap()["error_code"],

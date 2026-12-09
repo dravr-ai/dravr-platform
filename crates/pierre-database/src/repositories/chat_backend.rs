@@ -327,13 +327,14 @@ macro_rules! impl_chat_repository {
             }
 
             async fn add_message(&self, params: &AddMessageParams<'_>) -> AppResult<MessageRecord> {
-                self.add_message_about(params, &[]).await
+                self.add_message_about(params, &CarriedReads::default())
+                    .await
             }
 
             async fn add_message_about(
                 &self,
                 params: &AddMessageParams<'_>,
-                carried: &[CarriedRead],
+                carried: &CarriedReads,
             ) -> AppResult<MessageRecord> {
                 self.insert_message(params, carried, None)
                     .await?
@@ -343,7 +344,7 @@ macro_rules! impl_chat_repository {
             async fn add_fenced_message_about(
                 &self,
                 params: &AddMessageParams<'_>,
-                carried: &[CarriedRead],
+                carried: &CarriedReads,
                 fence: &$crate::repositories::resumable_turns::ReplyFence<'_>,
             ) -> AppResult<Option<MessageRecord>> {
                 self.insert_message(params, carried, Some(fence)).await
@@ -476,13 +477,59 @@ macro_rules! impl_chat_repository {
                     .await
             }
 
+            async fn prompt_window_floor(
+                &self,
+                conversation_id: &str,
+                user_id: &str,
+                tenant_id: TenantId,
+                window: WindowCount<'_>,
+            ) -> AppResult<Option<RowPlace>> {
+                self.window_floor(conversation_id, user_id, tenant_id, window)
+                    .await
+            }
+
+            async fn row_places(
+                &self,
+                conversation_id: &str,
+                user_id: &str,
+                tenant_id: TenantId,
+                ids: &[&str],
+            ) -> AppResult<Vec<RowPlace>> {
+                self.places_of_rows(conversation_id, user_id, tenant_id, ids)
+                    .await
+            }
+
             async fn list_member_reads(
                 &self,
                 conversation_id: &str,
                 user_id: &str,
                 tenant_id: TenantId,
+                from: Option<&str>,
             ) -> AppResult<Vec<RowRead>> {
-                self.member_reads(conversation_id, user_id, tenant_id).await
+                self.member_reads(conversation_id, user_id, tenant_id, from)
+                    .await
+            }
+
+            async fn list_message_reads(
+                &self,
+                conversation_id: &str,
+                user_id: &str,
+                tenant_id: TenantId,
+                message_id: &str,
+            ) -> AppResult<Vec<String>> {
+                self.message_reads(conversation_id, user_id, tenant_id, message_id)
+                    .await
+            }
+
+            async fn list_offering_rows(
+                &self,
+                conversation_id: &str,
+                user_id: &str,
+                tenant_id: TenantId,
+                from: Option<&str>,
+            ) -> AppResult<Vec<MessageRecord>> {
+                self.offering_rows(conversation_id, user_id, tenant_id, from)
+                    .await
             }
 
             async fn list_thread_read_keys(
@@ -500,9 +547,9 @@ macro_rules! impl_chat_repository {
                 conversation_id: &str,
                 user_id: &str,
                 tenant_id: TenantId,
-                legacy: bool,
+                rows: DurableRows<'_>,
             ) -> AppResult<Vec<MessageRecord>> {
-                self.durable_messages(conversation_id, user_id, tenant_id, legacy)
+                self.durable_messages(conversation_id, user_id, tenant_id, rows)
                     .await
             }
 
@@ -1065,6 +1112,8 @@ macro_rules! impl_chat_repository {
                     .bind(consent_sources_column(params.ai_consent_sources))
                     .bind(params.answered_by.map(|agent| agent.agent_id))
                     .bind(params.answered_by.map(|agent| agent.tenant_id.to_string()))
+                    // A welcome replays nothing: it carries no unknown mark.
+                    .bind(None::<&str>)
                     .execute(&mut *tx)
                     .await
                     .map_err(failed)?;

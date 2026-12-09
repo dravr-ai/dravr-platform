@@ -16,6 +16,8 @@ use uuid::Uuid;
 
 use super::UniversalExecutor;
 use crate::chat_catalogue::TurnReaders;
+#[cfg(feature = "client-chat")]
+use crate::clean_room::HeldWrites;
 use crate::coach_seat;
 use crate::implementations::call_room::{turn_room, TurnAudience};
 use crate::tool_access::CallerRole;
@@ -41,8 +43,10 @@ impl UniversalExecutor {
     ///
     /// The set the turn started with when nothing it read refuses anything,
     /// off the subject's own seat (whose seats withhold those writes
-    /// themselves), or for a caller that is not a user id; the narrowing is
-    /// idempotent, so a set built under the same reads comes back unchanged.
+    /// themselves), on a turn with a clean-room writer (which composes those
+    /// writes apart from what it read, carnet#2041), or for a caller that is
+    /// not a user id; the narrowing is idempotent, so a set built under the
+    /// same reads comes back unchanged.
     #[must_use]
     #[cfg(feature = "client-chat")]
     pub(crate) fn offered_now<'tools>(
@@ -53,6 +57,9 @@ impl UniversalExecutor {
         let Ok(caller) = Uuid::parse_str(caller) else {
             return Cow::Borrowed(tools);
         };
+        if self.held_writes() == HeldWrites::Composed {
+            return Cow::Borrowed(tools);
+        }
         let reads = self.member_reads(caller);
         if !self.seat.sender_is_subject() || reads == coach_seat::MemberReads::default() {
             return Cow::Borrowed(tools);

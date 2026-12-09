@@ -35,12 +35,13 @@ use pierre_providers::ai_scope;
 use pierre_services::walk_end::{self, WalkEnding};
 use uuid::Uuid;
 
+use self::mid_walk::parking_line;
 use super::completion;
 use super::deterministic_reply::PlatformReply;
-use super::parked_requests;
 use super::platform_markers::defang_athlete_text;
 use crate::{ChatPipelineContext, TurnInput};
 
+mod mid_walk;
 mod release;
 pub use release::{just_completed_interview, release_directive, season_laid_out};
 
@@ -874,53 +875,6 @@ pub fn directive(turn: &OnboardingTurn) -> String {
     )
 }
 
-/// The directive lines for a request the athlete makes mid-walk: a training
-/// plan may stop the walk once they agree (carnet#2041), anything else is
-/// deferred to the walk's end (carnet#1938).
-///
-/// The interview keeps the turn (carnet#1008): it does not run an analysis
-/// while it runs. Before the deferral, nothing told the agent what to do with
-/// a request it could not serve, so it said "yes, let's do it", asked the next
-/// question, and the request was never seen again. Now it says it will come
-/// back to it and names it in a fence the platform lifts and keeps
-/// ([`parked_requests`]), which is what makes that promise true: the wrap-up
-/// offers it back and the release directive tells the next turn it is owed.
-///
-/// A plan is the one request the walk yields to, because the athlete should
-/// not have to finish an interview to get the plan they asked for. The agent
-/// calls `save_training_plan`; while the walk runs, the call is refused with
-/// the question to put to the athlete, and only their agreement in their next
-/// message lets the call stop the walk and save. That refusal stays the guard
-/// against a plan nobody asked for (the 2026-07-24 derail).
-///
-/// What the walk already keeps is listed, so a request repeated on a later
-/// turn is reassured rather than fenced again. Each one is the agent's own
-/// capped line, defanged like any text an athlete's message shaped.
-fn parking_line(state: &OnboardingState) -> String {
-    let info = parked_requests::FENCE_INFO;
-    let kept = if state.parked.is_empty() {
-        String::new()
-    } else {
-        let listed = quoted_requests(&state.parked);
-        format!(" Already kept for the end: {listed}. Do not write those again.")
-    };
-    format!(
-        "If they ask you to build, change or save a training plan, the interview can stop for it \
-         once they agree: call save_training_plan with the plan, and do what its reply tells you. \
-         If they asked you to do something else this interview does not do — analyse a session, \
-         anything more than a brief answer — or would rather finish the interview before their \
-         plan, do not start it on this turn. Tell them in one sentence that you will come back to \
-         it as soon as the interview is done, then ask this turn's question. End the reply with \
-         their request in a few words, in their language, alone in a fenced block:\n\
-         ```{info}\n\
-         a look at Saturday's ride\n\
-         ```\n\
-         The platform keeps it, removes the block before the athlete sees the reply, and offers \
-         the request back when the interview ends. Write the block only for a request their \
-         latest message makes or puts off.{kept}\n"
-    )
-}
-
 /// The directive line a room walk appends: the interview belongs to its
 /// subject alone, and the exchange is public to the room.
 ///
@@ -1048,6 +1002,7 @@ pub fn extraction_params_or_default(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stages::parked_requests;
 
     fn turn(target: Option<GuidedTarget>, flow: GuidedFlow) -> OnboardingTurn {
         OnboardingTurn {
@@ -1154,6 +1109,26 @@ mod tests {
         assert!(
             !text.contains("on this turn, and do not list assumptions"),
             "bug: the walk still forbids every plan on the turn: {text}"
+        );
+    }
+
+    #[test]
+    fn the_turn_after_a_plan_save_ask_is_told_what_to_do_with_the_answer() {
+        let mut answering = asking_north_star();
+        answering.state = asked(&answering, "message-1");
+        let text = directive(&answering);
+        assert!(
+            text.contains(
+                "The athlete was asked whether to stop this interview, their profile walk, so \
+                 their training plan can be saved now. If their latest message agrees, call \
+                 save_training_plan again with the plan they asked for and end_walk: true. \
+                 Otherwise, carry on with the interview."
+            ),
+            "bug: the turn answering the walk's question never learns what to do with it: {text}"
+        );
+        assert!(
+            !directive(&asking_north_star()).contains("end_walk"),
+            "bug: a walk that asked nothing tells the agent to stop it"
         );
     }
 

@@ -8,7 +8,8 @@
 //! prompt. A member read a round makes withholds the caller's own free-text
 //! writes from then on, so the loop re-writes the catalogue before the next
 //! call: the round-13 listing-dispatch finding that no test failed when the
-//! re-write was deleted.
+//! re-write was deleted. A turn with a clean-room writer composes such a
+//! write instead, and keeps it in the catalogue (carnet#2041).
 
 use std::sync::{Arc, Mutex};
 
@@ -25,9 +26,11 @@ use pierre_core::transport::Transport;
 use pierre_llm::ChatProvider;
 use pierre_providers::ai_scope::{self, Provenance};
 use pierre_tool_runtime::chat_catalogue::declarations;
+use pierre_tool_runtime::clean_room::{CleanRoomOutcome, CleanRoomWriter, HeldWrite, TurnWriter};
 use pierre_tool_runtime::protocol::UniversalToolExecutor;
 use pierre_tool_runtime::tool_execution::run_cli_tool_loop;
 use pierre_tool_runtime::tool_loop_io::ToolLoopParams;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::common::{create_test_server_resources_with_chat_provider, create_test_user_with_plan};
@@ -105,10 +108,20 @@ impl LlmProvider for ReadingModel {
     }
 }
 
-/// A round's member read takes the caller's own free-text write out of the
-/// catalogue the next call reads: offered before the read, gone after it.
-#[tokio::test]
-async fn a_round_that_read_a_member_rewrites_the_catalogue_for_the_next_call() {
+/// A clean-room writer this suite's model never reaches: it calls no write.
+/// Bound to show the catalogue a turn with a writer keeps (carnet#2041).
+struct UnusedWriter;
+
+#[async_trait]
+impl CleanRoomWriter for UnusedWriter {
+    async fn write(&self, held: HeldWrite, _deadline: Option<Instant>) -> CleanRoomOutcome {
+        CleanRoomOutcome::NothingWritten(held.tool_name)
+    }
+}
+
+/// The system prompt of each call of a CLI loop whose first round reads
+/// another member, on a turn with a clean-room writer when `writer`.
+async fn catalogues_after_a_read(writer: Option<TurnWriter>) -> Vec<String> {
     let model = Arc::new(ReadingModel {
         member: Uuid::new_v4(),
         systems: Mutex::new(Vec::new()),
@@ -119,7 +132,7 @@ async fn a_round_that_read_a_member_rewrites_the_catalogue_for_the_next_call() {
         .unwrap();
     let (user_id, _, tenant_id) = create_test_user_with_plan(
         &resources.agent.database,
-        "cli-catalogue@test.com",
+        &format!("cli-catalogue-{}@test.com", Uuid::new_v4()),
         "professional",
     )
     .await
@@ -133,14 +146,18 @@ async fn a_round_that_read_a_member_rewrites_the_catalogue_for_the_next_call() {
     );
     let user = user_id.to_string();
 
-    ai_scope::tracking(Provenance::new(), async {
+    // Boxed: the scope holds a whole tool loop, and both tests await this
+    // helper.
+    Box::pin(ai_scope::tracking(Provenance::new(), async {
+        let executor = UniversalToolExecutor::new(resources.clone())
+            .with_scopes(OAuthScope::self_grant())
+            .with_transport(Transport::WebApp);
         let params = ToolLoopParams {
             provider: &provider,
-            executor: Arc::new(
-                UniversalToolExecutor::new(resources.clone())
-                    .with_scopes(OAuthScope::self_grant())
-                    .with_transport(Transport::WebApp),
-            ),
+            executor: Arc::new(match writer {
+                Some(writer) => executor.with_turn_writer(writer),
+                None => executor,
+            }),
             tools: &tools,
             model: "mock-model",
             user_id: &user,
@@ -159,7 +176,7 @@ async fn a_round_that_read_a_member_rewrites_the_catalogue_for_the_next_call() {
         run_cli_tool_loop(&params, &mut messages, None)
             .await
             .expect("the loop answers");
-    })
+    }))
     .await;
 
     let systems = model.systems.lock().unwrap().clone();
@@ -170,13 +187,33 @@ async fn a_round_that_read_a_member_rewrites_the_catalogue_for_the_next_call() {
         systems[0]
     );
     assert!(
+        systems[1].contains(READ_TOOL),
+        "the read stays offered: {}",
+        systems[1]
+    );
+    systems
+}
+
+/// A round's member read takes the caller's own free-text write out of the
+/// catalogue the next call reads: offered before the read, gone after it.
+#[tokio::test]
+async fn a_round_that_read_a_member_rewrites_the_catalogue_for_the_next_call() {
+    let systems = catalogues_after_a_read(None).await;
+    assert!(
         !systems[1].contains(FILING_WRITE),
         "bug: after a member read the next call is still offered {FILING_WRITE}: {}",
         systems[1]
     );
+}
+
+/// carnet#2041: a turn with a clean-room writer composes the write a member
+/// read holds, so the next call is offered it still, as dispatch takes it.
+#[tokio::test]
+async fn a_turn_with_a_writer_keeps_the_write_in_the_catalogue_after_a_read() {
+    let systems = catalogues_after_a_read(Some(TurnWriter::new(Arc::new(UnusedWriter)))).await;
     assert!(
-        systems[1].contains(READ_TOOL),
-        "the read stays offered: {}",
+        systems[1].contains(FILING_WRITE),
+        "bug: a turn with a writer withheld {FILING_WRITE} after a read: {}",
         systems[1]
     );
 }

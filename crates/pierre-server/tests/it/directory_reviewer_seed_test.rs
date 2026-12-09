@@ -28,8 +28,8 @@ mod directory_reviewer_seed_tests {
     use pierre_core::errors::AppError;
     use pierre_core::models::groups::{GroupInvite, GroupInviteKind};
     use pierre_core::models::{
-        Activity, ActivityBuilder, AddMessageParams, CarriedRead, SportType, Tenant, TenantId,
-        UserOAuthToken, UserStatus,
+        Activity, ActivityBuilder, AddMessageParams, CarriedRead, CarriedReads, SportType, Tenant,
+        TenantId, UserOAuthToken, UserStatus,
     };
     use pierre_core::transport::TransportPolicy;
     use pierre_database::backends::factory::DatabaseBackend;
@@ -2684,7 +2684,7 @@ mod directory_reviewer_seed_tests {
                     answered_by: None,
                     ai_consent_sources: &[],
                 },
-                &[CarriedRead::coach(athlete, club, coach_id)],
+                &CarriedReads::made_here([CarriedRead::coach(athlete, club, coach_id)]),
             )
             .await
             .unwrap();
@@ -2751,7 +2751,7 @@ mod directory_reviewer_seed_tests {
                     answered_by: None,
                     ai_consent_sources: &[],
                 },
-                &[],
+                &CarriedReads::default(),
             )
             .await
             .unwrap();

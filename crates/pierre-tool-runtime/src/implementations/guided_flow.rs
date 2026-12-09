@@ -20,6 +20,11 @@
 //! agent to ask them whether to stop the walk and save now; a save carrying
 //! `end_walk` on a turn answering a later message of theirs stops the walk the
 //! way every walk ends (`pierre_services::walk_end`) and saves.
+//!
+//! Each refusal is true only while the walk runs, so it is marked as one the
+//! conversation's state caused ([`state_refusal::mark_refused`]): the
+//! chokepoint stamps it, and its row never replays into a later turn as a
+//! fact about what the agent can do (carnet#2041).
 
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
@@ -31,6 +36,8 @@ use pierre_services::walk_end::{self, WalkEnding};
 use serde_json::Value;
 use tracing::{info, warn};
 use uuid::Uuid;
+
+use crate::state_refusal;
 
 /// Newest conversations consulted when resolving an athlete's guided-flow state
 /// without a conversation in scope. An interview keeps its conversation the
@@ -307,6 +314,7 @@ impl WalkStop {
         if stopped {
             Ok(())
         } else {
+            state_refusal::mark_refused();
             Err(AppError::invalid_input(WALK_CHANGED))
         }
     }
@@ -346,12 +354,14 @@ pub(crate) async fn plan_save_under_walk(
         return Ok(None);
     };
     let (Some(row), Some(message_id)) = (walk.row, asked_on) else {
+        state_refusal::mark_refused();
         return Err(AppError::invalid_input(WALK_HOLDS_THE_SAVE));
     };
     if end_walk && answered_after_the_ask(repos, &row, message_id, user_id).await? {
         return Ok(Some(WalkStop { row }));
     }
     record_the_ask(repos, &row, message_id).await;
+    state_refusal::mark_refused();
     Err(AppError::invalid_input(ASK_TO_STOP_THE_WALK))
 }
 

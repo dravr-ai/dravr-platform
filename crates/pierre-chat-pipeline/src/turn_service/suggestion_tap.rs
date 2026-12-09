@@ -11,15 +11,19 @@
 
 use pierre_contremaitre::messaging_strings::KEY_USE_CASES_UNAVAILABLE;
 use pierre_core::errors::AppResult;
-use pierre_core::models::{CarriedRead, ConversationRecord};
-use pierre_database::repositories::UNATTRIBUTED_READ_KEY;
+use pierre_core::models::{CarriedRead, ConversationRecord, ACTIONS_BLOCK_TYPE};
+use pierre_database::repositories::{UNATTRIBUTED_READ_KEY, UNKNOWN_MARK_KEY};
 use pierre_services::first_run;
+use serde_json::Value;
 use tracing::warn;
 
 use super::{CommandTurn, TurnRequest};
 use crate::next_steps::StepsAfter;
 use crate::routine_card::{self, CardTap};
-use crate::suggestions::{self, Resolution, SuggestionEvent, SuggestionSource, TapContext};
+use crate::stages::history_scope;
+use crate::suggestions::{
+    self, Postback, Resolution, SuggestionEvent, SuggestionSource, TapContext,
+};
 use crate::surface_profile::SurfaceProfile;
 use crate::team_offer::{self, OfferFor};
 use crate::ChatPipelineContext;
@@ -69,13 +73,19 @@ pub(super) async fn resolve_suggestion_tap(
     )
     .await?;
     if let Resolution::Resolved { postback, .. } = &resolution {
-        // The model wrote a quick reply's words from a reply in this thread:
-        // when the thread drew on another member's data, stored as the
+        // The model wrote a quick reply's words from the reply that offered
+        // it: when that reply drew on another member's data, stored as the
         // sender's own no rule would withhold them, so the tap is answered as
         // one that no longer resolves (carnet#1511 call 21: dropped, not
         // stamped).
         if postback.source() == SuggestionSource::Model
-            && Box::pin(thread_read_another_member(ctx, request, conversation)).await?
+            && Box::pin(offered_after_another_members_read(
+                ctx,
+                request,
+                conversation,
+                postback,
+            ))
+            .await?
         {
             return Ok(TapOutcome::Answered(Box::new(unavailable_suggestion(
                 ctx,
@@ -207,46 +217,98 @@ pub(super) async fn resolve_suggestion_tap(
     }
 }
 
-/// Whether a row of `conversation`'s current topic carries a read of anyone
-/// but the turn's sender: what a reply there may restate, and the model's
-/// quick replies with it. No conversation yet holds no row.
+/// Whether the model quick reply `postback` was offered by a reply that drew
+/// on the data of anyone but the turn's sender: the model wrote its words
+/// from that reply (carnet#1511 call 21).
 ///
-/// Read since the newest divider, as the offer decides by the reads the
-/// turn's replay notes ([`crate::next_steps::for_reply`]): a quick reply
-/// offered after `/reset` or "+" by a turn that drew on no one is taken:
-/// no read stops it. Another participant's own words count as theirs. A legacy
-/// row no read names ([`UNATTRIBUTED_READ_KEY`], carnet#1511 A8) names no
-/// member, and the offer, which reads the turn's carried reads, counts none
-/// for it: it is no read here either, so the offer and the tap agree. A
-/// notice's reads are none either: no turn replays it (carnet#1937).
-async fn thread_read_another_member(
+/// The offering row is the newest assistant row of the replay window that
+/// stored `postback` among its controls, and its own reads decide
+/// (carnet#2041): every row carries the reads its turn drew on, replayed
+/// ones included, as the offer decides by the turn's carried reads
+/// ([`crate::next_steps::for_reply`]). Another participant's own words
+/// count as theirs. An unknown mark ([`UNATTRIBUTED_READ_KEY`],
+/// [`UNKNOWN_MARK_KEY`]) names no member, and the offer counts none for it:
+/// it is no read here either, so the offer and the tap agree.
+///
+/// When no row of the window offered it, every read of the thread decides,
+/// a notice's aside (no turn replays it, carnet#1937): a thread whose rows
+/// read no one but the sender keeps its tap. No conversation yet holds no
+/// row.
+async fn offered_after_another_members_read(
     ctx: &ChatPipelineContext,
     request: &TurnRequest<'_>,
     conversation: Option<&ConversationRecord>,
+    postback: &Postback,
 ) -> AppResult<bool> {
     let Some(conversation) = conversation else {
         return Ok(false);
     };
-    let reads = ctx
+    let (reader, tenant) = (request.user_id.to_string(), request.conversation_tenant_id);
+    let window = history_scope::next_turn_window(
+        ctx,
+        conversation,
+        request.user_id,
+        tenant,
+        request.is_direct_message,
+    )
+    .await?;
+    let offered = postback.encode();
+    let offering = ctx
         .repos
         .chat
-        .list_member_reads(
-            &conversation.id,
-            &request.user_id.to_string(),
-            request.conversation_tenant_id,
-        )
-        .await?;
-    Ok(reads
+        .list_offering_rows(&conversation.id, &reader, tenant, window.floor_id())
+        .await?
+        .into_iter()
+        .find(|row| offers(row.content_blocks.as_deref(), &offered));
+    let keys: Vec<String> = match offering {
+        Some(row) => {
+            let mut keys = ctx
+                .repos
+                .chat
+                .list_message_reads(&conversation.id, &reader, tenant, &row.id)
+                .await?;
+            keys.extend(row.about_user_id.map(CarriedRead::legacy_about_key));
+            keys
+        }
+        None => ctx
+            .repos
+            .chat
+            .list_member_reads(&conversation.id, &reader, tenant, None)
+            .await?
+            .into_iter()
+            .filter(|read| !read.notice)
+            .map(|read| read.key)
+            .collect(),
+    };
+    Ok(keys
         .iter()
-        .filter(|read| !read.notice)
-        .map(|read| &read.key)
-        .filter(|key| key.as_str() != UNATTRIBUTED_READ_KEY)
+        .filter(|key| key.as_str() != UNATTRIBUTED_READ_KEY && key.as_str() != UNKNOWN_MARK_KEY)
         .any(|key| {
             let member = CarriedRead::from_key(key)
                 .map(|read| read.member)
                 .or_else(|| CarriedRead::legacy_about_member(key));
             member != Some(request.user_id)
         }))
+}
+
+/// Whether the controls a row stored (`content_blocks`) offer the postback
+/// `offered`: an actions entry holding a control that sends it.
+fn offers(blocks: Option<&str>, offered: &str) -> bool {
+    let Some(entries) = blocks.and_then(|blocks| serde_json::from_str::<Vec<Value>>(blocks).ok())
+    else {
+        return false;
+    };
+    entries.iter().any(|entry| {
+        entry.get("type").and_then(Value::as_str) == Some(ACTIONS_BLOCK_TYPE)
+            && entry
+                .get("actions")
+                .and_then(Value::as_array)
+                .is_some_and(|actions| {
+                    actions
+                        .iter()
+                        .any(|action| action.get("value").and_then(Value::as_str) == Some(offered))
+                })
+    })
 }
 
 /// Whether the athlete tapped the catalogue entry `id` before this tap. An
@@ -291,5 +353,36 @@ fn platform_line(text: String) -> CommandTurn {
         opened_topic: None,
         persisted: None,
         welcome: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // carnet#2041: the offering row is found by the postback a control of its
+    // stored actions sends, whatever else the row stored.
+    #[test]
+    fn a_row_offers_the_postback_one_of_its_stored_controls_sends() {
+        let blocks = r#"[{"type":"workout_plan","plan":{}},
+            {"type":"actions","actions":[
+                {"label":"Easy spin","action_type":"postback","value":"qr:0:Easy spin"},
+                {"label":"Rest","action_type":"postback","value":"qr:1:Rest"}]}]"#;
+        assert!(
+            offers(Some(blocks), "qr:1:Rest"),
+            "the second control's postback is offered"
+        );
+        assert!(
+            !offers(Some(blocks), "qr:0:Rest"),
+            "bug: a postback no control sends (another slot) was taken as offered"
+        );
+        assert!(
+            !offers(None, "qr:0:Easy spin"),
+            "a row with no controls offers nothing"
+        );
+        assert!(
+            !offers(Some("not json"), "qr:0:Easy spin"),
+            "a row whose controls cannot be read offers nothing"
+        );
     }
 }

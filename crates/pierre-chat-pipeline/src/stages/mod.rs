@@ -47,6 +47,9 @@ pub(crate) mod capability_retry;
 /// Subject-routed capability recovery: an ask about a roster peer is
 /// adjudicated with that peer's data, never the requester's.
 pub mod capability_subject;
+/// The clean-room writer: a write the turn's reads of other members hold,
+/// composed apart from them (carnet#2041).
+pub(crate) mod clean_room;
 /// Slash-command turns written to the transcript — and kept out of prompts.
 pub mod command_persistence;
 /// Open athlete commitments rendered into the agent's system prompt.
@@ -70,9 +73,6 @@ pub(crate) mod group_subject;
 pub(crate) mod guardian_denied;
 /// Admin-configured text guardrails applied to the assistant reply.
 pub(crate) mod guardrails;
-/// The own writes a topic holds after a member read, named for the model
-/// with the way back to them (carnet#2033).
-pub(crate) mod held_writes;
 /// What of a conversation's loaded history a turn may read.
 pub(crate) mod history_scope;
 /// Agent introduction: an agent names itself and its role the first time it
@@ -101,6 +101,9 @@ pub(crate) mod provider_stop;
 /// The model's quick replies, lifted out of its reply's `dravr-actions` fence (carnet#1486).
 pub(crate) mod quick_replies;
 pub mod refresh;
+/// The replay window a turn's history and its member reads are bounded by
+/// (carnet#2041).
+pub(crate) mod replay_window;
 /// The language a platform note appended to a reply is written in.
 pub(crate) mod reply_locale;
 /// Whose data a coach reply may show: the roster tools and the coach's roster scope.

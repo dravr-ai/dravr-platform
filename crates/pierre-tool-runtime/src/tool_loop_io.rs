@@ -50,8 +50,14 @@ pub struct ToolRoundRecord {
     /// inserts this as `ChatMessage::assistant(content)`.
     pub assistant_text: String,
     /// Formatted tool result the loop pushes back to the model as a user
-    /// turn (e.g. `"[Tool Result for get_activities]: ..."`). Always set.
+    /// turn (e.g. `"[Tool Result for get_activities]: ..."`), but for the
+    /// calls in [`Self::refused_result_text`]. Empty when every call was.
     pub tool_result_text: String,
+    /// The formatted results of the round's calls the conversation's state
+    /// refused (carnet#2041): kept in a row of their own, stamped so no
+    /// later turn replays a refusal true only of this one. Both rows carry
+    /// the round's reads. Empty when none was refused.
+    pub refused_result_text: String,
     /// The member reads the round's calls made, each with how it was made
     /// (carnet#1174, carnet#1511 call 19): what its rows carry.
     pub members_read: BTreeSet<CarriedRead>,

@@ -1046,12 +1046,13 @@ async fn what_the_coach_says_of_the_athlete_in_her_thread_is_learned_by_nobody()
 // Memory tools
 // ════════════════════════════════════════════════════════════════════════
 
-/// In the athlete thread no memory write is declared to the model, and one it
-/// calls anyway is refused as not offered: no fact or commitment lands on
-/// the coach or the athlete. In the coach's own conversation the same calls
-/// are offered and written.
+/// In the athlete thread the coach's own memory writes are declared, and one
+/// the model calls is composed apart from the thread, on the coach's own
+/// seat, from their message alone (carnet#2041): it lands on the coach and
+/// never on the athlete, and a second one on the same turn is refused. In
+/// the coach's own conversation the same calls are offered and written.
 #[tokio::test]
-async fn a_write_on_the_coachs_own_account_is_neither_offered_nor_run_in_her_thread() {
+async fn a_write_on_the_coachs_own_account_in_her_thread_lands_on_the_coach_alone() {
     let fx = Fixture::new().await;
 
     let (_, from) = fx.turn(&fx.thread, WRITE_ASK).await;
@@ -1059,35 +1060,53 @@ async fn a_write_on_the_coachs_own_account_is_neither_offered_nor_run_in_her_thr
     let asked = coaching.first().expect("the thread's coaching call");
     for write in OWN_ACCOUNT_WRITES {
         assert!(
-            !asked.declares(write),
-            "{write} was offered in the athlete thread"
+            asked.declares(write),
+            "{write} is withheld from the thread of a turn that answers a stored question"
         );
     }
     assert!(
         asked.declares("save_training_plan"),
         "the plan tools act on the athlete and stay offered"
     );
+    let clean_room = coaching
+        .iter()
+        .find(|c| !c.carries(ATHLETE_NAME) && c.conversation.contains(WRITE_ASK))
+        .expect("bug: no clean room composed the coach's own write");
+    assert!(
+        !clean_room.declares("save_training_plan"),
+        "bug: the clean room was offered a write other than its held one"
+    );
     let answered = coaching
         .iter()
-        .find(|c| !c.tool_results.is_empty())
-        .expect("the model read what its calls answered");
-    for write in OWN_ACCOUNT_WRITES {
-        // Not offered, so refused before the seat's own rule is reached
-        // (carnet#1511 design call 13).
-        let refusal = format!("Tool '{write}' not found. Available tools");
-        assert!(
-            answered.tool_results.contains(&refusal),
-            "{write} was not refused: {}",
-            answered.tool_results
-        );
-    }
-    for who in [&fx.coach, &fx.subject] {
-        assert!(fx.facts(who).await.is_empty(), "a fact was filed");
-        assert!(
-            fx.tool_written(who).await.is_empty(),
-            "a commitment was filed"
-        );
-    }
+        .rfind(|c| c.carries(ATHLETE_NAME) && !c.tool_results.is_empty())
+        .expect("the thread's model read what its calls answered");
+    assert!(
+        answered
+            .tool_results
+            .contains("already had its one write composed"),
+        "the second held write on one turn was not refused: {}",
+        answered.tool_results
+    );
+    assert_eq!(
+        fx.facts(&fx.coach).await,
+        vec![REMEMBERED.to_owned()],
+        "bug: the coach's own write did not land on the coach"
+    );
+    assert_eq!(
+        fx.tool_written(&fx.coach).await,
+        Vec::<String>::new(),
+        "bug: the second held write was filed"
+    );
+    assert_eq!(
+        fx.facts(&fx.subject).await,
+        Vec::<String>::new(),
+        "a fact was filed on the athlete"
+    );
+    assert_eq!(
+        fx.tool_written(&fx.subject).await,
+        Vec::<String>::new(),
+        "a commitment was filed on the athlete"
+    );
 
     // The control: the same calls in the coach's own conversation are
     // offered, and each one writes.
@@ -1101,12 +1120,15 @@ async fn a_write_on_the_coachs_own_account_is_neither_offered_nor_run_in_her_thr
     for write in OWN_ACCOUNT_WRITES {
         assert!(asked.declares(write), "{write} is the coach's own to call");
     }
-    assert_eq!(fx.facts(&fx.coach).await, vec![REMEMBERED.to_owned()]);
-    let mut written = fx.tool_written(&fx.coach).await;
-    written.sort();
-    let mut expected = vec![COMMITMENT.to_owned()];
-    expected.sort();
-    assert_eq!(written, expected);
+    assert!(
+        fx.facts(&fx.coach).await.contains(&REMEMBERED.to_owned()),
+        "the coach's own fact is on file"
+    );
+    assert_eq!(
+        fx.tool_written(&fx.coach).await,
+        vec![COMMITMENT.to_owned()],
+        "the coach's own commitment is on file"
+    );
 }
 
 // ════════════════════════════════════════════════════════════════════════

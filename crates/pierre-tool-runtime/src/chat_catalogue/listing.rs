@@ -1,6 +1,6 @@
-// ABOUTME: The half of a chat turn's offered set fixed when the turn starts: its seat and the switched-off tools
+// ABOUTME: The half of a chat turn's offered set fixed when the turn starts: its seat, the switched-off tools, its held writes
 // ABOUTME: Owned, so the turn's declarations and the loopback session its agent lists through read the set from one value
-//
+
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
@@ -8,11 +8,48 @@ use pierre_config::environment::ServerConfig;
 use pierre_mcp_schema::ToolSchema;
 
 use super::{offered_schemas, OfferedTo, SwitchedOff};
-use crate::coach_seat::TurnSeat;
+use crate::clean_room::HeldWrites;
+use crate::coach_seat::{self, TurnSeat};
 use crate::registry::ToolRegistry;
 
-/// The half of one chat turn's offered set fixed when the turn starts: whose
-/// data its tools run against, and what an admin switched off for the caller.
+/// What of the set a turn may call its listing offers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Offer {
+    /// The whole set.
+    #[default]
+    Whole,
+    /// A clean room's (carnet#2041): its held `write`, and the reads of no
+    /// one but the person and the write's target.
+    ///
+    /// The room never holds anyone else's data: every other write and every
+    /// read of others no argument names
+    /// ([`coach_seat::reads_beyond_its_subject`]) is left out.
+    CleanRoom {
+        /// The held write.
+        write: String,
+    },
+}
+
+impl Offer {
+    /// Whether this offer admits `tool_name`.
+    #[must_use]
+    pub(crate) fn admits(&self, registry: &ToolRegistry, tool_name: &str) -> bool {
+        match self {
+            Self::Whole => true,
+            Self::CleanRoom { write } => {
+                tool_name == write
+                    || (!registry.may_change_data(tool_name)
+                        && !coach_seat::reads_beyond_its_subject(registry, tool_name))
+            }
+        }
+    }
+}
+
+/// The half of one chat turn's offered set fixed when the turn starts.
+///
+/// Whose data its tools run against, what an admin switched off for the
+/// caller, how it treats a write its reads would hold, and what of the set it
+/// offers.
 ///
 /// The other half ([`OfferedTo`]: the transport, the grant and role, who reads
 /// what the turn writes, what it has read of other members) is read where the
@@ -23,13 +60,60 @@ use crate::registry::ToolRegistry;
 pub struct TurnListing {
     seat: TurnSeat,
     switched_off: SwitchedOff,
+    held: HeldWrites,
+    offer: Offer,
 }
 
 impl TurnListing {
-    /// The listing of a turn on `seat`, `switched_off` left out.
+    /// The listing of a turn on `seat`, `switched_off` left out, that holds
+    /// the writes its reads would carry ([`HeldWrites::Withheld`]) and offers
+    /// the whole set.
     #[must_use]
     pub const fn new(seat: TurnSeat, switched_off: SwitchedOff) -> Self {
-        Self { seat, switched_off }
+        Self {
+            seat,
+            switched_off,
+            held: HeldWrites::Withheld,
+            offer: Offer::Whole,
+        }
+    }
+
+    /// This listing, on a turn that treats a held write as `held` says.
+    #[must_use]
+    pub const fn with_held_writes(mut self, held: HeldWrites) -> Self {
+        self.held = held;
+        self
+    }
+
+    /// This listing, offering what `offer` admits of the set.
+    #[must_use]
+    pub fn offering(mut self, offer: Offer) -> Self {
+        self.offer = offer;
+        self
+    }
+
+    /// Whose data the turn's tools run against.
+    #[must_use]
+    pub(crate) const fn seat(&self) -> TurnSeat {
+        self.seat
+    }
+
+    /// What an admin switched off for the caller.
+    #[must_use]
+    pub(crate) const fn switched_off(&self) -> &SwitchedOff {
+        &self.switched_off
+    }
+
+    /// How the turn treats a write its reads would hold.
+    #[must_use]
+    pub(crate) const fn held_writes(&self) -> HeldWrites {
+        self.held
+    }
+
+    /// What of the set the listing offers.
+    #[must_use]
+    pub(crate) const fn offer(&self) -> &Offer {
+        &self.offer
     }
 
     /// The tools the turn offers `to` its caller ([`offered_schemas`]), in
@@ -41,7 +125,7 @@ impl TurnListing {
         to: OfferedTo<'_>,
         deployment: &ServerConfig,
     ) -> Vec<ToolSchema> {
-        offered_schemas(registry, self.seat, &self.switched_off, to, deployment)
+        offered_schemas(registry, self, to, deployment)
     }
 }
 
@@ -73,14 +157,15 @@ mod tests {
         registry
     }
 
-    /// An in-app turn whose caller alone reads the reply and who read no one.
-    fn in_app(grant: &[OAuthScope]) -> OfferedTo<'_> {
+    /// An in-app turn whose caller alone reads the reply and who read
+    /// `member_reads` of others.
+    fn in_app(grant: &[OAuthScope], member_reads: MemberReads) -> OfferedTo<'_> {
         OfferedTo {
             transport: Some(Transport::WebApp),
             grant,
             role: CallerRole::default(),
             readers: TurnReaders::CallerAlone,
-            member_reads: MemberReads::default(),
+            member_reads,
         }
     }
 
@@ -93,15 +178,17 @@ mod tests {
         let registry = plan_and_memory_registry();
         let deployment = ServerConfig::default();
         let grant = OAuthScope::self_grant();
-        let switched_off = SwitchedOff::default();
-        let listing = TurnListing::new(TurnSeat::Subject, switched_off.clone());
+        let listing = TurnListing::new(TurnSeat::Subject, SwitchedOff::default());
 
-        let listed = names(listing.schemas(&registry, in_app(&grant), &deployment));
+        let listed = names(listing.schemas(
+            &registry,
+            in_app(&grant, MemberReads::default()),
+            &deployment,
+        ));
         let offered = names(offered_schemas(
             &registry,
-            TurnSeat::Subject,
-            &switched_off,
-            in_app(&grant),
+            &listing,
+            in_app(&grant, MemberReads::default()),
             &deployment,
         ));
 
@@ -112,6 +199,65 @@ mod tests {
         assert_eq!(
             listed, offered,
             "bug: the listing differs from the set the turn may call"
+        );
+    }
+
+    // carnet#2041: a turn with a clean-room writer lists the own writes its
+    // reads would hold; one without withholds them as it always did.
+    #[test]
+    fn a_turn_with_a_writer_lists_the_writes_its_reads_hold() {
+        let registry = plan_and_memory_registry();
+        let deployment = ServerConfig::default();
+        let grant = OAuthScope::self_grant();
+        let read_several = MemberReads::every_read();
+        let held = TurnListing::new(TurnSeat::Subject, SwitchedOff::default());
+        let composed = held.clone().with_held_writes(HeldWrites::Composed);
+
+        let withheld = names(held.schemas(&registry, in_app(&grant, read_several), &deployment));
+        let listed = names(composed.schemas(&registry, in_app(&grant, read_several), &deployment));
+
+        for write in ["remember_fact", "save_training_plan"] {
+            assert!(
+                !withheld.iter().any(|name| name == write),
+                "bug: a turn with no writer lists {write} after reading other members"
+            );
+            assert!(
+                listed.iter().any(|name| name == write),
+                "bug: a turn with a writer withholds {write}: {listed:?}"
+            );
+        }
+    }
+
+    // carnet#2041: a clean room lists its held write and reads, no other
+    // write.
+    #[test]
+    fn a_clean_room_lists_its_held_write_and_no_other() {
+        let registry = plan_and_memory_registry();
+        let deployment = ServerConfig::default();
+        let grant = OAuthScope::self_grant();
+        let listing = TurnListing::new(TurnSeat::Subject, SwitchedOff::default()).offering(
+            Offer::CleanRoom {
+                write: "remember_fact".to_owned(),
+            },
+        );
+
+        let listed = names(listing.schemas(
+            &registry,
+            in_app(&grant, MemberReads::default()),
+            &deployment,
+        ));
+
+        assert!(
+            listed.iter().any(|name| name == "remember_fact"),
+            "bug: the clean room does not list its held write: {listed:?}"
+        );
+        assert!(
+            listed.iter().any(|name| name == "get_training_plan"),
+            "bug: the clean room does not list the person's own reads: {listed:?}"
+        );
+        assert!(
+            !listed.iter().any(|name| name == "save_training_plan"),
+            "bug: the clean room lists a write other than its held one: {listed:?}"
         );
     }
 }

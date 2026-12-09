@@ -325,7 +325,12 @@ async fn served_reply(
         Transport::WebApp,
         ai_scope::tracking(
             Provenance::new(),
-            pierre_chat_pipeline::run(&ctx, input, &web_profile(), &PipelineHooks::none()),
+            Box::pin(pierre_chat_pipeline::run(
+                &ctx,
+                input,
+                &web_profile(),
+                &PipelineHooks::none(),
+            )),
         ),
     ))
     .await

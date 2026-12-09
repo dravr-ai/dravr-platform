@@ -25,6 +25,7 @@
 //! head inside a quota cooldown is not asked at all: the turn goes straight to
 //! the tail.
 
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 use pierre_core::llm::tool_simulation;
@@ -116,6 +117,7 @@ pub(crate) async fn run_api_tool_loop(
                     guardian_denied,
                     executed,
                     members_read,
+                    refused_on_state,
                 } = execute_function_calls(
                     &params.executor,
                     params.tools,
@@ -197,8 +199,11 @@ pub(crate) async fn run_api_tool_loop(
                 }
 
                 // Add function responses as user messages, capturing activity list if present
-                let round_responses =
-                    add_function_responses_to_messages(llm_messages, &function_responses);
+                let round_responses = add_function_responses_to_messages(
+                    llm_messages,
+                    &function_responses,
+                    &refused_on_state,
+                );
                 if let Some(list) = round_responses.activity_list {
                     tally.activity_list = Some(list);
                 }
@@ -211,6 +216,7 @@ pub(crate) async fn run_api_tool_loop(
                         .record(ToolRoundRecord {
                             assistant_text: assistant_round_text,
                             tool_result_text: round_responses.combined_text,
+                            refused_result_text: round_responses.refused_text,
                             members_read,
                         })
                         .await;
@@ -241,6 +247,7 @@ pub(crate) async fn run_api_tool_loop(
                 guardian_denied,
                 executed,
                 members_read,
+                refused_on_state,
             } = execute_function_calls(
                 &params.executor,
                 params.tools,
@@ -290,8 +297,11 @@ pub(crate) async fn run_api_tool_loop(
                         }
                         cleaned
                     });
-            let round_responses =
-                add_function_responses_to_messages(llm_messages, &function_responses);
+            let round_responses = add_function_responses_to_messages(
+                llm_messages,
+                &function_responses,
+                &refused_on_state,
+            );
             if let Some(list) = round_responses.activity_list {
                 tally.activity_list = Some(list);
             }
@@ -300,6 +310,7 @@ pub(crate) async fn run_api_tool_loop(
                     .record(ToolRoundRecord {
                         assistant_text: assistant_round_text,
                         tool_result_text: round_responses.combined_text,
+                        refused_result_text: round_responses.refused_text,
                         members_read,
                     })
                     .await;
@@ -478,6 +489,7 @@ pub async fn run_cli_tool_loop(
             guardian_denied,
             executed,
             members_read,
+            refused_on_state,
         } = execute_function_calls(
             &params.executor,
             params.tools,
@@ -549,10 +561,13 @@ pub async fn run_cli_tool_loop(
         // evidence. Mirrors the API loop's recorder call so both paths
         // produce identical conversation history rows.
         if let Some(recorder) = params.tool_message_recorder.as_ref() {
+            let (kept_rows, refused_rows) =
+                text_round_rows(&function_responses, &refused_on_state, tool_results_text);
             recorder
                 .record(ToolRoundRecord {
                     assistant_text,
-                    tool_result_text: tool_results_text,
+                    tool_result_text: kept_rows,
+                    refused_result_text: refused_rows,
                     members_read,
                 })
                 .await;
@@ -562,6 +577,43 @@ pub async fn run_cli_tool_loop(
     // Max iterations reached without a final text response
     log_iteration_cap(params, max_iterations);
     Ok(tally.max_iterations(None))
+}
+
+/// The text loop's round as its rows keep it (carnet#2041): `formatted`,
+/// every result as the model read it, when the conversation's state refused
+/// none of `responses`; else the results that replay and, apart, those of
+/// the calls it refused (`refused`, their places in `responses`).
+fn text_round_rows(
+    responses: &[FunctionResponse],
+    refused: &BTreeSet<usize>,
+    formatted: String,
+) -> (String, String) {
+    if refused.is_empty() {
+        return (formatted, String::new());
+    }
+    let mut kept = Vec::with_capacity(responses.len());
+    let mut apart = Vec::with_capacity(refused.len());
+    for (at, response) in responses.iter().enumerate() {
+        if refused.contains(&at) {
+            apart.push(response.clone());
+        } else {
+            kept.push(response.clone());
+        }
+    }
+    (
+        formatted_unless_empty(&kept),
+        formatted_unless_empty(&apart),
+    )
+}
+
+/// `responses` formatted as the text loop hands them to the model; nothing
+/// when there are none.
+fn formatted_unless_empty(responses: &[FunctionResponse]) -> String {
+    if responses.is_empty() {
+        String::new()
+    } else {
+        format_tool_results_as_text(responses)
+    }
 }
 
 pub use crate::headless_finalize::finalize_headless_turn;
@@ -716,15 +768,20 @@ pub(crate) fn build_function_response(
 /// activity summary to the final reply) plus the joined tool-result text
 /// representing the round. The joined text is what a
 /// [`crate::tool_loop_io::ToolMessageRecorder`]
-/// persists as a single `tool_result` row so a follow-up turn can replay the
-/// same evidence the model just consumed.
+/// persists as a `tool_result` row so a follow-up turn can replay the same
+/// evidence the model just consumed; the results of the calls the
+/// conversation's state refused are joined apart, for a row that never
+/// replays (carnet#2041).
 #[derive(Debug)]
 pub struct AddedFunctionResponses {
     /// Activity list extracted from `get_activities` when present.
     pub activity_list: Option<String>,
-    /// Every formatted `[Tool Result for X]: ...` block from this round,
-    /// joined by `"\n\n"`. Empty when `function_responses` is empty.
+    /// Every formatted `[Tool Result for X]: ...` block from this round but
+    /// the refused calls', joined by `"\n\n"`. Empty when there is none.
     pub combined_text: String,
+    /// The refused calls' blocks, joined the same way. Empty when no call
+    /// was refused.
+    pub refused_text: String,
 }
 
 /// Log a turn whose tool loop ran out of iterations before the model answered.
@@ -758,15 +815,18 @@ fn assistant_round_message(
 /// Add function responses as user messages for the next LLM iteration.
 ///
 /// Returns the captured `get_activities` list (to prepend to the final
-/// response) and the joined tool-result text for persistence.
+/// response) and the joined tool-result text for persistence: the blocks of
+/// the responses at the places `refused_on_state` names apart from the rest.
 pub fn add_function_responses_to_messages(
     llm_messages: &mut Vec<ChatMessage>,
     function_responses: &[FunctionResponse],
+    refused_on_state: &BTreeSet<usize>,
 ) -> AddedFunctionResponses {
     let mut activity_list_content: Option<String> = None;
     let mut combined_blocks: Vec<String> = Vec::with_capacity(function_responses.len());
+    let mut refused_blocks: Vec<String> = Vec::with_capacity(refused_on_state.len());
 
-    for func_response in function_responses {
+    for (at, func_response) in function_responses.iter().enumerate() {
         // See `render_tool_payload_for_prompt`: a `get_activities` envelope is
         // projected before it is serialized, every other tool passes through.
         let response_text =
@@ -789,13 +849,18 @@ pub fn add_function_responses_to_messages(
         // All tool results use the same format
         let name = &func_response.name;
         let message = format!("[Tool Result for {name}]: {response_text}");
-        combined_blocks.push(message.clone());
+        if refused_on_state.contains(&at) {
+            refused_blocks.push(message.clone());
+        } else {
+            combined_blocks.push(message.clone());
+        }
         llm_messages.push(ChatMessage::user(message));
     }
 
     AddedFunctionResponses {
         activity_list: activity_list_content,
         combined_text: combined_blocks.join("\n\n"),
+        refused_text: refused_blocks.join("\n\n"),
     }
 }
 

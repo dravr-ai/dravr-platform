@@ -10,14 +10,14 @@ use pierre_core::admin::scope::AdminScope;
 use pierre_core::errors::AppResult;
 
 use pierre_core::models::UpsertMessageFeedbackParams;
-use pierre_core::models::{AddMessageParams, CarriedRead};
+use pierre_core::models::{AddMessageParams, CarriedReads, RowPlace};
 use pierre_core::models::{ConversationPage, ConversationParticipant, ConversationRecord};
 use pierre_core::models::{MessageFeedbackRecord, MessageRecord, TenantId};
 use pierre_core::models::{MessagePage, ThreadTopic};
 use pierre_core::transport::TransportPolicy;
 use uuid::Uuid;
 
-use super::chat_member_rows::{MemberReplay, ReadableReads, RowRead};
+use super::chat_member_rows::{DurableRows, MemberReplay, ReadableReads, RowRead, WindowCount};
 use super::chat_subject::{
     NewSubjectConversation, OpenedSubjectThread, SubjectBinding, SubjectThreads,
 };
@@ -360,13 +360,13 @@ pub trait ChatRepository: Send + Sync {
     /// Add a message to a conversation (verifies the user is a participant)
     async fn add_message(&self, params: &AddMessageParams<'_>) -> AppResult<MessageRecord>;
     /// [`Self::add_message`], recording `carried`, every group member read the row drew on with
-    /// how it was read, in the same transaction (carnet#1511 call 19): the row is stored with
-    /// them or not at all, never about nobody. Every row this writes is marked as written with its
-    /// record, carrying none or some.
+    /// how it was read and where each began, and its unknown mark, in the same transaction
+    /// (carnet#1511 call 19, carnet#2041): the row is stored with them or not at all, never about
+    /// nobody. Every row this writes is marked as written with its record, carrying none or some.
     async fn add_message_about(
         &self,
         params: &AddMessageParams<'_>,
-        carried: &[CarriedRead],
+        carried: &CarriedReads,
     ) -> AppResult<MessageRecord>;
     /// [`Self::add_message_about`] for a recorded turn's reply, written only while `fence`'s run
     /// still holds the turn's row, renewed in the same transaction (carnet#1352). `None`,
@@ -374,7 +374,7 @@ pub trait ChatRepository: Send + Sync {
     async fn add_fenced_message_about(
         &self,
         params: &AddMessageParams<'_>,
-        carried: &[CarriedRead],
+        carried: &CarriedReads,
         fence: &ReplyFence<'_>,
     ) -> AppResult<Option<MessageRecord>>;
     /// Every stored row of a conversation, oldest first, for a participant, whatever group member
@@ -504,16 +504,60 @@ pub trait ChatRepository: Send + Sync {
         replay: MemberReplay<'_>,
     ) -> AppResult<Vec<MessageRecord>>;
 
-    /// Every read a conversation's rows carry since its newest divider, oldest first, for a
-    /// participant `user_id` (carnet#1174, carnet#1422, carnet#1511 call 19): each carried read,
-    /// the member a legacy row names, and the author of each row another participant wrote —
-    /// what decides what of the thread a turn may replay, and what it reads.
+    /// The oldest row of the window a turn's prompt replays (carnet#2041): the oldest of the
+    /// newest `window.limit` rows the filters that read no member keep. `None` when there are fewer.
+    async fn prompt_window_floor(
+        &self,
+        conversation_id: &str,
+        user_id: &str,
+        tenant_id: TenantId,
+        window: WindowCount<'_>,
+    ) -> AppResult<Option<RowPlace>>;
+
+    /// The place of each of the rows `ids` that the conversation holds, for a participant.
+    async fn row_places(
+        &self,
+        conversation_id: &str,
+        user_id: &str,
+        tenant_id: TenantId,
+        ids: &[&str],
+    ) -> AppResult<Vec<RowPlace>>;
+
+    /// Every read a conversation's rows carry from the row `from` on (all of them for `None`),
+    /// oldest first, for a participant `user_id`, each with the row it began at (carnet#1174,
+    /// carnet#1422, carnet#1511 call 19, carnet#2041): each carried read, the member a legacy row
+    /// names, the author of each row another participant wrote, and each unknown mark — what
+    /// decides what of the thread a turn may replay, and what it reads.
     async fn list_member_reads(
         &self,
         conversation_id: &str,
         user_id: &str,
         tenant_id: TenantId,
+        from: Option<&str>,
     ) -> AppResult<Vec<RowRead>>;
+
+    /// The reads the row `message_id` carries itself, by key, for a participant, its unknown mark
+    /// among them: whatever the window holds (carnet#2041).
+    ///
+    /// The mark is keyed [`UNKNOWN_MARK_KEY`](super::chat_member_rows::UNKNOWN_MARK_KEY), recorded
+    /// on the row or by the transitional rule; no reader's rule admits it.
+    async fn list_message_reads(
+        &self,
+        conversation_id: &str,
+        user_id: &str,
+        tenant_id: TenantId,
+        message_id: &str,
+    ) -> AppResult<Vec<String>>;
+
+    /// The assistant rows that stored controls, from the row `from` on (all for `None`), newest
+    /// first, for a participant: the rows a tapped quick reply may have come from (carnet#2041).
+    async fn list_offering_rows(
+        &self,
+        conversation_id: &str,
+        user_id: &str,
+        tenant_id: TenantId,
+        from: Option<&str>,
+    ) -> AppResult<Vec<MessageRecord>>;
 
     /// Every read a conversation's rows carry, in any topic, by key, for a participant: the
     /// reads whose readers decide what of the whole transcript a reader is served (carnet#1422).
@@ -526,16 +570,17 @@ pub trait ChatRepository: Send + Sync {
 
     /// Every row of a conversation its participant `user_id` may file as durable text, oldest
     /// first (carnet#1511 A20): only in a conversation they own, only a row written with its
-    /// record, by them (the agent's replies to them included), carrying no read of anyone else.
-    /// A legacy row only when `legacy`: its reads cannot be known, and a durable text such as an
-    /// agent's system prompt can be bound to a room others read, so the caller passes it only
+    /// record, by them (the agent's replies to them included), carrying no read of anyone but
+    /// them and `rows.target`, and no unknown mark, within `rows`' window (carnet#2041). A
+    /// legacy row only when `rows.legacy`: its reads cannot be known, and a durable text such as
+    /// an agent's system prompt can be bound to a room others read, so the caller passes it only
     /// for an owner who never had anyone else's data within reach.
     async fn get_durable_messages(
         &self,
         conversation_id: &str,
         user_id: &str,
         tenant_id: TenantId,
-        legacy: bool,
+        rows: DurableRows<'_>,
     ) -> AppResult<Vec<MessageRecord>>;
 
     /// The conversation holding the row `message_id`, for a participant of it: what a copy of the
@@ -1065,57 +1110,6 @@ pub(crate) const SET_CHANNEL_SQL: &str = r"
         WHERE p.conversation_id = chat_conversations.id AND p.user_id = $3 AND p.tenant_id = $4
       )";
 
-/// Insert a message only when the caller is a participant of the
-/// conversation in this tenant, authored by that participant (`$10`), and
-/// marked as written with its record of the reads it carries, recorded
-/// beside it in the same transaction (carnet#1511 calls 17 and 19).
-pub(crate) const ADD_MESSAGE_SQL: &str = r"
-    INSERT INTO chat_messages (id, conversation_id, role, content, token_count, finish_reason, created_at, prompt_tokens, model, content_blocks, first_party_only, channel_type, about_user_id, turn_attempted_write, author_user_id, audience_recorded, ai_consent_sources, answered_by, answered_by_tenant_id)
-    SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $12, $13, $14, $15, $16, $10, TRUE, $17, $18, $19
-    WHERE EXISTS (
-        SELECT 1 FROM chat_conversations c
-        JOIN conversation_participants p ON p.conversation_id = c.id
-        WHERE c.id = $2 AND c.tenant_id = $11 AND p.user_id = $10 AND p.tenant_id = $11
-    )";
-
-/// Touch the conversation and add the message's tokens to its total.
-pub(crate) const BUMP_CONVERSATION_TOKENS_SQL: &str = r"
-    UPDATE chat_conversations
-    SET updated_at = $1, total_tokens = total_tokens + $2
-    WHERE id = $3 AND tenant_id = $4";
-
-/// Touch the conversation.
-pub(crate) const TOUCH_CONVERSATION_SQL: &str = r"
-    UPDATE chat_conversations
-    SET updated_at = $1
-    WHERE id = $2 AND tenant_id = $3";
-
-/// Every message of a conversation, oldest first, for a participant.
-pub(crate) const GET_MESSAGES_SQL: &str = concat!(
-    "SELECT ",
-    message_columns!(),
-    " FROM chat_messages m \
-     JOIN chat_conversations c ON m.conversation_id = c.id \
-     JOIN conversation_participants p ON p.conversation_id = c.id \
-     WHERE m.conversation_id = $1 AND ",
-    participant_scope!(),
-    " ORDER BY m.created_at ASC, m.id ASC"
-);
-
-/// The newest `$4` messages of a conversation, newest first, for a
-/// participant; the caller reverses them.
-pub(crate) const GET_RECENT_MESSAGES_SQL: &str = concat!(
-    "SELECT ",
-    message_columns!(),
-    " FROM chat_messages m \
-     JOIN chat_conversations c ON m.conversation_id = c.id \
-     JOIN conversation_participants p ON p.conversation_id = c.id \
-     WHERE m.conversation_id = $1 AND (m.first_party_only = FALSE OR $5) AND ",
-    participant_scope!(),
-    " ORDER BY m.created_at DESC, m.id DESC \
-     LIMIT $4"
-);
-
 /// A user's own active conversations in a tenant (owner semantics): the rows
 /// no `/reset` has archived. The personal thread is not one of them: it is the
 /// one thread every athlete has, never one they chose to open, so it holds no
@@ -1157,6 +1151,14 @@ pub(crate) const RECENT_CONVERSATIONS_ADMIN_SQL: &str = concat!(
 /// Conversations of tenant `$1`, or of every tenant when it binds `NULL`,
 /// touched since an instant.
 pub(crate) const COUNT_ACTIVE_SINCE_SQL: &str = "SELECT COUNT(*) FROM chat_conversations WHERE ($1 IS NULL OR tenant_id = $1) AND updated_at >= $2";
+
+/// The message statements: the write, the conversation's touch and the
+/// plain reads of a thread's rows.
+mod message_sql;
+pub(crate) use message_sql::{
+    ADD_MESSAGE_SQL, BUMP_CONVERSATION_TOKENS_SQL, GET_MESSAGES_SQL, GET_RECENT_MESSAGES_SQL,
+    TOUCH_CONVERSATION_SQL,
+};
 
 mod onboarding_sql;
 pub(crate) use onboarding_sql::{

@@ -12,7 +12,6 @@ use pierre_core::constants::oauth_providers::{
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::a2a::user_task_key;
 use pierre_core::models::roster_display_name;
-use pierre_core::models::CarriedRead;
 use pierre_core::models::{
     AddMessageParams, AnsweredBy, AnsweringAgent, ConversationLastMessage, ConversationPage,
     ConversationParticipant, ConversationRecord, ConversationSummary, MessageFeedbackRecord,
@@ -20,6 +19,7 @@ use pierre_core::models::{
     UpsertMessageFeedbackParams, CHANNEL_TYPE_WEB, COMMAND_FINISH_REASON, DIVIDER_FINISH_REASON,
     NOTICE_FINISH_REASON, STOPPED_TURN_FINISH_REASON,
 };
+use pierre_core::models::{CarriedReads, RowPlace};
 use pierre_core::transport::TransportPolicy;
 use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
@@ -60,13 +60,17 @@ use crate::repositories::chat_list::{
     SHARES_PRIVATE_THREAD_SQL, SUBJECT_THREAD_ATHLETES_SQL,
 };
 use crate::repositories::chat_member_rows::{
-    recent_prompt_messages_sql, MemberReplay, ReadableReads, RowRead, DURABLE_MESSAGES_SQL,
-    MEMBER_READS_SQL, MESSAGE_CONVERSATION_SQL, RECORD_MESSAGE_MEMBER_SQL, THREAD_READ_KEYS_SQL,
+    recent_prompt_messages_sql, row_places_sql, DurableRows, MemberReplay, ReadableReads, RowRead,
+    WindowCount, DURABLE_MESSAGES_SQL, MEMBER_READS_SQL, MESSAGE_CONVERSATION_SQL,
+    MESSAGE_READS_SQL, OFFERING_ROWS_SQL, PROMPT_WINDOW_FLOOR_SQL, RECORD_MESSAGE_MEMBER_SQL,
+    THREAD_READ_KEYS_SQL,
 };
 use crate::repositories::chat_participants::{
     ADD_PARTICIPANT_SQL, GET_PARTICIPANT_SQL, LIST_PARTICIPANTS_SQL, REMOVE_PARTICIPANT_SQL,
 };
-use crate::repositories::chat_rows::{chat_column_error, instant_from_rfc3339, stamp_column};
+use crate::repositories::chat_rows::{
+    chat_column_error, instant_from_rfc3339, row_place, stamp_column,
+};
 use crate::repositories::chat_stop_notice::SET_STOPPED_NOTICE_BLOCKS_SQL;
 use crate::repositories::chat_subject::{
     NewSubjectConversation, OpenedSubjectThread, SubjectBinding, SubjectThreads,

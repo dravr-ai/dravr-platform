@@ -94,7 +94,7 @@ pub(crate) struct BreakFinding<'a> {
 /// What one morning's reading came to.
 pub(crate) enum Reading<'a> {
     /// There is an unusual break to tell: on to the gates.
-    Speak(BreakFinding<'a>),
+    Speak(Box<BreakFinding<'a>>),
     /// Nothing to say this morning; how its run is recorded.
     Quiet(RunOutcome),
     /// There may be a break to tell, and the data is not fresh enough to
@@ -147,11 +147,11 @@ pub(crate) async fn read_morning<'a>(
         ask_for_refresh(&runtime, &grant, zone, &reading).await;
         return Reading::Wait;
     }
-    Reading::Speak(BreakFinding {
+    Reading::Speak(Box::new(BreakFinding {
         reading,
         claim,
         provenance,
-    })
+    }))
 }
 
 /// The athlete's grant and the proof that no human coach receives their

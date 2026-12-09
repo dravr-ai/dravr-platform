@@ -14,6 +14,7 @@ use super::tool_response::{
     tool_response_to_universal_response,
 };
 use crate::ai_view;
+use crate::clean_room::CleanRoomRole;
 use crate::coach_seat::TurnSeat;
 use crate::context::{
     scoped_read_subject, DispatchOrigin, TurnAsk, CONVERSATION_ID, CONVERSATION_TENANT,
@@ -37,10 +38,10 @@ use crate::security::RuntimeTool;
 use crate::security::SecurityLabels;
 use crate::support_session;
 use crate::tool_access::CallerRole;
-use crate::turn_end::{self, HandoffSlot};
 use dispatch_record::DispatchRecord;
 use dravr_barrage::Stream;
 use dravr_cageux::config::intelligence::IntelligenceConfig;
+use dravr_tronc::mcp::schema::ToolResponse;
 use dravr_tronc::mcp::tool::ToolCapabilities;
 use futures_util::future::Either;
 use pierre_auth::auth::ImpersonationGrant;
@@ -56,7 +57,6 @@ use pierre_providers::ai_scope;
 use pierre_services::provider_notice;
 use serde_json::Value as JsonValue;
 use setup::CallSetup;
-use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -73,6 +73,10 @@ mod admin_call_audit;
 mod agent_records;
 /// Binding B's write child, read for an agent-write call (carnet#1544 slice 4c).
 pub mod agent_write;
+/// What a tool body hands its chokepoint: its effect, its held write, its state refusal.
+mod body_slots;
+/// The writes the chokepoint holds for the turn's clean room (carnet#2041).
+mod clean_room;
 /// The usage row of a tool call an outside client made (carnet#1543).
 mod delegated_read;
 /// Charging a dispatch to the athlete's tool budget and telling admins it ran.
@@ -234,31 +238,10 @@ pub struct UniversalExecutor {
     /// [`Self::transport`] is, and scoped around each body
     /// ([`ai_scope::under_grant`]).
     ceiling: Option<GrantCeiling>,
-}
-
-impl fmt::Debug for UniversalExecutor {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("UniversalExecutor")
-            .field("auth_service", &self.auth_service)
-            .field("conversation_id", &self.conversation_id)
-            .field("conversation_tenant_id", &self.conversation_tenant_id)
-            .field("turn_agent_id", &self.turn_agent_id)
-            .field("turn_locale", &self.turn_locale)
-            .field("turn_direct_message", &self.turn_direct_message)
-            .field("group_chat", &self.group_chat)
-            .field("turn_ask", &self.turn_ask)
-            .field("support_session", &self.support_session)
-            .field("turn_token", &self.turn_token)
-            .field("scopes", &self.scopes)
-            .field("seat", &self.seat)
-            .field("transport", &self.transport)
-            .field("provenance", &self.provenance)
-            .field("caller_writes_reply", &self.caller_writes_reply)
-            .field("turn_role", &self.turn_role)
-            .field("read_subject", &self.read_subject)
-            .field("ceiling", &self.ceiling)
-            .finish_non_exhaustive()
-    }
+    /// The turn's clean-room writer, or the clean room this executor runs
+    /// (carnet#2041): bound by a chat turn that answers a stored question,
+    /// never inherited by a nested dispatch.
+    clean_room: CleanRoomRole,
 }
 
 impl UniversalExecutor {
@@ -319,6 +302,7 @@ impl UniversalExecutor {
             read_subject: scoped_read_subject(),
             // And reads no wider than the grant its caller runs under.
             ceiling: ai_scope::grant_ceiling(),
+            clean_room: CleanRoomRole::Absent,
         }
     }
 
@@ -632,6 +616,9 @@ impl UniversalExecutor {
         &self,
         request: UniversalRequest,
     ) -> Result<UniversalResponse, ProtocolError> {
+        if let Some(refused) = self.clean_room_gate(&request) {
+            return Ok(refused);
+        }
         // An outside client's call answered before its body ran (a refusal,
         // a failure) still writes its usage row, marked refused (carnet#1543).
         let call = delegated_read::PreBodyCall::of(&request);
@@ -641,7 +628,10 @@ impl UniversalExecutor {
         if !body_answered.load(Ordering::Relaxed) {
             self.record_refused_outside_call(&call).await;
         }
-        platform_refusal::answer_for(self.seat, self.served_transport(), &tool_name, result)
+        let answered =
+            platform_refusal::answer_for(self.seat, self.served_transport(), &tool_name, result);
+        self.clean_room_capture(&tool_name, &answered).await;
+        answered
     }
 
     /// [`Self::execute_tool`] inside its span and admin audit.
@@ -756,9 +746,8 @@ impl UniversalExecutor {
         if let Some(refusal) = self
             .call_refusal(
                 tool.as_ref(),
-                &tool_name,
-                &args,
-                user_uuid,
+                (&tool_name, &args),
+                (user_uuid, tenant_uuid),
                 is_admin,
                 call_ceiling.as_ref(),
             )
@@ -908,17 +897,15 @@ impl UniversalExecutor {
             }
         });
         let execute = tier_gate::gated(&tool_name, streams, Box::pin(claimed));
-        // A call that answers a chat turn under its real turn token may hand
-        // its effect over, giving its destructive charge back when it wrote
-        // nothing destructive (carnet#1702). A one-shot MCP or A2A call is its
-        // own turn, and a read of a coached athlete answers into no
-        // conversation.
-        let handoff = (self.turn_token.is_some() && self.turn_ask.is_some() && in_conversation)
-            .then(HandoffSlot::default);
+        // What the body hands its chokepoint: a chat turn's call its effect
+        // (carnet#1702), a write held for the turn's clean room, a refusal
+        // the conversation's state caused (carnet#2041). A nested dispatch
+        // gets slots of its own.
+        let slots = self.body_slots(&tool_name, in_conversation);
         // Boxed before the scopes wrap it: each wrapper would otherwise carry
         // the tool body's whole state inline, and a debug build lays every
         // one of them out in this function's frame.
-        let execute = Box::pin(turn_end::with_handoff(handoff.clone(), execute));
+        let execute = Box::pin(slots.scoped(execute));
         let body = ai_scope::ai_read(CONVERSATION_ID.scope(
             self.conversation_id.clone().filter(|_| in_conversation),
             CONVERSATION_TENANT.scope(
@@ -1035,7 +1022,7 @@ impl UniversalExecutor {
                 reservation.refund();
             }
         } else {
-            let handed = handoff.as_ref().is_some_and(HandoffSlot::handed);
+            let handed = slots.handed();
             if let Some(reservation) = reservation {
                 reservation.keep_unless_handed_over(handed);
             }
@@ -1043,6 +1030,9 @@ impl UniversalExecutor {
                 turns.record_committed(&turn_key, &tool_name);
             }
             repeated_read::remember(turns, &turn_key, read, writes_data);
+        }
+        if let Some(held) = slots.held_write(&tool_name) {
+            return Ok(self.answer_held(held, parties.requester_tenant).await);
         }
 
         if response.is_error {
@@ -1057,7 +1047,11 @@ impl UniversalExecutor {
                     .await;
             }
 
-            raise_tagged(&tool_name, &response)?;
+            // A refusal the conversation's state caused is answered stamped,
+            // never raised (carnet#2041).
+            if let Err(raised) = raise_tagged(&tool_name, &response) {
+                return slots.answer_raised(raised);
+            }
         }
 
         let mut universal = tool_response_to_universal_response(&tool_name, &response);
@@ -1065,13 +1059,9 @@ impl UniversalExecutor {
             answered_for_member(&mut universal, subject, transport);
         }
         let mut held_back = read_side_withheld;
-        if response.is_error
-            && raised_error_code(&response).is_some_and(|code| is_unavailable_over_transport(&code))
-        {
-            // The refused read is itself the item this interface does not
-            // serve: the caller gets the same neutral note as a dropped one.
-            count_refused_read(&mut held_back, group_chat, transport);
-        }
+        // A read this interface refused is itself the item held back: the
+        // caller gets the same neutral note as a dropped one.
+        count_refused_read(&mut held_back, &response, group_chat, transport);
 
         // Every transport's result passes here on its way to the caller, so
         // each provider's terms are enforced here once: the AI policies for a
@@ -1174,7 +1164,17 @@ impl UniversalExecutor {
 ///
 /// On Dravr's own surfaces only a group chat refuses one (carnet#1170), and
 /// its note is the group chat's; anywhere else it is the interface's.
-fn count_refused_read(held_back: &mut Withheld, group_chat: bool, transport: Option<Transport>) {
+fn count_refused_read(
+    held_back: &mut Withheld,
+    response: &ToolResponse,
+    group_chat: bool,
+    transport: Option<Transport>,
+) {
+    let unserved_here = response.is_error
+        && raised_error_code(response).is_some_and(|code| is_unavailable_over_transport(&code));
+    if !unserved_here {
+        return;
+    }
     if group_chat && transport.is_some_and(Transport::is_first_party) {
         held_back.off_group_chat += 1;
     } else {

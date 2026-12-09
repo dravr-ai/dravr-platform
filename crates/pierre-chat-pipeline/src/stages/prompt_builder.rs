@@ -447,7 +447,10 @@ fn push_history_row(
     // re-derived every turn — and replaying either teaches the model its tools
     // are broken, which is exactly how one 2026-07-24 apology produced an
     // identical one 18 days later. Dropped by stamp, so no phrasing mutation
-    // can slip past the way three of them slipped past the prose scrub.
+    // can slip past the way three of them slipped past the prose scrub. A
+    // tool round's row holding the calls the conversation's state refused (a
+    // walk holding a save, a spent clean room, a tool not offered) carries
+    // the same stamp and is dropped the same way (carnet#2041).
     if msg.finish_reason.as_deref() == Some(UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON) {
         return;
     }

@@ -31,8 +31,10 @@ use pierre_core::permissions::scopes::OAuthScope;
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use common::{create_test_server_resources, create_test_user, create_test_user_with_plan};
 use embacle_tool_host::ToolSurface;
+use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
 use pierre_chat_pipeline::ToolSessionTurn;
 use pierre_core::models::{ConversationTurnId, TenantId};
 use pierre_core::transport::{Transport, TransportPolicy};
@@ -40,11 +42,13 @@ use pierre_mcp_server::mcp::resources::tool_surface::{HostedToolBridge, TurnTool
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_providers::ai_scope;
 use pierre_tool_runtime::chat_catalogue::SwitchedOff;
+use pierre_tool_runtime::clean_room::{CleanRoomOutcome, CleanRoomWriter, HeldWrite, TurnWriter};
 use pierre_tool_runtime::coach_seat::TurnSeat;
 use pierre_tool_runtime::context::TURN_DIRECT_MESSAGE;
 use pierre_tool_runtime::runtime::ToolRuntime;
 use pierre_tool_runtime::tool_access::CallerRole;
 use serde_json::json;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 /// The caller's own activities: withheld on the seat.
@@ -112,19 +116,22 @@ async fn surface_in(
     // The role the web route resolves for this turn.
     let role = CallerRole::resolve(&resources.common.repos, user_id).await;
     let surface = ai_scope::serve_over(Transport::WebApp, async {
-        bridge.turn_surface(ToolSessionTurn {
-            user_id: &user_id.to_string(),
-            tenant_id: tenant,
-            conversation_tenant_id: tenant,
-            conversation_id: conversation,
-            turn_id: ConversationTurnId(Uuid::new_v4()),
-            turn_agent_id: None,
-            budget: 64,
-            seat,
-            switched_off: &SwitchedOff::default(),
-            grant: &OAuthScope::self_grant(),
-            role,
-        })
+        bridge.turn_surface(&TurnTools::new(
+            ToolSessionTurn {
+                user_id: &user_id.to_string(),
+                tenant_id: tenant,
+                conversation_tenant_id: tenant,
+                conversation_id: conversation,
+                turn_id: ConversationTurnId(Uuid::new_v4()),
+                turn_agent_id: None,
+                budget: 64,
+                seat,
+                switched_off: &SwitchedOff::default(),
+                grant: &OAuthScope::self_grant(),
+                role,
+            },
+            ToolLoading::AllLoaded,
+        ))
     });
     TURN_DIRECT_MESSAGE
         .scope(Some(direct_message), surface)
@@ -280,6 +287,75 @@ async fn the_athlete_thread_lists_the_plan_tools_and_no_write_on_the_coachs_acco
             names.iter().any(|n| n == kept),
             "{kept} reads the thread's athlete or no one's data, and stays"
         );
+    }
+}
+
+/// A clean-room writer the listing below never calls: bound to show what a
+/// turn with one lists (carnet#2041).
+struct UnusedWriter;
+
+#[async_trait]
+impl CleanRoomWriter for UnusedWriter {
+    async fn write(&self, held: HeldWrite, _deadline: Option<Instant>) -> CleanRoomOutcome {
+        CleanRoomOutcome::NothingWritten(held.tool_name)
+    }
+}
+
+/// carnet#2041: in the athlete thread of a turn that answers a stored
+/// question, the coach's own reads and writes are listed (a write is
+/// composed apart from the thread), and the group tools stay withheld.
+#[tokio::test]
+async fn the_athlete_thread_of_a_turn_with_a_writer_lists_the_coachs_own_tools() {
+    let resources = create_test_server_resources().await.unwrap();
+    let (user_id, _) = create_test_user(&resources.agent.database).await.unwrap();
+    let tenant = TenantId::from_uuid(Uuid::new_v4());
+    let conversation = common::own_conversation(&resources, user_id, tenant).await;
+    let tool_runtime: Arc<dyn ToolRuntime> = resources.clone();
+    let bridge = HostedToolBridge::new(true, resources.mcp.tool_registry.clone(), tool_runtime);
+    let role = CallerRole::resolve(&resources.common.repos, user_id).await;
+    let caller = user_id.to_string();
+    let switched_off = SwitchedOff::default();
+    let grant = OAuthScope::self_grant();
+    let listing = ai_scope::serve_over(Transport::WebApp, async {
+        let tools = TurnTools::new(
+            ToolSessionTurn {
+                user_id: &caller,
+                tenant_id: tenant,
+                conversation_tenant_id: tenant,
+                conversation_id: &conversation,
+                turn_id: ConversationTurnId(Uuid::new_v4()),
+                turn_agent_id: None,
+                budget: 64,
+                seat: TurnSeat::AthleteThread,
+                switched_off: &switched_off,
+                grant: &grant,
+                role,
+            },
+            ToolLoading::AllLoaded,
+        )
+        .with_writer(Some(TurnWriter::new(Arc::new(UnusedWriter))));
+        bridge.turn_surface(&tools).list_tools().await
+    });
+    let names: Vec<String> = TURN_DIRECT_MESSAGE
+        .scope(Some(true), listing)
+        .await
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+
+    for own in OWN_ACCOUNT_WRITES.into_iter().chain(OWN_READS) {
+        assert!(
+            names.iter().any(|n| n == own),
+            "bug: {own} is withheld from the thread of a turn with a writer: {names:?}"
+        );
+    }
+    if cfg!(feature = "tools-groups") {
+        for group_tool in GROUP_TOOLS {
+            assert!(
+                !names.iter().any(|n| n == group_tool),
+                "bug: {group_tool} reads others from the thread of a turn with a writer"
+            );
+        }
     }
 }
 
@@ -448,19 +524,22 @@ async fn the_loopback_reads_the_room_under_the_conversations_own_tenant() {
         .scope(
             Some(true),
             ai_scope::serve_over(Transport::WebApp, async {
-                bridge.turn_surface(ToolSessionTurn {
-                    user_id: &casey.id.to_string(),
-                    tenant_id: casey.tenant,
-                    conversation_tenant_id: filed,
-                    conversation_id: &conversation,
-                    turn_id: ConversationTurnId(Uuid::new_v4()),
-                    turn_agent_id: None,
-                    budget: 64,
-                    seat: TurnSeat::Subject,
-                    switched_off: &SwitchedOff::default(),
-                    grant: &OAuthScope::self_grant(),
-                    role,
-                })
+                bridge.turn_surface(&TurnTools::new(
+                    ToolSessionTurn {
+                        user_id: &casey.id.to_string(),
+                        tenant_id: casey.tenant,
+                        conversation_tenant_id: filed,
+                        conversation_id: &conversation,
+                        turn_id: ConversationTurnId(Uuid::new_v4()),
+                        turn_agent_id: None,
+                        budget: 64,
+                        seat: TurnSeat::Subject,
+                        switched_off: &SwitchedOff::default(),
+                        grant: &OAuthScope::self_grant(),
+                        role,
+                    },
+                    ToolLoading::AllLoaded,
+                ))
             }),
         )
         .await;

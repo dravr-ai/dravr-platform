@@ -164,9 +164,14 @@ pub async fn conversation_excerpt(
         .await?
         .ok_or_else(|| AppError::not_found("Conversation"))?;
 
-    let mut messages =
-        transcript_reading::read_own_rows(repos, &conversation, request.user_id, request.tenant_id)
-            .await?;
+    let mut messages = transcript_reading::read_own_rows(
+        repos,
+        &conversation,
+        request.user_id,
+        request.tenant_id,
+        transcript_reading::OwnRows::whole(),
+    )
+    .await?;
     // A row derived from first-party-only data is withheld from an external
     // caller; the excerpt quotes the rest (carnet#769).
     ai_scope::retain_admitted(&mut messages, |m| m.transport_policy);

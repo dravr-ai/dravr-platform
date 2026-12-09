@@ -341,7 +341,7 @@ mod conversation;
 mod room_quote;
 // A group member's data a stored row drew on, and how (carnet#1511 call 19)
 pub mod carried_read;
-pub use carried_read::{CarriedRead, ReadWay};
+pub use carried_read::{CarriedRead, CarriedReads, ReadWay, RowPlace};
 pub use conversation::{
     is_in_app_channel, is_turn_marker_block, split_visuals, AddMessageParams, AgentRuntimeContext,
     AiConsentOffer, AnsweredBy, AnsweringAgent, ConversationLastMessage, ConversationPage,

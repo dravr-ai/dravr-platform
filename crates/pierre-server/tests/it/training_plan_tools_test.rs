@@ -28,7 +28,7 @@ use pierre_tool_runtime::context::{TurnAsk, TURN_ASK};
 use pierre_tool_runtime::implementations::training_plans::{
     GetTrainingPlanTool, SaveTrainingPlanTool,
 };
-use pierre_tool_runtime::protocol::UniversalExecutor;
+use pierre_tool_runtime::protocol::{state_block, UniversalExecutor, UniversalResponse};
 use pierre_tool_runtime::protocols::{UniversalRequest, UniversalToolExecutor};
 use pierre_tool_runtime::scopes::{missing_scope, required_scopes};
 use pierre_tool_runtime::McpTool;
@@ -1479,6 +1479,23 @@ fn chat_turn(walk: &MidWalk, message_id: &str) -> Arc<UniversalExecutor> {
     })
 }
 
+/// The reason a chat turn's save the walk refused was answered with: in band,
+/// not run, and stamped as a refusal the conversation's state caused, so its
+/// row never replays into a later turn as a fact (carnet#2041).
+fn walk_refusal(refused: &UniversalResponse) -> String {
+    assert!(
+        !refused.success,
+        "the walk holds the save, got: {:?}",
+        refused.result
+    );
+    assert!(
+        state_block(refused),
+        "a walk's refusal is stamped as one the conversation's state caused, got: {:?}",
+        refused.metadata
+    );
+    refused.error.clone().unwrap_or_default()
+}
+
 /// `full_plan_payload` with `end_walk: true`.
 fn plan_ending_the_walk() -> Value {
     let mut payload = full_plan_payload();
@@ -1540,10 +1557,9 @@ async fn save_refuses_while_the_conversation_is_mid_profile_walk() -> Result<()>
             walk.user_id,
             Some(&walk.tenant_id),
         ))
-        .await;
-    let error = refused
-        .expect_err("save_training_plan must be refused during the walk")
-        .to_string();
+        .await
+        .expect("a chat turn's walk refusal is answered in band");
+    let error = walk_refusal(&refused);
     assert!(
         error.contains("profile walk")
             && error.contains("Ask them whether to stop the walk and save this plan now")
@@ -1613,32 +1629,34 @@ async fn end_walk_on_the_turn_it_was_refused_stops_nothing() -> Result<()> {
 
     // Unasked: the walk never put the question, so the flag counts for nothing
     // and this call is the one that asks.
-    let unasked = turn
-        .execute_tool(make_request(
-            "save_training_plan",
-            plan_ending_the_walk(),
-            walk.user_id,
-            Some(&walk.tenant_id),
-        ))
-        .await
-        .expect_err("end_walk on a walk that never asked must be refused")
-        .to_string();
+    let unasked = walk_refusal(
+        &turn
+            .execute_tool(make_request(
+                "save_training_plan",
+                plan_ending_the_walk(),
+                walk.user_id,
+                Some(&walk.tenant_id),
+            ))
+            .await
+            .expect("end_walk on a walk that never asked is answered in band"),
+    );
     assert!(
         unasked.contains("Ask them whether to stop the walk"),
         "an unasked end_walk is answered with the question to put, got: {unasked}"
     );
 
     // Same turn, now asked: the agent cannot confirm for the athlete.
-    let same_turn = turn
-        .execute_tool(make_request(
-            "save_training_plan",
-            plan_ending_the_walk(),
-            walk.user_id,
-            Some(&walk.tenant_id),
-        ))
-        .await
-        .expect_err("end_walk on the turn the save was refused must be refused")
-        .to_string();
+    let same_turn = walk_refusal(
+        &turn
+            .execute_tool(make_request(
+                "save_training_plan",
+                plan_ending_the_walk(),
+                walk.user_id,
+                Some(&walk.tenant_id),
+            ))
+            .await
+            .expect("end_walk on the turn the save was refused is answered in band"),
+    );
     assert!(
         same_turn.contains("Only if they agree in their next message"),
         "the refusal must send the agent back to the athlete, got: {same_turn}"
@@ -1677,15 +1695,17 @@ async fn end_walk_on_the_athletes_next_message_retires_the_walk_and_saves() -> R
         .await?;
 
     let asked = athlete_says(&walk, "Build me a plan for Big Red").await?;
-    chat_turn(&walk, &asked)
-        .execute_tool(make_request(
-            "save_training_plan",
-            full_plan_payload(),
-            walk.user_id,
-            Some(&walk.tenant_id),
-        ))
-        .await
-        .expect_err("the first save asks to stop the walk");
+    walk_refusal(
+        &chat_turn(&walk, &asked)
+            .execute_tool(make_request(
+                "save_training_plan",
+                full_plan_payload(),
+                walk.user_id,
+                Some(&walk.tenant_id),
+            ))
+            .await
+            .expect("the first save, which asks to stop the walk, is answered in band"),
+    );
 
     let agreed = athlete_says(&walk, "Yes, stop the questions and save it").await?;
     let saved = chat_turn(&walk, &agreed)
@@ -3781,4 +3801,255 @@ async fn a_legacy_slug_on_a_day_saves_as_its_family_preset() -> Result<()> {
         "warm-up, three series of work and float with two rests between, cool-down"
     );
     Ok(())
+}
+
+/// carnet#2041: a refusal the conversation's state caused never replays into
+/// a later turn as a fact about what the agent can do, and the read its round
+/// made still does. Driven through the real tool loop, its round recorder and
+/// the replay a later turn builds from the rows.
+mod refusals_on_state_do_not_replay {
+    use std::sync::Mutex;
+
+    use async_trait::async_trait;
+    use embacle::types::ToolCallRequest;
+    use futures_util::stream;
+    use pierre_chat_pipeline::recorders::ChatRepoToolMessageRecorder;
+    use pierre_chat_pipeline::stages::prompt_builder::build_llm_messages;
+    use pierre_chat_pipeline::TurnOrigin;
+    use pierre_core::errors::AppError;
+    use pierre_core::models::{MessageRecord, UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON};
+    use pierre_llm::{
+        ChatMessage, ChatProvider, ChatRequest, ChatResponse, ChatStream, LlmCapabilities,
+        LlmProvider, StreamChunk, Tool,
+    };
+    use pierre_tool_runtime::tool_execution::run_tool_loop;
+    use pierre_tool_runtime::tool_loop_io::{ToolLoopParams, ToolMessageRecorder};
+
+    use super::*;
+
+    const MODEL: &str = "one-batch-model";
+
+    /// What the athlete asks mid-walk.
+    const ASK: &str = "Can you build me a plan for Big Red?";
+
+    /// What the model answers once its one batch is answered.
+    const ANSWER: &str = "Shall I stop the questions and save your plan now?";
+
+    /// The read the batch makes, which needs no provider connection.
+    const READ: &str = "get_connection_status";
+
+    /// A tool the turn does not offer, called anyway.
+    const NOT_OFFERED: &str = "list_agents";
+
+    /// Asks, in one batch, for the save the walk holds, a read, and a tool
+    /// the turn did not offer; then answers.
+    struct OneBatch {
+        asked: Mutex<bool>,
+        models: Vec<String>,
+    }
+
+    #[async_trait]
+    impl LlmProvider for OneBatch {
+        fn name(&self) -> &'static str {
+            "one_batch"
+        }
+        fn display_name(&self) -> &'static str {
+            "One batch (carnet#2041)"
+        }
+        fn capabilities(&self) -> LlmCapabilities {
+            LlmCapabilities::FUNCTION_CALLING | LlmCapabilities::SYSTEM_MESSAGES
+        }
+        fn default_model(&self) -> &'static str {
+            MODEL
+        }
+        fn available_models(&self) -> &[String] {
+            &self.models
+        }
+
+        async fn complete(&self, _request: &ChatRequest) -> Result<ChatResponse, AppError> {
+            let mut asked = self.asked.lock().unwrap();
+            let tool_calls: Option<Vec<ToolCallRequest>> = (!*asked).then(|| {
+                [
+                    ("save_training_plan", full_plan_payload()),
+                    (READ, json!({})),
+                    (NOT_OFFERED, json!({})),
+                ]
+                .into_iter()
+                .map(|(name, arguments)| ToolCallRequest {
+                    id: format!("call-{name}"),
+                    function_name: name.to_owned(),
+                    arguments,
+                })
+                .collect()
+            });
+            *asked = true;
+            Ok(ChatResponse {
+                replay_blocks: None,
+                content: if tool_calls.is_some() {
+                    String::new()
+                } else {
+                    ANSWER.to_owned()
+                },
+                model: MODEL.to_owned(),
+                usage: None,
+                finish_reason: Some("stop".to_owned()),
+                warnings: None,
+                tool_calls,
+            })
+        }
+
+        async fn complete_stream(&self, request: &ChatRequest) -> Result<ChatStream, AppError> {
+            let response = self.complete(request).await?;
+            let chunk = StreamChunk {
+                delta: response.content,
+                is_final: true,
+                finish_reason: response.finish_reason,
+            };
+            Ok(Box::pin(stream::once(async move { Ok(chunk) })))
+        }
+
+        async fn health_check(&self) -> Result<bool, AppError> {
+            Ok(true)
+        }
+    }
+
+    /// The tools the turn offers: the save and the read, never
+    /// [`NOT_OFFERED`].
+    fn offered() -> Tool {
+        Tool {
+            function_declarations: ["save_training_plan", READ]
+                .into_iter()
+                .map(|name| {
+                    FunctionDeclaration::new(
+                        name.to_owned(),
+                        String::new(),
+                        Some(json!({ "type": "object", "properties": {} })),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// The `tool_result` rows of the walk's conversation.
+    fn tool_results(rows: &[MessageRecord]) -> Vec<&MessageRecord> {
+        rows.iter()
+            .filter(|row| row.role == "tool_result")
+            .collect()
+    }
+
+    /// A save the walk holds and a call the turn did not offer are written
+    /// in a row of their own, stamped so the replay drops it; the read their
+    /// round made is written as evidence and replays.
+    #[tokio::test]
+    async fn a_walk_refused_save_never_replays_and_its_rounds_read_does() -> Result<()> {
+        let walk = mid_walk(&OnboardingState::start(
+            Timestamp::now().to_rfc3339(),
+            GuidedFlow::Pillars,
+        ))
+        .await?;
+        let asked = athlete_says(&walk, ASK).await?;
+        let provider = ChatProvider::Custom(Arc::new(OneBatch {
+            asked: Mutex::new(false),
+            models: vec![MODEL.to_owned()],
+        }));
+        let recorder: Arc<dyn ToolMessageRecorder> = Arc::new(ChatRepoToolMessageRecorder::new(
+            Arc::clone(&walk.executor.resources.repos().chat),
+            walk.conversation_id.clone(),
+            walk.user_id.to_string(),
+            walk.tenant,
+            TurnOrigin::Athlete,
+        ));
+        let tools = offered();
+        let user_id = walk.user_id.to_string();
+        let params = ToolLoopParams {
+            provider: &provider,
+            executor: chat_turn(&walk, &asked),
+            tools: &tools,
+            model: MODEL,
+            user_id: &user_id,
+            tenant_id: walk.tenant,
+            max_iterations: 3,
+            call_recorder: None,
+            tool_message_recorder: Some(recorder),
+            temperature: None,
+            stream_sink: None,
+            mcp_servers: Vec::new(),
+        };
+
+        let result = run_tool_loop(
+            &params,
+            &mut vec![
+                ChatMessage::system("You are a test coach."),
+                ChatMessage::user(ASK),
+            ],
+        )
+        .await
+        .expect("the loop answers");
+
+        assert_eq!(result.content, ANSWER, "the model answered the batch");
+        assert_eq!(
+            result.tools_called,
+            vec![READ.to_owned()],
+            "only the read ran: the walk held the save, and the turn never offered {NOT_OFFERED}"
+        );
+        assert!(!has_plan(&walk).await?, "the walk held the save");
+
+        let rows = walk
+            .executor
+            .resources
+            .repos()
+            .chat
+            .get_messages(&walk.conversation_id, &user_id, walk.tenant)
+            .await?;
+        let results = tool_results(&rows);
+        assert_eq!(
+            results.len(),
+            2,
+            "the round is written as its evidence and, apart, its refusals: {results:?}"
+        );
+        let kept = results
+            .iter()
+            .find(|row| row.finish_reason.is_none())
+            .expect("the round's evidence is written unstamped");
+        assert!(
+            kept.content.contains(&format!("[Tool Result for {READ}]"))
+                && !kept.content.contains("save_training_plan")
+                && !kept.content.contains(NOT_OFFERED),
+            "the evidence row holds the read alone: {}",
+            kept.content
+        );
+        let refused = results
+            .iter()
+            .find(|row| {
+                row.finish_reason.as_deref() == Some(UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON)
+            })
+            .expect("the refusals are written stamped");
+        assert!(
+            refused.content.contains("profile walk")
+                && refused.content.contains(NOT_OFFERED)
+                && !refused.content.contains(READ),
+            "the refused row holds the walk's refusal and the call not offered: {}",
+            refused.content
+        );
+
+        let (replayed, _) = build_llm_messages(Some("sys"), &rows);
+        let replayed = replayed
+            .iter()
+            .map(|message| message.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !replayed.contains("profile walk"),
+            "the walk's refusal never replays into a later turn: {replayed}"
+        );
+        assert!(
+            !replayed.contains("not found"),
+            "a tool the turn did not offer never replays as missing: {replayed}"
+        );
+        assert!(
+            replayed.contains(&format!("[Tool Result for {READ}]")),
+            "the read the round made still replays: {replayed}"
+        );
+        Ok(())
+    }
 }

@@ -81,6 +81,8 @@ pub mod capabilities;
 pub mod capture_sweep;
 /// The tool declarations a chat turn sends, and their wire size (carnet#1196).
 pub mod chat_catalogue;
+/// The clean-room writer a held write is composed by (carnet#2041).
+pub mod clean_room;
 /// Which members the coach tools show the AI assistant a human coach connects (carnet#1511).
 #[cfg(feature = "tools-groups")]
 pub mod coach_assistant;
@@ -164,6 +166,8 @@ pub mod security;
 /// An athlete's recorded training days, read for the checks that score them
 #[cfg(feature = "tools-data")]
 mod session_days;
+/// Refusals the conversation's state caused, kept from replaying as facts (carnet#2041).
+pub mod state_refusal;
 /// An admin's support session through their own assistant over MCP and A2A (carnet#1511)
 pub mod support_session;
 /// Cooperative cancel flag for tool calls running behind an MCP task handle.

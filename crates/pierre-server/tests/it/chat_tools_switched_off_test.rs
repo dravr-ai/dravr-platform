@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use crate::helpers::axum_test::AxumTestRequest;
 use embacle_tool_host::ToolSurface;
+use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
 use pierre_chat_pipeline::ToolSessionTurn;
 use pierre_core::models::{ConversationTurnId, TenantId};
 use pierre_core::transport::Transport;
@@ -60,19 +61,22 @@ async fn loopback_surface(
     let bridge = HostedToolBridge::new(true, resources.mcp.tool_registry.clone(), tool_runtime);
     let conversation = common::own_conversation(resources, user_id, tenant).await;
     let surface = ai_scope::serve_over(Transport::WebApp, async {
-        bridge.turn_surface(ToolSessionTurn {
-            user_id: &user_id.to_string(),
-            tenant_id: tenant,
-            conversation_tenant_id: tenant,
-            conversation_id: &conversation,
-            turn_id: ConversationTurnId(Uuid::new_v4()),
-            turn_agent_id: None,
-            budget: 64,
-            seat: TurnSeat::Subject,
-            switched_off,
-            grant: &OAuthScope::self_grant(),
-            role: CallerRole::default(),
-        })
+        bridge.turn_surface(&TurnTools::new(
+            ToolSessionTurn {
+                user_id: &user_id.to_string(),
+                tenant_id: tenant,
+                conversation_tenant_id: tenant,
+                conversation_id: &conversation,
+                turn_id: ConversationTurnId(Uuid::new_v4()),
+                turn_agent_id: None,
+                budget: 64,
+                seat: TurnSeat::Subject,
+                switched_off,
+                grant: &OAuthScope::self_grant(),
+                role: CallerRole::default(),
+            },
+            ToolLoading::AllLoaded,
+        ))
     });
     TURN_DIRECT_MESSAGE.scope(Some(true), surface).await
 }
@@ -141,8 +145,7 @@ async fn a_tool_switched_off_for_the_user_is_on_no_chat_surface_and_another_user
     let declared_under = |switched_off: &SwitchedOff| -> Vec<String> {
         chat_catalogue::declarations(chat_catalogue::offered_schemas(
             registry,
-            TurnSeat::Subject,
-            switched_off,
+            &chat_catalogue::TurnListing::new(TurnSeat::Subject, switched_off.clone()),
             chat_catalogue::OfferedTo {
                 transport: Some(Transport::WebApp),
                 grant: &OAuthScope::self_grant(),

@@ -9,6 +9,7 @@
 
 use crate::common;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use common::{create_test_server_resources, create_test_user};
@@ -292,7 +293,7 @@ fn the_api_loop_injects_the_projected_payload_not_the_whole_envelope() {
         response: activities_envelope(30),
     }];
 
-    let added = add_function_responses_to_messages(&mut messages, &responses);
+    let added = add_function_responses_to_messages(&mut messages, &responses, &BTreeSet::new());
 
     let injected = &messages.last().unwrap().content;
     assert!(injected.contains("strava-0"), "ids reach the model");

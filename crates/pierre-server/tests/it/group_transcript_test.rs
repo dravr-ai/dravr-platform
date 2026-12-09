@@ -13,11 +13,14 @@ mod group_transcript_tests {
     use crate::helpers::axum_test::AxumTestRequest;
     use crate::helpers::offline_channel::{name_fixture_bot, OfflineSendAdapters};
     use crate::helpers::room_reads;
+    use crate::llm_usage_ledger_test::{charges_of, Charge};
     use async_trait::async_trait;
     use axum::http::StatusCode;
     use dravr_tronc::dates::Timestamp;
     use embacle::types::ToolCallRequest;
     use futures_util::stream;
+    use pierre_chat_pipeline::room_relay::reply_held_from_chat;
+    use pierre_chat_pipeline::turn_stop::{question_blocks, stop_marker};
     use pierre_contremaitre::messaging_strings::{MessagingStringsRegistry, KEY_ROOM_REPLY_HELD};
     use pierre_core::errors::AppError;
     use pierre_core::llm::{
@@ -31,20 +34,23 @@ mod group_transcript_tests {
     };
     use pierre_core::models::messaging::MessageContent;
     use pierre_core::models::{
-        AddMessageParams, CarriedRead, ConnectionType, Tenant, TenantId, User, UserStatus,
+        AddMessageParams, CarriedRead, CarriedReads, ConnectionType, ConversationRecord,
+        MessageRecord, RowPlace, Tenant, TenantId, User, UserStatus, DIVIDER_FINISH_REASON,
+        STOPPED_TURN_FINISH_REASON,
     };
     use pierre_core::transport::TransportPolicy;
     use pierre_database::backends::factory::DatabaseBackend;
     use pierre_database::backends::{
         CreateChannelLinkParams, MessagingRepository, UpsertChannelConfigParams,
     };
-    use pierre_database::repositories::SubjectThreads;
+    use pierre_database::repositories::{ReadableReads, SubjectThreads};
+    use pierre_llm::prompts::CLEAN_ROOM_WRITE_PROMPT;
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::chat::ChatRoutes;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
     use serde_json::{json, Value};
     use serial_test::serial;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -81,6 +87,23 @@ mod group_transcript_tests {
     const COACH_INAPP_POST: &str = "COACH-INAPP-POST comment va tout le monde?";
     /// The agent's reply to that, drawn on the coach's view of every member.
     const COACH_INAPP_REPLY: &str = "COACH-INAPP-REPLY: Carol a mal au genou, Alice va bien.";
+    /// The free-text write a member's turn saves on their own account.
+    const FACT_WRITE: &str = "remember_fact";
+    /// What a turn's pass 1 saves with it: drawn from the room it read.
+    const DRAWN_FROM_THE_ROOM: &str = "drawn-from-the-room";
+    /// What a clean room saves with it: composed apart from the room
+    /// (carnet#2041).
+    const COMPOSED_APART: &str = "composed-apart-from-the-room";
+
+    /// A line of the clean room's prompt with no placeholder in it: it marks
+    /// the clean room's requests (carnet#2041).
+    fn clean_room_marker() -> &'static str {
+        CLEAN_ROOM_WRITE_PROMPT
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty() && !line.contains("{{"))
+            .expect("test setup bug: the clean_room_write prompt has a line with no placeholder")
+    }
 
     /// Deterministic LLM that counts invocations and captures each request's
     /// serialized messages. Mock is test-only: the assertion point here is
@@ -101,6 +124,9 @@ mod group_transcript_tests {
         /// `get_group_member_activities`, when set; the reply follows the
         /// tool's result.
         reads_member: Arc<Mutex<Option<String>>>,
+        /// The messages whose turn saves a fact on its sender's account with
+        /// `remember_fact`, once ([`CapturingLlm::fact_call`]).
+        writes_fact_on: Arc<Mutex<Vec<String>>>,
     }
 
     impl CapturingLlm {
@@ -112,11 +138,64 @@ mod group_transcript_tests {
                 seen_requests: Arc::new(Mutex::new(Vec::new())),
                 declared: Arc::new(Mutex::new(Vec::new())),
                 reads_member: Arc::new(Mutex::new(None)),
+                writes_fact_on: Arc::new(Mutex::new(Vec::new())),
             }
         }
 
         fn member_reader(&self) -> Arc<Mutex<Option<String>>> {
             Arc::clone(&self.reads_member)
+        }
+
+        fn fact_writer(&self) -> Arc<Mutex<Vec<String>>> {
+            Arc::clone(&self.writes_fact_on)
+        }
+
+        /// A `remember_fact` call answering `request`: one that declares
+        /// it, has not called it yet, and answers a message `writes_fact_on`
+        /// names, as the person's last message. A clean room's request saves
+        /// [`COMPOSED_APART`], any other [`DRAWN_FROM_THE_ROOM`], so the fact
+        /// that lands says which composed it.
+        fn fact_call(&self, request: &ChatRequest) -> Option<Vec<ToolCallRequest>> {
+            let declares = request
+                .tools
+                .as_ref()
+                .is_some_and(|tools| tools.iter().any(|tool| tool.name == FACT_WRITE));
+            let saved = request
+                .messages
+                .iter()
+                .any(|m| m.content.contains("[Tool Result for remember_fact]"));
+            let asked =
+                request.messages.iter().rev().find(|m| {
+                    m.role == MessageRole::User && !m.content.starts_with("[Tool Result")
+                })?;
+            let writes = self
+                .writes_fact_on
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|message| asked.content.contains(message.as_str()));
+            if !declares || saved || !writes {
+                return None;
+            }
+            let clean_room = request
+                .messages
+                .iter()
+                .any(|m| m.role == MessageRole::System && m.content.contains(clean_room_marker()));
+            let object = if clean_room {
+                COMPOSED_APART
+            } else {
+                DRAWN_FROM_THE_ROOM
+            };
+            Some(vec![ToolCallRequest {
+                id: "call-fact".to_owned(),
+                function_name: FACT_WRITE.to_owned(),
+                arguments: json!({
+                    "kind": "preference",
+                    "predicate_code": "prefer",
+                    "object": object,
+                    "confidence": 0.9,
+                }),
+            }])
         }
 
         fn call_counter(&self) -> Arc<AtomicUsize> {
@@ -199,13 +278,16 @@ mod group_transcript_tests {
                 .as_ref()
                 .is_some_and(|tools| !tools.is_empty());
             let read = self.reads_member.lock().unwrap().clone();
-            let tool_calls = read.filter(|_| declares && !answered).map(|member| {
-                vec![ToolCallRequest {
-                    id: "call-member".to_owned(),
-                    function_name: "get_group_member_activities".to_owned(),
-                    arguments: json!({ "member": member }),
-                }]
-            });
+            let tool_calls = read
+                .filter(|_| declares && !answered)
+                .map(|member| {
+                    vec![ToolCallRequest {
+                        id: "call-member".to_owned(),
+                        function_name: "get_group_member_activities".to_owned(),
+                        arguments: json!({ "member": member }),
+                    }]
+                })
+                .or_else(|| self.fact_call(request));
             Ok(ChatResponse {
                 replay_blocks: None,
                 content: if tool_calls.is_some() {
@@ -1998,6 +2080,105 @@ mod group_transcript_tests {
             .any(|(_, tools)| tools.iter().any(|offered| offered == tool))
     }
 
+    /// The objects of every fact on `user`'s accounts, kept or drafted.
+    async fn facts_of(resources: &ServerContext, user: Uuid) -> Vec<String> {
+        let repos = &resources.common.repos;
+        let id = user.to_string();
+        let mut objects = Vec::new();
+        for tenant in repos.tenants.list_for_user(user).await.unwrap() {
+            let kept = repos
+                .memory
+                .list_user_facts(
+                    tenant.id,
+                    &id,
+                    None,
+                    None,
+                    50,
+                    TransportPolicy::FirstPartyOnly,
+                )
+                .await
+                .unwrap();
+            let drafts = repos
+                .memory
+                .list_draft_user_facts(tenant.id, &id, 50, TransportPolicy::FirstPartyOnly)
+                .await
+                .unwrap();
+            objects.extend(kept.into_iter().chain(drafts).map(|fact| fact.object));
+        }
+        objects
+    }
+
+    /// [`facts_of`] once a fact has landed: a group chat's turn answers
+    /// after its webhook does. None when none lands.
+    async fn facts_landed(resources: &ServerContext, user: Uuid) -> Vec<String> {
+        for _ in 0..50 {
+            let facts = facts_of(resources, user).await;
+            if !facts.is_empty() {
+                return facts;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        Vec::new()
+    }
+
+    /// The call type a clean room's `llm_usage` rows are written with: the
+    /// value persisted on each row (carnet#2041).
+    const CLEAN_ROOM_CALL_TYPE: &str = "clean_room_write";
+
+    /// The `clean_room_write` usage rows of `user`, once one has landed: a
+    /// group chat's turn answers after its webhook does. None when none lands.
+    async fn clean_room_charges(resources: &ServerContext, user: Uuid) -> Vec<Charge> {
+        let user = user.to_string();
+        for _ in 0..50 {
+            let charges: Vec<Charge> = charges_of(&resources.agent.database, &user)
+                .await
+                .into_iter()
+                .filter(|charge| charge.call_type == CLEAN_ROOM_CALL_TYPE)
+                .collect();
+            if !charges.is_empty() {
+                return charges;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        Vec::new()
+    }
+
+    /// The serialized requests that carry `message`, split into the clean
+    /// room's and the rest (carnet#2041).
+    fn requests_answering(
+        requests: &Arc<Mutex<Vec<String>>>,
+        message: &str,
+    ) -> (Vec<String>, Vec<String>) {
+        let marker = serde_json::to_string(clean_room_marker()).unwrap();
+        let marker = marker.trim_matches('"');
+        requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.contains(message))
+            .cloned()
+            .partition(|request| request.contains(marker))
+    }
+
+    /// The requests, serialized, a clean room made composing a write held on
+    /// the turn whose message was `message` (carnet#2041).
+    fn clean_rooms_answering(requests: &Arc<Mutex<Vec<String>>>, message: &str) -> Vec<String> {
+        let (rooms, _) = requests_answering(requests, message);
+        assert_ne!(
+            rooms.len(),
+            0,
+            "premise: a clean room composed the write held on the turn of {message:?}"
+        );
+        rooms
+    }
+
+    /// Whether a request the turn whose message was `message` made outside
+    /// its clean room carried `peer`'s data (carnet#2041).
+    fn pass_one_carried(requests: &Arc<Mutex<Vec<String>>>, message: &str, peer: &str) -> bool {
+        let (_, passes) = requests_answering(requests, message);
+        passes.iter().any(|request| request.contains(peer))
+    }
+
     /// The members the newest assistant row of `user`'s conversation
     /// `thread` is stored about.
     async fn reply_about(
@@ -2015,7 +2196,7 @@ mod group_transcript_tests {
             .rfind(|row| row.role == "assistant")
             .expect("the turn's reply is kept")
             .id;
-        chat.list_member_reads(thread, &user.to_string(), tenant)
+        chat.list_member_reads(thread, &user.to_string(), tenant, None)
             .await
             .unwrap()
             .into_iter()
@@ -2040,32 +2221,48 @@ mod group_transcript_tests {
     /// own-account writes, never fact extraction. Alice and Bob share with
     /// the room, Carol with the coach alone. Bob's in-app room turn carries
     /// Alice's card, and Alice's Telegram group turn Bob's: each is still
-    /// offered a write on its sender's own account, but no write that files
-    /// a fact, its reply is stored about the peer it carried, and nothing its
-    /// sender said is extracted. Once Alice stops sharing, the room no longer
-    /// reads Bob's reply that drew on her (round-10 RG1). The human coach
-    /// reads each member by the coach's consents, so the agent's reply to
-    /// their in-app room turn is stored about every member it carries.
+    /// offered a write on its sender's own account, and a write that files
+    /// a fact lands only as a clean room composes it apart from the peer
+    /// (carnet#2041), so the fact holds nothing of them; its reply is stored
+    /// about the peer it carried, and nothing its sender said is extracted.
+    /// The clean room's calls on Alice's group turn are charged under her own
+    /// tenant, never the bot's the room is stored under (carnet#2025).
+    /// Once Alice stops sharing, the room no longer reads Bob's reply that
+    /// drew on her (round-10 RG1). The human coach reads each member by the
+    /// coach's consents, so the agent's reply to their in-app room turn is
+    /// stored about every member it carries.
     #[tokio::test]
     #[serial]
-    async fn an_ordinary_members_room_turn_writes_her_own_account_but_files_no_fact() {
+    async fn an_ordinary_members_room_turn_writes_her_own_account_apart_and_extracts_nothing() {
         let mock = Arc::new(CapturingLlm::new(COACH_AGENT_REPLY));
         let calls = mock.call_counter();
         let requests = mock.request_log();
         let declared = mock.declared_log();
+        let writes_fact_on = mock.fact_writer();
         let resources = create_test_server_resources_with_llm(mock).await.unwrap();
         let scenario = build_scenario(Arc::clone(&resources)).await;
         let coach_id = seat_coach(&scenario).await;
 
+        writes_fact_on.lock().unwrap().push(BOB_MESSAGE.to_owned());
         post_in_app(&scenario, &scenario.bob_auth, BOB_MESSAGE).await;
         assert!(
             offered(&declared, BOB_MESSAGE, OWN_ACCOUNT_WRITE),
             "Bob's room turn read only what the room shares, so it may write his own account"
         );
-        for write in FREE_TEXT_WRITES {
+        assert_eq!(
+            facts_landed(&resources, scenario.bob_id).await,
+            vec![COMPOSED_APART.to_owned()],
+            "bug: Bob's room turn drew on Alice, and the fact it saved did not land only as a \
+             clean room composed it"
+        );
+        assert!(
+            pass_one_carried(&requests, BOB_MESSAGE, "Alice"),
+            "premise: Bob's room turn carried Alice's card"
+        );
+        for request in clean_rooms_answering(&requests, BOB_MESSAGE) {
             assert!(
-                !offered(&declared, BOB_MESSAGE, write),
-                "bug: Bob's room turn drew on Alice and was offered {write}, which files free text"
+                !request.contains("Alice"),
+                "bug: the clean room composing Bob's fact read Alice: {request}"
             );
         }
         let bob_room = room_of(&scenario, &scenario.bob_auth).await;
@@ -2165,6 +2362,7 @@ mod group_transcript_tests {
         );
 
         let alice_says = "Alice: j'ai couru 12 km ce matin";
+        writes_fact_on.lock().unwrap().push(alice_says.to_owned());
         let calls_before = calls.load(Ordering::SeqCst);
         let status =
             post_group_message(&scenario, 7401, addressed_message(41, 42, alice_says)).await;
@@ -2177,12 +2375,40 @@ mod group_transcript_tests {
             offered(&declared, alice_says, OWN_ACCOUNT_WRITE),
             "Alice's group turn read only what the room shares, so it may write her own account"
         );
-        for write in FREE_TEXT_WRITES {
+        assert_eq!(
+            facts_landed(&resources, scenario.alice_id).await,
+            vec![COMPOSED_APART.to_owned()],
+            "bug: Alice's group turn drew on Bob, and the fact it saved did not land only as a \
+             clean room composed it"
+        );
+        assert!(
+            pass_one_carried(&requests, alice_says, BOB_MESSAGE),
+            "premise: Alice's group turn carried Bob's words"
+        );
+        for request in clean_rooms_answering(&requests, alice_says) {
             assert!(
-                !offered(&declared, alice_says, write),
-                "bug: Alice's group turn drew on Bob and was offered {write}, which files free text"
+                !request.contains(BOB_MESSAGE),
+                "bug: the clean room composing Alice's fact read Bob's words: {request}"
             );
         }
+        assert_ne!(
+            scenario.alice_tenant, scenario.bot_tenant,
+            "test setup bug: the room is stored under the bot's tenant, apart from Alice's own"
+        );
+        let charged = clean_room_charges(&resources, scenario.alice_id).await;
+        assert_ne!(
+            charged.len(),
+            0,
+            "premise: the clean room composing Alice's fact wrote its usage rows"
+        );
+        let alice_tenant = scenario.alice_tenant.to_string();
+        assert!(
+            charged
+                .iter()
+                .all(|charge| charge.tenant_id == alice_tenant),
+            "bug: the clean room's calls on Alice's group turn were charged under the bot's \
+             tenant, not her own: {charged:?}"
+        );
         assert!(
             !wait_for_extraction(&resources, &requests, alice_says).await,
             "bug: what Alice said beside Bob's words was extracted"
@@ -2202,14 +2428,24 @@ mod group_transcript_tests {
     /// Mark chat row `id` as written before a row's audience was recorded
     /// (migration 20261124130000): a legacy row, whose reads no one can know.
     async fn written_before_rows_were_recorded(res: &ServerContext, id: &str) {
-        const SQL: &str = "UPDATE chat_messages SET audience_recorded = FALSE WHERE id = $1";
+        restamp(
+            res,
+            "UPDATE chat_messages SET audience_recorded = FALSE WHERE id = $1",
+            id,
+        )
+        .await;
+    }
+
+    /// Run the one-row update `sql` on chat row `id`, as no writer of today
+    /// would.
+    async fn restamp(res: &ServerContext, sql: &'static str, id: &str) {
         match res.agent.database.backend() {
             DatabaseBackend::SQLite(db) => {
-                sqlx::query(SQL).bind(id).execute(db.pool()).await.unwrap();
+                sqlx::query(sql).bind(id).execute(db.pool()).await.unwrap();
             }
             #[cfg(feature = "postgresql")]
             DatabaseBackend::PostgreSQL(db) => {
-                sqlx::query(SQL).bind(id).execute(db.pool()).await.unwrap();
+                sqlx::query(sql).bind(id).execute(db.pool()).await.unwrap();
             }
         }
     }
@@ -2223,6 +2459,19 @@ mod group_transcript_tests {
         tenant: TenantId,
         content: &str,
     ) {
+        legacy_row_about(res, (conversation, user, tenant), content, None).await;
+    }
+
+    /// Write `content` as an agent row of `user`'s `conversation` naming
+    /// `about`, as a turn that read exactly one member did before rows
+    /// carried their reads, then mark it legacy. The row.
+    async fn legacy_row_about(
+        res: &ServerContext,
+        (conversation, user, tenant): (&str, Uuid, TenantId),
+        content: &str,
+        about: Option<Uuid>,
+    ) -> MessageRecord {
+        sleep(Duration::from_millis(5)).await;
         let row = res
             .common
             .repos
@@ -2240,7 +2489,7 @@ mod group_transcript_tests {
                 content_blocks: None,
                 transport_policy: TransportPolicy::AnyTransport,
                 channel_type: Some("web"),
-                about_user_id: None,
+                about_user_id: about,
                 turn_attempted_write: None,
                 answered_by: None,
                 ai_consent_sources: &[],
@@ -2248,6 +2497,7 @@ mod group_transcript_tests {
             .await
             .unwrap();
         written_before_rows_were_recorded(res, &row.id).await;
+        row
     }
 
     /// The tenant of `user`'s tenants that holds `conversation` for them.
@@ -2788,7 +3038,7 @@ mod group_transcript_tests {
             .collect();
         assert_eq!(replies.len(), 2, "both replies are kept in the app");
         let reads = chat
-            .list_member_reads(&thread, &coach_id.to_string(), scenario.bot_tenant)
+            .list_member_reads(&thread, &coach_id.to_string(), scenario.bot_tenant, None)
             .await
             .unwrap();
         let about = |reply: &str| -> BTreeSet<Uuid> {
@@ -2991,7 +3241,7 @@ mod group_transcript_tests {
             .expect("the posted reply is kept")
             .id;
         let about: BTreeSet<Uuid> = chat
-            .list_member_reads(&thread, &coach_id.to_string(), scenario.bot_tenant)
+            .list_member_reads(&thread, &coach_id.to_string(), scenario.bot_tenant, None)
             .await
             .unwrap()
             .into_iter()
@@ -3004,5 +3254,698 @@ mod group_transcript_tests {
             "the human coach reads members wider than the room does, so the card the message \
              names and the member the room words quote both count (carnet#1511 design call 12)"
         );
+    }
+
+    /// One row of `author`'s in `conversation`, carrying `carried`.
+    async fn row_of(
+        resources: &ServerContext,
+        conversation: &str,
+        author: Uuid,
+        tenant: TenantId,
+        (role, content, finish_reason): (&str, &str, Option<&str>),
+        carried: &CarriedReads,
+    ) -> MessageRecord {
+        stored_row(
+            resources,
+            (conversation, author, tenant),
+            (role, content, finish_reason, None),
+            carried,
+        )
+        .await
+    }
+
+    /// [`row_of`], storing the markers `blocks` beside it: a question's
+    /// author, a stopped notice's question.
+    async fn stored_row(
+        resources: &ServerContext,
+        (conversation, author, tenant): (&str, Uuid, TenantId),
+        (role, content, finish_reason, blocks): (&str, &str, Option<&str>, Option<&str>),
+        carried: &CarriedReads,
+    ) -> MessageRecord {
+        sleep(Duration::from_millis(5)).await;
+        resources
+            .common
+            .repos
+            .chat
+            .add_message_about(
+                &AddMessageParams {
+                    tenant_id: tenant,
+                    conversation_id: conversation,
+                    user_id: &author.to_string(),
+                    role,
+                    content,
+                    token_count: None,
+                    finish_reason,
+                    prompt_tokens: None,
+                    model: None,
+                    content_blocks: blocks,
+                    transport_policy: TransportPolicy::AnyTransport,
+                    channel_type: Some("web"),
+                    about_user_id: None,
+                    turn_attempted_write: None,
+                    answered_by: None,
+                    ai_consent_sources: &[],
+                },
+                carried,
+            )
+            .await
+            .unwrap()
+    }
+
+    /// The coach's room conversation, with what the two tests below plant in
+    /// it: a reply carrying the coach's read of Carol, who shares with the
+    /// coach alone, a plain reply after it, a divider, and a reply after
+    /// that.
+    struct PlantedRoom {
+        conversation: ConversationRecord,
+        coach: Uuid,
+        tenant: TenantId,
+        question: MessageRecord,
+        about_carol: MessageRecord,
+        plain: MessageRecord,
+        after_divider: MessageRecord,
+    }
+
+    async fn planted_room(scenario: &Scenario) -> PlantedRoom {
+        let resources = &scenario.resources;
+        let coach = seat_coach(scenario).await;
+        let room = room_of(scenario, &bearer_for(resources, coach).await).await;
+        let tenant = tenant_of(resources, &room, coach).await;
+        let carol = CarriedReads::made_here([CarriedRead::coach(
+            scenario.carol_id,
+            scenario.group_id,
+            coach,
+        )]);
+        let none = CarriedReads::default();
+        let question = row_of(
+            resources,
+            &room,
+            coach,
+            tenant,
+            ("user", "How is the squad?", None),
+            &none,
+        )
+        .await;
+        let about_carol = row_of(
+            resources,
+            &room,
+            coach,
+            tenant,
+            ("assistant", "Carol's week was heavy.", None),
+            &carol,
+        )
+        .await;
+        let plain = row_of(
+            resources,
+            &room,
+            coach,
+            tenant,
+            ("assistant", "The squad rides on Saturday.", None),
+            &none,
+        )
+        .await;
+        row_of(
+            resources,
+            &room,
+            coach,
+            tenant,
+            ("system", "", Some(DIVIDER_FINISH_REASON)),
+            &none,
+        )
+        .await;
+        let after_divider = row_of(
+            resources,
+            &room,
+            coach,
+            tenant,
+            ("assistant", "A new topic starts here.", None),
+            &none,
+        )
+        .await;
+        let conversation = resources
+            .common
+            .repos
+            .chat
+            .get_conversation(&room, &coach.to_string(), tenant)
+            .await
+            .unwrap()
+            .expect("the coach's room conversation");
+        PlantedRoom {
+            conversation,
+            coach,
+            tenant,
+            question,
+            about_carol,
+            plain,
+            after_divider,
+        }
+    }
+
+    /// carnet#2041: whether a reply is kept from its group chat is decided by
+    /// the reads the reply itself was stored with, whatever the replay window
+    /// holds when it is delivered: a reply drawn on Carol, who shares with the
+    /// coach alone, stays in the app though a divider followed it, and a reply
+    /// that read no one is posted.
+    #[tokio::test]
+    #[serial]
+    async fn a_room_reply_is_held_by_its_own_reads_whatever_followed_it() {
+        let mock = Arc::new(CapturingLlm::new(COACH_AGENT_REPLY));
+        let resources = create_test_server_resources_with_llm(mock).await.unwrap();
+        let scenario = build_scenario(Arc::clone(&resources)).await;
+        let planted = planted_room(&scenario).await;
+        let ctx = resources.chat_pipeline_context();
+        for (reply, held, why) in [
+            (
+                &planted.about_carol,
+                true,
+                "bug: a reply drawn on a member who shares with the coach alone was posted to \
+                 the group chat once a divider followed it",
+            ),
+            (&planted.plain, false, "a reply that read no one is posted"),
+            (
+                &planted.after_divider,
+                false,
+                "a reply after the divider that read no one is posted",
+            ),
+        ] {
+            assert_eq!(
+                reply_held_from_chat(&ctx, &planted.conversation, planted.coach, &reply.id, None)
+                    .await,
+                held,
+                "{why}"
+            );
+        }
+    }
+
+    /// carnet#2041 leaves the screen rule as carnet#1422 made it: a reader who
+    /// may not read Carol is not served the row carrying her read, nor any
+    /// platform row after it in its topic, which may restate it; the coach's
+    /// own question before it and the rows after the next divider are
+    /// served. A reader who may read her is served every row.
+    #[tokio::test]
+    #[serial]
+    async fn the_screen_withholds_every_later_platform_row_of_the_topic_as_before() {
+        let mock = Arc::new(CapturingLlm::new(COACH_AGENT_REPLY));
+        let resources = create_test_server_resources_with_llm(mock).await.unwrap();
+        let scenario = build_scenario(Arc::clone(&resources)).await;
+        let planted = planted_room(&scenario).await;
+        let carol_key =
+            CarriedRead::coach(scenario.carol_id, scenario.group_id, planted.coach).key();
+        let served = |keys: Vec<String>| {
+            let resources = Arc::clone(&resources);
+            let (conversation, coach, tenant) = (
+                planted.conversation.id.clone(),
+                planted.coach.to_string(),
+                planted.tenant,
+            );
+            async move {
+                resources
+                    .common
+                    .repos
+                    .chat
+                    .get_readable_messages(
+                        &conversation,
+                        &coach,
+                        tenant,
+                        ReadableReads {
+                            keys: &keys,
+                            author: None,
+                        },
+                    )
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|row| row.id)
+                    .collect::<BTreeSet<_>>()
+            }
+        };
+
+        let withheld_from = served(Vec::new()).await;
+        for (row, why) in [
+            (
+                &planted.question,
+                "the coach's own question before the read",
+            ),
+            (&planted.after_divider, "a row after the next divider"),
+        ] {
+            assert!(withheld_from.contains(&row.id), "{why} is served");
+        }
+        for (row, why) in [
+            (&planted.about_carol, "the row carrying the read"),
+            (&planted.plain, "a later platform row of the topic"),
+        ] {
+            assert!(
+                !withheld_from.contains(&row.id),
+                "bug: {why} was served to a reader who may not read Carol"
+            );
+        }
+
+        let reads_carol = served(vec![carol_key]).await;
+        for row in [
+            &planted.question,
+            &planted.about_carol,
+            &planted.plain,
+            &planted.after_divider,
+        ] {
+            assert!(
+                reads_carol.contains(&row.id),
+                "a reader who may read Carol is served every row"
+            );
+        }
+    }
+
+    /// Where `row` stands in its conversation.
+    fn place_of(row: &MessageRecord) -> RowPlace {
+        RowPlace {
+            at: Timestamp::parse_from_rfc3339(&row.created_at)
+                .expect("test setup bug: a stored row's time parses"),
+            id: row.id.clone(),
+        }
+    }
+
+    /// The ids of the rows of `coach`'s `conversation` served on the screen
+    /// of a reader who may read the `keys` reads.
+    async fn served_to(
+        resources: &ServerContext,
+        (conversation, coach, tenant): (&str, Uuid, TenantId),
+        keys: &[String],
+    ) -> BTreeSet<String> {
+        resources
+            .common
+            .repos
+            .chat
+            .get_readable_messages(
+                conversation,
+                &coach.to_string(),
+                tenant,
+                ReadableReads { keys, author: None },
+            )
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.id)
+            .collect()
+    }
+
+    /// The coach's room conversation and the tenant it is filed under.
+    async fn coach_room(scenario: &Scenario, coach: Uuid) -> (String, TenantId) {
+        let resources = &scenario.resources;
+        let room = room_of(scenario, &bearer_for(resources, coach).await).await;
+        let tenant = tenant_of(resources, &room, coach).await;
+        (room, tenant)
+    }
+
+    /// carnet#2041: a room reply carrying an unknown mark is kept from the
+    /// group chat. The coach's room thread holds rows from before read
+    /// records: one naming Carol, so call 36's predicate holds for the
+    /// coach, and one naming no one, which may have drawn on anyone. A reply
+    /// whose turn replayed that row carries its mark on; one an older binary
+    /// wrote after it, which recorded no mark, carries one by the
+    /// transitional rule. No reader's rule admits a mark, so both stay in the
+    /// app. A reply written since that replayed nothing of it is posted.
+    #[tokio::test]
+    #[serial]
+    async fn a_room_reply_carrying_an_unknown_mark_is_held_from_the_group_chat() {
+        let mock = Arc::new(CapturingLlm::new(COACH_AGENT_REPLY));
+        let resources = create_test_server_resources_with_llm(mock).await.unwrap();
+        let scenario = build_scenario(Arc::clone(&resources)).await;
+        let coach = seat_coach(&scenario).await;
+        let (room, tenant) = coach_room(&scenario, coach).await;
+        let thread = (room.as_str(), coach, tenant);
+        legacy_row_about(
+            &resources,
+            thread,
+            "legacy-about: Carol's knee is better",
+            Some(scenario.carol_id),
+        )
+        .await;
+        let unnamed = legacy_row_about(
+            &resources,
+            thread,
+            "legacy-unnamed: the squad rode well",
+            None,
+        )
+        .await;
+        let none = CarriedReads::default();
+        let pre_migration = row_of(
+            &resources,
+            &room,
+            coach,
+            tenant,
+            (
+                "assistant",
+                "pre-migration: the long ride moved to Sunday",
+                None,
+            ),
+            &none,
+        )
+        .await;
+        restamp(
+            &resources,
+            "UPDATE chat_messages SET unknown_recorded = FALSE WHERE id = $1",
+            &pre_migration.id,
+        )
+        .await;
+        let marked = row_of(
+            &resources,
+            &room,
+            coach,
+            tenant,
+            ("assistant", "marked: the squad's volume rose", None),
+            &CarriedReads::replayed(
+                Vec::<CarriedRead>::new(),
+                BTreeMap::new(),
+                Some(place_of(&unnamed)),
+            ),
+        )
+        .await;
+        let since = row_of(
+            &resources,
+            &room,
+            coach,
+            tenant,
+            ("assistant", "since: Saturday's ride starts at nine", None),
+            &none,
+        )
+        .await;
+        let conversation = resources
+            .common
+            .repos
+            .chat
+            .get_conversation(&room, &coach.to_string(), tenant)
+            .await
+            .unwrap()
+            .expect("the coach's room conversation");
+        let ctx = resources.chat_pipeline_context();
+
+        for (reply, held, why) in [
+            (
+                &marked,
+                true,
+                "bug: a reply carrying the unknown mark its turn recorded was posted to the \
+                 group chat",
+            ),
+            (
+                &pre_migration,
+                true,
+                "bug: a reply an older binary wrote after a legacy row naming no one was posted \
+                 to the group chat",
+            ),
+            (
+                &since,
+                false,
+                "a reply written since that carries no mark is posted",
+            ),
+        ] {
+            assert_eq!(
+                reply_held_from_chat(&ctx, &conversation, coach, &reply.id, None).await,
+                held,
+                "{why}"
+            );
+        }
+    }
+
+    /// carnet#2041 v5: a stopped or an interrupted turn's tool rows carry the
+    /// reads their rounds made, so the screen decides them as it decides any
+    /// row, by carnet#1422's rule, unchanged. In the coach's room thread, a
+    /// turn the coach stopped and, after a divider, a turn that was
+    /// interrupted each read Carol in a tool round and closed with a notice,
+    /// never a reply. A reader who may not read Carol is served neither
+    /// turn's tool rows, the stopped turn's round after its notice included,
+    /// nor the notices, platform rows after a read in their topic; the
+    /// coach's two questions and a row after the next divider are served. A
+    /// reader who may read Carol is served every row.
+    #[tokio::test]
+    #[serial]
+    async fn a_stopped_or_interrupted_turns_tool_rows_are_withheld_on_the_screen() {
+        let mock = Arc::new(CapturingLlm::new(COACH_AGENT_REPLY));
+        let resources = create_test_server_resources_with_llm(mock).await.unwrap();
+        let scenario = build_scenario(Arc::clone(&resources)).await;
+        let coach = seat_coach(&scenario).await;
+        let (room, tenant) = coach_room(&scenario, coach).await;
+        let thread = (room.as_str(), coach, tenant);
+        let carol_read = CarriedRead::coach(scenario.carol_id, scenario.group_id, coach);
+        let carol = CarriedReads::made_here([carol_read.clone()]);
+        let none = CarriedReads::default();
+        let asked_by_coach = question_blocks(&coach.to_string(), None);
+        let asked = asked_by_coach.as_deref();
+        let unmarked = |role, content| (role, content, None, None);
+
+        let stopped_ask = stored_row(
+            &resources,
+            thread,
+            ("user", "stopped-ask: how is the squad?", None, asked),
+            &none,
+        )
+        .await;
+        let stopped_call = stored_row(
+            &resources,
+            thread,
+            unmarked("tool_call", "stopped-call: reading Carol's week"),
+            &carol,
+        )
+        .await;
+        let stopped_result = stored_row(
+            &resources,
+            thread,
+            unmarked("tool_result", "stopped-result: Carol rode three times"),
+            &carol,
+        )
+        .await;
+        let closes = stop_marker(&stopped_ask.id);
+        let stop_notice = stored_row(
+            &resources,
+            thread,
+            (
+                "assistant",
+                "Reply stopped.",
+                Some(STOPPED_TURN_FINISH_REASON),
+                closes.as_deref(),
+            ),
+            &none,
+        )
+        .await;
+        let late_result = stored_row(
+            &resources,
+            thread,
+            unmarked("tool_result", "stopped-late-result: Carol's knee held up"),
+            &carol,
+        )
+        .await;
+        stored_row(
+            &resources,
+            thread,
+            ("system", "", Some(DIVIDER_FINISH_REASON), None),
+            &none,
+        )
+        .await;
+        let interrupted_ask = stored_row(
+            &resources,
+            thread,
+            (
+                "user",
+                "interrupted-ask: and Carol's recovery?",
+                None,
+                asked,
+            ),
+            &none,
+        )
+        .await;
+        let interrupted_call = stored_row(
+            &resources,
+            thread,
+            unmarked("tool_call", "interrupted-call: reading Carol's sleep"),
+            &carol,
+        )
+        .await;
+        let interrupted_result = stored_row(
+            &resources,
+            thread,
+            unmarked("tool_result", "interrupted-result: Carol slept five hours"),
+            &carol,
+        )
+        .await;
+        let interrupted_notice = stored_row(
+            &resources,
+            thread,
+            (
+                "assistant",
+                "The reply was interrupted.",
+                Some("interrupted"),
+                None,
+            ),
+            &none,
+        )
+        .await;
+        stored_row(
+            &resources,
+            thread,
+            ("system", "", Some(DIVIDER_FINISH_REASON), None),
+            &none,
+        )
+        .await;
+        let after = stored_row(
+            &resources,
+            thread,
+            unmarked("assistant", "A new topic starts here."),
+            &none,
+        )
+        .await;
+
+        let withheld_from = served_to(&resources, thread, &[]).await;
+        for (row, why) in [
+            (&stopped_ask, "the coach's question to the stopped turn"),
+            (
+                &interrupted_ask,
+                "the coach's question to the interrupted turn",
+            ),
+            (&after, "a row after the next divider"),
+        ] {
+            assert!(withheld_from.contains(&row.id), "{why} is served");
+        }
+        for (row, why) in [
+            (&stopped_call, "the stopped turn's tool call"),
+            (&stopped_result, "the stopped turn's tool result"),
+            (
+                &stop_notice,
+                "the stop notice, a platform row after the read",
+            ),
+            (
+                &late_result,
+                "the stopped turn's tool result written after its notice",
+            ),
+            (&interrupted_call, "the interrupted turn's tool call"),
+            (&interrupted_result, "the interrupted turn's tool result"),
+            (
+                &interrupted_notice,
+                "the interrupted notice, a platform row after the read",
+            ),
+        ] {
+            assert!(
+                !withheld_from.contains(&row.id),
+                "bug: {why} was served to a reader who may not read Carol"
+            );
+        }
+
+        let reads_carol = served_to(&resources, thread, &[carol_read.key()]).await;
+        for row in [
+            &stopped_ask,
+            &stopped_call,
+            &stopped_result,
+            &stop_notice,
+            &late_result,
+            &interrupted_ask,
+            &interrupted_call,
+            &interrupted_result,
+            &interrupted_notice,
+            &after,
+        ] {
+            assert!(
+                reads_carol.contains(&row.id),
+                "a reader who may read Carol is served every row: {}",
+                row.content
+            );
+        }
+    }
+
+    /// carnet#2041 slice D: every tool row records its turn's reads, those
+    /// it replayed among them. The coach's room thread holds a reply drawn on
+    /// Carol, who shares with the coach alone. The coach's next turn there
+    /// names Alice, so it shows her card alone and reads her by name, and it
+    /// replays the reply about Carol. Each of its tool rows carries Carol's
+    /// read from the reply it began at, though the turn never read her
+    /// itself, so wherever one row is decided alone it is held by her; and a
+    /// reader who may read every read of the thread but Carol's, as a room
+    /// member may, is served none of them. The coach is served them.
+    #[tokio::test]
+    #[serial]
+    async fn a_room_member_never_sees_a_tool_row_restating_a_replayed_coach_only_read() {
+        const ASKS_ABOUT_ALICE: &str = "Et Alice, elle a roule cette semaine?";
+        let mock = Arc::new(CapturingLlm::new(COACH_AGENT_REPLY));
+        let reads_member = mock.member_reader();
+        let resources = create_test_server_resources_with_llm(mock).await.unwrap();
+        let scenario = build_scenario(Arc::clone(&resources)).await;
+        let coach = seat_coach(&scenario).await;
+        let (room, tenant) = coach_room(&scenario, coach).await;
+        let thread = (room.as_str(), coach, tenant);
+        let carol = CarriedRead::coach(scenario.carol_id, scenario.group_id, coach);
+        let about_carol = row_of(
+            &resources,
+            &room,
+            coach,
+            tenant,
+            ("assistant", "Carol's week was heavy.", None),
+            &CarriedReads::made_here([carol.clone()]),
+        )
+        .await;
+
+        *reads_member.lock().unwrap() = Some("Alice".to_owned());
+        post_in_app(
+            &scenario,
+            &bearer_for(&resources, coach).await,
+            ASKS_ABOUT_ALICE,
+        )
+        .await;
+
+        let chat = &resources.common.repos.chat;
+        let reader = coach.to_string();
+        let rows = chat.get_messages(&room, &reader, tenant).await.unwrap();
+        let asked = rows
+            .iter()
+            .position(|row| row.role == "user" && row.content.contains(ASKS_ABOUT_ALICE))
+            .expect("the coach's question is stored");
+        let tool_rows: Vec<&MessageRecord> = rows[asked..]
+            .iter()
+            .filter(|row| row.role == "tool_call" || row.role == "tool_result")
+            .collect();
+        assert_ne!(
+            tool_rows.len(),
+            0,
+            "premise: the turn's read of Alice wrote its tool rows"
+        );
+        let reads = chat
+            .list_member_reads(&room, &reader, tenant, None)
+            .await
+            .unwrap();
+        for row in &tool_rows {
+            assert!(
+                reads.iter().any(|read| {
+                    read.message_id == row.id
+                        && read.key == carol.key()
+                        && read
+                            .origin
+                            .as_ref()
+                            .is_some_and(|origin| origin.id == about_carol.id)
+                }),
+                "bug: a tool row of a turn that replayed the reply about Carol does not carry \
+                 her read from that reply: {}",
+                row.content
+            );
+        }
+
+        let every_key = chat
+            .list_thread_read_keys(&room, &reader, tenant)
+            .await
+            .unwrap();
+        let but_carol: Vec<String> = every_key
+            .iter()
+            .filter(|key| **key != carol.key())
+            .cloned()
+            .collect();
+        let member_served = served_to(&resources, thread, &but_carol).await;
+        let coach_served = served_to(&resources, thread, &every_key).await;
+        for row in &tool_rows {
+            assert!(
+                !member_served.contains(&row.id),
+                "bug: a reader who may not read Carol was served a tool row restating her \
+                 replayed read: {}",
+                row.content
+            );
+            assert!(
+                coach_served.contains(&row.id),
+                "the coach, who may read Carol, is served the tool row: {}",
+                row.content
+            );
+        }
     }
 }

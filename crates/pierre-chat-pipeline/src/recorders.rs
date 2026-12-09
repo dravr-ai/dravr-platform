@@ -24,7 +24,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use pierre_core::models::{
-    AddMessageParams, CarriedRead, TenantId, TurnOrigin, NOTICE_FINISH_REASON,
+    AddMessageParams, CarriedReads, TenantId, TurnOrigin, NOTICE_FINISH_REASON,
+    UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON,
 };
 use pierre_core::transport::TransportPolicy;
 use pierre_database::repositories::ChatRepository;
@@ -46,6 +47,10 @@ pub(crate) const CAPABILITY_REASK_CALL_TYPE: &str = "reask_capability_recovery";
 /// "no tool" answer given before the agent saw its whole tool list
 /// (carnet#2041).
 pub(crate) const CAPABILITY_RETRY_CALL_TYPE: &str = "reask_capability_retry";
+
+/// `call_type` of each call of a clean room composing a write its turn's
+/// reads of other members held (carnet#2041).
+pub(crate) const CLEAN_ROOM_WRITE_CALL_TYPE: &str = "clean_room_write";
 
 /// `call_type` of the fact check that lists a reply's unsupported claims
 /// about a named group peer.
@@ -94,8 +99,15 @@ pub(crate) fn usage_sink(ctx: &ChatPipelineContext) -> LlmUsageSink {
 /// withheld post writes nothing to the athlete's thread — not even the tool
 /// preamble that led up to it (carnet#831).
 ///
-/// A round's rows name the one group member it read, if any; a round that
-/// read several is not kept (carnet#1174).
+/// A round's rows carry every read the turn made so far, the round's own and
+/// the ones it replayed, each with where it began, and the unknown mark the
+/// turn replayed (carnet#1174, carnet#2041): a row restating any of them
+/// holds and is withheld by it like the reply.
+///
+/// The results of a round's calls the conversation's state refused are
+/// written in a `tool_result` row of their own, stamped
+/// [`UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON`] so no later turn replays a
+/// refusal true only of this one (carnet#2041).
 #[derive(Debug)]
 pub struct ChatRepoToolMessageRecorder {
     rows: ToolRoundRows,
@@ -152,14 +164,19 @@ impl ChatRepoToolMessageRecorder {
 #[async_trait]
 impl ToolMessageRecorder for ChatRepoToolMessageRecorder {
     async fn record(&self, record: ToolRoundRecord) {
-        // A round's rows carry every member read it made, with how it was
-        // made, so a member who withdraws or deletes their account takes them
-        // out of every later prompt (carnet#1174, carnet#1511 call 19).
-        // Stamped here, inside the turn's provenance: a held write runs
-        // outside what the round was derived from.
+        // A round's rows carry every member read the turn made so far, the
+        // round's and the replayed ones, with how each was made and where it
+        // began, so a member who withdraws or deletes their account takes
+        // them out of every later prompt, and a row whose read began outside
+        // the replay window replays no more (carnet#1174, carnet#1511 call
+        // 19, carnet#2041). Stamped here, inside the turn's provenance: a
+        // held write runs outside what the round was derived from.
         let stamp = RoundStamp {
             transport_policy: ai_scope::derived_policy(),
             ai_consent_sources: ai_scope::derived_consent_sources(),
+            carried: ai_scope::current_provenance()
+                .map_or_default(|provenance| provenance.carried())
+                .including(record.members_read.iter().cloned()),
         };
         if let Some(held) = &self.held {
             held.lock()
@@ -178,6 +195,9 @@ struct RoundStamp {
     transport_policy: TransportPolicy,
     /// The AI-consent keys of what the turn served so far (carnet#1157).
     ai_consent_sources: Vec<String>,
+    /// The reads the turn made so far, the round's own among them, with
+    /// their origins and the turn's unknown mark (carnet#2041).
+    carried: CarriedReads,
 }
 
 /// Where a turn's tool rounds are written: one conversation, as one athlete.
@@ -200,7 +220,9 @@ impl fmt::Debug for ToolRoundRows {
 
 impl ToolRoundRows {
     /// Write `record` as its `tool_call` and `tool_result` rows, both stamped
-    /// `finish_reason` (a notice's, or none).
+    /// `finish_reason` (a notice's, or none), and the results of its calls
+    /// the conversation's state refused as a `tool_result` row of their own,
+    /// stamped so it never replays (carnet#2041).
     async fn write(
         &self,
         record: &ToolRoundRecord,
@@ -216,55 +238,64 @@ impl ToolRoundRows {
         // pure scaffolding reduces to empty and is skipped.
         let assistant_text = chat_tool_loop::strip_simulation_artifacts(&record.assistant_text);
         let tool_result_text = chat_tool_loop::strip_simulation_artifacts(&record.tool_result_text);
-        // Every read the round made, on both of its rows (carnet#1174,
-        // carnet#1511 call 19), in each row's own transaction.
-        let carried: Vec<CarriedRead> = record.members_read.iter().cloned().collect();
-        if !assistant_text.is_empty() {
-            let params = AddMessageParams {
-                tenant_id: self.tenant_id,
-                conversation_id: &self.conversation_id,
-                user_id: &self.user_id,
-                role: "tool_call",
-                content: &assistant_text,
-                token_count: None,
-                finish_reason,
-                prompt_tokens: None,
-                model: None,
-                content_blocks: None,
-                transport_policy: stamp.transport_policy,
-                channel_type: None,
-                about_user_id: None,
-                turn_attempted_write: None,
-                answered_by: None,
-                ai_consent_sources: &stamp.ai_consent_sources,
-            };
-            if let Err(e) = self.chat.add_message_about(&params, &carried).await {
-                warn!("Failed to persist tool_call message: {e}");
-                return;
-            }
+        let refused_text = chat_tool_loop::strip_simulation_artifacts(&record.refused_result_text);
+        // Every read the turn made by then, on each of the round's rows
+        // (carnet#1174, carnet#1511 call 19, carnet#2041), in each row's own
+        // transaction: a refused call's row carries them too, failing closed.
+        if !self
+            .add(stamp, ("tool_call", assistant_text.as_str()), finish_reason)
+            .await
+        {
+            return;
         }
-        if !tool_result_text.is_empty() {
-            let params = AddMessageParams {
-                tenant_id: self.tenant_id,
-                conversation_id: &self.conversation_id,
-                user_id: &self.user_id,
-                role: "tool_result",
-                content: &tool_result_text,
-                token_count: None,
-                finish_reason,
-                prompt_tokens: None,
-                model: None,
-                content_blocks: None,
-                transport_policy: stamp.transport_policy,
-                channel_type: None,
-                about_user_id: None,
-                turn_attempted_write: None,
-                answered_by: None,
-                ai_consent_sources: &stamp.ai_consent_sources,
-            };
-            if let Err(e) = self.chat.add_message_about(&params, &carried).await {
-                warn!("Failed to persist tool_result message: {e}");
-            }
+        self.add(
+            stamp,
+            ("tool_result", tool_result_text.as_str()),
+            finish_reason,
+        )
+        .await;
+        self.add(
+            stamp,
+            ("tool_result", refused_text.as_str()),
+            Some(UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON),
+        )
+        .await;
+    }
+
+    /// Write one of a round's rows, `content` as `role`, stamped
+    /// `finish_reason` and carrying the round's reads; nothing when `content`
+    /// is empty. `false` when the write failed.
+    async fn add(
+        &self,
+        stamp: &RoundStamp,
+        (role, content): (&str, &str),
+        finish_reason: Option<&str>,
+    ) -> bool {
+        if content.is_empty() {
+            return true;
         }
+        let params = AddMessageParams {
+            tenant_id: self.tenant_id,
+            conversation_id: &self.conversation_id,
+            user_id: &self.user_id,
+            role,
+            content,
+            token_count: None,
+            finish_reason,
+            prompt_tokens: None,
+            model: None,
+            content_blocks: None,
+            transport_policy: stamp.transport_policy,
+            channel_type: None,
+            about_user_id: None,
+            turn_attempted_write: None,
+            answered_by: None,
+            ai_consent_sources: &stamp.ai_consent_sources,
+        };
+        if let Err(e) = self.chat.add_message_about(&params, &stamp.carried).await {
+            warn!("Failed to persist {role} message: {e}");
+            return false;
+        }
+        true
     }
 }

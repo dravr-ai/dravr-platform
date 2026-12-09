@@ -28,8 +28,10 @@
 //! (`carried_read_key!`), so a statement tests only whether a link row's key
 //! is one the rule admitted, never the rule itself.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use dravr_tronc::dates::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -398,9 +400,225 @@ const fn class_of_rank(rank: u8) -> &'static str {
     }
 }
 
+/// A row's place in its conversation: when it was written, then its id.
+///
+/// It is the order every statement reads a conversation in (`created_at, id`),
+/// and what a read's origin and the replay window's edge are compared by
+/// (carnet#2041).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RowPlace {
+    /// When the row was written.
+    pub at: Timestamp,
+    /// The row.
+    pub id: String,
+}
+
+/// What a row written from a turn carries beside its content (carnet#2041).
+///
+/// Every member read the turn made so far, each read the turn replayed from
+/// an earlier row with its origin: the place of the row where it was first
+/// made. A read the turn made itself has no origin, its origin being the row
+/// written. Beside them, the origin of the oldest unknown mark the turn
+/// replayed (carnet#1511 call 36's unknown member): a legacy row whose reads
+/// no row names, or a row an old binary wrote after one. A read holds while
+/// its origin is in the replay window, and an unknown mark while its origin
+/// is; the newest restatement of a read keeps it, the oldest unknown mark
+/// the turn met is what it carries on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CarriedReads {
+    /// Every read, sorted, each once.
+    reads: Vec<CarriedRead>,
+    /// The origin of each replayed read, the newest of its restatements.
+    origins: BTreeMap<CarriedRead, RowPlace>,
+    /// The origin of the oldest unknown mark replayed.
+    unknown: Option<RowPlace>,
+}
+
+impl CarriedReads {
+    /// `reads`, every one made on the row's own turn.
+    #[must_use]
+    pub fn made_here(reads: impl IntoIterator<Item = CarriedRead>) -> Self {
+        Self::replayed(reads, BTreeMap::new(), None)
+    }
+
+    /// `reads`, those `origins` names replayed from there, and `unknown`, the
+    /// origin of the oldest unknown mark replayed. An origin naming no read of
+    /// `reads` is dropped.
+    #[must_use]
+    pub fn replayed(
+        reads: impl IntoIterator<Item = CarriedRead>,
+        mut origins: BTreeMap<CarriedRead, RowPlace>,
+        unknown: Option<RowPlace>,
+    ) -> Self {
+        let reads: Vec<CarriedRead> = reads
+            .into_iter()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        origins.retain(|read, _| reads.binary_search(read).is_ok());
+        Self {
+            reads,
+            origins,
+            unknown,
+        }
+    }
+
+    /// These reads and `more`, each of `more` not already carried made on the
+    /// row's own turn.
+    #[must_use]
+    pub fn including(self, more: impl IntoIterator<Item = CarriedRead>) -> Self {
+        let Self {
+            reads,
+            origins,
+            unknown,
+        } = self;
+        Self::replayed(reads.into_iter().chain(more), origins, unknown)
+    }
+
+    /// Every read carried, sorted.
+    #[must_use]
+    pub fn reads(&self) -> &[CarriedRead] {
+        &self.reads
+    }
+
+    /// The origin of the oldest unknown mark the turn replayed, if it
+    /// replayed one.
+    #[must_use]
+    pub fn unknown_origin(&self) -> Option<&RowPlace> {
+        self.unknown.as_ref()
+    }
+
+    /// One read per member, the strictest of theirs, with its origin.
+    ///
+    /// The strictest read is [`CarriedRead::strictest_per_member`]'s. Its origin
+    /// is the one its link row records: none when any of the member's reads was
+    /// made on the row's own turn, the row itself being newer than any origin,
+    /// else the newest of theirs. The read then holds until its newest
+    /// restatement leaves the replay window.
+    #[must_use]
+    pub fn strictest_per_member(&self) -> Vec<(CarriedRead, Option<&RowPlace>)> {
+        CarriedRead::strictest_per_member(&self.reads)
+            .into_iter()
+            .map(|merged| {
+                let mut made_here = false;
+                let mut newest: Option<&RowPlace> = None;
+                for read in self
+                    .reads
+                    .iter()
+                    .filter(|read| read.member == merged.member)
+                {
+                    match self.origins.get(read) {
+                        None => made_here = true,
+                        Some(origin) => newest = newest.max(Some(origin)),
+                    }
+                }
+                (merged, if made_here { None } else { newest })
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn place(at_ms: i64, id: &str) -> RowPlace {
+        RowPlace {
+            at: Timestamp::from_epoch_millis(at_ms).expect("test setup bug: a valid instant"),
+            id: id.to_owned(),
+        }
+    }
+
+    /// carnet#2041: a member's link row records the newest origin of their
+    /// reads, so the read holds until its newest restatement leaves the
+    /// window; a read made on the row's own turn is the newest of all.
+    #[test]
+    fn a_members_link_row_keeps_the_newest_origin_or_none_when_read_here() {
+        let (alex, bea, squad, casey) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let (old, new) = (place(1_000, "b-old"), place(2_000, "a-new"));
+        let carried = CarriedReads::replayed(
+            [
+                CarriedRead::peer(alex, Some(squad)),
+                CarriedRead::coach(alex, squad, casey),
+                CarriedRead::peer(bea, Some(squad)),
+                CarriedRead::coach(bea, squad, casey),
+            ],
+            BTreeMap::from([
+                (CarriedRead::peer(alex, Some(squad)), old.clone()),
+                (CarriedRead::coach(alex, squad, casey), new),
+                (CarriedRead::peer(bea, Some(squad)), old),
+            ]),
+            None,
+        );
+        let rows = carried.strictest_per_member();
+        let origin_of = |member: Uuid| {
+            rows.iter()
+                .find(|(read, _)| read.member == member)
+                .map(|(_, origin)| origin.map(|origin| origin.id.as_str()))
+        };
+        assert_eq!(
+            origin_of(alex),
+            Some(Some("a-new")),
+            "bug: the merged read kept an older origin than its newest restatement \
+             (ordered by time, not id)"
+        );
+        assert_eq!(
+            origin_of(bea),
+            Some(None),
+            "bug: a read made on the row's own turn did not make the row its origin"
+        );
+    }
+
+    /// carnet#2041: reads added after the turn's own are made on the row's
+    /// turn, a read already carried keeps its origin, and an origin naming no
+    /// carried read is dropped.
+    #[test]
+    fn including_a_rounds_reads_keeps_the_origins_already_carried() {
+        let (alex, bea) = (Uuid::new_v4(), Uuid::new_v4());
+        let origin = place(1_000, "row-1");
+        let carried = CarriedReads::replayed(
+            [CarriedRead::thread(alex)],
+            BTreeMap::from([
+                (CarriedRead::thread(alex), origin.clone()),
+                (CarriedRead::thread(bea), origin.clone()),
+            ]),
+            Some(origin.clone()),
+        )
+        .including([CarriedRead::thread(alex), CarriedRead::thread(bea)]);
+        assert_eq!(
+            carried.reads().iter().collect::<BTreeSet<_>>(),
+            BTreeSet::from([&CarriedRead::thread(alex), &CarriedRead::thread(bea)]),
+            "every read is carried"
+        );
+        assert_eq!(carried.reads().len(), 2, "bug: a read is carried twice");
+        let origin_of = |member: Uuid| {
+            carried
+                .strictest_per_member()
+                .into_iter()
+                .find(|(read, _)| read.member == member)
+                .and_then(|(_, origin)| origin.cloned())
+        };
+        assert_eq!(
+            origin_of(alex),
+            Some(origin.clone()),
+            "bug: a replayed read lost its origin when a round restated it"
+        );
+        assert_eq!(
+            origin_of(bea),
+            None,
+            "bug: a read the round made kept an origin naming no carried read"
+        );
+        assert_eq!(
+            carried.unknown_origin(),
+            Some(&origin),
+            "the unknown mark rides along"
+        );
+    }
 
     /// Two reads of one member the same way keep neither
     /// group (nor coach) when they differ, so the merged row is read by no

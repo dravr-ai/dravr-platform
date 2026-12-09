@@ -53,7 +53,7 @@ impl RoutineEngine {
     ) -> AppResult<WakeOutcome> {
         let routine = firing.routine;
         let finding = match Box::pin(read_morning(resources, routine, &firing.zone, now)).await {
-            Reading::Speak(finding) => finding,
+            Reading::Speak(finding) => *finding,
             Reading::Quiet(outcome) => {
                 return self.stay_quiet(resources, firing, now, outcome).await
             }

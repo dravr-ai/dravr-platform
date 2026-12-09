@@ -205,6 +205,7 @@ const MANIFEST_SYSTEM_PROMPT_KEYS: &[&str] = &[
     "agent_rerank",
     "capability_retry",
     "claim_judge",
+    "clean_room_write",
     "coach_generation",
     "conversation_summary",
     "insight_generation",

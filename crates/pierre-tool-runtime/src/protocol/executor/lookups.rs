@@ -1,8 +1,10 @@
 // ABOUTME: What an executor answers about the tools it holds and the turn it is bound to, without dispatching
-// ABOUTME: A tool's presence, whether its schema declares an argument, and the turn token bound to it
+// ABOUTME: A tool's presence, whether its schema declares an argument, the turn token bound to it, its debug view
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
+
+use std::fmt;
 
 use super::UniversalExecutor;
 
@@ -40,5 +42,31 @@ impl UniversalExecutor {
     #[must_use]
     pub fn turn_token(&self) -> Option<&str> {
         self.turn_token.as_deref()
+    }
+}
+
+impl fmt::Debug for UniversalExecutor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UniversalExecutor")
+            .field("auth_service", &self.auth_service)
+            .field("conversation_id", &self.conversation_id)
+            .field("conversation_tenant_id", &self.conversation_tenant_id)
+            .field("turn_agent_id", &self.turn_agent_id)
+            .field("turn_locale", &self.turn_locale)
+            .field("turn_direct_message", &self.turn_direct_message)
+            .field("group_chat", &self.group_chat)
+            .field("turn_ask", &self.turn_ask)
+            .field("support_session", &self.support_session)
+            .field("turn_token", &self.turn_token)
+            .field("scopes", &self.scopes)
+            .field("seat", &self.seat)
+            .field("transport", &self.transport)
+            .field("provenance", &self.provenance)
+            .field("caller_writes_reply", &self.caller_writes_reply)
+            .field("turn_role", &self.turn_role)
+            .field("read_subject", &self.read_subject)
+            .field("ceiling", &self.ceiling)
+            .field("clean_room", &self.clean_room)
+            .finish_non_exhaustive()
     }
 }

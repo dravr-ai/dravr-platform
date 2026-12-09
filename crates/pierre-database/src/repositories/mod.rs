@@ -403,7 +403,8 @@ pub use athlete_places::{
 pub use calendar_preferences::{CalendarPreference, CalendarPreferenceRepository};
 pub use chat::*;
 pub use chat_member_rows::{
-    MemberReplay, ReadableReads, RowRead, AUTHOR_READ_PREFIX, UNATTRIBUTED_READ_KEY,
+    DurableRows, MemberReplay, ReadableReads, RowRead, WindowCount, AUTHOR_READ_PREFIX,
+    UNATTRIBUTED_READ_KEY, UNKNOWN_MARK_KEY,
 };
 pub use chat_subject::{
     NewSubjectConversation, OpenedSubjectThread, SubjectBinding, SubjectThreads,

@@ -15,7 +15,10 @@
 //! - the history load filters in its statement, so its `LIMIT` counts only
 //!   the rows the turn may replay;
 //! - a compaction block covers rows carrying reads and is read by theirs;
-//! - the athlete's account deletion takes every such row with it.
+//! - the athlete's account deletion takes every such row with it;
+//! - every row records where each of its reads began, and a read holds only
+//!   while that row is in the replay window: a row whose read began before
+//!   it, or at a row no longer on file, replays no more (carnet#2041).
 //!
 //! The pipeline tests drive real turns through `pierre_chat_pipeline::run`
 //! against a model that calls `get_group_member_plan_status` and records
@@ -33,15 +36,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
 use async_trait::async_trait;
+use dravr_tronc::dates::Timestamp;
 use futures_util::stream;
 use pierre_chat_pipeline::hooks::StoredAs;
 use pierre_chat_pipeline::recorders::ChatRepoToolMessageRecorder;
 use pierre_chat_pipeline::TurnOrigin;
 use pierre_core::config::CompactionConfig;
 use pierre_core::errors::AppError;
-use pierre_core::models::{AddMessageParams, CarriedRead, MessageRecord, TenantId};
+use pierre_core::models::{
+    AddMessageParams, CarriedRead, CarriedReads, MessageRecord, RowPlace, TenantId,
+};
 use pierre_core::transport::{Transport, TransportPolicy};
-use pierre_database::repositories::{InsertCompactionBlockParams, MemberReplay};
+use pierre_database::repositories::{InsertCompactionBlockParams, MemberReplay, UNKNOWN_MARK_KEY};
 use pierre_database::RepositoryRegistry;
 use pierre_llm::{
     ChatMessage, ChatProvider, ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider,
@@ -66,7 +72,7 @@ mod turns {
     use super::*;
     use dravr_tronc::dates::Elapsed;
 
-    use dravr_tronc::dates::{CivilDate, Timestamp};
+    use dravr_tronc::dates::CivilDate;
     use embacle::types::ToolCallRequest;
     use pierre_chat_pipeline::{
         ChatPipelineContext, InputSource, PipelineHooks, QuotaState, SurfaceId, SurfaceProfile,
@@ -76,12 +82,15 @@ mod turns {
         CoachConsents, CoachingGroup, GroupDigestMode, GroupMember, GroupRespondMode, GroupRole,
     };
     use pierre_core::models::{ConnectionType, ConversationTurnId};
+    use pierre_database::backends::factory::DatabaseBackend;
+    use pierre_database::repositories::RowRead;
     use pierre_llm::MessageRole;
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_providers::ai_scope::{self, Provenance};
     use pierre_test_support::delegation::{create_group_agent, grant_coach_access};
     use pierre_tool_runtime::tool_access::CallerRole;
     use serde_json::{json, Value};
+    use std::collections::BTreeMap;
 
     use crate::common::{
         create_test_server_resources_with_chat_provider, create_test_user_with_plan,
@@ -425,6 +434,20 @@ mod turns {
         /// app, as the turn service runs a web turn: the reply is stamped from
         /// it, and the coach tools run only on Dravr's own surfaces.
         async fn turn(&self, content: &str) -> String {
+            let room = self.room.clone();
+            self.turn_at(&room, false, content).await
+        }
+
+        /// One coach turn in their own thread `conversation`, bound to no
+        /// group: no member card is read there, so every read the turn
+        /// carries came from the rows it replays.
+        async fn turn_in(&self, conversation: &str, content: &str) -> String {
+            self.turn_at(conversation, true, content).await
+        }
+
+        /// One coach turn in `conversation`: every non-system message the
+        /// model was sent on it.
+        async fn turn_at(&self, conversation: &str, direct: bool, content: &str) -> String {
             let from = self.model.calls();
             let profile = SurfaceProfile::resolve(&SurfaceRequest {
                 surface: SurfaceId::Web,
@@ -435,11 +458,11 @@ mod turns {
             let input = TurnInput {
                 origin: TurnOrigin::Athlete,
                 input_source: InputSource::Typed,
-                conversation_id: self.room.clone(),
+                conversation_id: conversation.to_owned(),
                 user_id: self.coach.id.to_string(),
                 conversation_tenant_id: self.coach.tenant,
                 tool_tenant_id: self.coach.tenant,
-                is_direct_message: false,
+                is_direct_message: direct,
                 content: content.to_owned(),
                 turn_id: ConversationTurnId::new(),
                 ambient_context: None,
@@ -492,17 +515,35 @@ mod turns {
             panic!("the room never held {count} tool results");
         }
 
-        /// The coach reads Alice, then Bruno; the second turn replays Alice's
-        /// status while she shares.
+        /// The coach reads Alice while Bruno does not share with them yet,
+        /// then Bruno once he does; the second turn replays Alice's status
+        /// while she shares. Bruno's card is first read on the second turn:
+        /// every row a turn writes carries every read the turn made, its
+        /// cards included (carnet#2041), so nothing the first turn wrote
+        /// carries him.
         async fn read_both(&self) {
+            self.bruno_shares(false).await;
             self.turn(ASK_ONE).await;
             self.tool_results(1).await;
+            self.bruno_shares(true).await;
             let second = self.turn(ASK_TWO).await;
             assert!(
                 second.contains(ALICE_RACE),
                 "premise: a sharing athlete's earlier status is replayed: {second}"
             );
             self.tool_results(2).await;
+        }
+
+        /// Bruno's coach-sharing consent, set to `shares`.
+        async fn bruno_shares(&self, shares: bool) {
+            assert!(
+                self.repos()
+                    .groups
+                    .update_coach_sharing_consent(&self.group.id.to_string(), self.bruno.id, shares)
+                    .await
+                    .unwrap(),
+                "fixture: Bruno's membership takes the consent"
+            );
         }
 
         /// The one member each of `conversation`'s rows carries a read of,
@@ -513,7 +554,12 @@ mod turns {
             for read in self
                 .repos()
                 .chat
-                .list_member_reads(conversation, &self.coach.id.to_string(), self.coach.tenant)
+                .list_member_reads(
+                    conversation,
+                    &self.coach.id.to_string(),
+                    self.coach.tenant,
+                    None,
+                )
                 .await
                 .unwrap()
             {
@@ -544,6 +590,160 @@ mod turns {
                 .unwrap_or_else(|| panic!("the coach's question {content:?}"))
                 .id
         }
+
+        /// A thread of the coach's own, bound to no group.
+        async fn own_thread(&self) -> String {
+            self.repos()
+                .chat
+                .create_conversation(
+                    &self.coach.id.to_string(),
+                    self.coach.tenant,
+                    "Coach notes",
+                    MODEL,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap()
+                .id
+        }
+
+        /// The coach's read of `member` through their coach view.
+        fn coach_read(&self, member: Uuid) -> CarriedRead {
+            CarriedRead::coach(member, self.group.id, self.coach.id)
+        }
+
+        /// Store `content` in `conversation` as a `role` row of the coach's
+        /// carrying `carried`: its place.
+        async fn plant(
+            &self,
+            conversation: &str,
+            role: &str,
+            content: &str,
+            carried: &CarriedReads,
+        ) -> RowPlace {
+            sleep(StdDuration::from_millis(3)).await;
+            let coach = self.coach.id.to_string();
+            let row = self
+                .repos()
+                .chat
+                .add_message_about(
+                    &message(self.coach.tenant, conversation, &coach, role, content, None),
+                    carried,
+                )
+                .await
+                .unwrap();
+            sleep(StdDuration::from_millis(3)).await;
+            place_of(&row)
+        }
+
+        /// Write `content` as an agent row of the coach's in `conversation`
+        /// about `about`, as main wrote it before rows carried their reads:
+        /// no record, no author, no unknown mark recorded. Its place.
+        async fn legacy(&self, conversation: &str, about: Option<Uuid>, content: &str) -> RowPlace {
+            sleep(StdDuration::from_millis(3)).await;
+            let coach = self.coach.id.to_string();
+            let row = self
+                .repos()
+                .chat
+                .add_message(&message(
+                    self.coach.tenant,
+                    conversation,
+                    &coach,
+                    "assistant",
+                    content,
+                    about,
+                ))
+                .await
+                .unwrap();
+            self.written_before(
+                &row.id,
+                "UPDATE chat_messages SET audience_recorded = FALSE, author_user_id = NULL, \
+                 unknown_recorded = FALSE WHERE id = $1",
+            )
+            .await;
+            sleep(StdDuration::from_millis(3)).await;
+            place_of(&row)
+        }
+
+        /// Rewrite the row `id` with `sql` as a binary before this one
+        /// wrote it.
+        async fn written_before(&self, id: &str, sql: &'static str) {
+            match self.res.agent.database.backend() {
+                DatabaseBackend::SQLite(db) => {
+                    sqlx::query(sql).bind(id).execute(db.pool()).await.unwrap();
+                }
+                #[cfg(feature = "postgresql")]
+                DatabaseBackend::PostgreSQL(db) => {
+                    sqlx::query(sql).bind(id).execute(db.pool()).await.unwrap();
+                }
+            }
+        }
+
+        /// More rows in `conversation` than any replay window holds: the
+        /// history load never reads more than 500, so every row before these
+        /// leaves the window.
+        async fn fill(&self, conversation: &str) {
+            let coach = self.coach.id.to_string();
+            for n in 0..=500 {
+                let content = format!("filler {n}");
+                self.repos()
+                    .chat
+                    .add_message(&message(
+                        self.coach.tenant,
+                        conversation,
+                        &coach,
+                        "assistant",
+                        &content,
+                        None,
+                    ))
+                    .await
+                    .unwrap();
+            }
+            sleep(StdDuration::from_millis(3)).await;
+        }
+
+        /// The id of the newest reply in `conversation`.
+        async fn last_reply(&self, conversation: &str) -> String {
+            self.repos()
+                .chat
+                .get_messages(conversation, &self.coach.id.to_string(), self.coach.tenant)
+                .await
+                .unwrap()
+                .into_iter()
+                .rfind(|row| row.role == "assistant")
+                .expect("the turn's reply is kept")
+                .id
+        }
+
+        /// The reads `conversation`'s row `row` carries, each with where it
+        /// began.
+        async fn reads_of(&self, conversation: &str, row: &str) -> Vec<RowRead> {
+            self.repos()
+                .chat
+                .list_member_reads(
+                    conversation,
+                    &self.coach.id.to_string(),
+                    self.coach.tenant,
+                    None,
+                )
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|read| read.message_id == row)
+                .collect()
+        }
+
+        /// Where each read of `member` and each unknown mark the newest reply
+        /// in `conversation` carries began, by key.
+        async fn reply_origins(&self, conversation: &str) -> Vec<(String, Option<String>)> {
+            let reply = self.last_reply(conversation).await;
+            self.reads_of(conversation, &reply)
+                .await
+                .into_iter()
+                .map(|read| (read.key, read.origin.map(|origin| origin.id)))
+                .collect()
+        }
     }
 
     // ════════════════════════════════════════════════════════════════════════
@@ -570,34 +770,48 @@ mod turns {
         };
         assert_eq!(
             about("tool_result"),
-            vec![(Some(fx.alice.id), true), (Some(fx.bruno.id), false)],
-            "each status names the athlete it read"
+            vec![(Some(fx.alice.id), true), (None, false)],
+            "the first status read Alice alone; the second turn's round carries every read \
+             its turn made, Alice's card and replayed status beside Bruno's (carnet#2041)"
         );
         assert_eq!(
             about("assistant")
                 .into_iter()
                 .map(|(member, _)| member)
                 .collect::<Vec<_>>(),
-            vec![None, None],
-            "each reply was drawn from a prompt carrying both athletes' cards, so \
-             neither stamp names one of them alone (carnet#1511 design call 4)"
+            vec![Some(fx.alice.id), None],
+            "the second reply was drawn from a prompt carrying both athletes' cards, so \
+             its stamp names neither alone (carnet#1511 design call 4)"
         );
         let reads = fx
             .repos()
             .chat
-            .list_member_reads(&fx.room, &fx.coach.id.to_string(), fx.coach.tenant)
+            .list_member_reads(&fx.room, &fx.coach.id.to_string(), fx.coach.tenant, None)
             .await
             .unwrap();
-        for reply in rows.iter().filter(|row| row.role == "assistant") {
+        let members_of = |row: &MessageRecord| -> BTreeSet<Uuid> {
+            reads
+                .iter()
+                .filter(|read| read.message_id == row.id)
+                .filter_map(|read| CarriedRead::from_key(&read.key).map(|read| read.member))
+                .collect()
+        };
+        let second_turn: Vec<&MessageRecord> = rows
+            .iter()
+            .skip_while(|row| row.content != ASK_TWO)
+            .filter(|row| row.role != "user")
+            .collect();
+        assert!(
+            !second_turn.is_empty(),
+            "premise: the second turn wrote its round and its reply"
+        );
+        for row in second_turn {
             assert_eq!(
-                reads
-                    .iter()
-                    .filter(|read| read.message_id == reply.id)
-                    .filter_map(|read| CarriedRead::from_key(&read.key).map(|read| read.member))
-                    .collect::<BTreeSet<_>>(),
+                members_of(row),
                 BTreeSet::from([fx.alice.id, fx.bruno.id]),
-                "a reply drawn from both cards, and the second one's reads, is about \
-                 both athletes (carnet#1422, carnet#1511)"
+                "bug: the second turn's {} row does not carry both athletes, its replayed \
+                 read of Alice included (carnet#1422, carnet#1511, carnet#2041)",
+                row.role
             );
         }
         assert!(
@@ -609,7 +823,7 @@ mod turns {
         assert_eq!(
             fx.repos()
                 .chat
-                .list_member_reads(&fx.room, &fx.coach.id.to_string(), fx.coach.tenant)
+                .list_member_reads(&fx.room, &fx.coach.id.to_string(), fx.coach.tenant, None)
                 .await
                 .unwrap()
                 .into_iter()
@@ -861,6 +1075,356 @@ mod turns {
             "the coach's command line is about nobody"
         );
     }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // The replay window (carnet#2041)
+    // ════════════════════════════════════════════════════════════════════════
+
+    const ALICE_NOTE: &str = "Alice's threshold run held 4:05/km.";
+    const RESTATED: &str = "As noted, Alice is holding her threshold pace.";
+    const PLAIN: &str = "Your own week looks steady.";
+    /// What an interrupted turn's tool row restating Alice says.
+    const TOOL_RESTATED: &str = "Alice is on track (restated)";
+    const LEGACY_UNNAMED: &str = "legacy: both athletes rode long this week";
+    const MARKED_REPLY: &str = "As before, the squad's week went well.";
+    const OLD_BINARY: &str = "old binary: the squad's long rides went well";
+
+    /// A reply that restated `read`, which began at `origin`.
+    fn restating(read: &CarriedRead, origin: &RowPlace) -> CarriedReads {
+        CarriedReads::replayed(
+            [read.clone()],
+            BTreeMap::from([(read.clone(), origin.clone())]),
+            None,
+        )
+    }
+
+    /// A turn that replays a row carrying a read carries it on with the row
+    /// where it was first made, and so does the next turn, which replays
+    /// both: the read still began there (carnet#2041).
+    #[tokio::test]
+    async fn a_reply_carries_a_replayed_read_with_the_row_it_began_at() {
+        let fx = Fixture::new().await;
+        let own = fx.own_thread().await;
+        let alice = fx.coach_read(fx.alice.id);
+        let origin = fx
+            .plant(
+                &own,
+                "assistant",
+                ALICE_NOTE,
+                &CarriedReads::made_here([alice.clone()]),
+            )
+            .await;
+        for turn in ["first", "second"] {
+            let saw = fx.turn_in(&own, LATER).await;
+            assert!(
+                saw.contains(ALICE_NOTE),
+                "premise: the {turn} turn replays the row that read Alice: {saw}"
+            );
+            assert_eq!(
+                fx.reply_origins(&own)
+                    .await
+                    .into_iter()
+                    .filter(|(key, _)| *key == alice.key())
+                    .collect::<Vec<_>>(),
+                vec![(alice.key(), Some(origin.id.clone()))],
+                "bug: the {turn} reply does not carry the read of Alice from the row where it \
+                 began"
+            );
+        }
+    }
+
+    /// A read holds only while the row it was first made at is in the replay
+    /// window (carnet#2041). Once that row leaves, every row restating it
+    /// drops out of the replay at once (Phil, "Accept"): a reply, and the
+    /// tool row of a turn that was stopped before it replied, however recent.
+    /// A row carrying nothing stays, and the next reply no longer carries the
+    /// read: the hold is over. While the row is in the window, all of them
+    /// replay and the reply carries the read on.
+    #[tokio::test]
+    async fn a_hold_ends_once_the_row_that_first_read_leaves_the_window() {
+        let fx = Fixture::new().await;
+        let alice = fx.coach_read(fx.alice.id);
+        for in_window in [true, false] {
+            let own = fx.own_thread().await;
+            let origin = fx
+                .plant(
+                    &own,
+                    "assistant",
+                    ALICE_NOTE,
+                    &CarriedReads::made_here([alice.clone()]),
+                )
+                .await;
+            if !in_window {
+                fx.fill(&own).await;
+            }
+            let restated = restating(&alice, &origin);
+            fx.plant(&own, "assistant", RESTATED, &restated).await;
+            fx.plant(&own, "assistant", PLAIN, &CarriedReads::default())
+                .await;
+            fx.plant(
+                &own,
+                "user",
+                "a question whose turn was stopped",
+                &CarriedReads::default(),
+            )
+            .await;
+            let tool_result = format!("[Tool Result for {STATUS_TOOL}]: {TOOL_RESTATED}");
+            fx.plant(&own, "tool_result", &tool_result, &restated).await;
+
+            let saw = fx.turn_in(&own, LATER).await;
+            let carries_alice = fx
+                .reply_origins(&own)
+                .await
+                .iter()
+                .any(|(key, _)| *key == alice.key());
+            assert!(
+                saw.contains(PLAIN),
+                "a row carrying no read replays whatever its neighbours carry: {saw}"
+            );
+            if in_window {
+                assert!(
+                    saw.contains(RESTATED) && saw.contains(TOOL_RESTATED),
+                    "premise: rows restating a read whose origin is in the window replay: {saw}"
+                );
+                assert!(
+                    carries_alice,
+                    "premise: the reply carries the read on while its origin is in the window"
+                );
+            } else {
+                for gone in [ALICE_NOTE, RESTATED, TOOL_RESTATED] {
+                    assert!(
+                        !saw.contains(gone),
+                        "bug: {gone:?} replayed after the row where its read began left the \
+                         window: {saw}"
+                    );
+                }
+                assert!(
+                    !carries_alice,
+                    "bug: the hold outlived the row where the read began"
+                );
+            }
+        }
+    }
+
+    /// A row whose read began at a row no longer on file cannot be vouched
+    /// for: it replays no more, and the reply drawn from the rest carries
+    /// nothing of it (carnet#2041, fails closed).
+    #[tokio::test]
+    async fn a_row_whose_read_began_at_a_row_no_longer_on_file_replays_no_more() {
+        let fx = Fixture::new().await;
+        let own = fx.own_thread().await;
+        let alice = fx.coach_read(fx.alice.id);
+        let gone = RowPlace {
+            at: Timestamp::now(),
+            id: Uuid::new_v4().to_string(),
+        };
+        fx.plant(&own, "assistant", RESTATED, &restating(&alice, &gone))
+            .await;
+        fx.plant(&own, "assistant", PLAIN, &CarriedReads::default())
+            .await;
+
+        let saw = fx.turn_in(&own, LATER).await;
+        assert!(saw.contains(PLAIN), "premise: the thread replays: {saw}");
+        assert!(
+            !saw.contains(RESTATED),
+            "bug: a row whose read began at a row no longer on file replayed: {saw}"
+        );
+        assert_eq!(
+            fx.reply_origins(&own).await.len(),
+            0,
+            "bug: the reply carries a read of a row that no longer replays"
+        );
+    }
+
+    /// A summary spliced over rows of the window reaches back over the rows
+    /// it covers: the window starts at its first row, whose reads hold as any
+    /// row's do, and the reply carries them on (carnet#2041). Once Alice
+    /// withdraws, the covered row withholds itself and everything after it,
+    /// the summary included (carnet#1174).
+    #[tokio::test]
+    async fn a_spliced_summarys_covered_reads_hold_and_honour_withdrawal() {
+        const SUMMARY: &str = "Earlier: Alice's threshold block went to plan.";
+        let fx = Fixture::new().await;
+        let own = fx.own_thread().await;
+        let alice = fx.coach_read(fx.alice.id);
+        let origin = fx
+            .plant(
+                &own,
+                "assistant",
+                ALICE_NOTE,
+                &CarriedReads::made_here([alice.clone()]),
+            )
+            .await;
+        fx.fill(&own).await;
+        let last = fx
+            .plant(&own, "assistant", PLAIN, &CarriedReads::default())
+            .await;
+        fx.repos()
+            .memory
+            .insert_compaction_block(&InsertCompactionBlockParams {
+                tenant_id: fx.coach.tenant,
+                conversation_id: &own,
+                summary: SUMMARY,
+                summary_tokens: 10,
+                original_tokens: 4_000,
+                first_message_id: &origin.id,
+                last_message_id: &last.id,
+                transport_policy: TransportPolicy::AnyTransport,
+                about_user_id: None,
+                ai_consent_sources: &[],
+            })
+            .await
+            .unwrap();
+
+        let saw = fx.turn_in(&own, LATER).await;
+        assert!(
+            saw.contains(SUMMARY),
+            "premise: the summary over the window's newest rows is spliced: {saw}"
+        );
+        assert!(
+            fx.reply_origins(&own)
+                .await
+                .contains(&(alice.key(), Some(origin.id.clone()))),
+            "bug: the read of the summary's first covered row does not hold"
+        );
+
+        assert!(
+            fx.repos()
+                .groups
+                .update_coach_sharing_consent(&fx.group.id.to_string(), fx.alice.id, false)
+                .await
+                .unwrap(),
+            "premise: Alice's membership takes the withdrawal"
+        );
+        let saw = fx.turn_in(&own, LATER).await;
+        assert!(
+            !saw.contains(SUMMARY) && !saw.contains(ALICE_NOTE),
+            "bug: a summary over a row Alice withdrew from replayed: {saw}"
+        );
+        assert!(
+            fx.reply_origins(&own)
+                .await
+                .iter()
+                .all(|(key, _)| *key != alice.key()),
+            "bug: the reply carries a read Alice withdrew"
+        );
+    }
+
+    /// carnet#1511 call 36, carnet#2041: where a legacy row names another
+    /// member, a legacy row naming no one may hold anyone, and a turn that
+    /// replays it carries an unknown mark on, from that row. A reply carrying
+    /// the mark replays only while the legacy row is in the window: once it
+    /// leaves, the reply drops out and the next one carries no mark.
+    #[tokio::test]
+    async fn an_unknown_marked_reply_drops_out_once_its_legacy_row_leaves() {
+        let fx = Fixture::new().await;
+        for in_window in [true, false] {
+            let own = fx.own_thread().await;
+            fx.legacy(
+                &own,
+                Some(fx.bruno.id),
+                "legacy: Bruno rode 40 km on Saturday",
+            )
+            .await;
+            let unnamed = fx.legacy(&own, None, LEGACY_UNNAMED).await;
+            if !in_window {
+                fx.fill(&own).await;
+            }
+            let marked = CarriedReads::replayed(Vec::new(), BTreeMap::new(), Some(unnamed.clone()));
+            fx.plant(&own, "assistant", MARKED_REPLY, &marked).await;
+
+            let saw = fx.turn_in(&own, LATER).await;
+            let marks: Vec<Option<String>> = fx
+                .reply_origins(&own)
+                .await
+                .into_iter()
+                .filter(|(key, _)| key == UNKNOWN_MARK_KEY)
+                .map(|(_, origin)| origin)
+                .collect();
+            if in_window {
+                assert!(
+                    saw.contains(LEGACY_UNNAMED) && saw.contains(MARKED_REPLY),
+                    "premise: the unnamed legacy row and the reply marked by it replay: {saw}"
+                );
+                assert_eq!(
+                    marks,
+                    vec![Some(unnamed.id.clone())],
+                    "bug: the reply does not carry the unknown mark on from its legacy row"
+                );
+            } else {
+                assert!(
+                    !saw.contains(MARKED_REPLY),
+                    "bug: a reply marked by a legacy row that left the window replayed: {saw}"
+                );
+                assert_eq!(
+                    marks.len(),
+                    0,
+                    "bug: the unknown mark outlived its legacy row: {marks:?}"
+                );
+            }
+        }
+    }
+
+    /// carnet#2041's transitional rule: a platform row the binary before the
+    /// unknown mark was recorded wrote, after a legacy row naming no one in a
+    /// conversation where a legacy row names another member, may have
+    /// replayed it without saying so. It counts as carrying a mark of its
+    /// own, so a turn replaying it, though the legacy row itself has left the
+    /// window, carries the mark on from it. Where no legacy row names anyone
+    /// else, nothing is marked.
+    #[tokio::test]
+    async fn a_row_an_old_binary_wrote_after_an_unnamed_legacy_row_carries_its_own_mark() {
+        let fx = Fixture::new().await;
+        for names_another in [true, false] {
+            let own = fx.own_thread().await;
+            if names_another {
+                fx.legacy(
+                    &own,
+                    Some(fx.bruno.id),
+                    "legacy: Bruno rode 40 km on Saturday",
+                )
+                .await;
+            }
+            fx.legacy(&own, None, LEGACY_UNNAMED).await;
+            fx.fill(&own).await;
+            let old = fx
+                .plant(&own, "assistant", OLD_BINARY, &CarriedReads::default())
+                .await;
+            fx.written_before(
+                &old.id,
+                "UPDATE chat_messages SET unknown_recorded = FALSE WHERE id = $1",
+            )
+            .await;
+
+            let saw = fx.turn_in(&own, LATER).await;
+            assert!(
+                saw.contains(OLD_BINARY) && !saw.contains(LEGACY_UNNAMED),
+                "premise: the old binary's row replays, the legacy row has left: {saw}"
+            );
+            let marks: Vec<Option<String>> = fx
+                .reply_origins(&own)
+                .await
+                .into_iter()
+                .filter(|(key, _)| key == UNKNOWN_MARK_KEY)
+                .map(|(_, origin)| origin)
+                .collect();
+            if names_another {
+                assert_eq!(
+                    marks,
+                    vec![Some(old.id.clone())],
+                    "bug: a reply replaying only a row an old binary wrote after an unnamed \
+                     legacy row does not carry its mark on from it"
+                );
+            } else {
+                assert_eq!(
+                    marks.len(),
+                    0,
+                    "bug: a conversation whose legacy rows name no one else marked a row: \
+                     {marks:?}"
+                );
+            }
+        }
+    }
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -892,6 +1456,14 @@ fn message<'a>(
         turn_attempted_write: None,
         answered_by: None,
         ai_consent_sources: &[],
+    }
+}
+
+/// A row's place in its conversation, as the replay window compares it.
+fn place_of(row: &MessageRecord) -> RowPlace {
+    RowPlace {
+        at: Timestamp::parse_from_rfc3339(&row.created_at).expect("a stored row's instant"),
+        id: row.id.clone(),
     }
 }
 
@@ -988,7 +1560,7 @@ async fn a_limit_counts_only_rows_about_readable_athletes() {
     assert_eq!(
         repos
             .chat
-            .list_member_reads(&room.id, &coach, tenant)
+            .list_member_reads(&room.id, &coach, tenant, None)
             .await
             .unwrap()
             .into_iter()
@@ -1047,6 +1619,7 @@ async fn every_round_is_kept_with_every_read_it_made_in_the_link_rows() {
         .record(ToolRoundRecord {
             assistant_text: "Comparing both.".to_owned(),
             tool_result_text: "[Tool Result for get_roster_overview]: both athletes".to_owned(),
+            refused_result_text: String::new(),
             members_read: BTreeSet::from([
                 CarriedRead::coach(alice, group, coach_id),
                 CarriedRead::coach(bruno, group, coach_id),
@@ -1057,6 +1630,7 @@ async fn every_round_is_kept_with_every_read_it_made_in_the_link_rows() {
         .record(ToolRoundRecord {
             assistant_text: "Reading Alice.".to_owned(),
             tool_result_text: "[Tool Result for get_group_member_plan_status]: Alice".to_owned(),
+            refused_result_text: String::new(),
             members_read: BTreeSet::from([CarriedRead::coach(alice, group, coach_id)]),
         })
         .await;
@@ -1069,7 +1643,7 @@ async fn every_round_is_kept_with_every_read_it_made_in_the_link_rows() {
         .unwrap();
     let reads = repos
         .chat
-        .list_member_reads(&room.id, &coach, tenant)
+        .list_member_reads(&room.id, &coach, tenant, None)
         .await
         .unwrap();
     let carried = |row: &MessageRecord| -> BTreeSet<String> {
@@ -1106,6 +1680,100 @@ async fn every_round_is_kept_with_every_read_it_made_in_the_link_rows() {
         rows.iter().all(|row| row.about_user_id.is_none()),
         "bug: a new row names no member in about_user_id"
     );
+}
+
+/// carnet#2041: a round's rows carry every read its turn made by the time
+/// they are written, the ones it replayed included, each with where it
+/// began, and the unknown mark the turn replayed. A turn stopped before its
+/// reply leaves rows that hold, and leave the replay, like any other.
+#[tokio::test]
+async fn a_round_carries_the_reads_its_turn_replayed_with_their_origins() {
+    use pierre_providers::ai_scope::{self, Provenance};
+
+    let db = create_test_db().await;
+    let repos: Arc<RepositoryRegistry> = Arc::clone(db.repositories());
+    let (coach, tenant) = seed_user(&db).await;
+    let (alice, _) = seed_user(&db).await;
+    let alice_read = CarriedRead::coach(alice, Uuid::new_v4(), coach);
+    let coach = coach.to_string();
+    let room = repos
+        .chat
+        .create_conversation(&coach, tenant, "Room", MODEL, None, None)
+        .await
+        .unwrap();
+    let origin = place_of(
+        &repos
+            .chat
+            .add_message_about(
+                &message(
+                    tenant,
+                    &room.id,
+                    &coach,
+                    "assistant",
+                    "Alice is on track.",
+                    None,
+                ),
+                &CarriedReads::made_here([alice_read.clone()]),
+            )
+            .await
+            .unwrap(),
+    );
+    let recorder = ChatRepoToolMessageRecorder::new(
+        Arc::clone(&repos.chat),
+        room.id.clone(),
+        coach.clone(),
+        tenant,
+        TurnOrigin::Athlete,
+    );
+    ai_scope::tracking(Provenance::new(), async {
+        ai_scope::note_replayed_member_read(alice_read.clone(), origin.clone());
+        ai_scope::note_replayed_unknown_member(origin.clone());
+        recorder
+            .record(ToolRoundRecord {
+                assistant_text: "Checking your connections.".to_owned(),
+                tool_result_text: "[Tool Result for get_connection_status]: connected".to_owned(),
+                refused_result_text: String::new(),
+                members_read: BTreeSet::new(),
+            })
+            .await;
+    })
+    .await;
+
+    let rows = repos
+        .chat
+        .get_messages(&room.id, &coach, tenant)
+        .await
+        .unwrap();
+    let reads = repos
+        .chat
+        .list_member_reads(&room.id, &coach, tenant, None)
+        .await
+        .unwrap();
+    for role in ["tool_call", "tool_result"] {
+        let row = rows
+            .iter()
+            .find(|row| row.role == role)
+            .unwrap_or_else(|| panic!("the round's {role} row: {rows:?}"));
+        let carried: BTreeSet<(String, Option<String>)> = reads
+            .iter()
+            .filter(|read| read.message_id == row.id)
+            .map(|read| {
+                (
+                    read.key.clone(),
+                    read.origin.as_ref().map(|origin| origin.id.clone()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            carried,
+            BTreeSet::from([
+                (alice_read.key(), Some(origin.id.clone())),
+                (UNKNOWN_MARK_KEY.to_owned(), Some(origin.id.clone())),
+            ]),
+            "bug: the {role} row does not carry the read and the mark its turn replayed, from \
+             where they began"
+        );
+    }
 }
 
 /// What the stub summarizer returns, and the text it was asked to summarize.

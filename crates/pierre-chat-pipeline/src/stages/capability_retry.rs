@@ -45,6 +45,7 @@ use pierre_llm::{ChatMessage, MessageRole, Tool};
 use pierre_providers::ai_scope;
 use pierre_services::chat_provider_factory::chat_provider_from_resources_arc;
 use pierre_tool_runtime::chat_catalogue::{SwitchedOff, TurnReaders};
+use pierre_tool_runtime::clean_room::TurnWriter;
 use pierre_tool_runtime::coach_seat::TurnSeat;
 use pierre_tool_runtime::registry::ToolRegistry;
 use pierre_tool_runtime::tool_execution;
@@ -92,6 +93,10 @@ pub(crate) struct DispatchedSurface {
     pub temperature: Option<f32>,
     /// The turn's tool rounds, which the re-ask's rounds join.
     pub tool_rounds: Arc<ChatRepoToolMessageRecorder>,
+    /// The turn's clean-room writer, when it has one (carnet#2041): the
+    /// re-ask hands it a held write too, and the turn's one clean room spent
+    /// by the first pass stays spent.
+    pub writer: Option<TurnWriter>,
     /// The tool block the turn declared, as its calls sent it: a repair
     /// completion declares it too, so it reads the turn's cached tools and
     /// system prompt (carnet#2027).
@@ -185,14 +190,16 @@ async fn reask(
             &dispatched.switched_off,
         ),
         ToolLoading::AllLoaded,
-    );
+    )
+    .with_writer(dispatched.writer.clone());
     let tools = surface.declarations(
         deps.ctx,
         ListedAt {
             transport: ai_scope::declared_transport(),
             readers: dispatched.readers,
             // Read now: a member read the first pass made withholds the
-            // writes it withholds on any later call.
+            // writes it withholds on any later call, on a turn with no
+            // clean-room writer.
             member_reads: group_subject::member_reads(&input.user_id),
         },
     );

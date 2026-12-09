@@ -25,14 +25,14 @@ use pierre_database::database::repositories::UserRepository;
 use pierre_database::database::{ConversationRecord, MessageRecord};
 use pierre_llm::ChatMessage;
 use pierre_services::prompt_leak;
-use pierre_tool_runtime::chat_catalogue::{self, SwitchedOff};
+use pierre_tool_runtime::chat_catalogue::{self, SwitchedOff, TurnListing};
 use uuid::Uuid;
 
 use super::super::surface_profile::{ProseFormat, SurfaceProfile};
 use super::super::turn::TurnInput;
 use super::dead_connection::TurnConnections;
 use super::group_subject::TurnStanding;
-use super::held_writes::render_held_writes;
+use super::history_scope::ReplayScope;
 use super::memory::{append_plan_block, inject_training_plan, PlanShown};
 use super::prompt_builder::{
     build_llm_messages_with_blocks, build_provider_context, render_tool_index, TOOL_BOUNDARY,
@@ -461,13 +461,10 @@ pub(crate) struct PromptTurn<'a> {
     /// The turn's standing in a coach's thread about one athlete, resolved
     /// once with the history it trims; `None` for every other conversation.
     pub subject_turn: Option<SubjectTurn>,
-    /// The group members whose rows the turn may replay (carnet#1174): a
-    /// legacy compaction summary about any other member is withheld, as its
-    /// rows are.
-    pub readable_about: &'a [Uuid],
-    /// Whether only summaries written with their record replay: a room, or a
-    /// thread others read, replays no legacy summary (carnet#1511 call 17).
-    pub recorded_only: bool,
+    /// What of the conversation's rows the turn replays: a summary replays
+    /// only where its rows would (carnet#1174, carnet#1511 call 17,
+    /// carnet#2041).
+    pub replay: &'a ReplayScope,
     /// The sender's dead connections, as read when the turn started.
     pub connections: &'a TurnConnections,
 }
@@ -524,8 +521,7 @@ pub(crate) async fn assemble_prompt_and_messages(
         history,
         onboarding,
         subject_turn,
-        readable_about,
-        recorded_only,
+        replay,
         connections,
     } = turn;
     // Stage 7a: Build the base prompt in two layers — platform contract, then
@@ -663,7 +659,10 @@ pub(crate) async fn assemble_prompt_and_messages(
     // It is rendered once, like the loopback listing it names on that path,
     // from the reads the topic carries when the turn starts, its replayed
     // history included; a read made later in the turn is enforced at
-    // dispatch, whose refusal names why (carnet#1511 call 25).
+    // dispatch, whose refusal names why (carnet#1511 call 25). A turn that
+    // answers a stored question lists the writes those reads would hold, and
+    // composes them in its clean room (carnet#2041), as its declarations and
+    // executors do.
     let offered_to = chat_catalogue::OfferedTo {
         transport: ai_scope::declared_transport(),
         grant: &input.grant,
@@ -671,33 +670,19 @@ pub(crate) async fn assemble_prompt_and_messages(
         readers,
         // A write that could only act on the sender is withheld once the
         // turn read another member beyond the room's view, its replayed
-        // history included; one that files a fact, after any member.
+        // history included; one that files a fact, after any member; on a
+        // turn with no clean-room writer.
         member_reads: super::group_subject::member_reads(&input.user_id),
     };
-    let tool_names: Vec<String> = chat_catalogue::offered_schemas(
-        &ctx.tool_registry,
-        tool_seat,
-        switched_off,
-        offered_to,
-        &ctx.config,
-    )
-    .into_iter()
-    .map(|s| s.name)
-    .collect();
-    // What those reads hold is named beside the index, so the model tells the
-    // athlete why a save is held and how to get it back, rather than that it
-    // has no such tool (carnet#2033).
-    let held = chat_catalogue::held_after_member_reads(
-        &ctx.tool_registry,
-        tool_seat,
-        switched_off,
-        offered_to,
-        &ctx.config,
-    );
+    let tool_names: Vec<String> = TurnListing::new(tool_seat, switched_off.clone())
+        .with_held_writes(super::clean_room::held_writes(input))
+        .schemas(&ctx.tool_registry, offered_to, &ctx.config)
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
     let base_prompt = format!(
-        "{base_prompt}\n\n{TOOL_BOUNDARY}{}{}",
-        render_tool_index(&tool_names, defer_tools),
-        render_held_writes(&held, readers)
+        "{base_prompt}\n\n{TOOL_BOUNDARY}{}",
+        render_tool_index(&tool_names, defer_tools)
     );
 
     // The cache boundary (carnet#1190). Everything above is the same from one
@@ -1077,14 +1062,17 @@ pub(crate) async fn assemble_prompt_and_messages(
             blocks.retain(|block| {
                 block
                     .about_user_id
-                    .is_none_or(|member| readable_about.contains(&member))
+                    .is_none_or(|member| replay.readable_about().contains(&member))
             });
             // A room, or a thread others read, replays no summary written
             // before records existed, as it replays none of those rows
             // (carnet#1511 call 17).
-            if recorded_only {
+            if replay.recorded_only() {
                 blocks.retain(|block| block.audience_recorded);
             }
+            // Nor one over a row before the replay window, a row no longer on
+            // file, or a row the window drops (carnet#2041).
+            blocks.retain(|block| replay.splices(block));
             // An A2A agent's turn reads no summary of rows another surface's
             // turn wrote, as it replays none of them (carnet#1966).
             if let Err(e) = super::persistence::retain_a2a_blocks(

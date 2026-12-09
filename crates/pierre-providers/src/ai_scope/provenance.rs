@@ -10,14 +10,14 @@
 //!
 //! [`tracking`]: super::tracking
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use pierre_core::ai_policy::SourceClass;
 use pierre_core::models::carried_read::ReadWay;
-use pierre_core::models::CarriedRead;
+use pierre_core::models::{CarriedRead, CarriedReads, RowPlace};
 use pierre_core::transport::TransportPolicy;
 use uuid::Uuid;
 
@@ -79,16 +79,26 @@ pub struct Provenance {
     members_read: Arc<Mutex<BTreeSet<CarriedRead>>>,
     /// The reads that draw on a member: every read but a write onto a
     /// member ([`note_member_written`], [`ReadWay::Written`]), whether made
-    /// on this turn or replayed from the topic's rows since its newest
-    /// divider. What refuses a free-text write and fact extraction
-    /// (carnet#1511 calls 24, 26 and 35).
+    /// on this turn or replayed from a row of the replay window whose read
+    /// began in it (carnet#2041). What refuses a free-text write and fact
+    /// extraction (carnet#1511 calls 24, 26 and 35).
     /// Shared the same way as the flag.
     drawn_on: Arc<Mutex<BTreeSet<CarriedRead>>>,
-    /// Set once the derivation replayed a legacy row whose reads no row
-    /// names (carnet#1511 A8): it drew on members no one can tell, so a
-    /// free-text write onto any account but the caller's own is refused
-    /// until a divider. Shared the same way as the flag.
-    drew_on_unknown: Arc<AtomicBool>,
+    /// The reads made on this derivation itself, not only replayed: a row
+    /// derived from it is where they began (carnet#2041). Shared the same
+    /// way as the flag.
+    made_here: Arc<Mutex<BTreeSet<CarriedRead>>>,
+    /// Where each replayed read began, the newest of its restatements: the
+    /// origin a row derived from it records, while the read was not also
+    /// made here (carnet#2041). Shared the same way as the flag.
+    replayed_from: Arc<Mutex<BTreeMap<CarriedRead, RowPlace>>>,
+    /// The origin of the oldest unknown mark the derivation replayed: a
+    /// legacy row whose reads no row names, or a row carrying such a mark on
+    /// (carnet#1511 A8, carnet#2041). It drew on members no one can tell, so
+    /// a free-text write onto any account but the caller's own is refused
+    /// while that origin is in the replay window. Shared the same way as the
+    /// flag.
+    unknown_origin: Arc<Mutex<Option<RowPlace>>>,
     /// Where what was served came from (owl T02 §3.1): the class of every
     /// provider whose items a filter point served, and
     /// [`SourceClass::AgentWritten`] once the agent's own memory or plan was.
@@ -197,16 +207,21 @@ impl Provenance {
         if self.served_provider_data() {
             enclosing.mark_provider_data();
         }
-        if self.drew_on_unknown_member() {
-            enclosing.note_unknown_member();
+        if let Some(origin) = self.unknown_origin() {
+            enclosing.note_unknown_member(origin);
         }
         self.attribute_to(enclosing);
         let drawn_on = self.drawn_on();
+        let made_here = self.made_here();
+        let replayed_from = self.replayed_from();
         for read in self.carried_reads() {
-            if drawn_on.contains(&read) {
-                enclosing.note_member(read);
-            } else {
-                enclosing.note_written(read);
+            match replayed_from.get(&read) {
+                // Replayed here and not read again: it keeps where it began.
+                Some(origin) if !made_here.contains(&read) => {
+                    enclosing.note_replayed(read, origin.clone());
+                }
+                _ if drawn_on.contains(&read) => enclosing.note_member(read),
+                _ => enclosing.note_written(read),
             }
         }
         for key in self.consent_sources() {
@@ -258,22 +273,66 @@ impl Provenance {
     /// replayed from a row that carries it, draws on no one (carnet#1511
     /// call 35).
     pub(super) fn note_member(&self, read: CarriedRead) {
-        if read.way != ReadWay::Written {
-            if let Ok(mut members) = self.drawn_on.lock() {
-                members.insert(read.clone());
-            }
-        }
+        self.note_drawn(&read);
         self.note_written(read);
     }
 
     /// Record that a write acted on a member's account: carried and stamped
     /// as a read is, since the call's result is theirs, but drawing on no
     /// one (carnet#1511 call 26), so the next write onto them, or onto
-    /// another athlete, is still taken.
+    /// another athlete, is still taken. Made here, so a row derived from it
+    /// is where it began.
     fn note_written(&self, read: CarriedRead) {
+        if let Ok(mut made_here) = self.made_here.lock() {
+            made_here.insert(read.clone());
+        }
+        self.carry(read);
+    }
+
+    /// Record that the derivation replays a row carrying `read`, which began
+    /// at `origin` (carnet#2041): carried and drawn on as a read made here
+    /// is ([`Self::note_member`]), and a row derived from it records the
+    /// newest place the read was restated from, unless it is made here too.
+    fn note_replayed(&self, read: CarriedRead, origin: RowPlace) {
+        self.note_drawn(&read);
+        if let Ok(mut replayed_from) = self.replayed_from.lock() {
+            let newest = replayed_from
+                .entry(read.clone())
+                .or_insert_with(|| origin.clone());
+            if origin > *newest {
+                *newest = origin;
+            }
+        }
+        self.carry(read);
+    }
+
+    /// Record that `read` draws on its member, unless it is a write onto
+    /// them (carnet#1511 call 35).
+    fn note_drawn(&self, read: &CarriedRead) {
+        if read.way != ReadWay::Written {
+            if let Ok(mut members) = self.drawn_on.lock() {
+                members.insert(read.clone());
+            }
+        }
+    }
+
+    /// Record that a row derived from here carries `read`.
+    fn carry(&self, read: CarriedRead) {
         if let Ok(mut members) = self.members_read.lock() {
             members.insert(read);
         }
+    }
+
+    /// The reads made on this derivation itself.
+    fn made_here(&self) -> BTreeSet<CarriedRead> {
+        self.made_here.lock().map_or_default(|made| made.clone())
+    }
+
+    /// Where each replayed read began, the newest of its restatements.
+    fn replayed_from(&self) -> BTreeMap<CarriedRead, RowPlace> {
+        self.replayed_from
+            .lock()
+            .map_or_default(|origins| origins.clone())
     }
 
     /// Record that the derivation runs in `view`, a group's room.
@@ -317,8 +376,8 @@ impl Provenance {
     }
 
     /// Every member the derivation drew on so far: read on this turn or
-    /// replayed from the topic since its newest divider, never only written
-    /// to (carnet#1511 calls 24 and 26).
+    /// replayed from a row whose read began in the replay window, never only
+    /// written to (carnet#1511 calls 24 and 26, carnet#2041).
     #[must_use]
     pub fn members_drawn_on(&self) -> BTreeSet<Uuid> {
         self.drawn_on()
@@ -327,17 +386,32 @@ impl Provenance {
             .collect()
     }
 
-    /// Record that the derivation drew on members no row names: a replayed
-    /// legacy row that may carry several (carnet#1511 A8).
-    fn note_unknown_member(&self) {
-        self.drew_on_unknown.store(true, Ordering::Release);
+    /// Record that the derivation drew on members no row names, through an
+    /// unknown mark that began at `origin`: a replayed legacy row that may
+    /// carry several (carnet#1511 A8), or a row carrying such a mark on. The
+    /// oldest origin is kept: the mark holds until that row leaves the
+    /// replay window (carnet#2041).
+    fn note_unknown_member(&self, origin: RowPlace) {
+        if let Ok(mut oldest) = self.unknown_origin.lock() {
+            if oldest.as_ref().is_none_or(|kept| origin < *kept) {
+                *oldest = Some(origin);
+            }
+        }
     }
 
     /// Whether the derivation drew on members no row names
     /// ([`Self::note_unknown_member`]).
     #[must_use]
     pub fn drew_on_unknown_member(&self) -> bool {
-        self.drew_on_unknown.load(Ordering::Acquire)
+        self.unknown_origin().is_some()
+    }
+
+    /// The origin of the oldest unknown mark the derivation replayed.
+    fn unknown_origin(&self) -> Option<RowPlace> {
+        self.unknown_origin
+            .lock()
+            .ok()
+            .and_then(|oldest| oldest.clone())
     }
 
     /// The members the derivation drew on so far through `coach`'s coach view
@@ -380,6 +454,17 @@ impl Provenance {
             .lock()
             .map_or_default(|members| members.clone())
     }
+
+    /// What a row derived from here so far carries (carnet#2041): every
+    /// member read, each replayed one not also made here with the newest
+    /// place it was restated from, and the oldest unknown mark replayed.
+    #[must_use]
+    pub fn carried(&self) -> CarriedReads {
+        let made_here = self.made_here();
+        let mut origins = self.replayed_from();
+        origins.retain(|read, _| !made_here.contains(read));
+        CarriedReads::replayed(self.carried_reads(), origins, self.unknown_origin())
+    }
 }
 
 /// Run `fut`, returning the member reads it made.
@@ -417,27 +502,32 @@ pub fn note_member_read(read: CarriedRead) {
     });
 }
 
-/// Record that the turn replays a row carrying `read`.
+/// Record that the turn replays a row carrying `read`, which began at the
+/// row `origin` (carnet#2041).
 ///
 /// The turn's provenance carries it as it carries any read, so whatever the
 /// turn derives is stamped and withheld by it, and it draws on the member
-/// as a read made on this turn does (carnet#1511 call 24). It names no
-/// round's rows: the round made no read.
-pub fn note_replayed_member_read(read: CarriedRead) {
-    let _ = PROVENANCE.try_with(|provenance| provenance.note_member(read));
+/// as a read made on this turn does (carnet#1511 call 24). A row the turn
+/// writes records the newest place the read was restated from, so the read
+/// holds while that row is in the replay window. It names no round's rows:
+/// the round made no read.
+pub fn note_replayed_member_read(read: CarriedRead, origin: RowPlace) {
+    let _ = PROVENANCE.try_with(|provenance| provenance.note_replayed(read, origin));
 }
 
-/// Record that the turn replays a legacy row whose reads no row names
-/// (carnet#1511 A8).
+/// Record that the turn replays an unknown mark that began at the row
+/// `origin` (carnet#1511 A8, carnet#2041): a legacy row whose reads no row
+/// names, or a row carrying such a mark on.
 ///
 /// A legacy row named its member only when its turn read exactly one, so a
 /// legacy row naming no one, in a conversation where another legacy row
 /// names someone else, may have drawn on several: the turn draws on members
 /// no one can tell, and nothing it writes as free text onto another
-/// account is taken until a divider. Nothing is stamped on a row: no
-/// member can be named.
-pub fn note_replayed_unknown_member() {
-    let _ = PROVENANCE.try_with(Provenance::note_unknown_member);
+/// account is taken while the oldest such origin is in the replay window.
+/// No member is stamped on a row: none can be named. The row carries the
+/// mark's origin on instead.
+pub fn note_replayed_unknown_member(origin: RowPlace) {
+    let _ = PROVENANCE.try_with(|provenance| provenance.note_unknown_member(origin));
 }
 
 /// Record that the running call writes onto `read`'s member's account.
@@ -569,9 +659,17 @@ pub(super) fn read_about() -> Option<Uuid> {
 mod tests {
     use super::*;
     use crate::ai_scope::{derived, note_attribution, tracking};
+    use dravr_tronc::dates::Timestamp;
 
     fn peer(member: Uuid) -> CarriedRead {
         CarriedRead::peer(member, Some(Uuid::nil()))
+    }
+
+    fn row(at_ms: i64, id: &str) -> RowPlace {
+        RowPlace {
+            at: Timestamp::from_epoch_millis(at_ms).expect("test setup bug: a valid instant"),
+            id: id.to_owned(),
+        }
     }
 
     // carnet#1511 call 12, narrowed by JF 7106050048: a stamp names every
@@ -744,7 +842,7 @@ mod tests {
         let (replayed, live, written) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let turn = Provenance::new();
         let round = tracking(turn.clone(), async {
-            note_replayed_member_read(peer(replayed));
+            note_replayed_member_read(peer(replayed), row(1_000, "origin"));
             let ((), _) = derived(async { note_member_read(peer(live)) }).await;
             let ((), round) = reading_members(async {
                 let ((), _) = derived(async { note_member_written(peer(written)) }).await;
@@ -783,8 +881,8 @@ mod tests {
         let (alex, bea) = (Uuid::new_v4(), Uuid::new_v4());
         let turn = Provenance::new();
         tracking(turn.clone(), async {
-            note_replayed_member_read(peer(alex).written());
-            note_replayed_member_read(peer(bea));
+            note_replayed_member_read(peer(alex).written(), row(1_000, "alex-row"));
+            note_replayed_member_read(peer(bea), row(2_000, "bea-row"));
         })
         .await;
         assert_eq!(
@@ -836,6 +934,54 @@ mod tests {
             turn.attributions_owed(|owner| owner.is_none()),
             BTreeSet::from(["Suunto"]),
             "a read no scope names is owed on no one in particular"
+        );
+    }
+
+    // carnet#2041: a replayed read keeps the newest place it was restated
+    // from, through a nested derivation too; a read made on the turn itself
+    // has no origin, the row derived from it being where it began; the
+    // unknown mark keeps the oldest origin.
+    #[tokio::test]
+    async fn a_replayed_read_carries_its_newest_origin_and_a_live_one_none() {
+        let (alex, bea) = (Uuid::new_v4(), Uuid::new_v4());
+        let (old, new) = (row(1_000, "b-old"), row(2_000, "a-new"));
+        let turn = Provenance::new();
+        tracking(turn.clone(), async {
+            note_replayed_member_read(peer(alex), old.clone());
+            let ((), _) =
+                derived(async { note_replayed_member_read(peer(alex), new.clone()) }).await;
+            note_replayed_member_read(peer(bea), old.clone());
+            note_member_read(peer(bea));
+            note_replayed_unknown_member(new.clone());
+            note_replayed_unknown_member(old.clone());
+        })
+        .await;
+        let carried = turn.carried();
+        let origins = carried.strictest_per_member();
+        let origin_of = |member: Uuid| {
+            origins
+                .iter()
+                .find(|(read, _)| read.member == member)
+                .and_then(|(_, origin)| origin.cloned())
+        };
+        assert_eq!(
+            origin_of(alex),
+            Some(new.clone()),
+            "bug: a replayed read did not keep its newest restatement's origin, by time"
+        );
+        assert_eq!(
+            origin_of(bea),
+            None,
+            "bug: a read made on the turn kept an earlier row as its origin"
+        );
+        assert_eq!(
+            carried.unknown_origin(),
+            Some(&old),
+            "bug: the unknown mark did not keep its oldest origin"
+        );
+        assert!(
+            turn.drew_on_unknown_member(),
+            "an unknown mark draws on members no one can tell"
         );
     }
 

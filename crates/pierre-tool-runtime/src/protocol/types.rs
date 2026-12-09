@@ -118,7 +118,6 @@ pub fn auth_required_provider(response: &UniversalResponse) -> Option<String> {
 /// under [`META_AUTH_REQUIRED_PROVIDER`]: a tool loop scans for that key and
 /// exits early, and the chat pipeline mints a hosted-login URL and surfaces it
 /// deterministically. The error text travels to the model, which adapts to it.
-#[cfg(feature = "client-chat")]
 #[must_use]
 pub(crate) fn failed_dispatch(error: &ProtocolError) -> UniversalResponse {
     let metadata = error.provider_auth_required_provider().map(|provider| {
@@ -162,6 +161,34 @@ pub fn grant_block(response: &UniversalResponse) -> bool {
 /// The `blocked_reason` the chokepoint stamps on a refusal by the caller's
 /// consent grant ([`grant_block`]).
 pub(crate) const GRANT_BLOCK: &str = "grant";
+
+/// Whether the call was refused on the conversation's state, true only of
+/// the moment it was made (carnet#2041).
+///
+/// A guided walk holding a plan save, the turn's one clean room already
+/// spent, a tool the turn did not offer: read only from the metadata the
+/// platform stamps ([`stamped_state_block`]), never from what a tool
+/// answered, so a tool cannot keep its own answer from replaying (S12). A
+/// round keeps such a call's result in a row of its own that never replays.
+#[must_use]
+pub fn state_block(response: &UniversalResponse) -> bool {
+    !response.success && metadata_str(response, "blocked_reason") == Some(STATE_BLOCK)
+}
+
+/// The `blocked_reason` stamped on a refusal the conversation's state caused
+/// ([`state_block`]).
+const STATE_BLOCK: &str = "turn_state";
+
+/// `response`, stamped as a refusal the conversation's state caused
+/// ([`state_block`]).
+#[must_use]
+pub(crate) fn stamped_state_block(mut response: UniversalResponse) -> UniversalResponse {
+    response.metadata.get_or_insert_with(HashMap::new).insert(
+        "blocked_reason".to_owned(),
+        Value::String(STATE_BLOCK.to_owned()),
+    );
+    response
+}
 
 /// A string `key` of the response's chokepoint-stamped metadata, if one is there.
 #[must_use]

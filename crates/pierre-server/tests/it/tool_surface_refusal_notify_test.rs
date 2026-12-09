@@ -38,6 +38,7 @@ use std::sync::Arc;
 use common::{create_test_server_resources, create_test_user};
 use embacle_tool_host::ToolSurface;
 use helpers::notify_capture::{capture_notify, named, only};
+use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
 use pierre_chat_pipeline::ToolSessionTurn;
 use pierre_core::models::{ConversationTurnId, TenantId};
 use pierre_mcp_server::mcp::resources::tool_surface::HostedToolBridge;
@@ -68,19 +69,22 @@ async fn a_spent_tool_budget_fires_its_own_catalogued_event() {
     let tool_runtime: Arc<dyn ToolRuntime> = resources.clone();
 
     let bridge = HostedToolBridge::new(true, resources.mcp.tool_registry.clone(), tool_runtime);
-    let surface = bridge.turn_surface(ToolSessionTurn {
-        user_id: &user_id.to_string(),
-        tenant_id: tenant,
-        conversation_tenant_id: tenant,
-        conversation_id: "conv-under-test",
-        turn_id: ConversationTurnId(Uuid::new_v4()),
-        turn_agent_id: None,
-        budget: BUDGET_OF_ONE,
-        seat: TurnSeat::Subject,
-        switched_off: &SwitchedOff::default(),
-        grant: &OAuthScope::self_grant(),
-        role: CallerRole::default(),
-    });
+    let surface = bridge.turn_surface(&TurnTools::new(
+        ToolSessionTurn {
+            user_id: &user_id.to_string(),
+            tenant_id: tenant,
+            conversation_tenant_id: tenant,
+            conversation_id: "conv-under-test",
+            turn_id: ConversationTurnId(Uuid::new_v4()),
+            turn_agent_id: None,
+            budget: BUDGET_OF_ONE,
+            seat: TurnSeat::Subject,
+            switched_off: &SwitchedOff::default(),
+            grant: &OAuthScope::self_grant(),
+            role: CallerRole::default(),
+        },
+        ToolLoading::AllLoaded,
+    ));
 
     // Installed after the fixtures, before the code under test: the capture is
     // this thread's whole subscriber, and the pool's spans belong to the global

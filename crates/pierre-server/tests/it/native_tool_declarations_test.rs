@@ -416,8 +416,7 @@ fn on_the_coachs_seat_nothing_is_deferred() {
     let registry = full_registry();
     let mut tools = chat_catalogue::declarations(chat_catalogue::offered_schemas(
         &registry,
-        TurnSeat::Coach,
-        &SwitchedOff::default(),
+        &chat_catalogue::TurnListing::new(TurnSeat::Coach, SwitchedOff::default()),
         chat_catalogue::OfferedTo {
             transport: Some(Transport::WebApp),
             grant: &OAuthScope::self_grant(),
@@ -511,8 +510,7 @@ fn no_offered_declaration_requires_an_argument_it_does_not_declare() {
                     for grant in &grants {
                         let schemas = chat_catalogue::offered_schemas(
                             &registry,
-                            seat,
-                            &SwitchedOff::default(),
+                            &chat_catalogue::TurnListing::new(seat, SwitchedOff::default()),
                             chat_catalogue::OfferedTo {
                                 transport,
                                 grant,

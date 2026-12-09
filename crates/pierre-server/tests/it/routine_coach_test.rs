@@ -1055,8 +1055,7 @@ async fn a_roster_routine_turn_is_offered_no_tool_and_a_called_one_is_refused() 
     let offered = |seat| {
         chat_catalogue::offered_schemas(
             res.tool_registry(),
-            seat,
-            &SwitchedOff::default(),
+            &chat_catalogue::TurnListing::new(seat, SwitchedOff::default()),
             OfferedTo {
                 transport: Some(Transport::PlatformJob),
                 grant: &OAuthScope::read_only_grant(),

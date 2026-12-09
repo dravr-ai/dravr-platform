@@ -149,6 +149,13 @@ pub const LANGUAGE_CLASSIFICATION_PROMPT: &str = system::LANGUAGE_CLASSIFICATION
 /// reason and what the agent can do instead.
 pub const CAPABILITY_RETRY_PROMPT: &str = system::CAPABILITY_RETRY;
 
+/// The system prompt of the clean-room writer (carnet#2041).
+///
+/// One held write composed from the person's own words and the rows that drew
+/// on nothing but them and the write's target. `{{WRITE_TOOL}}` is the held
+/// write's name and `{{TARGET}}` whose account it writes.
+pub const CLEAN_ROOM_WRITE_PROMPT: &str = system::CLEAN_ROOM_WRITE;
+
 /// Instructs the call that checks a group reply's claims about one peer
 /// against the turn's evidence. `{{EVIDENCE}}`, `{{REPLY}}` and `{{PEER}}` are
 /// filled by the caller; the answer is `{"unsupported": [...]}`.

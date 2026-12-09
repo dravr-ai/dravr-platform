@@ -1,4 +1,4 @@
-// ABOUTME: A chat row written with the member reads it carries and the conversation's touch, in one transaction
+// ABOUTME: A chat row written with the member reads it carries, their origins and the conversation's touch, in one transaction
 // ABOUTME: The body behind ChatRepository::add_message, add_message_about and add_fenced_message_about, per backend
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -23,7 +23,7 @@ macro_rules! impl_chat_message_write {
             async fn insert_message(
                 &self,
                 params: &AddMessageParams<'_>,
-                carried: &[CarriedRead],
+                carried: &CarriedReads,
                 fence: Option<&$crate::repositories::resumable_turns::ReplyFence<'_>>,
             ) -> AppResult<Option<MessageRecord>> {
                 let id = Uuid::new_v4().to_string();
@@ -79,6 +79,7 @@ macro_rules! impl_chat_message_write {
                     .bind(consent_sources_column(params.ai_consent_sources))
                     .bind(params.answered_by.map(|agent| agent.agent_id))
                     .bind(params.answered_by.map(|agent| agent.tenant_id.to_string()))
+                    .bind(carried.unknown_origin().map(|origin| origin.id.as_str()))
                     .execute(&mut *tx)
                     .await
                     .map_err(|e| AppError::database(format!("Failed to add message: {e}")))?;
@@ -91,8 +92,10 @@ macro_rules! impl_chat_message_write {
                 }
 
                 // One link row per member: the strictest of their reads, so
-                // no reader the stricter read keeps out reads it (call 19).
-                for read in CarriedRead::strictest_per_member(carried) {
+                // no reader the stricter read keeps out reads it (call 19),
+                // with where the newest of them was first made: none when
+                // this row's turn made one, the row itself (carnet#2041).
+                for (read, origin) in carried.strictest_per_member() {
                     sqlx::query(RECORD_MESSAGE_MEMBER_SQL)
                         .bind(params.conversation_id)
                         .bind($ids::bind_text(params.user_id)?)
@@ -104,6 +107,7 @@ macro_rules! impl_chat_message_write {
                         .bind($ids::bind_opt(read.coach))
                         .bind(&read.class)
                         .bind(read.tier.as_deref())
+                        .bind(origin.map(|origin| origin.id.as_str()))
                         .execute(&mut *tx)
                         .await
                         .map_err(|e| {

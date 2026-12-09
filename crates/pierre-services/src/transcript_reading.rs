@@ -35,7 +35,7 @@ use pierre_core::models::{
     CarriedRead, ConversationRecord, ConversationSummary, MessageRecord, ReadWay, TenantId,
 };
 use pierre_core::uuid_utils::parse_uuid;
-use pierre_database::repositories::ReadableReads;
+use pierre_database::repositories::{DurableRows, ReadableReads};
 use pierre_database::RepositoryRegistry;
 use tracing::warn;
 use uuid::Uuid;
@@ -394,16 +394,22 @@ pub async fn withheld_rows(
 ///
 /// An agent drafted by `/agent create` (carnet#1511 A20, call 1) keeps its system prompt
 /// after the thread and can be bound to a group's room, where every member
-/// reads its turns, so it reads only the reader's own words.
+/// reads its turns, so it reads only the reader's own words
+/// ([`OwnRows::whole`]).
 ///
 /// A row is read only when all three hold: the reader wrote it (the agent's
 /// reply to them counts as theirs, another participant's words never do,
-/// even carrying nothing); it carries no read of anyone but the reader; and
-/// the conversation is theirs. A row written before its record existed
-/// (legacy) is read only when the reader never had anyone else's data within
-/// reach (`has_member_history`, the rule the export keeps a legacy task by):
-/// a plain athlete's own pre-deploy turns are theirs alone. Anyone else's
-/// legacy rows are never read: what they drew on cannot be known (A8).
+/// even carrying nothing); it carries no read of anyone but the reader and
+/// `rows.target`, and no unknown mark; and the conversation is theirs. A row
+/// written before its record existed (legacy) is read only when the reader
+/// never had anyone else's data within reach (`has_member_history`, the rule
+/// the export keeps a legacy task by): a plain athlete's own pre-deploy turns
+/// are theirs alone. Anyone else's legacy rows are never read: what they drew
+/// on cannot be known (A8).
+///
+/// A clean room composing a held write reads the same rows with the write's
+/// target beside the reader, within the turn's replay window and through its
+/// stored question (carnet#2041).
 ///
 /// # Errors
 ///
@@ -414,6 +420,7 @@ pub async fn read_own_rows(
     conv: &ConversationRecord,
     reader: Uuid,
     tenant: TenantId,
+    rows: OwnRows<'_>,
 ) -> AppResult<Vec<MessageRecord>> {
     let reader_id = reader.to_string();
     let legacy = conv.user_id == reader_id
@@ -423,8 +430,42 @@ pub async fn read_own_rows(
             .await?;
     repos
         .chat
-        .get_durable_messages(&conv.id, &reader_id, tenant, legacy)
+        .get_durable_messages(
+            &conv.id,
+            &reader_id,
+            tenant,
+            DurableRows {
+                target: rows.target.unwrap_or(reader),
+                floor: rows.floor,
+                through: rows.through,
+                legacy,
+            },
+        )
         .await
+}
+
+/// Which of the reader's own rows [`read_own_rows`] reads.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OwnRows<'rows> {
+    /// The one member besides the reader a row's reads may name; `None` for
+    /// the reader alone.
+    pub target: Option<Uuid>,
+    /// The window's oldest row; `None` reads from the conversation's first.
+    pub floor: Option<&'rows str>,
+    /// The newest row read; `None` reads through the conversation's last.
+    pub through: Option<&'rows str>,
+}
+
+impl OwnRows<'_> {
+    /// The reader's own rows, the whole conversation through.
+    #[must_use]
+    pub const fn whole() -> Self {
+        Self {
+            target: None,
+            floor: None,
+            through: None,
+        }
+    }
 }
 
 /// Blank the preview of every listed conversation whose newest row `reader`
