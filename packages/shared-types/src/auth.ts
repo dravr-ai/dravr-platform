@@ -397,9 +397,11 @@ export interface LegalStatus {
   /**
    * True when the account's credentials are refused for it: it owes an
    * acceptance and none is in force (never accepted, or the notice of a
-   * version bump has run out).
+   * version bump has run out). False while a bump's notice runs: the
+   * account is asked, not refused. Absent from a server that predates the
+   * notice, and then read as `outstanding`.
    */
-  blocking: boolean;
+  blocking?: boolean;
 }
 
 /**

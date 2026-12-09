@@ -4,7 +4,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { accountStatusRefusal, classifyApiError, type SignInFailure } from '@pierre/ui-logic';
-import { LEGAL_ACCEPTANCE_REQUIRED_EVENT, readSignInCallback, type CompleteSignIn } from '@pierre/api-client';
+import {
+  LEGAL_ACCEPTANCE_REQUIRED_EVENT,
+  readSignInCallback,
+  type CompleteSignIn,
+  type LegalAcceptanceRequiredDetail,
+} from '@pierre/api-client';
 import { hasAdminRole } from '@pierre/shared-types';
 import type { LoginResponse, ViewMode } from '@pierre/shared-types';
 import { authApi, adminApi, pierreApi, userApi } from '../services/api';
@@ -19,6 +24,7 @@ import {
   webPkceCrypto,
 } from '../utils/signIn';
 import { clearSignupAttribution, readSignupAttribution } from '../utils/signupAttribution';
+import { legalStatusFromRefusal } from '../utils/legalAcceptance';
 import { forgetLanguageChoice, i18n } from '@pierre/i18n';
 
 const STORAGE_KEYS = {
@@ -525,38 +531,52 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     window.location.reload();
   }, [impersonation]);
 
-  const updateUser = useCallback((patch: Partial<User>) => {
+  // Patch the signed-in user from what it holds now, and keep the copy a
+  // reload restores in step.
+  const patchUser = useCallback((patchOf: (current: User) => Partial<User>) => {
     setUser((current) => {
       if (!current) return current;
-      const next = { ...current, ...patch };
+      const next = { ...current, ...patchOf(current) };
       localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(next));
       return next;
     });
   }, []);
 
+  const updateUser = useCallback((patch: Partial<User>) => patchUser(() => patch), [patchUser]);
+
   // A request refused because the account owes the Terms and Privacy
   // acceptance (403 LegalAcceptanceRequired, carnet#1081), from any screen or
   // the turn stream: the session is good and stays. Re-read it — the session
   // route is open to an owing account and carries `legal` — so the accept
-  // screen comes up with the versions the server names. One read at a time:
-  // a dashboard drawing several routes gets several refusals at once.
+  // screen comes up with the versions the server names. When that read fails
+  // or carries no `legal`, the screen comes up from the refusal's own
+  // `details.required`, never a blank screen behind refused requests. One
+  // read at a time: a dashboard drawing several routes gets several refusals
+  // at once.
   const legalReread = useRef<Promise<void> | null>(null);
   useEffect(() => {
-    const handleLegalRequired = () => {
+    const handleLegalRequired = (event: Event) => {
       if (legalReread.current) return;
+      const { required } = (event as CustomEvent<LegalAcceptanceRequiredDetail | null>).detail ?? {
+        required: null,
+      };
+      const fromRefusal = () => {
+        if (required) patchUser((current) => ({ legal: legalStatusFromRefusal(required, current.legal) }));
+      };
       legalReread.current = authApi
         .getSession()
         .then(({ user: current }) => {
           if (current.legal) updateUser({ legal: current.legal });
+          else fromRefusal();
         })
-        .catch(() => {})
+        .catch(fromRefusal)
         .finally(() => {
           legalReread.current = null;
         });
     };
     window.addEventListener(LEGAL_ACCEPTANCE_REQUIRED_EVENT, handleLegalRequired);
     return () => window.removeEventListener(LEGAL_ACCEPTANCE_REQUIRED_EVENT, handleLegalRequired);
-  }, [updateUser]);
+  }, [patchUser, updateUser]);
 
   const value = {
     user,

@@ -5,6 +5,7 @@
 // ABOUTME: The web adapter implements them; the domain APIs read only these interfaces
 
 import type { AxiosInstance } from 'axios';
+import type { LegalRequirement } from '@pierre/shared-types';
 
 /**
  * Platform-specific HTTP client configuration.
@@ -51,10 +52,11 @@ export interface AuthFailureHandler {
   onAuthFailure(): void;
   /**
    * Called when a request is refused because the account owes the Terms and
-   * Privacy acceptance (403 `LegalAcceptanceRequired`, carnet#1081). The
-   * session is good and stays: the app shows its accept screen.
+   * Privacy acceptance (403 `LegalAcceptanceRequired`, carnet#1081), with the
+   * requirement the refusal's `details.required` names (`null` when absent).
+   * The session is good and stays: the app shows its accept screen.
    */
-  onLegalAcceptanceRequired?(): void;
+  onLegalAcceptanceRequired?(required: LegalRequirement | null): void;
   /** Subscribe to auth failure events */
   subscribe(listener: () => void): () => void;
 }

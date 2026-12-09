@@ -238,7 +238,7 @@ export type {
 
 // Re-export platform adapters
 export { createWebAdapter, LEGAL_ACCEPTANCE_REQUIRED_EVENT } from './adapters/web';
-export type { WebAdapterOptions } from './adapters/web';
+export type { LegalAcceptanceRequiredDetail, WebAdapterOptions } from './adapters/web';
 
 // Import for unified API service
 import type { AxiosInstance } from 'axios';

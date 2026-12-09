@@ -1,5 +1,5 @@
 // ABOUTME: What a ticked Terms and Privacy box sends: the versions the server gave, the age confirmed, the language read in
-// ABOUTME: And whether a signed-in account is shown the accept screen, one rule for the app shell (carnet#1081)
+// ABOUTME: And whether a signed-in account is shown the accept screen or, during a bump's notice, the dismissible notice (carnet#1081)
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -34,19 +34,80 @@ export function isLegalAcceptanceRefusal(err: unknown): boolean {
 }
 
 /**
- * The legal status to show the accept screen for, or `null` when the screen
- * stays away. Only an explicit `outstanding` shows it, for every account
- * status but suspended (Pending and admin accounts included): a user the
- * server did not resolve it for carries no `legal`. A suspended account and an
- * admin's impersonation are refused by the accept endpoint, so the screen
- * would be a dead end for them.
+ * Whether the account's credentials are refused for what it owes. A server
+ * that predates the notice period sends no `blocking`: owing is refused then.
+ */
+function isBlocking(legal: LegalStatus): boolean {
+  return legal.blocking ?? legal.outstanding;
+}
+
+/**
+ * The legal status the account owes, or `null`: only an explicit
+ * `outstanding`, for every account status but suspended (Pending and admin
+ * accounts included). A user the server did not resolve it for carries no
+ * `legal`. A suspended account and an admin's impersonation are refused by
+ * the accept endpoint, so asking them would be a dead end.
+ */
+function owedLegal(user: User | null, isImpersonating: boolean): LegalStatus | null {
+  const legal = user?.legal;
+  if (!legal?.outstanding || user?.user_status === 'suspended' || isImpersonating) return null;
+  return legal;
+}
+
+/**
+ * The legal status to show the full-screen accept screen for, or `null` when
+ * the screen stays away: the account owes an acceptance and none is in force.
  *
  * A request the server refuses for what the account owes (403
  * `LegalAcceptanceRequired`) re-reads the session, so the screen comes up
  * with the `legal` it carries (the AuthContext's listener).
  */
 export function legalGateStatus(user: User | null, isImpersonating: boolean): LegalStatus | null {
-  const legal = user?.legal;
-  if (!legal?.outstanding || user?.user_status === 'suspended' || isImpersonating) return null;
-  return legal;
+  const legal = owedLegal(user, isImpersonating);
+  return legal && isBlocking(legal) ? legal : null;
+}
+
+/**
+ * The legal status to show the dismissible notice for, or `null`: the account
+ * owes the new versions while the acceptance it gave is still in force (a
+ * bump's notice). It is asked, not refused, until `required.effective_at`.
+ */
+export function legalNoticeStatus(user: User | null, isImpersonating: boolean): LegalStatus | null {
+  const legal = owedLegal(user, isImpersonating);
+  return legal && !isBlocking(legal) ? legal : null;
+}
+
+/**
+ * The status the accept screen comes up with from a refusal alone, when the
+ * session could not be re-read: the refusal's own `required`, the account's
+ * last known acceptance (`previous`), owed and refused.
+ */
+export function legalStatusFromRefusal(required: LegalRequirement, previous: LegalStatus | undefined): LegalStatus {
+  return { required, accepted: previous?.accepted ?? null, outstanding: true, blocking: true };
+}
+
+/** The sessionStorage key a dismissed notice of `required` is held under. */
+export const LEGAL_NOTICE_DISMISSED_KEY = 'dravr.legalNoticeDismissed';
+
+/** The versions a dismissal names, so a later bump asks again. */
+function noticeVersions(required: LegalRequirement): string {
+  return `${required.terms_version}/${required.privacy_version}`;
+}
+
+/** Whether the notice of `required` was dismissed in this browser session. */
+export function legalNoticeDismissed(required: LegalRequirement): boolean {
+  try {
+    return sessionStorage.getItem(LEGAL_NOTICE_DISMISSED_KEY) === noticeVersions(required);
+  } catch {
+    return false;
+  }
+}
+
+/** Dismiss the notice of `required` for the rest of this browser session. */
+export function dismissLegalNotice(required: LegalRequirement): void {
+  try {
+    sessionStorage.setItem(LEGAL_NOTICE_DISMISSED_KEY, noticeVersions(required));
+  } catch {
+    // Storage refused: the notice is dismissed for this page only.
+  }
 }
