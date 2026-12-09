@@ -3724,6 +3724,7 @@
         "admin_impersonate_start": "Support-Sitzung starten (Admin)",
         "admin_unassign_agent": "Agentenzuweisung aufheben (Admin)",
         "admin_update_system_agent": "System-Agent aktualisieren (Admin)",
+        "answer_privately": "Privat antworten",
         "commitment_cancel": "Zusage zurückziehen",
         "commitment_create": "Zusage festhalten",
         "compute_training_history": "Trainingsverlauf berechnen",

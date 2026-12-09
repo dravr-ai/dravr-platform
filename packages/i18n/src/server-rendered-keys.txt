@@ -703,6 +703,7 @@ messaging.guardian.action_title.admin_impersonate_end
 messaging.guardian.action_title.admin_impersonate_start
 messaging.guardian.action_title.admin_unassign_agent
 messaging.guardian.action_title.admin_update_system_agent
+messaging.guardian.action_title.answer_privately
 messaging.guardian.action_title.commitment_cancel
 messaging.guardian.action_title.commitment_create
 messaging.guardian.action_title.compute_training_history

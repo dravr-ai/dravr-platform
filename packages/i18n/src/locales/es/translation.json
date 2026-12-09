@@ -3724,6 +3724,7 @@
         "admin_impersonate_start": "Iniciar una sesión de soporte (admin)",
         "admin_unassign_agent": "Retirar el agente a un usuario (admin)",
         "admin_update_system_agent": "Actualizar el agente del sistema (admin)",
+        "answer_privately": "Responder en privado",
         "commitment_cancel": "Cancelar el compromiso",
         "commitment_create": "Registrar el compromiso",
         "compute_training_history": "Calcular el historial de entrenamiento",
