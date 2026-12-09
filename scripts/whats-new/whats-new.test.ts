@@ -293,17 +293,17 @@ describe("HTTP call and write-back", () => {
   });
   test("a sent email writes its broadcast ids into the post; a dry run's null ids write nothing", async () => {
     expect(broadcastIds(null)).toBeNull();
-    expect(broadcastIds({ broadcasts: [{ segment: "weekly-fr", id: null }] })).toBeNull();
+    expect(broadcastIds({ broadcasts: [{ segment: "fr", id: null }] })).toBeNull();
     const { vault, postPath } = vaultFixture();
     const f = (async (_u: string, init: RequestInit) => {
       const dry = JSON.parse(init.body as string).dry_run;
-      const broadcasts = ["weekly-fr", "weekly-en"].map((segment) => ({ segment, id: dry ? null : `b-${segment}` }));
+      const broadcasts = ["fr", "en"].map((segment) => ({ segment, id: dry ? null : `b-${segment}` }));
       return new Response(JSON.stringify({ post_id: dry ? null : "p1", notified: 2, skipped: 0, email: { broadcasts } }));
     }) as unknown as typeof fetch;
     const lines: string[] = [];
     await run({ postPath, vault, yes: true }, { fetchImpl: f, auth, log: (s) => lines.push(s) });
-    expect(readFileSync(postPath, "utf8")).toContain('broadcast_ids: {weekly-fr: "b-weekly-fr", weekly-en: "b-weekly-en"}');
-    expect(lines.join("\n")).toContain("email would go to weekly-fr, weekly-en");
+    expect(readFileSync(postPath, "utf8")).toContain('broadcast_ids: {fr: "b-fr", en: "b-en"}');
+    expect(lines.join("\n")).toContain("email would go to fr, en");
   });
   test("writeBack alone reports every path it wrote", () => {
     const { vault, postPath } = vaultFixture();

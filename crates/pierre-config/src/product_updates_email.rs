@@ -1,4 +1,4 @@
-// ABOUTME: What's New by email: the sender, reply-to, Resend segments and mailing address, read once at startup (carnet#2017)
+// ABOUTME: What's New by email: the sender, reply-to, Resend segments, weekly topic and mailing address, read once at startup
 // ABOUTME: Every value optional; a missing one makes the email unavailable and leaves everything else as it is
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -11,16 +11,23 @@
 //! | `RESEND_PRODUCT_UPDATES_FROM` | [`ProductUpdatesEmailConfig::from`], e.g. `Dravr <news@dravr.ai>` |
 //! | `RESEND_PRODUCT_UPDATES_REPLY_TO` | [`ProductUpdatesEmailConfig::reply_to`] |
 //! | `RESEND_PRODUCT_UPDATES_SEGMENTS` | [`ProductUpdatesEmailConfig::segments`], JSON |
+//! | `RESEND_PRODUCT_UPDATES_WEEKLY_TOPIC` | [`ProductUpdatesEmailConfig::weekly_topic`] |
 //! | `PRODUCT_UPDATES_MAILING_ADDRESS` | [`ProductUpdatesEmailConfig::mailing_address`] |
 //!
 //! The Resend API key is the server's own `RESEND_API_KEY`, and the webhook's
 //! signing secret `RESEND_WEBHOOK_SECRET` lives with the other webhook
 //! secrets ([`crate::webhooks::WebhookSecrets`]).
 //!
-//! `RESEND_PRODUCT_UPDATES_SEGMENTS` maps each segment key to its Resend
-//! segment id: `{"weekly-fr": "…", "weekly-en": "…", "launches-fr": "…",
-//! "launches-en": "…"}`. A person sits in exactly one, `<frequency>-<group>`,
-//! the group being `fr` for a French reader and `en` for everyone else.
+//! `RESEND_PRODUCT_UPDATES_SEGMENTS` maps each language group to its Resend
+//! segment id: `{"fr": "…", "en": "…"}`. Every reader sits in their group's
+//! segment, `fr` for a French reader and `en` for everyone else, whatever
+//! their frequency (carnet#2042: Resend's free plan holds three segments).
+//!
+//! `RESEND_PRODUCT_UPDATES_WEEKLY_TOPIC` is the id of the Resend topic that
+//! separates the frequencies: a weekly reader is subscribed to it, a
+//! launches-only reader is not. A weekly post is sent to that topic's
+//! subscribers alone, and a launch to the whole segment. The topic is
+//! created with `default_subscription: opt_out` and `visibility: private`.
 //!
 //! The mailing address is the sender's postal address Canada's anti-spam law
 //! asks every commercial email to carry. It has no default: without it no
@@ -42,8 +49,10 @@ pub struct ProductUpdatesEmailConfig {
     pub from: Option<String>,
     /// Where a reply goes.
     pub reply_to: Option<String>,
-    /// Segment key (`weekly-fr`) to Resend segment id.
+    /// Language group (`fr`, `en`) to Resend segment id.
     pub segments: BTreeMap<String, String>,
+    /// The Resend topic the weekly readers are subscribed to.
+    pub weekly_topic: Option<String>,
     /// The sender's postal address, which the footer names.
     pub mailing_address: Option<String>,
     /// Where Resend calls go: Resend's own API in every deployment, which
@@ -57,6 +66,7 @@ impl Default for ProductUpdatesEmailConfig {
             from: None,
             reply_to: None,
             segments: BTreeMap::new(),
+            weekly_topic: None,
             mailing_address: None,
             resend_api_origin: RESEND_API_ORIGIN.to_owned(),
         }
@@ -74,6 +84,7 @@ impl ProductUpdatesEmailConfig {
             reply_to: non_blank("RESEND_PRODUCT_UPDATES_REPLY_TO"),
             segments: non_blank("RESEND_PRODUCT_UPDATES_SEGMENTS")
                 .map_or_else(BTreeMap::new, |raw| parse_segments(&raw)),
+            weekly_topic: non_blank("RESEND_PRODUCT_UPDATES_WEEKLY_TOPIC"),
             mailing_address: non_blank("PRODUCT_UPDATES_MAILING_ADDRESS"),
             resend_api_origin: RESEND_API_ORIGIN.to_owned(),
         }
@@ -102,14 +113,14 @@ mod tests {
 
     #[test]
     fn segments_parse_from_a_json_object_and_nothing_else() {
-        let segments = parse_segments(r#"{"weekly-fr": "seg_1", "launches-en": "seg_2"}"#);
+        let segments = parse_segments(r#"{"fr": "seg_1", "en": "seg_2"}"#);
         assert_eq!(
-            segments.get("weekly-fr").map(String::as_str),
+            segments.get("fr").map(String::as_str),
             Some("seg_1"),
             "bug: a configured segment was not read"
         );
         assert_eq!(segments.len(), 2, "bug: the map gained or lost a segment");
-        for bad in ["not json", "[\"seg_1\"]", r#"{"weekly-fr": 1}"#] {
+        for bad in ["not json", "[\"seg_1\"]", r#"{"fr": 1}"#] {
             assert!(
                 parse_segments(bad).is_empty(),
                 "bug: {bad:?} configured a segment"

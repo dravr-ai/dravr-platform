@@ -101,6 +101,10 @@ SURFACES=(
   "crates/pierre-services/src/notification_digest_scheduler.rs|notification digest scheduler"
   "crates/pierre-routes-groups/src/group_digest.rs|group weekly digest"
   "crates/pierre-server/src/services/group_chat_poster.rs|group chat poster"
+  # The What's New mailer: one Resend broadcast reaches every opted-in reader
+  # of a language at once, and which readers it reaches (segment, weekly
+  # topic) is decided here.
+  "crates/pierre-services/src/whats_new_email.rs|What's New broadcast send"
 )
 
 # A whole-set secret replace on Cloud Run, wherever a file would run it. The

@@ -1,4 +1,4 @@
-// ABOUTME: Keeps each person's Resend contact in line with their What's New email choice: one segment, or no contact
+// ABOUTME: Keeps each person's Resend contact in line with their What's New email choice: language segment + weekly topic, or none
 // ABOUTME: Best effort from every path that changes the choice; a failed call never fails the write that caused it (carnet#2017)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -6,49 +6,70 @@
 
 //! What's New's Resend contacts (carnet#2017).
 //!
-//! A person who chose an email is a Resend contact in exactly one segment,
-//! `<frequency>-<group>` (`weekly-fr`), carrying their first name and the
-//! properties `locale` (the group) and `role` (`athlete` or `coach`). Only
-//! they are: turning the email off deletes the contact, as deleting the
-//! account does, so Resend keeps no one who does not get these emails
-//! (carnet#2017, the launch conditions of the privacy edit).
+//! A person who chose an email is a Resend contact in their language's
+//! segment (`fr`, or `en` for everyone else), subscribed to the weekly topic
+//! when they chose weekly and opted out of it when they chose launches only
+//! (carnet#2042). The contact carries their first name and the properties
+//! `locale` (the group) and `role` (`athlete` or `coach`). Only they are:
+//! turning the email off deletes the contact, as deleting the account does,
+//! so Resend keeps no one who does not get these emails (carnet#2017, the
+//! launch conditions of the privacy edit).
 //!
-//! Resend has no call that takes a contact out of one segment, so a sync of
-//! a person who chose an email deletes the contact and creates it again in
-//! the segment their choice names: a frequency or language change moves
-//! them, and nothing leaves them in two.
+//! A sync of a person who chose an email deletes the contact and creates it
+//! again with the segment and topic subscription their choice names: one
+//! path for a frequency change and a language change alike, and nothing
+//! leaves them in two segments. Resend sends no topic event for a contact
+//! created with its topics, so a sync never reads back as a reader's own
+//! change. Syncs run concurrently from every path, so each one reads the
+//! choice again once it has written the contact, and writes again when the
+//! choice moved meanwhile, so the last write follows the last choice; a
+//! choice still moving after [`SYNC_WRITES`] writes leaves no contact, and a
+//! failure the repair writes again.
+//!
+//! An account no tenant holds can record no consent receipt, so an opt-out
+//! Resend reports for it could not be stored: it is kept no contact, as
+//! though its email were off.
 //!
 //! [`sync_contact`] runs after every write of the choice (Settings, the ask,
 //! a sign-up or invitation box, an account reset) and after a reader's
 //! language changes ([`sync_reader_contact`]), and
-//! [`ProductUpdateContacts::forget`] after an account deletion. Both are best effort: the choice is stored
-//! whatever Resend answers, a failure is logged with the user id alone, and
-//! `POST /admin/whats-new/contacts/sync` repairs what a failure left behind.
+//! [`ProductUpdateContacts::forget`] after an account deletion. Both are
+//! best effort: the choice is stored whatever Resend answers, and a failure
+//! is logged with the user id alone. `POST /admin/whats-new/contacts/sync`
+//! repairs what a failed sync left behind, for every account that still
+//! exists.
 //!
-//! The webhook that reports an unsubscribe syncs too, which deletes the
-//! contact; Resend reports that as `contact.deleted`, which the webhook
-//! ignores.
+//! The webhook that reports an unsubscribe or a weekly topic opt-out syncs
+//! too once it has stored the narrower choice; Resend reports the sync as
+//! `contact.deleted` and `contact.created`, which the webhook ignores.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
-use dravr_tronc::notifications::{ResendClient, ResendContact, ResendError};
+use dravr_tronc::notifications::{
+    ResendClient, ResendContact, ResendError, ResendTopicSubscription,
+};
 use pierre_config::environment::ServerConfig;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::http_client::api_inner_client;
-use pierre_core::models::{ProductUpdateEmailFrequency, ProductUpdateLocaleGroup, User};
+use pierre_core::models::{ProductUpdateEmailFrequency, ProductUpdateLocaleGroup, TenantId, User};
 use pierre_database::RepositoryRegistry;
 use tracing::warn;
 use uuid::Uuid;
 
 use crate::coach_roster::{roster_access, RosterAccess};
 
+/// How many times one sync writes the contact: each write after the first
+/// follows a choice that moved while the previous one ran. A choice still
+/// moving after the last write leaves no contact, and a failure to repair.
+const SYNC_WRITES: usize = 3;
+
 /// What one sync did to a person's contact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContactSync {
     /// The contact is subscribed, in the segment this key names.
     Subscribed {
-        /// The segment key, e.g. `weekly-fr`.
+        /// The segment key, the language group: `fr` or `en`.
         segment: String,
     },
     /// The email is off and the contact Resend held was deleted.
@@ -64,8 +85,11 @@ pub enum ContactSync {
 pub struct ProductUpdateContacts {
     /// The Resend API, under the server's key.
     client: ResendClient,
-    /// Segment key (`weekly-fr`) to Resend segment id.
+    /// Language group (`fr`, `en`) to Resend segment id.
     segments: BTreeMap<String, String>,
+    /// The Resend topic the weekly readers are subscribed to; without it a
+    /// reader's contact cannot be written, but a contact can still be deleted.
+    weekly_topic: Option<String>,
 }
 
 impl fmt::Debug for ProductUpdateContacts {
@@ -78,7 +102,10 @@ impl fmt::Debug for ProductUpdateContacts {
 
 impl ProductUpdateContacts {
     /// The contacts of this deployment: `None` when it sends no Resend mail
-    /// (no `RESEND_API_KEY`, or CI mode) or names no segment.
+    /// (no `RESEND_API_KEY`, or CI mode) or names no segment. A deployment
+    /// that names no weekly topic still has its contacts, so an email turned
+    /// off or an account deleted still deletes the contact; only writing a
+    /// reader's contact is refused, since it cannot say weekly from launches.
     #[must_use]
     pub fn from_config(config: &ServerConfig) -> Option<Self> {
         let api_key = config.resend_sending_key()?;
@@ -86,6 +113,7 @@ impl ProductUpdateContacts {
         if email.segments.is_empty() {
             return None;
         }
+        let weekly_topic = email.weekly_topic.clone();
         let client = ResendClient::with_api_origin(
             api_inner_client().clone(),
             api_key,
@@ -95,40 +123,145 @@ impl ProductUpdateContacts {
         Some(Self {
             client,
             segments: email.segments.clone(),
+            weekly_topic,
         })
     }
 
-    /// Bring `user_id`'s contact in line with their stored choice.
+    /// Bring `user_id`'s contact in line with their stored choice, writing it
+    /// again when the choice moved while it was written.
     ///
     /// # Errors
     /// A database error when the account or the choice cannot be read; an
-    /// invalid-input error when the segment the choice names is not
-    /// configured; an external-service error when Resend refuses a call.
+    /// invalid-input error when the segment the choice names, or the weekly
+    /// topic, is not configured; an external-service error when Resend
+    /// refuses a call.
     pub async fn sync(&self, repos: &RepositoryRegistry, user_id: Uuid) -> AppResult<ContactSync> {
-        let Some(user) = repos.users.get_global(user_id).await? else {
-            return Ok(ContactSync::NoAccount);
-        };
-        let choice = repos.product_updates.get(user_id).await?;
-        let group = ProductUpdateLocaleGroup::of(&user.locale);
-        let Some(segment) = group.segment_key(choice.email_frequency) else {
-            return match self.client.delete_contact(&user.email).await {
-                Ok(_) => Ok(ContactSync::Removed),
-                Err(e) if is_not_found(&e) => Ok(ContactSync::NotHeld),
-                Err(e) => Err(refused("delete the contact", &e)),
+        // The contact this sync created that Resend still holds: a failure
+        // before the sync is done removes it, as it may follow a choice no
+        // longer stored.
+        let mut last_created = None;
+        // The create Resend refused on the latest write, which removed the
+        // contact by address: one another sync wrote went with it, so the
+        // contact is written again while writes remain.
+        let mut refused_create = None;
+        for _ in 0..SYNC_WRITES {
+            let written = match self.write(repos, user_id).await {
+                Ok(written) => written,
+                Err(WriteFailure::CreateRefused(error)) => {
+                    last_created = None;
+                    refused_create = Some(error);
+                    continue;
+                }
+                Err(WriteFailure::Other(error)) => {
+                    return Err(self.abandon(last_created, error).await)
+                }
             };
+            refused_create = None;
+            let held = written.still_held(last_created.take());
+            let now = match basis(repos, user_id).await {
+                Ok(read) => read.map(|(_, read)| read),
+                Err(error) => return Err(self.abandon(held, error).await),
+            };
+            if now.is_none() {
+                // The account went while the contact was written: an account
+                // deletion that ran in between found no contact to delete.
+                if let Some(email) = held {
+                    self.forget(&email).await?;
+                }
+                return Ok(ContactSync::NoAccount);
+            }
+            if written.basis == now {
+                return Ok(written.outcome);
+            }
+            last_created = held;
+        }
+        if let Some(error) = refused_create {
+            // Every write left the contact removed: the caller logs the
+            // failure for the repair to write it again.
+            return Err(error);
+        }
+        // The choice kept moving through every write: the contact may follow
+        // a choice no longer stored, so it goes, the narrowest state, and the
+        // caller logs the failure for the repair to write it again.
+        if let Some(email) = last_created {
+            self.forget(&email).await?;
+        }
+        Err(AppError::internal(
+            "the What's New choice kept changing while its contact was written; the contact was removed",
+        ))
+    }
+
+    /// Give up a sync that failed: remove the contact it created, if any,
+    /// and hand back the failure for the caller to log.
+    async fn abandon(&self, created: Option<String>, error: AppError) -> AppError {
+        if let Some(email) = created {
+            if let Err(forget_error) = self.forget(&email).await {
+                warn!(error = %forget_error, "What's New contact of a failed sync could not be removed");
+            }
+        }
+        error
+    }
+
+    /// One write of `user_id`'s contact from the choice as it stands now.
+    async fn write(
+        &self,
+        repos: &RepositoryRegistry,
+        user_id: Uuid,
+    ) -> Result<Written, WriteFailure> {
+        let Some(read) = basis(repos, user_id).await? else {
+            return Ok(Written {
+                outcome: ContactSync::NoAccount,
+                basis: None,
+                created: None,
+            });
         };
-        let segment_id = self.segments.get(&segment).ok_or_else(|| {
+        let (user, (frequency, group, held)) = read;
+        let written_from = Some((frequency, group, held));
+        let wanted = if held { frequency.weekly_topic() } else { None };
+        let Some(weekly) = wanted else {
+            let outcome = match self.client.delete_contact(&user.email).await {
+                Ok(_) => ContactSync::Removed,
+                Err(e) if is_not_found(&e) => ContactSync::NotHeld,
+                Err(e) => return Err(refused("delete the contact", &e).into()),
+            };
+            return Ok(Written {
+                outcome,
+                basis: written_from,
+                created: None,
+            });
+        };
+        let segment = group.as_str();
+        let segment_id = self.segments.get(segment).ok_or_else(|| {
             AppError::invalid_input(format!(
                 "RESEND_PRODUCT_UPDATES_SEGMENTS names no {segment} segment"
             ))
         })?;
+        let weekly_topic = self.weekly_topic.as_deref().ok_or_else(|| {
+            AppError::invalid_input("RESEND_PRODUCT_UPDATES_WEEKLY_TOPIC is not set")
+        })?;
         self.forget(&user.email).await?;
-        let contact = subscribed_contact(&user, group, role(repos, user_id).await, segment_id);
-        self.client
-            .create_contact(&contact)
-            .await
-            .map_err(|e| refused("create the contact", &e))?;
-        Ok(ContactSync::Subscribed { segment })
+        let contact = subscribed_contact(&user, group, role(repos, user_id).await, segment_id)
+            .with_topic(weekly_topic, topic_subscription(weekly));
+        if let Err(error) = self.client.create_contact(&contact).await {
+            // A create that failed may have landed all the same (a timeout,
+            // an answer that could not be read): remove it, the narrowest
+            // state, rather than leave a contact no write vouches for.
+            if let Err(forget_error) = self.forget(&user.email).await {
+                warn!(error = %forget_error, "What's New contact of a failed create could not be removed");
+                return Err(refused("create the contact", &error).into());
+            }
+            return Err(WriteFailure::CreateRefused(refused(
+                "create the contact",
+                &error,
+            )));
+        }
+        Ok(Written {
+            outcome: ContactSync::Subscribed {
+                segment: segment.to_owned(),
+            },
+            basis: written_from,
+            created: Some(user.email),
+        })
     }
 
     /// Delete the contact `email`, if Resend holds one.
@@ -142,6 +275,84 @@ impl ProductUpdateContacts {
             Err(e) => Err(refused("delete the contact", &e)),
         }
     }
+}
+
+/// What a contact was written from: the choice, the language group, and
+/// whether a tenant holds the account.
+type Basis = (ProductUpdateEmailFrequency, ProductUpdateLocaleGroup, bool);
+
+/// One write of a contact: what it did, what it was written from (`None`
+/// for an account that is gone), and the address of a contact it created.
+struct Written {
+    outcome: ContactSync,
+    basis: Option<Basis>,
+    /// The address whose contact this write created.
+    created: Option<String>,
+}
+
+/// Why one write of a contact failed.
+enum WriteFailure {
+    /// Resend refused the create, and the contact was then removed by
+    /// address: a contact another sync wrote for the same person may have
+    /// gone with it, so the sync writes again.
+    CreateRefused(AppError),
+    /// Anything else, which ends the sync.
+    Other(AppError),
+}
+
+impl From<AppError> for WriteFailure {
+    fn from(error: AppError) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl Written {
+    /// The contact the sync created that Resend still holds after this
+    /// write, given `earlier`, the one an earlier write created.
+    ///
+    /// A write that found no account touched nothing, so `earlier` is still
+    /// at Resend; any other write replaced or deleted it.
+    fn still_held(&self, earlier: Option<String>) -> Option<String> {
+        if matches!(self.outcome, ContactSync::NoAccount) {
+            earlier
+        } else {
+            self.created.clone()
+        }
+    }
+}
+
+/// The account `user_id` and what its contact is written from, read now;
+/// `None` when the account is gone.
+async fn basis(repos: &RepositoryRegistry, user_id: Uuid) -> AppResult<Option<(User, Basis)>> {
+    let Some(user) = repos.users.get_global(user_id).await? else {
+        return Ok(None);
+    };
+    let frequency = repos.product_updates.get(user_id).await?.email_frequency;
+    let group = ProductUpdateLocaleGroup::of(&user.locale);
+    let held = consent_tenant(repos, user_id).await?.is_some();
+    Ok(Some((user, (frequency, group, held))))
+}
+
+/// The tenant a consent receipt for `user_id` names outside a session.
+///
+/// That is a choice made through an email's unsubscribe link: the receipt
+/// names the tenant the account's sessions open in, or, for an account
+/// whose tenants are all inactive or ownerless, the first its rows reach,
+/// since a narrowing of consent is honoured whatever state its tenant is
+/// in. `None` when no tenant holds the account, so no receipt can be
+/// recorded.
+///
+/// # Errors
+/// A database error when the account's tenants cannot be read.
+pub async fn consent_tenant(
+    repos: &RepositoryRegistry,
+    user_id: Uuid,
+) -> AppResult<Option<TenantId>> {
+    if let Some(tenant) = repos.tenants.first_for_user(user_id).await? {
+        return Ok(Some(tenant));
+    }
+    let reached = repos.tenants.list_membership_tenant_ids(user_id).await?;
+    Ok(reached.first().copied())
 }
 
 /// Sync `user_id`'s contact when this deployment sends What's New by email,
@@ -171,17 +382,19 @@ pub async fn sync_contact_through(
     }
 }
 
-/// [`sync_contact`] for a change that moves a reader's contact and no one
-/// else's (their language): a person whose email is off, or whose choice
-/// cannot be read, costs no Resend call.
+/// [`sync_contact`] for a change that moves only the reader's own contact.
+///
+/// That change is their language. A person whose email is off costs no
+/// Resend call, and one whose choice cannot be read is logged for the repair.
 pub async fn sync_reader_contact(config: &ServerConfig, repos: &RepositoryRegistry, user_id: Uuid) {
-    let reads_email = repos
-        .product_updates
-        .get(user_id)
-        .await
-        .is_ok_and(|choice| choice.email_frequency != ProductUpdateEmailFrequency::Off);
-    if reads_email {
-        sync_contact(config, repos, user_id).await;
+    match repos.product_updates.get(user_id).await {
+        Ok(choice) if choice.email_frequency == ProductUpdateEmailFrequency::Off => {}
+        Ok(_) => sync_contact(config, repos, user_id).await,
+        Err(e) => warn!(
+            user_id = %user_id,
+            error = %e,
+            "What's New contact not synced; POST /admin/whats-new/contacts/sync repairs it"
+        ),
     }
 }
 
@@ -201,6 +414,16 @@ fn subscribed_contact(
         contact = contact.with_first_name(name);
     }
     contact
+}
+
+/// The weekly topic subscription of a reader who is (`true`) or is not a
+/// weekly reader.
+const fn topic_subscription(weekly: bool) -> ResendTopicSubscription {
+    if weekly {
+        ResendTopicSubscription::OptIn
+    } else {
+        ResendTopicSubscription::OptOut
+    }
 }
 
 /// `coach` for a person who coaches by the one coach rule, `athlete`
@@ -256,6 +479,57 @@ mod tests {
             first_name(&user),
             Some("Jeanne"),
             "bug: the first name is not the first word"
+        );
+    }
+
+    #[test]
+    fn a_weekly_reader_is_on_the_weekly_topic_and_a_launches_reader_off_it() {
+        assert_eq!(
+            topic_subscription(true),
+            ResendTopicSubscription::OptIn,
+            "bug: a weekly reader misses the weekly post"
+        );
+        assert_eq!(
+            topic_subscription(false),
+            ResendTopicSubscription::OptOut,
+            "bug: a launches-only reader gets the weekly post"
+        );
+    }
+
+    #[test]
+    fn a_write_that_found_no_account_leaves_the_earlier_contact_to_remove() {
+        let earlier = Some("reader@example.test".to_owned());
+        let gone = Written {
+            outcome: ContactSync::NoAccount,
+            basis: None,
+            created: None,
+        };
+        assert_eq!(
+            gone.still_held(earlier.clone()),
+            earlier,
+            "bug: the contact an earlier write created is forgotten when the account goes"
+        );
+        let deleted = Written {
+            outcome: ContactSync::Removed,
+            basis: None,
+            created: None,
+        };
+        assert_eq!(
+            deleted.still_held(earlier.clone()),
+            None,
+            "bug: a contact the write deleted is still counted as held"
+        );
+        let created = Written {
+            outcome: ContactSync::Subscribed {
+                segment: "fr".to_owned(),
+            },
+            basis: None,
+            created: Some("reader@example.test".to_owned()),
+        };
+        assert_eq!(
+            created.still_held(None),
+            earlier,
+            "bug: the contact this write created is not counted as held"
         );
     }
 

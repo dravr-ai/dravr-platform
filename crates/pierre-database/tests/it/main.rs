@@ -50,6 +50,7 @@ mod oauth_child_grant_race_test;
 mod oauth_grant_index_rollout_test;
 mod platform_post_claims_test;
 mod pool_fault_test;
+mod product_updates_ordering_test;
 mod provider_connections_repository_test;
 mod reaction_preferences_test;
 mod refresh_token_grant_backfill_test;

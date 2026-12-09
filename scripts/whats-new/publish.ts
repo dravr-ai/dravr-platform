@@ -300,7 +300,7 @@ export interface Outcome {
   email: { broadcasts: Broadcast[] } | null;
 }
 
-/** `{weekly-fr: "id", …}` as a YAML flow map, or null when no broadcast went out. */
+/** `{fr: "id", en: "id"}` (one per language segment) as a YAML flow map, or null when no broadcast went out. */
 export function broadcastIds(email: Outcome["email"]): string | null {
   const sent = (email?.broadcasts ?? []).filter((b): b is { segment: string; id: string } => typeof b.id === "string" && b.id !== "");
   if (sent.length === 0) return null;

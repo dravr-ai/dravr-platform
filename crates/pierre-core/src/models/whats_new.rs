@@ -527,8 +527,8 @@ pub struct WhatsNewPost {
     pub published_by: Option<Uuid>,
     /// When the row was written.
     pub created_at: Timestamp,
-    /// The email broadcasts its publish created, one per segment; empty when
-    /// it was not sent by email.
+    /// The email broadcasts its publish created, one per language segment;
+    /// empty when it was not sent by email.
     pub email_broadcasts: Vec<WhatsNewBroadcast>,
 }
 
@@ -536,7 +536,7 @@ pub struct WhatsNewPost {
 /// Resend gave it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhatsNewBroadcast {
-    /// The segment key (`weekly-fr`, `launches-en`).
+    /// The segment key: the language group (`fr`, `en`).
     pub segment: String,
     /// Resend's id for the broadcast.
     pub id: String,
@@ -568,7 +568,9 @@ impl ProductUpdateLocaleGroup {
         }
     }
 
-    /// The group's locale code, also the suffix of its segment keys.
+    /// The group's locale code, which is also the key of its Resend segment:
+    /// every reader of the group sits in that one segment, whatever their
+    /// frequency.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -576,32 +578,33 @@ impl ProductUpdateLocaleGroup {
             Self::En => "en",
         }
     }
+}
 
-    /// The segment a person with `frequency` sits in, as
-    /// `<frequency>-<group>` (`weekly-fr`); `None` for `off`, which sits in
-    /// none.
+impl ProductUpdateEmailFrequency {
+    /// Whether a person with this choice is subscribed to the weekly topic
+    /// of their Resend contact: `None` for `off`, who has no contact.
+    ///
+    /// Every reader sits in their language's segment; the weekly topic is
+    /// what separates the weekly readers from the launches-only readers.
     #[must_use]
-    pub fn segment_key(self, frequency: ProductUpdateEmailFrequency) -> Option<String> {
-        match frequency {
-            ProductUpdateEmailFrequency::Off => None,
-            ProductUpdateEmailFrequency::Launches | ProductUpdateEmailFrequency::Weekly => {
-                Some(format!("{}-{}", frequency.as_str(), self.as_str()))
-            }
+    pub const fn weekly_topic(self) -> Option<bool> {
+        match self {
+            Self::Off => None,
+            Self::Launches => Some(false),
+            Self::Weekly => Some(true),
         }
     }
 }
 
 impl WhatsNewPostKind {
-    /// The email choices a post of this kind is sent to: a weekly post to
-    /// the weekly readers, a launch to them and to the launches-only readers.
+    /// Whether a post of this kind goes to the weekly topic's subscribers
+    /// alone: a weekly post does; a launch goes to every reader of the
+    /// segment, weekly and launches-only alike.
     #[must_use]
-    pub const fn email_frequencies(self) -> &'static [ProductUpdateEmailFrequency] {
+    pub const fn weekly_topic_only(self) -> bool {
         match self {
-            Self::Weekly => &[ProductUpdateEmailFrequency::Weekly],
-            Self::Launch => &[
-                ProductUpdateEmailFrequency::Weekly,
-                ProductUpdateEmailFrequency::Launches,
-            ],
+            Self::Weekly => true,
+            Self::Launch => false,
         }
     }
 }
@@ -890,37 +893,41 @@ mod tests {
     }
 
     #[test]
-    fn a_reader_sits_in_one_segment_by_frequency_and_language_group() {
+    fn a_reader_sits_in_their_language_segment_and_the_weekly_topic_splits_them() {
         assert_eq!(
-            ProductUpdateLocaleGroup::of("fr").segment_key(ProductUpdateEmailFrequency::Weekly),
-            Some("weekly-fr".to_owned()),
-            "bug: a French weekly reader is not in weekly-fr"
+            ProductUpdateLocaleGroup::of("fr").as_str(),
+            "fr",
+            "bug: a French reader is not in the fr segment"
         );
         for locale in ["en", "es", "de", "pt"] {
             assert_eq!(
-                ProductUpdateLocaleGroup::of(locale)
-                    .segment_key(ProductUpdateEmailFrequency::Launches),
-                Some("launches-en".to_owned()),
+                ProductUpdateLocaleGroup::of(locale).as_str(),
+                "en",
                 "bug: a {locale} reader does not read English"
             );
         }
         assert_eq!(
-            ProductUpdateLocaleGroup::Fr.segment_key(ProductUpdateEmailFrequency::Off),
+            ProductUpdateEmailFrequency::Off.weekly_topic(),
             None,
-            "bug: a person who said no sits in a segment"
+            "bug: a person who said no has a contact"
         );
         assert_eq!(
-            WhatsNewPostKind::Launch.email_frequencies(),
-            &[
-                ProductUpdateEmailFrequency::Weekly,
-                ProductUpdateEmailFrequency::Launches
-            ],
-            "bug: a launch does not reach the launches-only readers"
+            ProductUpdateEmailFrequency::Launches.weekly_topic(),
+            Some(false),
+            "bug: a launches-only reader gets the weekly post"
         );
         assert_eq!(
-            WhatsNewPostKind::Weekly.email_frequencies(),
-            &[ProductUpdateEmailFrequency::Weekly],
+            ProductUpdateEmailFrequency::Weekly.weekly_topic(),
+            Some(true),
+            "bug: a weekly reader misses the weekly post"
+        );
+        assert!(
+            WhatsNewPostKind::Weekly.weekly_topic_only(),
             "bug: a weekly post reaches the launches-only readers"
+        );
+        assert!(
+            !WhatsNewPostKind::Launch.weekly_topic_only(),
+            "bug: a launch does not reach the launches-only readers"
         );
     }
 

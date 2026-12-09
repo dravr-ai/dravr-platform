@@ -271,18 +271,23 @@ export GARMIN_REDIRECT_URI=http://localhost:8081/api/oauth/callback/garmin
 # ============================================================================
 # All optional. A publish with send_email needs RESEND_API_KEY,
 # RESEND_PRODUCT_UPDATES_FROM, RESEND_PRODUCT_UPDATES_SEGMENTS,
-# PRODUCT_UPDATES_MAILING_ADDRESS and FRONTEND_URL (the email's links), and
-# answers 400 naming what is missing; contacts sync once the key and the
-# segments are set. Everything else runs as before. CI mode sends nothing.
-# SEGMENTS maps each segment key to its Resend segment id. The mailing address
-# is the footer's postal address (CASL) and has no default.
+# RESEND_PRODUCT_UPDATES_WEEKLY_TOPIC, PRODUCT_UPDATES_MAILING_ADDRESS and
+# FRONTEND_URL (the email's links), and answers 400 naming what is missing;
+# contacts sync once the key, the segments and the weekly topic are set.
+# Everything else runs as before. CI mode sends nothing.
+# SEGMENTS maps each language group (fr, en) to its Resend segment id, and
+# WEEKLY_TOPIC is the id of the private Resend topic weekly readers are
+# subscribed to (launches-only readers are opted out of it). The mailing
+# address is the footer's postal address (CASL) and has no default.
 # RESEND_WEBHOOK_SECRET is the whsec_… signing secret of the Resend webhook
-# sent to the public host's /webhooks/resend (event contact.updated); unset,
-# every delivery is refused with 401.
+# sent to the public host's /webhooks/resend (events contact.updated and
+# contact.topics.updated); unset, every delivery is refused with 401, and a
+# publish with send_email is refused too, since no unsubscribe would be heard.
 # export RESEND_API_KEY="re_..."
 # export RESEND_PRODUCT_UPDATES_FROM="Dravr <news@dravr.ai>"
 # export RESEND_PRODUCT_UPDATES_REPLY_TO="hello@dravr.ai"
-# export RESEND_PRODUCT_UPDATES_SEGMENTS='{"weekly-fr":"…","weekly-en":"…","launches-fr":"…","launches-en":"…"}'
+# export RESEND_PRODUCT_UPDATES_SEGMENTS='{"fr":"…","en":"…"}'
+# export RESEND_PRODUCT_UPDATES_WEEKLY_TOPIC="…"
 # export PRODUCT_UPDATES_MAILING_ADDRESS="Dravr Inc., street, city, province, postal code"
 # export RESEND_WEBHOOK_SECRET="whsec_..."
 

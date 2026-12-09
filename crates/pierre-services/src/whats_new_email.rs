@@ -1,5 +1,5 @@
-// ABOUTME: Sends a What's New post by email: one Resend broadcast per target segment, rendered in the segment's language
-// ABOUTME: Words from the string catalogue; a weekly post reaches weekly-*, a launch weekly-* and launches-* (carnet#2017)
+// ABOUTME: Sends a What's New post by email: one Resend broadcast per language segment, rendered in the segment's language
+// ABOUTME: Words from the string catalogue; a weekly post reaches the weekly topic only, a launch every reader (carnet#2042)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -9,9 +9,11 @@
 //! A publish with `send_email` renders the post once per language group —
 //! French, and English for everyone else — with the words around it from the
 //! string catalogue (`email.whats_new.*`, and the coaches' section label under
-//! `humanCoach.whatsNew.*`), then creates one broadcast per segment its kind
-//! reaches, sent at once. A dry run renders and addresses every broadcast and
-//! creates none.
+//! `humanCoach.whatsNew.*`), then creates one broadcast per language segment,
+//! sent at once. A weekly post's broadcasts go to the weekly topic's
+//! subscribers alone; a launch's to every reader of the segment, weekly and
+//! launches-only alike (carnet#2042). A dry run renders and addresses every
+//! broadcast and creates none.
 //!
 //! Every piece of configuration is checked before anything is stored or sent,
 //! and a missing one is named in the refusal.
@@ -75,13 +77,17 @@ pub struct OutgoingPost<'post> {
     pub published_at: Timestamp,
 }
 
-/// One broadcast to create: the segment, and the email rendered for it.
+/// One broadcast to create: the segment, the topic it is limited to, and the
+/// email rendered for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedBroadcast {
-    /// The segment key, e.g. `weekly-fr`.
+    /// The segment key, the language group: `fr` or `en`.
     pub segment: String,
     /// Resend's id for the segment.
     segment_id: String,
+    /// The topic whose subscribers alone receive it: the weekly topic for a
+    /// weekly post, none for a launch.
+    topic_id: Option<String>,
     /// The email, in the segment's language.
     email: RenderedWhatsNewEmail,
 }
@@ -106,8 +112,10 @@ pub struct WhatsNewMailer {
     from: String,
     /// Where a reply goes.
     reply_to: Option<String>,
-    /// Segment key to Resend segment id.
+    /// Language group to Resend segment id.
     segments: BTreeMap<String, String>,
+    /// The Resend topic the weekly readers are subscribed to.
+    weekly_topic: String,
     /// The sender's postal address.
     mailing_address: String,
     /// The app's origin, which every link opens.
@@ -137,21 +145,40 @@ impl WhatsNewMailer {
             ("RESEND_PRODUCT_UPDATES_FROM", email.from.is_none()),
             ("RESEND_PRODUCT_UPDATES_SEGMENTS", email.segments.is_empty()),
             (
+                "RESEND_PRODUCT_UPDATES_WEEKLY_TOPIC",
+                email.weekly_topic.is_none(),
+            ),
+            (
                 "PRODUCT_UPDATES_MAILING_ADDRESS",
                 email.mailing_address.is_none(),
             ),
             ("FRONTEND_URL", app_base_url.is_none()),
+            // Without it every unsubscribe Resend reports is refused, and
+            // the next sync would subscribe the person again.
+            (
+                "RESEND_WEBHOOK_SECRET",
+                config.webhooks.resend_secret.is_none(),
+            ),
         ]
         .into_iter()
         .filter_map(|(name, absent)| absent.then_some(name))
         .collect();
-        let (Some(api_key), Some(from), Some(mailing_address), Some(app_base_url), true) = (
+        let (
+            Some(api_key),
+            Some(from),
+            Some(weekly_topic),
+            Some(mailing_address),
+            Some(app_base_url),
+            true,
+        ) = (
             api_key,
             email.from.clone(),
+            email.weekly_topic.clone(),
             email.mailing_address.clone(),
             app_base_url,
             missing.is_empty(),
-        ) else {
+        )
+        else {
             return Err(not_configured(&missing));
         };
         let client = ResendClient::with_api_origin(
@@ -165,13 +192,15 @@ impl WhatsNewMailer {
             from,
             reply_to: email.reply_to.clone(),
             segments: email.segments.clone(),
+            weekly_topic,
             mailing_address,
             app_base_url: app_base_url.to_owned(),
         })
     }
 
-    /// Render and address every broadcast `post` needs: one per segment its
-    /// kind reaches, in the segment's language.
+    /// Render and address every broadcast `post` needs: one per language
+    /// segment, in its language, limited to the weekly topic for a weekly
+    /// post.
     ///
     /// # Errors
     /// An invalid-input error naming a segment the configuration lacks.
@@ -180,30 +209,27 @@ impl WhatsNewMailer {
         strings: &MessagingStringsRegistry,
         post: &OutgoingPost<'_>,
     ) -> AppResult<Vec<PlannedBroadcast>> {
-        let rendered: Vec<(ProductUpdateLocaleGroup, RenderedWhatsNewEmail)> =
-            ProductUpdateLocaleGroup::ALL
-                .into_iter()
-                .map(|group| (group, self.render(strings, post, group)))
-                .collect();
-        let mut plan = Vec::new();
-        for frequency in post.kind.email_frequencies() {
-            for (group, email) in &rendered {
-                let Some(segment) = group.segment_key(*frequency) else {
-                    continue;
-                };
-                let segment_id = self.segments.get(&segment).cloned().ok_or_else(|| {
+        let topic_id = post
+            .kind
+            .weekly_topic_only()
+            .then(|| self.weekly_topic.clone());
+        ProductUpdateLocaleGroup::ALL
+            .into_iter()
+            .map(|group| {
+                let segment = group.as_str();
+                let segment_id = self.segments.get(segment).cloned().ok_or_else(|| {
                     AppError::invalid_input(format!(
                         "send_email: RESEND_PRODUCT_UPDATES_SEGMENTS names no {segment} segment"
                     ))
                 })?;
-                plan.push(PlannedBroadcast {
-                    segment,
+                Ok(PlannedBroadcast {
+                    segment: segment.to_owned(),
                     segment_id,
-                    email: email.clone(),
-                });
-            }
-        }
-        Ok(plan)
+                    topic_id: topic_id.clone(),
+                    email: self.render(strings, post, group),
+                })
+            })
+            .collect()
     }
 
     /// Create and send every planned broadcast, in order.
@@ -226,6 +252,9 @@ impl WhatsNewMailer {
                     .send_now();
             if let Some(reply_to) = &self.reply_to {
                 broadcast = broadcast.with_reply_to(reply_to);
+            }
+            if let Some(topic_id) = &planned.topic_id {
+                broadcast = broadcast.with_topic_id(topic_id);
             }
             match self.client.create_broadcast(&broadcast).await {
                 Ok(object) => created.push(WhatsNewBroadcast {

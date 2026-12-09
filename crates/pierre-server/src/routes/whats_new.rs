@@ -751,11 +751,20 @@ async fn sync_contacts(
     Extension(admin_token): Extension<ValidatedAdminToken>,
 ) -> AppResult<Json<ContactRepair>> {
     require_publisher(&admin_token)?;
-    let contacts = ProductUpdateContacts::from_config(&resources.common.config).ok_or_else(|| {
-        AppError::invalid_input(
-            "What's New email is not configured on this server; missing RESEND_API_KEY or RESEND_PRODUCT_UPDATES_SEGMENTS",
-        )
-    })?;
+    let contacts = ProductUpdateContacts::from_config(&resources.common.config)
+        .filter(|_| {
+            resources
+                .common
+                .config
+                .product_updates_email
+                .weekly_topic
+                .is_some()
+        })
+        .ok_or_else(|| {
+            AppError::invalid_input(
+                "What's New email is not configured on this server; missing RESEND_API_KEY, RESEND_PRODUCT_UPDATES_SEGMENTS or RESEND_PRODUCT_UPDATES_WEEKLY_TOPIC",
+            )
+        })?;
     let repos = &resources.common.repos;
     let mut repair = ContactRepair::default();
     for opted_in in [true, false] {
