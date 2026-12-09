@@ -4026,22 +4026,30 @@
       },
       "coach_plan_published": {
         "body": "{0} hat deinen Trainingsplan für {1} veröffentlicht. Du findest ihn auf der Startseite.",
-        "title": "Neuer Plan von {0}"
+        "title": "Neuer Plan von {0}",
+        "lock_title": "Neuer Trainingsplan",
+        "lock_body": "Ein neuer Trainingsplan wartet auf dich. Öffne Dravr, um ihn zu sehen."
       },
       "coach_plan_published_no_race": {
         "body": "{0} hat deinen Trainingsplan veröffentlicht. Du findest ihn auf der Startseite."
       },
       "coach_plan_pushed": {
         "body": "{0} hat die Einheiten aus deinem Plan in deinen {1}-Kalender eingetragen.",
-        "title": "Einheiten in deinem {1}-Kalender"
+        "title": "Einheiten in deinem {1}-Kalender",
+        "lock_title": "Einheiten in deinem Kalender",
+        "lock_body": "Die Einheiten aus deinem Plan stehen in deinem Kalender. Öffne Dravr, um sie zu sehen."
       },
       "data_access_request_due_soon": {
         "title": "{0} muss deinen Datenantrag bald beantworten",
-        "body": "{0} hat bis zum {2} Zeit, deinen Antrag {1} zu beantworten. Sobald eine Antwort kommt, markiere ihn unter Datenschutz und Daten als beantwortet."
+        "body": "{0} hat bis zum {2} Zeit, deinen Antrag {1} zu beantworten. Sobald eine Antwort kommt, markiere ihn unter Datenschutz und Daten als beantwortet.",
+        "lock_title": "Datenantrag bald fällig",
+        "lock_body": "Ein Unternehmen muss deinen Datenantrag bald beantworten. Öffne Dravr, um ihn zu sehen."
       },
       "data_access_request_overdue": {
         "title": "{0} hat deinen Datenantrag nicht beantwortet",
-        "body": "{0} hat deinen Antrag {1} nicht bis zum {2} beantwortet. Du kannst eine Erinnerung schicken oder dich an die zuständige Datenschutzbehörde wenden; unter Datenschutz und Daten steht, wie."
+        "body": "{0} hat deinen Antrag {1} nicht bis zum {2} beantwortet. Du kannst eine Erinnerung schicken oder dich an die zuständige Datenschutzbehörde wenden; unter Datenschutz und Daten steht, wie.",
+        "lock_title": "Datenantrag unbeantwortet",
+        "lock_body": "Ein Datenantrag von dir wurde nicht rechtzeitig beantwortet. Öffne Dravr, um zu sehen, was du tun kannst."
       },
       "delegation_confirmed": {
         "body": "{0} hat deine {2}-Verknüpfung in {1} bestätigt. Die Einheiten werden jetzt über dein Konto gelesen.",
@@ -4109,16 +4117,22 @@
       },
       "coach_physiology_set": {
         "title": "{0} hat deine Schwellen aktualisiert",
-        "body": "{0} hat deinen Wert für {1} gesetzt. Du findest ihn unter Einstellungen › Physiologie."
+        "body": "{0} hat deinen Wert für {1} gesetzt. Du findest ihn unter Einstellungen › Physiologie.",
+        "lock_title": "Schwellen aktualisiert",
+        "lock_body": "Deine Schwellen wurden aktualisiert. Öffne Dravr, um sie zu sehen."
       },
       "plan_proposal_approved": {
         "body": "Dein Plan ist aktuell.",
         "body_watch": "Deine Uhr ist aktuell.",
-        "title": "{0} hat {1} bestätigt"
+        "title": "{0} hat {1} bestätigt",
+        "lock_title": "Änderung bestätigt",
+        "lock_body": "Eine von dir vorgeschlagene Änderung wurde bestätigt. Öffne Dravr, um sie zu sehen."
       },
       "plan_proposal_coach_silent": {
         "body": "Ohne Antwort bis 15 Uhr bleibt dein Plan, wie er ist. Wenn die Einheit nicht gut läuft, brich sie ab und sag es {0}.",
-        "title": "{0} hat noch nicht geantwortet"
+        "title": "{0} hat noch nicht geantwortet",
+        "lock_title": "Noch keine Antwort",
+        "lock_body": "Auf eine von dir vorgeschlagene Änderung gibt es noch keine Antwort. Öffne Dravr, um zu sehen, wie es weitergeht."
       },
       "watch_push_failed": {
         "body_refused": "{0} hat die Einheit abgelehnt. Deine Uhr behält die Einheit, die sie schon hatte; die nächste Aktualisierung deines Plans versucht es erneut.",

@@ -4026,22 +4026,30 @@
       },
       "coach_plan_published": {
         "body": "{0} published your training plan for {1}. You'll find it on Home.",
-        "title": "New plan from {0}"
+        "title": "New plan from {0}",
+        "lock_title": "New training plan",
+        "lock_body": "A new training plan is ready for you. Open Dravr to see it."
       },
       "coach_plan_published_no_race": {
         "body": "{0} published your training plan. You'll find it on Home."
       },
       "coach_plan_pushed": {
         "body": "{0} put the workouts from your plan on your {1} calendar.",
-        "title": "Workouts on your {1} calendar"
+        "title": "Workouts on your {1} calendar",
+        "lock_title": "Workouts on your calendar",
+        "lock_body": "The workouts from your plan are on your calendar. Open Dravr to see them."
       },
       "data_access_request_due_soon": {
         "title": "{0} must answer your data request soon",
-        "body": "{0} has until {2} to answer your request {1}. When it answers, mark it answered in Privacy & Data."
+        "body": "{0} has until {2} to answer your request {1}. When it answers, mark it answered in Privacy & Data.",
+        "lock_title": "Data request due soon",
+        "lock_body": "A company must answer your data request soon. Open Dravr to see it."
       },
       "data_access_request_overdue": {
         "title": "{0} has not answered your data request",
-        "body": "{0} did not answer your request {1} by {2}. You can send a reminder, or take it to the authority that oversees privacy; Privacy & Data shows how."
+        "body": "{0} did not answer your request {1} by {2}. You can send a reminder, or take it to the authority that oversees privacy; Privacy & Data shows how.",
+        "lock_title": "Data request unanswered",
+        "lock_body": "A data request you sent was not answered in time. Open Dravr to see what you can do."
       },
       "delegation_confirmed": {
         "body": "{0} confirmed your {2} link in {1}. Their workouts are now read through your account.",
@@ -4109,16 +4117,22 @@
       },
       "coach_physiology_set": {
         "title": "{0} updated your thresholds",
-        "body": "{0} set your {1}. You'll find it in Settings › Physiology."
+        "body": "{0} set your {1}. You'll find it in Settings › Physiology.",
+        "lock_title": "Thresholds updated",
+        "lock_body": "Your thresholds were updated. Open Dravr to see them."
       },
       "plan_proposal_approved": {
         "body": "Your plan is updated.",
         "body_watch": "Your watch is up to date.",
-        "title": "{0} approved {1}"
+        "title": "{0} approved {1}",
+        "lock_title": "Change approved",
+        "lock_body": "A change you proposed was approved. Open Dravr to see it."
       },
       "plan_proposal_coach_silent": {
         "body": "As of 3 pm, your plan stays as it is. If the session doesn't go well, stop it and tell {0}.",
-        "title": "No reply from {0} yet"
+        "title": "No reply from {0} yet",
+        "lock_title": "No reply yet",
+        "lock_body": "A change you proposed has no reply yet. Open Dravr to see what happens next."
       },
       "watch_push_failed": {
         "body_refused": "{0} refused the session. Your watch keeps the session it already had; the next update of your plan tries again.",

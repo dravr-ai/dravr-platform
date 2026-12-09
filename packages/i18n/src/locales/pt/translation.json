@@ -4026,22 +4026,30 @@
       },
       "coach_plan_published": {
         "body": "{0} publicou o teu plano de treino para {1}. Podes vê-lo no Início.",
-        "title": "Plano publicado por {0}"
+        "title": "Plano publicado por {0}",
+        "lock_title": "Novo plano de treino",
+        "lock_body": "Tens um novo plano de treino. Abre o Dravr para o veres."
       },
       "coach_plan_published_no_race": {
         "body": "{0} publicou o teu plano de treino. Podes vê-lo no Início."
       },
       "coach_plan_pushed": {
         "body": "{0} colocou os treinos do teu plano no teu calendário do {1}.",
-        "title": "Treinos no teu calendário do {1}"
+        "title": "Treinos no teu calendário do {1}",
+        "lock_title": "Treinos no teu calendário",
+        "lock_body": "Os treinos do teu plano já estão no teu calendário. Abre o Dravr para os veres."
       },
       "data_access_request_due_soon": {
         "title": "{0} tem de responder em breve ao teu pedido de dados",
-        "body": "{0} tem até {2} para responder ao teu pedido {1}. Quando responder, marca-o como respondido em Privacidade e dados."
+        "body": "{0} tem até {2} para responder ao teu pedido {1}. Quando responder, marca-o como respondido em Privacidade e dados.",
+        "lock_title": "Pedido de dados quase a expirar",
+        "lock_body": "Uma empresa tem de responder em breve ao teu pedido de dados. Abre o Dravr para o veres."
       },
       "data_access_request_overdue": {
         "title": "{0} não respondeu ao teu pedido de dados",
-        "body": "{0} não respondeu ao teu pedido {1} até {2}. Podes enviar um lembrete, ou recorrer à autoridade que zela pela privacidade; Privacidade e dados explica como."
+        "body": "{0} não respondeu ao teu pedido {1} até {2}. Podes enviar um lembrete, ou recorrer à autoridade que zela pela privacidade; Privacidade e dados explica como.",
+        "lock_title": "Pedido de dados sem resposta",
+        "lock_body": "Um pedido de dados que enviaste não teve resposta a tempo. Abre o Dravr para veres o que podes fazer."
       },
       "delegation_confirmed": {
         "body": "{0} confirmou a tua ligação ao {2} em {1}. Os treinos passam a ser lidos através da tua conta.",
@@ -4109,16 +4117,22 @@
       },
       "coach_physiology_set": {
         "title": "{0} atualizou os teus limiares",
-        "body": "{0} definiu o teu valor de {1}. Podes vê-lo em Definições › Fisiologia."
+        "body": "{0} definiu o teu valor de {1}. Podes vê-lo em Definições › Fisiologia.",
+        "lock_title": "Limiares atualizados",
+        "lock_body": "Os teus limiares foram atualizados. Abre o Dravr para os veres."
       },
       "plan_proposal_approved": {
         "body": "O teu plano está atualizado.",
         "body_watch": "O teu relógio está atualizado.",
-        "title": "{0} validou {1}"
+        "title": "{0} validou {1}",
+        "lock_title": "Alteração validada",
+        "lock_body": "Uma alteração que propuseste foi validada. Abre o Dravr para a veres."
       },
       "plan_proposal_coach_silent": {
         "body": "Sem resposta às 15 h, o teu plano fica como está. Se a sessão não correr bem, pára-a e diz a {0}.",
-        "title": "{0} ainda não respondeu"
+        "title": "{0} ainda não respondeu",
+        "lock_title": "Ainda sem resposta",
+        "lock_body": "Uma alteração que propuseste ainda não tem resposta. Abre o Dravr para veres o que se segue."
       },
       "watch_push_failed": {
         "body_refused": "{0} recusou a sessão. O teu relógio mantém a sessão que já tinha; a próxima atualização do teu plano tenta de novo.",
