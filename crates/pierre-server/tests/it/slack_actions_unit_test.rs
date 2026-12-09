@@ -147,6 +147,7 @@ mod command_postback_authorization {
     };
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::messaging::slack_actions::execute_postback_command;
+    use pierre_test_support::account::accept_current_terms;
     use serde_json::json;
     use uuid::Uuid;
 
@@ -175,6 +176,9 @@ mod command_postback_authorization {
         }
         let user_id = user.id;
         resources.common.repos.users.create(&user).await.unwrap();
+        accept_current_terms(&resources.common.repos, user_id)
+            .await
+            .unwrap();
 
         let tenant_id = TenantId::generate();
         let tenant = Tenant {

@@ -56,6 +56,7 @@ mod reply_narration_scrub {
     };
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
+    use pierre_test_support::account::accept_current_terms;
     use serde_json::json;
     use serial_test::serial;
     use sha2::Sha256;
@@ -359,6 +360,7 @@ mod reply_narration_scrub {
         user.approved_at = Some(Timestamp::now());
         let user_id = user.id;
         resources.common.repos.users.create(&user).await.unwrap();
+        accept_current_terms(&resources.common.repos, user_id).await.unwrap();
 
         let tenant_id = TenantId::generate();
         let tenant = Tenant {

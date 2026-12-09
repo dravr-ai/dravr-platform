@@ -77,6 +77,7 @@ mod slack_room {
         settle_room_echo, RoomEchoSettlement,
     };
     use pierre_memory::training_plans::{GoalRace, PlanPhase, PlannedDay, RacePriority};
+    use pierre_test_support::account::accept_current_terms;
     use serde_json::{json, Value};
     use sha2::Sha256;
     use std::collections::BTreeMap;
@@ -127,6 +128,9 @@ mod slack_room {
         user.approved_at = Some(Timestamp::now());
         let user_id = user.id;
         resources.common.repos.users.create(&user).await.unwrap();
+        accept_current_terms(&resources.common.repos, user_id)
+            .await
+            .unwrap();
 
         let tenant_id = TenantId::generate();
         let tenant = Tenant {

@@ -58,6 +58,7 @@ mod turn_service_quota_tests {
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
     use pierre_runtime_context::default_admin_config;
     use pierre_services::usage_counter::UsageCounterService;
+    use pierre_test_support::account::accept_current_terms;
     use serde_json::json;
     use serial_test::serial;
     use std::sync::Arc;
@@ -142,6 +143,9 @@ mod turn_service_quota_tests {
         user.approved_at = Some(Timestamp::now());
         let user_id = user.id;
         resources.common.repos.users.create(&user).await.unwrap();
+        accept_current_terms(&resources.common.repos, user_id)
+            .await
+            .unwrap();
 
         let tenant_id = create_tenant(resources, user_id, &format!("athlete-{email}")).await;
         resources

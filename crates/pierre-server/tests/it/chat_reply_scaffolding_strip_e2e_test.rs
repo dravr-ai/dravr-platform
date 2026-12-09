@@ -58,6 +58,7 @@ mod reply_scaffolding_strip {
     };
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
+    use pierre_test_support::account::accept_current_terms;
     use pierre_tool_runtime::runtime::ToolRuntime;
     use pierre_tool_runtime::tool_data::ToolData;
     use pierre_tool_runtime::RuntimeTool;
@@ -238,6 +239,7 @@ mod reply_scaffolding_strip {
         user.approved_at = Some(Timestamp::now());
         let user_id = user.id;
         resources.common.repos.users.create(&user).await.unwrap();
+        accept_current_terms(&resources.common.repos, user_id).await.unwrap();
 
         let tenant_id = TenantId::generate();
         let tenant = Tenant {
