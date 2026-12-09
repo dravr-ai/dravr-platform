@@ -218,8 +218,6 @@ account_reset_tables!(
     "a2a_tasks" where "session_token = 'user:' || $1 OR session_token IN (SELECT c.client_id FROM a2a_clients c WHERE CAST(c.user_id AS TEXT) = $1)",
     "a2a_sessions",
     "a2a_clients",
-    "push_receipts_pending",
-    "device_tokens",
     "apns_devices",
     "persona_digest_returns",
     "notifications",

@@ -11,6 +11,7 @@
 mod notification_apns_push_tests {
     use std::collections::BTreeSet;
     use std::fmt::Write as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
 
     use async_trait::async_trait;
@@ -50,13 +51,71 @@ mod notification_apns_push_tests {
     /// A sign-in that ended: signed out, revoked or expired.
     const ENDED: &str = "ended-family";
 
-    /// The sign-ins still live: [`LIVE`] alone.
-    struct Families;
+    /// The sign-ins still live: [`LIVE`] alone. The account is open unless
+    /// `suspended`.
+    #[derive(Default)]
+    struct Families {
+        suspended: AtomicBool,
+    }
 
     #[async_trait]
     impl DeviceSignIns for Families {
         async fn sign_in_live(&self, _user_id: Uuid, grant_id: &str) -> AppResult<bool> {
             Ok(grant_id == LIVE)
+        }
+
+        async fn account_open(&self, _user_id: Uuid) -> AppResult<bool> {
+            Ok(!self.suspended.load(Ordering::SeqCst))
+        }
+    }
+
+    /// Sign-ins that end while a push reads them: the installation
+    /// `installation` registers again under [`LIVE`] between the push's read
+    /// of the device and its finding that the [`ENDED`] sign-in is over.
+    struct SignsInAgain {
+        registry: NotificationService,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        installation: &'static str,
+    }
+
+    #[async_trait]
+    impl DeviceSignIns for SignsInAgain {
+        async fn sign_in_live(&self, _user_id: Uuid, grant_id: &str) -> AppResult<bool> {
+            if grant_id == ENDED {
+                self.registry
+                    .register_apns_device(&registration(
+                        self.user_id,
+                        self.tenant_id,
+                        self.installation,
+                        LIVE,
+                    ))
+                    .await
+                    .unwrap();
+            }
+            Ok(grant_id == LIVE)
+        }
+
+        async fn account_open(&self, _user_id: Uuid) -> AppResult<bool> {
+            Ok(true)
+        }
+    }
+
+    /// `installation`'s registration under `family`, its token unique to it.
+    fn registration(
+        user_id: Uuid,
+        tenant_id: TenantId,
+        installation: &str,
+        family: &str,
+    ) -> RegisterApnsDevice {
+        RegisterApnsDevice {
+            user_id,
+            tenant_id,
+            installation_id: installation.to_owned(),
+            token: format!("{:0>64}", hex_of(installation)),
+            environment: ApnsEnvironment::Sandbox,
+            alerts_allowed: true,
+            grant_id: family.to_owned(),
         }
     }
 
@@ -100,6 +159,18 @@ mod notification_apns_push_tests {
                 action_titles: Vec::new(),
             }
         }
+
+        async fn localize_for_lock_screen(
+            &self,
+            dispatch: &EventDispatch,
+        ) -> Option<NotificationText> {
+            let (title, body) = dispatch.event.lock_screen_keys()?;
+            Some(NotificationText {
+                title: title.to_owned(),
+                body: body.to_owned(),
+                action_titles: Vec::new(),
+            })
+        }
     }
 
     /// A fresh ES256 `.p8`, as Apple issues one.
@@ -139,7 +210,17 @@ mod notification_apns_push_tests {
         /// A notification service pushing through `fake`, its door answering
         /// `reach`.
         async fn new(reach: DoorReach) -> Self {
+            Self::signing_in(reach, |_, _, _| Arc::new(Families::default())).await
+        }
+
+        /// [`Self::new`] reading the sign-ins `sign_ins` builds over the same
+        /// store, for the recipient and tenant it is given.
+        async fn signing_in(
+            reach: DoorReach,
+            sign_ins: impl FnOnce(&Database, Uuid, TenantId) -> Arc<dyn DeviceSignIns>,
+        ) -> Self {
             let db = create_test_db().await.unwrap();
+            let (user_id, tenant_id) = (Uuid::new_v4(), TenantId(Uuid::new_v4()));
             let fake = FakeApns::start().await.unwrap();
             let key = AppleP8Key::from_pem(MOBILE_TEAM_ID, "KEY1234567", &p8()).unwrap();
             let client =
@@ -154,29 +235,23 @@ mod notification_apns_push_tests {
                 .with_localizer(Arc::new(Quoting))
                 .with_channel_sink(Arc::<Chat>::clone(&chat))
                 .with_door_gate(Arc::<Door>::clone(&door))
-                .with_apns(Arc::new(client), Arc::new(Families));
+                .with_apns(Arc::new(client), sign_ins(&db, user_id, tenant_id));
             Self {
                 fake,
                 service: Arc::new(service),
                 door,
                 chat,
-                user_id: Uuid::new_v4(),
-                tenant_id: TenantId(Uuid::new_v4()),
+                user_id,
+                tenant_id,
             }
         }
 
         /// Register the installation `installation` with a distinct token.
         async fn register(&self, installation: &str, alerts_allowed: bool, family: &str) {
-            let token = format!("{:0>64}", hex_of(installation));
             self.service
                 .register_apns_device(&RegisterApnsDevice {
-                    user_id: self.user_id,
-                    tenant_id: self.tenant_id,
-                    installation_id: installation.to_owned(),
-                    token,
-                    environment: ApnsEnvironment::Sandbox,
                     alerts_allowed,
-                    grant_id: family.to_owned(),
+                    ..registration(self.user_id, self.tenant_id, installation, family)
                 })
                 .await
                 .unwrap();
@@ -632,6 +707,185 @@ mod notification_apns_push_tests {
             rows.first().map(|row| row.body.as_str()),
             Some(line),
             "bug: the app's row lost the post's line"
+        );
+    }
+
+    /// A phone that signs in again while a push finds its old sign-in ended
+    /// keeps its row: the push deactivates only the registration it read.
+    #[tokio::test]
+    async fn a_phone_that_signs_in_again_mid_push_stays_registered() {
+        let pushing = Pushing::signing_in(BOTH, |db, user_id, tenant_id| {
+            Arc::new(SignsInAgain {
+                registry: service_over(db),
+                user_id,
+                tenant_id,
+                installation: "phone",
+            })
+        })
+        .await;
+        pushing.register("phone", true, ENDED).await;
+
+        pushing
+            .check_in("2026-12-08", Timestamp::now() + Elapsed::hours(3))
+            .await;
+
+        assert_eq!(
+            pushing.active().await,
+            BTreeSet::from(["phone".to_owned()]),
+            "bug: the push turned off a phone that had just signed in again"
+        );
+        let devices = pushing
+            .service
+            .active_apns_devices(pushing.user_id, pushing.tenant_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            devices.first().map(|device| device.grant_id.as_str()),
+            Some(LIVE),
+            "the row holds the new sign-in"
+        );
+    }
+
+    /// A suspended account is not pushed and keeps its phones, so lifting
+    /// the suspension restores the push with no new registration.
+    #[tokio::test]
+    async fn a_suspended_account_is_skipped_and_keeps_its_phones() {
+        let families = Arc::new(Families::default());
+        let shared = Arc::clone(&families);
+        let pushing = Pushing::signing_in(BOTH, move |_, _, _| shared).await;
+        pushing.register("phone", true, LIVE).await;
+
+        families.suspended.store(true, Ordering::SeqCst);
+        let held = pushing
+            .service
+            .dispatch_event(&coach_event(&pushing), PushTier::P1)
+            .await
+            .unwrap();
+        assert_eq!(held.devices, 0, "bug: a suspended account was pushed");
+        assert!(
+            pushing.requests().is_empty(),
+            "bug: a suspended account was pushed"
+        );
+        assert_eq!(
+            pushing.active().await,
+            BTreeSet::from(["phone".to_owned()]),
+            "bug: suspension turned the phone off"
+        );
+
+        families.suspended.store(false, Ordering::SeqCst);
+        let pushed = pushing
+            .service
+            .dispatch_event(&coach_event(&pushing), PushTier::P1)
+            .await
+            .unwrap();
+        assert_eq!(
+            pushed.devices, 1,
+            "bug: lifting the suspension did not restore the push"
+        );
+    }
+
+    /// A record, an improvement, a missed watch and a link notice push their
+    /// generic lock-screen words, never the record's numbers or anyone's
+    /// name; the stored row keeps the full words for the app.
+    #[tokio::test]
+    async fn numbers_and_names_stay_off_the_lock_screen() {
+        let cases = [
+            (
+                NotificationEvent::PersonalRecord,
+                json!({ "distance": "5k", "time_display": "SENTINEL-19:42" }),
+            ),
+            (
+                NotificationEvent::FitnessImprovement,
+                json!({ "metric_name": "VO2max", "value_display": "SENTINEL-58" }),
+            ),
+            (
+                NotificationEvent::WatchPushFailedCoach,
+                json!({ "athlete_name": "SENTINEL Ada", "provider_name": "Garmin" }),
+            ),
+            (
+                NotificationEvent::DelegationProposed,
+                json!({ "coach_name": "SENTINEL Ada", "group_name": "G", "platform_name": "Garmin" }),
+            ),
+            (
+                NotificationEvent::DelegationConfirmed,
+                json!({ "member_name": "SENTINEL Ada", "group_name": "G", "platform_name": "Garmin" }),
+            ),
+            (
+                NotificationEvent::DelegationDeclined,
+                json!({ "member_name": "SENTINEL Ada", "group_name": "G", "platform_name": "Garmin" }),
+            ),
+            (
+                NotificationEvent::DelegationOffRoster,
+                json!({ "member_name": "SENTINEL Ada", "group_name": "G", "platform_name": "Garmin" }),
+            ),
+            (
+                NotificationEvent::DelegationOffCoachRoster,
+                json!({ "coach_name": "SENTINEL Ada", "group_name": "G", "platform_name": "Garmin" }),
+            ),
+        ];
+        for (event, params) in cases {
+            let pushing = Pushing::new(BOTH).await;
+            pushing.register("phone", true, LIVE).await;
+            let mut dispatch = coach_event(&pushing);
+            dispatch.event = event;
+            dispatch.params = params;
+
+            pushing
+                .service
+                .dispatch_event(&dispatch, PushTier::P1)
+                .await
+                .unwrap();
+
+            let requests = pushing.requests();
+            assert_eq!(requests.len(), 1, "bug: {event:?} did not push once");
+            let pushed = requests[0].body.to_string();
+            assert!(
+                !pushed.contains("SENTINEL"),
+                "bug: {event:?} put a number or a name on the lock screen: {pushed}"
+            );
+            let (title, body) = event
+                .lock_screen_keys()
+                .unwrap_or_else(|| panic!("bug: {event:?} has no lock-screen words"));
+            let alert = &requests[0].body["aps"]["alert"];
+            assert_eq!(alert["title"], title, "{event:?}");
+            assert_eq!(alert["body"], body, "{event:?}");
+            let (rows, _, _) = pushing
+                .service
+                .list_notifications(pushing.user_id, pushing.tenant_id, 10, 0, None, false)
+                .await
+                .unwrap();
+            assert_eq!(
+                rows.first().map(|row| row.body.as_str()),
+                Some(event.body_key()),
+                "bug: the app's row lost {event:?}'s own words"
+            );
+        }
+    }
+
+    /// A post restricted to Dravr's own surfaces is not pushed at all, not
+    /// even as the words that only say who wrote.
+    #[tokio::test]
+    async fn a_first_party_only_post_is_not_pushed() {
+        let pushing = Pushing::new(BOTH).await;
+        pushing.register("phone", true, LIVE).await;
+
+        trigger_routine_post(
+            &pushing.service,
+            pushing.user_id,
+            pushing.tenant_id,
+            "thread-9",
+            "Coach",
+            Some(PostPreview {
+                title: "Sleep review",
+                line: "You slept 4h52",
+                policy: TransportPolicy::FirstPartyOnly,
+            }),
+        )
+        .await;
+
+        assert!(
+            pushing.requests().is_empty(),
+            "bug: a first-party-only post reached a lock screen"
         );
     }
 

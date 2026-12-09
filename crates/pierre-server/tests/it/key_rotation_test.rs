@@ -815,7 +815,12 @@ async fn an_index_rotation_signs_no_one_out() {
     assert!(
         repos
             .session_refresh_tokens
-            .consume_token("before-staging", Timestamp::now())
+            .rotate_token(
+                "before-staging",
+                "after-staging",
+                &record("f1"),
+                Timestamp::now()
+            )
             .await
             .unwrap()
             .is_some(),
@@ -840,7 +845,12 @@ async fn an_index_rotation_signs_no_one_out() {
     assert!(
         repos
             .session_refresh_tokens
-            .consume_token("before-promotion", Timestamp::now())
+            .rotate_token(
+                "before-promotion",
+                "after-promotion",
+                &record("f2"),
+                Timestamp::now()
+            )
             .await
             .unwrap()
             .is_some(),
@@ -859,7 +869,7 @@ async fn an_index_rotation_signs_no_one_out() {
     assert!(
         repos
             .session_refresh_tokens
-            .consume_token("after", Timestamp::now())
+            .rotate_token("after", "after-next", &record("f3"), Timestamp::now())
             .await
             .unwrap()
             .is_some(),

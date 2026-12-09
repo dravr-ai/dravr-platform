@@ -1596,8 +1596,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-commere"
-version = "0.16.0"
-source = "git+https://github.com/dravr-ai/dravr-commere.git?tag=v0.16.0#2567b1470a3e0edd175514f354651dfc7b106207"
+version = "0.16.1"
+source = "git+https://github.com/dravr-ai/dravr-commere.git?tag=v0.16.1#51411bf636e379216fec09a3fa97f7e39d44db16"
 dependencies = [
  "async-trait",
  "croner",

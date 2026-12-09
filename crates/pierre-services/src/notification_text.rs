@@ -185,6 +185,15 @@ impl<'a> NotificationTextRenderer<'a> {
         ))
     }
 
+    /// The title and body a phone's lock screen shows for `event` in place
+    /// of its own words, or `None` when its own words may show there. Both
+    /// are generic: no number, no one's name (carnet#1857).
+    #[must_use]
+    pub fn lock_screen(&self, event: NotificationEvent) -> Option<(String, String)> {
+        let (title_key, body_key) = event.lock_screen_keys()?;
+        Some((self.line(title_key, &[]), self.line(body_key, &[])))
+    }
+
     /// The label of the action button `id`, or `None` for an id the catalogue
     /// has no word for — that button keeps the label it was stored with.
     ///

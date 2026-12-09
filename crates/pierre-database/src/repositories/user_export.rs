@@ -526,7 +526,6 @@ user_export_tables_sql!(
     // What the service recorded in their name.
     "notifications" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 200, key: [uuid "id"] },
     "oauth_notifications" { rows: [uuid "user_id"], tenant: none, except: [], page: 200, key: [text "id"] },
-    "device_tokens" { rows: [text "user_id"], tenant: "tenant_id", except: ["expo_push_token"], page: 50, key: [text "id"] },
     // The phone's APNs token is a delivery address, never the person's data.
     "apns_devices" { rows: [text "user_id"], tenant: "tenant_id", except: ["token"], page: 50, key: [text "id"] },
     "usage_counters" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 500, key: [text "tenant_id", text "user_id", text "counter_key", text "period"] },
@@ -647,10 +646,6 @@ pub const USER_EXPORT_EXCLUDED_TABLES: &[(&str, &str)] = &[
     ("mcp_tasks", "operational: transient protocol tasks"),
     ("messaging_outbound_queue", "operational: delivery queue"),
     ("messaging_resumable_turns", "operational: turn queue"),
-    (
-        "push_receipts_pending",
-        "operational: push delivery tickets",
-    ),
     ("short_links", "operational: transient links"),
     ("persona_digest_returns", "operational: digest bookkeeping"),
     ("platform_post_claims", "operational: post claims"),

@@ -1176,7 +1176,7 @@ async fn test_token_refresh_suspended_user() -> Result<()> {
         )
         .await?;
 
-    // Suspension ends the session at the next exchange, not the next login.
+    // Suspension stops the session at the next exchange, not the next login.
     database
         .repositories()
         .users
@@ -1185,7 +1185,22 @@ async fn test_token_refresh_suspended_user() -> Result<()> {
 
     let result = auth_routes.refresh_session(&refresh_token).await;
 
-    assert!(result.is_err());
+    assert!(
+        result.is_err(),
+        "bug: a suspended account extended its session"
+    );
+
+    // The refused exchange keeps the sign-in: lifted, the same token
+    // refreshes, and the phone registered under it is pushed again.
+    database
+        .repositories()
+        .users
+        .update_status(user_id, UserStatus::Active, None)
+        .await?;
+    assert!(
+        auth_routes.refresh_session(&refresh_token).await.is_ok(),
+        "bug: a refused exchange during a suspension ended the sign-in"
+    );
 
     Ok(())
 }

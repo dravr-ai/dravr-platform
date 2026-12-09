@@ -26,6 +26,7 @@ use pierre_database::RepositoryRegistry;
 use pierre_notifications::{EventDispatch, NotificationLocalizer, NotificationText};
 use serde_json::Map;
 use tracing::debug;
+use uuid::Uuid;
 
 use crate::notification_text::NotificationTextRenderer;
 use crate::units::resolve_user_units;
@@ -50,28 +51,35 @@ impl UserLocaleNotificationLocalizer {
     }
 }
 
-#[async_trait]
-impl NotificationLocalizer for UserLocaleNotificationLocalizer {
-    /// Render the event in the recipient's language, with every distance in
-    /// the recipient's units.
+impl UserLocaleNotificationLocalizer {
+    /// `user_id`'s stored locale.
     ///
     /// A user row that cannot be read (deleted mid-dispatch, database error)
     /// falls back to the default locale rather than to English text baked into
     /// the code — the sentence still comes from the catalogue, so a locale
     /// override pushed through contremaitre still reaches it.
-    async fn localize(&self, dispatch: &EventDispatch) -> NotificationText {
-        let locale = match self.repos.users.get_global(dispatch.user_id).await {
+    async fn locale_of(&self, user_id: Uuid) -> String {
+        match self.repos.users.get_global(user_id).await {
             Ok(Some(user)) => user.locale,
             Ok(None) => default_locale(),
             Err(e) => {
                 debug!(
-                    user_id = %dispatch.user_id,
+                    %user_id,
                     error = %e,
                     "notification localizer: user lookup failed; default locale"
                 );
                 default_locale()
             }
-        };
+        }
+    }
+}
+
+#[async_trait]
+impl NotificationLocalizer for UserLocaleNotificationLocalizer {
+    /// Render the event in the recipient's language, with every distance in
+    /// the recipient's units.
+    async fn localize(&self, dispatch: &EventDispatch) -> NotificationText {
+        let locale = self.locale_of(dispatch.user_id).await;
         let units =
             resolve_user_units(self.repos.unit_preferences.as_ref(), dispatch.user_id).await;
         let renderer = NotificationTextRenderer::new(&self.strings, &locale).with_units(units);
@@ -91,5 +99,18 @@ impl NotificationLocalizer for UserLocaleNotificationLocalizer {
                     .collect()
             }),
         }
+    }
+
+    /// The event's generic lock-screen words in the recipient's language.
+    async fn localize_for_lock_screen(&self, dispatch: &EventDispatch) -> Option<NotificationText> {
+        dispatch.event.lock_screen_keys()?;
+        let locale = self.locale_of(dispatch.user_id).await;
+        let (title, body) =
+            NotificationTextRenderer::new(&self.strings, &locale).lock_screen(dispatch.event)?;
+        Some(NotificationText {
+            title,
+            body,
+            action_titles: Vec::new(),
+        })
     }
 }

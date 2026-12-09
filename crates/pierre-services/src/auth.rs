@@ -868,13 +868,18 @@ impl AuthService {
 
     /// Exchange a refresh token for a fresh JWT and its own successor.
     ///
-    /// The presented token is consumed in the same statement that reads it,
-    /// so it works exactly once; the successor joins the same family. A token
-    /// that no longer exchanges but is still on record was rotated out and
-    /// then presented again — the shape a stolen credential takes once the
-    /// legitimate device has moved on — and revokes its whole family, live
-    /// successor included. Every failure answers the same `AuthInvalid` so a
-    /// caller cannot tell an expired token from a foreign one.
+    /// The presented token is read, the account checked, and then the token
+    /// revoked and its successor stored in one transaction, so it works
+    /// exactly once and its family always holds a live token: a phone
+    /// registered for push under the family is never seen signed out in the
+    /// middle of a refresh (carnet#1857). A token that no longer exchanges but
+    /// is still on record was rotated out and then presented again — the
+    /// shape a stolen credential takes once the legitimate device has moved
+    /// on — and revokes its whole family, live successor included; so does a
+    /// token a concurrent exchange took first. Every failure answers the same
+    /// `AuthInvalid` so a caller cannot tell an expired token from a foreign
+    /// one. A suspended account's exchange is refused and its token kept, so
+    /// the sign-in resumes once the suspension is lifted.
     ///
     /// # Errors
     /// Returns `AuthInvalid` for an unknown, expired, revoked or replayed
@@ -884,7 +889,7 @@ impl AuthService {
         let now = Timestamp::now();
         let repos = self.data.repos();
         let Some(record) = consume_or_revoke_family(
-            repos.session_refresh_tokens.consume_token(presented, now),
+            repos.session_refresh_tokens.live_token(presented, now),
             || {
                 repos
                     .session_refresh_tokens
@@ -903,17 +908,51 @@ impl AuthService {
             .map_err(|e| AppError::database(format!("Failed to get user: {e}")))?
             .ok_or_else(|| AppError::not_found("User"))?;
 
-        // A suspended account cannot extend its session; a pending one can,
-        // so the app keeps polling for the approval.
+        // A suspended account cannot extend its session; the token is left
+        // as it was, so the sign-in (and the phone registered under it) lives
+        // on once the suspension is lifted. A pending one can extend it, so
+        // the app keeps polling for the approval.
         Self::reject_if_suspended(&user)?;
 
         // The tenant the login resolved, while the user still belongs to it.
         // A member removed since then, or a session opened before the user had
-        // a tenant, resolves one now the way a login would — the family keeps
-        // sliding, so a tenant it recorded is never trusted past its membership.
-        let tenant_id = match record.tenant_id {
+        // a tenant, resolves one the way a login would once the exchange has
+        // won — the family keeps sliding, so a tenant it recorded is never
+        // trusted past its membership, and two racing refreshes cannot both
+        // create one. The successor then records none and resolves again.
+        let kept_tenant = match record.tenant_id {
             Some(tenant_id) if self.is_tenant_member(user.id, &tenant_id).await? => Some(tenant_id),
-            _ => self.ensure_user_has_tenant(&user).await?,
+            _ => None,
+        };
+
+        let successor = SessionRefreshToken {
+            family_id: record.family_id.clone(),
+            user_id: user.id,
+            tenant_id: kept_tenant.clone(),
+            client_id: record.client_id.clone(),
+            created_at: now,
+            expires_at: now + self.refresh_token_lifetime(),
+        };
+        let refresh_token = generate_refresh_token()?;
+        if consume_or_revoke_family(
+            repos
+                .session_refresh_tokens
+                .rotate_token(presented, &refresh_token, &successor, now),
+            || {
+                repos
+                    .session_refresh_tokens
+                    .revoke_token_family(presented, now)
+            },
+        )
+        .await?
+        .is_none()
+        {
+            return Err(AppError::auth_invalid("Invalid or expired refresh token"));
+        }
+
+        let tenant_id = match kept_tenant {
+            Some(tenant_id) => Some(tenant_id),
+            None => self.ensure_user_has_tenant(&user).await?,
         };
 
         // The client the family was signed in to, re-stamped on every JWT it
@@ -931,21 +970,11 @@ impl AuthService {
             .map_err(|e| AppError::internal(format!("Failed to generate token: {e}")))?;
         let expires_at = now + Elapsed::hours(limits::DEFAULT_SESSION_HOURS);
 
-        let successor = SessionRefreshToken {
-            family_id: record.family_id,
-            user_id: user.id,
-            tenant_id: tenant_id.clone(),
-            client_id: record.client_id,
-            created_at: now,
-            expires_at: now + self.refresh_token_lifetime(),
-        };
-        let refresh_token = self.store_refresh_token(&successor).await?;
-
-        repos
-            .users
-            .update_last_active(user.id)
-            .await
-            .map_err(|e| AppError::database(format!("Failed to update last active: {e}")))?;
+        // The successor is already stored: failing the exchange here would
+        // strand it and make the client's retry read as a replay.
+        if let Err(e) = repos.users.update_last_active(user.id).await {
+            warn!(user_id = %user.id, error = %e, "Session refreshed; last active not recorded");
+        }
 
         info!(user_id = %user.id, "Session refreshed");
 

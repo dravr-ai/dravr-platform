@@ -14,13 +14,15 @@
 //! family of the user is revoked), or it lapses unused — so
 //! one read at send time covers every path, expiry included, with no hook on
 //! any of them. A device whose family is not live is deactivated by the push
-//! and never sent to.
+//! and never sent to. An account that is suspended or pending is not pushed
+//! at all, its devices kept, so lifting the suspension restores the push.
 
 use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
+use pierre_auth::user_status::enforce_user_status;
 use pierre_core::errors::AppResult;
 use pierre_database::RepositoryRegistry;
 use pierre_notifications::DeviceSignIns;
@@ -54,5 +56,17 @@ impl DeviceSignIns for SessionFamilies {
             .session_refresh_tokens
             .family_live(grant_id, user_id, Timestamp::now())
             .await
+    }
+
+    /// Open when the account exists, is active and passes the account-status
+    /// gate every authenticated request passes: a suspended or pending
+    /// account is not pushed.
+    async fn account_open(&self, user_id: Uuid) -> AppResult<bool> {
+        Ok(self
+            .repos
+            .users
+            .get_global(user_id)
+            .await?
+            .is_some_and(|user| user.is_active && enforce_user_status(user.user_status).is_ok()))
     }
 }

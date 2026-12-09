@@ -408,11 +408,13 @@ mod notification_event_locale_tests {
         }
     }
 
-    /// The check-in push reads on a lock screen in each of the five
-    /// languages, in its own generic words: nothing of sleep, recovery or
-    /// health (carnet#1857).
+    /// What a lock screen shows reads generic in each of the five languages
+    /// (carnet#1857): the check-in names nothing of sleep, recovery or
+    /// health, and the words a record, an improvement, a missed watch or a
+    /// link notice push in place of their own carry no slot to fill, no
+    /// number and no health word.
     #[tokio::test]
-    async fn the_check_in_reads_generic_in_every_language() {
+    async fn the_lock_screen_words_read_generic_in_every_language() {
         let resources = create_test_server_resources().await.unwrap();
         let strings = &resources.mcp.messaging_strings_registry;
         // Sleep, HRV, recovery and health, in each of the five languages.
@@ -433,18 +435,39 @@ mod notification_event_locale_tests {
             "sono",
             "saúde",
         ];
+        let generic = [
+            NotificationEvent::PersonalRecord,
+            NotificationEvent::FitnessImprovement,
+            NotificationEvent::WatchPushFailedCoach,
+            NotificationEvent::DelegationProposed,
+            NotificationEvent::DelegationConfirmed,
+            NotificationEvent::DelegationDeclined,
+            NotificationEvent::DelegationOffRoster,
+            NotificationEvent::DelegationOffCoachRoster,
+        ];
+        let mut keys = vec![
+            NotificationEvent::CheckIn.title_key(),
+            NotificationEvent::CheckIn.body_key(),
+        ];
+        for event in generic {
+            let pair = event
+                .lock_screen_keys()
+                .unwrap_or_else(|| panic!("bug: {event:?} pushes its own words to a lock screen"));
+            keys.extend(<[&str; 2]>::from(pair));
+        }
         for locale in ["en", "fr", "es", "de", "pt"] {
-            for key in [
-                NotificationEvent::CheckIn.title_key(),
-                NotificationEvent::CheckIn.body_key(),
-            ] {
+            for key in &keys {
                 let text = strings
                     .get_exact(key, locale)
                     .unwrap_or_else(|| panic!("bug: {key} has no {locale} text"));
                 let lower = text.to_lowercase();
                 assert!(
                     health_words.iter().all(|word| !lower.contains(word)),
-                    "bug: the {locale} check-in names health on a lock screen: {text}"
+                    "bug: {key} names health on a {locale} lock screen: {text}"
+                );
+                assert!(
+                    !text.contains('{') && !text.chars().any(|c| c.is_ascii_digit()),
+                    "bug: {key} carries a number or a slot on a {locale} lock screen: {text}"
                 );
             }
         }

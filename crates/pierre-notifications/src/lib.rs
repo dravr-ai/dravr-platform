@@ -194,6 +194,17 @@ pub trait DeviceSignIns: Send + Sync {
     /// When the sign-in cannot be read: the device is then skipped for this
     /// push and kept.
     async fn sign_in_live(&self, user_id: Uuid, grant_id: &str) -> AppResult<bool>;
+
+    /// Whether `user_id`'s account may be pushed now: `false` while it is
+    /// suspended, pending approval or deactivated, or when it no longer
+    /// exists. Read at every send, so lifting a suspension restores the push
+    /// with no new registration: the devices are skipped, never deactivated.
+    ///
+    /// # Errors
+    ///
+    /// When the account cannot be read: nothing is pushed for this
+    /// notification, and every device is kept.
+    async fn account_open(&self, user_id: Uuid) -> AppResult<bool>;
 }
 
 /// The APNs client every push goes through, and the sign-ins each device is
@@ -317,6 +328,12 @@ pub trait NotificationLocalizer: Send + Sync {
     /// The title, body and action labels for `dispatch`, in the recipient's
     /// stored locale.
     async fn localize(&self, dispatch: &EventDispatch) -> NotificationText;
+
+    /// The words a phone's lock screen shows for `dispatch` in place of its
+    /// own, in the recipient's stored locale: the event's
+    /// [`NotificationEvent::lock_screen_keys`], or `None` when it has none.
+    /// They carry no parameter, so no action labels either.
+    async fn localize_for_lock_screen(&self, dispatch: &EventDispatch) -> Option<NotificationText>;
 }
 
 /// The platform's notification service.
@@ -607,11 +624,12 @@ impl NotificationService {
         push: &PushOptions,
     ) -> CommereResult<Delivery> {
         let text = self.render(dispatch).await;
-        // Only a phone reads the pointer: with no APNs client nothing is
-        // pushed, so it is not rendered.
-        let pointer = match events::without_quoted_post(dispatch) {
-            Some(pointer) if self.apns.is_some() => Some(self.render(&pointer).await),
-            Some(_) | None => None,
+        // Only a phone reads the lock-screen words: with no APNs client
+        // nothing is pushed, so they are not rendered.
+        let lock_screen = if self.apns.is_some() {
+            self.render_for_lock_screen(dispatch).await
+        } else {
+            None
         };
         let actions = dispatch.actions.as_ref().map(|specs| {
             specs
@@ -641,8 +659,27 @@ impl NotificationService {
             transport_policy: events::push_policy(dispatch.transport_policy),
         };
         let push = with_route(push, &dispatch.route);
-        self.route(&request, tier, fan_out, room, &push, pointer.as_ref())
+        self.route(&request, tier, fan_out, room, &push, lock_screen.as_ref())
             .await
+    }
+
+    /// What a phone's lock screen shows of `dispatch` in place of its own
+    /// words, or `None` when its own words may show there: the post a row
+    /// quotes reduced to who wrote it, or the event's generic
+    /// [`NotificationEvent::lock_screen_keys`] words (carnet#1857).
+    async fn render_for_lock_screen(&self, dispatch: &EventDispatch) -> Option<NotificationText> {
+        if let Some(pointer) = events::without_quoted_post(dispatch) {
+            return Some(self.render(&pointer).await);
+        }
+        let (title, body) = dispatch.event.lock_screen_keys()?;
+        match &self.localizer {
+            Some(localizer) => localizer.localize_for_lock_screen(dispatch).await,
+            None => Some(NotificationText {
+                title: title.to_owned(),
+                body: body.to_owned(),
+                action_titles: Vec::new(),
+            }),
+        }
     }
 
     /// `dispatch` in its recipient's words, or its catalogue keys on a
@@ -757,7 +794,8 @@ impl NotificationService {
 
     /// The persona gate, the recipient's door, then the pipeline and every
     /// sink `fan_out` and the door allow, the push shaped by `push` and
-    /// worded as `pointer` when the row quotes a post: the body of
+    /// worded as `lock_screen` when the row's own words stay off a lock
+    /// screen: the body of
     /// [`Self::dispatch_with_tier`] and of every event dispatch, reporting the
     /// whole [`Delivery`].
     async fn route(
@@ -767,7 +805,7 @@ impl NotificationService {
         fan_out: ChannelFanOut,
         room: RoomDelivery,
         push: &PushOptions,
-        pointer: Option<&NotificationText>,
+        lock_screen: Option<&NotificationText>,
     ) -> CommereResult<Delivery> {
         // The stored row carries the restriction of what it was derived from:
         // the caller's, tightened to the derivation this dispatch runs in, so
@@ -813,8 +851,15 @@ impl NotificationService {
                 "notification door decided where the notification goes"
             );
         }
-        self.deliver(request, fan_out, reach, room.posted_in_chat, push, pointer)
-            .await
+        self.deliver(
+            request,
+            fan_out,
+            reach,
+            room.posted_in_chat,
+            push,
+            lock_screen,
+        )
+        .await
     }
 
     /// Persist a persona-gated notification without running the pipeline or
@@ -885,7 +930,7 @@ impl NotificationService {
         reach: DoorReach,
         posted_in_chat: bool,
         push: &PushOptions,
-        pointer: Option<&NotificationText>,
+        lock_screen: Option<&NotificationText>,
     ) -> CommereResult<Delivery> {
         let outcome = self.inner.dispatch(request).await?;
 
@@ -915,7 +960,7 @@ impl NotificationService {
             (Some(apns), DispatchOutcome::Persisted { notification_id })
                 if reach.app && leaves_the_app(request.category) =>
             {
-                if let Some(alert) = lock_screen_alert(request, pointer) {
+                if let Some(alert) = lock_screen_alert(request, lock_screen) {
                     let push = push
                         .clone()
                         .field(PUSH_EVENT_FIELD, request.notification_type.as_str());
@@ -944,7 +989,8 @@ impl NotificationService {
     /// accepted.
     ///
     /// Best-effort, as a sink is: the row is stored and listed whatever this
-    /// does. Only active devices that allow alerts are read; one whose
+    /// does. An account that is not open (suspended, say) is not pushed and
+    /// keeps its devices. Only active devices that allow alerts are read; one whose
     /// sign-in has ended is deactivated and not sent to, one whose sign-in
     /// cannot be read is skipped and kept.
     async fn push(
@@ -954,11 +1000,11 @@ impl NotificationService {
         request: &DispatchRequest,
         push: &PushOptions,
     ) -> usize {
+        let user_id = request.user_id;
         let live = self.live_devices(apns, request).await;
-        if live.is_empty() {
+        if live.is_empty() || !account_open(apns, user_id, notification_id).await {
             return 0;
         }
-        let user_id = request.user_id;
         match self
             .inner
             .push_to_devices(&apns.client, notification_id, request, &live, push)
@@ -1003,7 +1049,7 @@ impl NotificationService {
         for device in devices {
             match apns.sign_ins.sign_in_live(user_id, &device.grant_id).await {
                 Ok(true) => live.push(device),
-                Ok(false) => ended.push(device.id),
+                Ok(false) => ended.push(device),
                 Err(e) => warn!(
                     %user_id,
                     device_id = %device.id,
@@ -1013,24 +1059,46 @@ impl NotificationService {
             }
         }
         if !ended.is_empty() {
-            self.retire_ended(user_id, tenant_id, &ended).await;
+            self.retire_ended(user_id, &ended).await;
         }
         live
     }
 
-    /// Deactivate `user_id`'s devices `ended`, whose sign-in is over.
-    async fn retire_ended(&self, user_id: Uuid, tenant_id: TenantId, ended: &[Uuid]) {
-        match self
-            .inner
-            .deactivate_apns_devices(user_id, tenant_id, ended)
-            .await
-        {
+    /// Deactivate `user_id`'s devices `ended`, whose sign-in is over, each
+    /// only while its row still holds the registration read here: an
+    /// installation that signed in again in between, under a new sign-in or
+    /// with a new token, keeps its row.
+    async fn retire_ended(&self, user_id: Uuid, ended: &[models::ApnsDevice]) {
+        match self.inner.deactivate_apns_devices_as_read(ended).await {
             Ok(retired) => {
                 info!(%user_id, retired, "APNs push: deactivated the devices whose sign-in ended");
             }
             Err(e) => {
                 warn!(%user_id, error = %e, "APNs push: deactivating the devices whose sign-in ended failed");
             }
+        }
+    }
+}
+
+/// Whether `user_id`'s account may be pushed `notification_id` now; a
+/// closed account (suspended, say) or one that cannot be read is not, and
+/// keeps its devices.
+async fn account_open(apns: &Apns, user_id: Uuid, notification_id: Uuid) -> bool {
+    match apns.sign_ins.account_open(user_id).await {
+        Ok(open) => {
+            if !open {
+                info!(%user_id, %notification_id, "APNs push held back: the account is not open");
+            }
+            open
+        }
+        Err(e) => {
+            warn!(
+                %user_id,
+                %notification_id,
+                error = %e,
+                "APNs push: the account is unreadable; nothing pushed"
+            );
+            false
         }
     }
 }
@@ -1048,28 +1116,31 @@ fn with_route(push: &PushOptions, route: &serde_json::Value) -> PushOptions {
 /// What a phone's lock screen shows of `request`, or `None` when nothing
 /// may show there and the phone is not pushed (carnet#1857).
 ///
-/// A row that quotes a post shows `pointer` instead, the words that only
-/// say who wrote, since a post can read the athlete's sleep or recovery;
-/// the pointer carries nothing of the post, so it is pushed whatever the
-/// post's own restriction. Any other row whose event keeps its words off
-/// the lock screen ([`NotificationEvent::shows_on_a_lock_screen`]), or that
-/// is restricted to Dravr's own surfaces, is not pushed. A pre-rendered
-/// type no event owns (the backfill count, the reconnect notice) shows its
-/// own words, which its caller writes for any surface.
+/// A row restricted to Dravr's own surfaces is never pushed, whatever words
+/// would show. Otherwise a row with `lock_screen` words shows those instead
+/// of its own: a quoted post reduced to who wrote it, since a post can read
+/// the athlete's sleep or recovery, or an event's generic words, since a
+/// record's numbers and other people's names stay off a lock screen. Any
+/// other row whose event keeps its words off the lock screen
+/// ([`NotificationEvent::shows_on_a_lock_screen`]) is not pushed. A
+/// pre-rendered type no event owns (the backfill count, the reconnect
+/// notice) shows its own words, which its caller writes for any surface.
 fn lock_screen_alert<'request>(
     request: &'request DispatchRequest,
-    pointer: Option<&NotificationText>,
+    lock_screen: Option<&NotificationText>,
 ) -> Option<Cow<'request, DispatchRequest>> {
-    if let Some(pointer) = pointer {
+    if request.transport_policy.is_first_party_only() {
+        return None;
+    }
+    if let Some(words) = lock_screen {
         return Some(Cow::Owned(DispatchRequest {
-            title: pointer.title.clone(),
-            body: pointer.body.clone(),
+            title: words.title.clone(),
+            body: words.body.clone(),
             ..request.clone()
         }));
     }
     let shows = NotificationEvent::from_wire(&request.notification_type)
         .is_none_or(NotificationEvent::shows_on_a_lock_screen)
-        && !request.transport_policy.is_first_party_only()
         && !events::event_params(request.data.as_ref())
             .is_some_and(|params| params.contains_key(events::AGENT_MESSAGE_PREVIEW_PARAM));
     shows.then_some(Cow::Borrowed(request))

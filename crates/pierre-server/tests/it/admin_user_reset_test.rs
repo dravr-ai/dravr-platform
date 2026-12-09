@@ -320,10 +320,10 @@ async fn reset_wipes_everything_the_account_owns_and_keeps_the_account() {
         3
     );
 
-    // The account stays signed in: its app session still exchanges.
+    // The account stays signed in: its app session is still live.
     let session = repos
         .session_refresh_tokens
-        .consume_token(&session_token(user_id), Timestamp::now())
+        .live_token(&session_token(user_id), Timestamp::now())
         .await
         .unwrap()
         .expect("the app session survives the reset");

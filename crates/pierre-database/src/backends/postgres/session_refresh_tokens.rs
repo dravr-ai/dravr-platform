@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::backends::postgres::PostgresDatabase;
 use crate::backends::shared::encryption::HasEncryption;
 use crate::repositories::session_refresh_tokens::{
-    consume_token_sql, family_live_sql, impl_session_refresh_token_repository,
+    consume_token_sql, family_live_sql, impl_session_refresh_token_repository, live_token_sql,
     revoke_user_tokens_sql, store_token_sql, token_from_row, REVOKE_TOKEN_FAMILY_SQL,
 };
 use crate::repositories::SessionRefreshTokenRepository;

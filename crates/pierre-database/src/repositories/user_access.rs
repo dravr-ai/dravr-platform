@@ -24,12 +24,26 @@ use uuid::Uuid;
 pub trait SessionRefreshTokenRepository: Send + Sync {
     /// Store a freshly issued token under its family.
     async fn store_token(&self, token: &str, record: &SessionRefreshToken) -> AppResult<()>;
-    /// Exchange a token: mark it revoked and return its record, in one
-    /// statement so two concurrent exchanges cannot both succeed. `None` when
-    /// the token is unknown, already revoked, or expired at `now`.
-    async fn consume_token(
+    /// The record of a token still exchangeable at `now`, read without
+    /// consuming it. `None` when the token is unknown, already revoked, or
+    /// expired.
+    async fn live_token(
         &self,
         token: &str,
+        now: Timestamp,
+    ) -> AppResult<Option<SessionRefreshToken>>;
+    /// Exchange `presented` for `successor_token` in one transaction: mark
+    /// the presented token revoked and store the successor under `successor`,
+    /// which must name the same family and user, so the family never goes a
+    /// moment without a live token and a failed store leaves the presented
+    /// token live. Returns the presented token's record; `None`, with nothing
+    /// changed, when it is unknown, already revoked, or expired at `now`, so
+    /// two concurrent exchanges cannot both succeed.
+    async fn rotate_token(
+        &self,
+        presented: &str,
+        successor_token: &str,
+        successor: &SessionRefreshToken,
         now: Timestamp,
     ) -> AppResult<Option<SessionRefreshToken>>;
     /// Revoke every live member of the family this token belongs to, and

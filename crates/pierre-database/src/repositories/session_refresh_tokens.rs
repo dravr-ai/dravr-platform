@@ -8,9 +8,11 @@
 //!
 //! Only the token's HMAC is stored, computed through the same blind-index key
 //! the OAuth2 server's refresh tokens use, so a database read cannot rebuild
-//! a usable credential. Every use rotates the token and revokes the one it
-//! replaced; `family_id` ties the chain together so a replayed token kills
-//! the whole chain.
+//! a usable credential. Every use rotates the token: the successor is stored
+//! and the one it replaced revoked in one transaction, so a family always
+//! holds a live token between two refreshes (the push to a phone reads that,
+//! carnet#1857). `family_id` ties the chain together so a replayed token
+//! kills the whole chain.
 //!
 //! The two backends differ in one respect only: `user_id` is a `uuid` column
 //! on Postgres and `TEXT` on `SQLite`. The id is always bound as text, so
@@ -66,6 +68,26 @@ macro_rules! consume_token_sql {
     };
 }
 pub(crate) use consume_token_sql;
+
+/// Read a live token without consuming it. `$text` as in
+/// [`consume_token_sql`].
+macro_rules! live_token_sql {
+    ($text:literal) => {
+        concat!(
+            "
+            SELECT family_id, user_id",
+            $text,
+            " AS user_id, tenant_id, created_at, expires_at, client_id
+            FROM session_refresh_tokens
+            WHERE token_hash IN ($1, $3)
+              AND revoked_at IS NULL
+              AND expires_at > $2
+            LIMIT 1
+            "
+        )
+    };
+}
+pub(crate) use live_token_sql;
 
 /// Revoke every live member of the family the token belongs to.
 pub(crate) const REVOKE_TOKEN_FAMILY_SQL: &str = r"
@@ -193,24 +215,73 @@ macro_rules! impl_session_refresh_token_repository {
                 Ok(())
             }
 
-            async fn consume_token(
+            async fn live_token(
                 &self,
                 token: &str,
                 now: Timestamp,
             ) -> AppResult<Option<SessionRefreshToken>> {
                 let [primary, other] = HasEncryption::blind_index_lookups(self, token);
 
-                let row = sqlx::query(consume_token_sql!($text))
+                let row = sqlx::query(live_token_sql!($text))
                     .bind(&primary)
                     .bind(now)
                     .bind(&other)
                     .fetch_optional(self.pool())
                     .await
                     .map_err(|e| {
-                        AppError::database(format!("Failed to consume session refresh token: {e}"))
+                        AppError::database(format!("Failed to read session refresh token: {e}"))
                     })?;
 
                 row.map(|row| token_from_row(&row)).transpose()
+            }
+
+            async fn rotate_token(
+                &self,
+                presented: &str,
+                successor_token: &str,
+                successor: &SessionRefreshToken,
+                now: Timestamp,
+            ) -> AppResult<Option<SessionRefreshToken>> {
+                let [primary, other] = HasEncryption::blind_index_lookups(self, presented);
+                let successor_hash = HasEncryption::hash_token_for_storage(self, successor_token)?;
+                let failed = |e: sqlx::Error| {
+                    AppError::database(format!("Failed to rotate session refresh token: {e}"))
+                };
+
+                let mut tx = self.pool().begin().await.map_err(failed)?;
+                let Some(row) = sqlx::query(consume_token_sql!($text))
+                    .bind(&primary)
+                    .bind(now)
+                    .bind(&other)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(failed)?
+                else {
+                    // Already exchanged, revoked or lapsed: nothing changes.
+                    return Ok(None);
+                };
+                let consumed = token_from_row(&row)?;
+                if consumed.family_id != successor.family_id
+                    || consumed.user_id != successor.user_id
+                {
+                    return Err(AppError::internal(
+                        "A refresh token's successor must stay in its family",
+                    ));
+                }
+                sqlx::query(store_token_sql!($uuid))
+                    .bind(&successor_hash)
+                    .bind(&successor.family_id)
+                    .bind(successor.user_id.to_string())
+                    .bind(&successor.tenant_id)
+                    .bind(successor.created_at)
+                    .bind(successor.expires_at)
+                    .bind(&successor.client_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                tx.commit().await.map_err(failed)?;
+
+                Ok(Some(consumed))
             }
 
             async fn revoke_token_family(&self, token: &str, now: Timestamp) -> AppResult<u64> {

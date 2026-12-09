@@ -40,8 +40,9 @@ use tracing::warn;
 
 /// Exchange a presented refresh token once, or treat it as a replay.
 ///
-/// `consume` is the store's single-statement check-and-revoke; it yields the
-/// token's record when the token was live. When it yields nothing,
+/// `consume` yields the token's record when the token was live: the store's
+/// single-statement check-and-revoke, its transactional exchange, or its read
+/// ahead of one. When it yields nothing,
 /// `revoke_family` runs and revokes every live member of the presented token's
 /// family; a token that is unknown to the store revokes nothing.
 ///

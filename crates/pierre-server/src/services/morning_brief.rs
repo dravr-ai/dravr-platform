@@ -738,14 +738,13 @@ async fn push_digest(
     };
     let mut proposals = digest.proposals();
     let decision = match (proposals.next(), proposals.next()) {
-        (Some((athlete, proposal)), None) => proposal
-            .decide_by
-            .or_else(|| end_of_day(zone, now))
-            .map(|expires_at| DigestDecision {
+        (Some((athlete, proposal)), None) => {
+            decision_expiry(proposal.decide_by, zone, now).map(|expires_at| DigestDecision {
                 athlete_user_id: athlete.athlete,
                 proposal: &proposal.stamp,
                 expires_at,
-            }),
+            })
+        }
         _ => None,
     };
     trigger_coach_digest(
@@ -759,11 +758,19 @@ async fn push_digest(
     .await;
 }
 
-/// The end of the day `now` falls on at `zone`: the next local midnight.
+/// When a decision offered at `now` stops mattering: `decide_by`, else the
+/// end of the day on `zone` (the next local midnight). `None` once that is
+/// past, as for a brief sent after the coach's silence kept the plan: the
+/// push then offers no decision, and never names an `apns-expiration` in
+/// the past.
 #[cfg(feature = "client-notifications")]
-fn end_of_day(zone: &Zone, now: Timestamp) -> Option<Timestamp> {
-    let tomorrow = zone.date_at(now).checked_add_days(1)?;
-    zone.start_of_day(tomorrow).ok()
+fn decision_expiry(decide_by: Option<Timestamp>, zone: &Zone, now: Timestamp) -> Option<Timestamp> {
+    decide_by
+        .or_else(|| {
+            zone.start_of_day(zone.date_at(now).checked_add_days(1)?)
+                .ok()
+        })
+        .filter(|expires_at| *expires_at > now)
 }
 
 /// Without notifications compiled in, a digest pushes nothing.
@@ -865,6 +872,28 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[cfg(feature = "client-notifications")]
+    #[test]
+    fn a_decision_past_its_deadline_is_not_offered() {
+        let now = Timestamp::now();
+        let zone = Zone::utc();
+        let later = now + Elapsed::hours(1);
+        assert_eq!(
+            decision_expiry(Some(later), &zone, now),
+            Some(later),
+            "bug: a decision still open lost its deadline"
+        );
+        assert_eq!(
+            decision_expiry(Some(now - Elapsed::hours(1)), &zone, now),
+            None,
+            "bug: a decision past its deadline is offered with an expiry in the past"
+        );
+        assert!(
+            decision_expiry(None, &zone, now).is_some_and(|midnight| midnight > now),
+            "bug: a decision with no deadline does not last to the end of the day"
+        );
+    }
 
     fn reason(kind: AttentionKind, horizon: AttentionHorizon) -> AttentionReason {
         AttentionReason {

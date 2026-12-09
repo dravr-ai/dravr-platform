@@ -493,6 +493,82 @@ impl NotificationEvent {
         }
     }
 
+    /// The title and body keys a phone's lock screen reads for this event in
+    /// place of its own words, or `None` when its own words may show there
+    /// (carnet#1857).
+    ///
+    /// A lock screen is read by whoever holds the phone, so a personal
+    /// record and a fitness improvement show no number, and the watch
+    /// failure a coach is told of and the link (delegation) notices name no
+    /// one. Neither key takes a parameter. The stored row, the app and a
+    /// linked chat keep the full words. No arm is a wildcard, so a new event
+    /// is classified here too.
+    #[must_use]
+    pub const fn lock_screen_keys(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::PersonalRecord => Some((
+                "notifications.event.personal_record.lock_title",
+                "notifications.event.personal_record.lock_body",
+            )),
+            Self::FitnessImprovement => Some((
+                "notifications.event.fitness_improvement.lock_title",
+                "notifications.event.fitness_improvement.lock_body",
+            )),
+            Self::WatchPushFailedCoach => Some((
+                "notifications.event.watch_push_failed_coach.lock_title",
+                "notifications.event.watch_push_failed_coach.lock_body",
+            )),
+            Self::DelegationProposed => Some((
+                "notifications.event.delegation_proposed.lock_title",
+                "notifications.event.delegation_proposed.lock_body",
+            )),
+            Self::DelegationConfirmed => Some((
+                "notifications.event.delegation_confirmed.lock_title",
+                "notifications.event.delegation_confirmed.lock_body",
+            )),
+            Self::DelegationDeclined => Some((
+                "notifications.event.delegation_declined.lock_title",
+                "notifications.event.delegation_declined.lock_body",
+            )),
+            Self::DelegationOffRoster => Some((
+                "notifications.event.delegation_off_roster.lock_title",
+                "notifications.event.delegation_off_roster.lock_body",
+            )),
+            Self::DelegationOffCoachRoster => Some((
+                "notifications.event.delegation_off_coach_roster.lock_title",
+                "notifications.event.delegation_off_coach_roster.lock_body",
+            )),
+            Self::TrainingLoadAlert
+            | Self::LowRecoveryScore
+            | Self::OvertrainingWarning
+            | Self::CheckInAlert
+            | Self::PersonaDigest
+            | Self::PersonaDailyDigest
+            | Self::PersonaSessionDigest
+            | Self::PersonaAthleteDigest
+            | Self::GroupWeeklyDigest
+            | Self::WhatsNewPublished
+            | Self::AgentMessage
+            | Self::AgentUpdated
+            | Self::AgentAssigned
+            | Self::SyncFailure
+            | Self::SeatReleaseWarning
+            | Self::DataAccessRequestDueSoon
+            | Self::DataAccessRequestOverdue
+            | Self::CoachPlanPublished
+            | Self::CoachPlanPushed
+            | Self::CoachPhysiologySet
+            | Self::CoachAccessGranted
+            | Self::CoachAccessDeclined
+            | Self::PlanProposalApproved
+            | Self::PlanProposalCoachSilent
+            | Self::WatchPushFailed
+            | Self::SessionNotSynced
+            | Self::CoachDigest
+            | Self::CheckIn => None,
+        }
+    }
+
     /// The title and body keys a *group* of this event renders through, when
     /// the feed collapses consecutive rows into one.
     ///

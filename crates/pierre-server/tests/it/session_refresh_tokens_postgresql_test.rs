@@ -78,7 +78,12 @@ async fn test_pg_exchange_round_trips_the_record() {
 
     let consumed = repos
         .session_refresh_tokens
-        .consume_token("token-pg", Timestamp::now())
+        .rotate_token(
+            "token-pg",
+            "token-pg-2",
+            &record(user_id, "family-pg"),
+            Timestamp::now(),
+        )
         .await
         .unwrap()
         .expect("a live token exchanges");
@@ -93,10 +98,87 @@ async fn test_pg_exchange_round_trips_the_record() {
 
     let again = repos
         .session_refresh_tokens
-        .consume_token("token-pg", Timestamp::now())
+        .rotate_token(
+            "token-pg",
+            "token-pg-3",
+            &record(user_id, "family-pg"),
+            Timestamp::now(),
+        )
         .await
         .unwrap();
     assert!(again.is_none(), "a token exchanges exactly once");
+    assert!(
+        repos
+            .session_refresh_tokens
+            .family_live("family-pg", user_id, Timestamp::now())
+            .await
+            .unwrap(),
+        "the successor keeps the family live"
+    );
+}
+
+/// A successor that cannot be stored rolls the revoke of the presented token
+/// back with it: the family keeps a live token (carnet#1857).
+#[tokio::test]
+async fn test_pg_a_failed_rotation_leaves_the_family_live() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let user_id = seed_pg_user(&db).await;
+    repos
+        .session_refresh_tokens
+        .store_token("pg-1", &record(user_id, "family-pg-atomic"))
+        .await
+        .unwrap();
+    repos
+        .session_refresh_tokens
+        .store_token("pg-taken", &record(user_id, "family-pg-other"))
+        .await
+        .unwrap();
+
+    assert!(
+        repos
+            .session_refresh_tokens
+            .rotate_token(
+                "pg-1",
+                "pg-taken",
+                &record(user_id, "family-pg-atomic"),
+                Timestamp::now()
+            )
+            .await
+            .is_err(),
+        "bug: a successor colliding with a stored token was stored"
+    );
+    assert!(
+        repos
+            .session_refresh_tokens
+            .live_token("pg-1", Timestamp::now())
+            .await
+            .unwrap()
+            .is_some(),
+        "bug: a failed refresh consumed the presented token"
+    );
+    assert!(
+        repos
+            .session_refresh_tokens
+            .rotate_token(
+                "pg-1",
+                "pg-2",
+                &record(user_id, "family-pg-atomic"),
+                Timestamp::now()
+            )
+            .await
+            .unwrap()
+            .is_some(),
+        "bug: the token a failed refresh kept does not exchange"
+    );
+    assert!(
+        repos
+            .session_refresh_tokens
+            .family_live("family-pg-atomic", user_id, Timestamp::now())
+            .await
+            .unwrap(),
+        "bug: the family is dead after its refresh"
+    );
 }
 
 #[tokio::test]
@@ -113,15 +195,10 @@ async fn test_pg_revocation_by_family_and_by_user() {
         .unwrap();
     repos
         .session_refresh_tokens
-        .consume_token("a1", Timestamp::now())
+        .rotate_token("a1", "a2", &record(user_id, "family-a"), Timestamp::now())
         .await
         .unwrap()
         .expect("a1 exchanges");
-    repos
-        .session_refresh_tokens
-        .store_token("a2", &record(user_id, "family-a"))
-        .await
-        .unwrap();
     repos
         .session_refresh_tokens
         .store_token("b1", &record(user_id, "family-b"))
@@ -142,7 +219,7 @@ async fn test_pg_revocation_by_family_and_by_user() {
     assert_eq!(revoked, 1);
     assert!(repos
         .session_refresh_tokens
-        .consume_token("a2", Timestamp::now())
+        .live_token("a2", Timestamp::now())
         .await
         .unwrap()
         .is_none());
@@ -157,14 +234,14 @@ async fn test_pg_revocation_by_family_and_by_user() {
     assert_eq!(revoked, 1, "only b1 was still live for this user");
     assert!(repos
         .session_refresh_tokens
-        .consume_token("b1", Timestamp::now())
+        .live_token("b1", Timestamp::now())
         .await
         .unwrap()
         .is_none());
     assert_eq!(
         repos
             .session_refresh_tokens
-            .consume_token("o1", Timestamp::now())
+            .live_token("o1", Timestamp::now())
             .await
             .unwrap()
             .map(|record| record.user_id),
