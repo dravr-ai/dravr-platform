@@ -113,6 +113,8 @@ use pierre_services::live_activities::LiveActivityStore;
 use pierre_services::originals_bundle::OriginalsBundleService;
 use pierre_services::tenant_chat_provider::TenantChatProviderCache;
 use pierre_tool_runtime::guardian::GuardianConfigRegistry;
+#[cfg(all(feature = "client-messaging", feature = "client-chat"))]
+use pierre_tool_runtime::private_asker::PrivateAsker;
 use pierre_tool_runtime::registry::ToolRegistry;
 #[cfg(feature = "client-messaging")]
 use pierre_tool_runtime::runtime::BackfillNotifier;
@@ -475,6 +477,14 @@ pub struct McpSlice {
     /// beside the platform post it fires through.
     #[cfg(feature = "client-messaging")]
     pub routines: Arc<OnceLock<Arc<RoutineEngine>>>,
+    /// Asks a question again in its asker's private place — their Home, or
+    /// a coach's lane — as a turn of theirs (carnet#2048). Exposed to the
+    /// chat tool that asks through
+    /// [`pierre_tool_runtime::runtime::ToolRuntime::private_asker`]. Empty
+    /// until the composition root installs it post-`Arc`, since the turn it
+    /// starts needs the `Arc<ServerContext>`.
+    #[cfg(all(feature = "client-messaging", feature = "client-chat"))]
+    pub private_asker: Arc<OnceLock<Arc<dyn PrivateAsker>>>,
     /// Where a live write's landing goes (carnet#1486): exposed to every
     /// writer through
     /// [`pierre_tool_runtime::runtime::ToolRuntime::session_landed_sink`] and

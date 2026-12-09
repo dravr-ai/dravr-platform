@@ -14,6 +14,9 @@ use crate::models::check_in_answer::CheckInCard;
 use crate::models::platform_post::PostPurpose;
 use crate::models::room_quote::RoomQuote;
 use crate::models::tenant::TenantId;
+use crate::models::turn_marker::{
+    AnswerTo, AskedPrivately, StopState, ANSWER_TO_BLOCK_TYPE, ASKED_PRIVATELY_BLOCK_TYPE,
+};
 use crate::transport::TransportPolicy;
 
 /// Who authored the message a turn answers.
@@ -616,38 +619,23 @@ pub enum PersistedReplyBlock {
         /// One switch per consent, in key order.
         consents: Vec<AiConsentOffer>,
     },
-}
-
-/// Where a stopped notice stands with the turn it stopped (carnet#1519).
-///
-/// The stop request writes the notice pending. The stopped turn settles it
-/// once it has written what it owes the notice — the envelope notice for the
-/// writes it made before the stop, when they earned one — and the stop
-/// request answers only then, so a re-read right after the stop reads the
-/// notice whole.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StopState {
-    /// Written by the stop request; the stopped turn has not settled it yet.
-    #[default]
-    Pending,
-    /// The stopped turn wrote what it owes the notice.
-    Settled,
-}
-
-impl StopState {
-    /// Whether the stopped turn has yet to settle the notice.
-    #[must_use]
-    pub const fn is_pending(&self) -> bool {
-        matches!(self, Self::Pending)
-    }
+    /// A question asked again in its asker's private place (carnet#2048).
+    AskedPrivately(AskedPrivately),
+    /// The reply to a privately asked question, naming it (carnet#2048).
+    AnswerTo(AnswerTo),
 }
 
 /// Whether a stored `content_blocks` entry of this `type` is a turn marker —
 /// bookkeeping about the row, never something a client renders.
 #[must_use]
 pub fn is_turn_marker_block(block_type: &str) -> bool {
-    matches!(block_type, TURN_AUTHOR_BLOCK_TYPE | TURN_STOP_BLOCK_TYPE)
+    matches!(
+        block_type,
+        TURN_AUTHOR_BLOCK_TYPE
+            | TURN_STOP_BLOCK_TYPE
+            | ASKED_PRIVATELY_BLOCK_TYPE
+            | ANSWER_TO_BLOCK_TYPE
+    )
 }
 
 /// Database representation of a chat message

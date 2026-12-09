@@ -38,6 +38,7 @@ use crate::consent_offers::ConsentOfferStore;
 use crate::envelope_notices::EnvelopeNotices;
 use crate::guardian::{Guardian, GuardianTurns};
 use crate::incomplete_window::IncompleteWindows;
+use crate::private_asker::PrivateAsker;
 use crate::reconnect::ReconnectOffers;
 use crate::registry::ToolRegistry;
 #[cfg(feature = "client-chat")]
@@ -495,6 +496,14 @@ pub trait ToolRuntime: Send + Sync + 'static {
     /// no chat to post into, and the post stays in the group's room
     /// transcript; the production `ServerContext` overrides it.
     fn group_chat_poster(&self) -> Option<&Arc<dyn GroupChatPoster>> {
+        None
+    }
+
+    /// Optional seam that asks a question again in its asker's private
+    /// place: their Home, or a coach's lane (carnet#2048). Defaults to `None`
+    /// — a build without it never offers `answer_privately`; the production
+    /// `ServerContext` overrides it.
+    fn private_asker(&self) -> Option<&Arc<dyn PrivateAsker>> {
         None
     }
 

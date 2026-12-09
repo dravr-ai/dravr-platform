@@ -30,7 +30,9 @@
 //! ([`Self::with_writer`], carnet#2041): both its executors hand a held write
 //! to it, and its listing offers the writes it composes. A clean room's own
 //! surface ([`Self::inside`]) offers its held write and the reads of no one
-//! else, and carries no writer.
+//! else, and carries no writer. The turn's offer of `answer_privately`
+//! (`with_private_ask`, carnet#2048) is bound the same way: its listing and
+//! both its executors read the one value, and share its one call.
 
 use std::sync::Arc;
 
@@ -39,6 +41,7 @@ use pierre_llm::Tool;
 use pierre_tool_runtime::chat_catalogue::{self, Offer, OfferedTo, TurnListing, TurnReaders};
 use pierre_tool_runtime::clean_room::{CleanRoomCall, HeldWrites, TurnWriter};
 use pierre_tool_runtime::coach_seat::MemberReads;
+use pierre_tool_runtime::implementations::answer_privately::PrivateAskOffer;
 use pierre_tool_runtime::protocol::UniversalExecutor;
 use pierre_tool_runtime::runtime::ToolRuntime;
 
@@ -148,14 +151,30 @@ impl<'turn> TurnTools<'turn> {
         self
     }
 
+    /// This surface with the turn's offer of `answer_privately` (carnet#2048).
+    ///
+    /// Its listing offers the tool as the offer says, and every executor it
+    /// builds is bound to the same offer, so a call is taken exactly where the
+    /// tool is listed and the turn makes it once.
+    #[must_use]
+    pub fn with_private_ask(mut self, offer: Option<PrivateAskOffer>) -> Self {
+        self.listing = self.listing.with_private_ask(offer);
+        self
+    }
+
     /// This surface as the clean room `call` runs: it offers the held write
     /// and the reads of no one but the person and the write's target, and its
     /// executor binds the turn's conversation only when `bound`.
     #[must_use]
     pub(crate) fn inside(mut self, call: CleanRoomCall, bound: bool) -> Self {
-        self.listing = self.listing.offering(Offer::CleanRoom {
-            write: call.held().tool_name.clone(),
-        });
+        // A clean room never passes a question on (carnet#2048): whatever offer
+        // the surface carried, its listing and executors carry none.
+        self.listing = self
+            .listing
+            .with_private_ask(None)
+            .offering(Offer::CleanRoom {
+                write: call.held().tool_name.clone(),
+            });
         self.clean_room = SurfaceRoom::Inside { call, bound };
         self
     }
@@ -191,7 +210,9 @@ impl<'turn> TurnTools<'turn> {
         let executor = tool_dispatch::executor_on(runtime, &binding, self.turn.seat)
             // Bound, not inherited: the turn agent's task-local is scoped
             // only around a tool body, and a surface is built outside one.
-            .with_turn_agent(self.turn.turn_agent_id.map(ToOwned::to_owned));
+            .with_turn_agent(self.turn.turn_agent_id.map(ToOwned::to_owned))
+            // The offer the listing reads, and its one call (carnet#2048).
+            .with_private_ask(self.listing.private_ask().cloned());
         match &self.clean_room {
             SurfaceRoom::Refused => executor,
             SurfaceRoom::Writer(writer) => executor.with_turn_writer(writer.clone()),

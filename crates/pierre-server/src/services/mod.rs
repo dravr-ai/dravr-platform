@@ -144,6 +144,11 @@ pub mod platform_post;
 #[cfg(feature = "client-messaging")]
 pub(crate) mod post_delivery;
 
+/// A question asked again on its asker's behalf, in their Home or a coach's
+/// lane, and its answer delivered where they asked from (carnet#2048).
+#[cfg(all(feature = "client-messaging", feature = "client-chat"))]
+pub mod ask_privately;
+
 /// The coach's first post once an athlete's data lands (carnet#831).
 #[cfg(all(feature = "client-messaging", feature = "health-sync"))]
 pub mod first_sync_post;

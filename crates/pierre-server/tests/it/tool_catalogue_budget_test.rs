@@ -132,7 +132,11 @@ use crate::common;
 /// 2026-12-07: 100,050 → 100,300 for `save_training_plan`'s `end_walk`
 /// (carnet#2041), the athlete's agreement to stop their guided walk for the
 /// plan: one boolean and a two-sentence description, 212 bytes on the wire.
-const CATALOGUE_BUDGET_BYTES: usize = 100_300;
+///
+/// 2026-12-09: 100,300 → 100,800 for `answer_privately` (carnet#2048), the
+/// one tool that asks a question again in its asker's private place: one
+/// boolean and a two-sentence description, about 495 bytes on the wire.
+const CATALOGUE_BUDGET_BYTES: usize = 100_800;
 
 /// Bytes the loaded core may take when the rest is deferred: what the model
 /// holds in context on a provider with tool search before it loads anything.

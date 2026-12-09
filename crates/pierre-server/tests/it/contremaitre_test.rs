@@ -764,6 +764,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "analyze_sleep_quality",
     "analyze_training_load",
     "analyze_weather_impact",
+    "answer_privately",
     "browse_agent_store",
     "calculate_daily_nutrition",
     "calculate_fitness_score",

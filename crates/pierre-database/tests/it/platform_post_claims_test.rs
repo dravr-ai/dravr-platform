@@ -475,3 +475,54 @@ async fn nothing_posted_reads_as_no_landing() {
         "bug: a held claim that never posted must read as no landing"
     );
 }
+
+/// The routine engine's daily cap counts the posts the coach started, of any
+/// subject: never a routine about another athlete, an admin's announcement,
+/// the reminder of a silent spell, or the private answer to a question the
+/// athlete asked (`answer_privately`, carnet#2048), however many landed.
+#[tokio::test]
+async fn the_routine_cap_counts_only_the_posts_the_coach_started() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let claims = &repos.platform_post_claims;
+    let user_id = fresh_user(repos).await;
+    let tenant = TenantId::generate();
+    let question = Uuid::new_v4().to_string();
+    for (purpose, subject) in [
+        (PostPurpose::RoutineAboutAthlete, PostPurpose::NO_SUBJECT),
+        (PostPurpose::Announcement, PostPurpose::NO_SUBJECT),
+        (PostPurpose::SilenceReminder, PostPurpose::NO_SUBJECT),
+        (PostPurpose::AnswerPrivately, question.as_str()),
+        (PostPurpose::CheckIn, PostPurpose::NO_SUBJECT),
+    ] {
+        let purpose = purpose.as_str();
+        let token = claims
+            .claim_platform_post_once(
+                tenant,
+                user_id,
+                purpose,
+                subject,
+                noon() - Elapsed::minutes(15),
+                noon(),
+            )
+            .await
+            .unwrap()
+            .unwrap_or_else(|| panic!("bug: the first {purpose} claim must be taken"));
+        assert!(
+            claims
+                .mark_platform_post_posted(tenant, user_id, purpose, subject, &token, noon())
+                .await
+                .unwrap(),
+            "bug: the {purpose} claim must be marked posted"
+        );
+    }
+    assert_eq!(
+        claims
+            .platform_posts_landed_since(tenant, user_id, noon() - Elapsed::hours(1))
+            .await
+            .unwrap(),
+        1,
+        "bug: only the check-in takes a slot of the routine cap; a routine about another \
+         athlete, an announcement, a silence reminder and a private answer take none"
+    );
+}

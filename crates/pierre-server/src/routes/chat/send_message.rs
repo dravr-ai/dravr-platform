@@ -336,6 +336,7 @@ pub(super) async fn send_message(
         close_failed_turn(
             &egress.thread(),
             &stop,
+            None,
             FailedTurn::of(error),
             &profile.locale,
         )
@@ -519,6 +520,7 @@ async fn stream_turn(
                 close_failed_turn(
                     &egress.thread(),
                     &stop,
+                    None,
                     FailedTurn::of(error),
                     &profile.locale,
                 )
@@ -776,7 +778,7 @@ async fn close_interrupted_turn(
         turn_id = %egress.turn_id,
         "messaging turn interrupted before it produced a reply"
     );
-    close_unanswered_turn(&egress.thread(), locale).await;
+    close_unanswered_turn(&egress.thread(), None, locale).await;
 }
 
 /// The tail of a streamed turn: each reply block in order, then one terminal

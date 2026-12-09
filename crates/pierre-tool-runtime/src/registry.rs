@@ -515,6 +515,13 @@ impl ToolRegistry {
             // holds create/delete/assign, which are UI and admin gestures.
             // Uninstall is registered outside `store` for the same reason.
             "store",
+            // answer_privately (carnet#2048): a question a room or a coach's
+            // thread cannot answer is asked again in the asker's private
+            // place. A category of its own, because `groups` and `store`
+            // keep the coach's seat open and `groups` reads others, neither
+            // of which is true of it; each turn's offer then decides where
+            // it is listed.
+            "conversation",
         ];
 
         let allowed_names: HashSet<&str> = CHAT_CALLABLE_CATEGORIES

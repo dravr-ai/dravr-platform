@@ -25,12 +25,13 @@
 //! 1. **A direct chat.** A room turn's reply is posted to the whole room, so
 //!    acting on an athlete's plan there would publish it. `athlete=` is
 //!    allowed only when the call carries no conversation (MCP-direct, which
-//!    reads but never writes — see below) or the conversation resolves under
-//!    the requester's own tenant with no group bound, on a turn marked a
-//!    direct message; a conversation id that does not resolve there IS a
-//!    shared room (it lives under the bot tenant), and a messaging group chat
-//!    whose binding failed keeps no group either (carnet#1422). The room
-//!    classifier (`call_room::of`) decides.
+//!    reads but never writes — see below) or the conversation, read under its
+//!    own tenant, resolves for the requester with no group bound, on a turn
+//!    marked a direct message. A shared room's row lives under the bot
+//!    tenant and is read there, so a bound messaging group is its group's
+//!    room; a conversation that does not resolve for the requester may be any
+//!    room; and a messaging group chat whose binding failed keeps no group
+//!    (carnet#1422). The room classifier (`call_room::call_room`) decides.
 //! 2. **The coach rule.** The athlete must be an active member of a group
 //!    the requester is `coach_user_id` of, and the requester must hold coach
 //!    access: the roster rule, which the name match and the by-id check both
@@ -482,13 +483,11 @@ pub async fn resolve_plan_scope(
 
     // Gate 1: a room would publish the athlete's plan. Anything the room
     // classifier does not call private is refused: a group-bound
-    // conversation, one the requester's own tenant cannot resolve (a shared
-    // room's row under the bot tenant), and a chat with no group on a turn
-    // not marked a direct message (carnet#1422).
-    if !call_room::of(request.context, request.conversation)
-        .await
-        .is_private()
-    {
+    // conversation, its row read under the conversation's own tenant (a
+    // shared room's lives under the bot tenant); one that does not resolve
+    // for the requester; and a chat with no group on a turn not marked a
+    // direct message (carnet#1422).
+    if !call_room::call_room(request.context).await?.is_private() {
         return Ok(Err(refusal(
             "act on an athlete's plan from your direct chat with me — a room would publish it \
              to every member. The athlete can post their own plan in the room with `/plan share`.",

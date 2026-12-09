@@ -204,6 +204,10 @@ pub const KEY_GUARDIAN_CONFIRM_NOT_FOUND: &str = "messaging.guardian.confirm_not
 /// Key: a group chat's reply that draws on a member's training the chat
 /// does not share, kept in the app. No format placeholders.
 pub const KEY_ROOM_REPLY_HELD: &str = "messaging.room_reply_held";
+/// Key: a group chat's line saying the answer to a question asked privately
+/// is in the Dravr app, when it could not be sent to the asker privately on
+/// the chat (carnet#2048). No format placeholders.
+pub const KEY_PRIVATELY_APP_FALLBACK: &str = "privately.app_fallback";
 /// Key: LLM returned an empty reply, reformulation request.
 pub const KEY_EMPTY_REPLY: &str = "messaging.empty_reply";
 /// Key: the turn was cut short before producing anything.

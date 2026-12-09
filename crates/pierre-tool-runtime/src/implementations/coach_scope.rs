@@ -134,53 +134,31 @@ fn human_coach_writes(context: &ToolExecutionContext, backend: &str) -> ToolResu
 }
 
 /// The refusal for a call made outside the caller's own conversation, if it
-/// was: a group's room, a conversation that does not resolve as theirs, or
-/// one other people read ([`room_refusal_in`]). `act` says what to do from
-/// their own conversation instead.
+/// was. `act` says what to do from their own conversation instead.
+///
+/// Anything [`call_room::call_room`] does not call private is refused: a
+/// group's room, its row read under the conversation's own tenant (a bound
+/// messaging group's lives under the bot tenant); a conversation that does
+/// not resolve for the caller; and a chat with no group on a turn not marked
+/// a direct message, which may be a messaging group chat whose binding failed
+/// (carnet#1422).
 ///
 /// # Errors
 ///
 /// Returns the repository error from the conversation lookup.
-#[cfg(feature = "tools-groups")]
 pub(super) async fn room_refusal(
     context: &ToolExecutionContext,
-    tenant: TenantId,
     act: &str,
 ) -> AppResult<Option<ToolResult>> {
-    if context.conversation_id.is_none() {
-        return Ok(None);
-    }
-    let conversation = load_conversation(
-        context.resources.repos(),
-        context.conversation_id.as_deref(),
-        tenant,
-        &context.user_id.to_string(),
-    )
-    .await?;
-    Ok(room_refusal_in(context, conversation.as_ref(), act).await)
-}
-
-/// [`room_refusal`] for a call whose conversation, read under the caller's
-/// own tenant, is `conversation`.
-///
-/// Anything [`call_room::of`] does not call private is refused: a group's
-/// room; a conversation the caller's own tenant cannot resolve, which is a
-/// shared room's row under the bot tenant; and a chat with no group on a turn
-/// not marked a direct message, which may be a messaging group chat whose
-/// binding failed (carnet#1422).
-pub(super) async fn room_refusal_in(
-    context: &ToolExecutionContext,
-    conversation: Option<&ConversationRecord>,
-    act: &str,
-) -> Option<ToolResult> {
-    (!call_room::of(context, conversation).await.is_private()).then(|| {
+    let room = call_room::call_room(context).await?;
+    Ok((!room.is_private()).then(|| {
         refusal(
             "group_room",
             &format!(
                 "{act} from your own conversation with Dravr — a room is read by everyone in it."
             ),
         )
-    })
+    }))
 }
 
 /// Whose calendar a calendar-write tool writes, and who is writing.
@@ -245,13 +223,7 @@ pub(super) async fn resolve_calendar_scope(
         if let Some(refused) = external_write_refusal("calendar") {
             return Ok(Err(refused));
         }
-        if let Some(refused) = room_refusal_in(
-            context,
-            conversation.as_ref(),
-            "Write an athlete's calendar",
-        )
-        .await
-        {
+        if let Some(refused) = room_refusal(context, "Write an athlete's calendar").await? {
             return Ok(Err(refused));
         }
     }

@@ -638,8 +638,12 @@ async fn answer_stored_turn(
     // answer this turn with its wrap-up (`GuidedOutcome::Answered` returns
     // outright) and the athlete would get an interview summary where their
     // history was supposed to arrive — the same impersonation as the `user`
-    // row above, one table over.
-    let onboarding_turn = if input.origin.persists_user_row() {
+    // row above, one table over. A question asked again in its asker's Home
+    // (carnet#2048) is a question, not an answer to a walk open there: it gets
+    // an ordinary turn, as a speaker the walk is not about does.
+    let onboarding_turn = if input.origin.persists_user_row()
+        && stages::persistence::asked_privately(&user_message).is_none()
+    {
         match resolve_guided_or_answer(GuidedStageInputs {
             ctx,
             input: &input,
@@ -905,6 +909,9 @@ async fn answer_stored_turn(
     let ai_consent =
         stages::ai_consent::offered(&profile.render, mem::take(&mut result.ai_consent));
     let content_blocks = stages::ai_consent::stored_with(content_blocks, &ai_consent);
+    // A question asked privately counts as answered by this reply alone, so
+    // the reply names it (carnet#2048).
+    let content_blocks = stages::persistence::with_answer_key(content_blocks, &user_message);
     let assistant_params = AddMessageParams {
         tenant_id: input.conversation_tenant_id,
         conversation_id: &input.conversation_id,

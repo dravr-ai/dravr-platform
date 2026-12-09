@@ -183,6 +183,7 @@ pub(crate) fn asked(
         ask: Some(TurnAsk {
             turn_id: format!("turn-{message}"),
             user_message_id: Some(message.to_owned()),
+            asked_privately: false,
         }),
         ..window(user_id, tenant_id)
     }

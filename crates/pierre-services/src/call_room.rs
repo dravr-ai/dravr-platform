@@ -10,7 +10,7 @@
 //! acts on an athlete's plan answers only where the caller alone reads the
 //! reply. [`CallRoom`] is the one place that tells: every such tool asks
 //! it, whether it pins the room's group (`call_room`) or refuses anything but
-//! a private conversation (`coach_scope::room_refusal_in`,
+//! a private conversation (`coach_scope::room_refusal`,
 //! `plan_scope::resolve_plan_scope`, and a read naming an athlete with
 //! `athlete=`, through [`turn_room`]). The chat route asks it whether a turn
 //! is a direct message, a turn's listing what to offer, and the history

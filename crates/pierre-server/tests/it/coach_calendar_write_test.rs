@@ -32,6 +32,7 @@ use crate::helpers;
 use secrecy::SecretString;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -69,13 +70,15 @@ use pierre_mcp_server::routes::chat::ChatRoutes;
 use pierre_memory::training_plans::{GoalRace, PlanPhase, PlannedDay, RacePriority};
 use pierre_providers::ai_scope::{self, serve_over};
 use pierre_services::athlete_state::AthleteState;
+use pierre_services::call_room::CallRoom;
 use pierre_services::provider_notice;
 use pierre_test_support::delegation::{create_group_agent, grant_coach_access};
-use pierre_tool_runtime::context::{CONVERSATION_ID, TURN_DIRECT_MESSAGE};
+use pierre_tool_runtime::context::{CONVERSATION_ID, CONVERSATION_TENANT, TURN_DIRECT_MESSAGE};
 use pierre_tool_runtime::guardian::GuardianConfigDocument;
 use pierre_tool_runtime::implementations::endurance_workouts::{
     PrescribeWorkoutTool, WithdrawPrescribedWorkoutTool,
 };
+use pierre_tool_runtime::implementations::planned_workouts::GetPlannedWorkoutsTool;
 use pierre_tool_runtime::implementations::record_session_done::RecordSessionDoneTool;
 use pierre_tool_runtime::implementations::training_plan_drafts::PublishTrainingPlanTool;
 use pierre_tool_runtime::implementations::training_plan_push::PushTrainingPlanTool;
@@ -1552,6 +1555,154 @@ async fn every_refusal_is_named_and_reaches_no_athletes_calendar() {
             .unwrap();
         assert!(saved.is_none(), "{saved:?}");
     }
+}
+
+/// `call` on a turn in the room `room`, its row filed under `tenant`, that
+/// every member of the room reads.
+async fn in_room<F: Future>(room: &str, tenant: TenantId, call: F) -> F::Output {
+    TURN_DIRECT_MESSAGE
+        .scope(
+            Some(false),
+            CONVERSATION_TENANT.scope(
+                Some(tenant.as_uuid()),
+                CONVERSATION_ID.scope(Some(room.to_owned()), call),
+            ),
+        )
+        .await
+}
+
+/// carnet#2048: a messaging group chat's room files its rows under the bot
+/// tenant serving the chat, never under the coach's own. The room classifier
+/// reads the coach's row there and takes it for its group's room, and every
+/// site that keeps an athlete's calendar and plan out of a room asks it: a
+/// coach of another tenant writes, reads and plans for no athlete there.
+#[tokio::test]
+async fn a_bound_messaging_room_under_the_bot_tenant_is_its_groups_room() {
+    let w = World::new().await;
+    let (alex, _) = w
+        .athlete("Alex Athlete", "i201", Some(json!("WRITE")), true)
+        .await;
+    w.plan(alex, TransportPolicy::AnyTransport).await;
+
+    // The bot tenant serves the chat: the group bound to it and the coach's
+    // row in its room live there.
+    let bot = person(&w.res, "bot@calendar-write.test", "Dravr Bot").await;
+    assert_ne!(
+        bot.tenant, w.coach.tenant,
+        "premise: the coach's own tenant is not the bot's"
+    );
+    let repos = w.repos();
+    let agent_id = create_group_agent(repos, bot.id, bot.tenant).await.unwrap();
+    let now = Timestamp::now();
+    let chat_group = repos
+        .groups
+        .create_group(
+            bot.tenant,
+            &CoachingGroup {
+                id: Uuid::new_v4(),
+                tenant_id: bot.tenant.to_string(),
+                name: "Tempo Squad chat".to_owned(),
+                description: None,
+                agent_id: agent_id.clone(),
+                owner_id: bot.id,
+                coach_user_id: None,
+                peer_data_sharing: false,
+                respond_mode: GroupRespondMode::default(),
+                digest_mode: GroupDigestMode::Off,
+                max_members: 20,
+                is_active: true,
+                channel_type: Some("telegram".to_owned()),
+                channel_chat_id: Some("-1002048".to_owned()),
+                chat_connection: None,
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        repos
+            .groups
+            .set_group_coach_user(&chat_group.id.to_string(), Some(w.coach.id), bot.tenant)
+            .await
+            .unwrap(),
+        "test setup bug: the coach was not set on the bound group"
+    );
+    w.join(&chat_group, alex, true).await;
+    let room = repos
+        .chat
+        .create_conversation(
+            &w.coach.id.to_string(),
+            bot.tenant,
+            "Tempo Squad chat",
+            "gemini-2.0-flash",
+            Some(&agent_id),
+            Some(&chat_group.id.to_string()),
+        )
+        .await
+        .unwrap()
+        .id;
+
+    // The coach's row, read under the conversation's own tenant, is the
+    // group's room.
+    let row = repos
+        .chat
+        .get_conversation(&room, &w.coach.id.to_string(), bot.tenant)
+        .await
+        .unwrap()
+        .expect("the coach's row in the room resolves under the bot tenant");
+    assert_eq!(
+        CallRoom::of_conversation(repos, &row, false).await,
+        CallRoom::Group(chat_group.id.to_string()),
+        "bug: a bound messaging room under the bot tenant is not its group's room"
+    );
+
+    // The calendar scope's room check.
+    let (refusal, refused) = in_room(
+        &room,
+        bot.tenant,
+        w.in_app(&PushTrainingPlanTool, json!({ "athlete": "Alex" })),
+    )
+    .await;
+    assert!(refused, "the plan was pushed from a room: {refusal}");
+    assert_eq!(reason(&refusal), "group_room", "{refusal}");
+
+    // The planned-calendar read's room check.
+    let (refusal, refused) = in_room(
+        &room,
+        bot.tenant,
+        w.in_app(&GetPlannedWorkoutsTool, json!({ "athlete": "Alex" })),
+    )
+    .await;
+    assert!(refused, "the calendar was read into a room: {refusal}");
+    assert_eq!(reason(&refusal), "group_room", "{refusal}");
+
+    // The plan scope's room gate.
+    let (refusal, refused) = in_room(
+        &room,
+        bot.tenant,
+        w.in_app(&GetTrainingPlanTool, json!({ "athlete": "Alex" })),
+    )
+    .await;
+    assert!(
+        refused,
+        "the athlete's plan was read into a room: {refusal}"
+    );
+    assert!(
+        error_text(&refusal).contains("from your direct chat with me"),
+        "{refusal}"
+    );
+
+    assert!(
+        w.api.event_calls().is_empty(),
+        "no refusal reached a calendar: {:?}",
+        w.api.event_calls()
+    );
+    assert_eq!(
+        w.live(alex).await.len(),
+        0,
+        "nothing landed on Alex's calendar"
+    );
 }
 
 /// A coach still attached whose coach access was withdrawn writes no

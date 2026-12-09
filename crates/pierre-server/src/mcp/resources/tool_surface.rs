@@ -278,7 +278,7 @@ impl TurnToolSurface {
     /// listing the whole set `seat` and `switched_off` leave, as a turn with
     /// no clean-room writer lists it.
     #[must_use]
-    pub const fn new(
+    pub fn new(
         tool_registry: Arc<ToolRegistry>,
         executor: Arc<UniversalToolExecutor>,
         user_id: String,

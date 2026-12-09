@@ -49,13 +49,15 @@ use pierre_providers::ai_scope;
 use crate::hooks::{PipelineHooks, RecordedTurn};
 
 mod replayable;
+use super::plan_block::append_block;
 use crate::turn::{TurnInput, UserMessageResult};
-use crate::turn_stop::question_blocks;
+use crate::turn_stop::{markers, question_blocks};
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::groups::{NewGroupTranscriptEntry, TranscriptOrigin, TranscriptSpeaker};
 use pierre_core::models::{
-    AddMessageParams, CarriedRead, CarriedReads, RoomQuote, TenantId, TurnOrigin,
+    AddMessageParams, AnswerTo, AskedPrivately, CarriedRead, CarriedReads, PersistedReplyBlock,
+    RoomQuote, TenantId, TurnOrigin,
 };
 use pierre_core::uuid_utils::parse_uuid;
 pub(crate) use replayable::{retain_a2a_blocks, retain_replayable};
@@ -485,6 +487,60 @@ pub(crate) fn turn_reads() -> CarriedReads {
     ai_scope::current_provenance().map_or_default(|provenance| provenance.carried())
 }
 
+/// The private ask a `user` row carries (carnet#2048).
+///
+/// Set when the row is a question asked again on its asker's behalf, in
+/// their private place; it names the message they sent and how the answer
+/// reaches them.
+#[must_use]
+pub fn asked_privately(question: &MessageRecord) -> Option<AskedPrivately> {
+    if question.role != "user" {
+        return None;
+    }
+    markers(question)
+        .into_iter()
+        .find_map(|marker| match marker {
+            PersistedReplyBlock::AskedPrivately(asked) => Some(asked),
+            _ => None,
+        })
+}
+
+/// Whether `row` is the reply stored for the private question `question_id`.
+///
+/// An assistant row whose answer key names it. No other row landing in the
+/// same conversation — a routine's post, a DM's reply — is taken for that
+/// answer (carnet#2048).
+#[must_use]
+pub fn answers_question(row: &MessageRecord, question_id: &str) -> bool {
+    row.role == "assistant"
+        && markers(row).iter().any(|marker| {
+            matches!(marker, PersistedReplyBlock::AnswerTo(AnswerTo { question_id: answered }) if answered == question_id)
+        })
+}
+
+/// `content_blocks` for the reply to `question`, with the answer key naming
+/// it when it was asked privately ([`asked_privately`]); unchanged for every
+/// other question.
+#[must_use]
+pub(crate) fn with_answer_key(
+    content_blocks: Option<String>,
+    question: &MessageRecord,
+) -> Option<String> {
+    if asked_privately(question).is_none() {
+        return content_blocks;
+    }
+    let key = PersistedReplyBlock::AnswerTo(AnswerTo {
+        question_id: question.id.clone(),
+    });
+    match serde_json::to_value(key) {
+        Ok(block) => append_block(content_blocks, block),
+        Err(e) => {
+            warn!(error = %e, question_id = %question.id, "the answer key could not be stored; the private question reads as unanswered");
+            content_blocks
+        }
+    }
+}
+
 /// Persist the assistant's response message.
 ///
 /// Called after LLM dispatch + tool execution completes. Returns the
@@ -896,6 +952,110 @@ mod tests {
                 unknown.code,
                 ErrorCode::ResourceNotFound,
                 "a question the thread does not hold reads as not found"
+            );
+        }
+    }
+
+    /// The answer key a privately asked question's reply carries (carnet#2048).
+    mod answer_key {
+        use pierre_core::models::{PrivateReach, TURN_AUTHOR_BLOCK_TYPE};
+        use serde_json::{json, Value};
+
+        use super::*;
+
+        fn row(id: &str, role: &str, content_blocks: Option<String>) -> MessageRecord {
+            MessageRecord {
+                id: id.to_owned(),
+                conversation_id: "home".to_owned(),
+                role: role.to_owned(),
+                content: "what should I ride tomorrow?".to_owned(),
+                token_count: None,
+                prompt_tokens: None,
+                model: None,
+                finish_reason: None,
+                content_blocks,
+                created_at: Timestamp::now().to_rfc3339(),
+                transport_policy: TransportPolicy::AnyTransport,
+                channel_type: Some("web".to_owned()),
+                about_user_id: None,
+                turn_attempted_write: None,
+                answered_by: None,
+                ai_consent_sources: Vec::new(),
+            }
+        }
+
+        /// A question asked privately: its author's entry, then the ask.
+        fn asked(id: &str) -> MessageRecord {
+            let entries = [
+                PersistedReplyBlock::TurnAuthor {
+                    user_id: "asker".to_owned(),
+                },
+                PersistedReplyBlock::AskedPrivately(AskedPrivately {
+                    origin_message_id: "origin-1".to_owned(),
+                    reach: PrivateReach::App,
+                }),
+            ];
+            row(
+                id,
+                "user",
+                Some(serde_json::to_string(&entries).expect("test setup bug: markers encode")),
+            )
+        }
+
+        #[test]
+        fn a_reply_to_a_private_question_names_it_after_what_it_held() {
+            let question = asked("q-1");
+            assert_eq!(
+                asked_privately(&question).map(|ask| ask.origin_message_id),
+                Some("origin-1".to_owned()),
+                "bug: the private ask is not read off its question"
+            );
+            let chart = json!([{ "type": "line", "title": "Load" }]).to_string();
+            let stored = with_answer_key(Some(chart), &question).expect("the stored blocks");
+            let entries: Vec<Value> = serde_json::from_str(&stored).expect("a JSON array");
+            assert_eq!(
+                entries,
+                [
+                    json!({ "type": "line", "title": "Load" }),
+                    json!({ "type": "answer_to", "question_id": "q-1" }),
+                ],
+                "bug: the answer key is appended after what the reply held"
+            );
+            let reply = row("r-1", "assistant", Some(stored));
+            assert!(
+                answers_question(&reply, "q-1"),
+                "bug: the keyed reply does not answer its question"
+            );
+            assert!(
+                !answers_question(&reply, "q-2"),
+                "bug: the keyed reply answers a question it does not name"
+            );
+        }
+
+        #[test]
+        fn only_a_private_question_gives_its_reply_a_key() {
+            let author =
+                json!([{ "type": TURN_AUTHOR_BLOCK_TYPE, "user_id": "asker" }]).to_string();
+            let plain = row("q-plain", "user", Some(author));
+            assert_eq!(
+                asked_privately(&plain),
+                None,
+                "bug: a question typed in place reads as asked privately"
+            );
+            assert_eq!(
+                with_answer_key(None, &plain),
+                None,
+                "bug: a reply to a question typed in place carries an answer key"
+            );
+            let routine_post = row("post-1", "assistant", None);
+            assert!(
+                !answers_question(&routine_post, "q-plain"),
+                "bug: a row with no answer key is taken for an answer"
+            );
+            let asked_reply = row("r-2", "user", with_answer_key(None, &asked("q-3")));
+            assert!(
+                !answers_question(&asked_reply, "q-3"),
+                "bug: a user row is taken for the answer"
             );
         }
     }

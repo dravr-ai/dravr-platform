@@ -37,7 +37,7 @@ use crate::turn::TurnInput;
 use crate::ChatPipelineContext;
 
 use super::agent_session::finalize_session_state;
-use super::persistence::persist_assistant_response;
+use super::persistence::{persist_assistant_response, with_answer_key};
 
 /// Stand-in for the agent reply when extraction runs over a turn the platform
 /// answered itself.
@@ -167,6 +167,9 @@ pub async fn deliver(
         warn!(error = %e, "next steps could not be encoded; persisting the reply without them");
         None
     });
+    // A question asked privately counts as answered by this reply alone
+    // (carnet#2048).
+    let content_blocks = with_answer_key(content_blocks, &user_message);
     let assistant_params = AddMessageParams {
         tenant_id: input.conversation_tenant_id,
         conversation_id: &input.conversation_id,

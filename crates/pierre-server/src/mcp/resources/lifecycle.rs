@@ -770,6 +770,9 @@ impl ServerContext {
             platform_post,
             #[cfg(feature = "client-messaging")]
             routines: Arc::new(OnceLock::new()),
+            // Installed post-`Arc` the same way, by `install_private_asker`.
+            #[cfg(all(feature = "client-messaging", feature = "client-chat"))]
+            private_asker: Arc::new(OnceLock::new()),
             session_landed,
             // The coach's first post, installed post-`Arc` the same way.
             #[cfg(feature = "protocol-rest")]

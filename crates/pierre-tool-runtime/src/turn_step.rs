@@ -257,6 +257,10 @@ pub const TOOL_STEPS: &[(&str, TurnStep)] = &[
     ("generate_recommendations", TurnStep::Recommend),
     ("suggest_rest_day", TurnStep::Recommend),
     ("remember_fact", TurnStep::UpdateNotes),
+    // Asks the question again in the asker's private place (carnet#2048).
+    // The catalogue holds no step of asking privately, and a tool a turn can
+    // call never reads as the generic one, so it reads as the nearest.
+    ("answer_privately", TurnStep::UpdateNotes),
     ("commitment_create", TurnStep::UpdateNotes),
     ("commitment_cancel", TurnStep::UpdateNotes),
     ("recall_user_memory", TurnStep::ReviewNotes),

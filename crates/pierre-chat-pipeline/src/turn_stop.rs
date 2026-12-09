@@ -159,7 +159,8 @@ fn encode_marker(marker: &PersistedReplyBlock) -> Option<String> {
 
 /// The non-visual entries a row's `content_blocks` holds. Visual specs fail
 /// to decode as one and are skipped.
-fn markers(row: &MessageRecord) -> Vec<PersistedReplyBlock> {
+#[must_use]
+pub fn markers(row: &MessageRecord) -> Vec<PersistedReplyBlock> {
     row.content_blocks
         .as_deref()
         .and_then(|raw| serde_json::from_str::<Vec<Value>>(raw).ok())

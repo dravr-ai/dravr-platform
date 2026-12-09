@@ -268,7 +268,7 @@ async fn private_reply_persists_without_chat_message_id() {
     let message = outgoing(MessageContent::Text {
         body: "your providers".to_owned(),
     });
-    send_private_channel_response(
+    let delivered = send_private_channel_response(
         &resources,
         tenant_id,
         CHANNEL,
@@ -278,6 +278,10 @@ async fn private_reply_persists_without_chat_message_id() {
         Some(spec(db, tenant_id, "sess-priv", None)),
     )
     .await;
+    assert!(
+        delivered,
+        "bug: a private reply sent whole was not reported delivered"
+    );
 
     let rows = wait_for_outbound_rows(db, "sess-priv", tenant_id, 1).await;
     assert_eq!(rows[0]["channel_message_id"], "tg-priv-1");

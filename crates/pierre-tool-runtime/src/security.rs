@@ -371,6 +371,21 @@ macro_rules! declare_security {
             }
         }
     };
+    ($t:ty => empty ; app_only , reads: $data:expr $(,)?) => {
+        impl $crate::security::RuntimeTool for $t {
+            fn tool_data(&self) -> $crate::tool_data::ToolData {
+                $data
+            }
+
+            fn security_class(&self) -> $crate::security::SecurityLabels {
+                $crate::security::SecurityLabels::empty()
+            }
+
+            fn reach(&self) -> $crate::security::ToolReach {
+                $crate::security::ToolReach::AppOnly
+            }
+        }
+    };
     ($t:ty => $($flag:ident)|+ ; app_only , reads: $data:expr $(,)?) => {
         impl $crate::security::RuntimeTool for $t {
             fn tool_data(&self) -> $crate::tool_data::ToolData {

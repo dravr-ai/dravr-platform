@@ -405,6 +405,7 @@ mod pipeline {
                         tenant_id: turn.tenant_id,
                     },
                     &stop,
+                    None,
                     why,
                     &profile.locale,
                 )

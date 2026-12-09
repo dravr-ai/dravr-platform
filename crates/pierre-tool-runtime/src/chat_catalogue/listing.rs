@@ -1,5 +1,5 @@
 // ABOUTME: The half of a chat turn's offered set fixed when the turn starts: its seat, the switched-off tools, its held writes
-// ABOUTME: Owned, so the turn's declarations and the loopback session its agent lists through read the set from one value
+// ABOUTME: Also its support session and its offer of answer_privately; owned, so the declarations and the loopback read one value
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -10,6 +10,8 @@ use pierre_mcp_schema::ToolSchema;
 use super::{offered_schemas, OfferedTo, SwitchedOff};
 use crate::clean_room::HeldWrites;
 use crate::coach_seat::{self, TurnSeat};
+use crate::context::SUPPORT_SESSION;
+use crate::implementations::answer_privately::PrivateAskOffer;
 use crate::registry::ToolRegistry;
 
 /// What of the set a turn may call its listing offers.
@@ -48,8 +50,9 @@ impl Offer {
 /// The half of one chat turn's offered set fixed when the turn starts.
 ///
 /// Whose data its tools run against, what an admin switched off for the
-/// caller, how it treats a write its reads would hold, and what of the set it
-/// offers.
+/// caller, how it treats a write its reads would hold, what of the set it
+/// offers, whether it runs in an admin's support session, and its offer of
+/// `answer_privately` (carnet#2048).
 ///
 /// The other half ([`OfferedTo`]: the transport, the grant and role, who reads
 /// what the turn writes, what it has read of other members) is read where the
@@ -62,19 +65,28 @@ pub struct TurnListing {
     switched_off: SwitchedOff,
     held: HeldWrites,
     offer: Offer,
+    support_session: bool,
+    private_ask: Option<PrivateAskOffer>,
 }
 
 impl TurnListing {
     /// The listing of a turn on `seat`, `switched_off` left out, that holds
-    /// the writes its reads would carry ([`HeldWrites::Withheld`]) and offers
-    /// the whole set.
+    /// the writes its reads would carry ([`HeldWrites::Withheld`]), offers
+    /// the whole set, and offers no `answer_privately`.
+    ///
+    /// Whether the turn runs in an admin's support session is read here, from
+    /// the task-local the turn scopes around itself ([`SUPPORT_SESSION`]), as
+    /// the turn's executor reads it when it is built: a loopback session's
+    /// clone carries it onto the host task, where that scope is gone.
     #[must_use]
-    pub const fn new(seat: TurnSeat, switched_off: SwitchedOff) -> Self {
+    pub fn new(seat: TurnSeat, switched_off: SwitchedOff) -> Self {
         Self {
             seat,
             switched_off,
             held: HeldWrites::Withheld,
             offer: Offer::Whole,
+            support_session: SUPPORT_SESSION.try_with(Option::is_some).unwrap_or(false),
+            private_ask: None,
         }
     }
 
@@ -90,6 +102,28 @@ impl TurnListing {
     pub fn offering(mut self, offer: Offer) -> Self {
         self.offer = offer;
         self
+    }
+
+    /// This listing, with the turn's offer of `answer_privately`
+    /// ([`PrivateAskOffer::of_turn`], carnet#2048): the tool is listed only
+    /// under an offer, and its lane's argument only under the lane's.
+    #[must_use]
+    pub fn with_private_ask(mut self, offer: Option<PrivateAskOffer>) -> Self {
+        self.private_ask = offer;
+        self
+    }
+
+    /// The turn's offer of `answer_privately`: what the turn's executors are
+    /// bound to, so the turn's listing and its calls read one value.
+    #[must_use]
+    pub const fn private_ask(&self) -> Option<&PrivateAskOffer> {
+        self.private_ask.as_ref()
+    }
+
+    /// Whether the turn runs in an admin's support session.
+    #[must_use]
+    pub(crate) const fn support_session(&self) -> bool {
+        self.support_session
     }
 
     /// Whose data the turn's tools run against.

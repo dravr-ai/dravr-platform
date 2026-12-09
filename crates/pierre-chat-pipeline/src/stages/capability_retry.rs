@@ -47,6 +47,7 @@ use pierre_services::chat_provider_factory::chat_provider_from_resources_arc;
 use pierre_tool_runtime::chat_catalogue::{SwitchedOff, TurnReaders};
 use pierre_tool_runtime::clean_room::TurnWriter;
 use pierre_tool_runtime::coach_seat::TurnSeat;
+use pierre_tool_runtime::implementations::answer_privately::PrivateAskOffer;
 use pierre_tool_runtime::registry::ToolRegistry;
 use pierre_tool_runtime::tool_execution;
 use pierre_tool_runtime::tool_loop_io::{
@@ -97,6 +98,10 @@ pub(crate) struct DispatchedSurface {
     /// re-ask hands it a held write too, and the turn's one clean room spent
     /// by the first pass stays spent.
     pub writer: Option<TurnWriter>,
+    /// The turn's offer of `answer_privately`, when it has one (carnet#2048):
+    /// the re-ask offers it as the first pass did, and a private ask the
+    /// first pass made stays made.
+    pub private_ask: Option<PrivateAskOffer>,
     /// The tool block the turn declared, as its calls sent it: a repair
     /// completion declares it too, so it reads the turn's cached tools and
     /// system prompt (carnet#2027).
@@ -191,7 +196,8 @@ async fn reask(
         ),
         ToolLoading::AllLoaded,
     )
-    .with_writer(dispatched.writer.clone());
+    .with_writer(dispatched.writer.clone())
+    .with_private_ask(dispatched.private_ask.clone());
     let tools = surface.declarations(
         deps.ctx,
         ListedAt {

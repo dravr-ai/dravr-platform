@@ -564,7 +564,7 @@ impl McpTool<dyn ToolRuntime> for GetProviderRosterTool {
         let context = ToolExecutionContext::from_tronc(state, ctx);
         let result: AppResult<ToolResult> = async {
             let tenant = TenantId::from_uuid(context.require_tenant()?);
-            if let Some(refused) = room_refusal(&context, tenant, "Read your roster").await? {
+            if let Some(refused) = room_refusal(&context, "Read your roster").await? {
                 return Ok(refused);
             }
             let requested = args

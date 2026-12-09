@@ -752,6 +752,7 @@ async fn agent_saves(fx: &Fixture, asked: Option<&str>, params: Value) -> Value 
     let ask = TurnAsk {
         turn_id: turn.clone(),
         user_message_id: asked.map(str::to_owned),
+        asked_privately: false,
     };
     let executor = TURN_ASK.sync_scope(Some(ask), || {
         UniversalToolExecutor::new(Arc::<ServerContext>::clone(&fx.res))

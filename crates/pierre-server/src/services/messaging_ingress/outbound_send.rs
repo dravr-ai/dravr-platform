@@ -13,7 +13,7 @@ use dravr_canot::channel::MessagingChannel;
 use pierre_core::models::messaging::{ChannelConfig, OutgoingMessage};
 use pierre_core::models::TenantId;
 use pierre_database::backends::MessagingRepository;
-use tracing::error;
+use tracing::{debug, error};
 
 use super::block_render;
 use super::dispatch::load_channel_config;
@@ -63,7 +63,8 @@ struct Delivery {
 }
 
 /// Deliver each message's split parts in order, writing one ledger row per
-/// part under that message's spec.
+/// part under that message's spec; whether every part of every message was
+/// sent.
 ///
 /// A failure part-way stops the rest of that message rather than posting a
 /// tail with no head; the next message still goes, since each stands on its
@@ -77,7 +78,8 @@ async fn deliver_and_persist(
     deliveries: Vec<Delivery>,
     mode: &DeliveryMode,
     channel: &str,
-) {
+) -> bool {
+    let mut every_part = true;
     for Delivery { parts, persist } in deliveries {
         for message in parts {
             let sent = match mode {
@@ -114,10 +116,12 @@ async fn deliver_and_persist(
                 .await;
             }
             if receipt.is_none() {
+                every_part = false;
                 break;
             }
         }
     }
+    every_part
 }
 
 /// Send an outgoing reply to a channel user, loading its config and
@@ -186,14 +190,19 @@ pub async fn send_channel_responses(
         );
         return;
     };
-    deliver_and_persist(
+    // A room send's failed parts are already ledgered as undelivered, and its
+    // caller settles nothing on the result: it is only traced.
+    if !deliver_and_persist(
         adapter.as_ref(),
         &config,
         deliveries,
         &DeliveryMode::Room,
         channel,
     )
-    .await;
+    .await
+    {
+        debug!(channel = %channel, "room send: not every part was delivered");
+    }
 }
 
 /// Deliver a slash-command reply privately to the caller instead of to the
@@ -203,7 +212,9 @@ pub async fn send_channel_responses(
 /// `send_private_reply`: a 1:1 DM for Telegram/`WhatsApp`/Messenger, an ephemeral
 /// message for Slack, an opened DM channel for Discord. `recipient_user_id` is
 /// the channel-native id of the caller; `message` is the reply addressed to the
-/// originating room. Awaited like [`send_channel_response`].
+/// originating room. Awaited like [`send_channel_response`]. Answers whether
+/// every part reached the caller: a reply sent in part was not delivered.
+#[must_use = "a private reply that did not arrive must not be reported as delivered"]
 pub async fn send_private_channel_response(
     resources: &ServerContext,
     tenant_id: TenantId,
@@ -212,7 +223,7 @@ pub async fn send_private_channel_response(
     message: OutgoingMessage,
     recipient_user_id: &str,
     persist: Option<OutboundPersistSpec>,
-) {
+) -> bool {
     let ceiling = block_render::channel_ceiling(message.channel_type);
     let parts = block_render::fan_out(message, ceiling);
     let db = resources.common.repos.messaging.as_ref();
@@ -221,7 +232,7 @@ pub async fn send_private_channel_response(
             channel = %channel,
             "No channel config; private reply dropped without being sent"
         );
-        return;
+        return false;
     };
     deliver_and_persist(
         adapter.as_ref(),
@@ -232,5 +243,5 @@ pub async fn send_private_channel_response(
         },
         channel,
     )
-    .await;
+    .await
 }

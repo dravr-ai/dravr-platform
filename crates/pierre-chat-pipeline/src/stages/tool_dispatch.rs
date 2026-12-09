@@ -19,6 +19,7 @@ use pierre_services::chat_provider_factory::chat_provider_from_resources_arc;
 use pierre_services::provider_error_filter::detect_leaked_provider_error;
 use pierre_tool_runtime::chat_catalogue::{measure_catalogue, SwitchedOff, TurnReaders};
 use pierre_tool_runtime::coach_seat::TurnSeat;
+use pierre_tool_runtime::implementations::answer_privately::PrivateAskOffer;
 use pierre_tool_runtime::protocol::UniversalExecutor;
 use pierre_tool_runtime::runtime::ToolRuntime;
 use pierre_tool_runtime::tool_access::CallerRole;
@@ -329,11 +330,16 @@ pub(crate) async fn dispatch_llm_with_tools(
             turn_agent_id,
         },
     );
+    // Its offer of `answer_privately` too, decided once here (carnet#2048):
+    // the listing and every executor of the turn read it, and spend its one
+    // call together.
+    let private_ask = PrivateAskOffer::of_turn(ctx.tool_runtime.as_ref(), seat, readers);
     let surface = TurnTools::new(
         ToolSessionTurn::of_input(input, turn_agent_id, max_iterations, seat, switched_off),
         ToolLoading::deferring(defer_tools),
     )
-    .with_writer(writer.clone());
+    .with_writer(writer.clone())
+    .with_private_ask(private_ask.clone());
     let executor = Arc::new(surface.executor(Arc::clone(&ctx.tool_runtime)));
 
     // Stage 10: Deterministic activity prefetch driven by agent DataRequirements.
@@ -703,6 +709,7 @@ pub(crate) async fn dispatch_llm_with_tools(
             temperature: agent_ctx.and_then(|c| c.temperature),
             tool_rounds: Arc::clone(&tool_rounds),
             writer,
+            private_ask,
             tools,
         },
         tool_rounds,

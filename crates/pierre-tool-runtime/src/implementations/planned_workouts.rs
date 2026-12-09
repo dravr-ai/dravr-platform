@@ -99,7 +99,7 @@ use serde_json::{json, Value};
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use super::coach_scope::{refusal, room_refusal_in};
+use super::coach_scope::{refusal, room_refusal};
 use super::plan_scope::{resolve_plan_scope, PlanScopeRequest};
 use super::reconnect_offer;
 use super::training_plan_authorship::load_conversation;
@@ -367,9 +367,7 @@ async fn coach_read(
     athlete: Option<&str>,
 ) -> AppResult<Result<(CalendarReader, Vec<String>), ToolResult>> {
     let repos = context.resources.repos();
-    if let Some(refused) =
-        room_refusal_in(context, conversation, "Read an athlete's planned calendar").await
-    {
+    if let Some(refused) = room_refusal(context, "Read an athlete's planned calendar").await? {
         return Ok(Err(refused));
     }
     let scope = match resolve_plan_scope(PlanScopeRequest {

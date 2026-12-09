@@ -16,7 +16,7 @@ use crate::context::ChatPipelineContext;
 use crate::hooks::PipelineHooks;
 use crate::recorders::usage_sink;
 use crate::room_relay;
-use crate::stages::persistence::{load_stored_question, resolve_turn_prompt};
+use crate::stages::persistence::{asked_privately, load_stored_question, resolve_turn_prompt};
 use crate::surface_profile::SurfaceProfile;
 use crate::turn::{TurnInput, UserMessageResult};
 use crate::turn_stop;
@@ -79,15 +79,19 @@ pub(crate) async fn store_turn_prompt(
 ///
 /// Only an athlete's own prompt is a stored message: a prompt the platform
 /// composed is never written as the athlete's row (`resolve_turn_prompt`), so
-/// it names none, and a read the turn starts answers no message of theirs.
+/// it names none, and a read the turn starts answers no message of theirs. A
+/// message asked again in its asker's private place says so, so the turn
+/// never passes it on again (carnet#2048).
 pub(crate) fn turn_ask(input: &TurnInput, message: &MessageRecord) -> TurnAsk {
-    ask_of(input.turn_id, input.origin, &message.id)
+    ask_of(input.turn_id, input.origin, message)
 }
 
-fn ask_of(turn_id: ConversationTurnId, origin: TurnOrigin, message_id: &str) -> TurnAsk {
+fn ask_of(turn_id: ConversationTurnId, origin: TurnOrigin, message: &MessageRecord) -> TurnAsk {
+    let stored = origin.persists_user_row();
     TurnAsk {
         turn_id: turn_id.0.to_string(),
-        user_message_id: origin.persists_user_row().then(|| message_id.to_owned()),
+        user_message_id: stored.then(|| message.id.clone()),
+        asked_privately: stored && asked_privately(message).is_some(),
     }
 }
 
@@ -136,18 +140,42 @@ async fn refuse_when_llm_unhealthy(ctx: &ChatPipelineContext) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pierre_core::models::PostPurpose;
+    use dravr_tronc::dates::Timestamp;
+    use pierre_core::models::{AskedPrivately, PersistedReplyBlock, PostPurpose, PrivateReach};
+    use pierre_core::transport::TransportPolicy;
     use uuid::Uuid;
+
+    fn question(id: &str, content_blocks: Option<String>) -> MessageRecord {
+        MessageRecord {
+            id: id.to_owned(),
+            conversation_id: "thread".to_owned(),
+            role: "user".to_owned(),
+            content: "what should I ride tomorrow?".to_owned(),
+            token_count: None,
+            prompt_tokens: None,
+            model: None,
+            finish_reason: None,
+            content_blocks,
+            created_at: Timestamp::now().to_rfc3339(),
+            transport_policy: TransportPolicy::AnyTransport,
+            channel_type: Some("web".to_owned()),
+            about_user_id: None,
+            turn_attempted_write: None,
+            answered_by: None,
+            ai_consent_sources: Vec::new(),
+        }
+    }
 
     #[test]
     fn an_athletes_turn_names_the_message_it_answers() {
         let turn = ConversationTurnId(Uuid::new_v4());
-        let ask = ask_of(turn, TurnOrigin::Athlete, "msg-1");
+        let ask = ask_of(turn, TurnOrigin::Athlete, &question("msg-1", None));
         assert_eq!(
             ask,
             TurnAsk {
                 turn_id: turn.0.to_string(),
                 user_message_id: Some("msg-1".to_owned()),
+                asked_privately: false,
             },
             "an athlete's turn carries the turn and its stored message to its tools"
         );
@@ -158,11 +186,30 @@ mod tests {
         let ask = ask_of(
             ConversationTurnId(Uuid::new_v4()),
             TurnOrigin::Platform(PostPurpose::CheckIn),
-            "draft",
+            &question("draft", None),
         );
         assert_eq!(
             ask.user_message_id, None,
             "a prompt the platform composed is not a message the athlete asked"
+        );
+    }
+
+    // carnet#2048: a question asked again privately is never passed on again.
+    #[test]
+    fn a_message_asked_privately_says_so_to_its_tools() {
+        let marker = PersistedReplyBlock::AskedPrivately(AskedPrivately {
+            origin_message_id: "origin-1".to_owned(),
+            reach: PrivateReach::App,
+        });
+        let blocks = serde_json::to_string(&[marker]).expect("test setup bug: a marker encodes");
+        let ask = ask_of(
+            ConversationTurnId(Uuid::new_v4()),
+            TurnOrigin::Athlete,
+            &question("asked-again", Some(blocks)),
+        );
+        assert!(
+            ask.asked_privately,
+            "bug: a question carrying AskedPrivately must reach its tools as asked privately"
         );
     }
 }

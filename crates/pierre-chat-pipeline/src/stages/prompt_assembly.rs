@@ -26,6 +26,7 @@ use pierre_database::database::{ConversationRecord, MessageRecord};
 use pierre_llm::ChatMessage;
 use pierre_services::prompt_leak;
 use pierre_tool_runtime::chat_catalogue::{self, SwitchedOff, TurnListing};
+use pierre_tool_runtime::implementations::answer_privately::PrivateAskOffer;
 use uuid::Uuid;
 
 use super::super::surface_profile::{ProseFormat, SurfaceProfile};
@@ -676,6 +677,12 @@ pub(crate) async fn assemble_prompt_and_messages(
     };
     let tool_names: Vec<String> = TurnListing::new(tool_seat, switched_off.clone())
         .with_held_writes(super::clean_room::held_writes(input))
+        // Named where the declarations offer it (carnet#2048).
+        .with_private_ask(PrivateAskOffer::of_turn(
+            ctx.tool_runtime.as_ref(),
+            tool_seat,
+            readers,
+        ))
         .schemas(&ctx.tool_registry, offered_to, &ctx.config)
         .into_iter()
         .map(|s| s.name)

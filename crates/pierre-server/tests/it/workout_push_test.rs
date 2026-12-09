@@ -2629,6 +2629,7 @@ fn chat_turn_executor(fixture: &Fixture, turn: &str, asked: Option<&str>) -> Uni
     let ask = TurnAsk {
         turn_id: turn.to_owned(),
         user_message_id: asked.map(str::to_owned),
+        asked_privately: false,
     };
     TURN_ASK.sync_scope(Some(ask), || {
         UniversalToolExecutor::new(Arc::clone(&fixture.executor.resources))

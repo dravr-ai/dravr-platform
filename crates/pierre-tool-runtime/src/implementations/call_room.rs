@@ -9,10 +9,11 @@
 //! The classifier is [`CallRoom`], in `pierre_services::call_room` so the
 //! transcript reads ask the same one. A tool call's room is read here, off
 //! its [`ToolExecutionContext`]: whether it names a conversation, the row
-//! read for the caller, and whether the turn is a direct message.
+//! read for the caller under the conversation's own tenant, and whether the
+//! turn is a direct message.
 
 use pierre_core::errors::AppResult;
-use pierre_core::models::{ConversationRecord, TenantId};
+use pierre_core::models::TenantId;
 use pierre_database::RepositoryRegistry;
 use uuid::Uuid;
 
@@ -20,34 +21,17 @@ pub(crate) use pierre_services::call_room::CallRoom;
 
 use crate::context::ToolExecutionContext;
 
-/// The room a call from `context` was made in, when its conversation's row,
-/// read for the caller, is `conversation` (`None` when it does not resolve
-/// for them).
-///
-/// A call that does not say who reads it is not taken for private, so a
-/// context built outside a turn fails closed unless its builder states the
-/// audience.
-pub(super) async fn of(
-    context: &ToolExecutionContext,
-    conversation: Option<&ConversationRecord>,
-) -> CallRoom {
-    CallRoom::read(
-        context.resources.repos(),
-        context.conversation_id.is_some(),
-        conversation,
-        context.turn_direct_message,
-    )
-    .await
-}
-
 /// The room `context`'s conversation is, its row resolved under the
 /// conversation's own tenant (a shared room's row lives under the bot
 /// tenant), else the caller's.
 ///
+/// A call that does not say who reads it is not taken for private, so a
+/// context built outside a turn fails closed unless its builder states the
+/// audience.
+///
 /// # Errors
 ///
 /// Returns the repository error from the conversation lookup.
-#[cfg(feature = "tools-groups")]
 pub(super) async fn call_room(context: &ToolExecutionContext) -> AppResult<CallRoom> {
     turn_room(
         context.resources.repos(),

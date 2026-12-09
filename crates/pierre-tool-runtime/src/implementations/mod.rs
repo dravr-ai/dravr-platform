@@ -317,6 +317,9 @@ pub mod provider_roster;
 #[cfg(feature = "tools-groups")]
 pub mod routines;
 
+/// `answer_privately` — a question this conversation cannot answer, asked
+/// again in its asker's private place, and the turn's offer of it (carnet#2048).
+pub mod answer_privately;
 /// Shared helpers for every tool that writes to an athlete's provider calendar.
 pub mod calendar;
 /// `set_preferred_calendar` — the calendar Dravr's plan and workout pushes go to (carnet#1393).

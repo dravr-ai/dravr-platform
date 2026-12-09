@@ -60,6 +60,7 @@ use pierre_database::RepositoryRegistry;
 use pierre_llm::{FunctionDeclaration, Tool};
 use pierre_mcp_schema::{JsonSchema, ToolSchema};
 use pierre_services::coach_roster::coaches_group;
+use pierre_services::coached_athlete::solo_athletes_coached_by;
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::Sha256;
@@ -69,6 +70,7 @@ use uuid::Uuid;
 use crate::clean_room::HeldWrites;
 use crate::coach_seat::{self, TurnSeat};
 use crate::deployment_tools;
+use crate::implementations::answer_privately;
 use crate::implementations::call_room::CallRoom;
 use crate::read_subject::strip_athlete_argument;
 use crate::registry::ToolRegistry;
@@ -319,9 +321,10 @@ impl SwitchedOff {
     }
 }
 
-/// Who reads what a chat turn writes, as the room gates see it: the one
-/// classifier `call_room` asks (carnet#1422), and whether the caller coaches
-/// the room's group.
+/// Who reads what a chat turn writes, as the room gates see it.
+///
+/// The one classifier `call_room` asks (carnet#1422), whether the caller
+/// coaches the room's group, and whether that group is a room of one athlete.
 ///
 /// A turn's listing offers a tool, and the `athlete` argument, only where a
 /// call would be taken, so it reads the room the call would be decided in.
@@ -331,6 +334,12 @@ pub enum TurnReaders {
     CallerAlone,
     /// The room of a group the caller coaches.
     CoachedRoom,
+    /// The room of a group the caller coaches whose one athlete they share
+    /// with no other member ([`solo_athletes_coached_by`], carnet#1249):
+    /// every room gate reads it as [`Self::CoachedRoom`], and the coach's
+    /// lane in it answers their questions about its athlete privately
+    /// (`answer_privately`, carnet#2048).
+    CoachedRoomOfOne,
     /// The room of a group the caller does not coach.
     GroupRoom,
     /// Others may, unconfirmed: a conversation not confirmed private nor a
@@ -362,13 +371,30 @@ impl TurnReaders {
             CallRoom::Private => Self::CallerAlone,
             CallRoom::Unresolved => Self::Others,
             CallRoom::Group(group) => match coaches_group(repos, caller, group).await {
-                Ok(true) => Self::CoachedRoom,
+                Ok(true) => Self::coached(repos, group, caller).await,
                 Ok(false) => Self::GroupRoom,
                 Err(e) => {
                     warn!(error = %e, "chat tools: the room's coach could not be read; reading it as a room the caller does not coach");
                     Self::GroupRoom
                 }
             },
+        }
+    }
+
+    /// The room of `group`, which `caller` coaches: a room of one athlete
+    /// when its one athlete is the coach's alone there. A room whose members
+    /// cannot be read is taken for one of several, which offers no lane.
+    async fn coached(repos: &RepositoryRegistry, group: &str, caller: Uuid) -> Self {
+        let Ok(group) = Uuid::parse_str(group) else {
+            return Self::CoachedRoom;
+        };
+        match solo_athletes_coached_by(repos, caller, &HashSet::from([group])).await {
+            Ok(rooms) if rooms.contains_key(&group) => Self::CoachedRoomOfOne,
+            Ok(_) => Self::CoachedRoom,
+            Err(e) => {
+                warn!(error = %e, "chat tools: the room's athletes could not be read; reading it as a room of several");
+                Self::CoachedRoom
+            }
         }
     }
 }
@@ -379,9 +405,10 @@ impl RoomReach {
         match self {
             Self::Anywhere => true,
             Self::PrivateOrGroupRoom => !matches!(readers, TurnReaders::Others),
-            Self::PrivateOrCoachedRoom => {
-                matches!(readers, TurnReaders::CallerAlone | TurnReaders::CoachedRoom)
-            }
+            Self::PrivateOrCoachedRoom => matches!(
+                readers,
+                TurnReaders::CallerAlone | TurnReaders::CoachedRoom | TurnReaders::CoachedRoomOfOne
+            ),
             Self::PrivateOnly => matches!(readers, TurnReaders::CallerAlone),
         }
     }
@@ -462,6 +489,12 @@ pub struct OfferedTo<'grant> {
 /// A clean room's listing ([`Offer::CleanRoom`]) offers its held write and
 /// the reads of no one but the person and the write's target.
 ///
+/// A turn in an admin's support session, which its [`TurnListing`] names, is
+/// offered no tool that carries the record away, as dispatch refuses one
+/// there. `answer_privately` is offered only under the turn's offer
+/// ([`answer_privately::PrivateAskOffer`]), the value its executors are bound
+/// to as well (carnet#2048).
+///
 /// The one set a turn's declarations, its names index and its loopback listing
 /// are built from, so the three cannot disagree, and none offers a tool the
 /// executor would refuse the turn when it starts. The index and the loopback
@@ -491,7 +524,7 @@ pub fn offered_schemas(
         role,
         grant,
         transport,
-        support_session: false,
+        support_session: listing.support_session(),
         // A chat turn runs under the account's own grant, never a detailed
         // consent grant's ceiling.
         ceiling: None,
@@ -530,6 +563,9 @@ pub fn offered_schemas(
     if !private {
         schemas.retain_mut(|schema| strip_athlete_argument(&mut schema.input_schema));
     }
+    // `answer_privately` only under the turn's offer, which its executors
+    // are bound to as well (carnet#2048).
+    answer_privately::narrow_listing(listing.private_ask(), &mut schemas);
     tool_access::retain_offered(registry, &mut schemas, &caller);
     if seat.sender_is_subject() && held == HeldWrites::Withheld {
         schemas.retain_mut(|schema| {

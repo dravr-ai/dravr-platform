@@ -35,12 +35,15 @@ use super::plan_scope::PlanWriter;
 use super::training_plans_output::PlanAuthorView;
 use crate::context::ToolExecutionContext;
 
-/// The originating conversation, read under the requester's own tenant.
+/// The originating conversation, read for the requester under their own
+/// tenant: a row filed there, or a group-bound row they participate in,
+/// wherever it is filed.
 ///
 /// `None` when the call carries no conversation (a direct MCP call) and when
-/// the requester's tenant does not own the row — a shared room files its
-/// conversation under the bot tenant, which is how the plan scope tells a
-/// room from a direct chat.
+/// the row does not resolve for the requester. What it answers is the
+/// thread's subject and answering agent; whether the call is in a room is the
+/// room classifier's (`call_room::call_room`), which reads the row under the
+/// conversation's own tenant.
 ///
 /// # Errors
 ///

@@ -796,6 +796,16 @@ fn spawn_background_workers(
         drop(platform_post);
     }
 
+    // A question a room cannot answer is asked again in its asker's Home or
+    // lane, as a turn of theirs (carnet#2048). The asker starts that turn,
+    // so it too holds a Weak<ServerContext> installed now that the Arc
+    // exists.
+    #[cfg(all(feature = "client-messaging", feature = "client-chat"))]
+    {
+        use pierre_mcp_server::services::ask_privately::install_private_asker;
+        install_private_asker(&resources);
+    }
+
     // Install the AuthService-backed credential refresher on the health-sync
     // storage now that the composition-root Arc<ServerContext> exists. Routes
     // scheduled-sync credential reads through the same refresh-and-persist

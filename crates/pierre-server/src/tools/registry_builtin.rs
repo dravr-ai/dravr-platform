@@ -157,7 +157,28 @@ pub fn register_builtin_tools(registry: &mut ToolRegistry) {
     #[cfg(feature = "tools-verification")]
     register_verification_tools(registry);
 
+    // answer_privately: a question a room or a coach's thread cannot answer,
+    // asked again in the asker's private place (carnet#2048)
+    register_conversation_tools(registry);
+
     info!("Registered {} built-in tools", registry.len());
+}
+
+/// Register the conversation tools (`answer_privately`, carnet#2048).
+///
+/// Category `conversation`, which is chat-callable: a turn offers the tool
+/// only under its own offer (`PrivateAskOffer`), which a turn makes where its
+/// question can be answered privately and the runtime holds a
+/// `PrivateAsker`. Built in every configuration: a build that serves no chat
+/// turn never makes an offer, so it never lists the tool, and its dispatch
+/// refuses every call.
+fn register_conversation_tools(registry: &mut ToolRegistry) {
+    use pierre_tool_runtime::implementations::answer_privately::create_conversation_tools;
+    use std::sync::Arc;
+
+    for tool in create_conversation_tools() {
+        registry.register_with_category(Arc::from(tool), "conversation");
+    }
 }
 
 /// Register Tier 3 agent-authored memory tools.

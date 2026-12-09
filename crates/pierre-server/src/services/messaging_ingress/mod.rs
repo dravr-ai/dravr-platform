@@ -495,7 +495,9 @@ async fn dispatch_slash_command_if_any(inputs: SlashDispatchInputs<'_>) -> bool 
             .welcome
             .take()
             .map(|welcome| welcome.into_send(reply.message.turn_id, ledger_spec));
-        send_private_channel_response(
+        // The room's echo notice is settled on whether the echo survived,
+        // as before; a reply that did not arrive is ledgered undelivered.
+        if !send_private_channel_response(
             resources,
             tenant_id,
             channel,
@@ -504,7 +506,10 @@ async fn dispatch_slash_command_if_any(inputs: SlashDispatchInputs<'_>) -> bool 
             &message.sender_id,
             Some(ledger_spec(None)),
         )
-        .await;
+        .await
+        {
+            warn!(channel = %channel, "slash reply: the private reply did not arrive whole");
+        }
         // The room hears the echo notice, then the welcome, from one delivery
         // so the welcome never lands ahead of the notice it follows.
         let mut room_sends = Vec::with_capacity(2);

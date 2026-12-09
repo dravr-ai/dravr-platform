@@ -22,6 +22,7 @@ use crate::context::{
     TURN_DIRECT_MESSAGE, TURN_LOCALE,
 };
 use crate::guardian::{self, GateOutcome, ReadFingerprint, TurnKey};
+use crate::implementations::answer_privately::{self, PrivateAskOffer};
 use crate::protocol::data_source::athlete_has_data_source;
 use crate::protocol::provider_helpers::no_provider_refusal;
 use crate::protocol::provider_offer::{
@@ -91,6 +92,8 @@ mod grant_taint;
 mod guardian_block;
 /// What the executor answers about its registry and binding without a call.
 mod lookups;
+/// The turn's offer of `answer_privately`, bound to its executors (carnet#2048).
+mod private_ask;
 /// What every dispatch starts from: its tool, caller, turn and write mark.
 mod setup;
 /// Whose data a dispatched call reads (carnet#1387).
@@ -242,6 +245,10 @@ pub struct UniversalExecutor {
     /// (carnet#2041): bound by a chat turn that answers a stored question,
     /// never inherited by a nested dispatch.
     clean_room: CleanRoomRole,
+    /// The turn's offer of `answer_privately` and its one call (carnet#2048):
+    /// bound by a chat turn with [`Self::with_private_ask`], scoped around
+    /// each tool body, never inherited by a nested dispatch.
+    private_ask: Option<PrivateAskOffer>,
 }
 
 impl UniversalExecutor {
@@ -303,6 +310,7 @@ impl UniversalExecutor {
             // And reads no wider than the grant its caller runs under.
             ceiling: ai_scope::grant_ceiling(),
             clean_room: CleanRoomRole::Absent,
+            private_ask: None,
         }
     }
 
@@ -941,7 +949,10 @@ impl UniversalExecutor {
         // records them for the call that encloses it; the caller's own call
         // runs under theirs. Boxed: the scopes around the tool body would
         // otherwise ride inline in every caller's future.
-        let body = SUPPORT_SESSION.scope(self.support_session.clone(), body);
+        let body = SUPPORT_SESSION.scope(
+            self.support_session.clone(),
+            answer_privately::with_offer(self.private_ask.clone(), body),
+        );
         let body = Box::pin(if subject.is_some() {
             Either::Left(ai_scope::with_subject_consent(
                 consent_withheld.clone(),

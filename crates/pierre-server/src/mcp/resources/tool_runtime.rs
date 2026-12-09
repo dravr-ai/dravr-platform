@@ -31,6 +31,8 @@ use pierre_services::live_activities::LiveActivityStore;
 #[cfg(feature = "client-messaging")]
 use pierre_services::user_routines::{BuiltinRoutines, RoutineScheduler};
 use pierre_tool_runtime::guardian::Guardian;
+#[cfg(all(feature = "client-messaging", feature = "client-chat"))]
+use pierre_tool_runtime::private_asker::PrivateAsker;
 use pierre_tool_runtime::registry::ToolRegistry;
 #[cfg(feature = "client-messaging")]
 use pierre_tool_runtime::runtime::BackfillNotifier;
@@ -128,6 +130,11 @@ impl ToolRuntime for ServerContext {
     #[cfg(all(feature = "client-messaging", feature = "client-groups"))]
     fn group_chat_poster(&self) -> Option<&Arc<dyn GroupChatPoster>> {
         Some(&self.mcp.group_chat_poster)
+    }
+
+    #[cfg(all(feature = "client-messaging", feature = "client-chat"))]
+    fn private_asker(&self) -> Option<&Arc<dyn PrivateAsker>> {
+        self.mcp.private_asker.get()
     }
 
     #[cfg(feature = "client-messaging")]

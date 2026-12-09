@@ -196,6 +196,11 @@ pub struct TurnAsk {
     /// The persisted id of the athlete's message the turn answers; `None`
     /// on a turn whose prompt the platform composed, which stores no message.
     pub user_message_id: Option<String>,
+    /// Whether that message is one asked again on its asker's behalf, in
+    /// their private place (carnet#2048): its row carries the
+    /// `AskedPrivately` marker, so the turn is never offered to pass it on
+    /// again.
+    pub asked_privately: bool,
 }
 
 /// Whether the athlete asked for what a plan write does (carnet#1841).

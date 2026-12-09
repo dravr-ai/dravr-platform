@@ -641,7 +641,8 @@ async fn a_post_that_read_the_workout_swallows_its_reaction() {
 /// carnet#1998: a post that could not read the workout leaves its reaction.
 /// One claimed minutes before the workout was found ran before it synced,
 /// one claimed before it ended ran while the athlete was still out, a science
-/// note rides a reply, and another workout's reaction is about that workout.
+/// note rides a reply, a private answer answers a question the athlete asked
+/// (carnet#2048), and another workout's reaction is about that workout.
 #[tokio::test]
 async fn a_post_that_could_not_read_the_workout_leaves_its_reaction() {
     let desk = posting_desk().await;
@@ -668,6 +669,12 @@ async fn a_post_that_could_not_read_the_workout_leaves_its_reaction() {
             PostPurpose::ScienceNote,
             now - Elapsed::seconds(24),
             "a science note claimed moments ago",
+        ),
+        (
+            20,
+            PostPurpose::AnswerPrivately,
+            now - Elapsed::seconds(24),
+            "a private answer claimed moments ago",
         ),
         (
             20,

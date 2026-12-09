@@ -57,6 +57,11 @@ pub enum PostPurpose {
     /// Named so the turn's usage rows and the notices delivering it say what
     /// it was.
     BackfillComplete,
+    /// A question its asker sent where it could not be answered, asked again
+    /// in their private place (carnet#2048). Claimed under the message they
+    /// sent, so it is asked privately once however often the call repeats;
+    /// the routine engine's daily cap and the landing reaction leave it out.
+    AnswerPrivately,
 }
 
 impl PostPurpose {
@@ -79,6 +84,7 @@ impl PostPurpose {
             Self::Announcement => "announcement",
             Self::SilenceReminder => "silence_reminder",
             Self::BackfillComplete => "backfill_complete",
+            Self::AnswerPrivately => "answer_privately",
         }
     }
 }

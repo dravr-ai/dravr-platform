@@ -347,7 +347,7 @@ pub use conversation::{
     AiConsentOffer, AnsweredBy, AnsweringAgent, ConversationLastMessage, ConversationPage,
     ConversationParticipant, ConversationRecord, ConversationSubject, ConversationSummary,
     ConversationTurnId, InputSource, MessageFeedbackRecord, MessagePage, MessageRecord,
-    ParticipantRole, PersistedAction, PersistedReplyBlock, StopState, ThreadTopic, TurnOrigin,
+    ParticipantRole, PersistedAction, PersistedReplyBlock, ThreadTopic, TurnOrigin,
     UpsertMessageFeedbackParams, ACTIONS_BLOCK_TYPE, AGENT_WELCOME_FINISH_REASON,
     AI_CONSENT_BLOCK_TYPE, CHANNEL_TYPE_API, CHANNEL_TYPE_MOBILE, CHANNEL_TYPE_WEB,
     COMMAND_FINISH_REASON, DIVIDER_FINISH_REASON, ENVELOPE_NOTICE_BLOCK_TYPE,
@@ -357,6 +357,12 @@ pub use conversation::{
     WITHHELD_REPLY_FINISH_REASON,
 };
 pub use room_quote::{RoomQuote, ROOM_QUOTE_BLOCK_TYPE};
+// Turn markers a stored row carries: a stop's state, a question answered privately (carnet#2048)
+mod turn_marker;
+pub use turn_marker::{
+    AnswerTo, AskedPrivately, PrivateReach, StopState, ANSWER_TO_BLOCK_TYPE,
+    ASKED_PRIVATELY_BLOCK_TYPE,
+};
 
 // API key types for authentication and rate limiting
 mod api_key;

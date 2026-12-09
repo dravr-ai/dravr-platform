@@ -112,7 +112,7 @@ pub const QUEUED_GRACE: Duration = Duration::from_secs(90);
 
 /// How long the in-process runner waits for a predecessor before leaving the
 /// turn to the sweep. The Cloud Tasks runner carries its own, configured wait.
-const IN_PROCESS_CLAIM_WAIT: Duration = Duration::from_mins(4);
+pub(crate) const IN_PROCESS_CLAIM_WAIT: Duration = Duration::from_mins(4);
 
 /// What became of a turn the drain signal interrupted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

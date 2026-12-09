@@ -847,6 +847,7 @@ async fn serve_turn(
             close_failed_turn(
                 &failed_turn_thread(dispatch),
                 &stop,
+                None,
                 FailedTurn::of(&e),
                 &dispatch.locale,
             )

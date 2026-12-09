@@ -1468,6 +1468,7 @@ fn chat_turn(walk: &MidWalk, message_id: &str) -> Arc<UniversalExecutor> {
     let ask = TurnAsk {
         turn_id: turn.clone(),
         user_message_id: Some(message_id.to_owned()),
+        asked_privately: false,
     };
     TURN_ASK.sync_scope(Some(ask), || {
         Arc::new(

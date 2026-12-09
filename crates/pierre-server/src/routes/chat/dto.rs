@@ -192,7 +192,9 @@ fn decode_actions_entry(entry: Value) -> Option<MessageActionsResponse> {
             | PersistedReplyBlock::TurnStop { .. }
             | PersistedReplyBlock::RoomQuote(_)
             | PersistedReplyBlock::CheckInAnswer(_)
-            | PersistedReplyBlock::AiConsent { .. },
+            | PersistedReplyBlock::AiConsent { .. }
+            | PersistedReplyBlock::AskedPrivately(_)
+            | PersistedReplyBlock::AnswerTo(_),
         ) => None,
         Err(e) => {
             warn!(error = %e, "scene-blocks: stored actions entry is malformed; omitting it");

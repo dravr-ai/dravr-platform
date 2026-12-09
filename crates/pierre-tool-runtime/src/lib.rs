@@ -134,6 +134,8 @@ pub mod missed_session_check;
 /// An athlete's own break check, read as themselves under their grant (carnet#1793)
 #[cfg(feature = "tools-data")]
 pub mod own_break_check;
+/// The seam a chat tool asks a question again through, in its asker's private place (carnet#2048)
+pub mod private_asker;
 /// The gate streamed reply text crosses on its way to the turn sink: canary
 /// and `<tool_call>` filtering, and the retraction of text that is not the reply
 #[cfg(feature = "client-chat")]

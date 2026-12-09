@@ -73,7 +73,7 @@ pub(super) async fn named_subject(
 }
 
 /// The refusal for a name sent where others may read the reply, if it was:
-/// the room rule `plan_scope`'s gate 1 and `coach_scope::room_refusal_in`
+/// the room rule `plan_scope`'s gate 1 and `coach_scope::room_refusal`
 /// apply, asked of the one classifier ([`turn_room`], carnet#1422). A chat
 /// turn served over an API key may run in a group's room, and its reply is
 /// fanned out to everyone in it, so a name is taken only where the caller

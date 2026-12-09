@@ -432,7 +432,7 @@ pub(crate) async fn post_in_thread(
 /// App only: a post that landed in the app found no chat that could take it
 /// (carnet#1948).
 #[cfg(feature = "client-notifications")]
-async fn push_landed_post(
+pub(crate) async fn push_landed_post(
     resources: &ServerContext,
     athlete: PostAthlete,
     thread_id: &str,
@@ -488,7 +488,7 @@ async fn push_landed_post(
 
 /// Without notifications compiled in, a landed post pushes nothing.
 #[cfg(not(feature = "client-notifications"))]
-async fn push_landed_post(
+pub(crate) async fn push_landed_post(
     _resources: &ServerContext,
     _athlete: PostAthlete,
     _thread_id: &str,

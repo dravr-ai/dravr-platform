@@ -402,6 +402,7 @@ mod delivery {
     use super::super::turn_egress::TurnEgress;
     use super::HeldRow;
     use crate::mcp::resources::ServerContext;
+    use crate::services::ask_privately::deliver_private_answer;
     use crate::services::conversation_turn_lock::{acquire_turn_lock, evict_idle_turn_lock};
     use crate::services::failed_turn_notice::{
         close_failed_turn, close_unanswered_turn, turn_already_answered, FailedTurn,
@@ -487,8 +488,9 @@ mod delivery {
     ) -> bool {
         let resources = &rebuilt.egress.resources;
         let thread = rebuilt.egress.thread();
+        let question = row.question_message_id.as_deref();
         if row.attempts > super::MAX_TURN_ATTEMPTS {
-            close_unanswered_turn(&thread, &rebuilt.profile.locale).await;
+            close_unanswered_turn(&thread, question, &rebuilt.profile.locale).await;
             held.finish(resources).await;
             return true;
         }
@@ -497,7 +499,7 @@ mod delivery {
         }
         if row.write_dispatched_at_ms.is_some() {
             info!(row_id = %row.id, "in-app turn sent a write before it was cut; closed, never run again");
-            close_unanswered_turn(&thread, &rebuilt.profile.locale).await;
+            close_unanswered_turn(&thread, question, &rebuilt.profile.locale).await;
             held.finish(resources).await;
             return true;
         }
@@ -505,15 +507,18 @@ mod delivery {
     }
 
     /// Finish a row the run it was handed off from already answered.
-    /// `false` when the turn has no answer on file.
+    /// `false` when the turn has no answer on file. A question asked
+    /// privately is answered only by the reply naming it (carnet#2048), so a
+    /// post that landed in its thread first is not taken for it.
     async fn settled_as_answered(
         rebuilt: &Rebuilt,
         held: &HeldRow,
         row: &ResumableTurnRow,
     ) -> bool {
-        if row.question_message_id.is_none()
-            || !turn_already_answered(&rebuilt.egress.thread()).await
-        {
+        let Some(question) = row.question_message_id.as_deref() else {
+            return false;
+        };
+        if !turn_already_answered(&rebuilt.egress.thread(), Some(question)).await {
             return false;
         }
         info!(row_id = %row.id, "in-app turn already answered by the run it was handed off from");
@@ -530,6 +535,9 @@ mod delivery {
         } = rebuilt;
         let resources = Arc::clone(&egress.resources);
         let stop = TurnStop::armed();
+        // The question an earlier write put on file: a run refused before it
+        // reached it still closes it.
+        let stored = question.clone();
         let leased = held.leased(&resources, question);
         let hooks = pipeline::PipelineHooks {
             // The athlete can still stop it: `POST …/stop` is filed in the
@@ -552,6 +560,7 @@ mod delivery {
                     close_failed_turn(
                         &egress.thread(),
                         &stop,
+                        stored.as_deref(),
                         FailedTurn::of(error),
                         &profile.locale,
                     )
@@ -572,8 +581,17 @@ mod delivery {
         let wrote = outcome.is_none()
             && TurnStop::dispatched_a_write(&ctx, egress.tenant_id, egress.turn_id);
         match outcome {
-            Some(Ok(_)) => {
+            Some(Ok(served)) => {
                 held.finish(&resources).await;
+                // A question asked privately is delivered where its asker
+                // asked it from, once its reply is stored (carnet#2048).
+                Box::pin(deliver_private_answer(
+                    &resources,
+                    egress.user_id,
+                    egress.tenant_id,
+                    &served,
+                ))
+                .await;
                 TurnClose::Finished
             }
             // Another run holds the row and answers; this one settles nothing.
@@ -588,7 +606,7 @@ mod delivery {
                 TurnClose::HandedOff
             }
             None => {
-                close_unanswered_turn(&egress.thread(), &profile.locale).await;
+                close_unanswered_turn(&egress.thread(), stored.as_deref(), &profile.locale).await;
                 held.finish(&resources).await;
                 TurnClose::Finished
             }
