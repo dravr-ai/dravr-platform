@@ -4,6 +4,7 @@
 // ABOUTME: Classifies a failed API call into a kind the UI can translate, from status not prose
 // ABOUTME: One classifier, so an offline device never reads back as a rejected password
 
+import { LEGAL_ACCEPTANCE_REQUIRED_CODE } from '@pierre/api-client';
 import { providerBrand, sciotteTargetForBackend } from '@pierre/shared-constants';
 import type { UserStatus } from '@pierre/shared-types';
 
@@ -273,7 +274,7 @@ export function accountStatusRefusal(err: unknown): AccountRefusal | null {
   if (response?.status !== 403) return null;
   if (response.data?.code === 'AccountPending') return 'pending';
   if (response.data?.code === 'AccountSuspended') return 'suspended';
-  if (response.data?.code === 'LegalAcceptanceRequired') return 'legal';
+  if (response.data?.code === LEGAL_ACCEPTANCE_REQUIRED_CODE) return 'legal';
   return null;
 }
 

@@ -181,7 +181,7 @@ export async function recoverFromRefusal(
 ): Promise<void> {
   // An account owing the Terms and Privacy acceptance authenticated: the
   // session stays, and the app is told so it shows its accept screen.
-  if (isLegalAcceptanceRefusal(status, error)) {
+  if (owesLegalAcceptance(status, error)) {
     recovery.authFailure.onLegalAcceptanceRequired?.();
     return;
   }
@@ -192,7 +192,7 @@ export async function recoverFromRefusal(
 }
 
 /** The code a refusal of an account owing the legal acceptance carries. */
-const LEGAL_ACCEPTANCE_REQUIRED_CODE = 'LegalAcceptanceRequired';
+export const LEGAL_ACCEPTANCE_REQUIRED_CODE = 'LegalAcceptanceRequired';
 
 /**
  * Whether a refusal is the account owing the Terms and Privacy acceptance:
@@ -200,7 +200,7 @@ const LEGAL_ACCEPTANCE_REQUIRED_CODE = 'LegalAcceptanceRequired';
  * body's stable code, which an `AxiosError` and a refused turn both carry as
  * `response.data`.
  */
-function isLegalAcceptanceRefusal(status: number, error: unknown): boolean {
+function owesLegalAcceptance(status: number, error: unknown): boolean {
   if (status !== 403 || typeof error !== 'object' || error === null) return false;
   const data = (error as { response?: { data?: unknown } }).response?.data;
   return (

@@ -271,44 +271,62 @@ async fn every_route_an_owing_account_must_reach_passes() {
     let token = session(&resources, &athlete).await;
     let grant = Uuid::new_v4();
 
-    let routes: Vec<(Method, String, Option<Value>)> = vec![
-        (Method::GET, "/api/auth/session".to_owned(), None),
+    // Each route's own answer: a 404 is its handler's (a `ResourceNotFound`
+    // body), the grant and the link being absent, never the router's.
+    let routes: Vec<(Method, String, Option<Value>, u16)> = vec![
+        (Method::GET, "/api/auth/session".to_owned(), None, 200),
         (
             Method::PUT,
             "/api/user/locale".to_owned(),
             Some(json!({"locale": "fr"})),
+            200,
         ),
         (
             Method::PUT,
             "/api/user/analytics-consent".to_owned(),
             Some(json!({"enabled": false})),
+            200,
         ),
         (
             Method::PUT,
             "/api/user/analytics-consent".to_owned(),
             Some(json!({"enabled": true})),
+            200,
         ),
-        (Method::GET, "/api/user/account-deletion".to_owned(), None),
-        (Method::GET, "/api/user/export".to_owned(), None),
-        (Method::GET, "/api/user/export/originals".to_owned(), None),
+        (
+            Method::GET,
+            "/api/user/account-deletion".to_owned(),
+            None,
+            200,
+        ),
+        (Method::GET, "/api/user/export".to_owned(), None, 200),
+        (
+            Method::GET,
+            "/api/user/export/originals".to_owned(),
+            None,
+            200,
+        ),
         (
             Method::GET,
             "/api/user/data-access-requests".to_owned(),
             None,
+            200,
         ),
         (
             Method::DELETE,
             format!("/api/me/oauth-grants/{grant}"),
             None,
+            404,
         ),
         (
             Method::DELETE,
             "/api/messaging/links/telegram".to_owned(),
             None,
+            404,
         ),
-        (Method::POST, "/api/auth/logout".to_owned(), None),
+        (Method::POST, "/api/auth/logout".to_owned(), None, 200),
     ];
-    for (method, uri, body) in routes {
+    for (method, uri, body, expected) in routes {
         let answer = call(
             &resources,
             method.clone(),
@@ -318,12 +336,18 @@ async fn every_route_an_owing_account_must_reach_passes() {
             Presented::Bearer,
         )
         .await;
-        assert!(
-            answer.status != 401 && answer.status != 403,
-            "bug: {method} {uri} is reached by an owing account's session: {} {}",
-            answer.status,
+        assert_eq!(
+            answer.status, expected,
+            "bug: {method} {uri} is reached by an owing account's session and answered by its handler: {}",
             answer.body
         );
+        if expected == 404 {
+            assert_eq!(
+                answer.body["code"], "ResourceNotFound",
+                "bug: {method} {uri}: the handler, not the router, answers the absent row: {}",
+                answer.body
+            );
+        }
     }
 
     // Read-only exempt routes by the web app's cookie alone (a cookie write
@@ -347,6 +371,43 @@ async fn every_route_an_owing_account_must_reach_passes() {
             "bug: GET {uri} by cookie is reached by an owing account: {} {}",
             answer.status,
             answer.body
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_api_key_is_refused_on_a_route_an_owing_session_reaches() {
+    // Only a first-party session is exempt: the person behind a key accepts
+    // in the web app, and the key works again.
+    let resources = server_with_web_app().await;
+    let athlete = owing_athlete(&resources, "exempt-api-key").await;
+    let key = common::issue_test_api_key(&resources.agent.database, athlete.user.id, "legal-gate")
+        .await
+        .unwrap();
+    for (method, uri, body) in [
+        (
+            Method::PUT,
+            "/api/user/locale",
+            Some(json!({"locale": "fr"})),
+        ),
+        (Method::GET, "/api/user/data-access-requests", None),
+    ] {
+        let request = Request::builder()
+            .method(method.clone())
+            .uri(uri)
+            .header(AUTHORIZATION, key.as_str());
+        let request = match body {
+            Some(body) => request
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string())),
+            None => request.body(Body::empty()),
+        }
+        .unwrap();
+        let answer = send(&resources, request).await;
+        assert_legal_refusal(
+            &resources,
+            &answer,
+            &format!("{method} {uri} by an API key"),
         );
     }
 }

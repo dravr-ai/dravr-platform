@@ -66,7 +66,7 @@ export type {
 // Whether the transport already recovered a refusal by driving sign-in. Every
 // app-wide error surface asks this before saying anything, so a permission
 // message is never flashed at an athlete on their way to the login form.
-export { droveReauthentication } from './core/auth-challenge';
+export { droveReauthentication, LEGAL_ACCEPTANCE_REQUIRED_CODE } from './core/auth-challenge';
 export {
   parseTurnBody,
   readEventStream,
