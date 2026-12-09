@@ -250,7 +250,6 @@ export type {
 // on to: the sign-in extension's step, then the OAuth
 export {
   OAUTH_NO_SEAT,
-  SIGNIN_EXTENSION_BROWSER_NAMES,
   cardForSlug,
   cardStatus,
   connectPlan,

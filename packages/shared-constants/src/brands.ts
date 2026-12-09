@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Proper nouns the UI renders verbatim: channel names, the wordmark, map credits
+// ABOUTME: Proper nouns the UI renders verbatim: channel names, browsers, the wordmark, map credits
 // ABOUTME: Data, not copy: identical in all five locales, never routed through t()
+
+import type { SigninExtensionBrowser } from './connect-plan';
 
 /**
  * How each messaging channel writes its own name.
@@ -112,3 +114,16 @@ export const PRODUCT_WORDMARK = 'DRAVR' as const;
  */
 export const ESRI_WORLD_IMAGERY_ATTRIBUTION = 'Imagery © Esri, Vantor, Earthstar Geographics';
 export const ESRI_WORLD_TOPO_ATTRIBUTION = '© Esri, USGS, NOAA';
+
+/**
+ * How each browser the Dravr sign-in extension installs into writes its own
+ * name, keyed by `SigninExtensionBrowser`: the install button names the
+ * browser ("for Chrome"). Trademarks, so data rather than copy. The hosted
+ * pages' `signin_extension.js` carries the same names, since a server-rendered
+ * classic script cannot import this package.
+ */
+export const SIGNIN_EXTENSION_BROWSER_NAMES = {
+  chrome: 'Chrome',
+  edge: 'Edge',
+  firefox: 'Firefox',
+} as const satisfies Record<SigninExtensionBrowser, string>;
