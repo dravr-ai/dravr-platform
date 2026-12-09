@@ -169,6 +169,19 @@ async fn pillar_coverage(
     .map_or((0, false), |coverage| (coverage.covered, coverage.complete))
 }
 
+/// Whether `user_id` owns their plan, for the status read: best-effort like
+/// the rest of it, never a guess. An unreadable lookup is unknown (`None`),
+/// not "nobody coaches them".
+async fn self_coached(resources: &ServerContext, user_id: Uuid) -> Option<bool> {
+    coach_sharing::self_coached(&resources.common.repos, user_id)
+        .await
+        .inspect_err(
+            |e| warn!(user_id = %user_id, error = %e, "onboarding status: coach sharing unreadable"),
+        )
+        .ok()
+        .map(|alone| alone.is_some())
+}
+
 /// `GET /api/me/onboarding-status`
 ///
 /// First-party only (carnet#1982): pillar coverage is read from the agent's
@@ -262,17 +275,7 @@ pub async fn handle_self_get(
         .await
         .unwrap_or(false);
 
-    // Best-effort like the rest, never a guess: an unreadable lookup is
-    // unknown, not "nobody coaches them".
-    let self_coached = match coach_sharing::self_coached(&resources.common.repos, auth.user_id)
-        .await
-    {
-        Ok(alone) => Some(alone.is_some()),
-        Err(e) => {
-            warn!(user_id = %auth.user_id, error = %e, "onboarding status: coach sharing unreadable");
-            None
-        }
-    };
+    let self_coached = self_coached(&resources, auth.user_id).await;
 
     Ok((
         StatusCode::OK,
