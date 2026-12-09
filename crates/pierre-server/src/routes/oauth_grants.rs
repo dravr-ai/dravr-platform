@@ -156,11 +156,14 @@ struct GrantsResponse {
 }
 
 /// `GET /api/me/oauth-grants` — list the caller's active OAuth client grants.
+///
+/// Reached by an account that owes the legal acceptance (carnet#1081): it
+/// names the grants the exempt revoke takes back.
 async fn handle_list_grants(
     State(resources): State<Arc<ServerContext>>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let auth = extract_auth_from_headers(&headers, &resources).await?;
+    let auth = extract_auth_owing_terms(&headers, &resources).await?;
     // The tenant a grant is keyed under: the one the session names when the
     // account still belongs to it, otherwise the account's first, which is how
     // the consent flow keys a grant whose session names none.

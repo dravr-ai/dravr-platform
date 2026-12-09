@@ -16,10 +16,11 @@
 //! the app answers the 403 with its accept screen.
 //!
 //! An owing account still reaches its session (which carries `legal`), its
-//! data rights, its language and analytics consent, the revocation of an
-//! application's access, a channel unlink and sign-out. An admin's support
-//! session is not gated, and a pending or suspended account is named for its
-//! state first.
+//! data rights, its language and analytics consent, its applications and the
+//! revocation of their access, its channels and their unlink, the withdrawal
+//! of a provider consent, a provider disconnect and sign-out. Giving a consent
+//! or connecting a provider stays gated. An admin's support session is not
+//! gated, and a pending or suspended account is named for its state first.
 
 use crate::common;
 use crate::helpers::impersonation::impersonation_of;
@@ -35,6 +36,7 @@ use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE};
 use axum::http::{HeaderMap, HeaderValue, Method, Request};
 use pierre_auth::oauth2_server::first_party::MOBILE_CLIENT_ID;
 use pierre_auth::security::cookies::auth_cookie_name;
+use pierre_core::constants::oauth_providers::{SCIOTTE_GARMIN, STRAVA};
 use pierre_core::errors::ErrorCode;
 use pierre_core::models::{LegalRequirement, UserStatus, LEGAL_ACCEPTANCE_ACTION};
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
@@ -324,6 +326,24 @@ async fn every_route_an_owing_account_must_reach_passes() {
             None,
             404,
         ),
+        (
+            Method::DELETE,
+            format!("/api/providers/{SCIOTTE_GARMIN}/ai-consent"),
+            None,
+            200,
+        ),
+        (
+            Method::DELETE,
+            format!("/api/providers/{SCIOTTE_GARMIN}/transfer-consent"),
+            None,
+            200,
+        ),
+        (
+            Method::DELETE,
+            format!("/api/oauth/providers/{STRAVA}/disconnect"),
+            None,
+            204,
+        ),
         (Method::POST, "/api/auth/logout".to_owned(), None, 200),
     ];
     for (method, uri, body, expected) in routes {
@@ -372,6 +392,73 @@ async fn every_route_an_owing_account_must_reach_passes() {
             answer.status,
             answer.body
         );
+    }
+}
+
+#[tokio::test]
+async fn an_owing_session_lists_what_its_revoke_and_unlink_take() {
+    // `DELETE /api/me/oauth-grants/{id}` and `DELETE /api/messaging/links/{channel}`
+    // are open to an owing session, so the lists naming the grant ids and
+    // the linked channels are too: the revoke is no use to a client that
+    // cannot learn the id.
+    let resources = server_with_web_app().await;
+    let athlete = owing_athlete(&resources, "session-lists").await;
+    let token = session(&resources, &athlete).await;
+    for (uri, list) in [
+        ("/api/me/oauth-grants", "grants"),
+        ("/api/messaging/links", "links"),
+    ] {
+        let answer = call(
+            &resources,
+            Method::GET,
+            uri,
+            None,
+            &token,
+            Presented::Bearer,
+        )
+        .await;
+        assert_eq!(
+            answer.status, 200,
+            "bug: GET {uri}: the list an exempt revoke/unlink needs is refused to an owing session: {}",
+            answer.body
+        );
+        assert!(
+            answer.body[list].is_array(),
+            "bug: GET {uri}: the handler answers with its list: {}",
+            answer.body
+        );
+    }
+}
+
+#[tokio::test]
+async fn giving_a_consent_or_connecting_stays_gated() {
+    // Withdrawal is the athlete's at any time; giving a consent again or
+    // connecting a provider waits for the acceptance.
+    let resources = server_with_web_app().await;
+    let athlete = owing_athlete(&resources, "session-give").await;
+    let token = session(&resources, &athlete).await;
+    for (method, uri) in [
+        (
+            Method::PUT,
+            format!("/api/providers/{SCIOTTE_GARMIN}/ai-consent"),
+        ),
+        (
+            Method::PUT,
+            format!("/api/providers/{SCIOTTE_GARMIN}/transfer-consent"),
+        ),
+        (Method::GET, format!("/api/oauth/authorize/{STRAVA}")),
+        (Method::GET, format!("/api/oauth/mobile/init/{STRAVA}")),
+    ] {
+        let answer = call(
+            &resources,
+            method.clone(),
+            &uri,
+            None,
+            &token,
+            Presented::Bearer,
+        )
+        .await;
+        assert_legal_refusal(&resources, &answer, &format!("{method} {uri}"));
     }
 }
 

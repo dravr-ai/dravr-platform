@@ -341,11 +341,14 @@ pub(crate) async fn link_callback(
 /// while the athlete lives in their own. Each row names the person it belongs
 /// to and the id comes from the verified session, so only the caller's own
 /// links are ever returned.
+///
+/// Reached by an account that owes the legal acceptance (carnet#1081): it
+/// names the channels the exempt unlink takes.
 pub(crate) async fn list_channel_links(
     State(resources): State<Arc<ServerContext>>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, AppError> {
-    let auth = extract_auth_from_headers(&headers, &resources).await?;
+    let auth = extract_auth_owing_terms(&headers, &resources).await?;
     let tenant_id = resolve_tenant_id(&auth, &resources).await?;
     let user_id = auth.user_id.to_string();
 

@@ -124,8 +124,9 @@ impl Credential {
     /// own sessions too: the web and iOS apps keep the session on the 403 and
     /// show their accept screen. An exempt session, messaging and agent-write
     /// pass: an exempt route is how an owing account accepts, reads its
-    /// rights or leaves, and the other surfaces have no way to send a refused
-    /// person to accept, so a refusal there would strand them.
+    /// rights, takes something back or leaves, and the other surfaces have no
+    /// way to send a refused person to accept, so a refusal there would
+    /// strand them.
     #[must_use]
     pub const fn legal_gated(self) -> bool {
         match self {

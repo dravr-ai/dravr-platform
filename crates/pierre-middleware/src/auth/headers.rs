@@ -47,8 +47,9 @@ impl McpAuthMiddleware {
     ///
     /// An account that owes the legal acceptance reaches it with its session:
     /// reading the session, which carries `legal`, its data rights (export,
-    /// deletion, access requests), its language and analytics consent, and
-    /// leaving.
+    /// deletion, access requests), its language and analytics consent, what
+    /// it takes back (an application's access, a chat channel, a provider
+    /// consent or connection), and leaving.
     /// Its status is still enforced, and an API key is still gated: only a
     /// first-party session is exempt.
     ///
