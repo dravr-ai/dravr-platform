@@ -362,6 +362,22 @@ describe("useOnboardingState — the role answer is the server's `trains` at onc
     await waitFor(() => expect(getOnboardingStatus).toHaveBeenCalledTimes(2));
   });
 
+  it('records no role while a waiver failed, and keeps the cached `trains: false`', async () => {
+    getOnboardingStatus.mockResolvedValue(NEW_COACH);
+    setOnboardingStep.mockImplementation((stepId: string) =>
+      stepId === 'parq' ? Promise.reject(new Error('offline')) : Promise.resolve(),
+    );
+    const { result } = renderHook(() => useOnboardingState(), { wrapper });
+    await waitFor(() => expect(getOnboardingStatus).toHaveBeenCalledTimes(1));
+
+    await act(async () => result.current.completeProfileType({ trains: false }));
+
+    expect(setOnboardingStep).toHaveBeenCalledWith('about_you', 'not_applicable');
+    expect(setOnboardingStep).not.toHaveBeenCalledWith('profile_type', 'complete');
+    expect(client.getQueryData<{ trains: boolean | null }>(QUERY_KEYS.user.onboardingStatus())?.trains).toBe(false);
+    expect(getOnboardingStatus).toHaveBeenCalledTimes(1);
+  });
+
   it('caches `trains: true` for a coach who trains too, with no athlete step waived', async () => {
     getOnboardingStatus.mockResolvedValue(NEW_COACH);
     setOnboardingStep.mockResolvedValue(undefined);

@@ -442,9 +442,11 @@ pub async fn record_steps<R>(
 where
     R: UserOnboardingRepository + ?Sized,
 {
-    repo.set_onboarding_step(user_id, STEP_PROFILE_TYPE, persona_status, None, tenant_id)
-        .await?;
+    // The PAR-Q row first: it carries a coach-only answer, so a read between
+    // the two finds no role or `trains: false`, never `true` (carnet#2060).
     repo.set_onboarding_step(user_id, STEP_PARQ, parq_status, None, tenant_id)
+        .await?;
+    repo.set_onboarding_step(user_id, STEP_PROFILE_TYPE, persona_status, None, tenant_id)
         .await
 }
 
