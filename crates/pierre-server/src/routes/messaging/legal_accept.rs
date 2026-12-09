@@ -181,34 +181,47 @@ pub(super) async fn legal_accept_submit(
             },
         );
     }
-    if let Err(e) = burn_link(&resources, &form.token).await {
+    let state =
+        spend_and_record(&resources, user.id, &form.token, &input, status.outstanding).await;
+    render(strings, Some(&locale), &state)
+}
+
+/// Spend the link and record the acceptance from `messaging_page`: the done
+/// page, or the error the athlete sees.
+async fn spend_and_record(
+    resources: &ServerContext,
+    user_id: Uuid,
+    token: &str,
+    input: &LegalAcceptanceInput,
+    outstanding: bool,
+) -> PageState<'static> {
+    if let Err(e) = burn_link(resources, token).await {
         // A second post of the same page: done when the first one recorded.
-        warn!(user_id = %user.id, "Terms link reused: {e}");
-        let state = if status.outstanding {
+        warn!(user_id = %user_id, "Terms link reused: {e}");
+        return if outstanding {
             PageState::Error(KEY_HOSTED_ERROR_LINK_ALREADY_OPENED)
         } else {
             PageState::Done
         };
-        return render(strings, Some(&locale), &state);
     }
-    if let Err(e) = record_legal_acceptance(
-        repos,
-        user.id,
-        &input,
+    match record_legal_acceptance(
+        &resources.common.repos,
+        user_id,
+        input,
         LegalAcceptanceSource::MessagingPage,
         LegalAcceptanceSurface::Messaging,
     )
     .await
     {
-        error!(user_id = %user.id, "Terms acceptance on the messaging page not recorded: {e}");
-        return render(
-            strings,
-            Some(&locale),
-            &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK),
-        );
+        Ok(_) => {
+            info!(user_id = %user_id, "Legal acceptance recorded on the messaging page");
+            PageState::Done
+        }
+        Err(e) => {
+            error!(user_id = %user_id, "Terms acceptance on the messaging page not recorded: {e}");
+            PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK)
+        }
     }
-    info!(user_id = %user.id, "Legal acceptance recorded on the messaging page");
-    render(strings, Some(&locale), &PageState::Done)
 }
 
 /// The account a valid Terms link-token names; `None` for a token that does

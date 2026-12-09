@@ -210,7 +210,7 @@ async fn handle_connect_code(
                 err: &e,
             })
             .await;
-            reply.recipient_id = reply_recipient(Some(chat_id), &message.sender_id).to_owned();
+            reply_recipient(Some(chat_id), &message.sender_id).clone_into(&mut reply.recipient_id);
             return reply;
         }
         Err(e) => {
