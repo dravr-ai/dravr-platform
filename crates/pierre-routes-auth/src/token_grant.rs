@@ -88,16 +88,12 @@ pub(crate) async fn handle_oauth2_token(
         Ok(form) => form,
         Err(rejection) => {
             debug!(%rejection, "OAuth2 token request rejected: malformed form body");
-            let error_response = OAuth2ErrorResponse {
-                error: "invalid_request".to_owned(),
-                error_description: Some(
-                    "The request is missing a required parameter or is otherwise malformed. \
-                     Expected form fields: grant_type, then client_id, code, redirect_uri \
-                     and code_verifier, or refresh_token."
-                        .to_owned(),
-                ),
-            };
-            return Ok((StatusCode::BAD_REQUEST, Json(error_response)).into_response());
+            return Ok(oauth2_error(
+                "invalid_request",
+                "The request is missing a required parameter or is otherwise malformed. \
+                 Expected form fields: grant_type, then client_id, code, redirect_uri \
+                 and code_verifier, or refresh_token.",
+            ));
         }
     };
     Span::current().record("grant_type", field::display(&request.grant_type));
@@ -184,20 +180,20 @@ pub(crate) async fn handle_oauth2_token(
                 Err(e) => Err(e),
                 Ok(response) => {
                     record_signed_in_user(&response);
-                    let refresh_token = match session_family {
-                        Some(family_id) => Some(SecretString::from(
-                            auth_service
-                                .issue_refresh_token(
-                                    redeemed.user_id,
-                                    response.user.tenant_id.clone(),
-                                    redeemed.client_id,
-                                    family_id,
-                                )
-                                .await?,
-                        )),
-                        None => None,
-                    };
-                    Ok((response, refresh_token))
+                    // A refresh token that cannot be stored fails the grant
+                    // with the same RFC 6749 body as every other failure.
+                    match session_family {
+                        Some(family_id) => auth_service
+                            .issue_refresh_token(
+                                redeemed.user_id,
+                                response.user.tenant_id.clone(),
+                                redeemed.client_id,
+                                family_id,
+                            )
+                            .await
+                            .map(|token| (response, Some(SecretString::from(token)))),
+                        None => Ok((response, None)),
+                    }
                 }
             }
         }
@@ -381,6 +377,7 @@ fn refused_evidence(refusal: &OAuth2Error) -> Response {
     let body = OAuth2ErrorResponse {
         error: refusal.error.clone(),
         error_description: refusal.error_description.clone(),
+        reason: None,
     };
     (refusal.http_status(), Json(body)).into_response()
 }
@@ -396,6 +393,7 @@ fn refused_code(refusal: &OAuth2Error) -> Response {
     let body = OAuth2ErrorResponse {
         error: refusal.error.clone(),
         error_description: refusal.error_description.clone(),
+        reason: None,
     };
     (status, Json(body)).into_response()
 }

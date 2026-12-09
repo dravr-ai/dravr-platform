@@ -27,7 +27,7 @@ use pierre_config::environment::{
     AppBehaviorConfig, BackupConfig, DatabaseConfig, DatabaseUrl, Environment, SecurityConfig,
     SecurityHeadersConfig, ServerConfig,
 };
-use pierre_core::models::{Tenant, TenantId, User};
+use pierre_core::models::{Tenant, TenantId, User, UserStatus};
 use pierre_database::backends::factory::DatabaseBackend;
 use pierre_mcp_server::mcp::resources::{ServerContext, ServerContextOptions};
 use pierre_routes_auth::AuthRoutes;
@@ -691,6 +691,64 @@ async fn test_refresh_grant_with_unknown_token_is_invalid_grant() {
 
     assert_eq!(status, 400);
     assert_eq!(body["error"].as_str(), Some("invalid_grant"));
+    // A dead token is not an account refusal: no reason, not even a null one.
+    assert!(body.get("reason").is_none(), "{body}");
+}
+
+/// Set the account's status as an admin would.
+async fn set_status(setup: &AuthTestSetup, user_id: Uuid, status: UserStatus) {
+    setup
+        .resources
+        .agent
+        .database
+        .repositories()
+        .users
+        .update_status(user_id, status, None)
+        .await
+        .expect("status updates");
+}
+
+#[tokio::test]
+async fn test_refresh_grant_for_a_suspended_account_is_access_denied_and_keeps_the_token() {
+    let setup = AuthTestSetup::new().await.expect("Setup failed");
+    let (user_id, user) = common::create_test_user(&setup.resources.agent.database)
+        .await
+        .expect("Failed to create test user");
+    let login = login_with_offline_access(&setup, &user.email).await;
+    let refresh_token = login["refresh_token"].as_str().unwrap().to_owned();
+
+    set_status(&setup, user_id, UserStatus::Suspended).await;
+    let (status, body) = exchange(&setup, &refresh_token).await;
+
+    // The RFC 6749 error a standard client understands, and the reason the
+    // app switches on: a suspension, not an ended sign-in.
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"].as_str(), Some("access_denied"), "{body}");
+    assert_eq!(body["reason"].as_str(), Some("account_suspended"), "{body}");
+
+    // Lifted, the same token exchanges: the refusal kept the sign-in.
+    set_status(&setup, user_id, UserStatus::Active).await;
+    let (status, body) = exchange(&setup, &refresh_token).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body["refresh_token"].is_string(), "{body}");
+}
+
+#[tokio::test]
+async fn test_refresh_grant_for_a_pending_account_extends_the_session() {
+    let setup = AuthTestSetup::new().await.expect("Setup failed");
+    let (user_id, user) = common::create_test_user(&setup.resources.agent.database)
+        .await
+        .expect("Failed to create test user");
+    let login = login_with_offline_access(&setup, &user.email).await;
+    let refresh_token = login["refresh_token"].as_str().unwrap().to_owned();
+
+    set_status(&setup, user_id, UserStatus::Pending).await;
+    let (status, body) = exchange(&setup, &refresh_token).await;
+
+    // A pending account is never refused here: the app keeps its session to
+    // show the approval it awaits.
+    assert_eq!(status, 200, "{body}");
+    assert!(body["access_token"].is_string(), "{body}");
 }
 
 #[tokio::test]

@@ -586,6 +586,30 @@ pub struct OAuth2ErrorResponse {
     /// Human-readable description of the error
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_description: Option<String>,
+    /// Why an `access_denied` refused the account, for a client to act on
+    /// without reading `error_description` (Pierre extension, allowed per
+    /// RFC 6749 Section 5.2). Absent on every other error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<AccessDeniedReason>,
+}
+
+/// The account state an `access_denied` token response refused.
+///
+/// `error` stays the RFC 6749 value a standard client understands; this tells
+/// Dravr's own apps which refusal it was, so a suspended account is not
+/// signed out as if its sign-in had ended. The first-party token endpoint
+/// refuses a suspended account; a pending one signs in and refreshes, so the
+/// app can show the approval it awaits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessDeniedReason {
+    /// The account is suspended. The refresh token is kept, and it exchanges
+    /// again once the suspension is lifted.
+    AccountSuspended,
+    /// The account awaits an admin's approval.
+    AccountPending,
+    /// The account is not permitted this grant.
+    PermissionDenied,
 }
 
 /// OAuth authorization response for provider auth URLs
