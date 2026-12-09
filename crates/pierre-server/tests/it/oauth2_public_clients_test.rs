@@ -469,6 +469,83 @@ async fn a_document_asking_for_a_shared_secret_is_refused() {
     assert_eq!(error.error, "invalid_client");
 }
 
+/// A document shaped like the one from `ChatGPT`: it prefers `private_key_jwt` and lists
+/// `none` beside it, and this server advertises `none`, so the method both
+/// sides share is `none`.
+fn document_preferring_private_key_jwt(url: &str, methods: &Value) -> Value {
+    let mut body = document(url, REDIRECT);
+    body["token_endpoint_auth_method"] = json!("private_key_jwt");
+    body["token_endpoint_auth_methods_supported"] = methods.clone();
+    body["token_endpoint_auth_signing_alg"] = json!("RS256");
+    body["jwks_uri"] = json!("https://client.example/oauth/jwks.json");
+    body
+}
+
+#[tokio::test]
+async fn a_document_listing_none_beside_private_key_jwt_runs_the_flow_without_a_secret() {
+    let url = document_url();
+    let body = document_preferring_private_key_jwt(&url, &json!(["none", "private_key_jwt"]));
+    let env = env_with(Arc::new(StaticFetcher::serving(&body))).await;
+    let user = athlete(&env.database, "cimd-chatgpt@example.com").await;
+
+    let code = env
+        .server
+        .authorize(
+            authorize_request(&url, REDIRECT, Some("fitness:read")),
+            Some(user.id),
+            None,
+        )
+        .await
+        .unwrap()
+        .code;
+    let stored = env
+        .database
+        .repositories()
+        .oauth2_server
+        .get_client(&url)
+        .await
+        .unwrap()
+        .expect("the document became a client row");
+    assert!(
+        stored.client_secret_hash.is_empty(),
+        "a document listing none is a public client"
+    );
+
+    let token = env
+        .server
+        .token(exchange(&url, "", code, REDIRECT))
+        .await
+        .unwrap();
+    assert_eq!(token.scope.as_deref(), Some("fitness:read"));
+    let rotated = env
+        .server
+        .token(refresh(&url, "", token.refresh_token.unwrap()))
+        .await
+        .unwrap();
+    assert!(rotated.refresh_token.is_some());
+}
+
+#[tokio::test]
+async fn a_document_listing_only_private_key_jwt_is_refused() {
+    let url = document_url();
+    let body = document_preferring_private_key_jwt(&url, &json!(["private_key_jwt"]));
+    let env = env_with(Arc::new(StaticFetcher::serving(&body))).await;
+    let AuthorizeRejection::ShownToUser(error) =
+        rejection_of(&env, authorize_request(&url, REDIRECT, None)).await
+    else {
+        panic!("shown to the user");
+    };
+    assert_eq!(error.error, "invalid_client");
+    assert!(env
+        .database
+        .repositories()
+        .oauth2_server
+        .get_client(&url)
+        .await
+        .unwrap()
+        .is_none());
+}
+
 #[tokio::test]
 async fn a_request_is_checked_against_the_documents_redirect_uris() {
     let url = document_url();

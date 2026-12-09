@@ -289,7 +289,31 @@ struct MetadataDocument {
     response_types: Option<Vec<String>>,
     #[serde(rename = "token_endpoint_auth_method")]
     auth_method: Option<String>,
+    /// Every method the client can use, a field the document from `ChatGPT` carries
+    /// beside its preferred one. The client picks from the methods both sides
+    /// support (developers.openai.com/apps-sdk/build/auth), so a `none` here
+    /// means it can connect to this server as a public client.
+    #[serde(rename = "token_endpoint_auth_methods_supported")]
+    auth_methods_supported: Option<Vec<String>>,
     scope: Option<String>,
+}
+
+impl MetadataDocument {
+    /// Whether the client can authenticate with `none`, the only method a
+    /// metadata document may use here: a URL names no secret anyone could
+    /// keep. A document that lists the methods it supports can when `none` is
+    /// among them, whatever it prefers; a document without that list can when
+    /// its preferred method is `none` or absent.
+    fn can_be_public(&self) -> bool {
+        self.auth_methods_supported.as_ref().map_or_else(
+            || {
+                self.auth_method
+                    .as_deref()
+                    .is_none_or(|method| method == "none")
+            },
+            |methods| methods.iter().any(|method| method == "none"),
+        )
+    }
 }
 
 /// Validate fetched `body` as the document `url` serves, and build the public
@@ -307,15 +331,9 @@ pub fn client_from_document(
     if document.client_id != url {
         return Err(CimdError::ClientIdMismatch);
     }
-    // A URL names no secret anyone could keep: only `none` is a method a
-    // metadata document may use.
-    if document
-        .auth_method
-        .as_deref()
-        .is_some_and(|method| method != "none")
-    {
+    if !document.can_be_public() {
         return Err(CimdError::Invalid(
-            "token_endpoint_auth_method must be none".to_owned(),
+            "the client cannot use token_endpoint_auth_method none".to_owned(),
         ));
     }
     check_redirect_uris(&document.redirect_uris)?;
@@ -778,6 +796,56 @@ mod tests {
             client.redirect_uris,
             ["https://claude.ai/api/mcp/auth_callback"]
         );
+    }
+
+    #[test]
+    fn chatgpts_published_document_is_accepted_as_a_public_client() {
+        // Verbatim from https://chatgpt.com/oauth/client.json on 2026-12-09.
+        // It prefers private_key_jwt but lists none, the one method this
+        // server and ChatGPT share, so ChatGPT connects as a public client.
+        let url = "https://chatgpt.com/oauth/client.json";
+        let body = br#"{"client_id":"https://chatgpt.com/oauth/client.json","client_uri":"https://chatgpt.com/","redirect_uris":["https://chatgpt.com/connector_platform_oauth_redirect"],"client_name":"ChatGPT","logo_uri":"https://persistent.oaistatic.com/sonic/misc/openai-logo.png","token_endpoint_auth_method":"private_key_jwt","token_endpoint_auth_methods_supported":["none","private_key_jwt"],"grant_types":["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:jwt-bearer"],"response_types":["code"],"token_endpoint_auth_signing_alg":"RS256","jwks_uri":"https://chatgpt.com/oauth/jwks.json"}"#;
+
+        let client = client_from_document(url, body, Timestamp::now()).expect("ChatGPT's document");
+
+        assert_eq!(
+            client.client_secret_hash, PUBLIC_CLIENT_SECRET_HASH,
+            "bug: a metadata document must become a public client, never one with a secret"
+        );
+        assert_eq!(
+            client.grant_types,
+            ["authorization_code", "refresh_token"],
+            "bug: the row keeps only the grants this server offers a public client"
+        );
+        assert_eq!(
+            client.redirect_uris,
+            ["https://chatgpt.com/connector_platform_oauth_redirect"],
+            "bug: the row keeps the redirect the document names"
+        );
+    }
+
+    #[test]
+    fn a_document_that_cannot_use_none_is_refused_whatever_else_it_lists() {
+        for preferred in [
+            r#","token_endpoint_auth_method":"private_key_jwt""#,
+            r#","token_endpoint_auth_method":"none""#,
+            "",
+        ] {
+            for methods in [
+                r#"["private_key_jwt"]"#,
+                r#"["client_secret_basic","private_key_jwt"]"#,
+                "[]",
+            ] {
+                let body = document(
+                    URL,
+                    &format!(r#"{preferred},"token_endpoint_auth_methods_supported":{methods}"#),
+                );
+                assert!(
+                    matches!(built(&body), Err(CimdError::Invalid(_))),
+                    "bug: a document preferring [{preferred}] and listing {methods} without none was accepted"
+                );
+            }
+        }
     }
 
     #[test]

@@ -1466,7 +1466,7 @@ export interface SaveTrainingPlanParams {
   /** Originating conversation ID for provenance. */
   conversation_id?: string;
 
-  /** True stops the athlete's profile walk to save this plan. Set it only after a save was refused for the walk and the athlete agreed, in their next message, to stop it. */
+  /** True stops the athlete's profile walk so this plan saves; it answers a save the walk refused, once the athlete agreed to stop the walk. */
   end_walk?: boolean;
 
   /** Existing pillar Goal fact this plan serves, when known. */

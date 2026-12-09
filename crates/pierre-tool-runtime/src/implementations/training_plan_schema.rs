@@ -63,8 +63,8 @@ pub(super) fn end_walk_prop() -> PropertySchema {
     PropertySchema {
         property_type: "boolean".to_owned(),
         description: Some(
-            "True stops the athlete's profile walk to save this plan. Set it only after a save \
-             was refused for the walk and the athlete agreed, in their next message, to stop it."
+            "True stops the athlete's profile walk so this plan saves; it answers a save the walk \
+             refused, once the athlete agreed to stop the walk."
                 .to_owned(),
         ),
         ..Default::default()

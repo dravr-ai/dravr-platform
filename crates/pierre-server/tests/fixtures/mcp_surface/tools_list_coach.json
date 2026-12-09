@@ -31249,7 +31249,7 @@
             "type": "string"
           },
           "end_walk": {
-            "description": "True stops the athlete's profile walk to save this plan. Set it only after a save was refused for the walk and the athlete agreed, in their next message, to stop it.",
+            "description": "True stops the athlete's profile walk so this plan saves; it answers a save the walk refused, once the athlete agreed to stop the walk.",
             "type": "boolean"
           },
           "goal_fact_id": {
@@ -32668,7 +32668,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:690df49977a509f75e950a168ebb2e636c10d0ce3bc1b5e79d89e1b2f3bf7bb3"
+          "def_hash": "sha256:9b1a06b30be6f9612d8b3c4234e9a28146d7e62e54880836f7b6d3576621736c"
         }
       }
     },
