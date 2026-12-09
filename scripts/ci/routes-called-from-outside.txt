@@ -53,6 +53,7 @@
 # --- Callbacks, links and pages this server hands out for someone else to open
 /api/messaging/link/callback/{channel}  The messaging platform's OAuth redirect: the redirect_uri the link flow sends
 /messaging/link/{code}                  The athlete's browser: the link the bot sends in a channel to link an account
+/messaging/legal-accept                 The athlete's browser: the Terms card's /r/ link, then the page's own form post
 /r/{code}                               The athlete's browser: short links in outbound messages
 /api/viz/{token}                        Messaging platforms: the chart image URL a channel reply carries
 /providers/signin                       The athlete's browser: the hosted sign-in link the server sends
