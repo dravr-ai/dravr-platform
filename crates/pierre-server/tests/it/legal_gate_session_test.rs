@@ -40,6 +40,7 @@ use pierre_core::models::{LegalRequirement, UserStatus, LEGAL_ACCEPTANCE_ACTION}
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::auth::McpAuthMiddleware;
+use pierre_test_support::account::accept_current_terms;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -173,7 +174,7 @@ async fn an_owing_session_is_refused_with_where_to_accept_and_kept() {
     }
 
     // Once accepted, the same session is served.
-    pierre_test_support::account::accept_current_terms(&resources.common.repos, athlete.user.id)
+    accept_current_terms(&resources.common.repos, athlete.user.id)
         .await
         .unwrap();
     for presented in [Presented::Bearer, Presented::Cookie] {
