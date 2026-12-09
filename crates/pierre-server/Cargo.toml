@@ -474,6 +474,7 @@ workspace = true
 [package.metadata.cargo-shear]
 ignored-paths = [
     "tests/helpers/injection_corpus.rs",
+    "tests/helpers/legal_gate.rs",
     "tests/helpers/live_incident_corpus.rs",
     "tests/helpers/messaging_fixtures.rs",
     "tests/helpers/recording_post.rs",
