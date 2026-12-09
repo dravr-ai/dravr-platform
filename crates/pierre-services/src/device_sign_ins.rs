@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
-use pierre_auth::user_status::enforce_user_status;
+use pierre_auth::user_status;
 use pierre_core::errors::AppResult;
 use pierre_database::RepositoryRegistry;
 use pierre_notifications::DeviceSignIns;
@@ -67,6 +67,8 @@ impl DeviceSignIns for SessionFamilies {
             .users
             .get_global(user_id)
             .await?
-            .is_some_and(|user| user.is_active && enforce_user_status(user.user_status).is_ok()))
+            .is_some_and(|user| {
+                user.is_active && user_status::enforce_user_status(user.user_status).is_ok()
+            }))
     }
 }

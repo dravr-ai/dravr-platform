@@ -989,10 +989,11 @@ impl NotificationService {
     /// accepted.
     ///
     /// Best-effort, as a sink is: the row is stored and listed whatever this
-    /// does. An account that is not open (suspended, say) is not pushed and
-    /// keeps its devices. Only active devices that allow alerts are read; one whose
-    /// sign-in has ended is deactivated and not sent to, one whose sign-in
-    /// cannot be read is skipped and kept.
+    /// does. An account that is not open (suspended, say) is checked first:
+    /// it is not pushed, and none of its devices is read or deactivated. Only
+    /// active devices that allow alerts are read; one whose sign-in has ended
+    /// is deactivated and not sent to, one whose sign-in cannot be read is
+    /// skipped and kept.
     async fn push(
         &self,
         apns: &Apns,
@@ -1001,8 +1002,11 @@ impl NotificationService {
         push: &PushOptions,
     ) -> usize {
         let user_id = request.user_id;
+        if !account_open(apns, user_id, notification_id).await {
+            return 0;
+        }
         let live = self.live_devices(apns, request).await;
-        if live.is_empty() || !account_open(apns, user_id, notification_id).await {
+        if live.is_empty() {
             return 0;
         }
         match self

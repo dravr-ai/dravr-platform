@@ -23,11 +23,15 @@ mod notification_apns_push_tests {
     use dravr_tronc::testkit::{FakeApns, FakeApnsRequest};
     use pierre_auth::oauth2_server::first_party::{MOBILE_BUNDLE_ID, MOBILE_TEAM_ID};
     use pierre_core::errors::AppResult;
-    use pierre_core::models::{DoorReach, DoorTopic, NotificationRoom};
+    use pierre_core::models::{
+        DoorReach, DoorTopic, NotificationRoom, SessionRefreshToken, User, UserStatus,
+    };
     use pierre_core::transport::TransportPolicy;
     use pierre_database::backends::factory::{Database, DatabaseBackend};
+    use pierre_database::RepositoryRegistry;
     use pierre_notifications::events::{
-        AGENT_MESSAGE_PREVIEW_PARAM, AGENT_MESSAGE_PREVIEW_TITLE_PARAM,
+        AGENT_MESSAGE_PREVIEW_PARAM, AGENT_MESSAGE_PREVIEW_TITLE_PARAM, DATA_ACCESS_COMPANY_PARAM,
+        DATA_ACCESS_DUE_ON_PARAM, DATA_ACCESS_REFERENCE_PARAM, PROPOSAL_SESSION_PARAM,
     };
     use pierre_notifications::models::{NotificationCategory, RegisterApnsDevice};
     use pierre_notifications::triggers::{
@@ -39,7 +43,9 @@ mod notification_apns_push_tests {
         NotificationEvent, NotificationLocalizer, NotificationService, NotificationText, PushTier,
         TenantId,
     };
+    use pierre_services::device_sign_ins::SessionFamilies;
     use pierre_test_support::db::create_test_db;
+    use pierre_test_support::server::create_test_user;
     use ring::rand::SystemRandom;
     use ring::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
     use serde_json::json;
@@ -202,6 +208,7 @@ mod notification_apns_push_tests {
         service: Arc<NotificationService>,
         door: Arc<Door>,
         chat: Arc<Chat>,
+        repos: Arc<RepositoryRegistry>,
         user_id: Uuid,
         tenant_id: TenantId,
     }
@@ -241,6 +248,7 @@ mod notification_apns_push_tests {
                 service: Arc::new(service),
                 door,
                 chat,
+                repos: Arc::clone(db.repositories()),
                 user_id,
                 tenant_id,
             }
@@ -742,18 +750,20 @@ mod notification_apns_push_tests {
         assert_eq!(
             devices.first().map(|device| device.grant_id.as_str()),
             Some(LIVE),
-            "the row holds the new sign-in"
+            "bug: the row no longer holds the new sign-in"
         );
     }
 
-    /// A suspended account is not pushed and keeps its phones, so lifting
-    /// the suspension restores the push with no new registration.
+    /// A suspended account is not pushed and keeps its phones, even one whose
+    /// sign-in ended (its devices are not read at all), so lifting the
+    /// suspension restores the push with no new registration.
     #[tokio::test]
     async fn a_suspended_account_is_skipped_and_keeps_its_phones() {
         let families = Arc::new(Families::default());
         let shared = Arc::clone(&families);
         let pushing = Pushing::signing_in(BOTH, move |_, _, _| shared).await;
         pushing.register("phone", true, LIVE).await;
+        pushing.register("signed-out-phone", true, ENDED).await;
 
         families.suspended.store(true, Ordering::SeqCst);
         let held = pushing
@@ -768,8 +778,8 @@ mod notification_apns_push_tests {
         );
         assert_eq!(
             pushing.active().await,
-            BTreeSet::from(["phone".to_owned()]),
-            "bug: suspension turned the phone off"
+            BTreeSet::from(["phone".to_owned(), "signed-out-phone".to_owned()]),
+            "bug: a push to a suspended account read or turned off its phones"
         );
 
         families.suspended.store(false, Ordering::SeqCst);
@@ -784,9 +794,119 @@ mod notification_apns_push_tests {
         );
     }
 
-    /// A record, an improvement, a missed watch and a link notice push their
-    /// generic lock-screen words, never the record's numbers or anyone's
-    /// name; the stored row keeps the full words for the app.
+    /// The server's own sign-ins reader opens only an account that exists,
+    /// is active and is in good standing: a suspended, pending or
+    /// deactivated account, or one that is gone, is not pushed.
+    #[tokio::test]
+    async fn the_server_sign_ins_open_only_an_account_in_good_standing() {
+        let db = create_test_db().await.unwrap();
+        let repos = Arc::clone(db.repositories());
+        let families = SessionFamilies::new(Arc::clone(&repos));
+        let account = |email: &str, status: UserStatus, is_active: bool| {
+            let mut user = create_test_user(email, None);
+            user.user_status = status;
+            user.is_active = is_active;
+            user
+        };
+        let cases = [
+            ("open@example.com", UserStatus::Active, true, true),
+            ("suspended@example.com", UserStatus::Suspended, true, false),
+            ("pending@example.com", UserStatus::Pending, true, false),
+            ("deactivated@example.com", UserStatus::Active, false, false),
+        ];
+        for (email, status, is_active, open) in cases {
+            let user = account(email, status, is_active);
+            repos.users.create(&user).await.unwrap();
+            assert_eq!(
+                families.account_open(user.id).await.unwrap(),
+                open,
+                "bug: {email} ({status:?}, is_active {is_active}) read as open {}",
+                !open
+            );
+        }
+        assert!(
+            !families.account_open(Uuid::new_v4()).await.unwrap(),
+            "bug: an account that does not exist read as open"
+        );
+    }
+
+    /// Through the server's own sign-ins reader, a suspended account's phone
+    /// is not pushed and stays registered, and lifting the suspension pushes
+    /// it again under the sign-in it never lost.
+    #[tokio::test]
+    async fn a_suspended_account_is_held_back_by_the_server_sign_ins() {
+        let pushing = Pushing::signing_in(BOTH, |db, _, _| {
+            Arc::new(SessionFamilies::new(Arc::clone(db.repositories())))
+        })
+        .await;
+        let user = User {
+            id: pushing.user_id,
+            ..create_test_user("suspended_push@example.com", None)
+        };
+        pushing.repos.users.create(&user).await.unwrap();
+        let now = Timestamp::now();
+        pushing
+            .repos
+            .session_refresh_tokens
+            .store_token(
+                "phone-refresh-token",
+                &SessionRefreshToken {
+                    family_id: LIVE.to_owned(),
+                    user_id: user.id,
+                    tenant_id: None,
+                    client_id: None,
+                    created_at: now,
+                    expires_at: now + Elapsed::days(30),
+                },
+            )
+            .await
+            .unwrap();
+        pushing.register("phone", true, LIVE).await;
+
+        pushing
+            .repos
+            .users
+            .update_status(user.id, UserStatus::Suspended, None)
+            .await
+            .unwrap();
+        let held = pushing
+            .service
+            .dispatch_event(&coach_event(&pushing), PushTier::P1)
+            .await
+            .unwrap();
+        assert_eq!(held.devices, 0, "bug: a suspended account was pushed");
+        assert!(
+            pushing.requests().is_empty(),
+            "bug: a suspended account reached APNs"
+        );
+        assert_eq!(
+            pushing.active().await,
+            BTreeSet::from(["phone".to_owned()]),
+            "bug: suspension turned the phone off"
+        );
+
+        pushing
+            .repos
+            .users
+            .update_status(user.id, UserStatus::Active, None)
+            .await
+            .unwrap();
+        let pushed = pushing
+            .service
+            .dispatch_event(&coach_event(&pushing), PushTier::P1)
+            .await
+            .unwrap();
+        assert_eq!(
+            pushed.devices, 1,
+            "bug: lifting the suspension did not restore the push"
+        );
+    }
+
+    /// A record, an improvement, a missed watch, a link notice, a coach's
+    /// plan, threshold and proposal notices and a data-request reminder push
+    /// their generic lock-screen words, never the record's numbers or
+    /// anyone's name, a company's included; the stored row keeps the full
+    /// words for the app.
     #[tokio::test]
     async fn numbers_and_names_stay_off_the_lock_screen() {
         let cases = [
@@ -822,6 +942,42 @@ mod notification_apns_push_tests {
                 NotificationEvent::DelegationOffCoachRoster,
                 json!({ "coach_name": "SENTINEL Ada", "group_name": "G", "platform_name": "Garmin" }),
             ),
+            (
+                NotificationEvent::CoachPlanPublished,
+                json!({ "coach_name": "SENTINEL Ada", "race_name": "Boston" }),
+            ),
+            (
+                NotificationEvent::CoachPlanPushed,
+                json!({ "coach_name": "SENTINEL Ada", "provider_name": "Garmin" }),
+            ),
+            (
+                NotificationEvent::CoachPhysiologySet,
+                json!({ "coach_name": "SENTINEL Ada", "anchor": "ftp" }),
+            ),
+            (
+                NotificationEvent::PlanProposalApproved,
+                json!({ "coach_name": "SENTINEL Ada", PROPOSAL_SESSION_PARAM: "Tempo" }),
+            ),
+            (
+                NotificationEvent::PlanProposalCoachSilent,
+                json!({ "coach_name": "SENTINEL Ada" }),
+            ),
+            (
+                NotificationEvent::DataAccessRequestDueSoon,
+                json!({
+                    DATA_ACCESS_COMPANY_PARAM: "SENTINEL Corp",
+                    DATA_ACCESS_REFERENCE_PARAM: "REF-1",
+                    DATA_ACCESS_DUE_ON_PARAM: "2026-12-20",
+                }),
+            ),
+            (
+                NotificationEvent::DataAccessRequestOverdue,
+                json!({
+                    DATA_ACCESS_COMPANY_PARAM: "SENTINEL Corp",
+                    DATA_ACCESS_REFERENCE_PARAM: "REF-1",
+                    DATA_ACCESS_DUE_ON_PARAM: "2026-12-01",
+                }),
+            ),
         ];
         for (event, params) in cases {
             let pushing = Pushing::new(BOTH).await;
@@ -847,8 +1003,14 @@ mod notification_apns_push_tests {
                 .lock_screen_keys()
                 .unwrap_or_else(|| panic!("bug: {event:?} has no lock-screen words"));
             let alert = &requests[0].body["aps"]["alert"];
-            assert_eq!(alert["title"], title, "{event:?}");
-            assert_eq!(alert["body"], body, "{event:?}");
+            assert_eq!(
+                alert["title"], title,
+                "bug: {event:?} pushed other lock-screen words"
+            );
+            assert_eq!(
+                alert["body"], body,
+                "bug: {event:?} pushed other lock-screen words"
+            );
             let (rows, _, _) = pushing
                 .service
                 .list_notifications(pushing.user_id, pushing.tenant_id, 10, 0, None, false)

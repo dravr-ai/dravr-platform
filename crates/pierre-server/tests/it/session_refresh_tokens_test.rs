@@ -82,7 +82,7 @@ async fn exchange_returns_the_record_once() {
             .await
             .unwrap()
             .is_none(),
-        "a refused exchange stored a successor"
+        "bug: a refused exchange stored a successor"
     );
     assert_eq!(
         repos
@@ -92,7 +92,7 @@ async fn exchange_returns_the_record_once() {
             .unwrap()
             .map(|live| live.family_id),
         Some("family-1".to_owned()),
-        "the successor is live in the same family"
+        "bug: the successor is not live in the presented token's family"
     );
 }
 

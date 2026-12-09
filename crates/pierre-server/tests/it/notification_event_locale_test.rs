@@ -23,14 +23,15 @@ mod notification_event_locale_tests {
     use pierre_database::backends::factory::DatabaseBackend;
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_notifications::events::{event_params, PARAMS_DATA_KEY};
+    use pierre_notifications::models::NotificationCategory;
     use pierre_notifications::models::TransportPolicy as PushTransportPolicy;
     use pierre_notifications::{
-        triggers as notification_triggers, NotificationEvent, NotificationService,
-        TenantId as CommereTenantId,
+        triggers as notification_triggers, EventDispatch, NotificationEvent, NotificationLocalizer,
+        NotificationService, TenantId as CommereTenantId,
     };
     use pierre_routes_groups::NotificationRoutes;
     use pierre_services::notification_localizer::UserLocaleNotificationLocalizer;
-    use serde_json::Value;
+    use serde_json::{json, Value};
     use std::sync::Arc;
     use std::time::Duration;
     use tokio::time::sleep;
@@ -238,7 +239,7 @@ mod notification_event_locale_tests {
     /// feed shows the text it was stored with rather than an empty sentence.
     #[tokio::test]
     async fn a_row_without_parameters_keeps_its_stored_text() {
-        use pierre_notifications::models::{CreateNotificationParams, NotificationCategory};
+        use pierre_notifications::models::CreateNotificationParams;
 
         let resources = create_test_server_resources().await.unwrap();
         let (user, token) = create_test_tenant(&resources, "event_legacy@example.com")
@@ -410,9 +411,11 @@ mod notification_event_locale_tests {
 
     /// What a lock screen shows reads generic in each of the five languages
     /// (carnet#1857): the check-in names nothing of sleep, recovery or
-    /// health, and the words a record, an improvement, a missed watch or a
-    /// link notice push in place of their own carry no slot to fill, no
-    /// number and no health word.
+    /// health, and the words a record, an improvement, a missed watch, a link
+    /// notice, a coach's plan, threshold or proposal notice and a
+    /// data-request reminder push in place of their own carry no slot to
+    /// fill (so no one's name and no company's), no number and no health
+    /// word — while the full title they replace does name someone.
     #[tokio::test]
     async fn the_lock_screen_words_read_generic_in_every_language() {
         let resources = create_test_server_resources().await.unwrap();
@@ -444,7 +447,61 @@ mod notification_event_locale_tests {
             NotificationEvent::DelegationDeclined,
             NotificationEvent::DelegationOffRoster,
             NotificationEvent::DelegationOffCoachRoster,
+            NotificationEvent::CoachPlanPublished,
+            NotificationEvent::CoachPlanPushed,
+            NotificationEvent::CoachPhysiologySet,
+            NotificationEvent::PlanProposalApproved,
+            NotificationEvent::PlanProposalCoachSilent,
+            NotificationEvent::DataAccessRequestDueSoon,
+            NotificationEvent::DataAccessRequestOverdue,
         ];
+        // The events whose own words name a person or a company in their
+        // `{0}` slot: their lock words are what keeps that name off the lock
+        // screen.
+        let named = [
+            NotificationEvent::WatchPushFailedCoach,
+            NotificationEvent::DelegationProposed,
+            NotificationEvent::DelegationConfirmed,
+            NotificationEvent::DelegationDeclined,
+            NotificationEvent::DelegationOffRoster,
+            NotificationEvent::DelegationOffCoachRoster,
+            NotificationEvent::CoachPlanPublished,
+            NotificationEvent::CoachPlanPushed,
+            NotificationEvent::CoachPhysiologySet,
+            NotificationEvent::PlanProposalApproved,
+            NotificationEvent::PlanProposalCoachSilent,
+            NotificationEvent::DataAccessRequestDueSoon,
+            NotificationEvent::DataAccessRequestOverdue,
+        ];
+        for locale in ["en", "fr", "es", "de", "pt"] {
+            for event in named {
+                let own: Vec<String> = [event.title_key(), event.body_key()]
+                    .into_iter()
+                    .map(|key| {
+                        strings
+                            .get_exact(key, locale)
+                            .unwrap_or_else(|| panic!("bug: {key} has no {locale} text"))
+                    })
+                    .collect();
+                assert!(
+                    own.iter().any(|text| text.contains("{0}")),
+                    "bug: {event:?}'s own {locale} words no longer name anyone, so this test \
+                     no longer proves its lock words hide a name: {own:?}"
+                );
+                let lock_keys = event.lock_screen_keys().unwrap_or_else(|| {
+                    panic!("bug: {event:?} pushes its own named title to a lock screen")
+                });
+                for key in <[&str; 2]>::from(lock_keys) {
+                    let text = strings
+                        .get_exact(key, locale)
+                        .unwrap_or_else(|| panic!("bug: {key} has no {locale} text"));
+                    assert!(
+                        !text.contains("{0}") && !text.contains("{1}"),
+                        "bug: {key} keeps a name slot on a {locale} lock screen: {text}"
+                    );
+                }
+            }
+        }
         let mut keys = vec![
             NotificationEvent::CheckIn.title_key(),
             NotificationEvent::CheckIn.body_key(),
@@ -471,6 +528,81 @@ mod notification_event_locale_tests {
                 );
             }
         }
+    }
+
+    /// The server's own localizer renders the lock-screen words in the
+    /// recipient's stored language, never the event's own words, and has
+    /// none for an event whose own words may show on a lock screen.
+    #[tokio::test]
+    async fn the_lock_screen_words_follow_the_recipients_language() {
+        let resources = create_test_server_resources().await.unwrap();
+        let (user, _token) = create_test_tenant(&resources, "lock_locale@example.com")
+            .await
+            .unwrap();
+        let tenant = tenant_of(&resources, user.id).await;
+        let strings = Arc::clone(&resources.mcp.messaging_strings_registry);
+        let localizer = UserLocaleNotificationLocalizer::new(
+            Arc::clone(&resources.common.repos),
+            Arc::clone(&strings),
+        );
+        let dispatch = |event: NotificationEvent, params: Value| EventDispatch {
+            user_id: user.id,
+            tenant_id: tenant,
+            category: NotificationCategory::Achievement,
+            event,
+            params,
+            route: json!({}),
+            actions: None,
+            bypass_frequency_cap: true,
+            transport_policy: TransportPolicy::AnyTransport,
+        };
+        let record = dispatch(
+            NotificationEvent::PersonalRecord,
+            json!({ "distance": "5k", "time_display": "19:42" }),
+        );
+        let (title_key, body_key) = NotificationEvent::PersonalRecord
+            .lock_screen_keys()
+            .expect("bug: a personal record has no lock-screen words");
+
+        for locale in ["de", "fr"] {
+            resources
+                .common
+                .repos
+                .users
+                .update_locale(user.id, locale)
+                .await
+                .unwrap();
+            let text = localizer
+                .localize_for_lock_screen(&record)
+                .await
+                .unwrap_or_else(|| panic!("bug: no {locale} lock-screen words for a record"));
+            assert_eq!(
+                Some(text.title.clone()),
+                strings.get_exact(title_key, locale),
+                "bug: the lock-screen title is not the {locale} lock words"
+            );
+            assert_eq!(
+                Some(text.body.clone()),
+                strings.get_exact(body_key, locale),
+                "bug: the lock-screen body is not the {locale} lock words"
+            );
+            assert!(
+                !text.title.contains("19:42") && !text.body.contains("19:42"),
+                "bug: the record's time reached the {locale} lock screen: {text:?}"
+            );
+            assert!(
+                text.action_titles.is_empty(),
+                "bug: lock-screen words carried action labels: {text:?}"
+            );
+        }
+
+        assert!(
+            localizer
+                .localize_for_lock_screen(&dispatch(NotificationEvent::CheckIn, json!({})))
+                .await
+                .is_none(),
+            "bug: a check-in, whose own words may show, got lock-screen words"
+        );
     }
 
     /// Every event the vocabulary declares round-trips through its wire form,

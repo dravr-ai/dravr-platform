@@ -113,7 +113,7 @@ async fn test_pg_exchange_round_trips_the_record() {
             .family_live("family-pg", user_id, Timestamp::now())
             .await
             .unwrap(),
-        "the successor keeps the family live"
+        "bug: the exchange left the family with no live token"
     );
 }
 
@@ -217,12 +217,15 @@ async fn test_pg_revocation_by_family_and_by_user() {
         .await
         .unwrap();
     assert_eq!(revoked, 1);
-    assert!(repos
-        .session_refresh_tokens
-        .live_token("a2", Timestamp::now())
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        repos
+            .session_refresh_tokens
+            .live_token("a2", Timestamp::now())
+            .await
+            .unwrap()
+            .is_none(),
+        "bug: a2 survived its family's revocation"
+    );
 
     // The user's remaining device ends with the password; the other user's
     // does not — the UUID bind on `user_id` is what scopes this UPDATE.
@@ -232,12 +235,15 @@ async fn test_pg_revocation_by_family_and_by_user() {
         .await
         .unwrap();
     assert_eq!(revoked, 1, "only b1 was still live for this user");
-    assert!(repos
-        .session_refresh_tokens
-        .live_token("b1", Timestamp::now())
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        repos
+            .session_refresh_tokens
+            .live_token("b1", Timestamp::now())
+            .await
+            .unwrap()
+            .is_none(),
+        "bug: b1 survived the user's revocation"
+    );
     assert_eq!(
         repos
             .session_refresh_tokens

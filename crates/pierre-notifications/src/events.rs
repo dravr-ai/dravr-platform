@@ -498,9 +498,11 @@ impl NotificationEvent {
     /// (carnet#1857).
     ///
     /// A lock screen is read by whoever holds the phone, so a personal
-    /// record and a fitness improvement show no number, and the watch
-    /// failure a coach is told of and the link (delegation) notices name no
-    /// one. Neither key takes a parameter. The stored row, the app and a
+    /// record and a fitness improvement show no number; the watch failure a
+    /// coach is told of, the link (delegation) notices and the notices a
+    /// coach's plan, thresholds and proposal replies raise name no one; and
+    /// a data-request reminder names no company. Neither key takes a
+    /// parameter. The stored row, the app and a
     /// linked chat keep the full words. No arm is a wildcard, so a new event
     /// is classified here too.
     #[must_use]
@@ -538,6 +540,34 @@ impl NotificationEvent {
                 "notifications.event.delegation_off_coach_roster.lock_title",
                 "notifications.event.delegation_off_coach_roster.lock_body",
             )),
+            Self::CoachPlanPublished => Some((
+                "notifications.event.coach_plan_published.lock_title",
+                "notifications.event.coach_plan_published.lock_body",
+            )),
+            Self::CoachPlanPushed => Some((
+                "notifications.event.coach_plan_pushed.lock_title",
+                "notifications.event.coach_plan_pushed.lock_body",
+            )),
+            Self::CoachPhysiologySet => Some((
+                "notifications.event.coach_physiology_set.lock_title",
+                "notifications.event.coach_physiology_set.lock_body",
+            )),
+            Self::PlanProposalApproved => Some((
+                "notifications.event.plan_proposal_approved.lock_title",
+                "notifications.event.plan_proposal_approved.lock_body",
+            )),
+            Self::PlanProposalCoachSilent => Some((
+                "notifications.event.plan_proposal_coach_silent.lock_title",
+                "notifications.event.plan_proposal_coach_silent.lock_body",
+            )),
+            Self::DataAccessRequestDueSoon => Some((
+                "notifications.event.data_access_request_due_soon.lock_title",
+                "notifications.event.data_access_request_due_soon.lock_body",
+            )),
+            Self::DataAccessRequestOverdue => Some((
+                "notifications.event.data_access_request_overdue.lock_title",
+                "notifications.event.data_access_request_overdue.lock_body",
+            )),
             Self::TrainingLoadAlert
             | Self::LowRecoveryScore
             | Self::OvertrainingWarning
@@ -553,15 +583,8 @@ impl NotificationEvent {
             | Self::AgentAssigned
             | Self::SyncFailure
             | Self::SeatReleaseWarning
-            | Self::DataAccessRequestDueSoon
-            | Self::DataAccessRequestOverdue
-            | Self::CoachPlanPublished
-            | Self::CoachPlanPushed
-            | Self::CoachPhysiologySet
             | Self::CoachAccessGranted
             | Self::CoachAccessDeclined
-            | Self::PlanProposalApproved
-            | Self::PlanProposalCoachSilent
             | Self::WatchPushFailed
             | Self::SessionNotSynced
             | Self::CoachDigest

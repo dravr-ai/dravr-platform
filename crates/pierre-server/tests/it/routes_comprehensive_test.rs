@@ -24,6 +24,7 @@ use pierre_config::environment::{
     ServerConfig, SessionCookieConfig, SleepToolParamsConfig, StravaApiConfig, TlsConfig,
     TokioRuntimeConfig, TrainingZonesConfig,
 };
+use pierre_core::errors::ErrorCode;
 use pierre_core::models::CoachingPersona;
 use pierre_core::models::{Tenant, TenantId, User, UserStatus, UserTier};
 use pierre_core::permissions::UserRole;
@@ -986,6 +987,123 @@ async fn test_token_refresh_invalid_token() -> Result<()> {
     let result = auth_routes.refresh_session("never-issued-token").await;
 
     assert!(result.is_err());
+
+    Ok(())
+}
+
+/// A refresh that cannot mint its JWT fails before the exchange: the
+/// presented token stays live, so the client's retry is not read as a replay
+/// that would revoke the whole family.
+#[tokio::test]
+async fn test_token_refresh_failing_before_the_exchange_keeps_the_token() -> Result<()> {
+    common::init_server_config();
+    let (auth_routes, database) = create_test_auth_routes_with_database().await?;
+    let (user_id, _) =
+        common::create_test_user_with_email(&database, "unminted@example.com").await?;
+
+    // A family recorded for a client that is not one of Dravr's own apps:
+    // the session minter refuses to name it, so the exchange must not run.
+    let presented = auth_routes
+        .issue_refresh_token(
+            user_id,
+            None,
+            "not-a-dravr-app".to_owned(),
+            Uuid::new_v4().to_string(),
+        )
+        .await?;
+
+    assert_eq!(
+        auth_routes
+            .refresh_session(&presented)
+            .await
+            .err()
+            .map(|refused| refused.code),
+        Some(ErrorCode::InternalError),
+        "bug: a refresh for a client that is not Dravr's own was not refused by the minter"
+    );
+    assert!(
+        database
+            .repositories()
+            .session_refresh_tokens
+            .live_token(&presented, Timestamp::now())
+            .await?
+            .is_some(),
+        "bug: a refresh that failed before minting its JWT consumed the presented token"
+    );
+
+    Ok(())
+}
+
+/// A session opened before its user had a tenant gets a personal one once
+/// its exchange has won: the JWT the refresh answers with names it, and the
+/// next refresh resolves that same tenant instead of creating another.
+#[tokio::test]
+async fn test_token_refresh_creates_the_first_tenant_after_the_exchange() -> Result<()> {
+    common::init_server_config();
+    let (auth_routes, database) = create_test_auth_routes_with_database().await?;
+    let repos = database.repositories();
+    let mut user = User::new(
+        "tenantless@example.com".to_owned(),
+        "hash".to_owned(),
+        Some("Tenantless".to_owned()),
+    );
+    user.user_status = UserStatus::Active;
+    repos.users.create(&user).await?;
+    assert_eq!(
+        repos.tenants.first_for_user(user.id).await?,
+        None,
+        "bug: the test user already belongs to a tenant, so the first-tenant path is not reached"
+    );
+
+    let presented = auth_routes
+        .issue_refresh_token(
+            user.id,
+            None,
+            MOBILE_CLIENT_ID.to_owned(),
+            Uuid::new_v4().to_string(),
+        )
+        .await?;
+    let refreshed = auth_routes.refresh_session(&presented).await?;
+
+    let created = repos
+        .tenants
+        .first_for_user(user.id)
+        .await?
+        .map(|tenant_id| tenant_id.to_string());
+    assert!(
+        created.is_some(),
+        "bug: a refresh for a user with no tenant created none"
+    );
+    assert_eq!(
+        refreshed.login.user.tenant_id, created,
+        "bug: the refreshed session does not report the tenant it created"
+    );
+    let jwt = refreshed
+        .login
+        .jwt_token
+        .as_ref()
+        .map(ExposeSecret::expose_secret)
+        .ok_or_else(|| anyhow::anyhow!("JWT token not found in refresh response"))?;
+    let claims = common::create_test_auth_manager()
+        .validate_session_token(
+            jwt,
+            &common::get_shared_test_jwks(),
+            repos.admin_audit.as_ref(),
+            "sign in to the OAuth consent screen",
+        )
+        .await?;
+    assert_eq!(
+        claims.active_tenant_id, created,
+        "bug: the refreshed JWT does not name the tenant created after the exchange"
+    );
+
+    let again = auth_routes
+        .refresh_session(refreshed.refresh_token.expose_secret())
+        .await?;
+    assert_eq!(
+        again.login.user.tenant_id, created,
+        "bug: the next refresh resolved another tenant than the one already created"
+    );
 
     Ok(())
 }

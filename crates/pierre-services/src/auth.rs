@@ -914,21 +914,33 @@ impl AuthService {
         // the app keeps polling for the approval.
         Self::reject_if_suspended(&user)?;
 
-        // The tenant the login resolved, while the user still belongs to it.
-        // A member removed since then, or a session opened before the user had
-        // a tenant, resolves one the way a login would once the exchange has
-        // won — the family keeps sliding, so a tenant it recorded is never
-        // trusted past its membership, and two racing refreshes cannot both
-        // create one. The successor then records none and resolves again.
-        let kept_tenant = match record.tenant_id {
-            Some(tenant_id) if self.is_tenant_member(user.id, &tenant_id).await? => Some(tenant_id),
-            _ => None,
+        // Everything that can fail without creating anything runs before the
+        // exchange: once the successor is stored, a failure would strand it
+        // and the client's retry with the presented token would read as a
+        // replay and revoke the whole family.
+        let (kept_tenant, known_tenant) = self
+            .tenants_before_refresh(user.id, record.tenant_id.clone())
+            .await?;
+        // The client the family was signed in to, re-stamped on every JWT it
+        // mints and carried to the successor, so a session names its client
+        // for as long as it keeps refreshing.
+        let mint = |tenant_id: Option<String>| {
+            self.auth_manager
+                .generate_client_session_token(
+                    &user,
+                    &self.jwks_manager,
+                    tenant_id,
+                    record.client_id.as_deref(),
+                    Some(&record.family_id),
+                )
+                .map_err(|e| AppError::internal(format!("Failed to generate token: {e}")))
         };
+        let minted = mint(known_tenant.clone())?;
 
         let successor = SessionRefreshToken {
             family_id: record.family_id.clone(),
             user_id: user.id,
-            tenant_id: kept_tenant.clone(),
+            tenant_id: kept_tenant,
             client_id: record.client_id.clone(),
             created_at: now,
             expires_at: now + self.refresh_token_lifetime(),
@@ -950,24 +962,12 @@ impl AuthService {
             return Err(AppError::auth_invalid("Invalid or expired refresh token"));
         }
 
-        let tenant_id = match kept_tenant {
-            Some(tenant_id) => Some(tenant_id),
-            None => self.ensure_user_has_tenant(&user).await?,
+        // The successor is stored, so nothing below fails the exchange.
+        let (tenant_id, jwt_token) = if known_tenant.is_some() {
+            (known_tenant, minted)
+        } else {
+            self.first_tenant_after_refresh(&user, minted, mint).await
         };
-
-        // The client the family was signed in to, re-stamped on every JWT it
-        // mints and carried to the successor, so a session names its client
-        // for as long as it keeps refreshing.
-        let jwt_token = self
-            .auth_manager
-            .generate_client_session_token(
-                &user,
-                &self.jwks_manager,
-                tenant_id.clone(),
-                record.client_id.as_deref(),
-                Some(&record.family_id),
-            )
-            .map_err(|e| AppError::internal(format!("Failed to generate token: {e}")))?;
         let expires_at = now + Elapsed::hours(limits::DEFAULT_SESSION_HOURS);
 
         // The successor is already stored: failing the exchange here would
@@ -993,6 +993,71 @@ impl AuthService {
     /// How long a freshly issued refresh token stays exchangeable.
     fn refresh_token_lifetime(&self) -> Elapsed {
         refresh_token_lifetime(self.config.auth.refresh_token_expiry_days)
+    }
+
+    /// The tenants a refresh resolves before its exchange, creating nothing:
+    /// the one the family recorded, kept while the user still belongs to it,
+    /// and the one its JWT names — that kept tenant, else the first the user
+    /// already belongs to.
+    ///
+    /// A member removed since the login, or a session opened before the user
+    /// had a tenant, keeps none: the family keeps sliding, so a tenant it
+    /// recorded is never trusted past its membership, and the successor
+    /// records none and resolves again. Only creating a tenant waits for the
+    /// exchange to win ([`Self::first_tenant_after_refresh`]), so two racing
+    /// refreshes cannot both create one.
+    ///
+    /// # Errors
+    /// Returns a database error when a membership cannot be read.
+    async fn tenants_before_refresh(
+        &self,
+        user_id: uuid::Uuid,
+        recorded: Option<String>,
+    ) -> AppResult<(Option<String>, Option<String>)> {
+        let kept = match recorded {
+            Some(tenant_id) if self.is_tenant_member(user_id, &tenant_id).await? => Some(tenant_id),
+            _ => None,
+        };
+        if kept.is_some() {
+            return Ok((kept.clone(), kept));
+        }
+        let first = self
+            .data
+            .repos()
+            .tenants
+            .first_for_user(user_id)
+            .await
+            .map_err(|e| AppError::database(format!("Failed to get user tenants: {e}")))?;
+        Ok((None, first.map(|tenant_id| tenant_id.to_string())))
+    }
+
+    /// The personal tenant a refresh creates for a user who has none, and the
+    /// JWT naming it, once the exchange has stored its successor.
+    ///
+    /// Infallible by design: the successor is already stored, so a failure
+    /// here answers with `minted`, the tenant-less JWT minted before the
+    /// exchange, and the next refresh resolves the tenant again.
+    async fn first_tenant_after_refresh(
+        &self,
+        user: &User,
+        minted: String,
+        mint: impl Fn(Option<String>) -> AppResult<String>,
+    ) -> (Option<String>, String) {
+        let tenant_id = match self.ensure_user_has_tenant(user).await {
+            Ok(Some(tenant_id)) => tenant_id,
+            Ok(None) => return (None, minted),
+            Err(e) => {
+                warn!(user_id = %user.id, error = %e, "Session refreshed; no tenant created");
+                return (None, minted);
+            }
+        };
+        match mint(Some(tenant_id.clone())) {
+            Ok(jwt_token) => (Some(tenant_id), jwt_token),
+            Err(e) => {
+                warn!(user_id = %user.id, error = %e, "Session refreshed; JWT minted without its new tenant");
+                (None, minted)
+            }
+        }
     }
 
     /// Whether `user_id` still holds a membership row in the tenant a JWT or
