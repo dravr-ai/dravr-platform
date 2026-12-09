@@ -192,7 +192,7 @@ export async function recoverFromRefusal(
 }
 
 /** The code a refusal of an account owing the legal acceptance carries. */
-export const LEGAL_ACCEPTANCE_REQUIRED_CODE = 'LegalAcceptanceRequired';
+const LEGAL_ACCEPTANCE_REQUIRED_CODE = 'LegalAcceptanceRequired';
 
 /**
  * Whether a refusal is the account owing the Terms and Privacy acceptance:

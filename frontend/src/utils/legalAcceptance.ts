@@ -50,4 +50,3 @@ export function legalGateStatus(user: User | null, isImpersonating: boolean): Le
   if (!legal?.outstanding || user?.user_status === 'suspended' || isImpersonating) return null;
   return legal;
 }
-
