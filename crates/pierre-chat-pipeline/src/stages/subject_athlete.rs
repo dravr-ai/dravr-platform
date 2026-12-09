@@ -47,9 +47,11 @@
 //!
 //! What the thread says is filed on nobody's account: no extracted fact
 //! (`TurnStanding::files_on_sender`) or playbook advice
-//! (`TurnSeat::sender_is_subject`), and no tool that writes the coach's own
-//! data (`TurnSeat::AthleteThread`). The plan tools are the one write, and they
-//! write the athlete's draft. A turn the gates refuse holds the coach's private
+//! (`TurnSeat::sender_is_subject`). The plan tools write the athlete's draft.
+//! A write onto the coach's own account is composed apart from the thread,
+//! from the coach's message alone, on a turn they sent (`clean_room`,
+//! carnet#2041), and withheld (`TurnSeat::AthleteThread`) on a turn the
+//! platform composed. A turn the gates refuse holds the coach's private
 //! seat instead (`group_subject::turn_standing`, carnet#1511 call 30): no
 //! athlete tool is offered that every call would refuse.
 
@@ -508,17 +510,14 @@ fn granted_block(
          season {athlete} re-laid, is refused and names each such week; publish over them \
          with `overwrite_athlete_changes` only when the coach says to.\n\
          - Data tools act on {athlete} by default: leave `athlete` out. They read {athlete}'s \
-         training under {athlete}'s consent: {training_reads}. {wellness_reads} The coach's own \
-         data is never read in this thread.\n\
-         - Nothing said here is saved to the coach's own account: the tools that would write \
-         it — facts, notes, follow-ups, commitments, goals, physiology — are not offered in \
-         this thread.\n",
+         training under {athlete}'s consent: {training_reads}. {wellness_reads} {own_account}\n",
         training_reads = readable.training.join(", "),
         wellness_reads = if platform {
             platform_wellness_reads(&athlete, granted.access.consents.wellness_read, readable)
         } else {
             wellness_reads(&athlete, granted.access.consents.wellness_read, readable)
         },
+        own_account = own_account(&athlete, platform),
     );
     training_section(&mut out, &athlete, training);
     plan_section(&mut out, &athlete, granted.view.as_ref());
@@ -544,6 +543,31 @@ fn wellness_reads(athlete: &str, shared: bool, readable: &Readable) -> String {
             "{athlete} has not shared their wellness with the coach ({wellness}), so no tool \
              here reads it: say so rather than estimating it, and that only {athlete} can share \
              it, {WELLNESS_GRANT_WHERE}."
+        )
+    }
+}
+
+/// What the granted block says of the coach's own account. A turn the coach
+/// sent has a clean-room writer (carnet#2041): the coach's own reads answer,
+/// save those that scan beyond the athlete, and a write onto their account is
+/// composed apart from the thread, from their message alone, so nothing the
+/// thread read of the athlete reaches it. A turn the platform composed has
+/// none, and offers neither.
+fn own_account(athlete: &str, platform: bool) -> String {
+    if platform {
+        "The coach's own data is never read on this turn.\n\
+         - Nothing said here is saved to the coach's own account: the tools that would write \
+         it — facts, notes, follow-ups, commitments, goals, physiology — are not offered on \
+         this turn."
+            .to_owned()
+    } else {
+        format!(
+            "The coach's reads of their own memory and playbooks answer here; a read that would \
+             scan other athletes or groups does not.\n\
+             - Nothing said here is saved to the coach's own account: a write onto it — a fact, \
+             note, follow-up, commitment, goal or physiology — is composed apart from this \
+             thread, from the coach's own message alone, so nothing this thread read of \
+             {athlete} reaches it."
         )
     }
 }
@@ -711,6 +735,26 @@ mod tests {
             );
             assert_eq!(line.lines().count(), 1, "one line: {line}");
         }
+    }
+
+    #[test]
+    fn the_coachs_own_account_reads_as_the_turn_offers_it() {
+        let sent = own_account("Mira", false);
+        assert!(
+            sent.contains("The coach's reads of their own memory and playbooks answer here")
+                && sent.contains("composed apart from this thread")
+                && sent.contains("from the coach's own message alone")
+                && sent.contains("nothing this thread read of Mira reaches it")
+                && !sent.contains("not offered"),
+            "bug: a turn the coach sent says their own reads or writes are not offered: {sent}"
+        );
+        let composed = own_account("Mira", true);
+        assert!(
+            composed.contains("The coach's own data is never read on this turn")
+                && composed.contains("are not offered on this turn")
+                && !composed.contains("composed apart"),
+            "bug: a turn the platform composed offers the coach's own account: {composed}"
+        );
     }
 
     #[test]

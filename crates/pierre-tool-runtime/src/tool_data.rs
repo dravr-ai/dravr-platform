@@ -115,8 +115,9 @@ impl ToolData {
     }
 
     /// A tool of no [`DataClass`], serving readings of `streams`: it reads
-    /// only its caller's own data, and a coach's thread about an athlete
-    /// withholds it.
+    /// only its caller's own data. A coach's thread about an athlete answers
+    /// it on a turn the coach sent and withholds it on one the platform
+    /// composed (carnet#2041).
     #[must_use]
     pub const fn own(streams: &'static [Stream]) -> Self {
         Self {

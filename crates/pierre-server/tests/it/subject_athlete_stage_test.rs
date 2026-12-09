@@ -646,9 +646,17 @@ async fn with_access_the_athletes_view_replaces_the_coachs_own_context() {
     }
     assert!(
         !prompt.contains("read the coach's own account"),
-        "no tool in the thread reads the coach's own data any more"
+        "bug: the block says the data tools read the coach's own account, not the athlete's"
     );
-    assert!(prompt.contains("Nothing said here is saved to the coach's own account"));
+    assert!(
+        prompt.contains("The coach's reads of their own memory and playbooks answer here")
+            && prompt.contains("Nothing said here is saved to the coach's own account")
+            && prompt.contains("is composed apart from this thread")
+            && !prompt.contains("never read on this turn")
+            && !prompt.contains("are not offered on this turn"),
+        "bug: a turn the coach sent says their own reads or writes are not offered \
+         (carnet#2041): {prompt}"
+    );
     // The athlete's plan, as their live season with no draft open.
     assert!(prompt.contains(&format!(
         "Live season: aimed at {SUBJECT_RACE} on 2027-05-16, 1 week(s) stored."

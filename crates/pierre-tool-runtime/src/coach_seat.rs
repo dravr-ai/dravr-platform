@@ -74,9 +74,12 @@ pub enum TurnSeat {
     /// The caller coaches the turn's group: their own data tools are withheld.
     Coach,
     /// The caller is a group's coach in their thread about one athlete of it:
-    /// a tool that reads or writes data acts on that athlete or is withheld,
-    /// so the coach's own data never answers a question about them and
-    /// nothing said about them is filed on the coach's own account.
+    /// a tool that reads or writes data acts on that athlete or, for the
+    /// coach's own account, answers apart from them. On a turn the coach sent,
+    /// their own memory and playbooks answer and a write onto their account is
+    /// composed in a clean room from their own message alone (carnet#2041); a
+    /// read that scans beyond the athlete is withheld, and on a turn the
+    /// platform composed so are the coach's own reads and writes.
     AthleteThread,
     /// The caller's thread about one athlete they no longer reach: their
     /// coach access or the athlete's sharing is gone. It is the caller's
