@@ -20,7 +20,11 @@ const joinHeldInvite = vi.fn<() => Promise<JoinHeldInviteResponse>>();
 const addToast = vi.fn();
 
 interface AuthState {
-  user: { id: string; user_status: 'pending' | 'active' | 'suspended' } | null;
+  user: {
+    id: string;
+    user_status: 'pending' | 'active' | 'suspended';
+    legal?: { required: object; accepted: null; outstanding: boolean; blocking: boolean };
+  } | null;
   isAuthenticated: boolean;
   isLoading: boolean;
   impersonation: { isImpersonating: boolean };
@@ -91,6 +95,27 @@ describe('useHeldGroupInvite — the carried code (carnet#1648)', () => {
     // A pending account cannot join yet: the server keeps the invite for it.
     expect(joinHeldInvite).not.toHaveBeenCalled();
     expect(result.current.invitedAsAthlete).toBe(true);
+  });
+
+  it('holds nothing while the account owes the Terms, then holds once they are accepted (carnet#1081)', async () => {
+    sessionStorage.setItem(CARRY_KEY, 'MRT2026X');
+    const owing = signedIn('active');
+    owing.user = { ...owing.user!, legal: { required: {}, accepted: null, outstanding: true, blocking: true } };
+    auth = owing;
+    holdGroupInvite.mockResolvedValue({ held: true, kind: 'member' });
+
+    const { rerender } = renderHeldInvite();
+    await settle();
+    // The server refuses an owing account the hold and the join: neither is sent.
+    expect(holdGroupInvite).not.toHaveBeenCalled();
+    expect(joinHeldInvite).not.toHaveBeenCalled();
+    expect(readCarriedGroupInvite()).toBe('MRT2026X');
+
+    // The accept screen's answer re-reads the session: the account owes nothing.
+    auth = { ...owing, user: { ...owing.user!, legal: { required: {}, accepted: null, outstanding: false, blocking: false } } };
+    rerender();
+    await waitFor(() => expect(holdGroupInvite).toHaveBeenCalledWith('MRT2026X'));
+    await waitFor(() => expect(joinHeldInvite).toHaveBeenCalledTimes(1));
   });
 
   it('says nothing of the role until the hold names the kind of invite', async () => {
