@@ -41,6 +41,7 @@ import {
   SCIOTTE_RESUME_WINDOW_MS,
   SCIOTTE_STEP_IN_PROGRESS,
   SCIOTTE_ANOTHER_WAY_OPTION,
+  SCIOTTE_PHONE_PROMPT_OPTION,
   loginIdentifierField,
   providerGlyphInk,
   signInExtensionStep,
@@ -405,6 +406,23 @@ export default function SciotteLoginModal({
     [refusalMessage]
   );
 
+  // The login's answer was lost on the way, not refused (carnet#2051): the
+  // window looks for it again, each loss a new token, until
+  // SCIOTTE_RESUME_WINDOW_MS after the first. A window with no attempt id
+  // has nothing to ask by.
+  const [loginLook, setLoginLook] = useState<number | null>(null);
+  const loginResume = useRef({ since: null as number | null, looks: 0 });
+  const lookAgainForLogin = useCallback(
+    (err: unknown): boolean => {
+      if (!attemptId() || !signInAnswerLost(err, SCIOTTE_STEP_IN_PROGRESS)) return false;
+      const since = (loginResume.current.since ??= Date.now());
+      if (Date.now() - since >= SCIOTTE_RESUME_WINDOW_MS) return false;
+      setLoginLook((loginResume.current.looks += 1));
+      return true;
+    },
+    [attemptId]
+  );
+
   // Email/password login — in-process headless Chrome
   const handleEmailLogin = useCallback(
     async (e: React.FormEvent) => {
@@ -415,6 +433,8 @@ export default function SciotteLoginModal({
       setIsLoading(true);
       setError(null);
       setPhase('logging-in');
+      loginResume.current.since = null;
+      setLoginLook(null);
       setStatus(t('app.connectingToProvider', { provider: t(SCIOTTE_LOGIN_PRESETS[target].labelKey) }));
 
       const signal = beginRequest();
@@ -431,13 +451,61 @@ export default function SciotteLoginModal({
       } catch (err) {
         // The window was closed: nothing is left to tell.
         if (signal.aborted) return;
+        // A phone drops the login when the athlete leaves the tab for the
+        // provider's prompt; the login goes on and files its answer, which
+        // the window asks for again (carnet#2051).
+        if (lookAgainForLogin(err)) return;
         applyLoginRefusal(err);
       } finally {
         if (!signal.aborted) setIsLoading(false);
       }
     },
-    [email, password, method, target, notice, consentAccepted, consents, beginRequest, attemptId, applyLoginAnswer, applyLoginRefusal, t]
+    [email, password, method, target, notice, consentAccepted, consents, beginRequest, attemptId, applyLoginAnswer, applyLoginRefusal, lookAgainForLogin, t]
   );
+
+  // Ask for the login's answer the phone dropped. Its own loss, or a login
+  // still running, looks again; anything else is the login's answer or
+  // refusal.
+  const lookForLoginAnswer = useCallback(async () => {
+    const id = attemptId();
+    if (!id) return;
+    const signal = beginRequest();
+    try {
+      const data = await oauthApi.sciotteLoginAnswer(id, { signal });
+      if (signal.aborted) return;
+      loginResume.current.since = null;
+      setLoginLook(null);
+      applyLoginAnswer(data);
+    } catch (err) {
+      if (signal.aborted) return;
+      if (lookAgainForLogin(err)) return;
+      setLoginLook(null);
+      applyLoginRefusal(err);
+    }
+  }, [attemptId, beginRequest, applyLoginAnswer, applyLoginRefusal, lookAgainForLogin]);
+
+  // Look for the login's answer SCIOTTE_NUMBER_MATCH_REPOLL_MS later, or at
+  // once when the athlete comes back to the tab, since a hidden tab's timers
+  // barely run. One look per loss.
+  const lookingForLogin = isOpen && phase === 'logging-in' && loginLook !== null;
+  useEffect(() => {
+    if (!lookingForLogin) return undefined;
+    let sent = false;
+    const look = () => {
+      if (sent) return;
+      sent = true;
+      void lookForLoginAnswer();
+    };
+    const timer = setTimeout(look, SCIOTTE_NUMBER_MATCH_REPOLL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') look();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [loginLook, lookingForLogin]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The takeover's last word: read as the login's own answer, or its refusal.
   // One that ended with nothing to say asks the athlete to connect again.
@@ -572,6 +640,15 @@ export default function SciotteLoginModal({
     },
     [beginRequest, attemptId, continuationError, onClose, onConnected, t]
   );
+
+  // The second factors the platform knows by id are worded in the athlete's
+  // language; any other keeps the service's label, which can carry the
+  // provider's own details, such as a masked phone number (carnet#2052).
+  const optionLabel = (option: { id: string; label: string }): string => {
+    if (option.id === SCIOTTE_PHONE_PROMPT_OPTION) return t('shell.sciotteApproveOnPhone');
+    if (option.id === SCIOTTE_ANOTHER_WAY_OPTION) return t('shell.sciotteUseAnotherMethod');
+    return option.label;
+  };
 
   // Auto-poll once when number-match phase is reached — the phone notification
   // arrives before the UI shows the number, so poll immediately
@@ -1018,7 +1095,7 @@ export default function SciotteLoginModal({
                     onClick={() => handleSelectTwoFactor(option.id)}
                     disabled={isLoading}
                   >
-                    {option.label}
+                    {optionLabel(option)}
                   </Button>
                 ))}
               </div>

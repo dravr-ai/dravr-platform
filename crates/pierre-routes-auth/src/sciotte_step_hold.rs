@@ -21,10 +21,20 @@
 //! turned down by the provider, is filed as such for a while: the flow is
 //! forgotten either way, and the window that missed the answer would
 //! otherwise be told its sign-in lapsed.
+//!
+//! The login itself is filed the same way, by the attempt id its window
+//! named (carnet#2051). It can run for minutes too: Google's prompt, the
+//! password, the number. A window whose login answer a phone dropped asks
+//! `login-answer` for it, and is told to look again while the login runs,
+//! then given the answer it missed. Nothing of that reaches the service or
+//! the provider's page.
 
 use std::time::Duration;
 
-use axum::response::Response;
+use axum::body::{to_bytes, Body};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
 use dravr_sciotte::client::REQUEST_TIMEOUT;
 use pierre_cache::{Cache, CacheKey, CacheResource};
 use pierre_core::errors::{AppError, ErrorCode};
@@ -33,7 +43,9 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 use uuid::Uuid;
 
-use crate::sciotte::{refused_answer, require_remote_flow, REMOTE_FLOW_KEY_PROVIDER};
+use crate::sciotte::{
+    login_flow_expired, refused_answer, require_remote_flow, REMOTE_FLOW_KEY_PROVIDER,
+};
 use crate::sign_in_grant::connected_response;
 
 /// `details.reason` of the refusal a step gets while another runs on the same
@@ -49,6 +61,21 @@ const RUNNING_MARGIN: Duration = Duration::from_secs(30);
 /// inside this.
 const ENDED_TTL: Duration = Duration::from_secs(600);
 
+/// The `status` of each login answer a window that lost it is given again:
+/// every answer the login gives a window, bar the takeover of a robot check,
+/// whose socket token is not kept.
+const REPLAYED_LOGIN_STATUSES: [&str; 5] = [
+    "connected",
+    "failed",
+    "otp_required",
+    "two_factor_choice",
+    "number_match",
+];
+
+/// The most of a login answer read back to be filed. The answers are a few
+/// hundred bytes of JSON.
+const LOGIN_ANSWER_LIMIT: usize = 64 * 1024;
+
 /// What is filed for one athlete's sign-in step.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -59,6 +86,13 @@ enum StepRecord {
     Connected { provider: String },
     /// The provider turned the last step down, for `reason`.
     Refused { reason: String },
+    /// The login of the window that named `attempt` is running.
+    LoggingIn { attempt: String },
+    /// The login of the window that named `attempt` gave this answer.
+    LoginAnswered {
+        attempt: String,
+        answer: serde_json::Value,
+    },
 }
 
 /// How a step ended.
@@ -77,6 +111,17 @@ fn step_key(tenant_id: Uuid, user_id: Uuid) -> CacheKey {
         TenantId::from_uuid(tenant_id),
         user_id,
         REMOTE_FLOW_KEY_PROVIDER.to_owned(),
+        CacheResource::SciotteLoginStep,
+    )
+}
+
+/// The key a running login of `attempt_id` holds, claimed atomically so two
+/// logins of one attempt sent together never both start a browser.
+fn login_claim_key(tenant_id: Uuid, user_id: Uuid, attempt_id: &str) -> CacheKey {
+    CacheKey::new(
+        TenantId::from_uuid(tenant_id),
+        user_id,
+        format!("{REMOTE_FLOW_KEY_PROVIDER}/login/{attempt_id}"),
         CacheResource::SciotteLoginStep,
     )
 }
@@ -259,13 +304,167 @@ async fn answer_after_the_end(
     match recall(cache, tenant_id, user_id).await? {
         StepRecord::Connected { provider } => Some(Ok(connected_response(&provider, false))),
         StepRecord::Refused { reason } => Some(Ok(refused_answer(&reason))),
-        StepRecord::Running { .. } => Some(Err(step_in_progress())),
+        StepRecord::Running { .. } | StepRecord::LoggingIn { .. } => Some(Err(step_in_progress())),
+        // The login itself ended the sign-in: a window that sends a step
+        // where it should have asked for the login's answer is told how.
+        StepRecord::LoginAnswered { answer, .. } if ends_sign_in(&answer) => {
+            Some(Ok(Json(answer).into_response()))
+        }
+        StepRecord::LoginAnswered { .. } => None,
+    }
+}
+
+/// Whether a login answer ends the sign-in: connected, or turned down.
+fn ends_sign_in(answer: &serde_json::Value) -> bool {
+    matches!(answer["status"].as_str(), Some("connected" | "failed"))
+}
+
+/// File the login of the window that named `attempt_id` as running, over
+/// whatever the athlete's last sign-in left filed.
+///
+/// # Errors
+///
+/// A `409` carrying [`STEP_IN_PROGRESS_REASON`] when a login of that same
+/// attempt still runs: a resent login would start a second browser, and a
+/// second prompt on the athlete's phone.
+pub(crate) async fn begin_login(
+    cache: &Cache,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    attempt_id: &str,
+) -> Result<(), AppError> {
+    let claim = login_claim_key(tenant_id, user_id, attempt_id);
+    match cache
+        .set_if_absent(&claim, &true, REQUEST_TIMEOUT + RUNNING_MARGIN)
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => return Err(step_in_progress()),
+        Err(e) => {
+            warn!(%user_id, error = %e, "Failed to claim the sign-in login");
+            if let Some(StepRecord::LoggingIn { attempt }) = recall(cache, tenant_id, user_id).await
+            {
+                if attempt == attempt_id {
+                    return Err(step_in_progress());
+                }
+            }
+        }
+    }
+    let record = StepRecord::LoggingIn {
+        attempt: attempt_id.to_owned(),
+    };
+    if let Err(e) = cache
+        .set(
+            &step_key(tenant_id, user_id),
+            &record,
+            REQUEST_TIMEOUT + RUNNING_MARGIN,
+        )
+        .await
+    {
+        warn!(%user_id, error = %e, "Failed to file the running sign-in login");
+    }
+    Ok(())
+}
+
+/// File the answer the login of `attempt_id` gave, for a window that lost
+/// it, and hand the answer on unchanged.
+///
+/// Filed only over the login's own record: a login started since is the one
+/// the window is waiting on. An answer that is not one of
+/// [`REPLAYED_LOGIN_STATUSES`] (an error, a takeover) clears the record, so
+/// a window that lost it is told its sign-in lapsed.
+pub(crate) async fn end_login(
+    cache: &Cache,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    attempt_id: &str,
+    answer: Result<Response, AppError>,
+) -> Result<Response, AppError> {
+    let answer = file_login_answer(cache, tenant_id, user_id, attempt_id, answer).await;
+    if let Err(e) = cache
+        .invalidate(&login_claim_key(tenant_id, user_id, attempt_id))
+        .await
+    {
+        warn!(%user_id, error = %e, "Failed to release the sign-in login's claim");
+    }
+    answer
+}
+
+async fn file_login_answer(
+    cache: &Cache,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    attempt_id: &str,
+    answer: Result<Response, AppError>,
+) -> Result<Response, AppError> {
+    let ours = matches!(
+        recall(cache, tenant_id, user_id).await,
+        Some(StepRecord::LoggingIn { attempt }) if attempt == attempt_id
+    );
+    if !ours {
+        return answer;
+    }
+    let (answer, replayed) = match answer {
+        Ok(response) if response.status() == StatusCode::OK => {
+            let (parts, body) = response.into_parts();
+            let bytes = to_bytes(body, LOGIN_ANSWER_LIMIT).await.map_err(|e| {
+                AppError::internal(format!("sign-in answer could not be read: {e}"))
+            })?;
+            let replayed = serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .filter(|answer| {
+                    answer["status"]
+                        .as_str()
+                        .is_some_and(|status| REPLAYED_LOGIN_STATUSES.contains(&status))
+                });
+            (Ok(Response::from_parts(parts, Body::from(bytes))), replayed)
+        }
+        other => (other, None),
+    };
+    let key = step_key(tenant_id, user_id);
+    let filed = match replayed {
+        Some(answer) => {
+            let record = StepRecord::LoginAnswered {
+                attempt: attempt_id.to_owned(),
+                answer,
+            };
+            cache.set(&key, &record, ENDED_TTL).await
+        }
+        None => cache.invalidate(&key).await,
+    };
+    if let Err(e) = filed {
+        warn!(%user_id, error = %e, "Failed to file the sign-in login's answer");
+    }
+    answer
+}
+
+/// The answer the login of `attempt_id` gave, for a window that lost it.
+///
+/// # Errors
+///
+/// A `409` carrying [`STEP_IN_PROGRESS_REASON`] while that login still runs,
+/// and the lapsed-sign-in refusal once nothing of it is filed: a later step
+/// or login took its place, or its answer was not one a window is given
+/// again.
+pub(crate) async fn login_answer(
+    cache: &Cache,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    attempt_id: &str,
+) -> Result<Response, AppError> {
+    match recall(cache, tenant_id, user_id).await {
+        Some(StepRecord::LoggingIn { attempt }) if attempt == attempt_id => Err(step_in_progress()),
+        Some(StepRecord::LoginAnswered { attempt, answer }) if attempt == attempt_id => {
+            Ok(Json(answer).into_response())
+        }
+        _ => Err(login_flow_expired()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sciotte::LOGIN_FLOW_EXPIRED_REASON;
     use axum::body::to_bytes;
     use pierre_cache::CacheConfig;
 
@@ -525,6 +724,184 @@ mod tests {
             reason(&look).as_deref(),
             Some(STEP_IN_PROGRESS_REASON),
             "bug: the refusal does not tell the window to look again"
+        );
+    }
+
+    async fn status_of(answer: Result<Response, AppError>) -> serde_json::Value {
+        let response = answer.unwrap(); // Safe: each caller asserts an answer
+        let bytes = to_bytes(response.into_body(), LOGIN_ANSWER_LIMIT)
+            .await
+            .unwrap(); // Safe: a JSON body
+        serde_json::from_slice(&bytes).unwrap() // Safe: a JSON body
+    }
+
+    fn number_match() -> Response {
+        Json(serde_json::json!({ "status": "number_match", "number": "42" })).into_response()
+    }
+
+    /// carnet#2051: the window whose phone dropped its login is told to look
+    /// again while it runs, then given exactly the answer it missed; the
+    /// login itself still gets its answer.
+    #[tokio::test]
+    async fn a_lost_login_answer_is_given_again_to_its_attempt() {
+        let cache = cache().await;
+        let (tenant, user) = (Uuid::new_v4(), Uuid::new_v4());
+
+        begin_login(&cache, tenant, user, "attempt-a")
+            .await
+            .unwrap(); // Safe: nothing runs yet
+        let running = login_answer(&cache, tenant, user, "attempt-a")
+            .await
+            .expect_err("bug: a running login answers as if it had ended");
+        assert_eq!(
+            reason(&running).as_deref(),
+            Some(STEP_IN_PROGRESS_REASON),
+            "bug: a running login does not tell the window to look again"
+        );
+
+        let given = end_login(&cache, tenant, user, "attempt-a", Ok(number_match())).await;
+        assert_eq!(
+            status_of(given).await["number"],
+            "42",
+            "bug: the login lost its own answer"
+        );
+
+        let again = status_of(login_answer(&cache, tenant, user, "attempt-a").await).await;
+        assert_eq!(
+            again["status"], "number_match",
+            "bug: the lost answer is not given again"
+        );
+        assert_eq!(
+            again["number"], "42",
+            "bug: the answer given again is not the login's own"
+        );
+
+        let other = login_answer(&cache, tenant, user, "attempt-b")
+            .await
+            .expect_err("bug: another attempt is given this login's answer");
+        assert_eq!(
+            reason(&other).as_deref(),
+            Some(LOGIN_FLOW_EXPIRED_REASON),
+            "bug: another attempt is not told its sign-in lapsed"
+        );
+    }
+
+    /// A resent login of the same attempt would start a second browser and a
+    /// second prompt on the phone: refused while the first runs. A new
+    /// attempt replaces it.
+    #[tokio::test]
+    async fn a_resent_login_of_a_running_attempt_is_refused() {
+        let cache = cache().await;
+        let (tenant, user) = (Uuid::new_v4(), Uuid::new_v4());
+
+        begin_login(&cache, tenant, user, "attempt-a")
+            .await
+            .unwrap(); // Safe: nothing runs yet
+        let resent = begin_login(&cache, tenant, user, "attempt-a")
+            .await
+            .expect_err("bug: a resent login starts beside the running one");
+        assert_eq!(
+            reason(&resent).as_deref(),
+            Some(STEP_IN_PROGRESS_REASON),
+            "bug: a resent login is not told to look again"
+        );
+
+        begin_login(&cache, tenant, user, "attempt-b")
+            .await
+            .expect("bug: a new attempt is held back by the last one");
+    }
+
+    /// Two logins of one attempt sent at the same moment start one browser,
+    /// and the attempt can log in again once that login has answered.
+    #[tokio::test]
+    async fn two_logins_of_one_attempt_sent_together_start_one() {
+        let cache = cache().await;
+        let (tenant, user) = (Uuid::new_v4(), Uuid::new_v4());
+
+        let (first, second) = tokio::join!(
+            begin_login(&cache, tenant, user, "attempt-a"),
+            begin_login(&cache, tenant, user, "attempt-a")
+        );
+        assert_eq!(
+            usize::from(first.is_ok()) + usize::from(second.is_ok()),
+            1,
+            "bug: two logins of one attempt sent together both started"
+        );
+
+        end_login(&cache, tenant, user, "attempt-a", Ok(number_match()))
+            .await
+            .unwrap(); // Safe: an answer
+        begin_login(&cache, tenant, user, "attempt-a")
+            .await
+            .expect("bug: an answered login still holds its attempt");
+    }
+
+    /// The login of an attempt a newer one replaced files nothing over it,
+    /// and an answer that is not given again (a takeover) leaves nothing.
+    #[tokio::test]
+    async fn only_the_current_login_files_an_answer_and_only_a_replayable_one() {
+        let cache = cache().await;
+        let (tenant, user) = (Uuid::new_v4(), Uuid::new_v4());
+
+        begin_login(&cache, tenant, user, "attempt-a")
+            .await
+            .unwrap(); // Safe: nothing runs yet
+        begin_login(&cache, tenant, user, "attempt-b")
+            .await
+            .unwrap(); // Safe: another attempt
+        end_login(&cache, tenant, user, "attempt-a", Ok(number_match()))
+            .await
+            .unwrap(); // Safe: an answer
+        let newer = login_answer(&cache, tenant, user, "attempt-b")
+            .await
+            .expect_err("bug: the replaced login's answer was filed over the newer one");
+        assert_eq!(
+            reason(&newer).as_deref(),
+            Some(STEP_IN_PROGRESS_REASON),
+            "bug: the newer login is no longer filed as running"
+        );
+
+        let takeover = Ok(
+            Json(serde_json::json!({ "status": "takeover_required", "token": "t" }))
+                .into_response(),
+        );
+        end_login(&cache, tenant, user, "attempt-b", takeover)
+            .await
+            .unwrap(); // Safe: an answer
+        let lapsed = login_answer(&cache, tenant, user, "attempt-b")
+            .await
+            .expect_err("bug: a takeover's socket token is kept to be given again");
+        assert_eq!(
+            reason(&lapsed).as_deref(),
+            Some(LOGIN_FLOW_EXPIRED_REASON),
+            "bug: a window that lost a takeover is not told its sign-in lapsed"
+        );
+    }
+
+    /// A step sent where the window should have asked for the login's answer
+    /// is told the sign-in ended, not that it lapsed.
+    #[tokio::test]
+    async fn a_step_after_a_login_that_connected_is_told_connected() {
+        let cache = cache().await;
+        let (tenant, user) = (Uuid::new_v4(), Uuid::new_v4());
+        begin_login(&cache, tenant, user, "attempt-a")
+            .await
+            .unwrap(); // Safe: nothing runs yet
+        let connected = Ok(Json(
+            serde_json::json!({ "status": "connected", "provider": "strava" }),
+        )
+        .into_response());
+        end_login(&cache, tenant, user, "attempt-a", connected)
+            .await
+            .unwrap(); // Safe: an answer
+
+        let told = answer_after_the_end(&cache, tenant, user)
+            .await
+            .expect("bug: a step after a connected login is told it lapsed");
+        assert_eq!(
+            status_of(told).await["status"],
+            "connected",
+            "bug: a step after a connected login is not told it connected"
         );
     }
 }

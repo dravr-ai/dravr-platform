@@ -45,7 +45,7 @@ pub(crate) use crate::sciotte_login_step::LoginStep;
 use crate::sciotte_prefetch::spawn_activity_prefetch;
 use crate::sciotte_rejection::{log_sign_in_succeeded, sign_in_refused};
 use crate::sciotte_session_reuse::{stored_session_use, StoredSessionUse};
-use crate::sciotte_step_hold::forget_step;
+use crate::sciotte_step_hold::{begin_login, end_login, forget_step};
 use crate::sciotte_takeover::takeover_required;
 use crate::sign_in_follow_up::forget_refusals;
 use crate::sign_in_grant::{connected_response, replace_dead_grant};
@@ -267,7 +267,7 @@ pub async fn require_remote_flow(
 /// holds no flow for the caller, or the service no longer holds the browser
 /// the flow named. Both login UIs send the athlete back to the credential
 /// screen on [`LOGIN_FLOW_EXPIRED_REASON`].
-fn login_flow_expired() -> AppError {
+pub(crate) fn login_flow_expired() -> AppError {
     let mut refusal = AppError::invalid_input(NO_PENDING_LOGIN_MESSAGE);
     refusal.details = Some(Box::new(
         serde_json::json!({ "reason": LOGIN_FLOW_EXPIRED_REASON }),
@@ -961,87 +961,113 @@ pub(crate) async fn handle_sciotte_login(
     // This login supersedes whatever the user left parked: the service mints a
     // fresh flow_id for it, and an id inherited from an abandoned 2FA would
     // name a flow the service has already reaped.
+    //
+    // A window that named an attempt has its login filed as running, so the
+    // answer a phone drops can be asked for again (carnet#2051), and a resend
+    // of the same login is refused instead of starting a second browser.
+    match attempt.as_ref() {
+        Some(attempt) => {
+            begin_login(&resources.cache, tenant_id, user_id, attempt.attempt_id()).await?;
+        }
+        None => forget_step(&resources.cache, tenant_id, user_id).await,
+    }
     forget_remote_flow(&resources.cache, tenant_id, user_id).await;
-    forget_step(&resources.cache, tenant_id, user_id).await;
 
-    let provider = backend;
+    let answer = async {
+        let provider = backend;
 
-    // Session short-circuit: a stored signed-in session written within the reuse
-    // window answers a double tap or a refresh-after-connect without a second
-    // login; anything older is replaced by signing in with these credentials.
-    // One the platform has observed dead (its expiry is past, or a refused
-    // read flagged this caller's connection to the provider `needs_reauth` or
-    // `revoked`) seeds the login browser with its cookies so the sign-in
-    // continues from the athlete's own earlier session on that device; one
-    // not observed dead is never sent, since its live cookies could sign in to the account a coach is
-    // switching away from. The lookups are by this caller's (user, tenant,
-    // provider), so no other athlete's session or connection can seed it.
-    let prior_session = match stored_session_use(&resources, user_id, tenant_id, provider).await? {
-        StoredSessionUse::Reused => {
-            return Ok(connected_response(provider, true));
-        }
-        StoredSessionUse::SignIn { prior_session } => prior_session,
-    };
+        // Session short-circuit: a stored signed-in session written within the reuse
+        // window answers a double tap or a refresh-after-connect without a second
+        // login; anything older is replaced by signing in with these credentials.
+        // One the platform has observed dead (its expiry is past, or a refused
+        // read flagged this caller's connection to the provider `needs_reauth` or
+        // `revoked`) seeds the login browser with its cookies so the sign-in
+        // continues from the athlete's own earlier session on that device; one
+        // not observed dead is never sent, since its live cookies could sign in to the account a coach is
+        // switching away from. The lookups are by this caller's (user, tenant,
+        // provider), so no other athlete's session or connection can seed it.
+        let prior_session =
+            match stored_session_use(&resources, user_id, tenant_id, provider).await? {
+                StoredSessionUse::Reused => {
+                    return Ok(connected_response(provider, true));
+                }
+                StoredSessionUse::SignIn { prior_session } => prior_session,
+            };
 
-    // ADR-021: the login runs on the dedicated sign-in service
-    // (there is no in-process fallback since the Phase 4 cutover), apart from
-    // the read service because the parked browser lives in one instance's
-    // memory (carnet#1504). The service owns the Chrome budget and the
-    // interactive 2FA parking; the platform stays
-    // session-of-record (it exports + persists the session, keyed by flow_id).
-    // A transport/service fault (not a credential rejection, which comes back
-    // as `Failed`, nor a load-shed, which comes back as retryable backpressure)
-    // is a *system* failure: alert admins + emit `sync.failed`.
-    let remote = resources.provider_registry.require_sciotte_login_client()?;
-    info!(
-        user_id = %user_id,
-        target = %target,
-        with_prior_session = prior_session.is_some(),
-        "Starting session credential login (remote service)"
-    );
-    let result = remote
-        .login_with_credentials_keyed(
-            &request.email,
-            request.password.expose_secret(),
-            request.method,
-            SciotteTarget::from_target_param(target).service_provider_name(),
-            prior_session.as_ref(),
-            (
-                attempt.as_ref().map(StepAttempt::cancel_key),
-                // A window that can cancel its attempt takes a robot check
-                // over; one that cannot answers the challenge as a refusal.
-                attempt.is_some(),
-            ),
-        )
-        .await;
-    refuse_cancelled_outcome(&resources.cache, remote, attempt.as_ref(), None).await?;
-    let outcome = match result {
-        Ok(outcome) => outcome,
-        Err(e) => {
-            return login_failure_response(
-                user_id,
-                tenant_id,
+        // ADR-021: the login runs on the dedicated sign-in service
+        // (there is no in-process fallback since the Phase 4 cutover), apart from
+        // the read service because the parked browser lives in one instance's
+        // memory (carnet#1504). The service owns the Chrome budget and the
+        // interactive 2FA parking; the platform stays
+        // session-of-record (it exports + persists the session, keyed by flow_id).
+        // A transport/service fault (not a credential rejection, which comes back
+        // as `Failed`, nor a load-shed, which comes back as retryable backpressure)
+        // is a *system* failure: alert admins + emit `sync.failed`.
+        let remote = resources.provider_registry.require_sciotte_login_client()?;
+        info!(
+            user_id = %user_id,
+            target = %target,
+            with_prior_session = prior_session.is_some(),
+            "Starting session credential login (remote service)"
+        );
+        let result = remote
+            .login_with_credentials_keyed(
+                &request.email,
+                request.password.expose_secret(),
+                request.method,
+                SciotteTarget::from_target_param(target).service_provider_name(),
+                prior_session.as_ref(),
+                (
+                    attempt.as_ref().map(StepAttempt::cancel_key),
+                    // A window that can cancel its attempt takes a robot check
+                    // over; one that cannot answers the challenge as a refusal.
+                    attempt.is_some(),
+                ),
+            )
+            .await;
+        refuse_cancelled_outcome(&resources.cache, remote, attempt.as_ref(), None).await?;
+        let outcome = match result {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                return login_failure_response(
+                    user_id,
+                    tenant_id,
+                    provider,
+                    "credential_login",
+                    &to_app_error(e),
+                );
+            }
+        };
+        remote_login_to_response(
+            outcome,
+            remote,
+            &resources,
+            user_id,
+            tenant_id,
+            LoginStep::Login {
                 provider,
-                "credential_login",
-                &to_app_error(e),
-            );
+                attempt: attempt.as_ref(),
+                method: request.method,
+                account: &request.email,
+            },
+            link_context.as_ref(),
+        )
+        .await
+    }
+    .await;
+    match attempt.as_ref() {
+        Some(attempt) => {
+            end_login(
+                &resources.cache,
+                tenant_id,
+                user_id,
+                attempt.attempt_id(),
+                answer,
+            )
+            .await
         }
-    };
-    remote_login_to_response(
-        outcome,
-        remote,
-        &resources,
-        user_id,
-        tenant_id,
-        LoginStep::Login {
-            provider,
-            attempt: attempt.as_ref(),
-            method: request.method,
-            account: &request.email,
-        },
-        link_context.as_ref(),
-    )
-    .await
+        None => answer,
+    }
 }
 
 /// Submit OTP code for a pending login

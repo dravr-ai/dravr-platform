@@ -2,6 +2,8 @@
 // ABOUTME: Pins the re-poll after each poll that answers number_match again, and the connect it ends with,
 // ABOUTME: and leaving the number for another method only once the poll in flight has answered.
 // ABOUTME: A phone-wait step that loses its answer is looked at again, never ended on "Login failed"
+// ABOUTME: A login whose answer the phone dropped is asked for again by its attempt, never sent twice;
+// ABOUTME: the phone prompt's choice is worded in the athlete's language
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -15,11 +17,13 @@ import { reloadHeld } from '../../utils/reloadHold';
 
 const sciotteLogin = vi.fn();
 const sciotteSelect2FA = vi.fn();
+const sciotteLoginAnswer = vi.fn();
 
 vi.mock('../../services/api', () => ({
   oauthApi: {
     sciotteLogin: (...args: unknown[]) => sciotteLogin(...args),
     sciotteSelect2FA: (...args: unknown[]) => sciotteSelect2FA(...args),
+    sciotteLoginAnswer: (...args: unknown[]) => sciotteLoginAnswer(...args),
     sciotteSubmitOTP: vi.fn(),
     sciotteCancel: vi.fn().mockResolvedValue({ cancelled: false }),
     authorizeUrl: vi.fn(),
@@ -271,7 +275,7 @@ describe('SciotteLoginModal — a phone approval with no number', () => {
     const onConnected = vi.fn();
     const user = await signInToNumberMatch(onConnected);
 
-    await user.click(await screen.findByRole('button', { name: 'Tap Yes on your phone' }));
+    await user.click(await screen.findByRole('button', { name: 'Check your phone and approve the sign-in' }));
     await vi.waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1), { timeout: 8000 });
     expect(screen.queryByRole('button', { name: 'Try Again' })).toBeNull();
     expect(sciotteSelect2FA.mock.calls.map((call) => call[0])).toEqual(['app', 'poll', 'poll']);
@@ -288,7 +292,68 @@ describe('SciotteLoginModal — a phone approval with no number', () => {
       .mockResolvedValue({ status: 'number_match', number: '57' });
     const user = await signInToNumberMatch();
 
-    await user.click(await screen.findByRole('button', { name: 'Tap Yes on your phone' }));
+    await user.click(await screen.findByRole('button', { name: 'Check your phone and approve the sign-in' }));
     expect(await screen.findByText('57', {}, { timeout: 8000 })).toBeInTheDocument();
   }, 20000);
+
+  // carnet#2051: the phone dropped the login while the athlete answered
+  // Google's prompt. The window asks for the login's answer by its attempt,
+  // told to look again while the login runs, and never sends the login twice.
+  it('asks for a login answer the phone dropped, and shows the number it missed', async () => {
+    sciotteLogin.mockRejectedValueOnce(NO_ANSWER);
+    sciotteLoginAnswer.mockRejectedValueOnce(STEP_RUNNING).mockResolvedValueOnce(NUMBER_MATCH);
+    sciotteSelect2FA.mockResolvedValue({ status: 'connected', provider: 'sciotte_garmin' });
+    const onConnected = vi.fn();
+    await signInToNumberMatch(onConnected);
+
+    await vi.waitFor(() => expect(sciotteLoginAnswer).toHaveBeenCalledTimes(1), { timeout: 8000 });
+    expect(screen.queryByRole('button', { name: 'Try Again' })).toBeNull();
+
+    await vi.waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1), { timeout: 8000 });
+    expect(sciotteLoginAnswer).toHaveBeenCalledTimes(2);
+    const attempt = sciotteLogin.mock.calls[0][1].attemptId;
+    expect(typeof attempt).toBe('string');
+    expect(sciotteLoginAnswer.mock.calls.map((call) => call[0])).toEqual([attempt, attempt]);
+    expect(sciotteLogin).toHaveBeenCalledTimes(1);
+  }, 20000);
+
+  it('asks at once when the athlete comes back to the tab', async () => {
+    sciotteLogin.mockRejectedValueOnce(NO_ANSWER);
+    sciotteLoginAnswer.mockResolvedValueOnce({ status: 'connected', provider: 'sciotte_garmin' });
+    const onConnected = vi.fn();
+    await signInToNumberMatch(onConnected);
+    await vi.waitFor(() => expect(sciotteLogin).toHaveBeenCalledTimes(1));
+
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1), { timeout: 1000 });
+  }, 15000);
+
+  it('ends on the refusal the server gave for the lost login', async () => {
+    sciotteLogin.mockRejectedValueOnce(NO_ANSWER);
+    sciotteLoginAnswer.mockRejectedValueOnce(LAPSED);
+    await signInToNumberMatch();
+
+    expect(await screen.findByRole('button', { name: 'Try Again' }, { timeout: 8000 })).toBeInTheDocument();
+    expect(sciotteLoginAnswer).toHaveBeenCalledTimes(1);
+  }, 15000);
+
+  // carnet#2052: the service labels the phone prompt's choice in English. The
+  // window words the two options it knows by id in the athlete's language,
+  // and keeps any other option's own label.
+  it('words the phone prompt and another method, other options as given', async () => {
+    sciotteLogin.mockResolvedValue({
+      status: 'two_factor_choice',
+      options: [
+        { id: 'app', label: 'Tap Yes on the prompt Google sent to your phone' },
+        { id: 'another_way', label: 'Try another way' },
+        { id: 'sms', label: 'Get a code at (•••) •••-••12' },
+      ],
+    });
+    await signInToNumberMatch();
+
+    expect(await screen.findByRole('button', { name: 'Check your phone and approve the sign-in' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Use another method' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Get a code at (•••) •••-••12' })).toBeInTheDocument();
+    expect(screen.queryByText('Try another way')).toBeNull();
+  });
 });

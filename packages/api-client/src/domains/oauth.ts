@@ -411,6 +411,24 @@ export function createOAuthApi(axios: AxiosInstance) {
     },
 
     /**
+     * The answer the login of `attemptId` gave, for a window whose phone
+     * dropped it while the athlete answered the provider's prompt
+     * (carnet#2051). Read from what the login filed: it starts nothing. A
+     * `409` with `sign_in_step_in_progress` while the login still runs.
+     */
+    async sciotteLoginAnswer(
+      attemptId: string,
+      options: { signal?: AbortSignal } = {}
+    ): Promise<SciotteLoginResponse> {
+      const response = await axios.post<SciotteLoginResponse>(
+        '/api/providers/sciotte/login-answer',
+        { attempt_id: attemptId },
+        { signal: options.signal }
+      );
+      return response.data;
+    },
+
+    /**
      * Select a 2FA option during the credential login.
      */
     async sciotteSelect2FA(optionId: string, options: SciotteRequestOptions = {}): Promise<SciotteLoginResponse> {

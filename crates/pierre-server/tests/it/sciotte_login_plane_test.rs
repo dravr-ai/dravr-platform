@@ -57,6 +57,10 @@ const LOST_CODE: &str = "135791";
 /// An account the stand-in offers a choice of second factor for.
 const TWO_FACTOR_PREFIX: &str = "two-factor";
 
+/// An account whose login the stand-in holds for [`PHONE_WAIT`] before it
+/// offers the choice: a login that waits on Google's prompt.
+const SLOW_PREFIX: &str = "slow";
+
 /// The choice the stand-in holds open as a phone approval is, for
 /// [`PHONE_WAIT`], before it signs in.
 const PHONE_OPTION: &str = "app";
@@ -109,6 +113,19 @@ fn note(seen: &Seen, request: &str) {
 
 async fn login(State(seen): State<Seen>, Json(body): Json<Value>) -> Response {
     note(&seen, "POST /auth/login-with-credentials");
+    if body["email"]
+        .as_str()
+        .is_some_and(|email| email.starts_with(SLOW_PREFIX))
+    {
+        time::sleep(PHONE_WAIT).await;
+        return Json(json!({
+            "status": "two_factor_choice",
+            "options": [{ "id": "sms", "label": "Text message" }],
+            "flow_id": "flow-2051-slow",
+            "provider": "coros"
+        }))
+        .into_response();
+    }
     if body["email"]
         .as_str()
         .is_some_and(|email| email.starts_with(TWO_FACTOR_PREFIX))
@@ -639,4 +656,116 @@ async fn a_refused_choice_does_not_hold_the_next_sign_in_back() {
         2,
         "both steps reached the service"
     );
+}
+
+/// How many of `seen` are logins.
+fn logins(seen: &Seen) -> usize {
+    let seen = seen.lock().unwrap();
+    seen.iter()
+        .filter(|request| *request == "POST /auth/login-with-credentials")
+        .count()
+}
+
+fn login_of(email: &str, attempt_id: &str) -> Value {
+    json!({
+        "email": email,
+        "password": "not-a-real-password",
+        "target": "coros",
+        "tos_consent": true,
+        "attempt_id": attempt_id,
+    })
+}
+
+/// carnet#2051: a phone dropped the login's answer. The window asks for it
+/// by its attempt id and is given exactly what the login answered, without
+/// a second login reaching the service.
+#[tokio::test]
+async fn a_login_answer_a_phone_lost_is_given_again() {
+    let (read_url, _read_seen) = stand_in();
+    let (login_url, login_seen) = stand_in();
+    let athlete = Athlete::new(test_server_config_with_sciotte_planes(
+        &read_url, &login_url,
+    ))
+    .await;
+    let (status, login) = athlete
+        .post(
+            "/api/providers/sciotte/login",
+            login_of("athlete@example.com", "attempt-2051-lost"),
+        )
+        .await;
+    assert_eq!(status, 200, "{login}");
+
+    let (status, again) = athlete
+        .post(
+            "/api/providers/sciotte/login-answer",
+            json!({ "attempt_id": "attempt-2051-lost" }),
+        )
+        .await;
+
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(again, login, "the lost answer is the login's own");
+    assert_eq!(logins(&login_seen), 1, "asking started no second login");
+
+    let (status, other) = athlete
+        .post(
+            "/api/providers/sciotte/login-answer",
+            json!({ "attempt_id": "attempt-2051-other" }),
+        )
+        .await;
+    assert_eq!(status, 400, "{other}");
+    assert_eq!(
+        other["details"]["reason"], LOGIN_FLOW_EXPIRED_REASON,
+        "{other}"
+    );
+}
+
+/// While the login waits on Google's prompt, the window asking for its
+/// answer is told to look again, and a resend of the same login is refused
+/// before it starts a second browser and a second prompt on the phone.
+#[tokio::test]
+async fn a_look_or_a_resend_while_the_login_runs_is_told_to_look_again() {
+    let (read_url, _read_seen) = stand_in();
+    let (login_url, login_seen) = stand_in();
+    let athlete = Athlete::new(test_server_config_with_sciotte_planes(
+        &read_url, &login_url,
+    ))
+    .await;
+    let login = login_of(&format!("{SLOW_PREFIX}@example.com"), "attempt-2051-slow");
+
+    let meanwhile = async {
+        time::sleep(PHONE_WAIT / 3).await;
+        let look = athlete
+            .post(
+                "/api/providers/sciotte/login-answer",
+                json!({ "attempt_id": "attempt-2051-slow" }),
+            )
+            .await;
+        let resend = athlete
+            .post("/api/providers/sciotte/login", login.clone())
+            .await;
+        (look, resend)
+    };
+    let ((status, answer), ((look_status, look), (resend_status, resend))) = tokio::join!(
+        athlete.post("/api/providers/sciotte/login", login.clone()),
+        meanwhile
+    );
+
+    assert_eq!(look_status, 409, "{look}");
+    assert_eq!(
+        look["details"]["reason"], "sign_in_step_in_progress",
+        "{look}"
+    );
+    assert_eq!(resend_status, 409, "{resend}");
+    assert_eq!(
+        resend["details"]["reason"], "sign_in_step_in_progress",
+        "{resend}"
+    );
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["status"], "two_factor_choice", "{answer}");
+    assert_eq!(
+        logins(&login_seen),
+        1,
+        "the resend never reached the service"
+    );
+    assert!(athlete.holds_flow().await, "the login parked its flow");
 }

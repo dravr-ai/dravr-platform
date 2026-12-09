@@ -29,7 +29,8 @@ use pierre_contremaitre::hosted_strings::{
     KEY_HOSTED_COMMON_SIGN_IN_CHALLENGED, KEY_HOSTED_COMMON_SIGN_IN_EXPIRED,
     KEY_HOSTED_COMMON_SIGN_IN_ON_PROVIDER_PAGE, KEY_HOSTED_COMMON_SIGN_IN_REJECTED,
     KEY_HOSTED_COMMON_SIGN_IN_UNAVAILABLE, KEY_HOSTED_COMMON_SUBTITLE_NAMED,
-    KEY_HOSTED_COMMON_USERNAME_LABEL, KEY_HOSTED_COMMON_VERIFYING_CODE,
+    KEY_HOSTED_COMMON_TAP_YES, KEY_HOSTED_COMMON_USERNAME_LABEL,
+    KEY_HOSTED_COMMON_USE_ANOTHER_METHOD, KEY_HOSTED_COMMON_VERIFYING_CODE,
     KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_LOGIN_DATA_AVAILABLE,
     KEY_HOSTED_SUCCESS_DATA_AVAILABLE, KEY_HOSTED_SUCCESS_DATA_AVAILABLE_GENERIC,
     KEY_HOSTED_SUCCESS_HEADING, KEY_HOSTED_SUCCESS_HEADING_GENERIC,
@@ -357,6 +358,10 @@ pub(crate) fn render_login_page(strings: &PageStrings<'_>, page: &LoginPage<'_>)
         // `{0}` stays for the script: only the browser knows its own name.
         "installExtensionFor": strings.get(KEY_HOSTED_COMMON_INSTALL_EXTENSION_FOR),
         "continueWithProvider": strings.render(KEY_HOSTED_COMMON_CONTINUE_WITH_PROVIDER, &[target_label]),
+        // The phone prompt's two options, worded here: the service's labels
+        // are English (carnet#2052).
+        "optionApp": strings.get(KEY_HOSTED_COMMON_TAP_YES),
+        "optionAnotherWay": strings.get(KEY_HOSTED_COMMON_USE_ANOTHER_METHOD),
     });
 
     let notice = exposure_notice(strings, target);

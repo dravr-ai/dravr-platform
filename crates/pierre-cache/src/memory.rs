@@ -222,7 +222,11 @@ impl CacheProvider for InMemoryCache {
     }
 
     async fn invalidate(&self, key: &CacheKey) -> AppResult<()> {
-        self.store.write().await.pop(&key.to_string());
+        // A deleted key is absent to `set_if_absent` again, as Redis's DEL
+        // frees a key `SET NX` holds.
+        let key = key.to_string();
+        self.held_until.write().await.remove(&key);
+        self.store.write().await.pop(&key);
         Ok(())
     }
 
@@ -253,6 +257,10 @@ impl CacheProvider for InMemoryCache {
 
         let removed = keys_to_remove.len() as u64;
         drop(store);
+        self.held_until
+            .write()
+            .await
+            .retain(|key, _| !glob_pattern.matches(key));
         Ok(removed)
     }
 
@@ -343,6 +351,7 @@ impl CacheProvider for InMemoryCache {
     }
 
     async fn clear_all(&self) -> AppResult<()> {
+        self.held_until.write().await.clear();
         self.store.write().await.clear();
         Ok(())
     }
@@ -388,6 +397,27 @@ mod tests {
             "test".to_owned(),
             CacheResource::Custom(name.to_owned()),
         )
+    }
+
+    #[tokio::test]
+    async fn an_invalidated_key_is_absent_to_set_if_absent_again() {
+        let cache = cache();
+        let key = key("released");
+        assert!(
+            cache
+                .set_if_absent(&key, &"first", Duration::from_secs(60))
+                .await
+                .unwrap(),
+            "bug: an absent key must take the first write"
+        );
+        cache.invalidate(&key).await.unwrap();
+        assert!(
+            cache
+                .set_if_absent(&key, &"second", Duration::from_secs(60))
+                .await
+                .unwrap(),
+            "bug: a deleted key still reads as held, unlike Redis's DEL"
+        );
     }
 
     #[tokio::test]

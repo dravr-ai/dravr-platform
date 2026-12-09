@@ -4,7 +4,7 @@
 
 // ABOUTME: Runs both hosted sign-in pages' own scripts: a refused code keeps the page on its code step, empty and focused
 // ABOUTME: Pins the inline refusal, a lapsed or challenged sign-in, the pagehide cancel, a Garmin grant's history sign-in, the OAuth fallback, a Garmin sign-in that ends connected,
-// ABOUTME: a number match left for another method once the poll in flight answers, a look that gets no answer looked at again, the sign-in extension step every failure leads to, and its browser rule matching the web app's (carnet#1617)
+// ABOUTME: a number match left for another method once the poll in flight answers, a look that gets no answer looked at again, a dropped login asked for again, the phone prompt's choice worded, the sign-in extension step every failure leads to, and its browser rule matching the web app's (carnet#1617)
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -51,6 +51,8 @@ function scriptStrings(page: Page): Record<string, string> {
     linkExpired: text('hosted.error.invalidLink'),
     // Both renderers leave its `{0}` for the script: the browser's name.
     installExtensionFor: text('hosted.common.installExtensionFor'),
+    optionApp: text('hosted.common.tapYes'),
+    optionAnotherWay: text('hosted.common.useAnotherMethod'),
   };
   if (page === 'sciotte_link_login') {
     return {
@@ -514,6 +516,93 @@ describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — a look tha
     await vi.waitFor(() => expect(view.visible('phase-success')).toBe(true), { timeout: 5000 });
     expect(looks()).toBe(4);
   }, 15000);
+});
+
+describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — a login whose answer the phone dropped (carnet#2051)', (page) => {
+  const ANSWER = '/api/providers/sciotte/login-answer';
+  const STEP_RUNNING = { status: 409, body: { details: { reason: 'sign_in_step_in_progress' } } };
+  const LAPSED = { status: 400, body: { details: { reason: 'login_flow_expired' } } };
+
+  function signIn(answer: (look: number) => Answer) {
+    let looks = 0;
+    const view = open(page, {
+      [LOGIN]: () => {
+        throw new Error('the phone dropped the login');
+      },
+      [ANSWER]: () => {
+        looks += 1;
+        return answer(looks);
+      },
+    });
+    if (page === 'connect_hosted') {
+      (view.document.querySelector('.provider-card') as HTMLButtonElement).click();
+    }
+    (view.byId('email') as HTMLInputElement).value = 'athlete@example.com';
+    (view.byId('password') as HTMLInputElement).value = 'not-a-real-password';
+    view.submit('login-form');
+    return { view, looks: () => looks };
+  }
+
+  // The athlete left for Google's prompt and the phone dropped the login. The
+  // page asks for the login's answer by its own attempt, told to look again
+  // while the login runs, and never sends the login twice.
+  it('asks for the login answer by its attempt and shows the number it missed', async () => {
+    const { view, looks } = signIn((look) =>
+      look === 1 ? STEP_RUNNING : { status: 200, body: { status: 'number_match', number: '64' } },
+    );
+
+    await vi.waitFor(() => expect(looks()).toBe(2), { timeout: 8000 });
+    await vi.waitFor(() => expect(view.visible('phase-number-match')).toBe(true));
+    expect(view.byId('number-match-digit').textContent).toBe('64');
+    const logins = view.calls.filter((call) => call.path === LOGIN);
+    expect(logins).toHaveLength(1);
+    const attemptId = (logins[0].body as { attempt_id: string }).attempt_id;
+    const asked = view.calls.filter((call) => call.path === ANSWER).map((call) => call.body);
+    expect(asked).toEqual([{ attempt_id: attemptId }, { attempt_id: attemptId }]);
+  }, 20000);
+
+  it('ends on the refusal the server gave for the lost login', async () => {
+    const { view, looks } = signIn(() => LAPSED);
+
+    await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true), { timeout: 8000 });
+    expect(looks()).toBe(1);
+  }, 15000);
+});
+
+describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — the phone prompt\'s choice (carnet#2052)', (page) => {
+  // The service labels these options in English; the page words the two it
+  // knows by id in the athlete's language, and keeps any other option's own
+  // label, which can carry the provider's details.
+  it('words the phone prompt and another method in the page language, other options as given', () => {
+    const view = open(page, {
+      [LOGIN]: [{
+        status: 200,
+        body: {
+          status: 'two_factor_choice',
+          options: [
+            { id: 'app', label: 'Tap Yes on the prompt Google sent to your phone' },
+            { id: 'another_way', label: 'Try another way' },
+            { id: 'sms', label: 'Get a code at (•••) •••-••12' },
+          ],
+        },
+      }],
+    });
+    if (page === 'connect_hosted') {
+      (view.document.querySelector('.provider-card') as HTMLButtonElement).click();
+    }
+    (view.byId('email') as HTMLInputElement).value = 'athlete@example.com';
+    (view.byId('password') as HTMLInputElement).value = 'not-a-real-password';
+    view.submit('login-form');
+
+    return vi.waitFor(() => {
+      const labels = Array.from(view.byId('two-factor-options').querySelectorAll('button')).map((b) => b.textContent);
+      expect(labels).toEqual([
+        text('hosted.common.tapYes'),
+        text('hosted.common.useAnotherMethod'),
+        'Get a code at (•••) •••-••12',
+      ]);
+    });
+  });
 });
 
 describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — leaving the page', (page) => {

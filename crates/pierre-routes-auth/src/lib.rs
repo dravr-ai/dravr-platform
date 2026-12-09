@@ -141,6 +141,8 @@ mod sciotte_hosted_templates;
 #[cfg(feature = "provider-sciotte")]
 mod sciotte_installer;
 #[cfg(feature = "provider-sciotte")]
+mod sciotte_login_answer;
+#[cfg(feature = "provider-sciotte")]
 mod sciotte_login_step;
 #[cfg(feature = "provider-sciotte")]
 mod sciotte_prefetch;
@@ -608,6 +610,12 @@ impl AuthRoutes {
             .route(
                 "/api/providers/sciotte/login",
                 post(sciotte::handle_sciotte_login),
+            )
+            // The answer a login gave, for a window whose phone dropped it
+            // (carnet#2051): read from what the login filed, nothing started.
+            .route(
+                "/api/providers/sciotte/login-answer",
+                post(sciotte_login_answer::handle_sciotte_login_answer),
             )
             .route(
                 "/api/providers/sciotte/select-2fa",

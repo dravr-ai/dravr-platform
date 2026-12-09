@@ -875,10 +875,19 @@
                     const btn = document.createElement('button');
                     btn.type = 'button';
                     btn.className = 'btn btn-secondary btn-block';
-                    btn.textContent = opt.label;
+                    btn.textContent = optionLabel(opt);
                     btn.addEventListener('click', () => selectTwoFactor(opt.id));
                     container.appendChild(btn);
                 });
+            }
+
+            // The second factors the platform knows by id are worded in the
+            // athlete's language; any other keeps the service's label, which
+            // can carry the provider's own details (carnet#2052).
+            function optionLabel(opt) {
+                if (opt.id === 'app') return S.optionApp;
+                if (opt.id === 'another_way') return S.optionAnotherWay;
+                return opt.label;
             }
 
             async function submitLogin(event) {
@@ -892,8 +901,10 @@
                 // Kept for the OAuth start a sign-in that cannot complete
                 // falls back to.
                 connectConsents = consentsFor('credentials');
-                // A new sign-in has asked for no other method yet.
+                // A new sign-in has asked for no other method yet, and lost
+                // no answer.
                 anotherWayAsked = false;
+                answerLostSince = 0;
                 showPhase('logging-in');
                 setLoggingInStatus(fmt(S.connectingTo, credLabel));
                 try {
@@ -904,6 +915,14 @@
                     });
                     handleLoginResponse(data);
                 } catch (err) {
+                    // The phone dropped the login while the athlete answered
+                    // the provider's prompt: it goes on and files its answer,
+                    // which the page asks for again (carnet#2051).
+                    if (answerLost('login', err.failure)) {
+                        scheduleLookAgain('login');
+                        return;
+                    }
+                    answerLostSince = 0;
                     showFailure(err.failure);
                 }
             }
@@ -936,7 +955,7 @@
             let lookAgainTimer = null;
 
             function answerLost(optionId, failure) {
-                if (optionId !== 'poll' && optionId !== 'app') return false;
+                if (optionId !== 'poll' && optionId !== 'app' && optionId !== 'login') return false;
                 const lost = !failure
                     || failure.reason === CONFIG.stepInProgressReason
                     || failure.status === 502
@@ -946,10 +965,38 @@
                 return Date.now() - answerLostSince < LOOK_AGAIN_WINDOW_MS;
             }
 
+            // What a look asks for: the login's own answer when the phone
+            // dropped the login (carnet#2051), else the parked step's.
+            let lookAgainFor = 'poll';
+
             function lookAgainNow() {
                 clearTimeout(lookAgainTimer);
                 lookAgainTimer = null;
-                selectTwoFactor('poll');
+                if (lookAgainFor === 'login') lookForLogin();
+                else selectTwoFactor('poll');
+            }
+
+            function scheduleLookAgain(step) {
+                lookAgainFor = step === 'login' ? 'login' : 'poll';
+                clearTimeout(lookAgainTimer);
+                lookAgainTimer = setTimeout(lookAgainNow, LOOK_AGAIN_MS);
+            }
+
+            // The answer the login gave, filed by the server for this
+            // page's attempt: asking for it starts nothing.
+            async function lookForLogin() {
+                try {
+                    const data = await callApi('/api/providers/sciotte/login-answer', {});
+                    answerLostSince = 0;
+                    handleLoginResponse(data);
+                } catch (err) {
+                    if (answerLost('login', err.failure)) {
+                        scheduleLookAgain('login');
+                        return;
+                    }
+                    answerLostSince = 0;
+                    showFailure(err.failure);
+                }
             }
 
             document.addEventListener('visibilitychange', () => {
@@ -970,8 +1017,7 @@
                     handleLoginResponse(data);
                 } catch (err) {
                     if (answerLost(optionId, err.failure)) {
-                        clearTimeout(lookAgainTimer);
-                        lookAgainTimer = setTimeout(lookAgainNow, LOOK_AGAIN_MS);
+                        scheduleLookAgain(optionId);
                         return;
                     }
                     // The sign-in ended: the next one's first lost answer

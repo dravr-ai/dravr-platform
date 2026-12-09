@@ -213,6 +213,13 @@ export const SCIOTTE_RESUME_WINDOW_MS = 6 * 60 * 1000;
 export const SCIOTTE_ANOTHER_WAY_OPTION = 'another_way' as const;
 
 /**
+ * The `option_id` of a second factor answered on the athlete's phone: a
+ * provider prompt they approve there. Mirrors the sign-in service's
+ * `PHONE_PROMPT_OPTION`.
+ */
+export const SCIOTTE_PHONE_PROMPT_OPTION = 'app' as const;
+
+/**
  * `details.reason` of the refusal a credential sign-in step gets once its flow
  * has lapsed: the sign-in has to start again. Mirrors the server's
  * `LOGIN_FLOW_EXPIRED_REASON`; read it with `refusalReason` from
