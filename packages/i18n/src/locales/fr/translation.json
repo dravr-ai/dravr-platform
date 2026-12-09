@@ -4045,27 +4045,39 @@
       },
       "delegation_confirmed": {
         "body": "{0} a confirmé ta liaison {2} dans {1}. Ses séances sont désormais lues via ton compte.",
-        "title": "Liaison {0} confirmée"
+        "title": "Liaison {0} confirmée",
+        "lock_title": "Liaison confirmée",
+        "lock_body": "Une liaison que tu as demandée a été confirmée. Ouvre Dravr pour la voir."
       },
       "delegation_declined": {
         "body": "{0} a refusé ta liaison {2} dans {1}.",
-        "title": "Liaison {0} refusée"
+        "title": "Liaison {0} refusée",
+        "lock_title": "Liaison refusée",
+        "lock_body": "Une liaison que tu as demandée a été refusée. Ouvre Dravr pour la voir."
       },
       "delegation_off_coach_roster": {
         "body": "Tu ne figures plus dans l'effectif {2} de {0} : tes séances ne sont plus lues via son compte dans {1}. Demande à {0} de refaire la liaison, ou connecte {2} toi-même.",
-        "title": "Liaison {0} terminée"
+        "title": "Liaison {0} terminée",
+        "lock_title": "Liaison terminée",
+        "lock_body": "Tes séances ne sont plus lues via un autre compte. Ouvre Dravr pour en savoir plus."
       },
       "delegation_off_roster": {
         "body": "{0} ne figure plus dans ton effectif {2}, la liaison dans {1} a donc pris fin. Refais la liaison quand {0} y sera de retour.",
-        "title": "Liaison {0} terminée"
+        "title": "Liaison {0} terminée",
+        "lock_title": "Liaison terminée",
+        "lock_body": "Une liaison a pris fin car un athlète a quitté ton effectif. Ouvre Dravr pour savoir lequel."
       },
       "delegation_proposed": {
         "body": "{0} demande à lire tes séances {2} via son propre compte {2}, dans {1}. Rien n'est lu tant que tu n'as pas confirmé.",
-        "title": "Demande de liaison {0}"
+        "title": "Demande de liaison {0}",
+        "lock_title": "Demande de liaison",
+        "lock_body": "Quelqu’un demande à lire tes séances via son compte. Ouvre Dravr pour y répondre."
       },
       "fitness_improvement": {
         "body": "Ton {0} est passé à {1}",
-        "title": "Progrès de forme détecté"
+        "title": "Progrès de forme détecté",
+        "lock_title": "Ta forme progresse",
+        "lock_body": "Ouvre Dravr pour voir ce qui a changé."
       },
       "low_recovery_score": {
         "body": "Ton score de récupération est de {0}/100 — journée facile recommandée",
@@ -4077,7 +4089,9 @@
       },
       "personal_record": {
         "body": "Nouveau record sur {0} : {1}",
-        "title": "Nouveau record personnel !"
+        "title": "Nouveau record personnel !",
+        "lock_title": "Nouveau record personnel",
+        "lock_body": "Ouvre Dravr pour le voir."
       },
       "seat_release_warning": {
         "body": "Tu n'as pas utilisé Dravr depuis {0} jour(s). Strava limite le nombre d'athlètes que nous pouvons connecter : ta connexion à {1} sera libérée dans {2} jour(s) pour laisser la place à un autre athlète. Envoie un message ou ouvre l'app pour la garder ; tu pourras te reconnecter à tout moment.",
@@ -4113,7 +4127,9 @@
       },
       "watch_push_failed_coach": {
         "body": "Une séance du plan de {0} n’est pas arrivée sur {1}. {0} sait quoi faire.",
-        "title": "La montre de {0} a manqué une séance"
+        "title": "La montre de {0} a manqué une séance",
+        "lock_title": "Une séance n’est pas arrivée",
+        "lock_body": "Une séance prévue n’est pas arrivée sur la montre d’un athlète. Ouvre Dravr pour savoir laquelle."
       },
       "session_not_synced": {
         "body": "Une séance était prévue aujourd’hui et rien n’est arrivé. Elle a eu lieu ?",

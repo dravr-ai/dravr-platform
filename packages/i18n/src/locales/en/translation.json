@@ -4045,27 +4045,39 @@
       },
       "delegation_confirmed": {
         "body": "{0} confirmed your {2} link in {1}. Their workouts are now read through your account.",
-        "title": "{0} link confirmed"
+        "title": "{0} link confirmed",
+        "lock_title": "Link confirmed",
+        "lock_body": "A link you asked for was confirmed. Open Dravr to see it."
       },
       "delegation_declined": {
         "body": "{0} declined your {2} link in {1}.",
-        "title": "{0} link declined"
+        "title": "{0} link declined",
+        "lock_title": "Link declined",
+        "lock_body": "A link you asked for was declined. Open Dravr to see it."
       },
       "delegation_off_coach_roster": {
         "body": "{0}'s {2} roster no longer lists you, so your workouts are no longer read through their account in {1}. Ask {0} to link you again, or connect {2} yourself.",
-        "title": "{0} link ended"
+        "title": "{0} link ended",
+        "lock_title": "Link ended",
+        "lock_body": "Your workouts are no longer read through another account. Open Dravr to see the details."
       },
       "delegation_off_roster": {
         "body": "Your {2} roster no longer lists {0}, so their link in {1} ended. Link them again once they are back on your roster.",
-        "title": "{0} link ended"
+        "title": "{0} link ended",
+        "lock_title": "Link ended",
+        "lock_body": "A link ended because an athlete left your roster. Open Dravr to see whose."
       },
       "delegation_proposed": {
         "body": "{0} asked to read your {2} workouts through their own {2} account, in {1}. Nothing is read until you confirm.",
-        "title": "{0} link request"
+        "title": "{0} link request",
+        "lock_title": "Link request",
+        "lock_body": "Someone asked to read your workouts through their account. Open Dravr to review it."
       },
       "fitness_improvement": {
         "body": "Your {0} increased to {1}",
-        "title": "Fitness improvement detected"
+        "title": "Fitness improvement detected",
+        "lock_title": "Your fitness improved",
+        "lock_body": "Open Dravr to see what changed."
       },
       "low_recovery_score": {
         "body": "Your recovery score is {0}/100 — easy day recommended",
@@ -4077,7 +4089,9 @@
       },
       "personal_record": {
         "body": "New {0} PR: {1}",
-        "title": "New personal record!"
+        "title": "New personal record!",
+        "lock_title": "New personal record",
+        "lock_body": "Open Dravr to see it."
       },
       "seat_release_warning": {
         "body": "You haven't used Dravr in {0} day(s). Strava limits how many athletes we can connect, so your {1} connection will be released in {2} day(s) to free the spot for another athlete. Send a message or open the app to keep it; you can reconnect at any time.",
@@ -4113,7 +4127,9 @@
       },
       "watch_push_failed_coach": {
         "body": "A session of {0}'s plan did not reach {1}. {0} was told what to do.",
-        "title": "{0}'s watch missed a session"
+        "title": "{0}'s watch missed a session",
+        "lock_title": "A session missed a watch",
+        "lock_body": "A planned session did not reach an athlete's watch. Open Dravr to see whose."
       },
       "session_not_synced": {
         "body": "A session was planned for today and nothing has come in yet. Did it happen?",

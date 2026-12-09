@@ -4045,27 +4045,39 @@
       },
       "delegation_confirmed": {
         "body": "{0} hat deine {2}-Verknüpfung in {1} bestätigt. Die Einheiten werden jetzt über dein Konto gelesen.",
-        "title": "{0}-Verknüpfung bestätigt"
+        "title": "{0}-Verknüpfung bestätigt",
+        "lock_title": "Verknüpfung bestätigt",
+        "lock_body": "Eine von dir angefragte Verknüpfung wurde bestätigt. Öffne Dravr, um sie zu sehen."
       },
       "delegation_declined": {
         "body": "{0} hat deine {2}-Verknüpfung in {1} abgelehnt.",
-        "title": "{0}-Verknüpfung abgelehnt"
+        "title": "{0}-Verknüpfung abgelehnt",
+        "lock_title": "Verknüpfung abgelehnt",
+        "lock_body": "Eine von dir angefragte Verknüpfung wurde abgelehnt. Öffne Dravr, um sie zu sehen."
       },
       "delegation_off_coach_roster": {
         "body": "Du stehst nicht mehr im {2}-Kader von {0}, deshalb werden deine Einheiten in {1} nicht mehr über dieses Konto gelesen. Bitte {0}, dich erneut zu verknüpfen, oder verbinde {2} selbst.",
-        "title": "{0}-Verknüpfung beendet"
+        "title": "{0}-Verknüpfung beendet",
+        "lock_title": "Verknüpfung beendet",
+        "lock_body": "Deine Einheiten werden nicht mehr über ein anderes Konto gelesen. Öffne Dravr für die Details."
       },
       "delegation_off_roster": {
         "body": "{0} steht nicht mehr in deinem {2}-Kader, deshalb wurde die Verknüpfung in {1} beendet. Verknüpfe erneut, sobald {0} wieder dabei ist.",
-        "title": "{0}-Verknüpfung beendet"
+        "title": "{0}-Verknüpfung beendet",
+        "lock_title": "Verknüpfung beendet",
+        "lock_body": "Eine Verknüpfung wurde beendet, weil ein Athlet nicht mehr in deinem Kader steht. Öffne Dravr, um zu sehen, wer."
       },
       "delegation_proposed": {
         "body": "{0} möchte deine {2}-Einheiten über das eigene {2}-Konto lesen, in {1}. Es wird nichts gelesen, bis du bestätigst.",
-        "title": "{0}-Verknüpfung angefragt"
+        "title": "{0}-Verknüpfung angefragt",
+        "lock_title": "Verknüpfung angefragt",
+        "lock_body": "Jemand möchte deine Einheiten über das eigene Konto lesen. Öffne Dravr, um es zu prüfen."
       },
       "fitness_improvement": {
         "body": "Dein {0} ist auf {1} gestiegen",
-        "title": "Formverbesserung erkannt"
+        "title": "Formverbesserung erkannt",
+        "lock_title": "Deine Form hat sich verbessert",
+        "lock_body": "Öffne Dravr, um zu sehen, was sich geändert hat."
       },
       "low_recovery_score": {
         "body": "Dein Erholungswert liegt bei {0}/100 — ein lockerer Tag ist empfohlen",
@@ -4077,7 +4089,9 @@
       },
       "personal_record": {
         "body": "Neue Bestzeit über {0}: {1}",
-        "title": "Neue persönliche Bestleistung!"
+        "title": "Neue persönliche Bestleistung!",
+        "lock_title": "Neue persönliche Bestleistung",
+        "lock_body": "Öffne Dravr, um sie zu sehen."
       },
       "seat_release_warning": {
         "body": "Du hast Dravr seit {0} Tag(en) nicht genutzt. Strava begrenzt, wie viele Athleten wir verbinden können, deshalb wird deine Verbindung zu {1} in {2} Tag(en) freigegeben, damit ein anderer Athlet den Platz bekommt. Schick eine Nachricht oder öffne die App, um sie zu behalten; du kannst dich jederzeit neu verbinden.",
@@ -4113,7 +4127,9 @@
       },
       "watch_push_failed_coach": {
         "body": "Eine Einheit aus dem Plan von {0} ist nicht auf {1} angekommen. {0} weiß, was zu tun ist.",
-        "title": "Die Uhr von {0} hat eine Einheit verpasst"
+        "title": "Die Uhr von {0} hat eine Einheit verpasst",
+        "lock_title": "Eine Einheit ist nicht angekommen",
+        "lock_body": "Eine geplante Einheit ist nicht auf der Uhr eines Athleten angekommen. Öffne Dravr, um zu sehen, bei wem."
       },
       "session_not_synced": {
         "body": "Heute war eine Einheit geplant und es ist noch nichts angekommen. Hat sie stattgefunden?",

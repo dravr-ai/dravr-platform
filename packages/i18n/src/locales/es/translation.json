@@ -4045,27 +4045,39 @@
       },
       "delegation_confirmed": {
         "body": "{0} ha confirmado tu vínculo con {2} en {1}. Sus entrenamientos se leen ahora a través de tu cuenta.",
-        "title": "Vínculo con {0} confirmado"
+        "title": "Vínculo con {0} confirmado",
+        "lock_title": "Vínculo confirmado",
+        "lock_body": "Se ha confirmado un vínculo que pediste. Abre Dravr para verlo."
       },
       "delegation_declined": {
         "body": "{0} ha rechazado tu vínculo con {2} en {1}.",
-        "title": "Vínculo con {0} rechazado"
+        "title": "Vínculo con {0} rechazado",
+        "lock_title": "Vínculo rechazado",
+        "lock_body": "Se ha rechazado un vínculo que pediste. Abre Dravr para verlo."
       },
       "delegation_off_coach_roster": {
         "body": "Ya no figuras en la lista de atletas de {2} de {0}, así que tus entrenamientos ya no se leen a través de su cuenta en {1}. Pide a {0} que vuelva a vincularte o conecta {2} por tu cuenta.",
-        "title": "Vínculo con {0} finalizado"
+        "title": "Vínculo con {0} finalizado",
+        "lock_title": "Vínculo finalizado",
+        "lock_body": "Tus entrenamientos ya no se leen a través de otra cuenta. Abre Dravr para ver los detalles."
       },
       "delegation_off_roster": {
         "body": "{0} ya no figura en tu lista de atletas de {2}, así que el vínculo en {1} ha terminado. Vuelve a crearlo cuando {0} esté de nuevo en tu lista.",
-        "title": "Vínculo con {0} finalizado"
+        "title": "Vínculo con {0} finalizado",
+        "lock_title": "Vínculo finalizado",
+        "lock_body": "Un vínculo ha terminado porque un atleta ya no está en tu lista. Abre Dravr para ver cuál."
       },
       "delegation_proposed": {
         "body": "{0} ha pedido leer tus entrenamientos de {2} a través de su propia cuenta de {2}, en {1}. No se lee nada hasta que lo confirmes.",
-        "title": "Solicitud de vínculo con {0}"
+        "title": "Solicitud de vínculo con {0}",
+        "lock_title": "Solicitud de vínculo",
+        "lock_body": "Alguien ha pedido leer tus entrenamientos a través de su cuenta. Abre Dravr para revisarlo."
       },
       "fitness_improvement": {
         "body": "Tu {0} ha subido a {1}",
-        "title": "Mejora de forma detectada"
+        "title": "Mejora de forma detectada",
+        "lock_title": "Tu forma ha mejorado",
+        "lock_body": "Abre Dravr para ver qué ha cambiado."
       },
       "low_recovery_score": {
         "body": "Tu puntuación de recuperación es {0}/100 — se recomienda un día suave",
@@ -4077,7 +4089,9 @@
       },
       "personal_record": {
         "body": "Nuevo récord en {0}: {1}",
-        "title": "¡Nuevo récord personal!"
+        "title": "¡Nuevo récord personal!",
+        "lock_title": "Nuevo récord personal",
+        "lock_body": "Abre Dravr para verlo."
       },
       "seat_release_warning": {
         "body": "Hace {0} día(s) que no usas Dravr. Strava limita cuántos atletas podemos conectar, así que tu conexión con {1} se liberará en {2} día(s) para dejar el sitio a otro atleta. Envía un mensaje o abre la app para conservarla; puedes volver a conectarte cuando quieras.",
@@ -4113,7 +4127,9 @@
       },
       "watch_push_failed_coach": {
         "body": "Una sesión del plan de {0} no ha llegado a {1}. {0} sabe qué hacer.",
-        "title": "El reloj de {0} ha perdido una sesión"
+        "title": "El reloj de {0} ha perdido una sesión",
+        "lock_title": "Una sesión no ha llegado",
+        "lock_body": "Una sesión planificada no ha llegado al reloj de un atleta. Abre Dravr para ver de quién."
       },
       "session_not_synced": {
         "body": "Había una sesión prevista hoy y no ha llegado nada. ¿Se hizo?",
