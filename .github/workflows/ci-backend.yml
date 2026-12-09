@@ -484,7 +484,7 @@ jobs:
       # test's `rm -rf` deletes the repo. Run 38208374304 failed that way, with
       # every assertion green: "rm: cannot remove '.../.git/objects': Directory
       # not empty". Only a process writing into the repo mid-delete does that.
-      - name: Gate self-tests (file sizes, advisory reviews, migration versions, migration immutability, moved symbols, one wellness merge, activity writers, host CLI caller, history walk single source, inline paths, phantom surface routes, pipe into quiet grep, contremaitre tool list, contremaitre bump gate, backend pairs, dev process scope, tunnel env, tier selection, contremaitre fallback sync, deploy ancestry, build floor, dev config fetch, deploy recovery, lockfile duplicates, satellite pins, satellite gate, satellite Cloud Run tail, dev Cloud Run rollout serialisation, deployed digest tags, frontend asset carry-forward, cron lane monitor, standing issues, Copilot CLI protocol target, session-read local harness, first-party sign-in smoke, workflow test targets, generated stylesheets, backend name exposure, email log redaction, merge risk, shared test-module filter, production src scan, server feature parity, carnet footer sweep, server test scoping, prebuilt test binaries, bench A/B, commit verdict, push base resolution, server build key, proven-on-branch job proof, crate scope, scope base, PostgreSQL shard names, rust-input filter coverage, cache budget report, CI time report, reversible setup edits, branch CI proof)
+      - name: Gate self-tests (file sizes, advisory reviews, migration versions, migration immutability, moved symbols, one wellness merge, activity writers, host CLI caller, history walk single source, inline paths, phantom surface routes, pipe into quiet grep, contremaitre tool list, contremaitre bump gate, backend pairs, dev process scope, tunnel env, tier selection, contremaitre fallback sync, deploy ancestry, build floor, dev config fetch, deploy recovery, lockfile duplicates, satellite pins, satellite gate, satellite Cloud Run tail, dev Cloud Run rollout serialisation, deployed digest tags, frontend asset carry-forward, cron lane monitor, standing issues, Copilot CLI protocol target, session-read local harness, first-party sign-in smoke, workflow test targets, generated stylesheets, backend name exposure, email log redaction, merge risk, recovery redirects, shared test-module filter, production src scan, server feature parity, carnet footer sweep, server test scoping, prebuilt test binaries, bench A/B, commit verdict, push base resolution, server build key, proven-on-branch job proof, crate scope, scope base, PostgreSQL shard names, rust-input filter coverage, cache budget report, CI time report, reversible setup edits, branch CI proof)
         env:
           GIT_CONFIG_COUNT: "2"
           GIT_CONFIG_KEY_0: maintenance.auto
@@ -551,6 +551,7 @@ jobs:
           ./scripts/ci/check-log-email-redaction.test.sh
           ./scripts/ci/check-secret-fields.test.sh
           ./scripts/ci/check-merge-risk.test.sh
+          ./scripts/ci/check-recovery-redirects.test.sh
           ./scripts/ci/sweep-landed-branches.test.sh
           ./scripts/ci/strip-carnet-footer.test.sh
           bash .build/validation/test-test-module-lines.sh
@@ -593,6 +594,18 @@ jobs:
         run: |
           ./scripts/ci/check-unused-deps.test.sh
           ./scripts/ci/check-unused-deps.sh
+
+      # carnet#2041: no text sends anyone elsewhere to get something back. Fails
+      # when a Rust string literal in pierre-tool-runtime, pierre-chat-pipeline or
+      # pierre-server, or a contremaitre system or agent prompt, sends someone to
+      # a new chat, topic or thread, « + », /reset or "start over" (Group A, five
+      # locales). Its self-test runs in the gate self-tests above. It sits after
+      # cargo-shear because it resolves the pinned contremaitre corpus through
+      # `cargo metadata`, which that step has already fetched. The pre-push Tier
+      # 1b-recovery runs the same script, but a worktree without core.hooksPath
+      # skips it.
+      - name: Recovery Redirects
+        run: ./scripts/ci/check-recovery-redirects.sh
 
       # The dev scripts decide which processes a stop may kill and which files a
       # tunnel may rewrite, so a quoting or word-splitting slip there reaches a

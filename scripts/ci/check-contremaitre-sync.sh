@@ -26,7 +26,9 @@
 #      (packages/mcp-types/src/tools.ts, whose staleness reds CI: Server E2E's SDK Types Up-to-Date).
 #   4. Framing — the shipped tool descriptions, coach prompts and every string
 #      in strings/*.json carry no retired ACWR-as-injury-risk or absolute-TSB
-#      framing.
+#      framing; and prompts/system and prompts/agents send no one to a new
+#      chat, topic or thread, « + », /reset or "start over" (carnet#2041,
+#      through check-recovery-redirects.sh --contremaitre-only).
 #   5. Tool overlays — every tools/<name>.yaml in the pinned rev names a tool the
 #      registry actually registers, so no overlay is keyed to nothing.
 #   6. String copy — packages/i18n/src/locales/<l>/translation.json is
@@ -102,25 +104,19 @@ echo -e "${BLUE}==== Contremaitre Coupling Sync (static) ====${NC}"
 
 FAILED=false
 
-# The contremaitre tree every check below reads: the pinned rev (Cargo.lock,
-# through cargo metadata), else a sibling checkout, else the tree
-# --contremaitre-root names. Resolved once, so no two checks can read two
-# different revs.
-MANIFEST=""
+# The contremaitre tree every check below reads: the tree --contremaitre-root
+# names, else the pinned rev (Cargo.lock, through cargo metadata), else a
+# sibling checkout — contremaitre-root.sh, which check-recovery-redirects.sh
+# resolves through too. Resolved once, so no two checks can read two different
+# revs.
 CM_ROOT=""
 if [[ -n "$CM_OVERRIDE" ]]; then
     CM_ROOT="$CM_OVERRIDE"
     echo -e "${BLUE}Reading the unpinned contremaitre tree at ${CM_ROOT}${NC}"
 else
-    # The list comprehension avoids a `((` inside `$( )`, which stock macOS bash
-    # (3.2) parses as the start of an arithmetic expansion and then rejects.
-    MANIFEST="$(cargo metadata --format-version 1 2>/dev/null \
-        | python3 -c 'import json,sys; d=json.load(sys.stdin); m=[p["manifest_path"] for p in d["packages"] if p["name"]=="dravr-contremaitre"]; print(m[0] if m else "")' 2>/dev/null || true)"
-    if [[ -n "$MANIFEST" && -d "${MANIFEST%Cargo.toml}tools" ]]; then
-        CM_ROOT="${MANIFEST%Cargo.toml}"
-    elif [[ -d "../dravr-contremaitre/tools" ]]; then
-        CM_ROOT="../dravr-contremaitre/"
-    fi
+    # shellcheck source=scripts/ci/contremaitre-root.sh
+    . "$SCRIPT_DIR/contremaitre-root.sh"
+    CM_ROOT="$(resolve_contremaitre_root)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -572,6 +568,17 @@ PYCHECK
         FAILED=true
     else
         echo -e "${GREEN}✅ Contremaitre catalogues carry no retired ACWR/TSB framing.${NC}"
+    fi
+
+    # The same corpus answers to the recovery-wording gate (carnet#2041): no
+    # system or agent prompt sends anyone to a new chat, topic or thread, « + »,
+    # /reset or "start over" to get something back. check-recovery-redirects.sh
+    # holds that check's one walker and one phrase list, for the platform's Rust
+    # texts as well; here it reads this corpus alone, so a contremaitre push that
+    # adds a redirect fails its own pre-push and the bump lane refuses the rev.
+    # A missing script fails too: a check that ran nothing is not a pass.
+    if ! "$SCRIPT_DIR/check-recovery-redirects.sh" --contremaitre-only --contremaitre-root "$CM_ROOT"; then
+        FAILED=true
     fi
 fi
 

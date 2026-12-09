@@ -362,6 +362,34 @@ if [[ -x "$PROJECT_ROOT/scripts/ci/check-admin-vocabulary.sh" ]]; then
 fi
 
 # ============================================================================
+# TIER 1b-recovery: Recovery redirects (compile-free, ~1s, every push)
+# ============================================================================
+# carnet#2041: no text sends anyone elsewhere to get something back. Fails when
+# a Rust string literal in pierre-tool-runtime, pierre-chat-pipeline or
+# pierre-server, or a contremaitre system or agent prompt, sends someone to a
+# new chat, topic or thread, « + », /reset or "start over" (Group A, five
+# locales). Every push, like the vocabulary fences: the prompts are the pinned
+# corpus, which moves only in the bump lane. Not existence-guarded, like Tier
+# 1o: a missing gate fails. An edit to the gate, its self-test or the corpus
+# resolver also runs the self-test.
+echo "Tier 1b-recovery: Recovery redirects"
+echo "------------------------------------"
+if ! "$PROJECT_ROOT/scripts/ci/check-recovery-redirects.sh"; then
+    echo ""
+    echo "FAIL: a text sends someone to a new chat, topic or thread, « + », /reset or \"start over\"!"
+    exit 1
+fi
+if git diff --name-only "$BASE_REF"...HEAD 2>/dev/null \
+    | grep -E '^scripts/ci/(check-recovery-redirects(\.test)?|contremaitre-root)\.sh$' >/dev/null; then
+    if ! "$PROJECT_ROOT/scripts/ci/check-recovery-redirects.test.sh"; then
+        echo ""
+        echo "FAIL: the recovery-redirect gate no longer catches what its self-test plants!"
+        exit 1
+    fi
+fi
+echo ""
+
+# ============================================================================
 # TIER 1c: Phantom Surface Detection (compile-free)
 # ============================================================================
 # The dual rule says a capability nothing implements or calls is a phantom

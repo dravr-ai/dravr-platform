@@ -13,8 +13,9 @@
 # contremaitre corpus cannot be resolved. Case 2 is that shape, and it passes
 # against the grep.
 #
-# The script anchors on its own location, so each fixture hosts copies of it
-# and of tool_schema_properties.py. The fixture is only what Check 3 reads:
+# The script anchors on its own location, so each fixture hosts copies of it,
+# of tool_schema_properties.py, and of the corpus resolver and the
+# recovery-redirect scan it runs. The fixture is only what Check 3 reads:
 # Check 1 and the corpus checks fail or skip on it, so this asserts on Check 3's
 # lines rather than on the exit code. `cargo` is stubbed off PATH — the script
 # asks `cargo metadata` for the pinned corpus, and nothing here needs it.
@@ -50,6 +51,8 @@ tree() {
              "$root/crates/pierre-server/tests/fixtures/mcp_surface" "$root/packages/mcp-types/src"
     cp "$UNDER_TEST" "$root/scripts/ci/check-contremaitre-sync.sh"
     cp "$SCRIPT_DIR/tool_schema_properties.py" "$root/scripts/ci/tool_schema_properties.py"
+    cp "$SCRIPT_DIR/contremaitre-root.sh" "$root/scripts/ci/contremaitre-root.sh"
+    cp "$SCRIPT_DIR/check-recovery-redirects.sh" "$root/scripts/ci/check-recovery-redirects.sh"
     cat > "$root/crates/demo/src/tools.rs" <<'RS'
 impl McpTool for Alpha {
     fn definition(&self) -> Tool {
@@ -242,8 +245,9 @@ expect_absent "no clean tool list is reported over an unread schema" "tools matc
 # ---------------------------------------------------------------------------
 LOCALES=(fr en es de pt)
 CM="$TMP/dravr-contremaitre"
-mkdir -p "$CM/strings" "$CM/tools" "$CM/schemas" "$CM/prompts/agents/demo"
+mkdir -p "$CM/strings" "$CM/tools" "$CM/schemas" "$CM/prompts/agents/demo" "$CM/prompts/system"
 printf "# Demo\n" > "$CM/prompts/agents/demo/coach.md"
+printf "# System\n" > "$CM/prompts/system/demo.md"
 printf "description: Alpha\n" > "$CM/tools/alpha_tool.yaml"
 printf 'events:\n  - name: demo_event\n' > "$CM/schemas/notify-events.yaml"
 for l in "${LOCALES[@]}"; do
@@ -571,6 +575,22 @@ run_override "$root" "$CM"
 mv "$TMP/strings_saved_none"/*.json "$CM/strings/"
 expect_output "a strings directory with no catalogue fails Check 4 closed" "SCAN-INCOMPLETE: no string read from $CM/strings/*.json"
 expect_absent "no clean framing scan over an unread catalogue" "Contremaitre catalogues carry no retired ACWR/TSB framing"
+
+# 14c. Check 4 runs the recovery-wording gate over the same corpus
+# (carnet#2041): a system prompt that sends the athlete to a new topic fails
+# the coupling check, so contremaitre's pre-push and the bump lane refuse it.
+saved_system="$TMP/system_saved"
+mkdir -p "$saved_system"
+cp "$CM"/prompts/system/*.md "$saved_system/"
+printf '# System\n\nIf a write is held, tell them to start a new topic.\n' > "$CM/prompts/system/demo.md"
+run_override "$(catalogue_tree recovery_redirect)" "$CM"
+cp "$saved_system"/*.md "$CM/prompts/system/"
+expect_output "Check 4 runs the recovery-redirect scan on the corpus" \
+    "$CM/prompts/system/demo.md:3: \"new topic\" [en: new topic/chat/conversation/thread]"
+expect_output "the coupling check fails with it" "CONTREMAITRE COUPLING CHECK FAILED"
+run_override "$(catalogue_tree recovery_clean)" "$CM"
+expect_output "a corpus with no redirect passes the scan" "no Group A phrase in 2 contremaitre prompts."
+expect_absent "Check 4 reads the corpus only, not the fixture's Rust" "Rust literals"
 
 # 15. A property declared as a row of a tuple list, set_physiology's shape:
 #     `for (name, ..) in [("sex", ..)] { properties.insert(name.to_owned(), ..) }`.

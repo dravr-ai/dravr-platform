@@ -159,8 +159,9 @@ pub(super) fn refuse_foreign_thread(
 /// Such a thread is read-only in the app. A turn the app ran there would
 /// build its reply from the agent's memory (T3), store it in a thread the
 /// outside app reads, and replay it into that app's next turn: the memory
-/// would reach it. The athlete starts a new conversation in Dravr instead. A
-/// no-op for an outside caller, which [`refuse_foreign_thread`] confines.
+/// would reach it. The athlete replies from that app, or talks with their
+/// agent from Home, which every athlete has. A no-op for an outside caller,
+/// which [`refuse_foreign_thread`] confines.
 ///
 /// # Errors
 ///
@@ -178,8 +179,8 @@ pub(super) fn refuse_outside_owned_thread(
     Err(refusal(
         ErrorCode::UnavailableOverTransport,
         "outside_app_thread",
-        "This conversation belongs to an outside app. Start a new conversation in Dravr to \
-         talk with your agent.",
+        "This conversation belongs to an outside app, so it is read here and answered there. \
+         Talk with your agent from Home in Dravr.",
     ))
 }
 

@@ -6411,9 +6411,10 @@ mod coach_tools_chat_surfaces_tests {
     /// from a topic that drew on no member besides the caller and that
     /// athlete. In the coach's own conversation a session prescribed for
     /// Alex is refused after a read of Bea, whether made on this turn or
-    /// replayed from an earlier one ("roster, then prescribe for Alex"), and
-    /// the refusal points at Alex's thread or a new topic. A read of Alex
-    /// herself refuses nothing.
+    /// replayed from an earlier one ("roster, then prescribe for Alex"), on a
+    /// turn with no clean-room writer, and the refusal names the way back in
+    /// place: the coach's own message in the same topic (carnet#2041), never
+    /// another thread or a new topic. A read of Alex herself refuses nothing.
     #[tokio::test]
     async fn a_free_text_write_onto_one_athlete_after_reading_another_is_refused() {
         let squad = squad().await;
@@ -6447,8 +6448,10 @@ mod coach_tools_chat_surfaces_tests {
              Alex through: {after_replayed_bea}"
         );
         assert!(
-            after_replayed_bea.contains("thread") && after_replayed_bea.contains("new topic"),
-            "bug: the refusal names no remedy (Alex's thread, or a new topic): \
+            after_replayed_bea.contains("Asked for in a message of the coach's own here")
+                && !after_replayed_bea.contains("new topic")
+                && !after_replayed_bea.contains("own thread"),
+            "bug: the refusal names no way back in place, or sends the coach elsewhere: \
              {after_replayed_bea}"
         );
         let after_alex = ai_scope::tracking(Provenance::new(), async {
@@ -7353,7 +7356,8 @@ mod coach_tools_chat_surfaces_tests {
         squad.model.declared_first().contains("prescribe_workout")
             && results_of(conversation, "prescribe_workout") == 1
             && !conversation.contains("member_read_withheld")
-            && !conversation.contains("is not available in this topic")
+            && !conversation.contains("this topic read another group member's data")
+            && !conversation.contains("this topic replays messages written before")
     }
 
     /// More rows in the coach's conversation `own` than any replay window

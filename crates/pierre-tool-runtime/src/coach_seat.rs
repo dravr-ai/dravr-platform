@@ -49,12 +49,17 @@ use uuid::Uuid;
 
 use crate::clean_room::HeldWrites;
 use crate::protocol::types::UniversalResponse;
-use crate::read_subject::{self, ATHLETE_ARGUMENT, WELLNESS_GRANT_WHERE};
+use crate::read_subject::{self, ATHLETE_ARGUMENT};
 use crate::registry::ToolRegistry;
 use crate::tool_data::WriteKind;
 
 mod member_reads;
+mod refusals;
 pub use member_reads::MemberReads;
+use refusals::{
+    after_member_read_message, athlete_thread_message, athlete_thread_read_message,
+    coach_seat_message, unreached_thread_message,
+};
 
 /// Whose data a turn's tools run against.
 ///
@@ -160,15 +165,27 @@ impl TurnSeat {
                 "coach_seat",
                 coach_seat_message(tool_name),
             ),
-            Self::AthleteThread if writes_callers_own_data(registry, tool_name) => (
-                ATHLETE_THREAD_ERROR_CODE,
-                "athlete_thread",
-                athlete_thread_message(tool_name),
-            ),
+            // A write onto the coach's own account comes back on the coach's
+            // own message, which composes it apart from the thread, unless the
+            // tool also reads beyond the thread's athlete: that is withheld on
+            // every turn here, so its refusal points elsewhere.
+            Self::AthleteThread
+                if writes_callers_own_data(registry, tool_name)
+                    && !reads_beyond_its_subject(registry, tool_name) =>
+            {
+                (
+                    ATHLETE_THREAD_ERROR_CODE,
+                    "athlete_thread",
+                    athlete_thread_message(tool_name),
+                )
+            }
             Self::AthleteThread => (
                 ATHLETE_THREAD_ERROR_CODE,
                 "athlete_thread_read",
-                athlete_thread_read_message(tool_name),
+                athlete_thread_read_message(
+                    tool_name,
+                    reads_beyond_its_subject(registry, tool_name),
+                ),
             ),
             Self::UnreachedThread => (
                 ATHLETE_THREAD_ERROR_CODE,
@@ -295,10 +312,11 @@ pub(crate) fn read_another_member(provenance: Option<&Provenance>, caller: Uuid)
 /// would reach Alex's calendar and plan, read by Alex with no consent of
 /// Bea's. Every read whose origin is in the replay window counts, the turns
 /// before this one replayed included (carnet#2041): "roster, then prescribe
-/// for Alex" is refused, and points at Alex's thread. A read of
-/// Alex herself is the write's own subject, and a write onto her draws on no
-/// one (call 26). A replayed legacy row whose reads no row names may carry
-/// anyone, so it draws on another than every target (carnet#1511 A8).
+/// for Alex" is held, composed apart on a turn with a clean-room writer and
+/// refused on one with none. A read of Alex herself is the write's own
+/// subject, and a write onto her draws on no one (call 26). A replayed legacy
+/// row whose reads no row names may carry anyone, so it draws on another than
+/// every target (carnet#1511 A8).
 #[must_use]
 pub(crate) fn drew_on_others_than(
     provenance: Option<&Provenance>,
@@ -370,12 +388,9 @@ pub fn after_member_read_refusal(
 /// where no athlete could pass ([`MemberReads::takes_a_named_write`]), and a
 /// tier that lists its tools once learns of a read made mid-turn here, from
 /// the reason this refusal names (call 25). On a turn with a clean-room
-/// writer the body hands the write there instead (carnet#2041).
-///
-/// LIMITATION(registre#2041): `after_member_read_athlete_refusal` sends the
-/// caller to another thread or a new topic instead of making the write
-/// available again where it was asked. Replayed rows older than read records
-/// hold these writes until they leave the replay window.
+/// writer the body hands the write there instead (carnet#2041), so this
+/// refusal is read only on a turn with none, the platform's own: it names
+/// the way back in place, the coach's own message in the same topic.
 #[must_use]
 pub(crate) fn after_member_read_athlete_refusal(
     registry: &ToolRegistry,
@@ -396,17 +411,17 @@ pub(crate) fn after_member_read_athlete_refusal(
     }
     Some(if drew_on_named_others_than(provenance, caller, target) {
         format!(
-            "'{tool_name}' is not available in this topic: it read another group member's \
-             data, so what it writes may be theirs, and nothing from it is written onto this \
-             athlete's account. Open this athlete's own thread from Group info to write it \
-             there, or start a new topic."
+            "'{tool_name}' is not available on this turn: this topic read another group \
+             member's data, so what it writes may be theirs, and nothing from it is written onto \
+             this athlete's account. Asked for in a message of the coach's own here, it is \
+             written apart from what was read."
         )
     } else {
         format!(
-            "'{tool_name}' is not available in this topic: it replays messages written before \
-             Dravr recorded whose data each drew on, and one may hold another group member's \
-             data, so nothing from it is written onto this athlete's account. Start a new \
-             topic to write it."
+            "'{tool_name}' is not available on this turn: this topic replays messages written \
+             before Dravr recorded whose data each drew on, and one may hold another group \
+             member's data, so nothing from it is written onto this athlete's account. Asked \
+             for in a message of the coach's own here, it is written apart from those messages."
         )
     })
 }
@@ -433,12 +448,9 @@ pub(crate) fn names_an_athlete(args: &Value) -> bool {
 ///
 /// Asked only on a turn with no clean-room writer ([`HeldWrites::Withheld`]):
 /// a turn with one lists these writes, and composes them apart from what it
-/// read (carnet#2041).
-///
-/// LIMITATION(registre#2033): `offer_after_member_read` withholds free-text
-/// writes to the caller's own account on a turn the platform composed after
-/// a member read whose origin is in the replay window, the reply that
-/// restates it carrying it on.
+/// read (carnet#2041). A turn the platform composed has no question to
+/// compose from, so it withholds them while a member read's origin is in the
+/// replay window; the person's own next message there lists them again.
 #[must_use]
 pub(crate) fn offer_after_member_read(
     registry: &ToolRegistry,
@@ -509,20 +521,6 @@ pub fn offer_declaration_after_member_read(
 /// turn that read another member's data.
 pub(crate) const MEMBER_READ_ERROR_CODE: &str = "member_read_withheld";
 
-/// What the model reads when it calls a write to the caller's own account on
-/// a turn that read another member's data.
-///
-/// LIMITATION(registre#2041): `after_member_read_message` sends the caller to
-/// a new topic instead of making the write available again where it was asked.
-fn after_member_read_message(tool_name: &str) -> String {
-    format!(
-        "'{tool_name}' is not available on this turn: this conversation read another \
-         athlete's data, so what it says may be theirs, and nothing from it is saved to the \
-         caller's own account — not as a fact, goal, plan, place or setting. If the caller \
-         wants to change their own data, tell them to start a new topic about themselves."
-    )
-}
-
 /// Whether `tool_name` reads the caller's own data: it reads data, declares
 /// no data class, and takes no [`ATHLETE_ARGUMENT`] to read anyone else.
 fn reads_callers_own_data(registry: &ToolRegistry, tool_name: &str) -> bool {
@@ -563,58 +561,6 @@ fn takes_athlete_argument(input_schema: &Value) -> bool {
         .get("properties")
         .and_then(|properties| properties.get(ATHLETE_ARGUMENT))
         .is_some()
-}
-
-/// What the model reads when it calls a tool withheld on the coach's seat.
-fn coach_seat_message(tool_name: &str) -> String {
-    format!(
-        "'{tool_name}' is not available here: you are talking to this group's coach, and \
-         their own data is never read in the group. For an athlete in the group, call \
-         get_group_member_activities with that athlete's name for their sessions, or \
-         get_group_member_plan_status for whether they have a published plan and where their \
-         coach reads it — the plan itself is never posted in the group. If the coach asks \
-         about their own training, tell them to ask in their own conversation with Dravr, or \
-         in a group where they train as an athlete."
-    )
-}
-
-/// What the model reads when it calls a read withheld in a coach's thread
-/// about one athlete.
-fn athlete_thread_read_message(tool_name: &str) -> String {
-    let wellness = read_subject::wellness_data();
-    format!(
-        "'{tool_name}' is not available here: in this thread about one athlete it would read the \
-         coach's own data, never the athlete's. The athlete's training reads here — activities, \
-         the daily load history, trends, goals, training physiology and the analyses of them — \
-         act on the athlete with `athlete` left out. Their wellness ({wellness}) reads here \
-         only once they share it with the coach, which only they can do, \
-         {WELLNESS_GRANT_WHERE}. Their memory is never readable here; \
-         say so. If the coach wants their own data, tell them to ask in their own conversation \
-         with Dravr."
-    )
-}
-
-/// What the model reads when it calls a tool withheld in a thread about an
-/// athlete the caller no longer reaches.
-fn unreached_thread_message(tool_name: &str) -> String {
-    format!(
-        "'{tool_name}' is not available here: this thread is about an athlete the coach no \
-         longer coaches here, or who stopped sharing with them, so nothing of theirs is read or \
-         written from it. If the coach wants to work on their own plan or calendar, tell them \
-         to ask in their own conversation with Dravr."
-    )
-}
-
-/// What the model reads when it calls a write withheld in a coach's thread
-/// about one athlete.
-fn athlete_thread_message(tool_name: &str) -> String {
-    format!(
-        "'{tool_name}' is not available here: this thread is the coach's workspace for one \
-         athlete's plan, and nothing said in it is saved to the coach's own account — not as \
-         a fact, note, follow-up, commitment, goal or setting. The athlete's plan and calendar \
-         tools act on the athlete. If the coach wants to change their own data, tell them to \
-         do it in their own conversation with Dravr."
-    )
 }
 
 #[cfg(test)]
@@ -830,64 +776,6 @@ mod tests {
         assert!(
             !drew_on_others_than(Some(&Provenance::new()), caller, alex),
             "a turn that read no one draws on no one"
-        );
-    }
-
-    #[test]
-    fn the_coach_seat_refusal_points_at_the_athlete_tool_and_the_coachs_own_thread() {
-        let message = coach_seat_message("get_activities");
-        assert!(
-            message.contains("get_group_member_activities"),
-            "the refusal points at the athlete tool: {message}"
-        );
-        assert!(
-            message.contains("their own conversation with Dravr"),
-            "the refusal points at the coach's own thread: {message}"
-        );
-    }
-
-    #[test]
-    fn the_coach_seat_refusal_points_a_plan_request_at_the_plan_status() {
-        let message = coach_seat_message("get_training_plan");
-        assert!(
-            message.contains("get_group_member_plan_status"),
-            "the refusal names the plan-status tool a coach seat keeps: {message}"
-        );
-        assert!(
-            message.contains("the plan itself is never posted in the group"),
-            "the refusal says the plan stays out of the room: {message}"
-        );
-    }
-
-    #[test]
-    fn the_athlete_thread_refusal_says_nothing_is_saved_to_the_coach() {
-        let message = athlete_thread_message("remember_fact");
-        assert!(message.starts_with("'remember_fact' is not available here"));
-        assert!(message.contains("nothing said in it is saved to the coach's own account"));
-        assert!(message.contains("their own conversation with Dravr"));
-    }
-
-    #[test]
-    fn the_athlete_thread_read_refusal_says_whose_data_it_would_read() {
-        let message = athlete_thread_read_message("recall_user_memory");
-        assert!(
-            message.starts_with("'recall_user_memory' is not available here"),
-            "bug: the refusal names the tool it withholds: {message}"
-        );
-        assert!(
-            message.contains("the coach's own data, never the athlete's"),
-            "bug: the refusal says whose data the read would return: {message}"
-        );
-        assert!(
-            message.contains("Their memory is never readable here; say so"),
-            "bug: the refusal tells the model to say so rather than estimate: {message}"
-        );
-        assert!(
-            message.contains(
-                "Their wellness (sleep, HRV, resting heart rate, weight, readiness and daily \
-                 notes) reads here only once they share it with the coach"
-            ) && message.contains("Group info → What your human coach can do"),
-            "bug: the refusal says the wellness takes the athlete's grant, and where: {message}"
         );
     }
 

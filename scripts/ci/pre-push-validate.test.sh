@@ -42,7 +42,7 @@ require_fixture() {
 }
 
 # Every helper the validator invokes, stubbed as a no-op so the tier body it
-# guards runs and returns. Tiers 1e-move and 1o are invoked with no existence
+# guards runs and returns. Tiers 1b-recovery, 1e-move and 1o are invoked with no existence
 # guard (as is 1o-pipes, whenever a scripts/ci script changes), so without
 # their stubs a diff aborts there and every later assertion passes vacuously. Tier 4 is the exception to the pattern: it calls no script,
 # so it is stubbed by its inputs instead — a package test file for its count
@@ -51,7 +51,8 @@ STUBS="check-inline-paths.sh architectural-validation.sh check-contremaitre-sync
 check-phantom-surfaces.sh check-turn-envelope.sh check-moved-symbols.sh check-backend-pairs.sh \
 pre-push-frontend-tests.sh design-system-validation.sh check-workflow-test-targets.sh \
 check-merge-risk.sh check-unused-deps.sh check-actions-lock.sh check-actions-lock.test.sh \
-check-pipe-grep.sh check-pipe-grep.test.sh check-server-tls-backend.sh check-server-tls-backend.test.sh"
+check-pipe-grep.sh check-pipe-grep.test.sh check-server-tls-backend.sh check-server-tls-backend.test.sh \
+check-recovery-redirects.sh check-recovery-redirects.test.sh"
 
 make_repo() {
   local dir
@@ -154,6 +155,7 @@ expect_contains "the echo block shows why the web tier ran" "Frontend: false (ti
 expect_contains "the catalogue flag still reaches Tier 1b" "Tier 1b: Contremaitre Coupling Sync"
 expect_contains "the shared-package flag still reaches Tier 1d" "Tier 1d: Turn Envelope Convergence"
 expect_contains "the Merge-Risk tier runs whatever the diff touches" "Tier 1o: Merge-Risk one-way doors"
+expect_contains "the recovery-redirect tier runs whatever the diff touches" "Tier 1b-recovery: Recovery redirects"
 expect_exit "locale diff passes" 0
 
 # 2. packages/mcp-types is the SDK's alone — no client imports it, so widening

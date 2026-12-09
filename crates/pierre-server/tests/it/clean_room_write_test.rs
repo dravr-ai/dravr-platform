@@ -1089,7 +1089,7 @@ async fn a_coachs_own_write_from_the_athlete_thread_lands_on_the_coach() {
         .clone();
     assert!(
         answered.contains("[Tool Result for recall_user_memory]")
-            && !answered.contains("is not available here"),
+            && !answered.contains("'recall_user_memory' is not available"),
         "bug: the coach's own read was not answered in the thread: {answered}"
     );
     let rooms = squad.model.clean_rooms();
