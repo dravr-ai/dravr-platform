@@ -500,6 +500,7 @@ async fn the_first_party_refresh_keeps_the_session_and_carries_legal() {
             athlete.user.id,
             Some(athlete.tenant_id.to_string()),
             MOBILE_CLIENT_ID.to_owned(),
+            Uuid::new_v4().to_string(),
         )
         .await
         .unwrap();
