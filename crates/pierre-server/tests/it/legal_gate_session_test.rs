@@ -334,12 +334,6 @@ async fn every_route_an_owing_account_must_reach_passes() {
             200,
         ),
         (
-            Method::PUT,
-            "/api/user/analytics-consent".to_owned(),
-            Some(json!({"enabled": true})),
-            200,
-        ),
-        (
             Method::GET,
             "/api/user/account-deletion".to_owned(),
             None,
@@ -818,4 +812,39 @@ async fn the_accept_screens_way_out_works_for_an_owing_account_by_cookie() {
             .is_none(),
         "bug: the account an owing person deleted is gone"
     );
+}
+
+#[tokio::test]
+async fn turning_analytics_on_waits_for_the_acceptance_turning_it_off_does_not() {
+    // carnet#1081 decision 2: withdrawing a consent is always possible;
+    // granting one stays gated.
+    let resources = server_with_web_app().await;
+    let athlete = owing_athlete(&resources, "session-analytics").await;
+    let token = session(&resources, &athlete).await;
+
+    let off = call(
+        &resources,
+        Method::PUT,
+        "/api/user/analytics-consent",
+        Some(json!({"enabled": false})),
+        &token,
+        Presented::Bearer,
+    )
+    .await;
+    assert_eq!(
+        off.status, 200,
+        "bug: an owing account withdraws its analytics consent: {}",
+        off.body
+    );
+
+    let on = call(
+        &resources,
+        Method::PUT,
+        "/api/user/analytics-consent",
+        Some(json!({"enabled": true})),
+        &token,
+        Presented::Bearer,
+    )
+    .await;
+    assert_legal_refusal(&resources, &on, "PUT /api/user/analytics-consent enabled");
 }

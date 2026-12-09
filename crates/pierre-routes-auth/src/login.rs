@@ -903,17 +903,20 @@ pub(crate) async fn handle_user_stats(
 ///
 /// Updates the user's analytics consent preference and records the timestamp.
 /// Also updates the in-memory consent cache used by the analytics tracker.
-/// Reached by an account that owes the legal acceptance (carnet#1081), in
-/// both directions: a consent is the athlete's to withdraw at any time.
+/// Withdrawing is reached by an account that owes the legal acceptance
+/// (carnet#1081): a consent is the athlete's to withdraw at any time. Giving
+/// one waits for the acceptance.
 pub(crate) async fn handle_analytics_consent(
     State(resources): State<AuthRoutesContext>,
     headers: HeaderMap,
     Json(request): Json<AnalyticsConsentRequest>,
 ) -> Result<Response, AppError> {
-    let auth = resources
-        .auth_middleware
-        .authenticate_request_owing_terms(&headers)
-        .await?;
+    let middleware = &resources.auth_middleware;
+    let auth = if request.enabled {
+        middleware.authenticate_request_with_headers(&headers).await?
+    } else {
+        middleware.authenticate_request_owing_terms(&headers).await?
+    };
     // A consent is the athlete's to give; an admin's support session may
     // turn it off, never on (carnet#1634).
     if request.enabled {
