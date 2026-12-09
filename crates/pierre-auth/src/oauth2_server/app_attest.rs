@@ -190,8 +190,8 @@ pub fn verify_attestation(
 
     // 5. The key id is the SHA-256 of the certified key.
     let public_key = leaf
-        .tbs_certificate
-        .subject_public_key_info
+        .tbs_certificate()
+        .subject_public_key_info()
         .subject_public_key
         .as_bytes()
         .ok_or(AppAttestError::Malformed("public key has unused bits"))?
@@ -315,10 +315,9 @@ fn nonce(data: &[u8], client_data: &[u8]) -> [u8; 32] {
 /// The 32-byte nonce in the credential certificate's App Attest extension.
 fn certificate_nonce(leaf: &Certificate) -> Result<[u8; 32], AppAttestError> {
     let extension = leaf
-        .tbs_certificate
-        .extensions
-        .as_deref()
-        .unwrap_or_default()
+        .tbs_certificate()
+        .extensions()
+        .map_or_default(Vec::as_slice)
         .iter()
         .find(|extension| extension.extn_id == NONCE_EXTENSION_OID)
         .ok_or(AppAttestError::Malformed("no nonce extension"))?;

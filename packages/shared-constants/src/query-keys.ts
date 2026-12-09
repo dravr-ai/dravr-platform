@@ -34,6 +34,8 @@ export const QUERY_KEYS = {
     oauthApps: () => ['user-oauth-apps'] as const,
     onboardingStatus: () => ['user-onboarding-status'] as const,
     coachAccessRequest: () => ['user-coach-access-request'] as const,
+    /** The athlete's passkeys, each with its hold (carnet#1849). */
+    passkeys: () => ['user-passkeys'] as const,
     /** The units the athlete reads, and the Settings choice behind them. */
     units: () => ['user-units'] as const,
     /** Whether Dravr credits itself in the names of the workouts it writes (carnet#2019). */

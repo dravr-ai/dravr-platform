@@ -104,6 +104,7 @@ vi.mock('../../hooks/useAuth', () => ({
     logout: vi.fn(),
     isAuthenticated: true,
     isLoading: false,
+    impersonation: { isImpersonating: false },
   }),
 }));
 
@@ -136,6 +137,8 @@ vi.mock('../../services/api', () => ({
     getOAuthApps: vi.fn().mockResolvedValue({ apps: [] }),
     getMcpTokens: vi.fn().mockResolvedValue({ tokens: [] }),
     changePassword: vi.fn().mockResolvedValue({ message: 'Password changed successfully' }),
+    // Security's Passkeys group; its own behaviour is pinned in settings/__tests__/PasskeysSection.test.tsx.
+    listPasskeys: vi.fn().mockResolvedValue([]),
     getLlmSettings: vi.fn().mockResolvedValue({
       providers: [],
       user_credentials: [],
@@ -990,6 +993,23 @@ describe('UserSettings Component', () => {
       await waitFor(() => {
         expect(screen.getByText('Change Password')).toBeInTheDocument();
       });
+    });
+
+    it('puts the passkeys under Security, below the password', async () => {
+      await act(async () => {
+        renderUserSettings({ initialTab: 'account' });
+      });
+
+      const security = await screen.findByTestId('account-section-security');
+      const passkeys = await within(security).findByTestId('passkeys');
+      // A key the catalogue lacks would render as itself and match its own lookup.
+      expect(i18n.exists('passkeys.settings.empty')).toBe(true);
+      expect(within(passkeys).getByText(i18n.t('passkeys.settings.empty'))).toBeInTheDocument();
+      expect(within(passkeys).getByTestId('passkey-add')).toBeInTheDocument();
+      expect(
+        within(security).getByText('Change Password').compareDocumentPosition(passkeys) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
     });
 
     it('should open change password modal', async () => {

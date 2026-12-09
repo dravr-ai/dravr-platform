@@ -10,16 +10,16 @@
 //! carnet#1544 slice 4c, plan revision 21 §21.4 B3 and §21.7. Each test
 //! holds a read package (the training-coach preset, a detailed read-only
 //! grant) and calls the write tool with and without a write child, with and
-//! without the athlete's fresh sign-in, and with and without `DPoP`.
+//! without the athlete's passkey confirmation, and with and without `DPoP`.
 
 use crate::agent_write_grant_test::{
-    approve, mcp_origin, package_request, redeem, screen, word_agent_write, write_child_of,
-    write_detail,
+    approve, approve_proved, mcp_origin, package_request, redeem, screen, word_agent_write,
+    write_child_of, write_detail,
 };
 use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use crate::oauth2_grant_details_test::{
-    app, approve_with, code_of, exchange, live_grants, mcp_resource, register, tokens, world,
-    Client, World,
+    app, approve_with, code_of, exchange, live_grants, mcp_resource, passkey_world, register,
+    tokens, Client, World,
 };
 use crate::oauth2_step_up_test::{challenged_scope, hosted_sign_in, param};
 use dravr_barrage::agent_write::row_schema;
@@ -258,7 +258,7 @@ fn package_credential(client: &Client, package: &str) -> CallerCredential {
 /// key or first-party caller is, and each is refused at dispatch.
 #[tokio::test]
 async fn the_write_tool_is_listed_to_a_live_package_and_withheld_everywhere_else() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let (parent, token) = read_package(&world, &client).await;
@@ -315,13 +315,14 @@ async fn the_write_tool_is_listed_to_a_live_package_and_withheld_everywhere_else
 // ============================================================================
 
 /// With no write child `/mcp` answers 403 `insufficient_scope` naming the
-/// token's grant and `health:write:<stream>`. A stale sign-in approves
-/// nothing and the call is challenged again; a fresh one stores the child,
+/// token's grant and `health:write:<stream>`. An approval with no passkey
+/// confirmation stores nothing and the call is challenged again; one the
+/// passkey confirms stores the child,
 /// and the same call with the re-issued token lands pending. No Host
 /// Profile is declared anywhere.
 #[tokio::test]
 async fn no_write_child_is_challenged_and_the_athletes_step_up_cures_it() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let (parent, token) = read_package(&world, &client).await;
@@ -358,12 +359,13 @@ async fn no_write_child_is_challenged_and_the_athletes_step_up_cures_it() {
         ("resource".to_owned(), mcp_resource(&world)),
     ];
     let page = screen(&world, &client, &extra).await;
-    let stale = approve(&world, &client, &world.cookie, &page, &extra).await;
+    let unconfirmed =
+        approve_proved(&world, &client, &hosted_sign_in(&world), &page, &extra, &[]).await;
     assert_eq!(
-        param(&stale, "error"),
+        param(&unconfirmed, "error"),
         "access_denied",
-        "bug: a stale sign-in approved a write: {:?}",
-        stale.header("location")
+        "bug: an approval with no passkey approved a write: {:?}",
+        unconfirmed.header("location")
     );
     let still = mcp(&world, &bearer, None, &call(&arguments)).await;
     assert_eq!(
@@ -427,7 +429,7 @@ async fn no_write_child_is_challenged_and_the_athletes_step_up_cures_it() {
 /// `step_up_required` and the scope to ask for.
 #[tokio::test]
 async fn a_host_that_cannot_follow_a_403_reads_step_up_required() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let (parent, _) = read_package(&world, &client).await;
@@ -470,7 +472,7 @@ async fn a_host_that_cannot_follow_a_403_reads_step_up_required() {
 /// approved again writes.
 #[tokio::test]
 async fn a_revoked_or_expired_write_child_is_typed() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let (parent, token) = read_package(&world, &client).await;
@@ -548,7 +550,7 @@ async fn a_revoked_or_expired_write_child_is_typed() {
 /// door: `oauth2_grant_receipts_test` and the grant standing suites.)
 #[tokio::test]
 async fn a_reconsented_package_ends_its_write_child() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let (parent, token) = read_package(&world, &client).await;
@@ -595,7 +597,7 @@ async fn a_reconsented_package_ends_its_write_child() {
 /// to the write resource, never reaches it over `/mcp`.
 #[tokio::test]
 async fn a_dpop_bound_package_writes_under_its_proof_alone() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let thumbprint = A.thumbprint().unwrap();
@@ -663,7 +665,7 @@ async fn a_dpop_bound_package_writes_under_its_proof_alone() {
 /// Whether the tool refuses a recovery row dated the athlete's today, or
 /// their tomorrow when `tomorrow`, the athlete living in `zone`.
 async fn refused_dated_in(zone: &str, tomorrow: bool) -> bool {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let (parent, token) = read_package(&world, &client).await;
@@ -724,7 +726,7 @@ async fn the_tool_takes_the_athletes_today_and_refuses_their_tomorrow() {
 /// under the write child and client that proposed it.
 #[tokio::test]
 async fn the_athletes_export_carries_a_proposed_record() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let (parent, token) = read_package(&world, &client).await;
@@ -772,7 +774,7 @@ async fn the_athletes_export_carries_a_proposed_record() {
 /// missing is enough: the authorization server would refuse that section.
 #[tokio::test]
 async fn while_the_write_consent_is_dark_no_package_is_offered_or_challenged() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     // The catalogue a host reads when one proposable field has no label.
     let unlabelled = health_field_key("value");
@@ -803,7 +805,7 @@ async fn while_the_write_consent_is_dark_no_package_is_offered_or_challenged() {
 /// sliding hour: the call after its limit is refused and stores nothing.
 #[tokio::test]
 async fn a_write_childs_hour_refuses_its_limit_plus_one() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let (parent, token) = read_package(&world, &client).await;
@@ -843,7 +845,7 @@ async fn a_write_childs_hour_refuses_its_limit_plus_one() {
 /// under a two-an-hour child, exactly two store a record.
 #[tokio::test]
 async fn a_write_childs_hour_holds_under_concurrent_calls() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let (parent, token) = read_package(&world, &client).await;
@@ -878,7 +880,7 @@ async fn a_write_childs_hour_holds_under_concurrent_calls() {
 /// do, and the refusal names the minute until the oldest leaves.
 #[tokio::test]
 async fn a_write_childs_hour_slides_rather_than_resetting_on_the_clock() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let (parent, token) = read_package(&world, &client).await;
@@ -934,7 +936,7 @@ async fn a_write_childs_hour_slides_rather_than_resetting_on_the_clock() {
 /// package whose credential reached it (an A2A text turn, say).
 #[tokio::test]
 async fn a_chat_turn_never_writes_under_a_package() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let (parent, _) = read_package(&world, &client).await;
@@ -1012,7 +1014,7 @@ fn every_field(stream: Stream) -> Vec<String> {
 }
 
 /// Challenge a proposal into sleep under `bearer`, then approve the
-/// challenged scope after a fresh sign-in: the consent page.
+/// challenged scope, confirming with the passkey: the consent page.
 async fn step_up_for_sleep(world: &World, client: &Client, bearer: &str) -> String {
     let arguments = json!({"target_stream": SLEEP, "records": [{}]});
     let challenged = mcp(world, bearer, None, &call(&arguments)).await;
@@ -1038,7 +1040,7 @@ async fn step_up_for_sleep(world: &World, client: &Client, bearer: &str) -> Stri
 /// with every field. The step-up never widens labs.
 #[tokio::test]
 async fn a_write_step_up_over_a_live_child_keeps_its_fields_and_rate() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let (parent, token) = read_package(&world, &client).await;
@@ -1086,7 +1088,7 @@ async fn a_write_step_up_over_a_live_child_keeps_its_fields_and_rate() {
 /// at the default rate, as before.
 #[tokio::test]
 async fn a_write_step_up_with_no_live_child_asks_the_defaults() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let (parent, token) = read_package(&world, &client).await;

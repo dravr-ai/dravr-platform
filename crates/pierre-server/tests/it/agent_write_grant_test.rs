@@ -9,8 +9,9 @@
 
 //! carnet#1544 slice 4c, plan revision 21 §21.4 and §21.5. The catalogue is
 //! worded by each test (the pinned one lacks the section's lines until the
-//! strings land), the athlete signs in on the hosted page, and the approval
-//! records the grant its binding asks for:
+//! strings land), the athlete signs in on the hosted page, confirms the
+//! approval with a passkey on the consent screen (carnet#1849), and the
+//! approval records the grant its binding asks for:
 //! - `dpop` alone, bound to the agent-write resource: a profile grant of
 //!   scope `pdpp:agent_write` whose code redeems only with its proof;
 //! - `none` alone: a write child of the client's live read grant;
@@ -21,8 +22,8 @@ use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use crate::helpers::consent_form::hidden_field;
 use crate::oauth2_grant_details_test::{
     access_detail, app, approve_with, challenge, code_of, exchange, fresh_state, live_grants,
-    mcp_resource, refresh, register, request_query, tokens, world, world_with, Client, World,
-    REDIRECT, VERIFIER,
+    mcp_resource, passkey_world, passkey_world_with, refresh, register, request_query, tokens,
+    Client, World, REDIRECT, VERIFIER,
 };
 use crate::oauth2_step_up_test::{
     children, events as step_up_events, hosted_sign_in, param, step_up_again, stepped_up_in,
@@ -171,20 +172,38 @@ async fn authorize(
         .await
 }
 
-/// The consent screen for `extra` under a fresh hosted sign-in: its page.
+/// The consent screen for `extra` under a hosted sign-in: its page.
 pub(crate) async fn screen(world: &World, client: &Client, extra: &[(String, String)]) -> String {
     let screen = authorize(world, client, &hosted_sign_in(world), extra).await;
     assert_eq!(screen.status(), 200, "{}", screen.body_text());
     screen.body_text()
 }
 
-/// Approve the screen `page` showed for `extra`, under `cookie`.
+/// Approve the screen `page` showed for `extra`, under `cookie`, confirming
+/// with the athlete's passkey bound to the write section's digest.
 pub(crate) async fn approve(
     world: &World,
     client: &Client,
     cookie: &str,
     page: &str,
     extra: &[(String, String)],
+) -> AxumTestResponse {
+    let proof = match hidden_field(page, "agent_write_digest") {
+        Some(digest) => world.passkey_fields(cookie, (&digest, &client.id)).await,
+        None => Vec::new(),
+    };
+    approve_proved(world, client, cookie, page, extra, &proof).await
+}
+
+/// [`approve`], the form carrying `proof` as its passkey confirmation
+/// (none: the fields left out).
+pub(crate) async fn approve_proved(
+    world: &World,
+    client: &Client,
+    cookie: &str,
+    page: &str,
+    extra: &[(String, String)],
+    proof: &[(&'static str, String)],
 ) -> AxumTestResponse {
     let csrf = world
         .resources
@@ -210,6 +229,11 @@ pub(crate) async fn approve(
         }
     }
     form.extend_from_slice(extra);
+    form.extend(
+        proof
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), value.clone())),
+    );
     AxumTestRequest::post("/oauth2/consent")
         .header("cookie", cookie)
         .form(&borrowed(&form))
@@ -356,7 +380,7 @@ async fn store_profile_grant(world: &World, client: &Client) -> String {
 /// grant live: neither ends the other (plan revision 21 §21.4).
 #[tokio::test]
 async fn revoking_one_kind_of_grant_never_ends_the_others_tokens() {
-    let world = world().await;
+    let world = passkey_world().await;
     let client = register(&world).await;
     let parent = read_parent(&world, &client).await;
     let code = {
@@ -406,7 +430,7 @@ async fn revoking_one_kind_of_grant_never_ends_the_others_tokens() {
 /// so does one ended with its client: neither is read as a step-up child.
 #[tokio::test]
 async fn a_write_child_revoked_by_id_or_with_its_client_ends_with_a_receipt() {
-    let world = world().await;
+    let world = passkey_world().await;
     let client = register(&world).await;
     let parent = read_parent(&world, &client).await;
     let repo = &world.resources.common.repos.oauth2_server;
@@ -476,7 +500,7 @@ async fn a_write_child_revoked_by_id_or_with_its_client_ends_with_a_receipt() {
 /// is a package of nothing to read.
 #[tokio::test]
 async fn a_write_child_never_sits_under_a_profile_grant() {
-    let world = world().await;
+    let world = passkey_world().await;
     let client = register(&world).await;
     let profile = store_profile_grant(&world, &client).await;
     let child = WriteChildGrant {
@@ -512,7 +536,7 @@ async fn a_write_child_never_sits_under_a_profile_grant() {
 /// (SQLite) the child's row.
 #[tokio::test]
 async fn a_profile_grant_stored_over_a_live_write_child_ends_it_first() {
-    let world = world().await;
+    let world = passkey_world().await;
     let client = register(&world).await;
     let parent = read_parent(&world, &client).await;
     let repo = &world.resources.common.repos.oauth2_server;
@@ -583,7 +607,7 @@ async fn a_profile_grant_stored_over_a_live_write_child_ends_it_first() {
 /// `invalid_scope`.
 #[tokio::test]
 async fn an_agent_write_allow_posting_the_screens_own_scope_is_approved() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     read_parent(&world, &client).await;
@@ -621,7 +645,7 @@ async fn an_agent_write_allow_posting_the_screens_own_scope_is_approved() {
 /// that scope from a client.
 #[tokio::test]
 async fn an_agent_write_screens_switch_account_link_carries_no_server_set_scope() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     read_parent(&world, &client).await;
@@ -642,7 +666,7 @@ async fn an_agent_write_screens_switch_account_link_carries_no_server_set_scope(
 /// answered `access_denied`, never `invalid_scope`.
 #[tokio::test]
 async fn an_agent_write_deny_posting_the_screens_own_scope_is_access_denied() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     read_parent(&world, &client).await;
@@ -690,13 +714,13 @@ async fn an_agent_write_deny_posting_the_screens_own_scope_is_access_denied() {
     );
 }
 
-/// The athlete approves a DPoP-bound request after a fresh hosted sign-in:
+/// The athlete approves a DPoP-bound request confirming with a passkey:
 /// a profile grant of scope `pdpp:agent_write` beside the read grant, whose
 /// code redeems only with its key's proof for an `agent_write` token bound
 /// to the agent-write resource, and refreshes keeping that scope.
 #[tokio::test]
 async fn binding_a_mints_an_agent_write_token_bound_to_its_key() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let parent = read_parent(&world, &client).await;
@@ -886,7 +910,7 @@ async fn introspection_echoes_an_agent_write_token() {
     let introspector = format!("resource-server-{}", Uuid::new_v4().simple());
     let mut config = common::test_server_config();
     config.oauth2_server.introspection_clients = vec![introspector.clone()];
-    let world = world_with(config).await;
+    let world = passkey_world_with(config).await;
     let secret = ClientRegistrationManager::new(world.resources.common.repos.oauth2_server.clone())
         .register_client_credentials_client(&introspector, "Resource server")
         .await
@@ -921,7 +945,7 @@ async fn introspection_echoes_an_agent_write_token() {
 /// A DPoP-bound request without `dpop_jkt` is refused before the screen.
 #[tokio::test]
 async fn binding_a_without_dpop_jkt_is_refused() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let refused = authorize(
@@ -939,11 +963,11 @@ async fn binding_a_without_dpop_jkt_is_refused() {
     );
 }
 
-/// An approval posted without a hosted sign-in in the last five minutes
-/// stores nothing, under either binding.
+/// An approval posted without a passkey confirmation stores nothing, under
+/// either binding, whatever session posts it.
 #[tokio::test]
-async fn an_agent_write_approval_needs_a_fresh_sign_in() {
-    let world = world().await;
+async fn an_agent_write_approval_needs_a_passkey() {
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     read_parent(&world, &client).await;
@@ -953,18 +977,25 @@ async fn an_agent_write_approval_needs_a_fresh_sign_in() {
     ] {
         let page = screen(&world, &client, &extra).await;
         let before = rows(&world).await.len();
-        let approved = approve(&world, &client, &world.cookie, &page, &extra).await;
-        assert_eq!(
-            param(&approved, "error"),
-            "access_denied",
-            "{:?}",
-            approved.header("location")
-        );
-        assert_eq!(
-            rows(&world).await.len(),
-            before,
-            "bug: a stale sign-in stored a grant"
-        );
+        for cookie in [world.cookie.clone(), hosted_sign_in(&world)] {
+            let approved = approve_proved(&world, &client, &cookie, &page, &extra, &[]).await;
+            assert_eq!(
+                param(&approved, "error"),
+                "access_denied",
+                "{:?}",
+                approved.header("location")
+            );
+            assert!(
+                param(&approved, "error_description").starts_with("passkey_required:"),
+                "{:?}",
+                approved.header("location")
+            );
+            assert_eq!(
+                rows(&world).await.len(),
+                before,
+                "bug: an approval without a passkey stored a grant"
+            );
+        }
     }
 }
 
@@ -973,7 +1004,7 @@ async fn an_agent_write_approval_needs_a_fresh_sign_in() {
 /// resource.
 #[tokio::test]
 async fn a_binding_that_does_not_fit_its_resource_is_refused() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let combined = vec![
@@ -1010,7 +1041,7 @@ async fn a_binding_that_does_not_fit_its_resource_is_refused() {
 /// refused before sign-in.
 #[tokio::test]
 async fn an_agent_write_request_is_refused_while_the_section_is_dark() {
-    let world = world().await;
+    let world = passkey_world().await;
     let strings = &world.resources.mcp.messaging_strings_registry;
     for key in AGENT_WRITE_SCREEN_KEYS {
         strings.update(key, "en", String::new(), String::new());
@@ -1035,7 +1066,7 @@ async fn an_agent_write_request_is_refused_while_the_section_is_dark() {
 /// a field by its wire name (plan §21.14).
 #[tokio::test]
 async fn an_agent_write_request_is_refused_while_a_field_has_no_label() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let strings = &world.resources.mcp.messaging_strings_registry;
     let unlabelled = format!("{HEALTH_FIELD_PREFIX}soreness");
@@ -1063,7 +1094,7 @@ async fn an_agent_write_request_is_refused_while_a_field_has_no_label() {
 /// Each field reads by its label on the screen, never by its wire name.
 #[tokio::test]
 async fn the_write_section_names_each_field_by_its_label() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let page = screen(&world, &client, &profile_request(&world, Some(A))).await;
@@ -1081,7 +1112,7 @@ async fn the_write_section_names_each_field_by_its_label() {
 /// it otherwise, the code naming the parent.
 #[tokio::test]
 async fn binding_b2_is_a_write_child_of_the_live_read_grant() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let extra = package_request(&world, &[]);
@@ -1134,7 +1165,7 @@ async fn binding_b2_is_a_write_child_of_the_live_read_grant() {
 /// keeps the write child.
 #[tokio::test]
 async fn binding_b1_stores_the_package_and_a_step_up_keeps_its_write_child() {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let extra = package_request(&world, &[access_detail(&world, &Value::Null)]);
@@ -1195,7 +1226,7 @@ async fn binding_b1_stores_the_package_and_a_step_up_keeps_its_write_child() {
 /// profile grant.
 #[tokio::test]
 async fn a_step_up_and_a_write_child_never_end_each_other() {
-    let (world, client, parent, _, _) = stepped_up_in(world().await, &Value::Null).await;
+    let (world, client, parent, _, _) = stepped_up_in(passkey_world().await, &Value::Null).await;
     word_agent_write(&world);
     // A newer profile grant of the same client: a step-up still finds the
     // read grant.

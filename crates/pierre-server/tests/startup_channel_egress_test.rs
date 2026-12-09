@@ -1807,13 +1807,15 @@ const SANCTIONED_CALLS: [OnlyIn; 19] = [
         instead: "`ops_slack::client`, which takes the origin the context's adapter factory names",
     },
     OnlyIn {
-        // The transactional sender, and the What's New contacts and mailer.
+        // The transactional sender (Resend's own host, and the loopback
+        // stand-in a suite that reads the sent email points it at), and the
+        // What's New contacts and mailer.
         calls: &[
             concat!("ResendClient::", "new"),
             concat!("ResendClient::", "with_api_origin"),
         ],
         sanctioned: &[
-            ("pierre-email/src/lib.rs", 1),
+            ("pierre-email/src/lib.rs", 2),
             ("pierre-services/src/product_update_contacts.rs", 1),
             ("pierre-services/src/whats_new_email.rs", 1),
         ],

@@ -268,7 +268,7 @@ impl OAuth2AuthorizationServer {
     }
 
     /// Offer the step-up screen: a `one_off_question` request is resolved,
-    /// and granted only as a child of a live grant after a fresh sign-in.
+    /// and granted only as a child of a live grant, confirmed with a passkey.
     #[must_use]
     pub const fn with_step_up_offered(mut self, offered: bool) -> Self {
         self.step_up_offered = offered;

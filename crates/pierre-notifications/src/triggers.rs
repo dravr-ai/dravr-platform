@@ -246,6 +246,7 @@ pub async fn trigger_fitness_improvement(
 // ============================================================================
 
 mod agent;
+pub mod security;
 
 pub use agent::{trigger_check_in, trigger_coach_digest, trigger_routine_post};
 pub use agent::{CheckInPush, DigestDecision, PostPreview};

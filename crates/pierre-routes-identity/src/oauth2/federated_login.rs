@@ -32,7 +32,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use dravr_tronc::dates::Timestamp;
-use pierre_auth::oauth2_server::endpoints::CheckedAuthorization;
 use pierre_auth::oauth2_server::first_party::is_first_party;
 use pierre_auth::oauth2_server::models::{AuthorizeRequest, OAuth2Error};
 use pierre_auth::oidc_rp::is_error_code;
@@ -275,7 +274,7 @@ impl OAuth2Routes {
         context: &OAuth2Context,
         params: HashMap<String, String>,
         text: &ConsentText<'_>,
-    ) -> Result<(AuthorizeRequest, CheckedAuthorization), Box<Response>> {
+    ) -> Result<AuthorizeRequest, Box<Response>> {
         let request = match Self::resolve_authorize_params(context, params)
             .await
             .and_then(|resolved| Self::parse_authorize_request(&resolved.params))
@@ -291,7 +290,7 @@ impl OAuth2Routes {
             .check_authorize_request(&request)
             .await
         {
-            Ok(checked) => Ok((request, checked)),
+            Ok(_) => Ok(request),
             Err(rejection) => Err(Box::new(no_store(rejection_response(
                 &context.config.issuer_url,
                 rejection,
@@ -410,9 +409,8 @@ impl OAuth2Routes {
     }
 
     /// Sign the proven `identity` in by the account rules the web app
-    /// follows, set the session cookie recording `auth_time` (when the
-    /// provider says the athlete authenticated), and return to
-    /// `/oauth2/authorize` for `request`; the refusal page otherwise.
+    /// follows, set the session cookie, and return to `/oauth2/authorize`
+    /// for `request`; the refusal page otherwise.
     ///
     /// An account born in a third party's flow reads its consent next, so a
     /// browser that names its languages starts it in the one that consent
@@ -423,7 +421,6 @@ impl OAuth2Routes {
         provider: Provider,
         request: &AuthorizeRequest,
         identity: FederatedIdentity<'_>,
-        auth_time: Option<i64>,
         headers: &HeaderMap,
         text: &ConsentText<'_>,
     ) -> Response {
@@ -440,7 +437,7 @@ impl OAuth2Routes {
             .login_with_federated_identity(identity)
             .await
         {
-            Ok(login) => Self::authorization_session_at(context, &login, auth_time).await,
+            Ok(login) => Self::authorization_session(context, &login).await,
             Err(e) => Err(e),
         };
         let token = match session {

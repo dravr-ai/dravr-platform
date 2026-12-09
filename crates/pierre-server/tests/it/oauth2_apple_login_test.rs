@@ -1002,15 +1002,14 @@ async fn the_login_page_links_apple_on_the_issuer_host_and_hides_it_until_worded
     assert!(!page.contains("/oauth2/login/apple"), "{page}");
 }
 
-/// What the start says to a request that needs a fresh sign-in.
-const NOT_FRESH: &str = "which Apple cannot confirm";
-
-/// Apple names no sign-in time, so a request that needs a fresh sign-in (a
-/// one-off question, an agent-write grant) is refused at the start, before
-/// the athlete is sent to Apple, and its step-up login page draws no Apple
-/// button.
+/// Apple names no sign-in time, and none is asked for any more: a step-up's
+/// or an agent-write grant's approval is confirmed with a passkey on the
+/// consent screen (carnet#1849). So a request that needs one goes to Apple
+/// like any other and comes back to its consent screen, which asks for the
+/// passkey (here, passkeys being off, says they are not available and offers
+/// no Allow), and the step-up's login page offers Apple.
 #[tokio::test]
-async fn a_request_needing_a_fresh_sign_in_is_refused_before_apple_and_the_page_offers_none() {
+async fn a_step_up_or_agent_write_request_signs_in_with_apple_to_its_consent_screen() {
     let f = Fixture::new().await;
     let strings = &f.resources.mcp.messaging_strings_registry;
     for key in STEP_UP_SCREEN_KEYS
@@ -1025,6 +1024,8 @@ async fn a_request_needing_a_fresh_sign_in_is_refused_before_apple_and_the_page_
         );
     }
     word_agent_write_in(strings, &["en"]);
+    helpers::passkey::word_passkey_lines(&f.resources, &SUPPORTED_LOCALES);
+    let athlete = f.account("stepup.athlete@icloud.com", true).await;
     let app = ProviderToolRouter::build_http_app(&f.resources)
         .layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 41_883))));
 
@@ -1052,22 +1053,52 @@ async fn a_request_needing_a_fresh_sign_in_is_refused_before_apple_and_the_page_
         ("one-off question", &one_off),
         ("agent-write grant", &agent_write),
     ] {
-        let start = AxumTestRequest::get(&format!("/oauth2/login/apple?{query}"))
+        let started = started(
+            &AxumTestRequest::get(&format!("/oauth2/login/apple?{query}"))
+                .send(app.clone())
+                .await,
+        );
+        f.apple.set_id_token(&f.signer.mint(&AppleIdClaims::issued(
+            "001234.stepup.0001",
+            &athlete.email,
+            &started.nonce,
+        )));
+        let code = fresh_code();
+        let callback = AxumTestRequest::post("/oauth2/login/apple/callback")
+            .header("cookie", &started.cookie)
+            .form(&[("state", started.state.as_str()), ("code", code.as_str())])
             .send(app.clone())
             .await;
-        assert_eq!(start.status(), 400, "{case}: {}", start.body_text());
+        assert_eq!(callback.status(), 303, "{case}: {}", callback.body_text());
+        let location = callback.header("location").unwrap().to_owned();
         assert!(
-            start.body_text().contains(NOT_FRESH),
-            "{case}: {}",
-            start.body_text()
+            location.starts_with("/oauth2/authorize?"),
+            "bug: {case}: Apple did not return to the request: {location}"
+        );
+        let jwt = session(&callback).expect("an Apple session");
+        let screen = AxumTestRequest::get(&location)
+            .header("cookie", &format!("{SESSION}={jwt}"))
+            .send(app.clone())
+            .await;
+        assert_eq!(
+            screen.status(),
+            200,
+            "bug: {case}: an Apple session did not reach the consent screen: {:?}",
+            screen.header("location")
+        );
+        let page = screen.body_text();
+        assert!(
+            page.contains(r#"action="/oauth2/consent""#),
+            "bug: {case}: not the consent screen: {page}"
         );
         assert!(
-            start.header("location").is_none(),
-            "bug: {case} was sent to Apple"
+            page.contains("passkey-unavailable")
+                && page.contains("passkeys are not available on this server"),
+            "bug: {case}: the screen does not say the passkey it needs is unavailable: {page}"
         );
         assert!(
-            start.header("set-cookie").is_none(),
-            "bug: {case} sealed a transaction it refused"
+            !page.contains(r#"value="approve""#),
+            "bug: {case}: the screen offers Allow that nothing can confirm: {page}"
         );
     }
 
@@ -1091,12 +1122,8 @@ async fn a_request_needing_a_fresh_sign_in_is_refused_before_apple_and_the_page_
         "the page is the step-up's: {step_up}"
     );
     assert!(
-        !step_up.contains("/oauth2/login/apple"),
-        "bug: a step-up page offers Apple, which cannot satisfy it: {step_up}"
-    );
-    assert!(
-        f.apple.token_requests().is_empty(),
-        "no fresh-sign-in request ever reaches Apple"
+        step_up.contains("/oauth2/login/apple"),
+        "bug: a step-up page hides Apple, which now reaches its consent screen: {step_up}"
     );
 }
 

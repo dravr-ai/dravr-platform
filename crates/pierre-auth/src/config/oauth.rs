@@ -20,6 +20,7 @@ use super::apple_sign_in::AppleSignInConfig;
 use super::google_sign_in::GoogleSignInConfig;
 use super::introspection::resolve_introspection_clients;
 use super::mcp_resource::resolve_mcp_resource_aliases;
+use super::passkey::PasskeyConfig;
 use super::satellites::resolve_satellite_resources;
 use crate::oauth2_server::first_party::{first_party_web_origins, FirstPartyRedirects};
 
@@ -399,6 +400,14 @@ pub struct OAuth2ServerConfig {
     /// a private key.
     #[serde(skip)]
     pub apple_sign_in: Option<Box<AppleSignInConfig>>,
+    /// The `WebAuthn` relying party passkeys are bound to (carnet#1849):
+    /// `None` when the issuer is neither HTTPS nor localhost, which turns
+    /// passkey enrolment off. [`Self::from_env`] leaves it `None`; the
+    /// server's configuration reads it with [`PasskeyConfig::from_env`] over
+    /// the issuer, so a bad `PASSKEY_RP_ID` refuses to start. Boxed like the
+    /// sign-in configurations; never serialized.
+    #[serde(skip)]
+    pub passkeys: Option<Box<PasskeyConfig>>,
     /// Where Dravr's own web and mobile apps may receive their authorization
     /// code: the web app's origins (`FRONTEND_URL`, then the issuer).
     pub first_party_redirects: FirstPartyRedirects,
@@ -417,6 +426,7 @@ impl Default for OAuth2ServerConfig {
             client_retention: ClientRetentionConfig::default(),
             google_sign_in: None,
             apple_sign_in: None,
+            passkeys: None,
             first_party_redirects: FirstPartyRedirects {
                 web_origins: vec!["http://localhost:8081".to_owned()],
             },
@@ -638,6 +648,7 @@ impl OAuth2ServerConfig {
             client_retention: ClientRetentionConfig::from_env(),
             google_sign_in: GoogleSignInConfig::from_env().map(Box::new),
             apple_sign_in: AppleSignInConfig::from_env().map(Box::new),
+            passkeys: None,
             first_party_redirects,
         }
     }

@@ -89,7 +89,7 @@ pub struct AgentWriteRate {
     pub requests_per_hour: Option<u32>,
 }
 
-/// The fresh sign-in an agent-write approval stood on (PDPP §4.2
+/// The passkey confirmation an agent-write approval stood on (PDPP §4.2
 /// `step_up_result`): set by the authorization server, never by a client.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -322,13 +322,13 @@ impl ResolvedAgentWrite {
         Elapsed::seconds(self.lifetime_seconds)
     }
 
-    /// The fresh sign-in the approval stood on; `None` before approval.
+    /// The passkey confirmation the approval stood on; `None` before approval.
     #[must_use]
     pub const fn step_up_result(&self) -> Option<&StepUpResult> {
         self.step_up_result.as_ref()
     }
 
-    /// This detail approved at `now` after the fresh sign-in `result`: the
+    /// This detail approved at `now` after the passkey confirmation `result`: the
     /// stored document, and when the grant expires.
     ///
     /// # Errors

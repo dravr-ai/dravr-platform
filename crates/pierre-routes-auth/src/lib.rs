@@ -69,6 +69,7 @@ use pierre_middleware::McpAuthMiddleware;
 use pierre_providers::ProviderRegistry;
 use pierre_runtime_context::DataContext;
 use pierre_services::originals_bundle::OriginalsBundleService;
+use pierre_services::passkey_enrolment::PasskeyEnrolment;
 #[cfg(feature = "health-sync")]
 use pierre_services::sync_failure_notice::SyncFailureNotices;
 
@@ -122,6 +123,8 @@ mod oauth_connect;
 /// What an OAuth start carries, and the notice precondition it passes
 mod oauth_start;
 mod originals_export;
+/// The athlete's passkeys: list, emailed enrolment link, cancel, removal (carnet#1849)
+mod passkeys;
 mod password_attempts;
 mod pending_session;
 mod provider_ai_consent;
@@ -293,6 +296,9 @@ pub struct AuthRoutesContext {
     /// Admin-token JWT signing secret — also used to verify the hosted
     /// sign-in link-token.
     pub admin_jwt_secret: Arc<str>,
+    /// Passkey enrolment by emailed link (carnet#1849); `None` where
+    /// passkeys are off, and the passkey routes answer unavailable.
+    pub passkeys: Option<Arc<PasskeyEnrolment>>,
     /// The import sources this server offers an athlete (carnet#1218): the
     /// keys `GET /api/imports` lists, empty when imports do not run here.
     /// Non-empty, the connect picker offers the hosted import page and the
@@ -348,6 +354,7 @@ impl fmt::Debug for AuthRoutesContext {
         debug.field("rate_limiter", &self.rate_limiter);
         debug.field("group_service", &self.group_service);
         debug.field("admin_jwt_secret", &"[REDACTED]");
+        debug.field("passkeys", &self.passkeys);
         debug.field("offered_archive_sources", &self.offered_archive_sources);
         debug.field("own_data_tools", &self.own_data_tools.len());
         #[cfg(feature = "provider-sciotte")]
@@ -423,6 +430,20 @@ impl AuthRoutes {
             .route(
                 "/api/user/change-password",
                 put(login::handle_change_password),
+            )
+            .route("/api/user/passkeys", get(passkeys::handle_list))
+            .route(
+                "/api/user/passkeys/enrolment",
+                post(passkeys::handle_request_enrolment),
+            )
+            .route("/api/user/passkeys/{id}", delete(passkeys::handle_cancel))
+            .route(
+                "/api/user/passkeys/{id}/removal/options",
+                post(passkeys::handle_removal_options),
+            )
+            .route(
+                "/api/user/passkeys/{id}/removal",
+                post(passkeys::handle_removal),
             )
             .route(
                 "/api/auth/forgot-password",

@@ -11,6 +11,7 @@
 
 use dravr_cageux::config::intelligence::IntelligenceConfig;
 use pierre_auth::config::oauth::provider_callback_uri;
+use pierre_auth::config::PasskeyConfig;
 use pierre_core::config::fitness::{FitnessConfig, WeatherApiConfig};
 use pierre_core::constants::limits::DEFAULT_ACTIVITIES_LIMIT;
 use pierre_core::errors::{AppError, AppResult};
@@ -274,6 +275,11 @@ impl ServerConfig {
             .and_then(|s| s.parse().ok())
             .unwrap_or(8081);
         let security = SecurityConfig::from_env()?;
+        let mut oauth2_server =
+            OAuth2ServerConfig::from_env(&security.allowed_mobile_redirect_origins);
+        // An RP ID or origin passkeys cannot use refuses to start, rather
+        // than binding passkeys to a domain nobody chose (carnet#1849).
+        oauth2_server.passkeys = PasskeyConfig::from_env(&oauth2_server.issuer_url)?.map(Box::new);
         let config = Self {
             http_port,
             frontend_url: env::var("FRONTEND_URL").ok(),
@@ -285,7 +291,7 @@ impl ServerConfig {
             auth: AuthConfig::from_env()?,
             firebase: FirebaseConfig::from_env(),
             oauth: OAuthConfig::from_env(),
-            oauth2_server: OAuth2ServerConfig::from_env(&security.allowed_mobile_redirect_origins),
+            oauth2_server,
             security,
             external_services: ExternalServicesConfig::from_env(),
             usda_api_key: usda_key_from(env::var("USDA_API_KEY").ok().as_deref()),

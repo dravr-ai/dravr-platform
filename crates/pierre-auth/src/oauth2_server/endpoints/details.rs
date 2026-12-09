@@ -110,7 +110,7 @@ impl OAuth2AuthorizationServer {
             });
         };
         // A step-up preset is granted only as a child of a live grant, after
-        // a fresh sign-in (carnet#1544 slice 4b); while the step-up screen is
+        // a passkey confirmation (carnet#1544 slice 4b, carnet#1849); while the step-up screen is
         // not offered (its words are not in the catalogue) it is never
         // resolved here, so no consent grants it.
         if requested.requires_step_up() && !self.step_up_offered {

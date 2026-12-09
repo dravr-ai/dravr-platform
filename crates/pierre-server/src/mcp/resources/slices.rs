@@ -71,6 +71,7 @@ use pierre_auth::dpop::DpopProofs;
 use pierre_auth::firebase::FirebaseAuth;
 use pierre_auth::human_check::HumanCheck;
 use pierre_auth::oauth2_server::rate_limiting::OAuth2RateLimiter;
+use pierre_auth::passkeys::PasskeyService;
 use pierre_auth::security::csrf::CsrfTokenManager;
 use pierre_cache::Cache;
 #[cfg(feature = "slash-commands")]
@@ -289,6 +290,10 @@ pub struct AuthSlice {
     pub human_check: Option<Arc<dyn HumanCheck>>,
     /// Secret key for admin JWT token generation.
     pub admin_jwt_secret: Arc<str>,
+    /// Passkey ceremonies over the configured relying party (carnet#1849);
+    /// `None` where the issuer is neither HTTPS nor localhost, which turns
+    /// passkey enrolment off.
+    pub passkeys: Option<Arc<PasskeyService>>,
     /// Cache-backed one-time nonce store for link-token page loads.
     #[cfg(feature = "provider-sciotte")]
     pub nonce_store: Arc<NonceStore<Cache>>,

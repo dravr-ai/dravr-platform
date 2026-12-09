@@ -25,6 +25,9 @@ mod satellites;
 /// The resource servers allowed to introspect tokens (RFC 7662)
 mod introspection;
 
+/// The `WebAuthn` relying party passkeys are bound to (carnet#1849)
+pub mod passkey;
+
 /// Rate limiting configuration
 pub mod rate_limit;
 
@@ -39,4 +42,5 @@ pub use oauth::{
     OAuthConfig, OAuthProviderConfig, ProviderEndpointOverride, ProviderEndpointOverrides,
     DIALED_PROTO_HEADER,
 };
+pub use passkey::PasskeyConfig;
 pub use rate_limit::RateLimitConfig;

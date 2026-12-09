@@ -1046,6 +1046,28 @@ pub(crate) fn offline_email_service() -> Arc<ResendEmailService> {
     )
 }
 
+/// An email service that sends to `origin`, a loopback stand-in for Resend's
+/// API that records what it is sent, for a suite that reads a link out of
+/// the email it would have delivered (carnet#1849). The origin must be on
+/// this machine; a test that needs no email body takes
+/// [`offline_email_service`].
+#[must_use]
+pub(crate) fn loopback_email_service(origin: &str) -> Arc<ResendEmailService> {
+    assert!(
+        !leaves_the_machine(origin),
+        "a test email service sends only to a stand-in on this machine, not {origin}"
+    );
+    Arc::new(
+        ResendEmailService::try_with_api_origin(
+            reqwest::Client::new(),
+            "re_fake_test_api_key".to_owned(),
+            "Pierre <noreply@test.pierre.dev>".to_owned(),
+            origin,
+        )
+        .expect("a non-empty key builds the email service"),
+    )
+}
+
 /// Put `resources` under a Guardian destructive budget of `budget`, as an
 /// admin's save of the stored document would.
 pub(crate) fn set_destructive_budget(resources: &ServerContext, budget: u16) {

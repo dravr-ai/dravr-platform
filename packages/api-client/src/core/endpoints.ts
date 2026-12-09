@@ -338,6 +338,16 @@ export const ENDPOINTS = {
     MCP_TOKEN: (id: string) => `/api/user/mcp-tokens/${id}`,
     /** Change password */
     CHANGE_PASSWORD: '/api/user/change-password',
+    /** The athlete's passkeys, oldest first (GET) (carnet#1849). */
+    PASSKEYS: '/api/user/passkeys',
+    /** Email the account address a link to add a passkey, or to replace them all (POST). */
+    PASSKEY_ENROLMENT: '/api/user/passkeys/enrolment',
+    /** Cancel a passkey still on its hold (DELETE); one past it goes through the removal proof. */
+    PASSKEY: (id: string) => `/api/user/passkeys/${encodeURIComponent(id)}`,
+    /** The passkey assertion a removal asks for (POST). */
+    PASSKEY_REMOVAL_OPTIONS: (id: string) => `/api/user/passkeys/${encodeURIComponent(id)}/removal/options`,
+    /** Remove a passkey past its hold with that assertion (POST). */
+    PASSKEY_REMOVAL: (id: string) => `/api/user/passkeys/${encodeURIComponent(id)}/removal`,
     /** Analytics consent */
     ANALYTICS_CONSENT: '/api/user/analytics-consent',
     /**

@@ -25,11 +25,18 @@ const CHANNEL_LINKING_CODE_EXPIRY_MINUTES: u32 = 10;
 /// `title` and `heading` are escaped here; `body_html` is markup the caller
 /// built and escaped.
 fn layout(title: &str, heading: &str, body_html: &str) -> String {
+    layout_in("en", title, heading, body_html)
+}
+
+/// [`layout`] in the language `lang` names, for an email whose words the
+/// caller resolved in the reader's locale. `lang` is attribute-escaped here.
+pub(crate) fn layout_in(lang: &str, title: &str, heading: &str, body_html: &str) -> String {
+    let lang = encode_double_quoted_attribute(lang);
     let title = encode_text(title);
     let heading = encode_text(heading);
     format!(
         r#"<!DOCTYPE html>
-<html lang="en">
+<html lang="{lang}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -70,7 +77,7 @@ fn cta_button(url: &str, label: &str) -> String {
 }
 
 /// The button to `url` centred on its own row above the card's closing lines.
-fn cta_block(url: &str, label: &str) -> String {
+pub(crate) fn cta_block(url: &str, label: &str) -> String {
     format!(
         r#"<div style="text-align:center;margin:0 0 24px;">
           {}

@@ -446,6 +446,7 @@ user_export_tables_sql!(
     "first_run_progress" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [uuid "tenant_id", uuid "user_id", text "flow_id", text "local_date"] },
     "use_case_exposures" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [uuid "tenant_id", uuid "user_id", text "use_case_id"] },
     "user_federated_identities" { rows: [uuid "user_id"], tenant: none, except: ["refresh_token"], page: 20, key: [text "provider", text "subject"] },
+    "user_passkeys" { rows: [uuid "user_id"], tenant: none, except: [], page: 20, key: [text "id"] },
     "provider_terms_consents" { rows: [uuid "user_id"], tenant: none, except: [], page: 50, key: [uuid "user_id", text "provider"] },
     "provider_consent_events" { rows: [uuid "user_id"], tenant: none, except: [], page: 100, key: [bigint "id"] },
     "routine_consent_events" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [bigint "id"] },
@@ -596,6 +597,14 @@ pub const USER_EXPORT_EXCLUDED_TABLES: &[(&str, &str)] = &[
         "credential: single-use authorization codes",
     ),
     ("oauth2_states", "credential: in-flight OAuth state"),
+    (
+        "passkey_ceremonies",
+        "credential: in-flight WebAuthn ceremony state, single-use and minutes long",
+    ),
+    (
+        "passkey_enrolment_links",
+        "credential: the hash of an emailed single-use passkey enrolment token",
+    ),
     (
         "oauth2_pushed_requests",
         "an AS protocol table: written before any user is known, holds no user",
@@ -780,4 +789,7 @@ pub const NOT_CREDENTIAL_COLUMNS: &[&str] = &[
     // Whether an LLM call ran on the user's own provider key (carnet#2025): a
     // flag the usage ledger bills by, never the key.
     "byo_key",
+    // A registered passkey (carnet#1849): the public key, its signature
+    // counter and flags. The private key never leaves the authenticator.
+    "passkey",
 ];

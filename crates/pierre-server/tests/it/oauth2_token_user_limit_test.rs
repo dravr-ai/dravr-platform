@@ -73,6 +73,7 @@ fn routes(resources: &Arc<ServerContext>, limiter: Arc<OAuth2RateLimiter>) -> Ro
         apple_sign_in: None,
         strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
+        passkeys: None,
         rate_limiter: limiter,
         dpop_proofs: resources.auth.dpop_proofs.clone(),
     };

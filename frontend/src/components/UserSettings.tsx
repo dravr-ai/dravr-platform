@@ -58,6 +58,7 @@ import { useUsageStatus } from '../hooks/useUsageStatus';
 import { useConnectedApps, useRevokeConnectedApps } from '../hooks/useAccessFeed';
 import { useStandingPolicies } from '../hooks/useGrantHistory';
 import StandingPoliciesSection from './settings/StandingPoliciesSection';
+import PasskeysSection from './settings/PasskeysSection';
 import AgentProposalsSection, { AGENT_PROPOSALS_ANCHOR } from './settings/AgentProposalsSection';
 import GrantHistorySection from './settings/GrantHistorySection';
 import { useFeatureFlags, FEATURE_KEYS } from '../hooks/useFeatureFlags';
@@ -1320,6 +1321,7 @@ Authorization: Bearer <your-token-here>`}
                               {t('password.change')}
                             </Button>
                           </div>
+                          <PasskeysSection />
                         </div>
                         </Section>
                       </div>

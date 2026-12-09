@@ -16,7 +16,9 @@
 
 use crate::common;
 use crate::helpers::axum_test::AxumTestRequest;
-use crate::oauth2_grant_details_test::{app, exchange, tokens, world, world_with, Client, World};
+use crate::oauth2_grant_details_test::{
+    app, exchange, passkey_world, passkey_world_with, tokens, Client, World,
+};
 use crate::oauth2_step_up_test::{
     allow_health_records, children, events, file_a_lab, read_records, stepped_up_in,
     stepped_up_under, stepped_up_with_code,
@@ -224,7 +226,7 @@ async fn introspection_echoes_the_live_childs_step_up_end_to_end() {
     let introspector_id = format!("resource-server-{}", Uuid::new_v4().simple());
     let mut config = common::test_server_config();
     config.oauth2_server.introspection_clients = vec![introspector_id.clone()];
-    let world = world_with(config).await;
+    let world = passkey_world_with(config).await;
     let secret = ClientRegistrationManager::new(world.resources.common.repos.oauth2_server.clone())
         .register_client_credentials_client(&introspector_id, "Resource server")
         .await
@@ -300,7 +302,8 @@ async fn introspection_echoes_the_live_childs_step_up_end_to_end() {
 #[tokio::test]
 async fn a_dispatch_nested_in_the_consuming_call_is_not_refused_grant_consumed() {
     common::init_server_config();
-    let (world, _client, _parent, child, _code) = stepped_up_in(world().await, &Value::Null).await;
+    let (world, _client, _parent, child, _code) =
+        stepped_up_in(passkey_world().await, &Value::Null).await;
     let stored = children(&world)
         .await
         .into_iter()

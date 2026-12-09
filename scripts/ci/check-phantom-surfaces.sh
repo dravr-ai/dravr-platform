@@ -205,6 +205,7 @@ POOLS = [
     "crates/pierre-cli/src",
     "templates",
     "crates/*/templates",
+    "crates/*/assets",
     "extensions",
     "scripts",
     "bin",

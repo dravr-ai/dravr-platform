@@ -260,6 +260,10 @@ pub mod record_log_worker;
 
 /// The athlete's originals bundle: built on request, tracked, downloaded, swept.
 pub mod originals_bundle;
+/// Passkey enrolment by emailed link: request, open, register, list, cancel, remove (carnet#1849)
+pub mod passkey_enrolment;
+/// Hourly sweep of expired passkey ceremonies and enrolment links (carnet#1849)
+pub mod passkey_sweep;
 
 /// Sealing an originals bundle with the athlete's passphrase as an age v1 file (scrypt recipient).
 pub mod originals_seal;

@@ -7,7 +7,7 @@
 //! An agent-write child (carnet#1544 slice 4c, binding B) is a row of
 //! `oauth_client_grants` with scope `pdpp:agent_write` and a
 //! `parent_grant_id`: the package's read grant. Its step-up columns stay NULL:
-//! the fresh sign-in it stood on is in its document's `step_up_result`
+//! the passkey confirmation it stood on is in its document's `step_up_result`
 //! (plan revision 21 §21.4). Storing one ends only the parent's previous
 //! write child, never its step-up child, and the reverse.
 //!

@@ -1,5 +1,5 @@
 // ABOUTME: The step-up approval of a one-off T2 question through the real authorize and consent routes
-// ABOUTME: A fresh sign-in on Dravr's page, a live parent, a T2 host: a child grant the parent's code names
+// ABOUTME: A passkey confirmation on the consent screen, a live parent, a T2 host: a child grant the parent's code names
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -11,9 +11,9 @@
 //!
 //! A `one_off_question` request is refused before sign-in while the
 //! catalogue does not word the step-up screen. Lit (the screen's lines laid
-//! into the registry, as the picker suites do), it is approved only after a
-//! sign-in on the authorization server's own page at most five minutes old,
-//! under a live parent grant, for a client declaring a Host Profile T2; the
+//! into the registry, as the picker suites do), it is approved only with a
+//! passkey confirmation of the screen (carnet#1849), whatever session signed
+//! in, under a live parent grant, for a client declaring a Host Profile T2; the
 //! approval records a child the parent's code names. The child ends with its
 //! parent, alone when revoked, and once when consumed.
 
@@ -22,8 +22,8 @@ use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use crate::helpers::consent_form::hidden_field;
 use crate::oauth2_grant_details_test::{
     access_detail, app, approve_with, challenge, claimed_grant, code_of, constraints_detail,
-    exchange, fresh_state, live_grants, refresh, register, request_query, tokens, world, Client,
-    World, REDIRECT,
+    exchange, fresh_state, live_grants, passkey_world, refresh, register, request_query, tokens,
+    world, Client, World, REDIRECT,
 };
 use crate::oauth_standing_policy_test::expire;
 
@@ -229,6 +229,21 @@ pub(crate) async fn approve_asking(
     (cookie, digest): (&str, &str),
     extra: &[(&str, &str)],
 ) -> AxumTestResponse {
+    // The screen's script confirms Allow with the athlete's passkey, bound
+    // to the screen's digest.
+    let proof = world.passkey_fields(cookie, (digest, &client.id)).await;
+    approve_asking_proved(world, client, (cookie, digest), extra, &proof).await
+}
+
+/// [`approve_asking`], the form carrying `proof` as its passkey
+/// confirmation (none: the fields left out).
+pub(crate) async fn approve_asking_proved(
+    world: &World,
+    client: &Client,
+    (cookie, digest): (&str, &str),
+    extra: &[(&str, &str)],
+    proof: &[(&'static str, String)],
+) -> AxumTestResponse {
     let token = world
         .resources
         .auth
@@ -252,6 +267,7 @@ pub(crate) async fn approve_asking(
     // The step-up screen's checkboxes, ticked as the screen renders them.
     let ticked = asked_streams(extra);
     form.extend(ticked.iter().map(|field| (field.as_str(), "on")));
+    form.extend(proof.iter().map(|(name, value)| (*name, value.as_str())));
     AxumTestRequest::post("/oauth2/consent")
         .header("cookie", cookie)
         .form(&form)
@@ -386,7 +402,7 @@ pub(crate) async fn stepped_up_with_code() -> (World, Client, String, String, St
 
 /// [`stepped_up_with_code`], the child's constraints narrowed to `budgets`.
 pub(crate) async fn stepped_up_under(budgets: &Value) -> (World, Client, String, String, String) {
-    stepped_up_in(world().await, budgets).await
+    stepped_up_in(passkey_world().await, budgets).await
 }
 
 /// [`stepped_up_under`] in `world`.
@@ -437,8 +453,8 @@ pub(crate) async fn stepped_up_in(
     (world, client, parent, child.grant.id, code)
 }
 
-/// `client` asks the one-off question again and the athlete approves it
-/// under a fresh hosted sign-in: the approval's redirect.
+/// `client` asks the one-off question again and the athlete approves it,
+/// confirming with their passkey: the approval's redirect.
 pub(crate) async fn step_up_again(world: &World, client: &Client) -> AxumTestResponse {
     let details = one_off_details(world);
     let digest = step_up_digest_of(world, client, &details).await;
@@ -469,39 +485,62 @@ async fn a_one_off_question_is_refused_before_sign_in_while_the_screen_is_dark()
 }
 
 // ============================================================================
-// The fresh sign-in
+// The passkey confirmation
 // ============================================================================
 
 #[tokio::test]
-async fn the_web_apps_session_signs_in_again_before_a_step_up() {
-    let world = world().await;
+async fn the_web_apps_session_reaches_the_step_up_screen_and_its_passkey_prompt() {
+    let world = passkey_world().await;
     let client = register(&world).await;
     approve_parent(&world, &client).await;
     light_step_up(&world);
     let screen = authorize_one_off(&world, &client, &world.cookie).await;
-    assert_eq!(screen.status(), 303, "{}", screen.body_text());
-    assert!(
-        screen
-            .header("location")
-            .is_some_and(|location| location.starts_with("/oauth2/login")),
-        "bug: the web app's session reached the step-up screen: {:?}",
+    assert_eq!(
+        screen.status(),
+        200,
+        "bug: the web app's session was sent to sign in again: {:?}",
         screen.header("location")
+    );
+    let page = screen.body_text();
+    let digest = hidden_field(&page, "review_digest").expect("the screen carries its digest");
+    assert!(
+        page.contains(&format!(
+            r#"id="passkey-approval" class="passkey-approval" data-binding="{digest}""#
+        )),
+        "bug: the step-up screen does not ask for the passkey bound to its digest: {page}"
+    );
+    assert!(
+        page.contains(r#"name="decision" value="approve""#),
+        "bug: the step-up screen offers no Allow to an athlete with a passkey: {page}"
     );
 }
 
 #[tokio::test]
-async fn a_step_up_posted_without_a_hosted_sign_in_is_refused() {
-    let world = world().await;
+async fn a_step_up_posted_without_a_passkey_confirmation_is_refused() {
+    let world = passkey_world().await;
     let client = register(&world).await;
     approve_parent(&world, &client).await;
     light_step_up(&world);
     declare_t2_host(&world, &client).await;
     let digest = step_up_digest(&world, &client).await;
-    let refused = approve_one_off(&world, &client, &world.cookie, &digest).await;
+    let details = one_off_details(&world);
+    let refused = approve_asking_proved(
+        &world,
+        &client,
+        (&hosted_sign_in(&world), &digest),
+        &[("authorization_details", details.as_str())],
+        &[],
+    )
+    .await;
     assert_eq!(
         param(&refused, "error"),
         "access_denied",
-        "bug: the web app's cookie approved a step-up: {:?}",
+        "bug: a fresh hosted sign-in approved a step-up without a passkey: {:?}",
+        refused.header("location")
+    );
+    assert!(
+        param(&refused, "error_description").starts_with("passkey_required:"),
+        "bug: {:?}",
         refused.header("location")
     );
     assert!(children(&world).await.is_empty(), "bug: a child was stored");
@@ -513,7 +552,7 @@ async fn a_step_up_posted_without_a_hosted_sign_in_is_refused() {
 
 #[tokio::test]
 async fn a_step_up_needs_a_live_grant_and_a_t2_host() {
-    let world = world().await;
+    let world = passkey_world().await;
     let client = register(&world).await;
     light_step_up(&world);
     declare_t2_host(&world, &client).await;
@@ -736,7 +775,7 @@ async fn a_single_use_child_is_consumed_once_with_one_terminal_receipt() {
 
 #[tokio::test]
 async fn a_step_up_under_a_plain_grant_is_refused() {
-    let world = world().await;
+    let world = passkey_world().await;
     let client = register(&world).await;
     let plain = approve_with(&world, &client, &[], None).await;
     assert_eq!(plain.status(), 303, "{}", plain.body_text());

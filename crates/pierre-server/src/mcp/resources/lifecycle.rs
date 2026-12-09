@@ -40,6 +40,7 @@ use pierre_auth::oauth2_server::first_party::MOBILE_BUNDLE_ID;
 use pierre_auth::oauth2_server::grant_standing::GrantStandings;
 use pierre_auth::oauth2_server::rate_limiting::OAuth2RateLimiter;
 use pierre_auth::oauth2_server::KnownDeviceKey;
+use pierre_auth::passkeys::PasskeyService;
 use pierre_auth::security::csrf::CsrfTokenManager;
 use pierre_cache::Cache;
 #[cfg(feature = "slash-commands")]
@@ -141,6 +142,7 @@ use pierre_services::notification_channel_sink::MessagingChannelSink;
 use pierre_services::notification_door::DoorResolver;
 #[cfg(feature = "client-notifications")]
 use pierre_services::notification_localizer::UserLocaleNotificationLocalizer;
+use pierre_services::passkey_sweep::start_passkey_sweep;
 #[cfg(feature = "client-notifications")]
 use pierre_services::persona_notification_policy_gate::PersonaNotificationPolicyGate;
 use pierre_services::pricing_loader;
@@ -434,6 +436,8 @@ impl ServerContext {
         // Hourly sweep of expired API keys, on the shared worker ledger.
         start_api_key_cleanup_task(Arc::clone(&repos.api_keys), Arc::clone(&repos.worker_runs));
 
+        let passkeys = start_passkeys(&config, &repos);
+
         // Hourly purge of the athletes' records of their human coach's and
         // their peers' reads past their 12 months, on the shared worker
         // ledger (carnet#1445, carnet#1543).
@@ -654,6 +658,7 @@ impl ServerContext {
             human_check: TurnstileCheck::from_env()
                 .map(|check| -> Arc<dyn HumanCheck> { Arc::new(check) }),
             admin_jwt_secret: admin_jwt_secret.into(),
+            passkeys,
             #[cfg(feature = "provider-sciotte")]
             nonce_store,
             repos: auth_repos_view,
@@ -1158,4 +1163,20 @@ impl ServerContext {
             }
         }
     }
+}
+
+/// Passkey ceremonies over the configured relying party (carnet#1849), and
+/// the hourly sweep of their expired ceremonies and links; none where the
+/// issuer is neither HTTPS nor localhost.
+fn start_passkeys(
+    config: &ServerConfig,
+    repos: &RepositoryRegistry,
+) -> Option<Arc<PasskeyService>> {
+    let passkeys = config
+        .oauth2_server
+        .passkeys
+        .as_deref()
+        .map(|relying_party| Arc::new(PasskeyService::new(relying_party, repos)))?;
+    start_passkey_sweep(Arc::clone(&passkeys), Arc::clone(&repos.worker_runs));
+    Some(passkeys)
 }

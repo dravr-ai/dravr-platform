@@ -52,6 +52,12 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     // the consent form, carrying the same kind of synchronizer token, which
     // its handler checks.
     "/oauth2/legal-accept",
+    // The passkey enrolment page's link check (carnet#1849): the first POST
+    // of a page that holds no synchronizer token yet. It changes nothing but
+    // a wrong guess's attempt count, and the single-use link token in its
+    // body, read from the URL fragment, is what a forging page cannot hold.
+    // The page's next POSTs carry the token it answers.
+    "/oauth2/passkey/enrol/check",
     // The hosted Intervals.icu connect form: an HTML form cannot send the
     // header, and the connect session it posts in its body is what
     // authorizes it — a cross-site page cannot hold that token.

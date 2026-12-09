@@ -396,6 +396,19 @@ impl LoggingConfig {
                     .parse()
                     .unwrap_or_else(|_| tracing::Level::INFO.into()),
             )
+            // webauthn-rs logs ceremony state and browser responses at TRACE
+            // and the attested credential at DEBUG (carnet#1849): pinned at
+            // INFO in every environment, whatever the level or RUST_LOG.
+            .add_directive(
+                "webauthn_rs_core=info"
+                    .parse()
+                    .unwrap_or_else(|_| tracing::Level::INFO.into()),
+            )
+            .add_directive(
+                "webauthn_rs=info"
+                    .parse()
+                    .unwrap_or_else(|_| tracing::Level::INFO.into()),
+            )
             // Keep our application logs at desired level
             .add_directive(
                 format!("pierre_mcp_server={}", self.level)

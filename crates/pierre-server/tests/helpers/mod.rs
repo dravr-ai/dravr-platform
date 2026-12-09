@@ -55,6 +55,9 @@ pub(crate) mod messaging_eval;
 #[cfg(feature = "client-messaging")]
 pub(crate) mod messaging_webhooks;
 pub(crate) mod notify_capture;
+/// A test athlete's soft passkey, and the consent screen's passkey
+/// confirmation of a step-up or agent-write approval (carnet#1849).
+pub(crate) mod passkey;
 /// A group's room transcript read as one viewer, under the one read rule.
 #[allow(dead_code)]
 pub(crate) mod room_reads;

@@ -31,6 +31,11 @@ crates/pierre-auth/src/auth/method.rs:An API key cannot be exchanged for a sessi
 crates/pierre-auth/src/auth/method.rs:An MCP token cannot be exchanged for a session; sign in to obtain one
 crates/pierre-auth/src/auth/method.rs:An admin acting as this account cannot leave a credential, grant or consent behind; only the account's owner can do this
 crates/pierre-auth/src/auth/method.rs:An impersonation token cannot be exchanged for a session
+crates/pierre-auth/src/passkeys.rs:Every passkey on this account is on hold until at least {approves_after}
+crates/pierre-auth/src/passkeys.rs:No passkey is registered on this account
+crates/pierre-auth/src/passkeys.rs:This passkey can no longer confirm this
+crates/pierre-auth/src/passkeys.rs:This passkey confirmation was made for another action
+crates/pierre-auth/src/passkeys.rs:Your passkey did not confirm this
 crates/pierre-core/src/admin/models.rs:Permission required: {permission}
 crates/pierre-core/src/admin/scope.rs:Only an admin can read across every tenant
 crates/pierre-core/src/admin/scope.rs:This setting applies to the whole platform; a token that does not reach every tenant cannot read or change it
@@ -136,6 +141,7 @@ crates/pierre-services/src/coached_athlete.rs:Your coach access is off, so you c
 crates/pierre-services/src/coached_athlete.rs:{athlete} has stopped sharing their data with the coach of '{group}'
 crates/pierre-services/src/group_coach_claim.rs:Only the group's owner, with coach access, can become its coach
 crates/pierre-services/src/group_invite_hold.rs:This coach link is not for your account.
+crates/pierre-services/src/passkey_enrolment.rs:Removing an active passkey needs a confirmation with one of your passkeys
 crates/pierre-tool-runtime/src/context.rs:Admin privileges required for this operation
 crates/pierre-tool-runtime/src/context.rs:Tenant context required for this operation
 crates/pierre-tool-runtime/src/implementations/admin_support.rs:A support session through an assistant runs over MCP or A2A only; in Dravr's own app, use the admin console

@@ -15,7 +15,7 @@
 //!   payload: each id that is the athlete's and still pending is decided
 //!   once, `confirm` or `reject`; the answer names the ids decided.
 //!
-//! Confirming needs no fresh sign-in: the fresh sign-in guards approving the
+//! Confirming needs no passkey: the passkey guards approving the
 //! grant, not the athlete deciding on their own records.
 
 use std::collections::HashMap;

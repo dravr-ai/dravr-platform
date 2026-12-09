@@ -32,7 +32,6 @@ use axum::{
     http::HeaderMap,
     response::Response,
 };
-use dravr_tronc::dates::Timestamp;
 use pierre_auth::google_oidc::{
     google_callback_url, GoogleIdentity, GoogleOidcClient, GOOGLE_PROVIDER, GOOGLE_SIGN_IN_TTL,
 };
@@ -40,13 +39,11 @@ use pierre_auth::oauth2_server::models::OAuth2Error;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_database::database::repositories::SecurityRepository;
 use pierre_services::auth::{FederatedIdentity, ProviderSubject, SignupSource};
-use tracing::warn;
 
 use super::consent_text::ConsentText;
 use super::federated_login::{
     append_cookie, no_store, Provider, SignInTransaction, TransactionCookie,
 };
-use super::step_up::{asks_fresh_sign_in, within_step_up_window};
 use super::{OAuth2Context, OAuth2Routes};
 use crate::authorize_redirect::rejection_response;
 use crate::oauth2_rate_limited::page_refusal;
@@ -60,15 +57,6 @@ const GOOGLE_TRANSACTION: TransactionCookie = TransactionCookie {
     cross_site_post: false,
     provider: Provider::Google,
 };
-
-/// The refusal of a fresh-sign-in request Google gave no proof for.
-///
-/// A step-up or an agent-write grant came back from Google naming no
-/// `auth_time`, or one older than
-/// [`STEP_UP_MAX_AGE_SECS`](pierre_core::models::STEP_UP_MAX_AGE_SECS). Google does not
-/// support re-authentication requests, so the page names the ways that work.
-pub(super) const GOOGLE_SIGN_IN_NOT_FRESH: &str =
-    "Approving this needs a sign-in within the last five minutes, and Google did not confirm one. Sign in with your Dravr password instead, or sign out of Google and back in, then try again.";
 
 /// Google sign-in on the hosted login page, as the routes hold it.
 #[derive(Clone)]
@@ -104,21 +92,15 @@ impl OAuth2Routes {
         let Some(google) = context.google_sign_in.as_ref() else {
             return no_store(Self::google_unavailable(&text));
         };
-        let (request, checked) = match Self::checked_sign_in_request(&context, params, &text).await
-        {
-            Ok(checked) => checked,
+        let request = match Self::checked_sign_in_request(&context, params, &text).await {
+            Ok(request) => request,
             Err(refusal) => return *refusal,
         };
 
-        // A request that needs a fresh sign-in asks Google when the athlete
-        // last authenticated; the callback refuses it without that proof.
+        // Any request signs in the same way, a step-up's too: its approval
+        // is confirmed with a passkey on the consent screen (carnet#1849).
         let redirect_uri = google_callback_url(&context.config.issuer_url);
-        let begun = if asks_fresh_sign_in(&checked) {
-            google.oidc.begin_with_auth_time(&redirect_uri)
-        } else {
-            google.oidc.begin(&redirect_uri)
-        };
-        let start = match begun {
+        let start = match google.oidc.begin(&redirect_uri) {
             Ok(start) => start,
             Err(e) => return no_store(Self::federated_refusal(Provider::Google, &e, &text)),
         };
@@ -205,15 +187,12 @@ impl OAuth2Routes {
         };
 
         // The client may have been deleted while the athlete was at Google.
-        let checked = match Self::authorization_server(context)
+        if let Err(rejection) = Self::authorization_server(context)
             .check_authorize_request(request)
             .await
         {
-            Ok(checked) => checked,
-            Err(rejection) => {
-                return rejection_response(&context.config.issuer_url, rejection, request, text);
-            }
-        };
+            return rejection_response(&context.config.issuer_url, rejection, request, text);
+        }
 
         let redirect_uri = google_callback_url(&context.config.issuer_url);
         let identity =
@@ -221,25 +200,6 @@ impl OAuth2Routes {
                 Ok(identity) => identity,
                 Err(e) => return Self::federated_refusal(Provider::Google, &e, text),
             };
-
-        // The session records when Google says the athlete authenticated,
-        // never this callback's time: an account signed in to Google weeks
-        // ago is not a fresh sign-in. A request that needs one is refused
-        // here, before any account is touched, without Google's proof.
-        let now = Timestamp::now().epoch_seconds();
-        let auth_time = identity.authenticated_at(now);
-        if asks_fresh_sign_in(&checked)
-            && !auth_time.is_some_and(|at| within_step_up_window(at, now))
-        {
-            warn!(
-                auth_time_named = auth_time.is_some(),
-                "Google sign-in refused for a fresh-sign-in request: Google confirmed no sign-in in the step-up window"
-            );
-            return Self::render_oauth_error_response(
-                &OAuth2Error::access_denied(GOOGLE_SIGN_IN_NOT_FRESH),
-                text,
-            );
-        }
 
         let federated = FederatedIdentity {
             firebase_uid: None,
@@ -255,16 +215,7 @@ impl OAuth2Routes {
             signup_source: SignupSource::Google,
             locale: None,
         };
-        Self::complete_sign_in(
-            context,
-            Provider::Google,
-            request,
-            federated,
-            auth_time,
-            headers,
-            text,
-        )
-        .await
+        Self::complete_sign_in(context, Provider::Google, request, federated, headers, text).await
     }
 
     /// Exchange the code over the back channel, proving the transaction's

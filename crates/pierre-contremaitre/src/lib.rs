@@ -54,6 +54,8 @@ pub mod messaging_strings;
 pub mod narration_vocab;
 /// Hot-reloadable per-event Slack routing rules for `dravr-tronc::notify`
 pub mod notify_routing;
+/// Catalogue keys of passkey enrolment: the hosted page and its two emails (carnet#1849)
+pub mod passkey_strings;
 /// Hot-reloadable coaching-persona contract registry — populated by the sync engine.
 pub mod persona_contracts;
 /// Catalogue keys of the refusals `name_place` answers with

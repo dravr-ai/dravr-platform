@@ -68,6 +68,14 @@ struct Approval<'form> {
     standing_policy: bool,
 }
 
+/// The step-up screen as submitted: its form, carrying the passkey proof,
+/// and the review digest the screen was rendered under, which the proof is
+/// bound to.
+struct StepUpScreen<'form> {
+    form: &'form HashMap<String, String>,
+    review_digest: &'form str,
+}
+
 /// A grant being recorded, by the athlete on the consent screen or by the AS
 /// under a standing policy: the one shape [`OAuth2Routes::record_approval`]
 /// stores.
@@ -169,7 +177,7 @@ impl OAuth2Routes {
             redirect_uri: &redirect_uri,
             first_party_only_sources: &context.first_party_only_sources,
         };
-        // An agent-write request is its own approval: a fresh sign-in, no
+        // An agent-write request is its own approval: a passkey, no
         // Admin access, no standing policy, and a grant of its binding's
         // shape (carnet#1544 slice 4c).
         if let Some(write) = checked.agent_write.as_ref() {
@@ -181,15 +189,9 @@ impl OAuth2Routes {
                 subject,
                 zone: athlete_zone(user.timezone.as_deref()),
             };
-            let recorded = Self::approve_agent_write(
-                &context,
-                &headers,
-                &form,
-                approval,
-                user_id,
-                tenant_id.clone(),
-            )
-            .await;
+            let recorded =
+                Self::approve_agent_write(&context, &form, approval, user_id, tenant_id.clone())
+                    .await;
             return Self::step_up_answer(&context, recorded, request, user_id, tenant_id).await;
         }
         let (details, digest_field) = picker::chosen(&form, &checked, &context.strings);
@@ -231,9 +233,9 @@ impl OAuth2Routes {
             );
         }
 
-        // A step-up records a child of the client's live grant, after a
-        // sign-in on this server's page at most five minutes old; its code
-        // names the parent (carnet#1544 slice 4b).
+        // A step-up records a child of the client's live grant, once a
+        // passkey confirmed the screen; its code names the parent
+        // (carnet#1544 slice 4b, carnet#1849).
         if let Some(one_off) = details
             .as_ref()
             .filter(|details| step_up::asks_step_up(Some(details)))
@@ -250,9 +252,12 @@ impl OAuth2Routes {
                     zone: athlete_zone(user.timezone.as_deref()),
                 },
             );
+            let screen = StepUpScreen {
+                form: &form,
+                review_digest: &review_digest,
+            };
             let recorded =
-                Self::approve_step_up(&context, &headers, approval, user_id, tenant_id.clone())
-                    .await;
+                Self::approve_step_up(&context, screen, approval, user_id, tenant_id.clone()).await;
             return Self::step_up_answer(&context, recorded, request, user_id, tenant_id).await;
         }
 
@@ -369,31 +374,36 @@ impl OAuth2Routes {
         }
     }
 
-    /// Approve a step-up for `user_id`: the sign-in cookie `headers` carry
-    /// must be this server's own, at most five minutes old, and the grant's
-    /// tenant resolve. Returns the parent grant's id.
+    /// Approve a step-up for `user_id`: the passkey proof the `screen`'s
+    /// form carries must verify for the screen's review digest
+    /// ([`Self::confirm_passkey`]), and the grant's tenant resolve. Returns
+    /// the parent grant's id.
     ///
     /// # Errors
-    /// `access_denied` for a stale sign-in, and as
-    /// [`Self::record_step_up`] refuses; `server_error` when the tenant
-    /// cannot be resolved.
+    /// `access_denied` (`passkey_required: …`) as [`Self::confirm_passkey`]
+    /// refuses, and as [`Self::record_step_up`] refuses; `server_error` when
+    /// the tenant cannot be resolved.
     async fn approve_step_up(
         context: &OAuth2Context,
-        headers: &HeaderMap,
+        screen: StepUpScreen<'_>,
         approval: Result<StepUpApproval<'_>, OAuth2Error>,
         user_id: Uuid,
         tenant_id: Option<String>,
     ) -> Result<String, OAuth2Error> {
         let approval = approval?;
-        let Some(auth_time) = Self::fresh_sign_in(headers, context, Timestamp::now()).await else {
-            warn!(user_id = %user_id, "Step-up refused: no sign-in on this page in the last five minutes");
-            return Err(OAuth2Error::access_denied(step_up::STEP_UP_SIGN_IN_STALE));
-        };
+        let confirmed_at = Self::confirm_passkey(
+            context,
+            screen.form,
+            user_id,
+            approval.client_id,
+            screen.review_digest,
+        )
+        .await?;
         let Some(tid) = Self::resolve_grant_tenant(context, user_id, tenant_id).await else {
             error!(user_id = %user_id, "Step-up not recorded: the grant has no tenant");
             return Err(OAuth2Error::server_error(CONSENT_NOT_RECORDED));
         };
-        Self::record_step_up(context, approval, auth_time, user_id, &tid).await
+        Self::record_step_up(context, approval, confirmed_at, user_id, &tid).await
     }
 
     /// Record the athlete's approval of `scope` on the consent screen, the

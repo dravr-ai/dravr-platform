@@ -141,6 +141,8 @@ pub mod notification_doors;
 mod oauth_client_state;
 /// OAuth completion notification repository implementation
 pub mod oauth_notifications;
+/// Passkeys, their `WebAuthn` ceremonies and enrolment links (Postgres)
+pub mod passkeys;
 /// One-time password reset tokens issued by admins and the self-service flow
 pub mod password_reset_tokens;
 /// A member's record of their peers' reads (`PostgreSQL`)

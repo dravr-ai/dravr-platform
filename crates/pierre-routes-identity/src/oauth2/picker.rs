@@ -69,6 +69,7 @@ use tracing::{error, warn};
 use super::agent_write::WriteOffer;
 use super::consent_text::ConsentText;
 use super::consent_version::{consent_version, screen_version, ConsentSubject};
+use super::passkey_approval::PasskeyGate;
 
 /// Every line the picker and the requested details show.
 const GRANT_KEYS: [&str; 13] = [
@@ -183,6 +184,9 @@ pub struct GrantChoice {
     standing_policy_box: bool,
     /// The agent-write section, when the request asks to propose records
     write: Option<WriteOffer>,
+    /// The passkey confirmation Allow needs, for a step-up or an agent-write
+    /// grant (carnet#1849)
+    passkey: Option<PasskeyGate>,
 }
 
 impl GrantChoice {
@@ -213,7 +217,39 @@ impl GrantChoice {
             offer,
             standing_policy_box,
             write,
+            passkey: None,
         })
+    }
+
+    /// This choice, its Allow confirmed with a passkey as `gate` says.
+    pub(super) fn with_passkey_gate(self, gate: PasskeyGate) -> Self {
+        Self {
+            passkey: Some(gate),
+            ..self
+        }
+    }
+
+    /// The passkey confirmation Allow needs; `None` for a grant that needs
+    /// none.
+    pub(super) const fn passkey_gate(&self) -> Option<&PasskeyGate> {
+        self.passkey.as_ref()
+    }
+
+    /// The review digest a passkey confirmation of this screen is bound to:
+    /// the agent-write section's, else the step-up screen's; `None` for any
+    /// other screen.
+    pub(super) fn approval_digest(&self) -> Option<&str> {
+        if let Some(write) = &self.write {
+            return Some(write.review_digest());
+        }
+        match &self.offer {
+            Offer::Requested {
+                details,
+                review_digest,
+                ..
+            } if details.preset().requires_step_up() => Some(review_digest),
+            _ => None,
+        }
     }
 
     /// What the screen for `checked` offers to grant.

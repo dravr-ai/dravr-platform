@@ -6,7 +6,7 @@
 
 //! Owl phase 5, slice 4c (carnet#1544, plan revision 21 §21.6, §21.8,
 //! §21.11, §21.12). The token is minted through the real flow: the
-//! consent screen under a fresh hosted sign-in, a `DPoP`-bound code, a
+//! consent screen confirmed with the athlete's passkey, a `DPoP`-bound code, a
 //! proof at the token endpoint.
 
 use std::sync::Arc;
@@ -34,7 +34,8 @@ use crate::common;
 use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use crate::lab_document_test::{context, REPORT};
 use crate::oauth2_grant_details_test::{
-    app, approve_with, code_of, exchange, live_grants, register, tokens, world, Client, World,
+    app, approve_with, code_of, exchange, live_grants, passkey_world, register, tokens, Client,
+    World,
 };
 use crate::oauth2_step_up_test::hosted_sign_in;
 
@@ -77,7 +78,7 @@ struct Writer {
 /// Mint a binding A grant of `detail` through the consent screen, bound to
 /// key A.
 async fn writer_with(detail: Value) -> Writer {
-    let world = world().await;
+    let world = passkey_world().await;
     word_agent_write(&world);
     let client = register(&world).await;
     let extra = vec![

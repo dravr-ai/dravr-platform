@@ -80,6 +80,9 @@ pub mod oauth2_server;
 /// Sign-in password verification against stored bcrypt hashes
 pub mod password;
 
+/// `WebAuthn` passkey ceremonies: registration and the approval assertion (carnet#1849)
+pub mod passkeys;
+
 /// Unified rate limiting system
 pub mod rate_limiting;
 

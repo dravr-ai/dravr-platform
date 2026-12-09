@@ -181,7 +181,7 @@ impl GrantCeiling {
     /// summary streams of tiers T0 to T2), this grant's own does not cover
     /// one of them, and one of them is T2. A T3 stream never qualifies.
     ///
-    /// A step-up is the athlete's fresh sign-in for health records (owl
+    /// A step-up is the athlete's passkey confirmation for health records (owl
     /// §6.1: every T2 grant). A call reading only T0 or T1 streams its grant
     /// leaves out (a sleep grant's call for workouts) is not cured by a
     /// one-off T2 question: it stays `stream_not_granted`, which the client

@@ -47,8 +47,13 @@ mod oauth2_rate_limited;
 /// Per-user OAuth-app credential management endpoints.
 pub mod user_oauth_apps;
 
+/// The hosted add-a-passkey page an emailed link opens, its script and its
+/// POSTs (carnet#1849).
+pub mod passkey_enrol;
+
 pub use oauth2::{
     AppleSignIn, ConsentHtmlParams, ConsentRole, ConsentText, GoogleSignIn, LoginHtmlParams,
-    LoginPageLabels, OAuth2Routes,
+    LoginPageLabels, OAuth2Routes, PasskeyApprovals,
 };
+pub use passkey_enrol::{PasskeyEnrolContext, PasskeyEnrolRoutes};
 pub use user_oauth_apps::UserOAuthAppRoutes;

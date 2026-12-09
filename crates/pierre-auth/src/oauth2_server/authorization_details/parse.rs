@@ -143,7 +143,7 @@ impl RequestedDetails {
     }
 
     /// Whether granting the request needs the owner's step-up: a child grant
-    /// of a live grant, approved after a fresh sign-in (owl §6.1).
+    /// of a live grant, confirmed with a passkey (owl §6.1).
     #[must_use]
     pub const fn requires_step_up(&self) -> bool {
         self.preset.requires_step_up()

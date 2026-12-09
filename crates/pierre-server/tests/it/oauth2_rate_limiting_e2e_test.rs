@@ -744,6 +744,7 @@ async fn oauth2_routes(limiter: OAuth2RateLimiter) -> (Router, String) {
         apple_sign_in: None,
         strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
+        passkeys: None,
         rate_limiter: Arc::new(limiter),
         dpop_proofs: Arc::new(DpopProofs::new(Arc::new(
             common::create_test_cache().await.unwrap(),

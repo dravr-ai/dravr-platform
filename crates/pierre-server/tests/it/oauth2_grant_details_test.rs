@@ -15,6 +15,7 @@
 use crate::common;
 use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use crate::helpers::consent_form::{authorize_query, hidden_field};
+use crate::helpers::passkey::{enrol_passkey, passkey_proof, passkeys_on, PasskeyProof};
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -41,10 +42,12 @@ use pierre_mcp_server::mcp::resources::ServerContext;
 use secrecy::ExposeSecret;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use tokio::sync::Mutex;
 use tokio::time::sleep;
 use tower::ServiceExt;
 use url::Url;
 use uuid::Uuid;
+use webauthn_authenticator_rs::softpasskey::SoftPasskey;
 
 pub(crate) const REDIRECT: &str = "https://grants.example.test/callback";
 pub(crate) const VERIFIER: &str = "grant-details-pkce-verifier-0123456789-abcdefghijklmnopqrst";
@@ -67,12 +70,74 @@ pub(crate) struct World {
     pub(crate) user: User,
     pub(crate) tenant_id: String,
     pub(crate) cookie: String,
+    /// The athlete's passkey, past its hold, on a [`passkey_world`]: what
+    /// confirms a step-up or agent-write approval (carnet#1849). Behind a
+    /// mutex: an assertion advances its counter while the world is borrowed
+    /// shared.
+    pub(crate) passkey: Option<Mutex<SoftPasskey>>,
+}
+
+impl World {
+    /// The consent screen's passkey confirmation of the screen with review
+    /// `digest`, the athlete signed in under `cookie`.
+    ///
+    /// # Panics
+    /// On a world with no passkey.
+    pub(crate) async fn passkey_proof(
+        &self,
+        cookie: &str,
+        (digest, client_id): (&str, &str),
+    ) -> PasskeyProof {
+        let passkey = self
+            .passkey
+            .as_ref()
+            .expect("a passkey world: its athlete holds a passkey");
+        let mut authenticator = passkey.lock().await;
+        passkey_proof(
+            &self.resources,
+            app(&self.resources),
+            (cookie, &self.user),
+            (digest, client_id),
+            &mut authenticator,
+        )
+        .await
+    }
+
+    /// The form fields of [`Self::passkey_proof`], or none on a world whose
+    /// athlete holds no passkey.
+    pub(crate) async fn passkey_fields(
+        &self,
+        cookie: &str,
+        (digest, client_id): (&str, &str),
+    ) -> Vec<(&'static str, String)> {
+        if self.passkey.is_none() {
+            return Vec::new();
+        }
+        self.passkey_proof(cookie, (digest, client_id))
+            .await
+            .fields()
+            .to_vec()
+    }
 }
 
 pub(crate) async fn world() -> World {
     common::init_server_config();
     common::init_test_http_clients();
     world_on(common::create_test_server_resources().await.unwrap()).await
+}
+
+/// [`world`] on a server with passkeys on, its athlete holding a passkey
+/// past its hold: a step-up or agent-write approval can be confirmed.
+pub(crate) async fn passkey_world() -> World {
+    passkey_world_with(common::test_server_config()).await
+}
+
+/// [`passkey_world`] on a server built from `config`.
+pub(crate) async fn passkey_world_with(config: ServerConfig) -> World {
+    let mut world = world_with(passkeys_on(config)).await;
+    let authenticator = enrol_passkey(&world.resources, &world.user).await;
+    world.passkey = Some(Mutex::new(authenticator));
+    world
 }
 
 /// [`world`] on a server built from `config`.
@@ -105,6 +170,7 @@ async fn world_on(resources: Arc<ServerContext>) -> World {
         user,
         tenant_id,
         cookie: format!("{}={session}", auth_cookie_name()),
+        passkey: None,
     }
 }
 

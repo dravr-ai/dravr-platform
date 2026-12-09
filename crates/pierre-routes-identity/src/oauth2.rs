@@ -96,6 +96,9 @@ mod login_text;
 mod pages;
 /// RFC 9126 pushed authorization requests
 mod par;
+/// The consent screen's passkey confirmation of a step-up or agent-write
+/// approval (carnet#1849)
+mod passkey_approval;
 /// What the consent screen offers to grant, and the review digest of each choice
 mod picker;
 /// RFC 7009 token revocation
@@ -120,6 +123,7 @@ pub use consent_text::ConsentText;
 pub use google_login::GoogleSignIn;
 pub use login_text::LoginPageLabels;
 pub use pages::{ConsentHtmlParams, ConsentRole, LoginHtmlParams};
+pub use passkey_approval::PasskeyApprovals;
 pub use picker::GrantChoice;
 
 /// OAuth 2.0 server context shared across all handlers
@@ -176,6 +180,10 @@ pub struct OAuth2Context {
     /// Services whose terms keep their data on Dravr's surfaces, named on the
     /// consent screen; read-only, shared by every clone of this context
     pub first_party_only_sources: Arc<[&'static str]>,
+    /// Passkey confirmation of a step-up or agent-write approval on the
+    /// consent screen; `None` where passkeys are off, and those approvals
+    /// are refused
+    pub passkeys: Option<PasskeyApprovals>,
 }
 
 impl fmt::Debug for OAuth2Context {
@@ -197,6 +205,7 @@ impl fmt::Debug for OAuth2Context {
             .field("apple_sign_in", &self.apple_sign_in)
             .field("strings", &self.strings)
             .field("first_party_only_sources", &self.first_party_only_sources)
+            .field("passkeys", &self.passkeys)
             .finish_non_exhaustive()
     }
 }
@@ -271,6 +280,12 @@ impl OAuth2Routes {
                 post(Self::handle_apple_notification),
             )
             .route("/oauth2/consent", post(Self::handle_consent_submit))
+            // The consent screen's passkey confirmation (carnet#1849), the
+            // path its script posts to
+            .route(
+                "/oauth2/passkey/approval/options",
+                post(Self::handle_passkey_approval_options),
+            )
             // The accept page an account that owes the legal acceptance meets
             .route(
                 "/oauth2/legal-accept",
@@ -402,13 +417,6 @@ impl OAuth2Routes {
                 return Self::render_oauth_error_response(&error, &text);
             }
         };
-
-        // A step-up is approved only after a sign-in on this page at most
-        // five minutes old: any other session signs in again first
-        // (carnet#1544 slice 4b).
-        if let Some(sign_in) = Self::step_up_sign_in(&context, &checked, &request, &headers).await {
-            return sign_in;
-        }
 
         Self::execute_authorization(
             &context,
@@ -620,23 +628,18 @@ impl OAuth2Routes {
             Ok(choice) => choice,
             Err(error) => return Self::render_oauth_error_response(&error, &text),
         };
+        // A step-up or agent-write approval is confirmed with a passkey: the
+        // screen says up front whether the athlete can (carnet#1849).
+        let choice =
+            match Self::with_passkey_gate(context, choice, checked, authenticated_user_id, &zone)
+                .await
+            {
+                Ok(choice) => choice,
+                Err(error) => return Self::render_oauth_error_response(&error, &text),
+            };
         // The consent form's synchronizer token, bound to this user: a page
         // on another origin cannot read it, so it cannot post an approval.
-        // A request that named no scope is shown, and its form echoes, the
-        // grant it was checked to: the default narrowed to what the client
-        // registered, so the screen never lists a scope the code would not carry.
-        let shown = if request
-            .scope
-            .as_deref()
-            .is_none_or(|scope| scope.trim().is_empty())
-        {
-            AuthorizeRequest {
-                scope: Some(checked.scope.clone()),
-                ..request
-            }
-        } else {
-            request
-        };
+        let shown = Self::shown_request(request, checked);
         match context.csrf_manager.generate_token(authenticated_user_id) {
             Ok(csrf_token) => Self::render_consent_page(
                 &shown,
@@ -657,6 +660,28 @@ impl OAuth2Routes {
                     &text,
                 )
             }
+        }
+    }
+
+    /// The request the consent screen shows and its form echoes. One that
+    /// named no scope carries the grant it was checked to: the default
+    /// narrowed to what the client registered, so the screen never lists a
+    /// scope the code would not carry.
+    fn shown_request(
+        request: AuthorizeRequest,
+        checked: &CheckedAuthorization,
+    ) -> AuthorizeRequest {
+        if request
+            .scope
+            .as_deref()
+            .is_none_or(|scope| scope.trim().is_empty())
+        {
+            AuthorizeRequest {
+                scope: Some(checked.scope.clone()),
+                ..request
+            }
+        } else {
+            request
         }
     }
 
@@ -980,8 +1005,8 @@ impl OAuth2Routes {
 
         // "Continue with Apple" and "Continue with Google", on the issuer's
         // host where the provider returns, for a pending authorization this
-        // page can name. Apple confirms no fresh sign-in, so a step-up page
-        // offers only the ways that can.
+        // page can name. Any of them reaches the consent screen, a step-up's
+        // too: its approval is confirmed there with a passkey.
         let pending =
             Self::pushed_reference(&params).or_else(|| Self::parse_authorize_request(&params).ok());
         let google_start_url = context
@@ -990,7 +1015,6 @@ impl OAuth2Routes {
             .and(pending.as_ref())
             .map(|request| Self::sign_in_start_url(&context, "google", request));
         let apple_start_url = Self::apple_sign_in(&context)
-            .filter(|_| step_up_reason.is_none())
             .and(pending.as_ref())
             .map(|request| Self::sign_in_start_url(&context, "apple", request));
 

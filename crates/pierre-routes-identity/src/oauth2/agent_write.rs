@@ -9,9 +9,10 @@
 //! The screen shows, per target, the stream and the fields a client may
 //! propose, the record caps and the end date, under its own review digest
 //! ([`agent_write_review_digest`] over [`write_screen_version`]). Every
-//! approval stands on a sign-in on Dravr's hosted page at most five minutes
-//! old, recorded as the document's `step_up_result`; none is remembered, and
-//! no standing policy ever renews one.
+//! approval is confirmed with a passkey bound to that digest on the consent
+//! screen ([`super::passkey_approval`], carnet#1849), recorded as the
+//! document's `step_up_result`; none is remembered, and no standing policy
+//! ever renews one.
 //!
 //! - **Binding A** (`sender_constraint: dpop`): a parent grant of scope
 //!   `pdpp:agent_write` beside the client's read grant. A new approval
@@ -26,7 +27,6 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use axum::http::HeaderMap;
 use dravr_tronc::dates::{Timestamp, Zone};
 use pierre_auth::oauth2_server::authorization_details::{
     agent_write_review_digest, AgentWriteTarget, ResolvedAgentWrite, SenderConstraint,
@@ -51,7 +51,6 @@ use super::consent::{read_grant_row, ApprovedGrant, CONSENT_NOT_RECORDED};
 use super::consent_text::ConsentText;
 use super::consent_version::{consent_version, write_screen_version, ConsentSubject};
 use super::picker::stream_label_key;
-use super::step_up::STEP_UP_SIGN_IN_STALE;
 use super::{OAuth2Context, OAuth2Routes};
 
 /// The form field carrying the write section's review digest.
@@ -112,6 +111,11 @@ impl WriteOffer {
             review_digest,
             until,
         }))
+    }
+
+    /// The review digest the section is rendered and approved under.
+    pub(super) fn review_digest(&self) -> &str {
+        &self.review_digest
     }
 
     /// The section's markup, `client` the client's escaped label.
@@ -268,12 +272,12 @@ impl OAuth2Routes {
     /// # Errors
     /// The enrolment's error when the client's row cannot be stored;
     /// `access_denied` when either section changed since it was rendered,
-    /// or the sign-in is not fresh; `invalid_authorization_details` for a
+    /// or the passkey confirmation is missing or does not verify for the
+    /// write section ([`Self::confirm_passkey`]); `invalid_authorization_details` for a
     /// write child with no live read grant to sit under, or beside a one-off
     /// question; `server_error` when the grant cannot be written.
     pub(super) async fn approve_agent_write(
         context: &OAuth2Context,
-        headers: &HeaderMap,
         form: &HashMap<String, String>,
         approval: WriteApproval<'_>,
         user_id: Uuid,
@@ -292,10 +296,10 @@ impl OAuth2Routes {
             .await?;
         let (expected, read_digest) =
             check_submitted_digests(form, checked, write, text, subject, user_id)?;
-        let Some(auth_time) = Self::fresh_sign_in(headers, context, Timestamp::now()).await else {
-            warn!(user_id = %user_id, "agent-write refused: no sign-in on this page in the last five minutes");
-            return Err(OAuth2Error::access_denied(STEP_UP_SIGN_IN_STALE));
-        };
+        // The proof is bound to the write section's digest, recomputed
+        // here, so one made for another screen does not verify.
+        let confirmed_at =
+            Self::confirm_passkey(context, form, user_id, client_id, &expected).await?;
         let Some(tid) = Self::resolve_grant_tenant(context, user_id, tenant_id).await else {
             error!(user_id = %user_id, "agent-write not recorded: the grant has no tenant");
             return Err(OAuth2Error::server_error(CONSENT_NOT_RECORDED));
@@ -309,8 +313,7 @@ impl OAuth2Routes {
             .approve(
                 now,
                 StepUpResult {
-                    satisfied_at: auth_time,
-                    // LIMITATION(registre#1849): `acr` OWNER_VERIFIED_ACR is recorded for a password or Google sign-in, not a passkey.
+                    satisfied_at: confirmed_at,
                     acr: OWNER_VERIFIED_ACR.to_owned(),
                 },
             )

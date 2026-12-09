@@ -41,6 +41,8 @@ use dravr_canot::ChannelRegistry;
 use pierre_database::backends::StoreListingsRepository;
 use pierre_database::database::repositories::AgentsRepository;
 use pierre_services::admin_mail::PendingSignupMail;
+#[cfg(feature = "protocol-rest")]
+use pierre_services::passkey_enrolment::{PasskeyEnrolment, PasskeyEnrolmentParts};
 #[cfg(feature = "health-sync")]
 use pierre_services::personal_bests::PersonalBests;
 #[cfg(feature = "health-sync")]
@@ -51,6 +53,8 @@ use std::sync::Arc;
 use pierre_auth::apple_oidc::{apple_callback_url, AppleOidcClient};
 #[cfg(feature = "protocol-rest")]
 use pierre_auth::google_oidc::{google_callback_url, GoogleOidcClient};
+#[cfg(any(feature = "protocol-rest", feature = "oauth"))]
+use pierre_routes_identity::PasskeyApprovals;
 #[cfg(feature = "protocol-rest")]
 use pierre_routes_identity::{AppleSignIn, GoogleSignIn};
 use pierre_services::auth::AuthService;
@@ -288,6 +292,7 @@ impl ServerContext {
             originals_bundles: self.common.originals_bundles.clone(),
             messaging_strings: self.mcp.messaging_strings_registry.clone(),
             admin_jwt_secret: self.auth.admin_jwt_secret.clone(),
+            passkeys: self.passkey_enrolment(),
             // The import routes the hosted page calls are mounted with the
             // client settings routes.
             offered_archive_sources: if cfg!(feature = "client-settings")
@@ -394,6 +399,50 @@ impl ServerContext {
         Some(AppleSignIn {
             oidc: Arc::new(AppleOidcClient::new(*apple)),
             security: self.common.repos.security.clone(),
+        })
+    }
+
+    /// Passkey enrolment by emailed link (carnet#1849), over this server's
+    /// ceremonies, mailer, catalogue and in-app notices; `None` where
+    /// passkeys are off. Built per router, as the sign-in buttons are, from
+    /// the parts this context holds.
+    #[must_use]
+    pub fn passkey_enrolment(&self) -> Option<Arc<PasskeyEnrolment>> {
+        let passkeys = self.auth.passkeys.as_deref()?.clone();
+        #[cfg(feature = "client-notifications")]
+        let notifications = self.common.notification_service.clone();
+        #[cfg(not(feature = "client-notifications"))]
+        let notifications = None;
+        let config = &self.common.config;
+        let app_url = config
+            .frontend_url
+            .as_deref()
+            .filter(|url| !url.trim().is_empty())
+            .unwrap_or(&config.base_url)
+            .to_owned();
+        Some(Arc::new(PasskeyEnrolment::new(PasskeyEnrolmentParts {
+            passkeys,
+            repos: Arc::clone(&self.common.repos),
+            email: self.common.email_service.clone(),
+            strings: Arc::clone(&self.mcp.messaging_strings_registry),
+            notifications,
+            issuer_url: config.oauth2_server.issuer_url.clone(),
+            app_url,
+        })))
+    }
+
+    /// Passkey confirmation of a step-up or agent-write approval on the
+    /// consent screen (carnet#1849): this server's ceremonies, and the web
+    /// app's Settings section an athlete with no passkey is sent to; `None`
+    /// where passkeys are off.
+    #[cfg(any(feature = "protocol-rest", feature = "oauth"))]
+    #[must_use]
+    pub fn passkey_approvals(&self) -> Option<PasskeyApprovals> {
+        let service = Arc::clone(self.auth.passkeys.as_ref()?);
+        let settings_url = self.passkey_enrolment()?.settings_url().to_owned();
+        Some(PasskeyApprovals {
+            service,
+            settings_url,
         })
     }
 

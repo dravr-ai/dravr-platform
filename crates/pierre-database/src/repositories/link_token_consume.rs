@@ -55,6 +55,25 @@ macro_rules! link_token_guess_sql {
 }
 pub(crate) use link_token_guess_sql;
 
+/// The check statement of a token table: read, without spending anything, the
+/// live row behind selector `$1` while it is unexpired at `$2` and under the
+/// cap `$3`, returning `$returning` and the stored `token_hash`. `$live` is
+/// the table's "not yet spent" predicate, as in [`link_token_guess_sql`].
+macro_rules! link_token_check_sql {
+    ($table:literal, $live:literal, $returning:literal) => {
+        concat!(
+            "SELECT ",
+            $returning,
+            ", token_hash FROM ",
+            $table,
+            " WHERE selector = $1 AND ",
+            $live,
+            " AND expires_at > $2 AND attempt_count < $3"
+        )
+    };
+}
+pub(crate) use link_token_check_sql;
+
 /// One `<selector>.<verifier>` token table, as [`consume_link_token`] runs it.
 pub(crate) struct LinkTokenTable {
     /// The guess, built with [`link_token_guess_sql`]: `$1` selector, `$2`
@@ -145,3 +164,56 @@ macro_rules! consume_link_token {
     };
 }
 pub(crate) use consume_link_token;
+
+/// Check the token `selector` names in `$table` with `verifier_hash`, on
+/// `$pool`, without claiming it, and evaluate to the row `$check_sql` (built
+/// with [`link_token_check_sql`]) read once the verifier matched.
+///
+/// For a page that shows what a link opens before the request that redeems
+/// it: a reload, or a mail scanner following the link, spends nothing. A
+/// wrong verifier still costs its attempt through the table's guess
+/// statement, and at the cap the lock spends the token, exactly as
+/// [`consume_link_token`] counts it, so checking is no way around the cap.
+/// The invoking scope must have `Timestamp`, `AppError` and `sqlx::Row` in
+/// scope.
+macro_rules! check_link_token {
+    ($pool:expr, $table:expr, $check_sql:expr, $selector:expr, $verifier_hash:expr) => {
+        async {
+            let table = $table;
+            let now = Timestamp::now();
+            let live = sqlx::query($check_sql)
+                .bind($selector)
+                .bind(now)
+                .bind(table.max_attempts)
+                .fetch_optional($pool)
+                .await
+                .map_err(|e| table.database_error("check", &e))?;
+            let Some(row) = live else {
+                return Err((table.invalid)());
+            };
+            let stored_hash: String = row
+                .try_get("token_hash")
+                .map_err(|e| table.database_error("read the hash of", &e))?;
+            if let Err(refused) = table.check_verifier(&stored_hash, $verifier_hash) {
+                sqlx::query(table.guess_sql)
+                    .bind($selector)
+                    .bind(now)
+                    .bind(table.max_attempts)
+                    .execute($pool)
+                    .await
+                    .map_err(|e| table.database_error("count a guess at", &e))?;
+                sqlx::query(table.lock_sql)
+                    .bind(now)
+                    .bind($selector)
+                    .bind(table.max_attempts)
+                    .execute($pool)
+                    .await
+                    .map_err(|e| table.database_error("lock", &e))?;
+                return Err(refused);
+            }
+            Ok::<_, AppError>(row)
+        }
+        .await
+    };
+}
+pub(crate) use check_link_token;

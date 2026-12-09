@@ -1427,7 +1427,8 @@ fn a_coach_and_an_admin_read_their_role_line_and_an_athlete_none() {
 }
 
 /// The consent template places the grant choice inside the form, above the
-/// Admin access box and the buttons, and a page rendered without one leaves
+/// Admin access box, the passkey confirmation (carnet#1849) and the buttons,
+/// and a page rendered without one leaves
 /// no placeholder behind.
 #[test]
 fn the_consent_template_places_the_grant_choice_in_the_form() {
@@ -1446,10 +1447,13 @@ fn the_consent_template_places_the_grant_choice_in_the_form() {
     let admin = form
         .find("{{ADMIN_ACCESS}}")
         .expect("the Admin access box is in the form");
-    let allow = form.find("{{T_ALLOW}}").expect("the Allow button");
+    let passkey = form
+        .find("{{PASSKEY_APPROVAL}}")
+        .expect("the passkey confirmation is in the form");
+    let allow = form.find("{{APPROVE_BUTTON}}").expect("the Allow button");
     assert!(
-        choice < admin && admin < allow,
-        "choice, then admin box, then the buttons"
+        choice < admin && admin < passkey && passkey < allow,
+        "choice, then admin box, then the passkey confirmation, then the buttons"
     );
 
     for locale in ["en", "fr"] {

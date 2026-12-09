@@ -40,7 +40,7 @@ use helpers::google_oidc::{
 };
 use helpers::google_token::{now_secs, unreachable_key_set_url, TestSigner};
 use helpers::notify_capture::{capture_logs, capture_notify, named, only};
-use pierre_auth::config::{GoogleSignInConfig, OAuth2ServerConfig};
+use pierre_auth::config::{GoogleSignInConfig, OAuth2ServerConfig, PasskeyConfig};
 use pierre_auth::dto::auth::{LoginRequest, RegisterRequest};
 use pierre_auth::google_oidc::google_callback_url;
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
@@ -53,8 +53,8 @@ use pierre_core::constants::legal::{PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE
 use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
 use pierre_core::errors::ErrorCode;
 use pierre_core::models::{
-    default_locale, ApiKey, ApiKeyTier, CreateUserMcpTokenRequest, OAuth2RefreshToken, User,
-    UserStatus, FEDERATED_ONLY_PASSWORD_HASH,
+    default_locale, ApiKey, ApiKeyTier, CreateUserMcpTokenRequest, LegalAcceptanceSource,
+    LegalAcceptanceSurface, OAuth2RefreshToken, User, UserStatus, FEDERATED_ONLY_PASSWORD_HASH,
 };
 use pierre_database::backends::shared::keyring::SealDomain;
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
@@ -96,19 +96,45 @@ impl Fixture {
         Self::with(ISSUER, |config| config).await
     }
 
+    /// [`Self::new`] with passkeys on under the issuer: a step-up or
+    /// agent-write approval asks for one on the consent screen (carnet#1849).
+    pub(crate) async fn with_passkeys() -> Self {
+        Self::with_server(
+            ISSUER,
+            |config| config,
+            |server| OAuth2ServerConfig {
+                passkeys: PasskeyConfig::from_values(None, None, ISSUER)
+                    .unwrap()
+                    .map(Box::new),
+                ..server
+            },
+        )
+        .await
+    }
+
     /// A fixture whose Google configuration `adjust` may rewrite.
     async fn with(
         issuer: &str,
         adjust: impl FnOnce(GoogleSignInConfig) -> GoogleSignInConfig,
     ) -> Self {
+        Self::with_server(issuer, adjust, |server| server).await
+    }
+
+    /// [`Self::with`], its authorization server's configuration rewritten by
+    /// `server`.
+    async fn with_server(
+        issuer: &str,
+        adjust: impl FnOnce(GoogleSignInConfig) -> GoogleSignInConfig,
+        server: impl FnOnce(OAuth2ServerConfig) -> OAuth2ServerConfig,
+    ) -> Self {
         let signer = TestSigner::generate();
         let google = GoogleStub::serve(vec![signer.jwk()]).await;
-        let oauth2_server = OAuth2ServerConfig {
+        let oauth2_server = server(OAuth2ServerConfig {
             issuer_url: issuer.to_owned(),
             mcp_resource_url: MCP_RESOURCE.to_owned(),
             google_sign_in: Some(Box::new(adjust(google.config()))),
             ..OAuth2ServerConfig::default()
-        };
+        });
         let resources = resources_with(oauth2_server).await;
         let client_id = register(&resources, vec![REDIRECT.to_owned()]).await;
         Self {
@@ -167,6 +193,30 @@ impl Fixture {
             .repos
             .pre_approved_emails
             .allow(email, None, None)
+            .await
+            .unwrap();
+    }
+
+    /// Record that `email`'s account accepted the current terms and privacy
+    /// policy at the hosted gate, as the accept page a new Google account
+    /// meets first would, so its next authorize reaches the consent screen.
+    pub(crate) async fn accept_current_terms(&self, email: &str) {
+        let user = self
+            .user(email)
+            .await
+            .expect("the account the sign-in made");
+        self.resources
+            .common
+            .repos
+            .legal_acceptances
+            .record_legal_acceptance(
+                user.id,
+                TERMS_ACCEPTANCE_VERSION,
+                PRIVACY_ACCEPTANCE_VERSION,
+                LegalAcceptanceSource::Gate,
+                LegalAcceptanceSurface::McpClient,
+                None,
+            )
             .await
             .unwrap();
     }
@@ -348,6 +398,7 @@ pub(crate) fn oauth2_routes(resources: &Arc<ServerContext>) -> axum::Router {
         apple_sign_in: resources.oauth2_apple_sign_in(),
         strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
+        passkeys: None,
     };
     OAuth2Routes::routes(context).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40_652))))
 }

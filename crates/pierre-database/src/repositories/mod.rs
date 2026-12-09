@@ -210,6 +210,8 @@ pub mod notifications;
 pub mod oauth;
 /// Shared statements and body for the OAuth client states minted per authorization round trip.
 pub mod oauth_client_state;
+/// Repository traits, statements and shared bodies for passkeys, their ceremonies and enrolment links (carnet#1849).
+pub mod passkeys;
 /// Shared statements and body for password-reset tokens: issue, consume once under a lockout, invalidate, rate-limit.
 pub mod password_reset_tokens;
 /// A member's record of fellow group members reading their data under peer consent (carnet#1543).
@@ -478,6 +480,11 @@ pub use mobility::*;
 pub use notification_doors::NotificationDoorRepository;
 pub use notifications::*;
 pub use oauth::*;
+pub use passkeys::{
+    NewPasskeyEnrolmentLink, PasskeyCeremony, PasskeyCeremonyKind, PasskeyCeremonyRepository,
+    PasskeyEnrolmentLink, PasskeyEnrolmentLinkRepository, PasskeyLinkPurpose, UserPasskey,
+    UserPasskeyRepository,
+};
 pub use peer_data_reads::{NewPeerDataRead, PeerDataRead, PeerDataReadRepository};
 pub use persona_digest_returns::PersonaDigestReturnRepository;
 pub use personal_bests::{PersonalBest, PersonalBestRepository};

@@ -32,6 +32,7 @@ use super::consent_copy::{
 };
 use super::consent_text::ConsentText;
 use super::login_text::{LoginPageLabels, LoginText};
+use super::passkey_approval::PasskeyGate;
 use super::picker::GrantChoice;
 use super::OAuth2Routes;
 
@@ -72,7 +73,7 @@ pub struct LoginHtmlParams<'a> {
     pub google_start_url: Option<&'a str>,
     /// Where "Continue with Apple" starts the Apple sign-in for this
     /// request; `None` hides the button (Sign in with Apple is not
-    /// configured, the page names no request, or it asks for a step-up)
+    /// configured, or the page names no request)
     pub apple_start_url: Option<&'a str>,
     /// The form's text in the athlete's language
     pub labels: &'a LoginPageLabels,
@@ -238,6 +239,11 @@ impl OAuth2Routes {
     /// OAuth consent page template embedded at compile-time
     pub(super) const OAUTH_CONSENT_TEMPLATE: &'static str =
         include_str!("../../templates/oauth_consent.html");
+
+    /// The consent form's Allow button; `{{T_ALLOW}}` is filled with its
+    /// label. Left out while a passkey confirmation Allow needs cannot be
+    /// given (carnet#1849).
+    const APPROVE_BUTTON: &'static str = r#"<button type="submit" name="decision" value="approve" class="btn btn-primary btn-block">{{T_ALLOW}}</button>"#;
 
     /// The divider above the login page's provider buttons
     const FEDERATED_DIVIDER: &'static str = r#"<p class="fineprint">{{T_OR}}</p>"#;
@@ -508,9 +514,22 @@ impl OAuth2Routes {
             admin_box
         };
 
+        // A step-up or agent-write approval is confirmed with a passkey:
+        // the screen says whether the athlete can, and offers Allow only
+        // when they can.
+        let passkey_gate = params.grant_choice.and_then(GrantChoice::passkey_gate);
+        let passkey_approval = passkey_gate.map_or_default(|gate| gate.render(text));
+        let approve_button = if passkey_gate.is_none_or(PasskeyGate::offers_approve) {
+            Self::APPROVE_BUTTON
+        } else {
+            ""
+        };
+
         // The catalogue's lines go in first, so a request value that spells a
         // placeholder is never expanded into one of them.
         with_hosted_page_css(template)
+            .replace("{{APPROVE_BUTTON}}", approve_button)
+            .replace("{{PASSKEY_APPROVAL}}", &passkey_approval)
             .replace("{{LANG}}", text.lang())
             .replace("{{T_TITLE}}", &text.html(KEY_CONSENT_TITLE, &[]))
             .replace("{{T_SCOPES_TITLE}}", &scopes_title)

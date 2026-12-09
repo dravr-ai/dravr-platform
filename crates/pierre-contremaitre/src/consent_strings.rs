@@ -188,8 +188,8 @@ pub const KEY_STEP_UP_LASTS_DAY: &str = "oauth.stepUp.lastsDay";
 pub const KEY_STEP_UP_EXPRESS: &str = "oauth.stepUp.express";
 
 /// Key: the hosted sign-in's reason for asking before a step-up: `{0}`, the
-/// app, asked for sensitive health data, so the athlete signs in to confirm
-/// it is them, even when already signed in
+/// app, asked for sensitive health data, so the athlete signs in, then
+/// confirms with their passkey
 pub const KEY_SIGN_IN_STEP_UP_REASON: &str = "oauth.signIn.stepUpReason";
 
 /// The step-up screen's lines that replace a line of the plain screen when

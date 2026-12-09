@@ -1,4 +1,4 @@
-// ABOUTME: The step-up approval of a one-off T2 question: a fresh sign-in on Dravr's own page, then a child grant
+// ABOUTME: The step-up approval of a one-off T2 question: confirmed with a passkey on the consent screen, then a child grant
 // ABOUTME: The child sits under the client's live grant, never edits it, and records owner_verified and its Host Profile basis
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -7,17 +7,15 @@
 //! # Step-up (carnet#1544 slice 4b, owl PDPP §6.1, §7.6)
 //!
 //! A request whose details name a step-up preset (`one_off_question`) is
-//! approved only by an athlete who signed in on Dravr's own hosted page
-//! (`/oauth2/login`, password or Google verified by Dravr) at most
-//! [`STEP_UP_MAX_AGE_SECS`] before they approve: the sign-in token's
-//! `auth_time` says when. A password sign-in records the moment the form
-//! checked the credential; a Google sign-in records the `auth_time` Google's
-//! ID token names (asked for on a fresh-sign-in request), never the callback's
-//! time, and is refused at the callback without one in the window: a Google
-//! session of any age must not pass for a fresh sign-in. The web app's
-//! session cookie never satisfies it,
-//! and neither does a sign-in older than that: the authorize step sends the
-//! athlete to sign in again, and the consent submission refuses.
+//! approved only with a passkey (carnet#1849, owl PDPP §7.6): the athlete
+//! signs in by any method (password, Google, Apple, or the web app's
+//! session), and the consent screen asks for a passkey assertion bound to
+//! the screen's review digest before Allow takes effect
+//! ([`super::passkey_approval`]). Only a passkey past its 24 h enrolment
+//! hold confirms, and only a proof made for this screen: that is the
+//! device-bound assurance `acr = owner_verified` records, and the child's
+//! `auth_time` is when the proof verified. No sign-in, however fresh, stands
+//! in for it.
 //!
 //! The approval records a **child** of the client's live parent grant
 //! ([`ChildGrant`]): the most recent live, non-child read grant the athlete
@@ -38,29 +36,25 @@
 
 use std::collections::HashMap;
 
-use axum::http::{header, HeaderMap};
-use axum::response::{IntoResponse, Redirect, Response};
 use dravr_tronc::dates::{Timestamp, Zone};
 use pierre_auth::oauth2_server::authorization_details::{
     parse_authorization_details, ResolvedDetails,
 };
 use pierre_auth::oauth2_server::endpoints::CheckedAuthorization;
 use pierre_auth::oauth2_server::host_profile::step_up_basis;
-use pierre_auth::oauth2_server::models::{AuthorizeRequest, OAuth2Error};
+use pierre_auth::oauth2_server::models::OAuth2Error;
 use pierre_auth::oauth2_server::step_up_scope;
-use pierre_auth::security::cookies::auth_cookie_name_on;
 use pierre_contremaitre::consent_strings::KEY_SIGN_IN_STEP_UP_REASON;
 use pierre_core::errors::AppError;
 use pierre_core::models::{
     ChildGrant, GrantApproval, HostProfileBasis, HostProfileClaim, OAuthClientGrant, StepUpTerms,
-    OWNER_VERIFIED_ACR, STEP_UP_MAX_AGE_SECS,
+    OWNER_VERIFIED_ACR,
 };
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use super::consent_copy::{client_label, client_span};
 use super::consent_text::ConsentText;
-use super::session::SignInCookie;
 use super::{OAuth2Context, OAuth2Routes};
 
 /// The hosted sign-in's query parameter marking a sign-in a step-up sent the
@@ -93,10 +87,6 @@ const STEP_UP_WIDER_SCOPE: &str = "a step-up asks for no scope beyond the live g
 /// in a metadata document nor, lately, on its own requests.
 const HOST_PROFILE_MISSING: &str =
     "this application declares no Host Profile T2, so it is never given health records";
-
-/// The refusal of a step-up approved without a fresh sign-in on Dravr's page.
-pub(super) const STEP_UP_SIGN_IN_STALE: &str =
-    "approving health records needs a sign-in on Dravr within the last five minutes";
 
 /// The hosts Dravr has assessed for Host Profile T2 (owl §6.2, `assessed`).
 ///
@@ -133,22 +123,13 @@ pub(super) fn asks_step_up(details: Option<&ResolvedDetails>) -> bool {
     details.is_some_and(|details| details.preset().requires_step_up())
 }
 
-/// Whether approving `checked` needs a sign-in on Dravr's hosted page at most
-/// [`STEP_UP_MAX_AGE_SECS`] old.
+/// Whether approving `checked` needs a passkey confirmation on the consent
+/// screen ([`super::passkey_approval`]).
 ///
 /// A step-up, and every agent-write grant under either binding (the 2026-11-26 directive, owl
 /// PDPP §4.5).
-pub(super) fn asks_fresh_sign_in(checked: &CheckedAuthorization) -> bool {
+pub(super) fn asks_passkey_approval(checked: &CheckedAuthorization) -> bool {
     asks_step_up(checked.details.as_ref()) || checked.agent_write.is_some()
-}
-
-/// Whether a sign-in at `auth_time` is inside the step-up window at `now`.
-///
-/// Both are Unix seconds. The sign-in is not in the future and at most
-/// [`STEP_UP_MAX_AGE_SECS`] old; the age saturates, so no signed value
-/// overflows into the window.
-pub(super) fn within_step_up_window(auth_time: i64, now: i64) -> bool {
-    (0..=STEP_UP_MAX_AGE_SECS).contains(&now.saturating_sub(auth_time))
 }
 
 /// A step-up approval to record.
@@ -169,58 +150,10 @@ pub(super) struct StepUpApproval<'req> {
 }
 
 impl OAuth2Routes {
-    /// When the athlete signed in on Dravr's hosted page, if the sign-in
-    /// cookie is the authorization server's own and that sign-in is at most
-    /// [`STEP_UP_MAX_AGE_SECS`] old at `now`; `None` otherwise (the web
-    /// app's cookie, a refreshed session, a sign-in too old).
-    pub(super) async fn fresh_sign_in(
-        headers: &HeaderMap,
-        context: &OAuth2Context,
-        now: Timestamp,
-    ) -> Option<Timestamp> {
-        let cookies = headers.get(header::COOKIE)?.to_str().ok()?;
-        let (cookie, token) = Self::extract_session_token(
-            cookies,
-            &Self::session_cookie_name(context),
-            &auth_cookie_name_on(Self::cookies_secure(context)),
-        )?;
-        if cookie != SignInCookie::AuthorizationServer {
-            return None;
-        }
-        let claims = Self::sign_in_claims(cookie, &token, context).await.ok()?;
-        let auth_time = claims.auth_time?;
-        if !within_step_up_window(auth_time, now.epoch_seconds()) {
-            return None;
-        }
-        Timestamp::from_epoch_seconds(auth_time).ok()
-    }
-
-    /// The redirect to the hosted sign-in a step-up request needs while the
-    /// browser holds no sign-in on this page at most
-    /// [`STEP_UP_MAX_AGE_SECS`] old; `None` for any other request, or once
-    /// it does.
-    pub(super) async fn step_up_sign_in(
-        context: &OAuth2Context,
-        checked: &CheckedAuthorization,
-        request: &AuthorizeRequest,
-        headers: &HeaderMap,
-    ) -> Option<Response> {
-        if !asks_fresh_sign_in(checked)
-            || Self::fresh_sign_in(headers, context, Timestamp::now())
-                .await
-                .is_some()
-        {
-            return None;
-        }
-        info!("Step-up authorization without a fresh sign-in, redirecting to login");
-        let mut login_url = Self::build_login_url_with_oauth_params(request);
-        mark_step_up_sign_in(&mut login_url, checked);
-        Some(Redirect::to(&login_url).into_response())
-    }
-
     /// What the hosted sign-in says above its form for `params`, in
     /// `locale`: that the app asked for sensitive health data, so the athlete
-    /// signs in again to confirm it is them. Markup, the app's name escaped.
+    /// signs in, then confirms with their passkey. Markup, the app's name
+    /// escaped.
     ///
     /// Only for a page marked as a step-up's sign-in
     /// ([`STEP_UP_SIGN_IN_PARAM`]) whose request names a step-up preset, for
@@ -278,18 +211,19 @@ impl OAuth2Routes {
     }
 
     /// Record `approval` as a child of the client's live grant for
-    /// `user_id` in `tenant_id`, the athlete having signed in on the hosted
-    /// page at `auth_time` ([`Self::fresh_sign_in`]). Returns the
-    /// **parent's** id, the grant the code and its tokens name.
+    /// `user_id` in `tenant_id`, the athlete having confirmed it with a
+    /// passkey at `confirmed_at` ([`Self::confirm_passkey`]), which the child
+    /// records as its `auth_time`. Returns the **parent's** id, the grant the
+    /// code and its tokens name.
     ///
     /// # Errors
-    /// `access_denied` when the sign-in is not fresh, the client holds no
-    /// live grant, or declares no Host Profile T2; `server_error` when the
-    /// grant cannot be read or written.
+    /// `access_denied` when the client holds no live grant, or declares no
+    /// Host Profile T2; `server_error` when the grant cannot be read or
+    /// written.
     pub(super) async fn record_step_up(
         context: &OAuth2Context,
         approval: StepUpApproval<'_>,
-        auth_time: Timestamp,
+        confirmed_at: Timestamp,
         user_id: Uuid,
         tenant_id: &str,
     ) -> Result<String, OAuth2Error> {
@@ -302,9 +236,6 @@ impl OAuth2Routes {
             zone,
         } = approval;
         let now = Timestamp::now();
-        if now.epoch_seconds() - auth_time.epoch_seconds() > STEP_UP_MAX_AGE_SECS {
-            return Err(OAuth2Error::access_denied(STEP_UP_SIGN_IN_STALE));
-        }
         let failed = |e: AppError| {
             error!(user_id = %user_id, client_id, error = %e, "Failed to record a step-up grant");
             OAuth2Error::server_error(super::consent::CONSENT_NOT_RECORDED)
@@ -368,8 +299,9 @@ impl OAuth2Routes {
             },
             terms: StepUpTerms {
                 parent_grant_id: parent.id.clone(),
-                auth_time,
-                // LIMITATION(registre#1849): `acr` OWNER_VERIFIED_ACR is recorded for a password or Google sign-in, not a passkey.
+                // The passkey's assertion verified then, bound to this
+                // screen: the device-bound assurance owner_verified names.
+                auth_time: confirmed_at,
                 acr: OWNER_VERIFIED_ACR.to_owned(),
                 host_profile_basis: host_basis,
                 host_profile_tier: host_tier,
@@ -455,29 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn the_step_up_window_holds_at_its_edges_and_at_extreme_values() {
-        const NOW: i64 = 1_800_000_000;
-        assert!(within_step_up_window(NOW, NOW));
-        assert!(within_step_up_window(NOW - STEP_UP_MAX_AGE_SECS, NOW));
-        assert!(!within_step_up_window(NOW - STEP_UP_MAX_AGE_SECS - 1, NOW));
-        assert!(
-            !within_step_up_window(NOW + 1, NOW),
-            "bug: a sign-in in the future passed"
-        );
-        // `now - auth_time` overflows for these: it panicked under
-        // overflow checks and wrapped into the window in release.
-        assert!(
-            !within_step_up_window(i64::MIN, NOW),
-            "bug: a sign-in at i64::MIN passed"
-        );
-        assert!(
-            !within_step_up_window(i64::MAX, -NOW),
-            "bug: a sign-in at i64::MAX passed"
-        );
-    }
-
-    #[test]
-    fn every_agent_write_approval_asks_a_fresh_sign_in() {
+    fn every_step_up_and_agent_write_approval_asks_a_passkey() {
         use pierre_auth::oauth2_server::authorization_details::{ResolvedAgentWrite, Stream};
         let mcp = "https://mcp.example.test/mcp";
         let mut checked = CheckedAuthorization {
@@ -493,18 +403,18 @@ mod tests {
             preset_source: Some(mcp.to_owned()),
         };
         assert!(
-            !asks_fresh_sign_in(&checked),
-            "bug: a T1 preset asked a sign-in"
+            !asks_passkey_approval(&checked),
+            "bug: a T1 preset asked a passkey"
         );
         checked.agent_write =
             Some(ResolvedAgentWrite::for_write_scope(&[Stream::Sleep], None).unwrap());
         assert!(
-            asks_fresh_sign_in(&checked),
+            asks_passkey_approval(&checked),
             "bug: a combined write asked none"
         );
         checked.details = None;
         assert!(
-            asks_fresh_sign_in(&checked),
+            asks_passkey_approval(&checked),
             "bug: a write alone asked none"
         );
     }

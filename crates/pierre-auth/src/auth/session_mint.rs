@@ -28,9 +28,6 @@ struct SessionOf<'mint> {
     /// The refresh-token family its device holds, if any
     /// ([`Claims::session_family`]).
     family: Option<&'mint str>,
-    /// When the athlete signed in, recorded on the hosted login's audience
-    /// only.
-    auth_time: Option<i64>,
 }
 
 impl AuthManager {
@@ -78,7 +75,6 @@ impl AuthManager {
                 audience: MCP,
                 client_id: None,
                 family: None,
-                auth_time: None,
             },
         )
     }
@@ -110,13 +106,12 @@ impl AuthManager {
                 audience: MCP,
                 client_id,
                 family: session_family,
-                auth_time: None,
             },
         )
     }
 
     /// Generate the authorization server's own sign-in token: the one the
-    /// `/oauth2/login` form and its Google sign-in set in the
+    /// `/oauth2/login` form and its Google and Apple sign-ins set in the
     /// `pierre_session` cookie (carnet#787).
     ///
     /// It carries the self grant, because the consent screen it signs in
@@ -135,33 +130,6 @@ impl AuthManager {
         jwks_manager: &JwksManager,
         active_tenant_id: Option<String>,
     ) -> AppResult<String> {
-        self.generate_authorization_session_token_at(
-            user,
-            jwks_manager,
-            active_tenant_id,
-            Some(Timestamp::now().epoch_seconds()),
-        )
-    }
-
-    /// [`Self::generate_authorization_session_token`] recording `auth_time`
-    /// (Unix seconds) as when the athlete authenticated, or no sign-in time
-    /// when `None`.
-    ///
-    /// A federated sign-in passes the upstream provider's own authentication
-    /// time, never the time its callback ran: a step-up reads `auth_time` as
-    /// proof of a fresh sign-in, and an upstream session of any age would
-    /// otherwise pass for one.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::generate_token_with_tenant`].
-    pub fn generate_authorization_session_token_at(
-        &self,
-        user: &User,
-        jwks_manager: &JwksManager,
-        active_tenant_id: Option<String>,
-        auth_time: Option<i64>,
-    ) -> AppResult<String> {
         self.generate_session_for(
             user,
             jwks_manager,
@@ -170,14 +138,12 @@ impl AuthManager {
                 audience: OAUTH2_AUTHORIZE,
                 client_id: None,
                 family: None,
-                auth_time,
             },
         )
     }
 
     /// Mint a self-grant session token for `user` addressed to `audience`,
-    /// naming the client it was signed in to, if any, and recording
-    /// `auth_time` on the hosted login's audience only.
+    /// naming the client it was signed in to, if any.
     ///
     /// Refuses a third-party `client_id` by the rule [`Claims::is_delegated`]
     /// reads a token with, so no token this signs is a delegation holding
@@ -193,7 +159,6 @@ impl AuthManager {
             audience,
             client_id,
             family,
-            auth_time,
         } = session;
         if names_third_party(client_id) {
             return Err(AppError::internal(
@@ -221,9 +186,6 @@ impl AuthManager {
             client_grant_id: None,
             session_family: family.map(str::to_owned),
             cnf: None,
-            // Only the hosted login's sign-in records when it happened: a
-            // step-up reads it, and no other session may satisfy one.
-            auth_time: auth_time.filter(|_| audience == OAUTH2_AUTHORIZE),
         };
 
         // Get active RSA key from JWKS manager

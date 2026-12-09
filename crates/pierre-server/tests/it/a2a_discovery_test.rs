@@ -286,6 +286,7 @@ fn oauth2_routes(resources: &Arc<ServerContext>) -> Router {
         apple_sign_in: None,
         strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
+        passkeys: None,
         rate_limiter: Arc::new(OAuth2RateLimiter::new(
             None,
             OAuth2RateLimiter::local_window_store(),

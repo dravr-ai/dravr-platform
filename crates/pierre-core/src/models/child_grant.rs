@@ -1,4 +1,4 @@
-// ABOUTME: A step-up child grant: the one-off T2 access an athlete approves under a live grant after a fresh sign-in
+// ABOUTME: A step-up child grant: the one-off T2 access an athlete approves under a live grant, confirmed with a passkey
 // ABOUTME: Its step-up result and Host Profile basis, stored on the child row and stated in its receipts and introspection
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -17,27 +17,27 @@
 //! single-use child is consumed by the first call that reads data under it.
 //!
 //! `owner_verified` is owl's value for a passkey unlock with user
-//! verification (PDPP §4.2). Dravr has no passkey: the value is recorded for a
-//! sign-in on Dravr's own hosted page, password or Google verified by Dravr,
-//! at most [`STEP_UP_MAX_AGE_SECS`] before the approval. That is a recorded
-//! deviation (plan revision 17): the value is owl's so a conforming client
-//! works, the assurance is JF's 2026-11-25 answer, and a passkey
-//! later makes it exact.
+//! verification (PDPP §4.2), and that is what Dravr records it for: a passkey
+//! assertion on the consent screen, bound to the screen's review digest,
+//! from a passkey past its 24 h enrolment hold (carnet#1849).
+//! [`StepUpTerms::auth_time`] is when that assertion verified.
 
 use dravr_tronc::dates::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::OAuthClientGrant;
 
-/// The oldest a hosted-page sign-in may be when the athlete approves a
-/// step-up, in seconds (RFC 9470 `max_age`; JF 2026-11-25: five
-/// minutes).
+/// The `max_age` a step-up challenge names on the wire, in seconds.
+///
+/// RFC 9470; JF 2026-11-25: five minutes. A client reads it; approval does
+/// not, since a passkey on the consent screen confirms a step-up
+/// (carnet#1849).
 pub const STEP_UP_MAX_AGE_SECS: i64 = 300;
 
 /// How old a per-request Host Profile claim may be at a step-up approval, in seconds.
 ///
 /// A `declared_request` basis stands on it: the host's round trip from the
-/// challenge to a fresh sign-in and the approval.
+/// challenge to the consent screen and the approval.
 pub const HOST_PROFILE_CLAIM_MAX_AGE_SECS: i64 = 900;
 
 /// A per-request Host Profile claim `/mcp` saw on a call a step-up would
@@ -117,8 +117,8 @@ impl HostProfileBasis {
 pub struct StepUpTerms {
     /// The live grant the child was approved under
     pub parent_grant_id: String,
-    /// When the athlete signed in on Dravr's hosted page (RFC 9470
-    /// `auth_time`)
+    /// When the athlete's passkey confirmed the approval on the consent
+    /// screen (RFC 9470 `auth_time`)
     pub auth_time: Timestamp,
     /// The assurance recorded: [`OWNER_VERIFIED_ACR`]
     pub acr: String,
@@ -151,7 +151,7 @@ pub struct ChildGrant {
 /// (owl PDPP §7.3, carnet#1544 slice 4c binding B).
 ///
 /// Its row carries scope [`AGENT_WRITE_SCOPE`] and the approved agent-write
-/// document, whose `step_up_result` holds the fresh sign-in it stood on; it
+/// document, whose `step_up_result` holds the passkey confirmation it stood on; it
 /// records no Host Profile and none of a step-up child's columns. A parent
 /// holds at most one live write child beside its step-up child.
 #[derive(Debug, Clone)]

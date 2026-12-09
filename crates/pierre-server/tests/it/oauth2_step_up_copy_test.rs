@@ -11,7 +11,7 @@
 //!
 //! The lines the step-up screen and the sign-in before it read: a one-hour
 //! or one-day lifetime in the singular, an express-consent line naming only
-//! the requested streams, and why the sign-in asks again.
+//! the requested streams, and why the sign-in asks before a step-up.
 
 use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use crate::oauth2_grant_details_test::{
@@ -73,7 +73,7 @@ fn one_off_details_lasting(world: &World, lifetime: &str) -> String {
 }
 
 /// The step-up screen for `details`, the parent approved and the client a
-/// T2 host, read under a fresh hosted sign-in, with this section's lines
+/// T2 host, read under a hosted sign-in, with this section's lines
 /// worded.
 async fn step_up_screen(details: &(dyn Fn(&World) -> String + Sync)) -> (World, String) {
     let world = world().await;
@@ -210,7 +210,9 @@ async fn the_sign_in_before_a_step_up_says_the_app_asked_for_health_data() {
     approve_parent(&world, &client).await;
     light_step_up(&world);
     word(&world, &[SIGN_IN_REASON]);
-    let to_login = authorize_one_off(&world, &client, &world.cookie).await;
+    // A browser signed in nowhere: a signed-in one goes straight to the
+    // consent screen, where the passkey confirms (carnet#1849).
+    let to_login = authorize_one_off(&world, &client, "").await;
     assert_eq!(to_login.status(), 303, "{}", to_login.body_text());
     let page = follow_to_login(&world, &to_login).await;
     assert!(
@@ -345,7 +347,6 @@ async fn a_pushed_step_up_is_resolved_from_the_store_for_its_sign_in_reason() {
         urlencoding::encode(&request_uri)
     );
     let to_login = AxumTestRequest::get(&format!("/oauth2/authorize?{query}"))
-        .header("cookie", &world.cookie)
         .send(app(&world.resources))
         .await;
     assert_eq!(to_login.status(), 303, "{}", to_login.body_text());

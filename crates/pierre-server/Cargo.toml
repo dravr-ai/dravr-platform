@@ -312,6 +312,9 @@ webpki-roots = "1"
 # PostHog capture API is called directly via the existing reqwest 0.12 dependency.
 
 [dev-dependencies]
+# The passkey enrolment suite plays the browser's part with webauthn-rs's
+# software authenticator (carnet#1849).
+webauthn-authenticator-rs = { version = "0.6.2", features = ["softpasskey"] }
 # The archive import suite writes the synthetic export archives it imports.
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
 # Property tests for the webhook parsers and signature check (carnet#1143).

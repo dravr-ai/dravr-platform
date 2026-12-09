@@ -1172,7 +1172,6 @@ mod tests {
             client_grant_id: None,
             session_family: None,
             cnf: None,
-            auth_time: None,
         }
     }
 

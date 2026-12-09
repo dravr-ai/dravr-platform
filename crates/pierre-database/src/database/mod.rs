@@ -139,6 +139,8 @@ pub mod notification_doors;
 mod oauth_client_state;
 /// OAuth callback notification handling
 pub mod oauth_notifications;
+/// Passkeys, their `WebAuthn` ceremonies and enrolment links (`SQLite`)
+pub mod passkeys;
 /// Password reset token management for admin-initiated password resets
 pub mod password_reset_tokens;
 /// A member's record of their peers' reads (`SQLite`)

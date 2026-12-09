@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<!-- ABOUTME: The hosted add-a-passkey page an emailed enrolment or recovery link opens, in the browser's language; it carries no token -->
+<!-- ABOUTME: /oauth2/assets/passkey.js reads the token from the URL fragment, checks the link, then shows the form and runs the ceremony -->
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- Copyright (c) 2026 dravr.ai -->
+<html lang="{{LANG}}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <meta name="color-scheme" content="light dark">
+    <title>{{T_TITLE}} - Dravr</title>
+    <style>{{HOSTED_PAGE_CSS}}</style>
+    <script src="/oauth2/assets/passkey.js" defer></script>
+</head>
+<body>
+    <main class="card card-center">
+        <div class="lockup" role="img" aria-label="Dravr"></div>
+        <h1>{{T_TITLE}}</h1>
+        <form id="passkey-enrol" hidden data-intro-enrol="{{T_INTRO_ENROL}}" data-intro-recover="{{T_INTRO_RECOVER}}" data-working="{{T_WORKING}}" data-failed="{{T_FAILED}}" data-unsupported="{{T_UNSUPPORTED}}">
+            <p class="lead" id="passkey-intro"></p>
+            <p class="fineprint">{{T_HOLD_NOTE}}</p>
+            <div class="field">
+                <label for="passkey-name">{{T_NAME_LABEL}}</label>
+                <input type="text" id="passkey-name" name="name" maxlength="64" required autocomplete="off">
+            </div>
+            <p id="passkey-status" role="status" hidden></p>
+            <div class="actions">
+                <button type="submit" id="passkey-add" class="btn btn-primary btn-block">{{T_ADD}}</button>
+            </div>
+        </form>
+        <section id="passkey-invalid" hidden>
+            <div class="status-icon status-icon-error" aria-hidden="true">!</div>
+            <h2>{{T_LINK_INVALID_TITLE}}</h2>
+            <div class="alert alert-error" role="alert">{{T_LINK_INVALID_BODY}}</div>
+            <a class="btn btn-primary btn-block" href="{{SETTINGS_URL}}">{{T_SETTINGS}}</a>
+        </section>
+        <section id="passkey-done" hidden>
+            <div class="status-icon status-icon-success" aria-hidden="true">&#10003;</div>
+            <h2>{{T_DONE_TITLE}}</h2>
+            <p class="lead">{{T_DONE_BODY}}</p>
+            <a class="btn btn-primary btn-block" href="{{SETTINGS_URL}}">{{T_SETTINGS}}</a>
+        </section>
+    </main>
+</body>
+</html>

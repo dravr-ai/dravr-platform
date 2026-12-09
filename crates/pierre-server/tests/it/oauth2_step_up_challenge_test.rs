@@ -19,8 +19,8 @@
 
 use crate::helpers::consent_form::hidden_field;
 use crate::oauth2_grant_details_test::{
-    approve_with, claimed_grant, code_of, exchange, live_grants, register, tokens, world, Client,
-    World,
+    approve_with, claimed_grant, code_of, exchange, live_grants, passkey_world, register, tokens,
+    world, Client, World,
 };
 use crate::oauth2_step_up_test::{
     approve_asking, authorize_asking, challenged_scope, children, darken_step_up, declare_t2_host,
@@ -33,7 +33,7 @@ use serde_json::{json, Value};
 /// A world whose athlete holds a training-coach parent for a T2 host, with
 /// the step-up screen lit: the client, the parent's id and its token.
 async fn under_a_parent() -> (World, Client, String, String) {
-    let world = world().await;
+    let world = passkey_world().await;
     let client = register(&world).await;
     light_step_up(&world);
     declare_t2_host(&world, &client).await;

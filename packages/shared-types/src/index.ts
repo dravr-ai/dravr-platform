@@ -732,6 +732,18 @@ export type {
   ApiKeyUsageResponse,
 } from './api-keys';
 
+// The athlete's passkeys, as /api/user/passkeys serves them, and the removal proof's WebAuthn JSON
+export type {
+  PasskeySummary,
+  PasskeyListResponse,
+  PasskeyLinkPurpose,
+  PasskeyLinkResponse,
+  PasskeyAllowedCredentialJson,
+  PasskeyRequestOptionsJson,
+  PasskeyRemovalChallenge,
+  PasskeyAssertionJson,
+} from './passkeys';
+
 // Billing: subscription, invoices, plan catalogue, quota snapshot, checkout and portal
 export type {
   PlanTier,

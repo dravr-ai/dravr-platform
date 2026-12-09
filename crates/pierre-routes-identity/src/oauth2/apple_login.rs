@@ -24,9 +24,9 @@
 //! sealed, so deleting the account revokes it at Apple. The athlete's name
 //! arrives once, in the form's `user` field, and only names a new account.
 //!
-//! Apple names no `auth_time` and documents no way to ask for a fresh
-//! sign-in, so a request that needs one (a step-up, an agent-write grant) is
-//! refused before the athlete is sent to Apple.
+//! A step-up or an agent-write grant signs in here like any request: its
+//! approval is confirmed with a passkey on the consent screen
+//! (carnet#1849), so Apple's sign-in time is never asked for.
 //!
 //! Unconfigured — no Services ID and key, or an issuer that is not HTTPS,
 //! where Apple returns to no redirect and a `SameSite=None` cookie cannot be
@@ -50,13 +50,12 @@ use pierre_auth::oauth2_server::models::OAuth2Error;
 use pierre_core::errors::AppResult;
 use pierre_database::database::repositories::SecurityRepository;
 use pierre_services::auth::{FederatedIdentity, ProviderSubject, SignupSource};
-use tracing::{debug, warn};
+use tracing::debug;
 
 use super::consent_text::ConsentText;
 use super::federated_login::{
     append_cookie, no_store, Provider, SignInTransaction, TransactionCookie,
 };
-use super::step_up::asks_fresh_sign_in;
 use super::{OAuth2Context, OAuth2Routes};
 use crate::authorize_redirect::rejection_response;
 use crate::oauth2_rate_limited::page_refusal;
@@ -73,13 +72,6 @@ const APPLE_TRANSACTION: TransactionCookie = TransactionCookie {
 
 /// The error Apple returns when the athlete cancels on its page.
 const APPLE_CANCELLED: &str = "user_cancelled_authorize";
-
-/// The refusal of a fresh-sign-in request on the Apple path: Apple confirms
-/// no sign-in time, so the page names the way that works.
-///
-/// LIMITATION(registre#2047): `APPLE_SIGN_IN_NOT_FRESH` — Apple's ID token has no `auth_time` and Apple honours neither `max_age` nor `prompt=login`, so an Apple-only account cannot satisfy a fresh-sign-in requirement.
-pub(super) const APPLE_SIGN_IN_NOT_FRESH: &str =
-    "Approving this needs a sign-in within the last five minutes, which Apple cannot confirm. Sign in with your Dravr password instead, then try again.";
 
 /// Sign in with Apple on the hosted login page, as the routes hold it.
 #[derive(Clone)]
@@ -123,20 +115,12 @@ impl OAuth2Routes {
         let Some(apple) = Self::apple_sign_in(&context) else {
             return no_store(Self::apple_unavailable(&text));
         };
-        let (request, checked) = match Self::checked_sign_in_request(&context, params, &text).await
-        {
-            Ok(checked) => checked,
+        // Any request signs in the same way, a step-up's too: its approval
+        // is confirmed with a passkey on the consent screen (carnet#1849).
+        let request = match Self::checked_sign_in_request(&context, params, &text).await {
+            Ok(request) => request,
             Err(refusal) => return *refusal,
         };
-        if asks_fresh_sign_in(&checked) {
-            warn!(
-                "Apple sign-in refused for a fresh-sign-in request: Apple confirms no sign-in time"
-            );
-            return no_store(Self::render_oauth_error_response(
-                &OAuth2Error::access_denied(APPLE_SIGN_IN_NOT_FRESH),
-                &text,
-            ));
-        }
 
         let redirect_uri = apple_callback_url(&context.config.issuer_url);
         let start = match apple.oidc.begin(&redirect_uri) {
@@ -224,23 +208,12 @@ impl OAuth2Routes {
             );
         };
 
-        // The client may have been deleted while the athlete was at Apple,
-        // and a request that turned into one needing a fresh sign-in is
-        // refused as at the start.
-        let checked = match Self::authorization_server(context)
+        // The client may have been deleted while the athlete was at Apple.
+        if let Err(rejection) = Self::authorization_server(context)
             .check_authorize_request(request)
             .await
         {
-            Ok(checked) => checked,
-            Err(rejection) => {
-                return rejection_response(&context.config.issuer_url, rejection, request, text);
-            }
-        };
-        if asks_fresh_sign_in(&checked) {
-            return Self::render_oauth_error_response(
-                &OAuth2Error::access_denied(APPLE_SIGN_IN_NOT_FRESH),
-                text,
-            );
+            return rejection_response(&context.config.issuer_url, rejection, request, text);
         }
 
         let redirect_uri = apple_callback_url(&context.config.issuer_url);
@@ -271,16 +244,7 @@ impl OAuth2Routes {
             signup_source: SignupSource::Apple,
             locale: None,
         };
-        Self::complete_sign_in(
-            context,
-            Provider::Apple,
-            request,
-            federated,
-            None,
-            headers,
-            text,
-        )
-        .await
+        Self::complete_sign_in(context, Provider::Apple, request, federated, headers, text).await
     }
 
     /// Exchange the code over the back channel and verify the ID token it

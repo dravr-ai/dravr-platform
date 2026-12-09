@@ -11,8 +11,8 @@
 //!
 //! - **`declared_request`.** A client registered by DCR has no metadata
 //!   document. It reaches T2 on its own per-request Host Profile claim, seen
-//!   by `/mcp` on the call that asks for the step-up, and still only after a
-//!   fresh sign-in on Dravr's page; never T3. The basis is recorded on the
+//!   by `/mcp` on the call that asks for the step-up, and still only once a
+//!   passkey confirms the screen (carnet#1849); never T3. The basis is recorded on the
 //!   child, its receipt and Connected apps.
 //! - **The owner's choice.** The step-up screen offers each requested stream
 //!   as a checkbox, all ticked; the child holds only the ones left ticked,
@@ -23,11 +23,12 @@ use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use crate::helpers::consent_form::hidden_field;
 use crate::oauth2_grant_details_test::{
     access_detail, app, approve_with, challenge, code_of, constraints_detail, exchange,
-    fresh_state, live_grants, register, tokens, world, Client, World, REDIRECT,
+    fresh_state, live_grants, passkey_world, register, tokens, Client, World, REDIRECT,
 };
 use crate::oauth2_step_up_test::{
-    allow_health_records, approve_asking, authorize_asking, challenged_scope, children,
-    connected_apps, file_a_lab, hosted_sign_in, light_step_up, param, read_records,
+    allow_health_records, approve_asking, approve_asking_proved, authorize_asking,
+    challenged_scope, children, connected_apps, file_a_lab, hosted_sign_in, light_step_up, param,
+    read_records,
 };
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
@@ -40,7 +41,7 @@ use uuid::Uuid;
 /// `preset` parent grant, with the step-up screen lit, a lab on file and
 /// health records allowed to AI: the client, the parent's id and its token.
 async fn dcr_parent(preset: &str) -> (World, Client, String, String) {
-    let world = world().await;
+    let world = passkey_world().await;
     let client = register(&world).await;
     assert!(
         !client.id.starts_with("https://"),
@@ -99,7 +100,7 @@ async fn ask_labs(world: &World, bearer: &str, tier: Option<&str>) -> (u16, Stri
     )
 }
 
-/// The step-up screen for `scope` under a fresh hosted sign-in: the page.
+/// The step-up screen for `scope` under a hosted sign-in: the page.
 async fn step_up_screen(world: &World, client: &Client, scope: &str) -> String {
     let screen = authorize_asking(world, client, &hosted_sign_in(world), &[("scope", scope)]).await;
     assert_eq!(screen.status(), 200, "{}", screen.body_text());
@@ -150,7 +151,7 @@ async fn step_up_receipt(world: &World, id: &str) -> Value {
 // ============================================================================
 
 #[tokio::test]
-async fn a_dcr_clients_own_t2_claim_and_a_fresh_sign_in_open_t2_and_say_so() {
+async fn a_dcr_clients_own_t2_claim_and_a_passkey_open_t2_and_say_so() {
     common::init_server_config();
     let (world, client, parent, token) = dcr_parent("training_coach").await;
 
@@ -228,7 +229,7 @@ async fn a_dcr_client_without_its_own_claim_is_never_stepped_up() {
         assert_eq!(status, 200, "bug: {tier:?} was challenged: {challenge}");
     }
 
-    // The step-up asked anyway, with a fresh sign-in, is refused.
+    // The step-up asked anyway, confirmed with the passkey, is refused.
     let held = live_grants(&world)
         .await
         .into_iter()
@@ -278,25 +279,37 @@ async fn a_claim_from_another_tenant_is_not_recorded() {
 }
 
 #[tokio::test]
-async fn a_dcr_clients_claim_needs_a_fresh_sign_in_and_goes_stale() {
+async fn a_dcr_clients_claim_needs_a_passkey_and_goes_stale() {
     let (world, client, parent, token) = dcr_parent("training_coach").await;
     let (_, challenge) = ask_labs(&world, &token, Some("T2")).await;
     let scope = challenged_scope(&challenge);
     let page = step_up_screen(&world, &client, &scope).await;
 
-    // The web app's own session never satisfies a step-up.
-    let web_session = common::generate_test_token(&world.resources, &world.user).await;
-    let approved = approve_screen(
+    // No session satisfies a step-up on its own: a fresh hosted sign-in
+    // approving with no passkey confirmation is refused.
+    let digest = hidden_field(&page, "review_digest").expect("the screen carries its digest");
+    let approved = approve_asking_proved(
         &world,
         &client,
-        &format!("auth_token={web_session}"),
-        (&page, &scope),
+        (&hosted_sign_in(&world), &digest),
+        &[("scope", scope.as_str())],
+        &[],
     )
     .await;
+    assert_eq!(
+        param(&approved, "error"),
+        "access_denied",
+        "bug: a step-up without a passkey: {:?}",
+        approved.header("location")
+    );
+    assert!(
+        param(&approved, "error_description").starts_with("passkey_required:"),
+        "bug: {:?}",
+        approved.header("location")
+    );
     assert!(
         children(&world).await.is_empty(),
-        "bug: a step-up without a fresh hosted sign-in: {:?}",
-        approved.header("location")
+        "bug: a step-up without a passkey stored a child"
     );
 
     // A claim older than its window stands for nothing.
@@ -428,8 +441,15 @@ async fn choose(world: &World, client: &Client, token: &str, ticked: &[&str]) ->
         ("authorization_details", details.as_str()),
     ];
     form.extend(ticked.iter().map(|field| (*field, "on")));
+    // The screen's script confirms Allow with the athlete's passkey, bound
+    // to the screen's digest and client.
+    let cookie = hosted_sign_in(world);
+    let proof = world
+        .passkey_fields(&cookie, (digest.as_str(), client.id.as_str()))
+        .await;
+    form.extend(proof.iter().map(|(field, value)| (*field, value.as_str())));
     AxumTestRequest::post("/oauth2/consent")
-        .header("cookie", &hosted_sign_in(world))
+        .header("cookie", &cookie)
         .form(&form)
         .send(app(&world.resources))
         .await

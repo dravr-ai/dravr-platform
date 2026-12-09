@@ -22,7 +22,7 @@
 //!   ([`may_step_up`]), and the approval stands on it while it is at most
 //!   [`HOST_PROFILE_CLAIM_MAX_AGE_SECS`] old ([`step_up_basis`]).
 //!
-//! Either way the step-up still needs a fresh sign-in on Dravr's page, T3
+//! Either way the step-up still needs a passkey on Dravr's consent screen, T3
 //! never reaches an outside client, and every later call is checked against
 //! its own per-request claim ([`GrantCeiling::opens_t2`]).
 //!

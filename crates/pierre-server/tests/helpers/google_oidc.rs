@@ -60,10 +60,6 @@ pub(crate) struct GoogleIdClaims {
     pub exp: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub iat: Option<u64>,
-    /// When Google last authenticated the account; Google names it only
-    /// when the sign-in asked for it
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub auth_time: Option<u64>,
 }
 
 impl GoogleIdClaims {
@@ -83,7 +79,6 @@ impl GoogleIdClaims {
             nonce: Some(nonce.to_owned()),
             exp: Some(now + 3600),
             iat: Some(now),
-            auth_time: None,
         }
     }
 }

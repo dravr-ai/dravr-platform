@@ -10,6 +10,8 @@
 //! [`ResendEmailService`] for sending password-reset codes, lifecycle notifications,
 //! and other transactional emails. Templates live in the [`templates`] submodule.
 
+/// The account-security email, worded by the caller (carnet#1849).
+pub mod security_notice;
 /// HTML email templates for transactional and lifecycle emails
 pub mod templates;
 /// The What's New email: design B as table HTML and plain text (carnet#2017).
@@ -18,6 +20,7 @@ pub mod whats_new;
 use dravr_tronc::notifications::{ResendBody, ResendClient, ResendEmail};
 use pierre_core::errors::{AppError, AppResult};
 use reqwest::Client;
+use security_notice::SecurityNoticeEmail;
 use std::fmt;
 use templates::CoachAccessOrigin;
 use tracing::{debug, info, warn};
@@ -89,8 +92,8 @@ impl ResendEmailService {
     ///
     /// The caller names the HTTP client, as dravr-tronc's `ResendClient`
     /// asks its own caller to: the server hands it the shared API connection
-    /// pool, and a test one that cannot leave the machine, since the Resend
-    /// endpoint itself is fixed inside dravr-tronc.
+    /// pool. Resend's own endpoint is dravr-tronc's;
+    /// [`Self::try_with_api_origin`] points a test at a stand-in instead.
     ///
     /// # Errors
     ///
@@ -99,6 +102,39 @@ impl ResendEmailService {
         let client = ResendClient::new(http, api_key)
             .map_err(|e| AppError::config(format!("Resend email service: {e}")))?;
         Ok(Self { client, from_email })
+    }
+
+    /// [`Self::try_new`] calling the Resend API at `api_origin` instead of
+    /// Resend's own, a scheme and authority such as `http://127.0.0.1:4010`:
+    /// a stand-in that records what would have been sent.
+    ///
+    /// # Errors
+    ///
+    /// Returns a configuration error when `api_key` is empty.
+    pub fn try_with_api_origin(
+        http: Client,
+        api_key: String,
+        from_email: String,
+        api_origin: &str,
+    ) -> AppResult<Self> {
+        let client = ResendClient::with_api_origin(http, api_key, api_origin)
+            .map_err(|e| AppError::config(format!("Resend email service: {e}")))?;
+        Ok(Self { client, from_email })
+    }
+
+    /// Send an account-security email (carnet#1849), worded by the caller in
+    /// the reader's language.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if email delivery fails.
+    pub async fn send_security_notice(
+        &self,
+        to: &str,
+        email: &SecurityNoticeEmail,
+    ) -> AppResult<()> {
+        let html = security_notice::security_notice_html(email);
+        self.send_email(to, &email.subject, &html).await
     }
 
     /// Send an email via the Resend API

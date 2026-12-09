@@ -111,6 +111,7 @@ fn oauth2_routes(resources: &Arc<ServerContext>) -> Router {
         apple_sign_in: None,
         strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
+        passkeys: None,
     };
     OAuth2Routes::routes(context).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40_902))))
 }

@@ -154,6 +154,7 @@ pub(crate) fn first_party_router(resources: &ServerContext, peer: [u8; 4]) -> Ro
         apple_sign_in: resources.oauth2_apple_sign_in(),
         strings: resources.mcp.messaging_strings_registry.clone(),
         first_party_only_sources: Arc::default(),
+        passkeys: None,
     };
     OAuth2Routes::routes(oauth2)
         .merge(AuthRoutes::routes(resources.auth_routes_context()))

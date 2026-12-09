@@ -160,7 +160,15 @@ pub enum NotificationEvent {
     /// line or anything about sleep or health; the post itself is read once
     /// the phone is unlocked, and the push's actions answer it.
     CheckIn,
+    /// A passkey was added to the athlete's account through an emailed
+    /// enrolment or recovery link (carnet#1849): its name, and that it
+    /// approves outside access only once its 24 h hold ends, which the
+    /// athlete can cancel in Settings meanwhile. Sent to the account holder.
+    PasskeyAdded,
 }
+
+/// The passkey's name in a [`NotificationEvent::PasskeyAdded`] notice.
+pub const PASSKEY_NAME_PARAM: &str = "passkey_name";
 
 impl NotificationEvent {
     /// The `notification_type` value this event is stored under.
@@ -203,6 +211,7 @@ impl NotificationEvent {
             Self::CoachDigest => "coach_digest",
             Self::WhatsNewPublished => "whats_new_published",
             Self::CheckIn => "check_in",
+            Self::PasskeyAdded => "passkey_added",
         }
     }
 
@@ -253,7 +262,8 @@ impl NotificationEvent {
             | Self::WatchPushFailedCoach
             | Self::SessionNotSynced
             | Self::CoachDigest
-            | Self::CheckIn => true,
+            | Self::CheckIn
+            | Self::PasskeyAdded => true,
         }
     }
 
@@ -298,6 +308,7 @@ impl NotificationEvent {
             Self::CoachDigest,
             Self::WhatsNewPublished,
             Self::CheckIn,
+            Self::PasskeyAdded,
         ]
         .into_iter()
         .find(|event| event.wire() == wire)
@@ -352,6 +363,7 @@ impl NotificationEvent {
             Self::CoachDigest => "humanCoach.digest.push_title",
             Self::WhatsNewPublished => "notifications.event.whats_new_published.title",
             Self::CheckIn => "notifications.event.check_in.title",
+            Self::PasskeyAdded => "notifications.event.passkey_added.title",
         }
     }
 
@@ -411,6 +423,7 @@ impl NotificationEvent {
             Self::CoachDigest => "humanCoach.digest.push_body",
             Self::WhatsNewPublished => "notifications.event.whats_new_published.body",
             Self::CheckIn => "notifications.event.check_in.body",
+            Self::PasskeyAdded => "notifications.event.passkey_added.body",
         }
     }
 
@@ -490,6 +503,7 @@ impl NotificationEvent {
             Self::WatchPushFailedCoach => &["athlete_name", "provider_name"],
             Self::CoachDigest => &["item_count"],
             Self::WhatsNewPublished => &[WHATS_NEW_NOTICE_PARAM],
+            Self::PasskeyAdded => &[PASSKEY_NAME_PARAM],
         }
     }
 
@@ -501,7 +515,8 @@ impl NotificationEvent {
     /// record and a fitness improvement show no number; the watch failure a
     /// coach is told of, the link (delegation) notices and the notices a
     /// coach's plan, thresholds and proposal replies raise name no one; and
-    /// a data-request reminder names no company. Neither key takes a
+    /// a data-request reminder names no company, and a passkey notice does
+    /// not name the passkey. Neither key takes a
     /// parameter. The stored row, the app and a
     /// linked chat keep the full words. No arm is a wildcard, so a new event
     /// is classified here too.
@@ -567,6 +582,10 @@ impl NotificationEvent {
             Self::DataAccessRequestOverdue => Some((
                 "notifications.event.data_access_request_overdue.lock_title",
                 "notifications.event.data_access_request_overdue.lock_body",
+            )),
+            Self::PasskeyAdded => Some((
+                "notifications.event.passkey_added.lock_title",
+                "notifications.event.passkey_added.lock_body",
             )),
             Self::TrainingLoadAlert
             | Self::LowRecoveryScore
@@ -950,6 +969,19 @@ mod tests {
             data["screen"], "whats_new",
             "bug: the notice does not open the What's New page: {data}"
         );
+    }
+
+    #[test]
+    fn a_passkey_notice_round_trips_and_names_the_passkey_in_its_body() {
+        let event = NotificationEvent::PasskeyAdded;
+        assert_eq!(NotificationEvent::from_wire(event.wire()), Some(event));
+        assert!(
+            event.title_params().is_empty(),
+            "bug: a passkey notice title takes no parameters: {:?}",
+            event.title_params()
+        );
+        assert_eq!(event.body_params(), &[PASSKEY_NAME_PARAM]);
+        assert_eq!(event.collapsed_keys(), None);
     }
 
     #[test]

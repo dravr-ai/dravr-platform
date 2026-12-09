@@ -23,6 +23,12 @@ import type {
   OAuthAppCredentials,
   ParqAnswer,
   ParqQuestion,
+  PasskeyAssertionJson,
+  PasskeyLinkPurpose,
+  PasskeyLinkResponse,
+  PasskeyListResponse,
+  PasskeyRemovalChallenge,
+  PasskeySummary,
   RedeemSignupCodeResponse,
   ThemePreference,
   User,
@@ -167,6 +173,43 @@ export function createUserApi(axios: AxiosInstance) {
         new_password: newPassword,
       });
       return response.data;
+    },
+
+    // ==================== PASSKEYS ====================
+
+    /** The athlete's passkeys, oldest first; 503 on a server without passkeys. */
+    async listPasskeys(): Promise<PasskeySummary[]> {
+      const response = await axios.get<PasskeyListResponse>(ENDPOINTS.USER.PASSKEYS);
+      return response.data.passkeys;
+    },
+
+    /**
+     * Email the account address a single-use link: `enrol` adds a passkey,
+     * `recover` adds one that replaces all the others. The link is never in
+     * the answer; 429 once the hourly budget is spent.
+     */
+    async requestPasskeyLink(purpose: PasskeyLinkPurpose): Promise<PasskeyLinkResponse> {
+      const response = await axios.post<PasskeyLinkResponse>(ENDPOINTS.USER.PASSKEY_ENROLMENT, { purpose });
+      return response.data;
+    },
+
+    /** Cancel a passkey still on its hold; 403 for one past it. */
+    async cancelPasskey(id: string): Promise<void> {
+      await axios.delete(ENDPOINTS.USER.PASSKEY(id));
+    },
+
+    /**
+     * The assertion that removing passkey `id` asks for; 403 when the athlete
+     * holds no passkey past its hold to give it.
+     */
+    async getPasskeyRemovalOptions(id: string): Promise<PasskeyRemovalChallenge> {
+      const response = await axios.post<PasskeyRemovalChallenge>(ENDPOINTS.USER.PASSKEY_REMOVAL_OPTIONS(id));
+      return response.data;
+    },
+
+    /** Remove passkey `id` with the assertion `ceremonyId` asked for; 403 when it does not confirm. */
+    async removePasskey(id: string, ceremonyId: string, response: PasskeyAssertionJson): Promise<void> {
+      await axios.post(ENDPOINTS.USER.PASSKEY_REMOVAL(id), { ceremony_id: ceremonyId, response });
     },
 
     // ==================== ACCOUNT DELETION ====================

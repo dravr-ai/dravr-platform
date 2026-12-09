@@ -413,10 +413,10 @@ impl ProviderToolRouter {
         use pierre_routes_auth::AuthRoutes;
         #[cfg(feature = "client-dashboard")]
         use pierre_routes_dashboard::DashboardRoutes;
-        #[cfg(feature = "oauth")]
-        use pierre_routes_identity::OAuth2Routes;
         #[cfg(feature = "client-oauth-apps")]
         use pierre_routes_identity::UserOAuthAppRoutes;
+        #[cfg(feature = "oauth")]
+        use pierre_routes_identity::{OAuth2Routes, PasskeyEnrolContext, PasskeyEnrolRoutes};
         #[cfg(feature = "client-admin-ui")]
         use pierre_routes_web_admin::WebAdminRoutes;
 
@@ -662,8 +662,15 @@ impl ProviderToolRouter {
                     .provider_registry
                     .first_party_only_sources()
                     .into(),
+                passkeys: resources.passkey_approvals(),
             };
             app.merge(OAuth2Routes::routes(oauth2_context))
+                // The add-a-passkey page an emailed link opens (carnet#1849).
+                .merge(PasskeyEnrolRoutes::routes(PasskeyEnrolContext {
+                    enrolment: resources.passkey_enrolment(),
+                    csrf_manager: resources.auth.csrf_manager.clone(),
+                    strings: resources.mcp.messaging_strings_registry.clone(),
+                }))
         };
 
         #[cfg(feature = "protocol-mcp")]
