@@ -867,6 +867,21 @@ mod quick_reply_delivery {
 
     /// The placeholder of a reply with no words was deleted on Slack, once,
     /// after every message of the reply's turn went out, and never rewritten into
+    /// The adapters' egress once it records a delete (~10 s), or as it stands.
+    async fn egress_once_deleted(adapters: &OfflineSendAdapters) -> Vec<Egress> {
+        for _ in 0..100 {
+            let egress = adapters.egress();
+            if egress
+                .iter()
+                .any(|call| matches!(call, Egress::Delete { .. }))
+            {
+                return egress;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        adapters.egress()
+    }
+
     /// `title` or left recorded as a delivery.
     async fn assert_placeholder_deleted(turn: &SlackTurn, title: &str) {
         let SlackTurn {
@@ -885,7 +900,9 @@ mod quick_reply_delivery {
         // The reply's messages are those of the quick-reply card's turn: what
         // the platform appends under a turn of its own (the intake's first
         // question) is not part of the reply, as in `reply_turn`.
-        let egress = adapters.egress();
+        // The stand-in answers `chat.delete` before the adapter records the
+        // delete it accepted, so the log is read once that record is in.
+        let egress = egress_once_deleted(adapters).await;
         let reply_turn_id = egress
             .iter()
             .find_map(|call| match call {
