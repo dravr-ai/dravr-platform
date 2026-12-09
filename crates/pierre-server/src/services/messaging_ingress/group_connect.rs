@@ -33,7 +33,7 @@ use pierre_contremaitre::messaging_strings::{
     KEY_GROUP_CHAT_GROUP_CONNECTED_ELSEWHERE, KEY_GROUP_CHAT_GROUP_GONE,
     KEY_GROUP_CHAT_NON_MEMBER_PROMPT, KEY_GROUP_CHAT_NOT_LINKED, KEY_GROUP_CHAT_NOT_MANAGER,
 };
-use pierre_core::errors::AppResult;
+use pierre_core::errors::{AppResult, ErrorCode};
 use pierre_core::models::groups::{CoachingGroup, GroupRespondMode};
 use pierre_core::models::messaging::{
     channel_label, ChannelType, IncomingMessage, MessageContent, OutgoingMessage,
@@ -47,9 +47,10 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use super::addressing::reply_recipient;
+use super::channel_auth_outcome::{build_auth_denial_reply, AuthDenialReplyInputs};
 use super::content::content_body_text;
-use super::emit_messaging_intent;
 use super::outbound_send::send_channel_responses;
+use super::{emit_messaging_intent, extract_thread_id};
 use crate::mcp::resources::ServerContext;
 
 /// The connect code a group-chat message carries, when it is one:
@@ -177,13 +178,52 @@ async fn handle_connect_code(
         let body = registry.render(KEY_GROUP_CHAT_CODE_INVALID, DEFAULT_LOCALE, &[]);
         return chat_reply(message, channel_type, body);
     };
-    let Some(sender) = linked_user(resources, tenant_id, channel, &message.sender_id).await else {
-        let body = registry.render(
-            KEY_GROUP_CHAT_NOT_LINKED,
-            DEFAULT_LOCALE,
-            &[channel_label(channel)],
-        );
-        return chat_reply(message, channel_type, body);
+    // The manager's standing is checked as on every other message: an account
+    // that owes the Terms, awaits approval or is suspended binds no chat
+    // (carnet#1081).
+    let sender = match resources
+        .auth
+        .auth_middleware
+        .authenticate_channel(tenant_id, channel, &message.sender_id)
+        .await
+    {
+        Ok(auth) => auth.user_id,
+        Err(e)
+            if matches!(
+                e.code,
+                ErrorCode::AccountPending
+                    | ErrorCode::AccountSuspended
+                    | ErrorCode::RateLimitExceeded
+                    | ErrorCode::LegalAcceptanceRequired
+            ) =>
+        {
+            // Answered into the chat, as every other reply to a connect code.
+            let mut reply = build_auth_denial_reply(AuthDenialReplyInputs {
+                resources,
+                tenant_id,
+                channel,
+                channel_type,
+                sender_id: &message.sender_id,
+                conversation_id: Some(chat_id),
+                thread_id: extract_thread_id(&message.metadata),
+                is_direct_message: false,
+                err: &e,
+            })
+            .await;
+            reply.recipient_id = reply_recipient(Some(chat_id), &message.sender_id).to_owned();
+            return reply;
+        }
+        Err(e) => {
+            if e.code != ErrorCode::AuthInvalid {
+                warn!(error = %e, channel, "group connect: the sender could not be authenticated");
+            }
+            let body = registry.render(
+                KEY_GROUP_CHAT_NOT_LINKED,
+                DEFAULT_LOCALE,
+                &[channel_label(channel)],
+            );
+            return chat_reply(message, channel_type, body);
+        }
     };
     let locale = resolve_channel_locale(
         resources.common.repos.messaging.as_ref(),

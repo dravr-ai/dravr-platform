@@ -19,12 +19,15 @@ mod group_chat_connect_tests {
 
     use axum::http::StatusCode;
     use dravr_tronc::dates::Timestamp;
+    use pierre_contremaitre::legal_strings::KEY_LEGAL_CARD_GROUP;
     use pierre_core::models::groups::{
         CoachConsents, CoachingGroup, GroupDigestMode, GroupMember, GroupRespondMode, GroupRole,
     };
     use pierre_core::models::messaging::MessageContent;
+    use pierre_database::backends::{CreateChannelLinkParams, MessagingRepository};
     use pierre_mcp_server::routes::chat::ChatRoutes;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
+    use pierre_test_support::account::accept_current_terms;
     use serde_json::{json, Value};
     use serial_test::serial;
     use tokio::time::sleep;
@@ -40,6 +43,7 @@ mod group_chat_connect_tests {
     };
     use crate::helpers::drained_turn::wait_for_turns_to_finish;
     use crate::helpers::offline_channel::OfflineSendAdapters;
+    use crate::legal_gate::owing_athlete;
 
     const CHAT: i64 = -1_009_683;
 
@@ -290,6 +294,76 @@ mod group_chat_connect_tests {
                 .unwrap()
                 .is_none_or(|g| g.id != group.id),
             "the spent code moved nothing to the second chat"
+        );
+    }
+
+    /// A linked chat sender whose account owes the Terms (carnet#1081).
+    async fn owing_member(e2e: &CommandE2e, channel_user_id: &str) -> Member {
+        let athlete = owing_athlete(&e2e.resources, "group-connect").await;
+        let db: &dyn MessagingRepository = &*e2e.resources.common.repos.messaging;
+        db.create_channel_link(&CreateChannelLinkParams {
+            id: &Uuid::new_v4().to_string(),
+            tenant_id: e2e.bot_tenant,
+            user_id: &athlete.user.id.to_string(),
+            channel_type: "telegram",
+            channel_user_id,
+            display_name: Some("Owing Owner"),
+        })
+        .await
+        .unwrap();
+        Member {
+            user_id: athlete.user.id,
+            home_tenant: athlete.tenant_id,
+            channel_user_id: channel_user_id.to_owned(),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn an_owner_who_owes_the_terms_connects_no_chat_until_they_accept() {
+        let e2e = start().await;
+        let owner = owing_member(&e2e, "91101").await;
+        let group = web_group(&e2e, &owner, "Les Retardataires").await;
+        let code = mint(&e2e, &group, &owner).await;
+
+        say(&e2e, &owner, &format!("/group link {code}")).await;
+        delivered(&e2e).await;
+        assert_eq!(
+            reread(&e2e, group.id).await.channel_type,
+            None,
+            "bug: an account that owes the Terms binds no chat to its group"
+        );
+        let locale = e2e
+            .resources
+            .common
+            .repos
+            .users
+            .get_global(owner.user_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .locale;
+        let line = e2e
+            .resources
+            .mcp
+            .messaging_strings_registry
+            .get(KEY_LEGAL_CARD_GROUP, &locale);
+        let sends = chat_sends(&e2e);
+        assert!(
+            sends.iter().any(|send| send.contains(&line)),
+            "bug: the chat is told to accept the Terms in a direct message: {sends:?}"
+        );
+
+        // Once accepted, the same unspent code connects: the Terms were the
+        // only refusal.
+        accept_current_terms(&e2e.resources.common.repos, owner.user_id)
+            .await
+            .unwrap();
+        say(&e2e, &owner, &format!("/group link {code}")).await;
+        assert_eq!(
+            chat_group(&e2e).await.map(|g| g.id),
+            Some(group.id),
+            "bug: the accepted owner's unspent code connects the chat"
         );
     }
 
