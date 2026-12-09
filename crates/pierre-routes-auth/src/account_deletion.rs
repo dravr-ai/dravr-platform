@@ -105,6 +105,7 @@ pub(crate) struct AccountDeletionPreview {
 /// does (carnet#1589); the deletion refuses the platform's last active
 /// admin. Refused to an admin's support session when `deleting` names the
 /// deletion.
+///
 /// Reached by an account that owes the legal acceptance (carnet#1081): a
 /// person who does not agree can always leave.
 async fn session_user(

@@ -71,9 +71,10 @@ enum GrantPolicy<'a> {
     /// The athlete's own credential only: a session, an API key. A delegated
     /// grant is refused with 403.
     DirectOnly,
-    /// As [`Self::DirectOnly`], on a route an account that owes the legal
-    /// acceptance must still reach ([`legal::credential_of`]): its session
-    /// passes the legal gate, never its status.
+    /// As [`Self::DirectOnly`], on a route an owing account must still reach.
+    ///
+    /// Its session passes the legal gate ([`legal::credential_of`]), never
+    /// its status.
     DirectOwingTerms,
     /// A delegated grant, because the caller enforces its scopes — and never
     /// a first-party session token, which is the app's credential, not an

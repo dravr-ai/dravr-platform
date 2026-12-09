@@ -102,8 +102,10 @@ pub async fn extract_auth_from_headers<C: MiddlewareCtx>(
         .map_err(rest_refusal)
 }
 
-/// [`extract_auth_from_headers`] on a route an account that owes the legal
-/// acceptance must still reach with its session (carnet#1081): revoking an
+/// [`extract_auth_from_headers`] on a route an owing account must still reach.
+///
+/// An account that owes the legal acceptance reaches it with its session
+/// (carnet#1081): revoking an
 /// application's access, unlinking a chat channel. Its status is still
 /// enforced and an API key still gated; only a first-party session passes
 /// the legal gate.

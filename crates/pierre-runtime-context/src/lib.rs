@@ -136,9 +136,10 @@ pub trait MiddlewareCtx: Send + Sync + 'static {
     /// checks.
     async fn authenticate_request(&self, auth_header: Option<&str>) -> AppResult<AuthResult>;
 
-    /// [`Self::authenticate_request`] on a route an account that owes the
-    /// legal acceptance must still reach with its session (carnet#1081): a
-    /// first-party session passes the legal gate, never the status check.
+    /// [`Self::authenticate_request`] on a route an owing account must still reach.
+    ///
+    /// A first-party session passes the legal gate (carnet#1081), never the
+    /// status check.
     async fn authenticate_request_owing_terms(
         &self,
         auth_header: Option<&str>,

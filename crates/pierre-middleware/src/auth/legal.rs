@@ -26,10 +26,11 @@ pub enum ScopedDoor {
     A2a,
 }
 
-/// The credential a valid JWT is under `policy`: a first-party session,
-/// exempt from the legal gate on a route an owing account must still reach
-/// or as an admin's support session, or a delegated grant at the door it was
-/// presented to.
+/// The credential a valid JWT is under `policy`.
+///
+/// A first-party session, exempt from the legal gate on a route an owing
+/// account must still reach or as an admin's support session, or a delegated
+/// grant at the door it was presented to.
 ///
 /// A delegated grant never passes a path that reads no scope, and a session
 /// never passes a scoped one ([`super::policy_admits`]), so the session arms

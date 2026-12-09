@@ -42,8 +42,11 @@ impl McpAuthMiddleware {
             .await
     }
 
-    /// [`Self::authenticate_request_with_headers`] on a route an account that
-    /// owes the legal acceptance must still reach with its session: reading
+    /// [`Self::authenticate_request_with_headers`] on a route an owing account
+    /// must still reach.
+    ///
+    /// An account that owes the legal acceptance reaches it with its session:
+    /// reading
     /// the session, which carries `legal`, its data rights (export, deletion,
     /// access requests), its language and analytics consent, and leaving.
     /// Its status is still enforced, and an API key is still gated: only a
@@ -61,9 +64,8 @@ impl McpAuthMiddleware {
             .await
     }
 
-    /// [`Self::authenticate_request`] on a route an account that owes the
-    /// legal acceptance must still reach, as
-    /// [`Self::authenticate_request_owing_terms`].
+    /// [`Self::authenticate_request`] on a route an owing account must still
+    /// reach, as [`Self::authenticate_request_owing_terms`].
     ///
     /// # Errors
     ///
