@@ -407,6 +407,10 @@ async fn redeeming_a_coach_seat_invitation_grants_the_seat_and_records_the_coach
         status["settled_by_invite"], true,
         "the bar shows the role and the seat as settled by the invitation: {status}"
     );
+    assert_eq!(
+        status["trains"], false,
+        "the seat settles the role as a coach who does not train: {status}"
+    );
     Ok(())
 }
 
@@ -437,6 +441,10 @@ async fn a_plain_invitation_settles_neither_the_seat_nor_the_role() -> Result<()
     assert_eq!(harness.step_status(athlete.id, "profile_type").await, None);
     let status = harness.onboarding_status(&athlete).await;
     assert_eq!(status["settled_by_invite"], false, "{status}");
+    assert!(
+        status["trains"].is_null(),
+        "no role answered yet reads unknown, never a guess: {status}"
+    );
     Ok(())
 }
 

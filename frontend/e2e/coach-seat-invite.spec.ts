@@ -88,6 +88,7 @@ async function setupInvitedCoach(page: Page) {
       chosen_channel: null,
       coaches_others: true,
       settled_by_invite: true,
+      trains: false,
       steps: [
         { step_id: 'about_you', status: 'not_applicable' },
         { step_id: 'parq', status: 'not_applicable' },

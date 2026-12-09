@@ -111,6 +111,7 @@ describe('ThreadConnectBanner', () => {
         { step_id: 'parq', status: 'not_applicable' },
       ],
       coaches_others: true,
+      trains: false,
     });
     renderThread(OWN_THREAD);
 

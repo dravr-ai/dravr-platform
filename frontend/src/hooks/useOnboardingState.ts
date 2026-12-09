@@ -14,7 +14,7 @@ import { useAuth } from './useAuth';
 import { useOnboardingStatus } from './useOnboardingStatus';
 import {
   ATHLETE_STEP_IDS,
-  athleteStepsWaived as serverAthleteStepsWaived,
+  STEP_NOT_APPLICABLE,
   isConnectProviderRecorded,
   isConnectProviderSkipped,
   isServerStepComplete,
@@ -204,7 +204,9 @@ export function useOnboardingState({ invitedAsAthlete = false }: OnboardingArriv
     coachProposalDoneLocal || isServerStepComplete(serverSteps, 'coach_proposal');
   const parqDone = parqDoneLocal || isServerStepComplete(serverSteps, 'parq');
   const skippedProvider = skippedProviderLocal || isConnectProviderSkipped(serverSteps);
-  const athleteStepsWaived = athleteStepsWaivedLocal || serverAthleteStepsWaived(serverSteps);
+  // The server decides whether this person trains (carnet#2060); only its
+  // `false` waives the athlete steps, never a missing answer.
+  const athleteStepsWaived = athleteStepsWaivedLocal || onboardingStatus?.trains === false;
   const coachGroupDone = coachGroupDoneLocal || isServerStepComplete(serverSteps, 'coach_group');
   // The seat step's server row exists only where a coach-seat invitation
   // settled the seat before sign-in, so that coach never meets the step.
@@ -245,26 +247,43 @@ export function useOnboardingState({ invitedAsAthlete = false }: OnboardingArriv
   // Durability best-effort: the localStorage flag already advanced the flow, so a
   // failed server write is non-fatal (mirrors the coaching-persona write). The
   // server record is read on the user's next session / other device.
-  const persistStep = useCallback(
+  const writeStep = useCallback(
     (stepId: string, status: 'complete' | 'skipped' | 'not_applicable') => {
       recordStepInCache(stepId, status);
-      void userApi.setOnboardingStep(stepId, status).catch(() => {});
+      return userApi.setOnboardingStep(stepId, status).catch(() => {});
     },
     [recordStepInCache],
   );
+  const persistStep = useCallback(
+    (stepId: string, status: 'complete' | 'skipped' | 'not_applicable') => {
+      void writeStep(stepId, status);
+    },
+    [writeStep],
+  );
 
+  // The role answer is what the server's `trains` is read from, so the cached
+  // status carries the answer at once, and is read again once the rows have
+  // landed: a status read racing the writes cannot leave a stale `trains`.
   const completeProfileType = useCallback(
     ({ trains }: { trains: boolean }) => {
+      const writes: Promise<void>[] = [];
       if (!trains) {
         if (athleteStepsWaivedKey) localStorage.setItem(athleteStepsWaivedKey, '1');
         setAthleteStepsWaivedLocal(true);
-        for (const stepId of ATHLETE_STEP_IDS) persistStep(stepId, 'not_applicable');
+        for (const stepId of ATHLETE_STEP_IDS) writes.push(writeStep(stepId, STEP_NOT_APPLICABLE));
       }
       if (profileTypeKey) localStorage.setItem(profileTypeKey, '1');
       setProfileTypeChosenLocal(true);
-      persistStep('profile_type', 'complete');
+      writes.push(writeStep('profile_type', 'complete'));
+      queryClient.setQueryData<OnboardingStatusResponse>(
+        QUERY_KEYS.user.onboardingStatus(),
+        (cached) => cached && { ...cached, trains },
+      );
+      void Promise.all(writes).then(() =>
+        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.user.onboardingStatus() }),
+      );
     },
-    [athleteStepsWaivedKey, profileTypeKey, persistStep],
+    [athleteStepsWaivedKey, profileTypeKey, writeStep, queryClient],
   );
 
   // The session's user is what App boots analytics on, so a yes starts

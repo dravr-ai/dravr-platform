@@ -398,6 +398,7 @@ impl ProviderToolRouter {
         use crate::routes::user_mcp_tokens::UserMcpTokenRoutes;
         #[cfg(feature = "client-chat")]
         use crate::routes::{chat::ChatRoutes, feedback::FeedbackRoutes, usage::UsageRoutes};
+        use crate::routes::app_site_association::AppSiteAssociationRoutes;
         use crate::routes::{i18n::I18nRoutes, memory::MemoryRoutes, personas::PersonasRoutes};
         #[cfg(feature = "protocol-a2a")]
         use pierre_routes_a2a::{A2ARoutes, A2ARoutesState};
@@ -752,6 +753,10 @@ impl ProviderToolRouter {
         // same bytes for every caller.
         #[cfg(all(feature = "client-chat", feature = "client-messaging"))]
         let app = app.merge(SurfaceRoutes::routes());
+
+        // The universal links the iOS app claims on the web host (carnet#2062).
+        // Public and stateless, in every build.
+        let app = app.merge(AppSiteAssociationRoutes::routes());
 
         // Memory facts (list / forget), persona cards from the live contract, and
         // the live string catalogue both clients overlay (public, ETag-revalidated).

@@ -76,6 +76,14 @@ pub struct OnboardingStatusResponse {
     /// steps as settled by the invitation. Read from the seat step's server
     /// row, which only a redeemed coach-seat invitation writes.
     pub settled_by_invite: bool,
+    /// Whether this person trains ([`intake::trains`]), the one answer every
+    /// client reads in place of deriving it from `steps` (carnet#2060):
+    /// `false` for a coach who answered that they coach others and do not
+    /// train, `true` once the role question is answered otherwise, `null`
+    /// while the answer is not recorded or the steps could not be read. Always
+    /// serialised, `null` included. A client treats `null` as training:
+    /// nothing is taken away on a guess.
+    pub trains: Option<bool>,
 }
 
 /// A single onboarding step's persisted status, for the client progress model.
@@ -193,14 +201,19 @@ pub async fn handle_self_get(
         pillar_coverage(&resources, active_tenant, auth.user_id).await;
 
     // Durable per-step onboarding state. Best-effort like pillar coverage: a read
-    // error degrades to "no persisted steps" rather than failing the routing gate.
-    let mut step_records = resources
+    // error degrades to "no persisted steps" rather than failing the routing gate,
+    // and to an unknown `trains`, never a guess either way.
+    let step_read = resources
         .common
         .repos
         .user_onboarding
         .get_onboarding_steps(&auth.user_id.to_string())
-        .await
-        .unwrap_or_default();
+        .await;
+    let trains = step_read
+        .as_ref()
+        .ok()
+        .and_then(|steps| intake::trains(steps));
+    let mut step_records = step_read.unwrap_or_default();
     // A connected athlete is past the connect step for good, so disconnecting
     // later never restarts the wizard (carnet#1341). Only a real connection
     // records it: an import still queued may fail, and that athlete still has
@@ -252,6 +265,7 @@ pub async fn handle_self_get(
             chosen_channel,
             coaches_others,
             settled_by_invite,
+            trains,
         }),
     )
         .into_response())

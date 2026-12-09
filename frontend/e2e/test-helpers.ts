@@ -81,6 +81,8 @@ export const ONBOARDED_STATUS = {
     { step_id: 'parq', status: 'complete' },
     { step_id: 'coach_proposal', status: 'complete' },
   ],
+  // No role answer among those rows, so the server reads `trains` as unknown.
+  trains: null,
 };
 
 /**

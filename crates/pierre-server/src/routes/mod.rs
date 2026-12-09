@@ -199,6 +199,10 @@ pub mod user_profile;
 #[cfg(all(feature = "client-chat", feature = "client-messaging"))]
 pub mod surfaces;
 
+/// The Apple App Site Association document: the athlete-room links the iOS
+/// app opens in place of Safari (carnet#2062).
+pub mod app_site_association;
+
 /// The live string catalogue for one locale (`GET /api/i18n/{locale}`).
 ///
 /// What both clients overlay on the copy they embed at build time, so a

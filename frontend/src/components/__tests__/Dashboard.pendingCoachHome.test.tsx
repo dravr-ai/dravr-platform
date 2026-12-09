@@ -13,7 +13,7 @@ const session = vi.hoisted(() => ({
   user: { id: 'u-1', email: 'marc@acme.com', display_name: 'Marc', role: 'user', manages_roster: false },
 }));
 const onboarding = vi.hoisted(() => ({
-  status: { needs_provider_connection: true, steps: [] as { step_id: string; status: string }[], coaches_others: true },
+  status: { needs_provider_connection: true, steps: [] as { step_id: string; status: string }[], trains: null as boolean | null, coaches_others: true },
 }));
 
 vi.mock('../dashboard/index', () => ({
@@ -88,7 +88,7 @@ describe('Dashboard — Home while coach access is pending', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/');
     session.user = { ...session.user, manages_roster: false };
-    onboarding.status = { needs_provider_connection: true, steps: WAIVED, coaches_others: true };
+    onboarding.status = { needs_provider_connection: true, steps: WAIVED, trains: false, coaches_others: true };
   });
 
   it('lands a coach who does not train on the pending coach Home, with no switch', async () => {
@@ -118,7 +118,7 @@ describe('Dashboard — Home while coach access is pending', () => {
   });
 
   it('gives a pending coach who trains the switch, and their own Home behind it', async () => {
-    onboarding.status = { ...onboarding.status, steps: [] };
+    onboarding.status = { ...onboarding.status, steps: [], trains: null };
     window.history.replaceState(null, '', '/#home/me');
     await act(async () => {
       renderDashboard();
@@ -142,7 +142,7 @@ describe('Dashboard — Home while coach access is pending', () => {
   });
 
   it('leaves an athlete on the athlete Home', async () => {
-    onboarding.status = { needs_provider_connection: true, steps: [], coaches_others: false };
+    onboarding.status = { needs_provider_connection: true, steps: [], trains: null, coaches_others: false };
     await act(async () => {
       renderDashboard();
     });
@@ -158,7 +158,7 @@ describe('Dashboard — Home of a coach with access', () => {
   });
 
   it('gives a coach who does not train no « Mon entraînement »: #home/me is their coach Home', async () => {
-    onboarding.status = { needs_provider_connection: true, steps: WAIVED, coaches_others: true };
+    onboarding.status = { needs_provider_connection: true, steps: WAIVED, trains: false, coaches_others: true };
     window.history.replaceState(null, '', '/#home/me');
     await act(async () => {
       renderDashboard();
@@ -171,7 +171,7 @@ describe('Dashboard — Home of a coach with access', () => {
   });
 
   it('opens their own thread without Today, from the conversation list', async () => {
-    onboarding.status = { needs_provider_connection: true, steps: WAIVED, coaches_others: true };
+    onboarding.status = { needs_provider_connection: true, steps: WAIVED, trains: false, coaches_others: true };
     window.history.replaceState(null, '', '/#home/chat/conv-1');
     await act(async () => {
       renderDashboard();
@@ -181,7 +181,7 @@ describe('Dashboard — Home of a coach with access', () => {
   });
 
   it('keeps the switch and their own Home for a coach who trains', async () => {
-    onboarding.status = { needs_provider_connection: false, steps: [], coaches_others: true };
+    onboarding.status = { needs_provider_connection: false, steps: [], trains: null, coaches_others: true };
     await act(async () => {
       renderDashboard();
     });

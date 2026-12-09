@@ -34,7 +34,6 @@ import {
   ADMIN_HIDDEN_PANES,
   PRODUCT_WORDMARK,
   SITE_URL,
-  coachTrainsToo,
   landsOnPendingCoachHome,
 } from "@pierre/shared-constants";
 import type { JoinedGroupRoom } from "../hooks/useHeldGroupInvite";
@@ -327,8 +326,9 @@ export default function Dashboard({
   // waiting for it — who trains too. One who does not train has no other
   // Home and meets no athlete nudge by any route; their own thread stays
   // reachable from the conversation list (carnet#1529). Until the answer
-  // reads, a coach keeps the switch: no nudge is taken on a guess.
-  const coachSwitch = coachShaped && coachTrainsToo(onboardingStatus.data?.steps);
+  // reads — still loading, or the server holds no answer (`trains: null`) —
+  // a coach keeps the switch: no nudge is taken on a guess (carnet#2060).
+  const coachSwitch = coachShaped && onboardingStatus.data?.trains !== false;
   // Athletes who wrote in their room since the coach read it, served by the
   // platform (carnet#1988): the switch badges « Mes athlètes » from Home's
   // own side too. Only a coach with access has rooms to count.

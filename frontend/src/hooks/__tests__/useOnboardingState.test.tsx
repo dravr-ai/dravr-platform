@@ -321,6 +321,55 @@ describe('useOnboardingState — an invite link records the athlete role', () =>
   });
 });
 
+describe("useOnboardingState — the role answer is the server's `trains` at once (carnet#2060)", () => {
+  const NEW_COACH = {
+    needs_provider_connection: true,
+    coaches_others: true,
+    chosen_channel: null,
+    steps: [],
+    trains: null,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionUser = SESSION_USER;
+    localStorage.clear();
+    client.clear();
+  });
+
+  it('caches `trains: false` for « I coach others » alone, and reads the status again once the rows land', async () => {
+    getOnboardingStatus.mockResolvedValue(NEW_COACH);
+    const pending: (() => void)[] = [];
+    setOnboardingStep.mockImplementation(() => new Promise<void>((resolve) => pending.push(resolve)));
+    const { result } = renderHook(() => useOnboardingState(), { wrapper });
+    await waitFor(() => expect(getOnboardingStatus).toHaveBeenCalledTimes(1));
+
+    act(() => result.current.completeProfileType({ trains: false }));
+
+    const cached = client.getQueryData<{ trains: boolean | null }>(QUERY_KEYS.user.onboardingStatus());
+    expect(cached?.trains).toBe(false);
+    expect(setOnboardingStep).toHaveBeenCalledWith('parq', 'not_applicable');
+    expect(setOnboardingStep).toHaveBeenCalledWith('about_you', 'not_applicable');
+    expect(getOnboardingStatus).toHaveBeenCalledTimes(1);
+
+    await act(async () => pending.forEach((land) => land()));
+    await waitFor(() => expect(getOnboardingStatus).toHaveBeenCalledTimes(2));
+  });
+
+  it('caches `trains: true` for a coach who trains too, with no athlete step waived', async () => {
+    getOnboardingStatus.mockResolvedValue(NEW_COACH);
+    setOnboardingStep.mockResolvedValue(undefined);
+    const { result } = renderHook(() => useOnboardingState(), { wrapper });
+    await waitFor(() => expect(getOnboardingStatus).toHaveBeenCalled());
+
+    act(() => result.current.completeProfileType({ trains: true }));
+
+    expect(client.getQueryData<{ trains: boolean | null }>(QUERY_KEYS.user.onboardingStatus())?.trains).toBe(true);
+    expect(setOnboardingStep).not.toHaveBeenCalledWith('parq', 'not_applicable');
+    expect(result.current.ctx.athleteStepsWaived).toBe(false);
+  });
+});
+
 describe('useOnboardingState — the usage-analytics question (carnet#1366)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -387,6 +436,7 @@ describe('useOnboardingState — the coach path: seat, group, invite', () => {
       { step_id: 'about_you', status: 'not_applicable' },
       { step_id: 'parq', status: 'not_applicable' },
     ],
+    trains: false,
   };
 
   beforeEach(() => {

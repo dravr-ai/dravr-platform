@@ -132,6 +132,8 @@ const WIZARD_STEPS: {
   steps: { step_id: string; status: string }[];
   /** The server's `coaches_others`, for a step only a coach meets. */
   coachesOthers?: boolean;
+  /** The server's `trains` for those rows: unanswered (`null`) unless set. */
+  trains?: boolean;
 }[] = [
   { name: 'profile_type', marker: 'onboarding.imAnAthlete', steps: [] },
   {
@@ -153,6 +155,7 @@ const WIZARD_STEPS: {
     name: 'coach_seat',
     marker: 'humanCoach.seatHeading',
     coachesOthers: true,
+    trains: false,
     steps: [
       { step_id: 'profile_type', status: 'complete' },
       { step_id: 'parq', status: 'not_applicable' },
@@ -312,6 +315,7 @@ test.describe('French rendering sweep', () => {
             steps: step.steps,
             chosen_channel: null,
             coaches_others: step.coachesOthers ?? false,
+            trains: step.trains ?? null,
           }),
         });
       });

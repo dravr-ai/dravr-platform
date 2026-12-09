@@ -23,7 +23,6 @@ import {
   type TurnTrail,
 } from '@pierre/chat-utils';
 import {
-  coachTrainsToo,
   holdIdleWhileBusy,
   idleSignal,
   MENTION_PREFIX,
@@ -368,7 +367,7 @@ export function useChatThread({
   // read keeps the nudge, as for everyone else.
   const onboardingStatus = useOnboardingStatus();
   const trainsThemselves =
-    onboardingStatus.isError || (onboardingStatus.isSuccess && coachTrainsToo(onboardingStatus.data.steps));
+    onboardingStatus.isError || (onboardingStatus.isSuccess && onboardingStatus.data.trains !== false);
   const showConnectBanner =
     providersLoaded && trainsThemselves && !hasConnectedProvider && !activeConversation?.subject_user_id;
 

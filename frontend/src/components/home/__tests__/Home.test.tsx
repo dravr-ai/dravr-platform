@@ -365,7 +365,10 @@ describe('Home — Today', () => {
 
   it('never holds a coach who does not train at the health check', async () => {
     api.getTrainingPlan.mockResolvedValue({ plan: null, today: TODAY });
-    api.getOnboardingStatus.mockResolvedValue({ steps: [{ step_id: 'parq', status: 'not_applicable' }] });
+    api.getOnboardingStatus.mockResolvedValue({
+      steps: [{ step_id: 'parq', status: 'not_applicable' }],
+      trains: false,
+    });
     const { onOpenChatDraft, onOpenFirstStep } = renderHome();
 
     const empty = await screen.findByTestId('home-plan-empty');

@@ -270,6 +270,8 @@ export async function setupCoachSeatMocks(page: Page, options: SeatMockOptions =
         ...ONBOARDED_STATUS,
         steps: [...ONBOARDED_STATUS.steps, { step_id: 'coach_group', status: 'complete' }, ...waived],
         coaches_others: coachesOthers,
+        // What the server reads those rows into (carnet#2060).
+        trains,
       }),
     ),
   );

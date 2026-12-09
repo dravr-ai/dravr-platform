@@ -120,6 +120,14 @@ export interface OnboardingStatusResponse {
    * Absent from an older server, which reads as false.
    */
   settled_by_invite?: boolean;
+  /**
+   * Whether this person trains, decided on the server (carnet#2060): `false`
+   * for a coach who answered that they coach others and do not train, `true`
+   * once the role question is answered otherwise, `null` while the answer is
+   * not recorded. Read `null` as training: nothing is taken away on a guess.
+   * No client derives it from `steps`.
+   */
+  trains: boolean | null;
 }
 
 /**

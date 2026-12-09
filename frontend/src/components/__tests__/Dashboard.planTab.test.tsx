@@ -23,7 +23,7 @@ const session = vi.hoisted(() => ({
   viewMode: null as 'admin' | 'athlete' | null,
 }));
 const onboarding = vi.hoisted(() => ({
-  status: { needs_provider_connection: false, steps: [] as { step_id: string; status: string }[], coaches_others: false },
+  status: { needs_provider_connection: false, steps: [] as { step_id: string; status: string }[], trains: null as boolean | null, coaches_others: false },
 }));
 const viewport = vi.hoisted(() => ({ mobile: false }));
 // Every lazy string group the Dashboard asked for since this file loaded: the
@@ -139,7 +139,7 @@ function bottomBarNames(): string[] {
 function asAthlete() {
   session.user = { id: 'u-1', email: 'lea@acme.com', display_name: 'Léa', role: 'user', manages_roster: false };
   session.viewMode = null;
-  onboarding.status = { needs_provider_connection: false, steps: [], coaches_others: false };
+  onboarding.status = { needs_provider_connection: false, steps: [], trains: null, coaches_others: false };
 }
 
 describe('Dashboard — the « Plan » tab', () => {
@@ -191,7 +191,7 @@ describe('Dashboard — the « Plan » tab', () => {
     // Being coached in a group changes nothing the shell reads: the athlete
     // edits their own plan, and the coach's publish meets their edits (Phase 1).
     session.user = { ...session.user, email: 'lea@traka.club' };
-    onboarding.status = { needs_provider_connection: false, steps: [], coaches_others: false };
+    onboarding.status = { needs_provider_connection: false, steps: [], trains: null, coaches_others: false };
     await renderAt('plan');
     expect(railNames()).toContain(label('nav.plan'));
     expect(await screen.findByTestId('plan-page')).toBeInTheDocument();
@@ -199,14 +199,14 @@ describe('Dashboard — the « Plan » tab', () => {
 
   it('gives a coach who trains their own « Plan », with coach access or waiting for it', async () => {
     session.user = { ...session.user, manages_roster: true };
-    onboarding.status = { needs_provider_connection: false, steps: [], coaches_others: true };
+    onboarding.status = { needs_provider_connection: false, steps: [], trains: null, coaches_others: true };
     await renderAt('plan');
     expect(railNames()).toContain(label('nav.plan'));
     expect(await screen.findByTestId('plan-page')).toBeInTheDocument();
   });
 
   it('gives a pending coach who trains their own « Plan »', async () => {
-    onboarding.status = { needs_provider_connection: false, steps: [], coaches_others: true };
+    onboarding.status = { needs_provider_connection: false, steps: [], trains: null, coaches_others: true };
     await renderAt('plan');
     expect(railNames()).toContain(label('nav.plan'));
     expect(await screen.findByTestId('plan-page')).toBeInTheDocument();
@@ -214,7 +214,7 @@ describe('Dashboard — the « Plan » tab', () => {
 
   it('offers a coach who does not train no « Plan », and takes their #plan Home', async () => {
     session.user = { ...session.user, manages_roster: true };
-    onboarding.status = { needs_provider_connection: false, steps: WAIVED, coaches_others: true };
+    onboarding.status = { needs_provider_connection: false, steps: WAIVED, trains: false, coaches_others: true };
     viewport.mobile = true;
     await renderAt('plan');
     expect(screen.queryByTestId('plan-page')).toBeNull();
@@ -225,7 +225,7 @@ describe('Dashboard — the « Plan » tab', () => {
 
   it("takes a pending coach's #plan Home once their status says they do not train", async () => {
     // Until the status answers they read as an athlete; the answer withdraws the tab.
-    onboarding.status = { needs_provider_connection: false, steps: WAIVED, coaches_others: true };
+    onboarding.status = { needs_provider_connection: false, steps: WAIVED, trains: false, coaches_others: true };
     await renderAt('plan');
     expect(screen.queryByTestId('plan-page')).toBeNull();
     expect(railNames()).not.toContain(label('nav.plan'));
