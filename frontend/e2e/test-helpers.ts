@@ -83,6 +83,8 @@ export const ONBOARDED_STATUS = {
   ],
   // No role answer among those rows, so the server reads `trains` as unknown.
   trains: null,
+  // In no coach's group: the plan is theirs.
+  self_coached: true,
 };
 
 /**

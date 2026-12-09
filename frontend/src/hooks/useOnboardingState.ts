@@ -264,24 +264,25 @@ export function useOnboardingState({ invitedAsAthlete = false }: OnboardingArriv
   // The role answer is what the server's `trains` is read from, so the cached
   // status carries the answer at once, and is read again once the rows have
   // landed: a status read racing the writes cannot leave a stale `trains`.
+  // The role row goes after the waivers: a read between them finds no answer
+  // (`trains: null`), never `true` for a coach who does not train.
   const completeProfileType = useCallback(
     ({ trains }: { trains: boolean }) => {
-      const writes: Promise<void>[] = [];
       if (!trains) {
         if (athleteStepsWaivedKey) localStorage.setItem(athleteStepsWaivedKey, '1');
         setAthleteStepsWaivedLocal(true);
-        for (const stepId of ATHLETE_STEP_IDS) writes.push(writeStep(stepId, STEP_NOT_APPLICABLE));
       }
       if (profileTypeKey) localStorage.setItem(profileTypeKey, '1');
       setProfileTypeChosenLocal(true);
-      writes.push(writeStep('profile_type', 'complete'));
       queryClient.setQueryData<OnboardingStatusResponse>(
         QUERY_KEYS.user.onboardingStatus(),
         (cached) => cached && { ...cached, trains },
       );
-      void Promise.all(writes).then(() =>
-        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.user.onboardingStatus() }),
-      );
+      const role = () => writeStep('profile_type', 'complete');
+      const written = trains
+        ? role()
+        : Promise.all(ATHLETE_STEP_IDS.map((stepId) => writeStep(stepId, STEP_NOT_APPLICABLE))).then(role);
+      void written.then(() => queryClient.invalidateQueries({ queryKey: QUERY_KEYS.user.onboardingStatus() }));
     },
     [athleteStepsWaivedKey, profileTypeKey, writeStep, queryClient],
   );

@@ -128,6 +128,13 @@ export interface OnboardingStatusResponse {
    * No client derives it from `steps`.
    */
   trains: boolean | null;
+  /**
+   * Whether this person owns their plan (carnet#1864): no human coach
+   * receives their training in any group. `false` while a coach they share
+   * with writes it, `null` when their groups could not be read; read `null`
+   * as coached. Says nothing of whether they train (`trains`).
+   */
+  self_coached: boolean | null;
 }
 
 /**

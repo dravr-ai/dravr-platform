@@ -62,7 +62,6 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
-use crate::routes::app_site_association::ATHLETE_ROOM_FRAGMENT_PREFIX;
 use crate::routes::coach_roster::{RosterReader, RosterRow, RosterWindow};
 use crate::services::check_in_post::RoutinePoster;
 use crate::services::coach_digest::{read_digest, DigestFindings, DigestWords};
@@ -355,7 +354,7 @@ pub(crate) fn appendix(
                 .filter(|c| !matches!(c, '[' | ']'))
                 .collect();
             lines.push(format!(
-                "- [{name}]({base}/#{ATHLETE_ROOM_FRAGMENT_PREFIX}{})",
+                "- [{name}]({base}/#home/athlete/{})",
                 finding.athlete
             ));
         }

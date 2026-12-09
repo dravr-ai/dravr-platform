@@ -350,9 +350,15 @@ describe("useOnboardingState — the role answer is the server's `trains` at onc
     expect(cached?.trains).toBe(false);
     expect(setOnboardingStep).toHaveBeenCalledWith('parq', 'not_applicable');
     expect(setOnboardingStep).toHaveBeenCalledWith('about_you', 'not_applicable');
+    // The role row waits for the waivers: a read between them finds no answer, never `true`.
+    expect(setOnboardingStep).not.toHaveBeenCalledWith('profile_type', 'complete');
     expect(getOnboardingStatus).toHaveBeenCalledTimes(1);
 
-    await act(async () => pending.forEach((land) => land()));
+    await act(async () => pending.splice(0).forEach((land) => land()));
+    await waitFor(() => expect(setOnboardingStep).toHaveBeenCalledWith('profile_type', 'complete'));
+    expect(getOnboardingStatus).toHaveBeenCalledTimes(1);
+
+    await act(async () => pending.splice(0).forEach((land) => land()));
     await waitFor(() => expect(getOnboardingStatus).toHaveBeenCalledTimes(2));
   });
 
@@ -366,6 +372,7 @@ describe("useOnboardingState — the role answer is the server's `trains` at onc
 
     expect(client.getQueryData<{ trains: boolean | null }>(QUERY_KEYS.user.onboardingStatus())?.trains).toBe(true);
     expect(setOnboardingStep).not.toHaveBeenCalledWith('parq', 'not_applicable');
+    expect(setOnboardingStep).toHaveBeenCalledWith('profile_type', 'complete');
     expect(result.current.ctx.athleteStepsWaived).toBe(false);
   });
 });

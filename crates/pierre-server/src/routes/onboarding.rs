@@ -44,7 +44,7 @@ use pierre_runtime_context::{resolve_tenant, TenantMode};
 use pierre_services::intake::{self, INTAKE_TOPICS};
 use pierre_services::invitation::STEP_COACH_SEAT;
 use pierre_services::locale::resolve_user_locale;
-use pierre_services::{about_you, athlete_state, onboarding_gate, parq};
+use pierre_services::{about_you, athlete_state, coach_sharing, onboarding_gate, parq};
 
 /// Response body for `GET /api/me/onboarding-status`.
 ///
@@ -84,6 +84,14 @@ pub struct OnboardingStatusResponse {
     /// serialised, `null` included. A client treats `null` as training:
     /// nothing is taken away on a guess.
     pub trains: Option<bool>,
+    /// Whether this person owns their plan (carnet#1864): no human coach
+    /// receives their training in any group ([`coach_sharing::self_coached`]).
+    /// `false` while they share with a group's coach who holds coach access,
+    /// the coach the plan tools let write their plan; `null` when their
+    /// groups could not be read. A client treats `null` as coached: the
+    /// self-coached « Mon plan » shell is never opened on a guess. Says
+    /// nothing of whether they train ([`Self::trains`]).
+    pub self_coached: Option<bool>,
 }
 
 /// A single onboarding step's persisted status, for the client progress model.
@@ -254,6 +262,17 @@ pub async fn handle_self_get(
         .await
         .unwrap_or(false);
 
+    // Best-effort like the rest, never a guess: an unreadable lookup is
+    // unknown, not "nobody coaches them".
+    let self_coached = match coach_sharing::self_coached(&resources.common.repos, auth.user_id).await
+    {
+        Ok(alone) => Some(alone.is_some()),
+        Err(e) => {
+            warn!(user_id = %auth.user_id, error = %e, "onboarding status: coach sharing unreadable");
+            None
+        }
+    };
+
     Ok((
         StatusCode::OK,
         Json(OnboardingStatusResponse {
@@ -266,6 +285,7 @@ pub async fn handle_self_get(
             coaches_others,
             settled_by_invite,
             trains,
+            self_coached,
         }),
     )
         .into_response())

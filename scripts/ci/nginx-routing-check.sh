@@ -68,7 +68,6 @@ BACKEND_PATHS=(
     "GET /.well-known/oauth-authorization-server"
     "GET /.well-known/oauth-protected-resource/a2a"   # the document an A2A 401 names
     "GET /.well-known/agent-card.json"                # A2A
-    "GET /.well-known/apple-app-site-association"     # iOS universal links (carnet#2062)
     "POST /a2a/jsonrpc"                               # A2A JSON-RPC binding (SSE, its own location)
     "POST /a2a/message:send"                          # A2A HTTP+JSON binding
     "POST /a2a/message:stream"                        # SSE, its own location

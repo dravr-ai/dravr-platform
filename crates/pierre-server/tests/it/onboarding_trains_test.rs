@@ -1,5 +1,5 @@
-// ABOUTME: HTTP tests for the `trains` field of GET /api/me/onboarding-status (carnet#2060)
-// ABOUTME: Pins a coach who trains, one who does not, and an unanswered role reading null, never a guess
+// ABOUTME: HTTP tests for the `trains` and `self_coached` fields of GET /api/me/onboarding-status (carnet#2060)
+// ABOUTME: Pins a coach who trains, one who does not, an unanswered role reading null, and who owns their plan
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -8,6 +8,7 @@
 #![allow(missing_docs)]
 
 use crate::common;
+use crate::held_group_invite_test::{athlete, Coach};
 use crate::helpers;
 
 use std::sync::Arc;
@@ -19,8 +20,8 @@ use common::{create_test_server_resources, create_test_user, generate_test_token
 use helpers::axum_test::AxumTestRequest;
 use pierre_mcp_server::routes::onboarding::OnboardingRoutes;
 
-/// A fresh account with the coach role recorded, its onboarding router and
-/// bearer token.
+/// A fresh account with the coach role recorded and no coach access yet (the
+/// pending coach, carnet#1529), its onboarding router and bearer token.
 async fn coach() -> (axum::Router, String) {
     let resources = create_test_server_resources()
         .await
@@ -114,4 +115,73 @@ async fn a_skipped_role_question_reads_null() {
     put_step(&router, &token, "profile_type", "skipped").await;
 
     assert!(status(&router, &token).await["trains"].is_null());
+}
+
+/// Coach access granted (carnet#1521) changes nothing of the answer: whether
+/// a coach trains is their role answer, never their access.
+#[tokio::test]
+async fn a_granted_coach_reads_the_answer_they_gave() {
+    let resources = create_test_server_resources()
+        .await
+        .expect("server resources");
+    let (user_id, user) = create_test_user(&resources.agent.database)
+        .await
+        .expect("test user");
+    let users = &resources.agent.database.repositories().users;
+    users.set_coaches_others(user_id, true).await.unwrap();
+    users.set_manages_roster(user_id, true).await.unwrap();
+    let token = format!("Bearer {}", generate_test_token(&resources, &user).await);
+    let router = OnboardingRoutes::routes(Arc::clone(&resources));
+
+    assert!(status(&router, &token).await["trains"].is_null());
+    put_step(&router, &token, "about_you", "not_applicable").await;
+    put_step(&router, &token, "parq", "not_applicable").await;
+    put_step(&router, &token, "profile_type", "complete").await;
+    assert_eq!(status(&router, &token).await["trains"], false);
+}
+
+/// A coach in no one else's group owns their plan.
+#[tokio::test]
+async fn a_coach_in_no_coached_group_owns_their_plan() {
+    let (router, token) = coach().await;
+    put_step(&router, &token, "profile_type", "complete").await;
+
+    let status = status(&router, &token).await;
+    assert_eq!(status["self_coached"], true, "{status}");
+}
+
+/// A coach who trains in another coach's group, sharing with them, does not
+/// own their plan: that coach writes it.
+#[tokio::test]
+async fn a_coach_whose_plan_another_coach_writes_is_not_self_coached() {
+    let resources = create_test_server_resources()
+        .await
+        .expect("server resources");
+    let repos = &resources.common.repos;
+    let head = Coach::new(&resources, 10).await;
+    assert!(
+        repos
+            .groups
+            .set_group_coach_user(&head.group_id.to_string(), Some(head.id), head.tenant)
+            .await
+            .unwrap(),
+        "test setup bug: the owner was not seated as the group's coach"
+    );
+    let (user, _) = athlete(&resources, "coached-coach").await;
+    repos.users.set_coaches_others(user.id, true).await.unwrap();
+    let token = format!("Bearer {}", generate_test_token(&resources, &user).await);
+    let router = OnboardingRoutes::routes(Arc::clone(&resources));
+    put_step(&router, &token, "profile_type", "complete").await;
+    assert_eq!(status(&router, &token).await["self_coached"], true);
+
+    let invite = head.invite(&resources, None).await;
+    resources
+        .group_service()
+        .join_group(&invite.code, user.id, head.tenant)
+        .await
+        .unwrap();
+
+    let status = status(&router, &token).await;
+    assert_eq!(status["trains"], true, "{status}");
+    assert_eq!(status["self_coached"], false, "{status}");
 }
