@@ -156,6 +156,12 @@ pub const CAPABILITY_RETRY_PROMPT: &str = system::CAPABILITY_RETRY;
 /// write's name and `{{TARGET}}` whose account it writes.
 pub const CLEAN_ROOM_WRITE_PROMPT: &str = system::CLEAN_ROOM_WRITE;
 
+/// How the agent uses the sender's calendars (carnet#2035).
+///
+/// Appended to the calendar message, so only a turn whose sender connected a
+/// calendar carries it; never part of the static prompt every turn pays for.
+pub const CALENDAR_CONTEXT_PROMPT: &str = system::CALENDAR_CONTEXT;
+
 /// Instructs the call that checks a group reply's claims about one peer
 /// against the turn's evidence. `{{EVIDENCE}}`, `{{REPLY}}` and `{{PEER}}` are
 /// filled by the caller; the answer is `{"unsupported": [...]}`.

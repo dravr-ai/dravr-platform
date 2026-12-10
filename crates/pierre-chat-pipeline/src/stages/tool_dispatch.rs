@@ -400,8 +400,8 @@ pub(crate) async fn dispatch_llm_with_tools(
 
     // Stage 12a.2: What Dravr sees of the sender's calendars (carnet#2035),
     // placed like the clock and for its reasons: busy and titled in their own
-    // conversation, busy only in a room, nothing on a coach's seat. Sent only
-    // once the platform contract teaches the calendar block.
+    // conversation, busy only in a room, nothing on a coach's seat. The
+    // message carries its own rules, so a turn without one pays nothing.
     inject_calendar(ctx, input, seat, llm_messages).await;
 
     // Stage 12b: Later-turn activity grounding. On any turn past the first,

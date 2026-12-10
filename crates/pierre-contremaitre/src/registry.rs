@@ -14,8 +14,8 @@ use pierre_core::models::CoachingPersona;
 use super::messaging_strings::DEFAULT_LOCALE;
 use pierre_llm::prompts::{
     get_coaching_persona_prompt, ADVICE_EXTRACTION_PROMPT, AGENT_GENERATION_PROMPT,
-    AGENT_RERANK_PROMPT, CAPABILITY_RETRY_PROMPT, CASUAL_PERSONA_PROMPT, CLAIM_JUDGE_PROMPT,
-    CLEAN_ROOM_WRITE_PROMPT, COACH_PERSONA_PROMPT, CONVERSATION_SUMMARY_PROMPT,
+    AGENT_RERANK_PROMPT, CALENDAR_CONTEXT_PROMPT, CAPABILITY_RETRY_PROMPT, CASUAL_PERSONA_PROMPT,
+    CLAIM_JUDGE_PROMPT, CLEAN_ROOM_WRITE_PROMPT, COACH_PERSONA_PROMPT, CONVERSATION_SUMMARY_PROMPT,
     ENTHUSIAST_PERSONA_PROMPT, INSIGHT_GENERATION_PROMPT, INSIGHT_VALIDATION_PROMPT,
     LANGUAGE_CLASSIFICATION_PROMPT, MCP_SERVER_INSTRUCTIONS_PROMPT, MEMORY_EXTRACTION_PROMPT,
     MESSAGING_CONTEXT_PROMPT, OUTCOME_JUDGE_PROMPT, PEER_CLAIM_VERIFIER_PROMPT,
@@ -128,6 +128,7 @@ const COMPILED_IN_SYSTEM_PROMPTS: &[(&str, &str)] = &[
     ("peer_claim_verifier", PEER_CLAIM_VERIFIER_PROMPT),
     ("capability_retry", CAPABILITY_RETRY_PROMPT),
     ("clean_room_write", CLEAN_ROOM_WRITE_PROMPT),
+    ("calendar_context", CALENDAR_CONTEXT_PROMPT),
 ];
 
 impl PromptRegistry {
@@ -318,6 +319,12 @@ impl PromptRegistry {
     /// fill.
     pub fn clean_room_write_prompt(&self) -> String {
         self.get_system_prompt("clean_room_write")
+    }
+
+    /// Get the rules appended to the calendar message: how the agent uses
+    /// the sender's calendars, sent only on a turn that has one.
+    pub fn calendar_context_prompt(&self) -> String {
+        self.get_system_prompt("calendar_context")
     }
 
     /// Get the instructions the MCP server advertises in `initialize`.
