@@ -81,8 +81,11 @@ struct Held {
     calls: Arc<Mutex<Vec<Call>>>,
     answered: Arc<Mutex<Vec<Value>>>,
     pauses: Arc<Mutex<VecDeque<Pause>>>,
+    delete_pauses: Arc<Mutex<VecDeque<Pause>>>,
     refused_deletes: Arc<Mutex<usize>>,
     refused_creates: Arc<Mutex<usize>>,
+    listed: Arc<Mutex<Vec<(String, String)>>>,
+    refused_lists: Arc<Mutex<usize>>,
 }
 
 /// A local stand-in for Resend's API: records every call and answers as
@@ -93,8 +96,11 @@ struct Resend {
     calls: Arc<Mutex<Vec<Call>>>,
     answered: Arc<Mutex<Vec<Value>>>,
     pauses: Arc<Mutex<VecDeque<Pause>>>,
+    delete_pauses: Arc<Mutex<VecDeque<Pause>>>,
     refused_deletes: Arc<Mutex<usize>>,
     refused_creates: Arc<Mutex<usize>>,
+    listed: Arc<Mutex<Vec<(String, String)>>>,
+    refused_lists: Arc<Mutex<usize>>,
 }
 
 impl Resend {
@@ -103,8 +109,11 @@ impl Resend {
             calls: Arc::new(Mutex::new(Vec::new())),
             answered: Arc::new(Mutex::new(Vec::new())),
             pauses: Arc::new(Mutex::new(VecDeque::new())),
+            delete_pauses: Arc::new(Mutex::new(VecDeque::new())),
             refused_deletes: Arc::new(Mutex::new(0)),
             refused_creates: Arc::new(Mutex::new(0)),
+            listed: Arc::new(Mutex::new(Vec::new())),
+            refused_lists: Arc::new(Mutex::new(0)),
         };
         let app = Router::new().fallback(answer).with_state(held.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -117,9 +126,38 @@ impl Resend {
             calls: held.calls,
             answered: held.answered,
             pauses: held.pauses,
+            delete_pauses: held.delete_pauses,
             refused_deletes: held.refused_deletes,
             refused_creates: held.refused_creates,
+            listed: held.listed,
+            refused_lists: held.refused_lists,
         }
+    }
+
+    /// Hold back the next contact delete, as [`Self::pause_next_create`]
+    /// does a create.
+    fn pause_next_delete(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (reached, arrived) = oneshot::channel();
+        let (release, resume) = oneshot::channel();
+        self.delete_pauses
+            .lock()
+            .unwrap()
+            .push_back(Pause { reached, resume });
+        (arrived, release)
+    }
+
+    /// Refuse the next contact listing with a 400.
+    fn refuse_next_list(&self) {
+        *self.refused_lists.lock().unwrap() += 1;
+    }
+
+    /// Hold a contact `email` in the segment `segment_id`, as `GET /contacts`
+    /// lists it: one the server's own syncs did not write.
+    fn hold_contact(&self, segment_id: &str, email: &str) {
+        self.listed
+            .lock()
+            .unwrap()
+            .push((segment_id.to_owned(), email.to_owned()));
     }
 
     /// Refuse the next contact delete with a 400, as Resend refuses a call
@@ -203,6 +241,13 @@ async fn answer(State(held): State<Held>, method: Method, uri: Uri, body: Bytes)
         }
     }
     if method == Method::DELETE {
+        let pause = held.delete_pauses.lock().unwrap().pop_front();
+        if let Some(pause) = pause {
+            let _ = pause.reached.send(());
+            let _ = pause.resume.await;
+        }
+    }
+    if method == Method::DELETE {
         let mut refused = held.refused_deletes.lock().unwrap();
         if *refused > 0 {
             *refused -= 1;
@@ -212,6 +257,34 @@ async fn answer(State(held): State<Held>, method: Method, uri: Uri, body: Bytes)
             )
                 .into_response();
         }
+    }
+    if method == Method::GET && path == "/contacts" {
+        let mut refused = held.refused_lists.lock().unwrap();
+        if *refused > 0 {
+            *refused -= 1;
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "name": "validation_error", "message": "refused" })),
+            )
+                .into_response();
+        }
+        drop(refused);
+        let segment = uri.query().and_then(|query| {
+            query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("segment_id="))
+                .map(str::to_owned)
+        });
+        let data: Vec<Value> = held
+            .listed
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(listed_in, _)| segment.as_deref().is_none_or(|segment| segment == listed_in))
+            .enumerate()
+            .map(|(at, (_, email))| json!({ "id": format!("l_{at}"), "email": email, "unsubscribed": false }))
+            .collect();
+        return Json(json!({ "object": "list", "has_more": false, "data": data })).into_response();
     }
     Json(match (method, path.as_str()) {
         (Method::DELETE, _) => json!({ "object": "contact", "contact": "c_1", "deleted": true }),
@@ -1921,5 +1994,191 @@ async fn a_refused_create_is_written_again() {
         creates[1],
         calls.len() - 1,
         "bug: something after the second create left the reader with no contact: {calls:?}"
+    );
+}
+
+/// The repair deletes a contact in a language segment that no account owns,
+/// left by an account deletion whose Resend delete failed. A contact whose
+/// account exists, whatever the case of its address, is kept in line with
+/// that account's choice instead, and each account is written once
+/// (carnet#2054).
+#[tokio::test]
+async fn the_repair_deletes_a_contact_no_account_owns() {
+    let resend = Resend::start().await;
+    let resources = create_test_server_resources_with_config(email_config(&resend))
+        .await
+        .unwrap();
+    let router = WhatsNewRoutes::routes(Arc::clone(&resources));
+    let ana = reader(&resources, "ana@sweep.test").await;
+    choose(&router, &ana, "weekly").await;
+    let bob = reader(&resources, "bob@sweep.test").await;
+    resend.clear();
+    resend.hold_contact("seg_fr", "ghost@sweep.test");
+    resend.hold_contact("seg_en", "ANA@sweep.test");
+    resend.hold_contact("seg_fr", "bob@sweep.test");
+    resend.hold_contact("seg_other", "elsewhere@sweep.test");
+
+    let contacts = ProductUpdateContacts::from_config(&resources.common.config).unwrap();
+    let repair = contacts.repair(&resources.common.repos).await.unwrap();
+
+    assert_eq!(
+        (repair.orphans_removed, repair.failed),
+        (1, 0),
+        "bug: the repair did not delete exactly the contact no account owns: {repair:?}"
+    );
+    assert_eq!(
+        (repair.subscribed, repair.removed),
+        (1, 1),
+        "bug: an account a listed contact names was not synced, or was synced twice: {repair:?}"
+    );
+    let deleted: Vec<String> = resend
+        .calls_to("DELETE", "/contacts/")
+        .into_iter()
+        .map(|call| call.path)
+        .collect();
+    assert!(
+        deleted
+            .iter()
+            .any(|path| path.ends_with("ghost@sweep.test")),
+        "bug: the contact of a deleted account was left at Resend: {deleted:?}"
+    );
+    assert!(
+        deleted.iter().any(|path| path.ends_with(&bob.email)),
+        "bug: the contact of an account whose email is off was left at Resend: {deleted:?}"
+    );
+    assert_eq!(
+        deleted
+            .iter()
+            .filter(|path| path.to_lowercase().ends_with(&ana.email))
+            .count(),
+        1,
+        "bug: a reader's contact was deleted again, taken for an orphan because of its case: {deleted:?}"
+    );
+    assert!(
+        !deleted
+            .iter()
+            .any(|path| path.ends_with("elsewhere@sweep.test")),
+        "bug: the repair deleted a contact outside What's New's segments: {deleted:?}"
+    );
+    assert_eq!(
+        resend.calls_to("POST", "/contacts").len(),
+        1,
+        "bug: the weekly reader's contact was written more than once"
+    );
+}
+
+/// A segment Resend will not list is counted as a failure, so the repair
+/// script exits 1, and the other segment is still swept.
+#[tokio::test]
+async fn a_segment_resend_will_not_list_fails_the_repair() {
+    let resend = Resend::start().await;
+    let mut config = email_config(&resend);
+    config
+        .product_updates_email
+        .segments
+        .insert("de".to_owned(), "seg_refused".to_owned());
+    let resources = create_test_server_resources_with_config(config)
+        .await
+        .unwrap();
+    resend.refuse_next_list();
+    resend.hold_contact("seg_fr", "ghost@sweep.test");
+
+    let contacts = ProductUpdateContacts::from_config(&resources.common.config).unwrap();
+    let repair = contacts.repair(&resources.common.repos).await.unwrap();
+
+    assert_eq!(
+        (repair.failed, repair.orphans_removed),
+        (1, 1),
+        "bug: a segment that could not be read went unreported, or stopped the sweep: {repair:?}"
+    );
+}
+
+/// An orphan delete Resend refuses is counted as a failure: the deleted
+/// person's contact is still at Resend, so the repair script exits 1.
+#[tokio::test]
+async fn a_refused_orphan_delete_fails_the_repair() {
+    let resend = Resend::start().await;
+    let resources = create_test_server_resources_with_config(email_config(&resend))
+        .await
+        .unwrap();
+    resend.hold_contact("seg_fr", "ghost@sweep.test");
+    resend.refuse_next_delete();
+
+    let contacts = ProductUpdateContacts::from_config(&resources.common.config).unwrap();
+    let repair = contacts.repair(&resources.common.repos).await.unwrap();
+
+    assert_eq!(
+        (repair.failed, repair.orphans_removed),
+        (1, 0),
+        "bug: an orphan Resend kept was not reported as a failure: {repair:?}"
+    );
+}
+
+/// An orphan is deleted by its address as Resend lists it, capitals kept:
+/// a delete by another spelling may match no contact and still pass for one.
+#[tokio::test]
+async fn an_orphan_is_deleted_by_the_address_resend_holds() {
+    let resend = Resend::start().await;
+    let resources = create_test_server_resources_with_config(email_config(&resend))
+        .await
+        .unwrap();
+    resend.hold_contact("seg_fr", "Ghost@Sweep.test");
+
+    let contacts = ProductUpdateContacts::from_config(&resources.common.config).unwrap();
+    let repair = contacts.repair(&resources.common.repos).await.unwrap();
+
+    assert_eq!(
+        (repair.orphans_removed, repair.failed),
+        (1, 0),
+        "bug: the orphan was not deleted: {repair:?}"
+    );
+    let deleted: Vec<String> = resend
+        .calls_to("DELETE", "/contacts/")
+        .into_iter()
+        .map(|call| call.path)
+        .collect();
+    assert!(
+        deleted
+            .iter()
+            .any(|path| path.ends_with("Ghost@Sweep.test")),
+        "bug: the orphan was deleted under another spelling than Resend holds: {deleted:?}"
+    );
+}
+
+/// An account signed up with an orphan's address while the repair deleted
+/// that contact is synced right after: its own contact, written in that
+/// window, is never left deleted.
+#[tokio::test]
+async fn an_account_that_appears_during_an_orphan_delete_keeps_its_contact() {
+    let resend = Resend::start().await;
+    let resources = create_test_server_resources_with_config(email_config(&resend))
+        .await
+        .unwrap();
+    let router = WhatsNewRoutes::routes(Arc::clone(&resources));
+    resend.hold_contact("seg_fr", "late@sweep.test");
+    let (arrived, release) = resend.pause_next_delete();
+
+    let contacts = ProductUpdateContacts::from_config(&resources.common.config).unwrap();
+    let repairing = {
+        let repos = Arc::clone(&resources.common.repos);
+        tokio::spawn(async move { contacts.repair(&repos).await })
+    };
+    reached(arrived).await;
+    let late = reader(&resources, "late@sweep.test").await;
+    choose(&router, &late, "weekly").await;
+    resend.clear();
+    release.send(()).unwrap();
+    let repair = repairing.await.unwrap().unwrap();
+
+    assert_eq!(
+        (repair.orphans_removed, repair.subscribed, repair.failed),
+        (1, 1, 0),
+        "bug: the account that appeared during the delete was not synced: {repair:?}"
+    );
+    let calls = resend.calls();
+    let last = calls.last().expect("the repair called Resend");
+    assert!(
+        last.method == "POST" && last.path == "/contacts",
+        "bug: the new account's contact was left deleted: {calls:?}"
     );
 }

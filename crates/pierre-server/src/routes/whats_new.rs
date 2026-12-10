@@ -41,8 +41,9 @@
 //!   broadcast id), and counts who the notice would reach.
 //! - `GET /admin/whats-new/posts?cursor=&limit=` — every post, newest first.
 //! - `POST /admin/whats-new/contacts/sync` — bring every Resend contact in
-//!   line with its person's choice; answers `{ "subscribed", "removed",
-//!   "not_held", "failed" }`.
+//!   line with its person's choice, and delete every contact in a language
+//!   segment that no account owns; answers `{ "subscribed", "removed",
+//!   "not_held", "orphans_removed", "failed" }`.
 //!
 //! And Resend's webhook, `POST /webhooks/resend` (`resend_webhook`): an
 //! unsubscribe through an email's link turns that person's email off.
@@ -74,7 +75,9 @@ use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_routes_admin::auth::middleware::admin_auth_middleware;
 use pierre_routes_admin::auth::service::AdminAuthService;
 use pierre_runtime_context::{require_tenant, resolve_tenant, TenantMode};
-use pierre_services::product_update_contacts::{sync_contact, ContactSync, ProductUpdateContacts};
+use pierre_services::product_update_contacts::{
+    sync_contact, ContactRepair, ProductUpdateContacts,
+};
 use pierre_services::whats_new_email::{OutgoingPost, PlannedBroadcast, WhatsNewMailer};
 use pierre_services::whats_new_notice::{NoticeAudience, NoticeReach};
 use pierre_tool_runtime::tool_access::is_human_coach;
@@ -722,26 +725,9 @@ fn audience_unreached(audience: &NoticeAudience) -> NoticeReach {
     }
 }
 
-/// How many contacts per page the repair reads.
-const REPAIR_PAGE: i64 = 200;
-
-/// Body of the answer to `POST /admin/whats-new/contacts/sync`.
-#[derive(Debug, Default, Serialize)]
-struct ContactRepair {
-    /// Contacts now subscribed in their segment.
-    subscribed: usize,
-    /// Contacts deleted, since their person's email is off.
-    removed: usize,
-    /// People Resend holds no contact of, or whose account is gone.
-    not_held: usize,
-    /// Syncs Resend refused; each is logged with its user id.
-    failed: usize,
-}
-
 /// `POST /admin/whats-new/contacts/sync`: bring every contact in line with
-/// its person's choice. Every person who chose an email is synced, and every
-/// person whose email is off after they chose one, whose contact Resend may
-/// still hold.
+/// its person's choice, and delete every contact in a language segment that
+/// no account owns ([`ProductUpdateContacts::repair`]).
 ///
 /// # Errors
 /// 403 for a token that may not manage What's New; 400 when this server
@@ -765,40 +751,7 @@ async fn sync_contacts(
                 "What's New email is not configured on this server; missing RESEND_API_KEY, RESEND_PRODUCT_UPDATES_SEGMENTS or RESEND_PRODUCT_UPDATES_WEEKLY_TOPIC",
             )
         })?;
-    let repos = &resources.common.repos;
-    let mut repair = ContactRepair::default();
-    for opted_in in [true, false] {
-        let mut after = None;
-        loop {
-            let page = if opted_in {
-                repos
-                    .product_updates
-                    .list_opted_in(after, REPAIR_PAGE)
-                    .await?
-            } else {
-                repos
-                    .product_updates
-                    .list_opted_out_once_in(after, REPAIR_PAGE)
-                    .await?
-            };
-            let Some(last) = page.last().copied() else {
-                break;
-            };
-            for user_id in page {
-                match contacts.sync(repos, user_id).await {
-                    Ok(ContactSync::Subscribed { .. }) => repair.subscribed += 1,
-                    Ok(ContactSync::Removed) => repair.removed += 1,
-                    Ok(ContactSync::NotHeld | ContactSync::NoAccount) => repair.not_held += 1,
-                    Err(e) => {
-                        warn!(user_id = %user_id, error = %e, "What's New contact repair: sync failed");
-                        repair.failed += 1;
-                    }
-                }
-            }
-            after = Some(last);
-        }
-    }
-    Ok(Json(repair))
+    Ok(Json(contacts.repair(&resources.common.repos).await?))
 }
 
 /// `GET /admin/whats-new/posts`.

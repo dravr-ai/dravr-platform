@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { run, syncContacts } from "./sync-contacts";
 
 const auth = { server: "https://example.test/", token: "secret-token" };
-const repair = { subscribed: 3, removed: 1, not_held: 2, failed: 0 };
+const repair = { subscribed: 3, removed: 1, not_held: 2, orphans_removed: 4, failed: 0 };
 
 describe("contact repair", () => {
   test("posts with a bearer to /admin/whats-new/contacts/sync and returns the counts", async () => {
@@ -33,6 +33,6 @@ describe("contact repair", () => {
     const reply = (body: unknown) => (async () => new Response(JSON.stringify(body))) as unknown as typeof fetch;
     expect(await run({ auth, fetchImpl: reply(repair), log: (s) => lines.push(s) })).toBe(0);
     expect(await run({ auth, fetchImpl: reply({ ...repair, failed: 1 }), log: (s) => lines.push(s) })).toBe(1);
-    expect(lines[0]).toContain("3 subscribed, 1 removed, 2 not held, 0 failed");
+    expect(lines[0]).toContain("3 subscribed, 1 removed, 2 not held, 4 without an account removed, 0 failed");
   });
 });

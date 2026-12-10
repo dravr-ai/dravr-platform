@@ -9,6 +9,7 @@ export interface ContactRepair {
   subscribed: number;
   removed: number;
   not_held: number;
+  orphans_removed: number;
   failed: number;
 }
 
@@ -34,7 +35,7 @@ export async function run(deps: { fetchImpl?: typeof fetch; auth?: Auth; log?: (
   const log = deps.log ?? console.log;
   const auth = deps.auth ?? resolveAuth();
   const repair = await syncContacts(auth, deps.fetchImpl);
-  log(`contacts synced on ${auth.server}: ${repair.subscribed} subscribed, ${repair.removed} removed, ${repair.not_held} not held, ${repair.failed} failed`);
+  log(`contacts synced on ${auth.server}: ${repair.subscribed} subscribed, ${repair.removed} removed, ${repair.not_held} not held, ${repair.orphans_removed} without an account removed, ${repair.failed} failed`);
   return repair.failed > 0 ? 1 : 0;
 }
 

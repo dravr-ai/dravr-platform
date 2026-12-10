@@ -36,14 +36,17 @@
 //! [`ProductUpdateContacts::forget`] after an account deletion. Both are
 //! best effort: the choice is stored whatever Resend answers, and a failure
 //! is logged with the user id alone. `POST /admin/whats-new/contacts/sync`
-//! repairs what a failed sync left behind, for every account that still
-//! exists.
+//! runs [`ProductUpdateContacts::repair`]: it syncs every account that chose
+//! an email, then lists the contacts Resend holds in the language segments
+//! and deletes each one no account owns (an account deleted while Resend
+//! refused the delete), so a contact the database lost track of is repaired
+//! too (carnet#2054).
 //!
 //! The webhook that reports an unsubscribe or a weekly topic opt-out syncs
 //! too once it has stored the narrower choice; Resend reports the sync as
 //! `contact.deleted` and `contact.created`, which the webhook ignores.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
 use dravr_tronc::notifications::{
@@ -54,6 +57,7 @@ use pierre_core::errors::{AppError, AppResult};
 use pierre_core::http_client::api_inner_client;
 use pierre_core::models::{ProductUpdateEmailFrequency, ProductUpdateLocaleGroup, TenantId, User};
 use pierre_database::RepositoryRegistry;
+use serde::Serialize;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -78,6 +82,39 @@ pub enum ContactSync {
     NotHeld,
     /// The account is gone: nothing to do.
     NoAccount,
+}
+
+/// How many accounts the repair reads from the database at a time.
+const REPAIR_PAGE: i64 = 200;
+
+/// What [`ProductUpdateContacts::repair`] did, one count per outcome.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+pub struct ContactRepair {
+    /// Contacts now subscribed in their segment.
+    pub subscribed: usize,
+    /// Contacts deleted, since their person's email is off.
+    pub removed: usize,
+    /// People Resend holds no contact of, or whose account is gone.
+    pub not_held: usize,
+    /// Contacts in a language segment that no account owns, deleted.
+    pub orphans_removed: usize,
+    /// Syncs, deletes or segment reads Resend refused; each is logged.
+    pub failed: usize,
+}
+
+impl ContactRepair {
+    /// Count the outcome of one sync of `user_id`.
+    fn count(&mut self, user_id: Uuid, outcome: AppResult<ContactSync>) {
+        match outcome {
+            Ok(ContactSync::Subscribed { .. }) => self.subscribed += 1,
+            Ok(ContactSync::Removed) => self.removed += 1,
+            Ok(ContactSync::NotHeld | ContactSync::NoAccount) => self.not_held += 1,
+            Err(e) => {
+                warn!(user_id = %user_id, error = %e, "What's New contact repair: sync failed");
+                self.failed += 1;
+            }
+        }
+    }
 }
 
 /// Each person's Resend contact, kept in line with their choice.
@@ -264,6 +301,119 @@ impl ProductUpdateContacts {
         })
     }
 
+    /// Bring every contact in line with its person's choice.
+    ///
+    /// Every person who chose an email is synced, and every person whose
+    /// email is off after they chose one, whose contact Resend may still
+    /// hold. Then every contact Resend holds in a language segment is read:
+    /// one no account owns is deleted, and one whose account the first pass
+    /// did not reach is synced.
+    ///
+    /// # Errors
+    /// A database error when a page of choices cannot be read. A failure of
+    /// one contact, or of one segment's listing, is counted and logged.
+    pub async fn repair(&self, repos: &RepositoryRegistry) -> AppResult<ContactRepair> {
+        let mut repair = ContactRepair::default();
+        let mut synced = HashSet::new();
+        for opted_in in [true, false] {
+            let mut after = None;
+            loop {
+                let page = if opted_in {
+                    repos
+                        .product_updates
+                        .list_opted_in(after, REPAIR_PAGE)
+                        .await?
+                } else {
+                    repos
+                        .product_updates
+                        .list_opted_out_once_in(after, REPAIR_PAGE)
+                        .await?
+                };
+                let Some(last) = page.last().copied() else {
+                    break;
+                };
+                for user_id in page {
+                    repair.count(user_id, self.sync(repos, user_id).await);
+                    synced.insert(user_id);
+                }
+                after = Some(last);
+            }
+        }
+        self.sweep_segments(repos, &mut synced, &mut repair).await;
+        Ok(repair)
+    }
+
+    /// Read every contact Resend holds in the language segments: delete each
+    /// one no account owns, and sync each account not in `synced`.
+    async fn sweep_segments(
+        &self,
+        repos: &RepositoryRegistry,
+        synced: &mut HashSet<Uuid>,
+        repair: &mut ContactRepair,
+    ) {
+        let mut seen = HashSet::new();
+        for (group, segment_id) in &self.segments {
+            let listed = match self.client.list_contacts(Some(segment_id)).await {
+                Ok(listed) => listed,
+                Err(e) => {
+                    warn!(segment = %group, error = %refused("list the segment's contacts", &e), "What's New contact repair: segment not read");
+                    repair.failed += 1;
+                    continue;
+                }
+            };
+            for contact in listed {
+                // Deleted by the address as Resend holds it: another spelling
+                // may match no contact, and `forget` takes that 404 for gone.
+                if seen.insert(contact.email.clone()) {
+                    self.sweep_contact(repos, &contact.email, synced, repair)
+                        .await;
+                }
+            }
+        }
+    }
+
+    /// Repair the contact `email`, spelled as Resend holds it: sync its
+    /// account, found case aside, or delete it when no account owns it.
+    async fn sweep_contact(
+        &self,
+        repos: &RepositoryRegistry,
+        email: &str,
+        synced: &mut HashSet<Uuid>,
+        repair: &mut ContactRepair,
+    ) {
+        match read_owner(repos, email, repair).await {
+            Owner::Account(user_id) => {
+                if synced.insert(user_id) {
+                    repair.count(user_id, self.sync(repos, user_id).await);
+                }
+            }
+            Owner::NoAccount => self.remove_orphan(repos, email, synced, repair).await,
+            Owner::Unread => {}
+        }
+    }
+
+    /// Delete the contact `email`, which no account owns, then sync the
+    /// account that signed up with that address meanwhile, if one did: its
+    /// own sync may have written the contact just deleted.
+    async fn remove_orphan(
+        &self,
+        repos: &RepositoryRegistry,
+        email: &str,
+        synced: &mut HashSet<Uuid>,
+        repair: &mut ContactRepair,
+    ) {
+        if let Err(e) = self.forget(email).await {
+            warn!(error = %e, "What's New contact repair: a contact no account owns could not be deleted");
+            repair.failed += 1;
+            return;
+        }
+        repair.orphans_removed += 1;
+        if let Owner::Account(user_id) = read_owner(repos, email, repair).await {
+            synced.insert(user_id);
+            repair.count(user_id, self.sync(repos, user_id).await);
+        }
+    }
+
     /// Delete the contact `email`, if Resend holds one.
     ///
     /// # Errors
@@ -273,6 +423,30 @@ impl ProductUpdateContacts {
             Ok(_) => Ok(()),
             Err(e) if is_not_found(&e) => Ok(()),
             Err(e) => Err(refused("delete the contact", &e)),
+        }
+    }
+}
+
+/// Who owns a contact's address.
+enum Owner {
+    /// The account with that address.
+    Account(Uuid),
+    /// No account has that address.
+    NoAccount,
+    /// The accounts could not be read; counted as a failure of the repair.
+    Unread,
+}
+
+/// The owner of the address `email`. A read that fails is counted and
+/// logged as a failure of the repair.
+async fn read_owner(repos: &RepositoryRegistry, email: &str, repair: &mut ContactRepair) -> Owner {
+    match repos.users.get_by_email(email).await {
+        Ok(Some(user)) => Owner::Account(user.id),
+        Ok(None) => Owner::NoAccount,
+        Err(e) => {
+            warn!(error = %e, "What's New contact repair: the owner of a contact could not be read");
+            repair.failed += 1;
+            Owner::Unread
         }
     }
 }
