@@ -515,6 +515,7 @@ hosted.success.dataAvailable
 hosted.success.dataAvailableGeneric
 hosted.success.heading
 hosted.success.headingGeneric
+hosted.success.openChat
 hosted.success.pageTitle
 hosted.success.returnToChat
 humanCoach.access.declinedBody

@@ -3073,6 +3073,7 @@
       "dataAvailable": "Your {0} data is now available in Dravr.",
       "dataAvailableGeneric": "Your data is now available in Dravr.",
       "returnToChat": "You can return to {0} to continue chatting with your agent.",
+      "openChat": "Back to {0}",
       "autoClose": "This window will close automatically."
     },
     "error": {
