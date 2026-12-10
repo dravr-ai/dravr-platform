@@ -18,24 +18,35 @@
 //! provider never goes into it: Strava API Policy §5.16 bars passing Strava
 //! data on to a third party, and the calendar is one.
 //!
+//! A session another source shows done reaches the agent through
+//! `get_planned_workouts`' `done_elsewhere` ([`crate::done_elsewhere`],
+//! carnet#2069), so it can offer the list and record each once the coach
+//! confirms. That is only the "done that day" signal: the record still
+//! carries no figure from the source that recorded it.
+//!
 //! The target is checked on the calendar before anything is written: a
 //! session planned on that day under that id, not already paired, not in the
-//! future. The same session recorded again updates the activity it wrote.
+//! future, and no activity of its sport on its day that the calendar left
+//! unpaired, which would be the session itself and a record a second copy of
+//! it (carnet#2069). The same session recorded again updates the activity it
+//! wrote.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use dravr_barrage::Stream;
-use dravr_tronc::dates::CivilDate;
+use dravr_tronc::dates::{civil_clock, CivilDate, Zone};
 use dravr_tronc::mcp::schema::{Tool, ToolResponse};
 use dravr_tronc::mcp::tool::{McpTool, ToolCapabilities, ToolContext};
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::CompletedSession;
+use pierre_core::models::{Activity, CalendarKey, CompletedSession, SportType};
 use pierre_core::untrusted::{self, ACTIVITY_NAME_MAX_CHARS};
 use pierre_mcp_schema::PropertySchema;
 use pierre_memory::training_plans::parse_plan_date;
+use pierre_providers::core::ActivityQueryParams;
 use pierre_services::athlete_clock;
+use pierre_services::missed_sessions;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -49,6 +60,7 @@ use crate::conversions::{
     answers_with, object_schema, ok_typed, tool_definition, tool_result_to_response,
 };
 use crate::runtime::ToolRuntime;
+use crate::session_days;
 use crate::tool_data::{ToolData, WriteKind};
 
 /// The tool's name, as the registry and its replies carry it.
@@ -59,6 +71,10 @@ const MAX_DURATION_MINUTES: u32 = 24 * 60;
 
 /// The longest note a record carries, in characters.
 const MAX_NOTES_CHARS: usize = 4_000;
+
+/// The most activities the calendar is asked for around the session's day:
+/// several days of several sessions.
+const DAY_ACTIVITY_LIMIT: usize = 50;
 
 /// What `record_session_done` answers.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -140,7 +156,8 @@ impl McpTool<dyn ToolRuntime> for RecordSessionDoneTool {
             "record_session_done",
             "Record a past planned session as done on the athlete's calendar when nothing there \
              paired it: a manual activity holding only what a person stated, with no figures \
-             taken from another app.",
+             taken from another app, and the planned duration when none is stated. The sessions \
+             another source shows done are listed in get_planned_workouts' done_elsewhere.",
             schema,
             annotations(
                 "Record session as done",
@@ -229,6 +246,35 @@ impl McpTool<dyn ToolRuntime> for RecordSessionDoneTool {
                         ),
                     ));
                 }
+                // An activity of its sport the calendar holds on its day and
+                // left unpaired is the session itself: a record would put a
+                // second one beside it. One the calendar paired with another
+                // session that day is that session's.
+                let paired: Vec<&str> = calendar
+                    .planned
+                    .iter()
+                    .filter_map(|workout| workout.completed_activity_id())
+                    .collect();
+                let zone =
+                    athlete_clock::athlete_zone(context.resources.repos(), scope.user_id).await;
+                let held = provider
+                    .get_activities_with_params(&around(stated.date)?)
+                    .await;
+                let held = scope.reacting(&context, provider.as_ref(), held).await?;
+                if held.iter().any(|activity| {
+                    !paired.contains(&activity.id())
+                        && recorded_on(activity, stated.date, planned.sport_type(), &zone)
+                }) {
+                    return Ok(refusal(
+                        "activity_on_calendar",
+                        &format!(
+                            "The calendar already holds an activity of \u{ab} {title} \u{bb}'s \
+                             sport on {}, not paired with it: pair that activity with the \
+                             session on the calendar rather than record a second one.",
+                            stated.date
+                        ),
+                    ));
+                }
                 // The planned duration stands, to the second, when nobody
                 // stated one, within the same day a stated one is held to.
                 let planned_seconds = planned
@@ -281,6 +327,36 @@ impl McpTool<dyn ToolRuntime> for RecordSessionDoneTool {
         .await;
         tool_result_to_response(result)
     }
+}
+
+/// The activities query around `date` wherever the athlete lives
+/// ([`session_days::utc_window`]).
+///
+/// # Errors
+///
+/// Returns an internal error for a day with no midnight in UTC.
+fn around(date: CivilDate) -> AppResult<ActivityQueryParams> {
+    let (after, before) = session_days::utc_window((date, date))?;
+    Ok(ActivityQueryParams {
+        limit: Some(DAY_ACTIVITY_LIMIT),
+        offset: None,
+        before: Some(before.epoch_seconds()),
+        after: Some(after.epoch_seconds()),
+    })
+}
+
+/// Whether `activity` is a recording of `sport` on the athlete's `date`.
+///
+/// Dravr's own records (their key stands as their source) are statements,
+/// never recordings: one of another session that day leaves this one free,
+/// and one of this session is the activity a record updates.
+fn recorded_on(activity: &Activity, date: CivilDate, sport: &SportType, zone: &Zone) -> bool {
+    let statement = activity
+        .source()
+        .is_some_and(|source| source.starts_with(CalendarKey::DONE_PREFIX));
+    !statement
+        && civil_clock::local_date(activity.start_date(), zone) == date
+        && missed_sessions::same_sport(activity.sport_type(), sport)
 }
 
 /// A string property described by `description`.

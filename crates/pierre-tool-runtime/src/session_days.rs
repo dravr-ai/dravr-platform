@@ -8,14 +8,16 @@
 //!
 //! The activity read both break checks rest on: the coach's roster check
 //! ([`crate::missed_session_check`]) and the athlete's own unusual-break
-//! routine ([`crate::own_break_check`]). It takes the athlete, their tenant,
-//! their zone and a window, and nothing of who asks: whether the read may
-//! happen at all is each caller's own gate.
+//! routine ([`crate::own_break_check`]), and the sessions a planned read
+//! finds done on another source ([`crate::done_elsewhere`]). It takes the
+//! athlete, their tenant, their zone and a window, and nothing of who asks:
+//! whether the read may happen at all is each caller's own gate.
 //!
 //! The scoring is dravr-cageux's
 //! [`training_gap`]: this module reads the days and hands them over, and
 //! never re-derives the rule.
 
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use dravr_cageux::training_gap::{training_gap, TrainingGap};
@@ -71,15 +73,55 @@ async fn recorded_activities(
 /// only leave unmatched takes it as it is.
 pub(crate) async fn read_activities(
     resources: &Arc<dyn ToolRuntime>,
+    who: (Uuid, TenantId),
+    zone: &Zone,
+    window: (CivilDate, CivilDate),
+    limit: i64,
+) -> AppResult<ActivityRead> {
+    let read = read_held_activities(resources, who, zone, window, limit).await?;
+    Ok(ActivityRead {
+        activities: read
+            .activities
+            .into_iter()
+            .map(|held| held.activity)
+            .collect(),
+        complete: read.complete,
+    })
+}
+
+/// One workout the athlete recorded, every source's recordings of it
+/// merged, with the services that hold a recording of it.
+pub(crate) struct HeldActivity {
+    /// The workout, on the athlete's own calendar day.
+    pub(crate) activity: DoneActivity,
+    /// The backend of each recording merged into it (`strava`,
+    /// `intervals_icu`), each once.
+    pub(crate) held_by: BTreeSet<String>,
+}
+
+/// [`ActivityRead`], each workout with the services holding it.
+pub(crate) struct HeldRead {
+    /// One per workout, every source's recordings of it merged.
+    pub(crate) activities: Vec<HeldActivity>,
+    /// No gate held any back and the read did not stop at its limit.
+    pub(crate) complete: bool,
+}
+
+/// The athlete's recorded activities over `[first, last]`, a day either side,
+/// whatever the gates in force let through, each with the services that hold
+/// a recording of it.
+///
+/// # Errors
+///
+/// Returns the repository error from the activity read.
+pub(crate) async fn read_held_activities(
+    resources: &Arc<dyn ToolRuntime>,
     (athlete, tenant): (Uuid, TenantId),
     zone: &Zone,
     (first, last): (CivilDate, CivilDate),
     limit: i64,
-) -> AppResult<ActivityRead> {
-    // A day either side of the window, in UTC: the zone moves the edges by
-    // less than a day, and the days are read back in the athlete's zone.
-    let start = midnight_utc(first.checked_sub_days(1).unwrap_or(first))?;
-    let end = midnight_utc(last.checked_add_days(2).unwrap_or(last))?;
+) -> AppResult<HeldRead> {
+    let (start, end) = utc_window((first, last))?;
     let rows = resources
         .repos()
         .activity_cache
@@ -90,15 +132,45 @@ pub(crate) async fn read_activities(
     let terms = resources.provider_registry();
     let kept = ai_scope::filter_activities(terms.as_ref(), rows);
     let complete = !cut && kept.len() == read;
-    let (sessions, _) = deduplication::merge_duplicates(kept, &DedupConfig::from_env());
-    Ok(ActivityRead {
-        activities: sessions
-            .iter()
-            .map(|activity| DoneActivity {
-                date: civil_clock::local_date(activity.start_date(), zone),
-                sport: activity.sport_type().clone(),
-            })
-            .collect(),
+    let mut backend_of: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for row in &kept {
+        backend_of
+            .entry(row.id().to_owned())
+            .or_default()
+            .insert(row.provider().to_owned());
+    }
+    let (sessions, report) = deduplication::merge_duplicates(kept, &DedupConfig::from_env());
+    let members: HashMap<&str, &[String]> = report
+        .groups
+        .iter()
+        .map(|group| (group.canonical_id.as_str(), group.fragment_ids.as_slice()))
+        .collect();
+    let activities: Vec<HeldActivity> = sessions
+        .iter()
+        .map(|session| {
+            // A merged workout keeps its canonical recording's id; one that
+            // merged nothing is its own row.
+            let held_by: BTreeSet<String> = members.get(session.id()).map_or_else(
+                || backend_of.get(session.id()).cloned().unwrap_or_default(),
+                |ids| {
+                    ids.iter()
+                        .filter_map(|id| backend_of.get(id))
+                        .flatten()
+                        .cloned()
+                        .collect()
+                },
+            );
+            HeldActivity {
+                activity: DoneActivity {
+                    date: civil_clock::local_date(session.start_date(), zone),
+                    sport: session.sport_type().clone(),
+                },
+                held_by,
+            }
+        })
+        .collect();
+    Ok(HeldRead {
+        activities,
         complete,
     })
 }
@@ -133,6 +205,22 @@ pub(crate) async fn score_breaks(
     };
     let days: Vec<CivilDate> = activities.iter().map(|activity| activity.date).collect();
     Ok(Some(training_gap(&days, today, &rule)))
+}
+
+/// The instants that hold every activity of the athlete's days `[first, last]`
+/// wherever they live: midnight UTC the day before `first` to midnight UTC
+/// two days after `last`. The zone moves a day's edges by less than a day,
+/// and the activities are read back on the athlete's own days.
+///
+/// # Errors
+///
+/// Returns an internal error for a day with no midnight in UTC.
+pub(crate) fn utc_window(
+    (first, last): (CivilDate, CivilDate),
+) -> AppResult<(Timestamp, Timestamp)> {
+    let start = midnight_utc(first.checked_sub_days(1).unwrap_or(first))?;
+    let end = midnight_utc(last.checked_add_days(2).unwrap_or(last))?;
+    Ok((start, end))
 }
 
 /// The instant `date` begins in UTC.

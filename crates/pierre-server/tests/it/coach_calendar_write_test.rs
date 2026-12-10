@@ -3022,3 +3022,125 @@ async fn a_record_is_refused_by_name_before_anything_is_written() {
         w.api.hits()
     );
 }
+
+/// The coach's ride on `date`, event 501, an hour long, on the athlete's
+/// calendar.
+fn ride_on(date: CivilDate) -> Value {
+    json!({ "id": 501, "category": "WORKOUT", "name": "Sortie tempo", "type": "Ride",
+            "start_date_local": format!("{date}T00:00:00"), "moving_time": 3600 })
+}
+
+/// An activity of intervals.icu `kind` on the athlete's calendar, `paired`
+/// with a planned event or not, started at noon UTC on `day`: the same day
+/// wherever the athlete lives. `key` is the external id Dravr's records
+/// carry.
+fn calendar_activity(
+    id: &str,
+    kind: &str,
+    day: CivilDate,
+    paired: Option<u64>,
+    key: Option<&str>,
+) -> Value {
+    json!({ "id": id, "type": kind, "name": "Session",
+            "start_date": format!("{day}T12:00:00Z"), "start_date_local": format!("{day}T12:00:00"),
+            "moving_time": 3600, "elapsed_time": 3600, "paired_event_id": paired,
+            "external_id": key })
+}
+
+#[tokio::test]
+async fn a_session_the_calendar_holds_unpaired_is_never_recorded_a_second_time() {
+    let w = World::new().await;
+    w.athlete("Alex Athlete", "i305", Some(json!("WRITE")), true)
+        .await;
+    let day = three_days_ago();
+    *w.api.events.lock().unwrap() = vec![ride_on(day)];
+    // The ride reached the calendar from the athlete's own sync and the
+    // calendar did not pair it: a record would be its second copy.
+    *w.api.pairing.lock().unwrap() = vec![calendar_activity("i778", "Ride", day, None, None)];
+
+    let (payload, refused) = w
+        .in_dm(
+            &RecordSessionDoneTool,
+            json!({ "athlete": "Alex", "event_id": "501", "date": day.to_string() }),
+        )
+        .await;
+    assert!(
+        refused,
+        "bug: a session already on the calendar was recorded again: {payload}"
+    );
+    assert_eq!(
+        reason(&payload),
+        "activity_on_calendar",
+        "bug: the refusal does not name the activity already on the calendar: {payload}"
+    );
+    assert!(
+        writes(&w.api).is_empty(),
+        "bug: a refused record wrote to a calendar: {:?}",
+        w.api.hits()
+    );
+}
+
+#[tokio::test]
+async fn a_recording_the_calendar_paired_with_another_session_that_day_leaves_this_one_free() {
+    let w = World::new().await;
+    w.athlete("Alex Athlete", "i307", Some(json!("WRITE")), true)
+        .await;
+    let day = three_days_ago();
+    // A double day: the morning ride synced from the athlete's device and
+    // the calendar paired it with its own session; the afternoon one was
+    // done where the calendar never sees it.
+    let mut morning = ride_on(day);
+    morning["id"] = json!(502);
+    *w.api.events.lock().unwrap() = vec![morning, ride_on(day)];
+    *w.api.pairing.lock().unwrap() = vec![calendar_activity("i780", "Ride", day, Some(502), None)];
+
+    let (recorded, refused) = w
+        .in_dm(
+            &RecordSessionDoneTool,
+            json!({ "athlete": "Alex", "event_id": "501", "date": day.to_string() }),
+        )
+        .await;
+    assert!(
+        !refused,
+        "bug: the ride paired with the morning session blocked the afternoon one: {recorded}"
+    );
+    assert_eq!(
+        writes(&w.api).first().map(String::as_str),
+        Some("POST /api/v1/athlete/i307/activities/manual/bulk"),
+        "bug: the session was not recorded"
+    );
+}
+
+#[tokio::test]
+async fn dravrs_record_of_another_session_that_day_leaves_this_one_free() {
+    let w = World::new().await;
+    w.athlete("Alex Athlete", "i306", Some(json!("WRITE")), true)
+        .await;
+    let day = three_days_ago();
+    *w.api.events.lock().unwrap() = vec![ride_on(day)];
+    // A double day: the morning ride was recorded done by Dravr and paired
+    // with its own session; it is a statement, not this session's recording.
+    *w.api.pairing.lock().unwrap() = vec![calendar_activity(
+        "i779",
+        "Ride",
+        day,
+        Some(502),
+        Some("dravr:done:502"),
+    )];
+
+    let (recorded, refused) = w
+        .in_dm(
+            &RecordSessionDoneTool,
+            json!({ "athlete": "Alex", "event_id": "501", "date": day.to_string() }),
+        )
+        .await;
+    assert!(
+        !refused,
+        "bug: Dravr's record of another session blocked this one: {recorded}"
+    );
+    assert_eq!(
+        writes(&w.api).first().map(String::as_str),
+        Some("POST /api/v1/athlete/i306/activities/manual/bulk"),
+        "bug: the session was not recorded"
+    );
+}

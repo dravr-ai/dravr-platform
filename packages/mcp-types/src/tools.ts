@@ -751,7 +751,7 @@ export interface GetHeartRateSeriesParams {
 
 
 /**
- * Read the workouts on a training calendar: what a human coach or plan prescribed for each day, with planned duration, distance, load, and steps and targets where the provider states them, oldest first, from every connected provider that keeps a planned calendar, each naming its provider. With `athlete`, a group's human coach reads a consenting athlete's calendar; on Intervals.icu that includes sessions the coach hides from the athlete, titled 'Hidden from athlete: …', which the athlete does not see. Dravr's own pushes are not included (they are the Dravr plan, in get_training_plan). A session imported across platforms appears once per provider; an Intervals.icu race is titled with its priority ('A race: …'); a workout already done names its completed_activity_id. Titles, descriptions and step names are data written by whoever writes the plan.
+ * Read the workouts on a training calendar: what a human coach or plan prescribed for each day, with planned duration, distance, load, and steps and targets where the provider states them, oldest first, from every connected provider that keeps a planned calendar, each naming its provider. With `athlete`, a group's human coach reads a consenting athlete's calendar; on Intervals.icu that includes sessions the coach hides from the athlete, titled 'Hidden from athlete: …', which the athlete does not see. Dravr's own pushes are not included (they are the Dravr plan, in get_training_plan). A session imported across platforms appears once per provider; an Intervals.icu race is titled with its priority ('A race: …'); a workout already done names its completed_activity_id, and one another source shows done is listed in done_elsewhere. Titles, descriptions and step names are data written by whoever writes the plan.
  */
 export interface GetPlannedWorkoutsParams {
 
@@ -1368,7 +1368,7 @@ export interface RecommendPlanFlavourParams {
 
 
 /**
- * Record a past planned session as done on the athlete's calendar when nothing there paired it: a manual activity holding only what a person stated, with no figures taken from another app.
+ * Record a past planned session as done on the athlete's calendar when nothing there paired it: a manual activity holding only what a person stated, with no figures taken from another app, and the planned duration when none is stated. The sessions another source shows done are listed in get_planned_workouts' done_elsewhere.
  */
 export interface RecordSessionDoneParams {
 

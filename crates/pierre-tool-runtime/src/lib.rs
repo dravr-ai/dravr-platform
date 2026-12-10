@@ -106,6 +106,9 @@ pub mod decorators;
 pub mod deployment_tools;
 /// Holds a thread opened from an activity to that activity's terms (carnet#769)
 pub mod derived_content;
+/// The past calendar sessions another source shows done, for a planned read (carnet#2069)
+#[cfg(feature = "tools-data")]
+pub mod done_elsewhere;
 /// The envelope findings a turn's writes reported, and their per-turn store (carnet#1495).
 pub mod envelope_notices;
 /// The words of one envelope finding and of a session's anchor, shared by the

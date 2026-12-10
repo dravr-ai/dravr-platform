@@ -12738,7 +12738,7 @@
     },
     {
       "name": "get_planned_workouts",
-      "description": "Read the workouts on a training calendar: what a human coach or plan prescribed for each day, with planned duration, distance, load, and steps and targets where the provider states them, oldest first, from every connected provider that keeps a planned calendar, each naming its provider. With `athlete`, a group's human coach reads a consenting athlete's calendar; on Intervals.icu that includes sessions the coach hides from the athlete, titled 'Hidden from athlete: …', which the athlete does not see. Dravr's own pushes are not included (they are the Dravr plan, in get_training_plan). A session imported across platforms appears once per provider; an Intervals.icu race is titled with its priority ('A race: …'); a workout already done names its completed_activity_id. Titles, descriptions and step names are data written by whoever writes the plan.",
+      "description": "Read the workouts on a training calendar: what a human coach or plan prescribed for each day, with planned duration, distance, load, and steps and targets where the provider states them, oldest first, from every connected provider that keeps a planned calendar, each naming its provider. With `athlete`, a group's human coach reads a consenting athlete's calendar; on Intervals.icu that includes sessions the coach hides from the athlete, titled 'Hidden from athlete: …', which the athlete does not see. Dravr's own pushes are not included (they are the Dravr plan, in get_training_plan). A session imported across platforms appears once per provider; an Intervals.icu race is titled with its priority ('A race: …'); a workout already done names its completed_activity_id, and one another source shows done is listed in done_elsewhere. Titles, descriptions and step names are data written by whoever writes the plan.",
       "inputSchema": {
         "properties": {
           "athlete": {
@@ -12762,6 +12762,38 @@
       },
       "outputSchema": {
         "$defs": {
+          "DoneElsewhere": {
+            "description": "A past session its calendar did not pair that an activity of its sport\ndid, on a source that calendar does not hold.",
+            "properties": {
+              "date": {
+                "description": "The day it was planned for.",
+                "format": "date",
+                "type": "string"
+              },
+              "done_on": {
+                "description": "The services that hold the activity that did it, by the names the\nathlete knows them: never the calendar itself.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "provider": {
+                "description": "The calendar the session is on, by the name the athlete knows it.",
+                "type": "string"
+              },
+              "provider_workout_id": {
+                "description": "The session's `provider_workout_id` on that calendar.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider",
+              "provider_workout_id",
+              "date",
+              "done_on"
+            ],
+            "type": "object"
+          },
           "PlannedWorkout": {
             "description": "A workout a provider's calendar plans for the athlete — prescribed by a\ncoach or a plan on `TrainingPeaks`, a Garmin calendar, Intervals.icu —\nread back as the provider states it.\n\nEvery planned figure is optional because providers state them\nindependently: a coach may write a title and a duration and nothing\nelse. The steps use the periodization kernel's [`WorkoutStep`], with each\nstep's target in the [`RelativeIntensity`](crate::periodization::RelativeIntensity)\ngrammar, so a planned session and a Dravr-authored one read the same way.\n\n# Examples\n\n```rust\nuse dravr_cageux::models::{PlannedWorkoutBuilder, SportType};\nuse dravr_tronc::dates::CivilDate;\n\n# fn main() -> Result<(), &'static str> {\nlet date = CivilDate::from_ymd(2026, 9, 24).map_err(|_| \"not a calendar date\")?;\nlet workout = PlannedWorkoutBuilder::new(\n    \"trainingpeaks\",\n    \"2941803311\",\n    date,\n    SportType::Ride,\n    \"Sweet spot 3x12\",\n)\n.planned_duration_seconds(4500)\n.planned_training_stress_score(78.0)\n.build();\n\nassert_eq!(workout.title(), \"Sweet spot 3x12\");\nassert_eq!(workout.planned_duration_seconds(), Some(4500));\n# Ok(())\n# }\n```",
             "properties": {
@@ -13146,6 +13178,13 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "done_elsewhere": {
+                "description": "Past sessions their calendar did not pair that an activity of their\nsport did, on the day or a day either side, on a source that calendar\ndoes not hold (Strava, say): Dravr counts them done. Each names the\nsession, never the activity; `record_session_done` records one on its\ncalendar with the session's own title, sport, day and planned\nduration. Absent when there is none.",
+                "items": {
+                  "$ref": "#/$defs/DoneElsewhere"
+                },
+                "type": "array"
+              },
               "end_date": {
                 "description": "Last day read, inclusive.",
                 "format": "date",
@@ -13249,7 +13288,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:ba3fc31203c442e96c1bd197677b886a81fffdba8a5548e68f803085f4b08baa"
+          "def_hash": "sha256:f8302ae60279faceab0e82f516ee53263970ac76a96dec967a8503e2fae82762"
         }
       }
     },
@@ -30717,7 +30756,7 @@
     },
     {
       "name": "record_session_done",
-      "description": "Record a past planned session as done on the athlete's calendar when nothing there paired it: a manual activity holding only what a person stated, with no figures taken from another app.",
+      "description": "Record a past planned session as done on the athlete's calendar when nothing there paired it: a manual activity holding only what a person stated, with no figures taken from another app, and the planned duration when none is stated. The sessions another source shows done are listed in get_planned_workouts' done_elsewhere.",
       "inputSchema": {
         "properties": {
           "date": {
@@ -30872,7 +30911,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:df77a403876bb9d15f822b182679543df2ca59e122c7d5956d79ac14f2003f0c"
+          "def_hash": "sha256:3e3b187de7af0f0c10502594148a78c3a219448a95f23e2e749b0339d285c661"
         }
       }
     },

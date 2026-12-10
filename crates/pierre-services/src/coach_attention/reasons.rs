@@ -691,6 +691,7 @@ mod tests {
             sport: SportType::Run,
             provider: provider.map(str::to_owned),
             verdict: Verdict::Missed,
+            activity: None,
         };
         PlannedVsDone::Read {
             read_at: read_at(),

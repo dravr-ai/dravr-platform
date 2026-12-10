@@ -37,7 +37,7 @@
 //!
 //! Counts and context only: never a percentage, never a guess at why.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use dravr_cageux::models::sport_alias::sport_family_head;
 use dravr_tronc::dates::{CivilDate, Timestamp};
@@ -103,6 +103,11 @@ pub struct JudgedSession {
     pub provider: Option<String>,
     /// What it came to.
     pub verdict: Verdict,
+    /// The index in the judged `activities` of the recorded activity it
+    /// took, when it took one: for a session its provider paired, the first
+    /// free one of its sport on its day, taken for the one paired; otherwise
+    /// the one that did it.
+    pub activity: Option<usize>,
 }
 
 /// A run of consecutive missed planned days long enough to raise the reason.
@@ -163,7 +168,11 @@ pub(crate) fn sport_name(sport: &SportType) -> String {
 
 /// Whether `activity` is of `planned`'s sport: the same, or the same family
 /// (a trail run for a planned run, a virtual ride for a planned ride).
-fn same_sport(activity: &SportType, planned: &SportType) -> bool {
+///
+/// `record_session_done` asks the same before it records a session done
+/// (carnet#2069).
+#[must_use]
+pub fn same_sport(activity: &SportType, planned: &SportType) -> bool {
     let head = |sport: &SportType| sport_family_head(sport).unwrap_or_else(|| sport.clone());
     activity == planned || head(activity) == head(planned)
 }
@@ -186,9 +195,10 @@ fn grace_over(date: CivilDate, today: CivilDate) -> bool {
 /// first, then a day either side, the earliest session first.
 ///
 /// `activities` hold one entry per workout, every source's recordings of it
-/// merged. An activity missing from them can only leave a session unmatched,
-/// never mark one done, so a provider session judged on a partial read is at
-/// worst taken as its provider paired it.
+/// merged, tried in their order: a caller that puts some first has a session
+/// take those before the others. An activity missing from them can only leave
+/// a session unmatched, never mark one done, so a provider session judged on a
+/// partial read is at worst taken as its provider paired it.
 #[must_use]
 pub fn judge(
     sessions: &[PlannedSession],
@@ -208,16 +218,23 @@ pub fn judge(
     let paired: Vec<usize> = (0..sessions.len())
         .filter(|i| provider_done(&sessions[*i]))
         .collect();
-    take_activities(sessions, paired, activities, &mut used, SAME_DAY);
+    let mut taken = take_activities(sessions, paired, activities, &mut used, SAME_DAY);
     let unpaired: Vec<usize> = (0..sessions.len())
         .filter(|i| !provider_done(&sessions[*i]))
         .collect();
-    let matched = take_activities(sessions, unpaired, activities, &mut used, MOVED_BY_A_DAY);
+    taken.extend(take_activities(
+        sessions,
+        unpaired,
+        activities,
+        &mut used,
+        MOVED_BY_A_DAY,
+    ));
     sessions
         .iter()
         .enumerate()
         .map(|(i, session)| {
-            let done = provider_done(session) || matched.contains(&i);
+            let activity = taken.get(&i).copied();
+            let done = provider_done(session) || activity.is_some();
             let provider = match &session.pairing {
                 Pairing::Provider { provider, .. } => Some(provider.clone()),
                 Pairing::Activity => None,
@@ -234,6 +251,7 @@ pub fn judge(
                 sport: session.sport.clone(),
                 provider,
                 verdict,
+                activity,
             }
         })
         .collect()
@@ -247,21 +265,22 @@ const SAME_DAY: &[i64] = &[0];
 const MOVED_BY_A_DAY: &[i64] = &[0, 1];
 
 /// The sessions of `order` that took an activity still free in `used`, each
-/// an activity of its sport at each distance of `reaches` in turn (in days
-/// from the session's own), the earliest session first. Every activity taken
-/// is marked used.
+/// with the activity it took: one of its sport at each distance of `reaches`
+/// in turn (in days from the session's own), the earliest session first and
+/// the first free activity in `activities`' order. Every activity taken is
+/// marked used.
 fn take_activities(
     sessions: &[PlannedSession],
     mut order: Vec<usize>,
     activities: &[DoneActivity],
     used: &mut [bool],
     reaches: &[i64],
-) -> BTreeSet<usize> {
-    let mut matched: BTreeSet<usize> = BTreeSet::new();
+) -> BTreeMap<usize, usize> {
+    let mut matched: BTreeMap<usize, usize> = BTreeMap::new();
     order.sort_by_key(|i| sessions[*i].date);
     for &reach in reaches {
         for &i in &order {
-            if matched.contains(&i) {
+            if matched.contains_key(&i) {
                 continue;
             }
             let session = &sessions[i];
@@ -272,7 +291,7 @@ fn take_activities(
             });
             if let Some(j) = found {
                 used[j] = true;
-                matched.insert(i);
+                matched.insert(i, j);
             }
         }
     }
@@ -380,6 +399,30 @@ mod tests {
 
     fn run_of(sessions: &[PlannedSession], activities: &[DoneActivity]) -> Option<MissedRun> {
         missed_run(&judge(sessions, activities, today()), 2)
+    }
+
+    #[test]
+    fn each_session_names_the_activity_it_took_the_first_free_in_order() {
+        // Two runs on the 24th: the paired session takes the first in order,
+        // the unpaired one the second; the plan day a day away takes none.
+        let sessions = [
+            paired("2026-11-24", true),
+            paired("2026-11-24", false),
+            plan_day("2026-11-22", SportType::Run),
+        ];
+        let activities = [
+            did("2026-11-24", SportType::Run),
+            did("2026-11-24", SportType::Run),
+        ];
+        let taken: Vec<Option<usize>> = judge(&sessions, &activities, today())
+            .iter()
+            .map(|judged| judged.activity)
+            .collect();
+        assert_eq!(
+            taken,
+            [Some(0), Some(1), None],
+            "bug: a session does not name the activity it took, in the activities' order"
+        );
     }
 
     #[test]

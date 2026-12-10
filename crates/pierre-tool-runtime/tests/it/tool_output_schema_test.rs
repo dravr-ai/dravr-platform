@@ -52,6 +52,7 @@ use pierre_tool_runtime::activity_query::{
 };
 use pierre_tool_runtime::conversions::output_schema_for;
 use pierre_tool_runtime::conversions::Formatted;
+use pierre_tool_runtime::done_elsewhere::DoneElsewhere;
 use pierre_tool_runtime::implementations::activities_output::GetActivitiesResult;
 use pierre_tool_runtime::implementations::admin::{
     AdminAssignAgentTool, AdminCreateSystemAgentTool, AdminDeleteSystemAgentTool,
@@ -6614,6 +6615,7 @@ fn get_planned_workouts_declares_a_schema_that_accepts_its_payload() {
             end_date: day(30),
             count: 3,
             planned_workouts: vec![ride, race, day_off],
+            done_elsewhere: vec![],
         },
         "get_planned_workouts",
     );
@@ -6628,6 +6630,14 @@ fn get_planned_workouts_declares_a_schema_that_accepts_its_payload() {
             end_date: day(30),
             count: 1,
             planned_workouts: vec![draft],
+            // A coach's read: the CrossFit session the calendar never paired
+            // that a workout on another source did (carnet#2069).
+            done_elsewhere: vec![DoneElsewhere {
+                provider: "intervals_icu".to_owned(),
+                provider_workout_id: "45".to_owned(),
+                date: day(28),
+                done_on: vec!["strava".to_owned()],
+            }],
         },
         "get_planned_workouts",
     );
@@ -6645,6 +6655,7 @@ fn get_planned_workouts_declares_a_schema_that_accepts_its_payload() {
             end_date: day(30),
             count: 0,
             planned_workouts: vec![],
+            done_elsewhere: vec![],
         },
         "get_planned_workouts",
     );

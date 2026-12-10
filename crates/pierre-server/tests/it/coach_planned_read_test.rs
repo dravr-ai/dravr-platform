@@ -502,13 +502,19 @@ impl World {
     /// `get_planned_workouts` as `who` in their own tenant, from Dravr's web
     /// app: its payload, and whether it refused.
     async fn call(&self, who: Person, args: Value) -> (Value, bool) {
+        self.call_over(Transport::WebApp, who, args).await
+    }
+
+    /// `get_planned_workouts` as `who` in their own tenant, served over
+    /// `transport`: its payload, and whether it refused.
+    async fn call_over(&self, transport: Transport, who: Person, args: Value) -> (Value, bool) {
         let runtime: Arc<dyn ToolRuntime> = Arc::<ServerContext>::clone(&self.res);
         let ctx = ToolContext::new()
             .with_user(who.id.to_string())
             .with_tenant(who.tenant.to_string())
             .with_auth_method("jwt_bearer");
         let response = serve_over(
-            Transport::WebApp,
+            transport,
             in_web_turn(
                 &self.res,
                 who.id,
@@ -1421,4 +1427,69 @@ async fn sessions_the_calendar_never_paired_are_done_by_the_athletes_strava_acti
             "bug: sessions done on Strava were judged missed (for a model: {for_model})"
         );
     }
+}
+
+#[tokio::test]
+async fn a_coachs_read_lists_the_sessions_another_source_did_and_never_their_figures() {
+    // carnet#2069: the coach's agent learns which sessions the calendar never
+    // paired that Strava shows done, so it can offer to record them.
+    let w = World::new().await;
+    let hana = own_connection(&w, "Hana Stravaonly", "i251", true).await;
+    *w.api.week.lock().unwrap() = Some(strava_only_week());
+    on_strava(
+        &w,
+        hana,
+        "s-crossfit",
+        SportType::Crossfit,
+        CivilDate::from_ymd(2026, 9, 28).unwrap(),
+    )
+    .await;
+
+    let (payload, refused) = w.coach_reads("Hana").await;
+    assert!(!refused, "bug: the coach's read was refused: {payload}");
+    assert_eq!(
+        payload["done_elsewhere"],
+        json!([{
+            "provider": payload["providers"][0],
+            "provider_workout_id": "72",
+            "date": "2026-09-28",
+            "done_on": ["strava"],
+        }]),
+        "bug: the CrossFit Strava did is not listed with its source, or the ride nothing did is: \
+         {payload}"
+    );
+}
+
+#[tokio::test]
+async fn an_outside_clients_read_is_offered_no_session_on_stravas_word() {
+    // carnet#2069: Strava's terms keep its workouts on Dravr's own surfaces,
+    // so the coach's assistant reading over MCP is never told a session is
+    // done because Strava shows it.
+    let w = World::new().await;
+    let hana = own_connection(&w, "Hana Stravaonly", "i252", true).await;
+    *w.api.week.lock().unwrap() = Some(strava_only_week());
+    on_strava(
+        &w,
+        hana,
+        "s-crossfit",
+        SportType::Crossfit,
+        CivilDate::from_ymd(2026, 9, 28).unwrap(),
+    )
+    .await;
+
+    let (payload, refused) = w
+        .call_over(Transport::McpHttp, w.coach, week_of("Hana"))
+        .await;
+    assert!(
+        !refused,
+        "test setup bug: the outside client's read was refused: {payload}"
+    );
+    assert!(
+        read(&payload).contains(&workout("2026-09-28", "CrossFit", None)),
+        "test setup bug: the calendar was not read: {payload}"
+    );
+    assert!(
+        payload.get("done_elsewhere").is_none(),
+        "bug: an outside client was offered a session on Strava's word: {payload}"
+    );
 }
