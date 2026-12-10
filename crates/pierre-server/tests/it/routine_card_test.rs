@@ -376,6 +376,14 @@ impl<'a> Sent<'a> {
             drawn: None,
         }
     }
+
+    /// The same turn, sent in a room others read.
+    pub(crate) fn in_a_room(self) -> Self {
+        Self {
+            is_direct_message: false,
+            ..self
+        }
+    }
 }
 
 async fn run(desk: &Desk, sent: Sent<'_>) -> ServedTurn {
@@ -1245,15 +1253,7 @@ async fn a_block_in_a_group_room_is_stripped_and_parks_nothing() {
     let desk = desk().await;
     let owner = desk.owner.clone();
 
-    let reply = say(
-        &desk,
-        Sent {
-            is_direct_message: false,
-            ..Sent::by(&owner, ASK)
-        },
-        &sunday_block(),
-    )
-    .await;
+    let reply = say(&desk, Sent::by(&owner, ASK).in_a_room(), &sunday_block()).await;
 
     assert_eq!(
         reply.content, PROSE,

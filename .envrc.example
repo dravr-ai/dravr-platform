@@ -586,6 +586,9 @@ export FITNESS_WEATHER_ENABLED="true"
 # the audience unset, which sends no identity token.
 # export OVERPASS_SELF_HOSTED_URL="http://127.0.0.1:12345"
 # export OVERPASS_SELF_HOSTED_AUDIENCE="dravr-overpass-dev"
+# The Google Calendar API base calendar reads go to, ending in /calendar/v3.
+# Unset is Google's own; only a test points it at a local stand-in.
+# export GOOGLE_CALENDAR_API_BASE="http://127.0.0.1:9/calendar/v3"
 
 # Personal Records Configuration
 export FITNESS_PR_PACE_IMPROVEMENT_THRESHOLD="5.0"

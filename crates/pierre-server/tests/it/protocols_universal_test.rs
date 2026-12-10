@@ -107,6 +107,7 @@ async fn create_test_executor() -> Result<UniversalToolExecutor> {
             overpass_api_base: None,
             overpass_self_hosted_url: None,
             overpass_self_hosted_audience: None,
+            google_calendar_api_base: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,
@@ -497,6 +498,7 @@ async fn test_set_goal_tool() -> Result<()> {
             overpass_api_base: None,
             overpass_self_hosted_url: None,
             overpass_self_hosted_audience: None,
+            google_calendar_api_base: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,
@@ -1392,6 +1394,7 @@ async fn test_disconnect_provider_tool() -> Result<()> {
             overpass_api_base: None,
             overpass_self_hosted_url: None,
             overpass_self_hosted_audience: None,
+            google_calendar_api_base: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,

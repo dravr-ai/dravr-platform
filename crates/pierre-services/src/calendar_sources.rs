@@ -66,6 +66,18 @@ pub const fn state_provider(kind: CalendarSourceKind) -> &'static str {
     }
 }
 
+/// The Google Calendar client calendar reads go through: Google's own API,
+/// or the base the configuration names (`GOOGLE_CALENDAR_API_BASE`), which
+/// only a test sets, to a local stand-in.
+#[must_use]
+pub fn google_calendar_client(config: &ServerConfig) -> GoogleCalendarClient {
+    config
+        .external_services
+        .google_calendar_api_base
+        .as_deref()
+        .map_or_else(GoogleCalendarClient::new, GoogleCalendarClient::with_base)
+}
+
 /// Where `kind`'s provider sends the athlete back: under the server's public
 /// URL (`BASE_URL`), else this host's own port. Registered on the provider's
 /// client exactly as written.

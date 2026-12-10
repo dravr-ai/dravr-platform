@@ -37,6 +37,12 @@ pub struct ExternalServicesConfig {
     /// addressed to (`OVERPASS_SELF_HOSTED_AUDIENCE`); `None` when unset or
     /// empty, which sends no token: a loopback instance needs none.
     pub overpass_self_hosted_audience: Option<String>,
+    /// The Google Calendar API base calendar reads go to
+    /// (`GOOGLE_CALENDAR_API_BASE`), ending in `/calendar/v3`; `None` when
+    /// unset or blank, which is Google's own. Nothing in a deployment sets it:
+    /// a test configuration names a local stand-in, so no calendar read
+    /// leaves the machine (carnet#2035).
+    pub google_calendar_api_base: Option<String>,
 }
 
 impl ExternalServicesConfig {
@@ -59,6 +65,9 @@ impl ExternalServicesConfig {
             overpass_self_hosted_audience: env::var("OVERPASS_SELF_HOSTED_AUDIENCE")
                 .ok()
                 .filter(|audience| !audience.is_empty()),
+            google_calendar_api_base: env::var("GOOGLE_CALENDAR_API_BASE")
+                .ok()
+                .filter(|base| !base.trim_end_matches('/').is_empty()),
         }
     }
 }

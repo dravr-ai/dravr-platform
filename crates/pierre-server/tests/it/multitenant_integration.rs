@@ -257,6 +257,7 @@ async fn test_multitenant_auth_flow() -> Result<()> {
             overpass_api_base: None,
             overpass_self_hosted_url: None,
             overpass_self_hosted_audience: None,
+            google_calendar_api_base: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,
@@ -756,6 +757,7 @@ async fn test_input_validation() -> Result<()> {
             overpass_api_base: None,
             overpass_self_hosted_url: None,
             overpass_self_hosted_audience: None,
+            google_calendar_api_base: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,

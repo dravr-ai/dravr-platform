@@ -255,6 +255,7 @@ async fn create_test_oauth_routes() -> Result<(OAuthService, TenantId, Arc<Datab
             overpass_api_base: None,
             overpass_self_hosted_url: None,
             overpass_self_hosted_audience: None,
+            google_calendar_api_base: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,
@@ -557,6 +558,7 @@ async fn test_user_login_success() -> Result<()> {
             overpass_api_base: None,
             overpass_self_hosted_url: None,
             overpass_self_hosted_audience: None,
+            google_calendar_api_base: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,
@@ -820,6 +822,7 @@ async fn test_token_refresh_success() -> Result<()> {
             overpass_api_base: None,
             overpass_self_hosted_url: None,
             overpass_self_hosted_audience: None,
+            google_calendar_api_base: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,
@@ -1186,6 +1189,7 @@ async fn test_token_refresh_suspended_user() -> Result<()> {
             overpass_api_base: None,
             overpass_self_hosted_url: None,
             overpass_self_hosted_audience: None,
+            google_calendar_api_base: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,
@@ -1705,6 +1709,7 @@ async fn test_complete_auth_flow() -> Result<()> {
             overpass_api_base: None,
             overpass_self_hosted_url: None,
             overpass_self_hosted_audience: None,
+            google_calendar_api_base: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,
@@ -2025,6 +2030,7 @@ async fn test_concurrent_logins() -> Result<()> {
             overpass_api_base: None,
             overpass_self_hosted_url: None,
             overpass_self_hosted_audience: None,
+            google_calendar_api_base: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,

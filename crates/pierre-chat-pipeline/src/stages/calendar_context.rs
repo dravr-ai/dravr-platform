@@ -45,7 +45,7 @@ use pierre_services::athlete_clock::athlete_zone;
 use pierre_services::calendar_digest::{
     read_horizon_days, render_for_athlete, render_for_room, DigestReader,
 };
-use pierre_services::calendar_sources::GoogleCalendarClient;
+use pierre_services::calendar_sources::google_calendar_client;
 use pierre_tool_runtime::coach_seat::TurnSeat;
 use tracing::warn;
 
@@ -119,7 +119,7 @@ async fn turn_calendar(
         return Ok(None);
     }
     let zone = athlete_zone(repos, user_id).await;
-    let google = GoogleCalendarClient::new();
+    let google = google_calendar_client(&ctx.config);
     let digest = DigestReader {
         repos,
         config: &ctx.config,

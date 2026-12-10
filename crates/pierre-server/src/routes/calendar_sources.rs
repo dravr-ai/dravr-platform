@@ -46,8 +46,8 @@ use pierre_runtime_context::{require_tenant, AdminConfigLookup};
 use pierre_services::athlete_clock::athlete_zone;
 use pierre_services::calendar_digest::{read_horizon_days, CalendarDigest, DigestReader};
 use pierre_services::calendar_sources::{
-    disconnect, finish_connect, source_calendars, start_connect, state_provider,
-    GoogleCalendarClient, GOOGLE_REVOKE_ENDPOINT,
+    disconnect, finish_connect, google_calendar_client, source_calendars, start_connect,
+    state_provider, GoogleCalendarClient, GOOGLE_REVOKE_ENDPOINT,
 };
 use pierre_services::oauth_redirects::{oauth_failure_url, oauth_return_url};
 use serde::{Deserialize, Serialize};
@@ -190,7 +190,7 @@ async fn sources_body(
     tenant: TenantId,
     user_id: Uuid,
 ) -> AppResult<SourcesBody> {
-    let google = GoogleCalendarClient::new();
+    let google = google_calendar_client(&resources.common.config);
     let sources = resources
         .common
         .repos
@@ -272,7 +272,7 @@ async fn callback(
     match finish_connect(
         &resources.common.repos,
         &resources.common.config,
-        &GoogleCalendarClient::new(),
+        &google_calendar_client(&resources.common.config),
         kind,
         state,
         code,
@@ -315,7 +315,7 @@ async fn get_digest(
     let tenant = require_calendar_sources(&resources, &auth).await?;
     let repos = &resources.common.repos;
     let zone = athlete_zone(repos, auth.user_id).await;
-    let google = GoogleCalendarClient::new();
+    let google = google_calendar_client(&resources.common.config);
     let horizon = read_horizon_days(
         resources
             .agent

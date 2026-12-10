@@ -188,6 +188,7 @@ fn startup_captures_the_sciotte_service_and_admin_settings() {
 
     assert_overpass_origin_read_at_startup();
     assert_own_overpass_read_at_startup();
+    assert_google_calendar_base_read_at_startup();
     assert_weather_configuration_read_at_startup();
 
     for key in [
@@ -403,6 +404,34 @@ fn assert_overpass_origin_read_at_startup() {
         "bug: the exported OVERPASS_API_BASE was not read"
     );
     env::remove_var("OVERPASS_API_BASE");
+}
+
+/// No Google Calendar base is Google's own; a blank one, or one of only
+/// slashes, is none (carnet#2035).
+fn assert_google_calendar_base_read_at_startup() {
+    env::remove_var("GOOGLE_CALENDAR_API_BASE");
+    assert_eq!(
+        ExternalServicesConfig::from_env().google_calendar_api_base,
+        None,
+        "bug: an unset GOOGLE_CALENDAR_API_BASE named a base"
+    );
+    for blank in ["", "/"] {
+        env::set_var("GOOGLE_CALENDAR_API_BASE", blank);
+        assert_eq!(
+            ExternalServicesConfig::from_env().google_calendar_api_base,
+            None,
+            "bug: GOOGLE_CALENDAR_API_BASE={blank:?} named a base"
+        );
+    }
+    env::set_var("GOOGLE_CALENDAR_API_BASE", "http://127.0.0.1:9/calendar/v3");
+    assert_eq!(
+        ExternalServicesConfig::from_env()
+            .google_calendar_api_base
+            .as_deref(),
+        Some("http://127.0.0.1:9/calendar/v3"),
+        "bug: the exported GOOGLE_CALENDAR_API_BASE was not read"
+    );
+    env::remove_var("GOOGLE_CALENDAR_API_BASE");
 }
 
 /// Dravr's own Overpass instance (carnet#1940): no URL is none, a blank or
