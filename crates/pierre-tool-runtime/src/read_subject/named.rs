@@ -95,8 +95,9 @@ async fn room_refusal(request: &ReadSubjectRequest<'_>) -> AppResult<Option<Univ
     Ok((!room.is_private()).then(|| {
         refusal(
             "group_room",
-            "Name an athlete from your own conversation with Dravr — a room is read by everyone \
-             in it, and this conversation is not confirmed as private to you."
+            "An athlete is not named here — a room is read by everyone in it, and this \
+             conversation is not confirmed as private to you. Call `answer_privately` when it is \
+             offered, so the asker is answered privately."
                 .to_owned(),
         )
     }))

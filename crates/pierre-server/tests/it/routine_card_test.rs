@@ -35,6 +35,14 @@ use pierre_chat_pipeline::{
     SurfaceProfile, SurfaceRequest, TurnOrigin, TurnRequest,
 };
 use pierre_contremaitre::messaging_strings::{
+    KEY_PRIVATELY_CARD_DRAFTED_IN_HOME, KEY_ROUTINES_CARD_ATHLETE_GONE,
+    KEY_ROUTINES_CARD_READS_NOTE, KEY_ROUTINES_CARD_REFUSED_ATHLETE_AMBIGUOUS,
+    KEY_ROUTINES_CARD_REFUSED_ATHLETE_MISSING, KEY_ROUTINES_CARD_REFUSED_ATHLETE_SELF,
+    KEY_ROUTINES_CARD_REFUSED_ATHLETE_UNKNOWN, KEY_ROUTINES_CARD_REFUSED_COACH_ASK,
+    KEY_ROUTINES_CARD_REFUSED_SCOPE_FIXED, KEY_ROUTINES_CARD_WHERE_ATHLETE,
+    KEY_ROUTINES_CARD_WHO_ATHLETE, KEY_ROUTINES_CARD_WHO_ROSTER,
+};
+use pierre_contremaitre::messaging_strings::{
     KEY_ROUTINES_CARD_ASKS, KEY_ROUTINES_CARD_CHANGED, KEY_ROUTINES_CARD_CHANGED_EVENT,
     KEY_ROUTINES_CARD_CONFIRM, KEY_ROUTINES_CARD_CONFIRMED, KEY_ROUTINES_CARD_CONFIRMED_EVENT,
     KEY_ROUTINES_CARD_DECLINED, KEY_ROUTINES_CARD_ELSEWHERE, KEY_ROUTINES_CARD_EVENT_NOTE,
@@ -57,20 +65,13 @@ use pierre_contremaitre::messaging_strings::{
     KEY_ROUTINES_EVENT_RUNNING_MIN, KEY_ROUTINES_EVENT_SWIMMING,
     KEY_ROUTINES_EVENT_SWIMMING_ATHLETE, KEY_ROUTINES_EVENT_SWIMMING_MIN,
 };
-use pierre_contremaitre::messaging_strings::{
-    KEY_ROUTINES_CARD_ATHLETE_GONE, KEY_ROUTINES_CARD_READS_NOTE,
-    KEY_ROUTINES_CARD_REFUSED_ATHLETE_AMBIGUOUS, KEY_ROUTINES_CARD_REFUSED_ATHLETE_MISSING,
-    KEY_ROUTINES_CARD_REFUSED_ATHLETE_SELF, KEY_ROUTINES_CARD_REFUSED_ATHLETE_UNKNOWN,
-    KEY_ROUTINES_CARD_REFUSED_COACH_ASK, KEY_ROUTINES_CARD_REFUSED_SCOPE_FIXED,
-    KEY_ROUTINES_CARD_REFUSED_THREAD_SCOPE, KEY_ROUTINES_CARD_WHERE_ATHLETE,
-    KEY_ROUTINES_CARD_WHO_ATHLETE, KEY_ROUTINES_CARD_WHO_ROSTER,
-};
 use pierre_core::models::messaging::{ChannelType, MessageContent};
 use pierre_core::models::PostPurpose;
 use pierre_core::models::{
     ActivityFilter, CarriedRead, ConversationSubject, ConversationTurnId, CustomDraft,
-    CustomRoutine, Review, Routine, RoutineKind, RoutineScope, RoutineState, RoutineTrigger,
-    Schedule, SportFamily, TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES, SUPPORTED_LOCALES,
+    CustomRoutine, PersistedReplyBlock, Review, Routine, RoutineKind, RoutineScope, RoutineState,
+    RoutineTrigger, Schedule, SportFamily, TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES,
+    NOTICE_FINISH_REASON, SUPPORTED_LOCALES,
 };
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
@@ -185,7 +186,7 @@ const CARD_STRINGS: [(&str, usize); 69] = [
     (KEY_ROUTINES_CARD_REFUSED_ATHLETE_AMBIGUOUS, 2),
     (KEY_ROUTINES_CARD_REFUSED_ATHLETE_SELF, 0),
     (KEY_ROUTINES_CARD_REFUSED_ATHLETE_MISSING, 0),
-    (KEY_ROUTINES_CARD_REFUSED_THREAD_SCOPE, 1),
+    (KEY_PRIVATELY_CARD_DRAFTED_IN_HOME, 0),
     (KEY_ROUTINES_CARD_REFUSED_COACH_ASK, 0),
     (KEY_ROUTINES_CARD_EVENT_NOTE_ATHLETE, 0),
     (KEY_ROUTINES_CARD_EVENT_NOTE_ROSTER, 0),
@@ -2347,33 +2348,205 @@ async fn a_card_drafted_in_an_athlete_thread_is_about_that_athlete_with_no_name(
     );
 }
 
+/// The card waiting in `coach`'s Home, the thread the server designated as
+/// theirs: the coach writing there, the card's text, and its Confirm
+/// button's postback.
+async fn card_in_home(desk: &Desk, coach: &Person) -> (Person, String, String) {
+    let repos = &desk.res.common.repos;
+    let user = coach.user.to_string();
+    let home = repos
+        .chat
+        .personal_conversation(&user, coach.tenant)
+        .await
+        .unwrap()
+        .expect("bug: the coach has no Home after a card was posted there");
+    let rows = repos
+        .chat
+        .get_messages(&home.id, &user, coach.tenant)
+        .await
+        .unwrap();
+    let card = rows.last().expect("bug: Home holds no row");
+    assert_eq!(
+        (card.role.as_str(), card.finish_reason.as_deref()),
+        ("assistant", Some(NOTICE_FINISH_REASON)),
+        "bug: the card in Home is not a notice the platform wrote, kept out of later prompts"
+    );
+    let blocks: Vec<PersistedReplyBlock> = serde_json::from_str(
+        card.content_blocks
+            .as_deref()
+            .expect("bug: the card in Home carries no buttons"),
+    )
+    .unwrap();
+    let buttons: Vec<String> = blocks
+        .into_iter()
+        .filter_map(|block| match block {
+            PersistedReplyBlock::Actions { actions, .. } => Some(actions),
+            _ => None,
+        })
+        .flatten()
+        .map(|action| action.value)
+        .collect();
+    assert_eq!(
+        buttons.len(),
+        2,
+        "bug: the card in Home carries other than Confirm and Not now: {buttons:?}"
+    );
+    assert!(
+        buttons[0].starts_with("rt:ok:") && buttons[1].starts_with("rt:no:"),
+        "bug: the card in Home's buttons are not Confirm then Not now: {buttons:?}"
+    );
+    let at_home = Person {
+        conversation: home.id,
+        ..coach.clone()
+    };
+    (at_home, card.content.clone(), buttons[0].clone())
+}
+
+/// carnet#2048 (G8): in a thread about an athlete the coach no longer
+/// reaches, a card about the coach is still posted in their Home, and one
+/// about that athlete is dropped without a word, the live turn having said
+/// why.
 #[tokio::test]
-async fn a_card_in_an_athlete_thread_about_someone_else_is_refused() {
+async fn a_card_in_an_unreached_thread_about_the_coach_is_posted_in_home() {
+    let desk = desk().await;
+    let squad = squad(&desk).await;
+    let alex = member(&desk, &squad, "Alex Tremblay", false).await;
+    let in_thread = thread_about(&desk, &squad, &alex, "Alex Tremblay").await;
+
+    let about_alex = say(
+        &desk,
+        Sent::by(&in_thread, ASK_ABOUT_ALEX),
+        &about_block("Alex"),
+    )
+    .await;
+    assert_eq!(
+        about_alex.content, PROSE,
+        "bug: a card about the athlete the coach no longer reaches was not dropped without a word"
+    );
+    assert!(
+        about_alex.actions.is_empty(),
+        "bug: a card about the unreached athlete was offered in the thread"
+    );
+
+    let about_me = block(&format!(
+        "scope: me\ndays: mon\nhour: 7\ndo: {ALEX_INSTRUCTION}"
+    ));
+    let reply = say(&desk, Sent::by(&in_thread, ASK_ABOUT_ALEX), &about_me).await;
+    assert_eq!(
+        reply.content,
+        format!(
+            "{PROSE}\n\n{}",
+            rendered(KEY_PRIVATELY_CARD_DRAFTED_IN_HOME, &[])
+        ),
+        "bug: a card about the coach drafted in an unreached thread does not say it is in Home"
+    );
+    let (home, card, _) = card_in_home(&desk, &in_thread).await;
+    assert_ne!(
+        home.conversation, in_thread.conversation,
+        "bug: the coach's Home is their unreached thread"
+    );
+    assert!(
+        card.contains(&rendered(KEY_ROUTINES_CARD_WHO_ME, &[])),
+        "bug: the card in Home is not about the coach: {card}"
+    );
+}
+
+/// carnet#2048: a card drafted in a coach's thread about one athlete and
+/// about anyone else — another athlete, the roster, the coach — is parked
+/// under the coach's Home and posted there with no model turn. The thread
+/// hears where it is, and only a press in Home confirms it.
+#[tokio::test]
+async fn a_card_in_an_athlete_thread_about_someone_else_is_posted_in_home() {
     let desk = desk().await;
     let squad = squad(&desk).await;
     let alex = member(&desk, &squad, "Alex Tremblay", true).await;
-    member(&desk, &squad, "Ben Stone", true).await;
+    let ben = member(&desk, &squad, "Ben Stone", true).await;
     let in_thread = thread_about(&desk, &squad, &alex, "Alex Tremblay").await;
-    let refusal = rendered(KEY_ROUTINES_CARD_REFUSED_THREAD_SCOPE, &["Alex Tremblay"]);
+    let drafted_in_home = rendered(KEY_PRIVATELY_CARD_DRAFTED_IN_HOME, &[]);
 
-    for body in [
-        format!("scope: athlete\nathlete: Ben\ndays: mon\nhour: 7\ndo: {ALEX_INSTRUCTION}"),
-        format!("scope: roster\ndays: mon\nhour: 7\ndo: {ALEX_INSTRUCTION}"),
-        format!("scope: me\ndays: mon\nhour: 7\ndo: {ALEX_INSTRUCTION}"),
-    ] {
-        let reply = say(&desk, Sent::by(&in_thread, ASK_ABOUT_ALEX), &block(&body)).await;
+    let cases = [
+        (
+            about_block("Ben"),
+            athlete_summary("Ben Stone"),
+            (RoutineScope::Athlete, Some(ben.user)),
+        ),
+        (
+            block(&format!(
+                "scope: roster\ndays: mon\nhour: 7\ndo: {ALEX_INSTRUCTION}"
+            )),
+            rendered(KEY_ROUTINES_CARD_WHO_ROSTER, &["40"]),
+            (RoutineScope::Roster, None),
+        ),
+        (
+            block(&format!(
+                "scope: me\ndays: mon\nhour: 7\ndo: {ALEX_INSTRUCTION}"
+            )),
+            rendered(KEY_ROUTINES_CARD_WHO_ME, &[]),
+            (RoutineScope::Me, None),
+        ),
+    ];
+    for (position, (reply_block, says, about)) in cases.into_iter().enumerate() {
+        let reply = say(&desk, Sent::by(&in_thread, ASK_ABOUT_ALEX), &reply_block).await;
         assert_eq!(
             reply.content,
-            format!("{PROSE}\n\n{refusal}"),
-            "bug: {body:?} drafted in a thread about Alex was not refused"
+            format!("{PROSE}\n\n{drafted_in_home}"),
+            "bug: {reply_block:?} drafted in a thread about Alex does not say it is in Home"
         );
-        assert!(reply.actions.is_empty(), "bug: {body:?} earned a card");
+        assert!(
+            reply.actions.is_empty(),
+            "bug: {reply_block:?} put a card in the thread"
+        );
+
+        let (home, card, confirm) = card_in_home(&desk, &in_thread).await;
+        assert_ne!(
+            home.conversation, in_thread.conversation,
+            "bug: the coach's Home is their thread about Alex"
+        );
+        assert!(
+            card.contains(&says),
+            "bug: the card in Home does not say whom it is about ({says}): {card}"
+        );
+        if position == 0 {
+            // No model turn ran in Home: the card is the only row there.
+            let rows = desk
+                .res
+                .common
+                .repos
+                .chat
+                .get_messages(&home.conversation, &home.user.to_string(), home.tenant)
+                .await
+                .unwrap();
+            assert_eq!(
+                rows.iter().map(|row| row.role.as_str()).collect::<Vec<_>>(),
+                ["assistant"],
+                "bug: posting the card in Home ran a turn there"
+            );
+        }
+
+        // The draft is Home's: the thread it was asked in confirms nothing.
+        let elsewhere = press(&desk, &in_thread, &confirm).await;
+        assert_eq!(
+            elsewhere,
+            rendered(KEY_ROUTINES_CARD_ELSEWHERE, &[]),
+            "bug: the card posted in Home was confirmed from the thread"
+        );
+        let answer = press(&desk, &home, &confirm).await;
+        assert!(
+            answer.starts_with(&format!("[{KEY_ROUTINES_CARD_CONFIRMED}]")),
+            "bug: Confirm on the card in Home was not answered as confirmed: {answer}"
+        );
+        let made = routines(&desk, &desk.owner).await;
+        assert_eq!(
+            made.len(),
+            position + 1,
+            "bug: a card confirmed in Home made other than one routine"
+        );
+        assert!(
+            made.iter()
+                .any(|routine| (routine.scope, routine.subject) == about),
+            "bug: no routine confirmed in Home is about whom its card said ({about:?})"
+        );
     }
-    assert_eq!(
-        coach_drafts_waiting(&desk, &in_thread).await + drafts_waiting(&desk, &in_thread).await,
-        0,
-        "bug: a refused block parked a draft"
-    );
     // Naming the thread's own athlete is not naming someone else.
     let named = say(
         &desk,

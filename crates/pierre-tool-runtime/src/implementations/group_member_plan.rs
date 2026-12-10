@@ -13,8 +13,9 @@
 //! has a published plan, its goal race, season dates and the phase the
 //! athlete is in — never a week or a session — and where their coach reads
 //! the plan itself: Group info's read-only view, `/plan <name>` answered to
-//! the coach alone, the coach's own conversation with Dravr, and the plan
-//! thread where it is changed.
+//! the coach alone, and the plan thread where it is changed. For the plan
+//! itself the room's turn answers the coach privately where it may
+//! (`answer_privately`, carnet#2048).
 //!
 //! It reads only as the athlete's human coach, through the gates every
 //! coach read of a plan runs ([`coached_plan_read_access`]), and looks no
@@ -96,14 +97,15 @@ pub struct GroupMemberPlanStatus {
     pub where_to_read: String,
 }
 
-/// Where the coach reads a published plan: never in the group.
+/// Where the coach reads a published plan: never in the group, and in
+/// their private place when the turn answers them there.
 fn published_pointer(name: &str) -> String {
     format!(
         "{name}'s plan is never posted in a group: every member would read it. As their coach \
          you read it in Group info in the Dravr app — 'View {name}'s plan' shows it read-only, \
-         'Work on {name}'s plan' opens the thread where you change it — by typing \
-         `/plan {name}`, which answers you alone, on a messaging app too, or by asking for it \
-         in your own conversation with Dravr."
+         'Work on {name}'s plan' opens the thread where you change it — or by typing \
+         `/plan {name}`, which answers you alone, on a messaging app too. For the plan itself, \
+         call `answer_privately` when it is offered, so the coach is answered privately."
     )
 }
 
@@ -111,15 +113,19 @@ fn published_pointer(name: &str) -> String {
 fn unpublished_pointer(name: &str) -> String {
     format!(
         "{name} has no published plan. As their coach you build one from 'Work on {name}'s plan' \
-         in Group info in the Dravr app, or in your own conversation with Dravr."
+         in Group info in the Dravr app. To work on it now, call `answer_privately` when it is \
+         offered, so the coach is answered privately."
     )
 }
 
-/// The refusal for a group the caller does not coach.
+/// The refusal for a group the caller does not coach: the same whoever is
+/// named, and the asker is answered privately where the turn offers it
+/// (carnet#2048).
 fn not_this_groups_coach() -> ToolResult {
     refusal(
         "not_this_groups_coach",
-        "You are not this group's coach, so its athletes' plans are not looked up here.",
+        "You are not this group's coach, so its athletes' plans are not looked up here. Call \
+         `answer_privately` when it is offered, so the asker is answered privately.",
     )
 }
 
@@ -135,20 +141,24 @@ async fn room_pin(context: &ToolExecutionContext) -> AppResult<Result<Option<Uui
         }
         CallRoom::Unresolved => Err(refusal(
             "room_unresolved",
-            "Look up an athlete's plan from your own conversation with Dravr — this \
-             conversation could not be confirmed as private to you or as a group you coach.",
+            "An athlete's plan is not looked up here — this conversation could not be \
+             confirmed as private to you or as a group you coach. Call `answer_privately` when \
+             it is offered, so the asker is answered privately.",
         )),
     })
 }
 
-/// The refusal for a name that resolved to no one athlete.
+/// The refusal for a name that resolved to no one athlete. A name that is
+/// the caller's own is refused wherever the tool runs: it reads the athletes
+/// they coach, never their own plan.
 fn miss_refusal(miss: &MemberMiss, query: &str) -> ToolResult {
     refusal(
         miss.reason(),
         &miss.message(
             query,
-            "your own plan is never read in a group you coach: tell them to ask in their own \
-             conversation with Dravr.",
+            "this tool reads the athletes you coach, never your own plan. Your own plan is read \
+             with `get_training_plan` where that is offered; elsewhere, call `answer_privately` \
+             when it is offered, so you are answered privately.",
         ),
     )
 }
@@ -415,6 +425,20 @@ crate::declare_security!(
 mod tests {
     use super::*;
 
+    /// What no pointer says: it never sends the coach elsewhere to ask again
+    /// (carnet#2048, Group B).
+    const SENT_ELSEWHERE: [&str; 3] = ["own conversation", "own thread", "another thread"];
+
+    /// Whether `pointer` names `answer_privately` as offered only sometimes,
+    /// and sends no one elsewhere.
+    fn answers_privately_when_offered(pointer: &str) -> bool {
+        pointer.contains(
+            "call `answer_privately` when it is offered, so the coach is answered privately",
+        ) && SENT_ELSEWHERE
+            .iter()
+            .all(|phrase| !pointer.contains(phrase))
+    }
+
     #[test]
     fn the_published_pointer_names_every_place_the_coach_reads_the_plan() {
         let pointer = published_pointer("JF");
@@ -435,8 +459,9 @@ mod tests {
             "the pointer names the private /plan reply: {pointer}"
         );
         assert!(
-            pointer.contains("your own conversation with Dravr"),
-            "the pointer names the coach's own conversation: {pointer}"
+            answers_privately_when_offered(&pointer),
+            "bug: the plan itself is not answered privately, or the pointer sends the coach \
+             elsewhere: {pointer}"
         );
     }
 
@@ -452,8 +477,35 @@ mod tests {
             "the pointer names the plan thread a plan is built in: {pointer}"
         );
         assert!(
-            pointer.contains("your own conversation with Dravr"),
-            "the pointer names the coach's own conversation: {pointer}"
+            answers_privately_when_offered(&pointer),
+            "bug: building the plan is not answered privately, or the pointer sends the coach \
+             elsewhere: {pointer}"
+        );
+    }
+
+    #[test]
+    fn the_callers_own_name_is_answered_privately_where_their_plan_is_not_read() {
+        let refused = miss_refusal(&MemberMiss::Requester, "Casey");
+        let message = refused.content["error"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            message.starts_with("'Casey' is you — this tool reads the athletes you coach"),
+            "bug: the refusal says the name is the caller's own: {message}"
+        );
+        assert!(
+            message.contains("`get_training_plan` where that is offered"),
+            "bug: the refusal names where the caller's own plan is read: {message}"
+        );
+        assert!(
+            message.contains(
+                "call `answer_privately` when it is offered, so you are answered privately"
+            ) && SENT_ELSEWHERE
+                .iter()
+                .all(|phrase| !message.contains(phrase)),
+            "bug: the caller's own plan is not answered privately, or the refusal sends them \
+             elsewhere: {message}"
         );
     }
 }

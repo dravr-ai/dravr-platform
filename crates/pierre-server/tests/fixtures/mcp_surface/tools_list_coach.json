@@ -12742,7 +12742,7 @@
       "inputSchema": {
         "properties": {
           "athlete": {
-            "description": "Roster display name of a consenting athlete whose planned calendar to read. Only a human coach of their group may set it, once the athlete confirmed a coaching-platform link with them, from a direct chat, not in a room. Defaults to the athlete of the coach's one-athlete thread.",
+            "description": "Roster display name of a consenting athlete whose planned calendar to read. Only a human coach of their group may set it, once the athlete confirmed a coaching-platform link with them; in a room, call `answer_privately` when it is offered. Defaults to the athlete of the coach's one-athlete thread.",
             "type": "string"
           },
           "end_date": {
@@ -13249,7 +13249,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:182b54907ee34d08fe03c4bcf28469dde5df4450e2f31819f867034cd0bb983a"
+          "def_hash": "sha256:ba3fc31203c442e96c1bd197677b886a81fffdba8a5548e68f803085f4b08baa"
         }
       }
     },
@@ -17424,7 +17424,7 @@
             "type": "boolean"
           },
           "athlete": {
-            "description": "Roster display name of a consenting athlete whose plan this is. Only a human coach of their group may set it, from a direct chat in Dravr, not in a room. Defaults to the athlete of the coach's one-athlete thread.",
+            "description": "Roster display name of a consenting athlete whose plan this is. Only a human coach of their group may set it, in Dravr; in a room, call `answer_privately` when it is offered. Defaults to the athlete of the coach's one-athlete thread.",
             "type": "string"
           },
           "include_history": {
@@ -20609,7 +20609,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:8b1367d72c1820d90cc0cab8f79caf6021fc657b39f61e24e6ca21280adb057f"
+          "def_hash": "sha256:284f38de65424a174bacd02e0f93f4d1600b7ce6311429c5c3d2c0a81420a220"
         }
       }
     },
@@ -29807,7 +29807,7 @@
       "inputSchema": {
         "properties": {
           "athlete": {
-            "description": "A human coach reading a consenting athlete's profile from their own direct chat. In the coach's thread about one athlete it defaults to that athlete.",
+            "description": "A human coach reading a consenting athlete's profile; in a room, call `answer_privately` when it is offered. In the coach's thread about one athlete it defaults to that athlete.",
             "type": "string"
           },
           "event_class": {
@@ -30711,7 +30711,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:f0e218e6117875d94e93fed884719ed6882e099b7dae297dc0667b0680e3c8a5"
+          "def_hash": "sha256:393e9b3a236e02703643fac95b0d331a473dbd94cd12ca1fc45aee4e90340aa6"
         }
       }
     },

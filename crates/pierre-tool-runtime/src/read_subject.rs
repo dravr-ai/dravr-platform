@@ -628,15 +628,17 @@ fn refusal(reason: &str, message: String) -> UniversalResponse {
     }
 }
 
-/// The refusal of an `athlete` argument a chat model sent.
+/// The refusal of an `athlete` argument a chat model sent: another athlete is
+/// answered privately where the turn offers it, else Group info's pointer.
 fn athlete_argument_refusal(tool_name: &str) -> UniversalResponse {
     refusal(
         "athlete_argument",
         format!(
             "'{tool_name}' takes no `athlete` here. In a coach's thread about one athlete, data \
              tools read that athlete with `athlete` left out; anywhere else in this chat they \
-             read only the caller's own data. To read a coached athlete's training, the coach \
-             opens that athlete's thread from Group info."
+             read only the caller's own data. To read another athlete, call `answer_privately` \
+             when it is offered, so the asker is answered privately; otherwise, to read a \
+             coached athlete's training, the coach opens that athlete's thread from Group info."
         ),
     )
 }
@@ -1038,6 +1040,12 @@ mod tests {
         assert!(
             message.contains("thread from Group info"),
             "bug: the refusal points the coach at the athlete's thread: {message}"
+        );
+        assert!(
+            message.contains(
+                "call `answer_privately` when it is offered, so the asker is answered privately"
+            ),
+            "bug: another athlete is not answered privately where the turn offers it: {message}"
         );
     }
 

@@ -23,6 +23,7 @@
 #[cfg(all(feature = "client-messaging", feature = "client-chat"))]
 mod asked_privately {
     use std::mem;
+    use std::slice;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -41,8 +42,9 @@ mod asked_privately {
     };
     use pierre_core::models::messaging::{MessageContent, OutgoingMessage};
     use pierre_core::models::{
-        ActivityBuilder, AddMessageParams, ConnectionType, ConversationSubject, MessageRecord,
-        PrivateReach, RoomQuote, SportType, TenantId, PROFESSIONAL, SUPPORTED_LOCALES,
+        ActivityBuilder, AddMessageParams, AskedPrivately, ConnectionType, ConversationSubject,
+        MessageRecord, PersistedReplyBlock, PostPurpose, PrivateReach, RoomQuote, SportType,
+        TenantId, PROFESSIONAL, SUPPORTED_LOCALES,
     };
     use pierre_core::transport::TransportPolicy;
     use pierre_database::backends::{CreateSessionParams, UpsertChannelConfigParams};
@@ -507,6 +509,277 @@ mod asked_privately {
             );
             seen = now;
         }
+    }
+
+    /// The questions asked privately for `origin` in `who`'s Home; none when
+    /// they have no Home.
+    async fn asked_in_home(res: &ServerContext, who: &Person, origin: &str) -> Vec<MessageRecord> {
+        let Some(home) = home_of(res, who, who.tenant).await else {
+            return Vec::new();
+        };
+        rows(res, who, &home)
+            .await
+            .into_iter()
+            .filter(|row| {
+                asked_privately(row).is_some_and(|asked| asked.origin_message_id == origin)
+            })
+            .collect()
+    }
+
+    /// The claim a call took on asking `origin` at `at` before it stopped,
+    /// never marked: it wrote no question, or wrote one and died.
+    async fn unmarked_claim(room: &Room, origin: &str, at: Timestamp) {
+        room.res
+            .common
+            .repos
+            .platform_post_claims
+            .claim_platform_post_once(
+                room.coach.tenant,
+                room.coach.id,
+                PostPurpose::AnswerPrivately.as_str(),
+                origin,
+                at - Elapsed::minutes(1),
+                at,
+            )
+            .await
+            .unwrap()
+            .expect("test setup bug: the message's claim was already held");
+    }
+
+    /// Long enough ago that a claim on asking privately taken then has
+    /// lapsed.
+    fn lapsed() -> Timestamp {
+        Timestamp::now() - Elapsed::minutes(2)
+    }
+
+    /// The question a call asking `origin` wrote into `home` before it
+    /// stopped, marked as the asker writes one.
+    async fn written_by_a_stopped_call(room: &Room, home: &str, origin: &str) -> String {
+        let author = room.coach.id.to_string();
+        let blocks = serde_json::to_string(&[
+            PersistedReplyBlock::TurnAuthor {
+                user_id: author.clone(),
+            },
+            PersistedReplyBlock::AskedPrivately(AskedPrivately {
+                origin_message_id: origin.to_owned(),
+                reach: PrivateReach::App,
+            }),
+        ])
+        .unwrap();
+        room.res
+            .common
+            .repos
+            .chat
+            .add_message(&AddMessageParams {
+                tenant_id: room.coach.tenant,
+                conversation_id: home,
+                user_id: &author,
+                role: "user",
+                content: ASK,
+                token_count: None,
+                finish_reason: None,
+                prompt_tokens: None,
+                model: None,
+                content_blocks: Some(&blocks),
+                transport_policy: TransportPolicy::AnyTransport,
+                channel_type: Some("web"),
+                about_user_id: None,
+                turn_attempted_write: None,
+                answered_by: None,
+                ai_consent_sources: &[],
+            })
+            .await
+            .unwrap()
+            .id
+    }
+
+    /// A repeat is told where the question went, never where this call would
+    /// ask: the coach asked with no lane, so in Home, and opened the lane
+    /// after; a question asked in the lane is named there by a repeat that
+    /// would ask in Home.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_repeat_names_the_place_the_question_went() {
+        let (room, _model) = recording_room().await;
+        let to_home = room.coach_asks(None).await;
+        assert_eq!(
+            ask(&room.res, room.request(&to_home, true)).await,
+            PrivateAskOutcome::Asked(PrivatePlace::Home),
+            "test setup bug: a coach with no lane was not answered in Home"
+        );
+        let home = home_of(&room.res, &room.coach, room.coach.tenant)
+            .await
+            .unwrap();
+        let in_home = private_question(&room.res, &room.coach, &home).await;
+        answer_to(&room.res, &room.coach, &home, &in_home.id).await;
+
+        let lane = room.open_lane().await;
+        let again = ask(&room.res, room.request(&to_home, true)).await;
+        assert_eq!(
+            again,
+            PrivateAskOutcome::AlreadyAsked(PrivatePlace::Home),
+            "bug: a repeat named the lane opened after its question went to Home: {again:?}"
+        );
+        assert!(
+            rows(&room.res, &room.coach, &lane)
+                .await
+                .iter()
+                .all(|row| asked_privately(row).is_none()),
+            "bug: a repeat asked the message again in the lane"
+        );
+        assert_eq!(
+            asked_in_home(&room.res, &room.coach, &to_home).await.len(),
+            1,
+            "bug: a repeat asked the message again in Home"
+        );
+
+        let to_lane = room.coach_asks(None).await;
+        assert_eq!(
+            ask(&room.res, room.request(&to_lane, true)).await,
+            PrivateAskOutcome::Asked(PrivatePlace::Lane),
+            "test setup bug: the coach's lane was not used"
+        );
+        let again = ask(&room.res, room.request(&to_lane, false)).await;
+        assert_eq!(
+            again,
+            PrivateAskOutcome::AlreadyAsked(PrivatePlace::Lane),
+            "bug: a repeat that would ask in Home did not name the lane its question went to: \
+             {again:?}"
+        );
+        assert!(
+            asked_in_home(&room.res, &room.coach, &to_lane)
+                .await
+                .is_empty(),
+            "bug: a repeat asked the lane's message again in Home"
+        );
+    }
+
+    /// A claim whose call died before it wrote the question is never told
+    /// "already asked": within its lease a repeat writes nothing and is
+    /// refused; once the lease has lapsed, the message is asked, once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_claim_with_no_question_behind_it_is_asked_once_it_lapses() {
+        let (room, _model) = recording_room().await;
+        let held = room.coach_asks(None).await;
+        unmarked_claim(&room, &held, Timestamp::now()).await;
+        let within = ask(&room.res, room.request(&held, false)).await;
+        assert!(
+            matches!(within, PrivateAskOutcome::Refused(_)),
+            "bug: a claim with no question behind it was reported as {within:?}"
+        );
+        assert!(
+            asked_in_home(&room.res, &room.coach, &held)
+                .await
+                .is_empty(),
+            "bug: a repeat within the claim's lease asked the message"
+        );
+
+        let abandoned = room.coach_asks(None).await;
+        unmarked_claim(&room, &abandoned, lapsed()).await;
+        let outcome = ask(&room.res, room.request(&abandoned, false)).await;
+        assert_eq!(
+            outcome,
+            PrivateAskOutcome::Asked(PrivatePlace::Home),
+            "bug: a lapsed claim with no question behind it was not asked: {outcome:?}"
+        );
+        let asked = asked_in_home(&room.res, &room.coach, &abandoned).await;
+        assert_eq!(
+            asked.len(),
+            1,
+            "bug: the lapsed claim's message was not asked exactly once"
+        );
+        let home = home_of(&room.res, &room.coach, room.coach.tenant)
+            .await
+            .unwrap();
+        answer_to(&room.res, &room.coach, &home, &asked[0].id).await;
+    }
+
+    /// Two calls racing on one message ask it once — a first ask, and the
+    /// repeats of a lapsed claim with no question behind it: one asks, the
+    /// other is told where, or that the claim is held.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn two_racing_calls_ask_once() {
+        let (room, _model) = recording_room().await;
+        let first = room.coach_asks(None).await;
+        let abandoned = room.coach_asks(None).await;
+        unmarked_claim(&room, &abandoned, lapsed()).await;
+
+        for origin in [first, abandoned] {
+            let racing =
+                [room.request(&origin, false), room.request(&origin, false)].map(|request| {
+                    let res = Arc::clone(&room.res);
+                    tokio::spawn(async move { ask(&res, request).await })
+                });
+            let mut outcomes = Vec::new();
+            for call in racing {
+                outcomes.push(call.await.unwrap());
+            }
+            let asked = outcomes
+                .iter()
+                .filter(|outcome| **outcome == PrivateAskOutcome::Asked(PrivatePlace::Home))
+                .count();
+            assert_eq!(asked, 1, "bug: racing calls did not ask once: {outcomes:?}");
+            assert!(
+                outcomes.iter().all(|outcome| matches!(
+                    outcome,
+                    PrivateAskOutcome::Asked(PrivatePlace::Home)
+                        | PrivateAskOutcome::AlreadyAsked(PrivatePlace::Home)
+                        | PrivateAskOutcome::Refused(_)
+                )),
+                "bug: a racing call named another place: {outcomes:?}"
+            );
+            let questions = asked_in_home(&room.res, &room.coach, &origin).await;
+            assert_eq!(
+                questions.len(),
+                1,
+                "bug: racing calls wrote {} questions of one message",
+                questions.len()
+            );
+        }
+    }
+
+    /// A question written by a call that stopped before it marked its claim
+    /// is never asked twice: once the claim lapses, a repeat takes it over,
+    /// is told it was asked, and its turn answers it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_question_whose_claim_was_never_marked_is_taken_over() {
+        let (room, _model) = recording_room().await;
+        let earlier = room.coach_asks(None).await;
+        assert_eq!(
+            ask(&room.res, room.request(&earlier, false)).await,
+            PrivateAskOutcome::Asked(PrivatePlace::Home),
+            "test setup bug: the coach's first question was not asked in Home"
+        );
+        let home = home_of(&room.res, &room.coach, room.coach.tenant)
+            .await
+            .unwrap();
+        let first = private_question(&room.res, &room.coach, &home).await;
+        answer_to(&room.res, &room.coach, &home, &first.id).await;
+
+        let origin = room.coach_asks(None).await;
+        unmarked_claim(&room, &origin, lapsed()).await;
+        let written = written_by_a_stopped_call(&room, &home, &origin).await;
+
+        let again = ask(&room.res, room.request(&origin, false)).await;
+        assert_eq!(
+            again,
+            PrivateAskOutcome::AlreadyAsked(PrivatePlace::Home),
+            "bug: a question its stopped call wrote was not taken over: {again:?}"
+        );
+        let asked: Vec<String> = asked_in_home(&room.res, &room.coach, &origin)
+            .await
+            .into_iter()
+            .map(|question| question.id)
+            .collect();
+        assert_eq!(
+            asked,
+            slice::from_ref(&written),
+            "bug: the message was asked a second time"
+        );
+        let reply = answer_to(&room.res, &room.coach, &home, &written).await;
+        assert_eq!(
+            reply.content, ANSWER,
+            "bug: the taken-over question was not answered by the asker's turn"
+        );
     }
 
     /// An admin acting as the member asks nothing on their behalf, and takes

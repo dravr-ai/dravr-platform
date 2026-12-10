@@ -288,6 +288,16 @@ fn error_text(payload: &Value) -> &str {
         .unwrap_or_else(|| panic!("expected a refusal, got {payload}"))
 }
 
+/// `text` sends no one elsewhere to ask again (carnet#2048, Group B).
+fn assert_sends_no_one_elsewhere(text: &str) {
+    for phrase in ["own conversation", "own thread", "another thread"] {
+        assert!(
+            !text.contains(phrase),
+            "bug: the refusal sends the coach elsewhere ({phrase}): {text}"
+        );
+    }
+}
+
 // ════════════════════════════════════════════════════════════════════════
 // Opening the thread
 // ════════════════════════════════════════════════════════════════════════
@@ -882,11 +892,12 @@ async fn naming_anyone_else_in_a_subject_thread_is_refused() {
     let text = error_text(&refused);
     assert!(
         text.contains(&format!(
-            "This thread works on {SUBJECT_NAME}'s plan — open {OTHER_NAME}'s own thread from \
-             Group info"
+            "This thread works on {SUBJECT_NAME}'s plan, not {OTHER_NAME}'s: call \
+             `answer_privately` when it is offered, so the coach is answered privately."
         )),
         "{text}"
     );
+    assert_sends_no_one_elsewhere(text);
 
     // A write naming the other athlete lands nowhere.
     let saved = fx
@@ -902,7 +913,14 @@ async fn naming_anyone_else_in_a_subject_thread_is_refused() {
             }),
         )
         .await;
-    assert!(error_text(&saved).contains("own thread from Group info"));
+    let text = error_text(&saved);
+    assert!(
+        text.contains(&format!(
+            "not {OTHER_NAME}'s: call `answer_privately` when it is offered"
+        )),
+        "bug: a write naming another athlete is not answered privately: {text}"
+    );
+    assert_sends_no_one_elsewhere(text);
     let other = fx
         .repos()
         .training_plans
@@ -916,10 +934,15 @@ async fn naming_anyone_else_in_a_subject_thread_is_refused() {
     let refused = fx
         .coach_calls(&GetTrainingPlanTool, &id, json!({ "athlete": "casey" }))
         .await;
+    let text = error_text(&refused);
     assert!(
-        error_text(&refused).contains("act on your own plan from your own conversation"),
-        "{refused}"
+        text.contains(&format!(
+            "This thread works on {SUBJECT_NAME}'s plan, not the coach's own: call \
+             `answer_privately` when it is offered, so the coach is answered privately."
+        )),
+        "bug: the coach's own plan is not answered privately: {refused}"
     );
+    assert_sends_no_one_elsewhere(text);
 
     // A name that is nobody's.
     let refused = fx

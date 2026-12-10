@@ -469,8 +469,9 @@ impl McpTool<dyn ToolRuntime> for PublishTrainingPlanTool {
                 property_type: "string".to_owned(),
                 description: Some(
                     "Roster display name of the consenting athlete whose plan your draft is of. \
-                     Only a human coach of their group may set it, from a direct chat — never in a \
-                     room. Defaults to the athlete of the coach's one-athlete thread."
+                     Only a human coach of their group may set it; in a room, call \
+                     `answer_privately` when it is offered. Defaults to the athlete of the \
+                     coach's one-athlete thread."
                         .to_owned(),
                 ),
                 ..Default::default()

@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
-# ABOUTME: Fails when a text sends someone to a new chat, topic or thread, « + », /reset or "start over" to get something back
-# ABOUTME: Reads the Rust string literals of the agent-runtime crates and the server, and contremaitre's system and agent prompts
+# ABOUTME: Fails when a text sends someone to a new chat, topic or thread, « + », /reset or "start over" to get something back,
+# ABOUTME: or to their own conversation or another thread to ask again; reads five crates' Rust literals and contremaitre's prompts and tools
 
 # WHY THIS EXISTS
 # ---------------
@@ -20,18 +20,25 @@
 #   - « + », a quoted "+", press / tap / click + and the + button;
 #   - /reset, used as advice;
 #   - start over.
-# Group B ("own conversation", "own thread", "another thread") is banned when
-# carnet#2048 lands: the room-privacy refusals still send a coach to their own
-# conversation until room answers reach the sender's Home.
+#
+# GROUP B (carnet#2048), in the same five locales, noun-first forms included:
+#   - "own conversation" and "own thread";
+#   - "another thread".
+# A question a room or a coach's thread cannot answer is answered privately
+# (answer_privately), so no text sends anyone to ask again in their own
+# conversation. "own words" and "Dravr's own app" name no place and pass.
 #
 # WHAT IT READS
 #   (a) every Rust string literal under crates/pierre-tool-runtime/src,
-#       crates/pierre-chat-pipeline/src and crates/pierre-server/src: tool
+#       crates/pierre-chat-pipeline/src and crates/pierre-server/src, for both
+#       groups, and under crates/pierre-core/src and crates/pierre-commands/src
+#       for Group B (the command handlers name their own commands): tool
 #       results, refusals, the prompt sections the agent reads and the errors
 #       the routes answer with. A `\` line continuation is joined first, as
 #       rustc joins it, so "Start a new \<newline>   topic" reads as the model
 #       reads it: "Start a new topic".
-#   (b) dravr-contremaitre's prompts/system and prompts/agents, in the pinned
+#   (b) dravr-contremaitre's prompts (every .md and .yaml under prompts/) and
+#       its tool overlays (tools/*.yaml), in the pinned
 #       tree contremaitre-root.sh resolves, as check-contremaitre-sync.sh
 #       does. When it cannot be resolved (offline, before a fetch) that half is
 #       skipped with a warning and the Rust half is still judged.
@@ -60,8 +67,9 @@
 # contremaitre bump lane refuse a prompt that adds a redirect, and this script
 # keeps the one walker and the one phrase list.
 #
-# Exit status: 0 clean, 1 a Group A phrase (each printed as file:line, the
-# phrase, its locale and kind), 2 a scan that verified nothing or bad usage.
+# Exit status: 0 clean, 1 a Group A or Group B phrase (each printed as
+# file:line, the phrase, its group, locale and kind), 2 a scan that verified
+# nothing or bad usage.
 
 set -euo pipefail
 
@@ -98,7 +106,7 @@ done
 
 cd "$PROJECT_ROOT"
 
-echo -e "${BLUE}==== Recovery redirects (carnet#2041, Group A) ====${NC}"
+echo -e "${BLUE}==== Recovery redirects (carnet#2041 Group A, carnet#2048 Group B) ====${NC}"
 
 CM_ROOT=""
 if [[ -n "$CM_OVERRIDE" ]]; then
@@ -158,17 +166,38 @@ GROUP_A = (
     ("pt", "o botão +", r"\bbot[ãa]o\s+" + QUOTE + PLUS),
     ("pt", "começar de novo", r"\b(?:come[çc]|recome[çc])\w*\s+(?:de\s+novo|do\s+zero|do\s+in[íi]cio|tudo\s+de\s+novo)\b|\bvolt\w*\s+a\s+come[çc]ar\b"),
 )
-COMPILED = [(locale, kind, re.compile(pattern, re.IGNORECASE)) for locale, kind, pattern in GROUP_A]
+# ---------------------------------------------------------------------------
+# Group B, per locale (carnet#2048): a conversation or thread of their own, or another thread,
+# to ask again in. Noun-first forms are the ones a locale writes ("la
+# conversación propia", "a conversa do próprio treinador").
+# ---------------------------------------------------------------------------
+GROUP_B = (
+    ("en", "own conversation/thread", r"\bown\s+(?:conversation|thread)s?\b"),
+    ("en", "another thread", r"\banother\s+thread\b"),
+    ("fr", "propre conversation/fil", r"\bpropres?\s+(?:conversations?|discussions?|fils?|threads?)\b|\b(?:conversations?|discussions?|fils?)\s+(?:[àa]\s+(?:toi|lui|elle|vous|eux)|propres?)\b"),
+    ("fr", "un autre fil", r"\bautres?\s+(?:fils?|threads?)\b"),
+    ("es", "propia conversación/propio hilo", r"\bpropi[oa]s?\s+(?:conversaci(?:[óo]n|ones)|hilos?|threads?)\b|\b(?:conversaci(?:[óo]n|ones)|hilos?)\s+propi[oa]s?\b"),
+    ("es", "otro hilo", r"\botros?\s+(?:hilos?|threads?)\b"),
+    ("de", "eigene Unterhaltung/eigener Verlauf", r"\beigene[nmrs]?\s+(?:unterhaltung(?:en)?|gespr[äa]ch(?:e|en)?|konversation(?:en)?|verlauf|verl[äa]ufe|threads?|f[äa]den)\b"),
+    ("de", "ein anderer Thread", r"\bandere[nmrs]?\s+(?:threads?|verlauf|verl[äa]ufe|f[äa]den)\b"),
+    ("pt", "própria conversa/próprio tópico", r"\bpr[óo]pri[oa]s?\s+(?:conversas?|t[óo]picos?|fios?|threads?)\b|\b(?:conversas?|t[óo]picos?|fios?)\s+(?:d[oa]s?\s+)?pr[óo]pri[oa]s?\b"),
+    ("pt", "outro tópico/fio", r"\boutr[oa]s?\s+(?:t[óo]picos?|fios?|threads?)\b"),
+)
+COMPILED = [("A", locale, kind, re.compile(pattern, re.IGNORECASE)) for locale, kind, pattern in GROUP_A] + [
+    ("B", locale, kind, re.compile(pattern, re.IGNORECASE)) for locale, kind, pattern in GROUP_B
+]
 WHITESPACE = re.compile(r"\s")
 
 hits = []
 
 
-def judge(label, text, line_of):
-    for locale, kind, rx in COMPILED:
+def judge(label, text, line_of, groups=("A", "B")):
+    for group, locale, kind, rx in COMPILED:
+        if group not in groups:
+            continue
         for m in rx.finditer(text):
             phrase = " ".join(m.group().split())
-            hits.append((label, line_of(m.start()), phrase, locale, kind))
+            hits.append((label, line_of(m.start()), phrase, locale, kind if group == "A" else "Group B: " + kind))
 
 
 def line_starts(src):
@@ -333,15 +362,20 @@ def rust_literals(src):
         i = after
 
 
+# Each root with the groups judged there. pierre-core and pierre-commands
+# carry the commands themselves (the /reset handler names /reset), so Group A
+# keeps its three crates and Group B, which no command text needs, reads all five.
 RUST_ROOTS = (
-    "crates/pierre-tool-runtime/src",
-    "crates/pierre-chat-pipeline/src",
-    "crates/pierre-server/src",
+    ("crates/pierre-tool-runtime/src", ("A", "B")),
+    ("crates/pierre-chat-pipeline/src", ("A", "B")),
+    ("crates/pierre-server/src", ("A", "B")),
+    ("crates/pierre-core/src", ("B",)),
+    ("crates/pierre-commands/src", ("B",)),
 )
 literal_count = 0
 rust_files = 0
 if MODE == "all":
-    for root in RUST_ROOTS:
+    for root, groups in RUST_ROOTS:
         files = sorted((PROJECT_ROOT / root).rglob("*.rs"))
         if not files:
             incomplete(f"no .rs file under {root}")
@@ -358,30 +392,39 @@ if MODE == "all":
                 literal_count += 1
                 if not WHITESPACE.search(text):
                     continue
-                judge(rel, text, lambda k, o=offsets: bisect.bisect_right(starts, o[k]))
+                judge(rel, text, lambda k, o=offsets: bisect.bisect_right(starts, o[k]), groups)
     if literal_count == 0:
-        incomplete("no string literal read from " + " or ".join(RUST_ROOTS))
+        incomplete("no string literal read from " + " or ".join(root for root, _ in RUST_ROOTS))
 
 # ---------------------------------------------------------------------------
-# (b) Contremaitre system and agent prompts, as whole files: a phrase a line
+# (b) Contremaitre prompts and tool overlays, as whole files: a phrase a line
 # wrap splits is still one phrase to the model.
 # ---------------------------------------------------------------------------
-PROMPT_DIRS = ("prompts/system", "prompts/agents")
 prompt_count = 0
 if CM_ROOT:
-    for sub in PROMPT_DIRS:
-        d = pathlib.Path(CM_ROOT) / sub
-        files = sorted(f for f in d.rglob("*") if f.suffix in (".md", ".yaml", ".yml")) if d.is_dir() else []
-        if not files:
-            incomplete(f"no prompt (.md, .yaml) under {d}")
-        for f in files:
-            src = f.read_text(encoding="utf-8")
-            prompt_count += 1
-            starts = line_starts(src)
-            judge(str(f), src, lambda k: bisect.bisect_right(starts, k))
+    def prompts_under(d):
+        return sorted(f for f in d.rglob("*") if f.suffix in (".md", ".yaml", ".yml")) if d.is_dir() else []
+
+    # The system and agent prompts must both be there: a corpus missing either
+    # would pass while judging only half of what the model reads.
+    for sub in ("prompts/system", "prompts/agents"):
+        if not prompts_under(pathlib.Path(CM_ROOT) / sub):
+            incomplete(f"no prompt (.md, .yaml) under {pathlib.Path(CM_ROOT) / sub}")
+    files = prompts_under(pathlib.Path(CM_ROOT) / "prompts")
+    tools = pathlib.Path(CM_ROOT) / "tools"
+    if tools.is_dir():
+        overlays = sorted(tools.glob("*.yaml"))
+        if not overlays:
+            incomplete(f"no tool overlay (.yaml) under {tools}")
+        files += overlays
+    for f in files:
+        src = f.read_text(encoding="utf-8")
+        prompt_count += 1
+        starts = line_starts(src)
+        judge(str(f), src, lambda k: bisect.bisect_right(starts, k))
 
 if hits:
-    print("❌ Group A recovery redirects:")
+    print("❌ Recovery redirects:")
     for label, line, phrase, locale, kind in sorted(set(hits)):
         print(f"   {label}:{line}: \"{phrase}\" [{locale}: {kind}]")
     sys.exit(1)
@@ -392,14 +435,15 @@ if MODE == "all":
 if CM_ROOT:
     read.append(f"{prompt_count} contremaitre prompts")
 judged = " and ".join(read)
-print(f"✅ Recovery redirects: no Group A phrase in {judged}.")
+print(f"✅ Recovery redirects: no Group A or Group B phrase in {judged}.")
 PYREDIRECTS
 
 case "$STATUS" in
     0) exit 0 ;;
     1)
         echo -e "${YELLOW}   Say what happened and what can be done where the question was asked; never send${NC}"
-        echo -e "${YELLOW}   anyone to a new chat, topic or thread, « + », /reset or \"start over\" to get it back (carnet#2041).${NC}"
+        echo -e "${YELLOW}   anyone to a new chat, topic or thread, « + », /reset or \"start over\" to get it back (carnet#2041),${NC}"
+        echo -e "${YELLOW}   nor to their own conversation or another thread to ask again: answer_privately answers it (carnet#2048).${NC}"
         exit 1
         ;;
     *)

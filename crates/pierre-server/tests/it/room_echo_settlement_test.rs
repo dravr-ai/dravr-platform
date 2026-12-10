@@ -1,5 +1,5 @@
-// ABOUTME: A shared room that keeps a slash-command echo must be told where the answer went
-// ABOUTME: Pins both settlement branches — echo deleted stays silent, echo surviving speaks once
+// ABOUTME: A shared room whose member was answered privately must be told where the answer went
+// ABOUTME: Pins the slash echo's two branches and the free-text settle's line per channel and outcome
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -16,6 +16,12 @@
 //! by locale-string tests: nothing asserted that a room which keeps the echo
 //! gets the notice. That gap is why a production turn could not be told apart
 //! from a silent one.
+//!
+//! A group chat's free-text reply the room may not read is answered privately
+//! too (carnet#2048 P4), and its settle is pinned here line by line. It deletes
+//! nothing: the question is the member's own words, so the settle takes no
+//! adapter at all, and `group_transcript_test` drives the chat end to end to
+//! show the question still standing after the answer went out.
 
 #[cfg(feature = "client-messaging")]
 mod room_echo_tests {
@@ -27,16 +33,18 @@ mod room_echo_tests {
     use dravr_canot::turn::ConversationTurnId;
     use dravr_tronc::dates::Timestamp;
     use http::HeaderMap;
-    use pierre_contremaitre::messaging_strings::KEY_SLASH_ANSWERED_PRIVATELY;
+    use pierre_contremaitre::messaging_strings::{
+        KEY_PRIVATELY_APP_FALLBACK, KEY_PRIVATELY_SLACK_ONLY_YOU, KEY_SLASH_ANSWERED_PRIVATELY,
+    };
     use pierre_core::models::messaging::{
         ChannelConfig, ChannelType, DeliveryReceipt, DeliveryStatus, IncomingMessage,
         MessageContent, OutgoingMessage,
     };
-    use pierre_core::models::TenantId;
+    use pierre_core::models::{TenantId, SUPPORTED_LOCALES};
     use pierre_database::backends::{MessagingRepository, UpsertChannelConfigParams};
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::services::messaging_ingress::room_echo::{
-        settle_room_echo, RoomEchoSettlement,
+        settle_free_text, settle_room_echo, FreeTextSettlement, PrivateAnswer, RoomEchoSettlement,
     };
     use serde_json::Value;
     use std::sync::{Arc, Mutex};
@@ -228,5 +236,92 @@ mod room_echo_tests {
             "the settlement must actually attempt the deletion"
         );
         assert_eq!(deleted[0], (ROOM.to_owned(), ECHO_ID.to_owned()));
+    }
+
+    /// Every channel a group chat can be on, and whether its private reply
+    /// is Slack's in-channel ephemeral rather than a direct chat.
+    const CHANNELS: [(ChannelType, bool); 5] = [
+        (ChannelType::Telegram, false),
+        (ChannelType::Discord, false),
+        (ChannelType::WhatsApp, false),
+        (ChannelType::Messenger, false),
+        (ChannelType::Slack, true),
+    ];
+
+    /// The free-text settle's line for `answer` on `channel_type`, in `locale`.
+    fn free_text_line(
+        resources: &ServerContext,
+        channel_type: ChannelType,
+        locale: &str,
+        answer: PrivateAnswer,
+    ) -> String {
+        settle_free_text(FreeTextSettlement {
+            resources,
+            channel_type,
+            locale,
+            answer,
+        })
+    }
+
+    /// carnet#2048 P4: a free-text question whose answer reached its asker
+    /// privately leaves the room one line, in the asker's language, saying
+    /// so. On Slack, whose private reply is an ephemeral in the room's own
+    /// channel, the line says only they can see it: "our direct chat" would
+    /// send them looking for a chat that holds nothing.
+    #[tokio::test]
+    async fn a_free_text_answer_sent_privately_tells_the_room_where_it_went() {
+        let resources = create_test_server_resources().await.unwrap();
+        let registry = &resources.mcp.messaging_strings_registry;
+        for locale in SUPPORTED_LOCALES {
+            let direct_chat = registry.get(KEY_SLASH_ANSWERED_PRIVATELY, locale);
+            let only_you = registry.get(KEY_PRIVATELY_SLACK_ONLY_YOU, locale);
+            assert!(
+                !direct_chat.is_empty() && !only_you.is_empty(),
+                "test setup bug: the catalogue lacks an answered-privately line in {locale}"
+            );
+            assert_ne!(
+                direct_chat, only_you,
+                "test setup bug: Slack's line and the direct chat's are the same in {locale}"
+            );
+            for (channel_type, ephemeral) in CHANNELS {
+                let expected = if ephemeral { &only_you } else { &direct_chat };
+                assert_eq!(
+                    &free_text_line(&resources, channel_type, locale, PrivateAnswer::Delivered),
+                    expected,
+                    "bug: {channel_type:?} in {locale} was not told where the answer went"
+                );
+            }
+        }
+    }
+
+    /// carnet#2048 P4: a free-text question whose answer stayed in the app —
+    /// not sent privately, or not every part arrived — leaves the room one
+    /// line saying the answer is in the Dravr app, on every channel, and
+    /// never that it was sent privately.
+    #[tokio::test]
+    async fn a_free_text_answer_kept_in_the_app_tells_the_room_it_is_there() {
+        let resources = create_test_server_resources().await.unwrap();
+        let registry = &resources.mcp.messaging_strings_registry;
+        for locale in SUPPORTED_LOCALES {
+            let in_the_app = registry.get(KEY_PRIVATELY_APP_FALLBACK, locale);
+            assert!(
+                !in_the_app.is_empty(),
+                "test setup bug: the catalogue lacks the app-fallback line in {locale}"
+            );
+            for (channel_type, _) in CHANNELS {
+                let line =
+                    free_text_line(&resources, channel_type, locale, PrivateAnswer::InTheApp);
+                assert_eq!(
+                    line, in_the_app,
+                    "bug: {channel_type:?} in {locale} was not told the answer is in the app"
+                );
+                assert_ne!(
+                    line,
+                    free_text_line(&resources, channel_type, locale, PrivateAnswer::Delivered),
+                    "bug: {channel_type:?} in {locale} hears the same line whether or not the \
+                     answer was delivered"
+                );
+            }
+        }
     }
 }

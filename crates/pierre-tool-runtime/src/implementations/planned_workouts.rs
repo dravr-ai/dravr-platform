@@ -213,8 +213,8 @@ impl McpTool<dyn ToolRuntime> for GetPlannedWorkoutsTool {
                 description: Some(
                     "Roster display name of a consenting athlete whose planned calendar to read. \
                      Only a human coach of their group may set it, once the athlete confirmed a \
-                     coaching-platform link with them, from a direct chat, not in a room. \
-                     Defaults to the athlete of the coach's one-athlete thread."
+                     coaching-platform link with them; in a room, call `answer_privately` when \
+                     it is offered. Defaults to the athlete of the coach's one-athlete thread."
                         .to_owned(),
                 ),
                 ..Default::default()
@@ -367,7 +367,7 @@ async fn coach_read(
     athlete: Option<&str>,
 ) -> AppResult<Result<(CalendarReader, Vec<String>), ToolResult>> {
     let repos = context.resources.repos();
-    if let Some(refused) = room_refusal(context, "Read an athlete's planned calendar").await? {
+    if let Some(refused) = room_refusal(context, "Reading an athlete's planned calendar").await? {
         return Ok(Err(refused));
     }
     let scope = match resolve_plan_scope(PlanScopeRequest {

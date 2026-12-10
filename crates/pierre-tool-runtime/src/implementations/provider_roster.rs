@@ -541,7 +541,7 @@ impl McpTool<dyn ToolRuntime> for GetProviderRosterTool {
              `member_own_connection` (no link needed: you reach their calendar through your own \
              account). Every other athlete is only counted, by state and by your access on the \
              platform; their names are never shown. `next_steps` says what linking them takes. \
-             Read it from your own conversation, never a group's room.",
+             Never read in a group's room: there, call `answer_privately` when it is offered.",
             schema,
             annotations(
                 "Get coaching platform roster",
@@ -564,7 +564,7 @@ impl McpTool<dyn ToolRuntime> for GetProviderRosterTool {
         let context = ToolExecutionContext::from_tronc(state, ctx);
         let result: AppResult<ToolResult> = async {
             let tenant = TenantId::from_uuid(context.require_tenant()?);
-            if let Some(refused) = room_refusal(&context, "Read your roster").await? {
+            if let Some(refused) = room_refusal(&context, "Reading your roster").await? {
                 return Ok(refused);
             }
             let requested = args

@@ -657,6 +657,26 @@ async fn with_access_the_athletes_view_replaces_the_coachs_own_context() {
         "bug: a turn the coach sent says their own reads or writes are not offered \
          (carnet#2041): {prompt}"
     );
+    // What the thread cannot answer — another athlete's plan, the coach's own
+    // training, a read beyond the athlete — is answered privately where the
+    // turn offers it, and the block sends the coach nowhere (carnet#2048).
+    let block = subject_block(&prompt);
+    assert!(
+        block.contains(
+            "Another athlete's plan is never worked on here: call `answer_privately` when it \
+             is offered, so the coach is answered privately."
+        ) && block.contains(
+            "their own training, and a read that would scan other athletes or groups, do not: \
+             if the coach asks for those, call `answer_privately` when it is offered"
+        ),
+        "bug: the granted block does not answer privately what the thread cannot: {block}"
+    );
+    for phrase in ["own conversation", "own thread", "another thread"] {
+        assert!(
+            !block.contains(phrase),
+            "bug: the granted block sends the coach elsewhere ({phrase}): {block}"
+        );
+    }
     // The athlete's plan, as their live season with no draft open.
     assert!(prompt.contains(&format!(
         "Live season: aimed at {SUBJECT_RACE} on 2027-05-16, 1 week(s) stored."

@@ -201,13 +201,19 @@ pub const KEY_GUARDIAN_CONFIRM_EXPIRED: &str = "messaging.guardian.confirm_expir
 
 /// Key: no claimable pending action matches the given code. No format placeholders.
 pub const KEY_GUARDIAN_CONFIRM_NOT_FOUND: &str = "messaging.guardian.confirm_not_found";
-/// Key: a group chat's reply that draws on a member's training the chat
-/// does not share, kept in the app. No format placeholders.
-pub const KEY_ROOM_REPLY_HELD: &str = "messaging.room_reply_held";
-/// Key: a group chat's line saying the answer to a question asked privately
-/// is in the Dravr app, when it could not be sent to the asker privately on
-/// the chat (carnet#2048). No format placeholders.
+/// Key: a group chat's line saying an answer is in the Dravr app.
+///
+/// Said when the answer to a question asked privately, or a reply the room
+/// may not read, was not sent to the member privately on the chat
+/// (carnet#2048). No format placeholders.
 pub const KEY_PRIVATELY_APP_FALLBACK: &str = "privately.app_fallback";
+/// Key: a Slack channel's line saying a member was answered privately, in a
+/// reply only they can see (carnet#2048).
+///
+/// Slack's private reply is an ephemeral inside the channel, not a direct
+/// chat, so it stands where [`KEY_SLASH_ANSWERED_PRIVATELY`] would point at
+/// one. No format placeholders.
+pub const KEY_PRIVATELY_SLACK_ONLY_YOU: &str = "privately.slack_only_you";
 /// Key: LLM returned an empty reply, reformulation request.
 pub const KEY_EMPTY_REPLY: &str = "messaging.empty_reply";
 /// Key: the turn was cut short before producing anything.
@@ -895,9 +901,10 @@ pub const KEY_ROUTINES_CARD_REFUSED_ATHLETE_SELF: &str = "routines.card.refused_
 /// placeholders.
 pub const KEY_ROUTINES_CARD_REFUSED_ATHLETE_MISSING: &str = "routines.card.refused_athlete_missing";
 
-/// Key: the line replacing a card drafted in a thread about one athlete that
-/// is about anyone else. `{0}` = the thread's athlete.
-pub const KEY_ROUTINES_CARD_REFUSED_THREAD_SCOPE: &str = "routines.card.refused_thread_scope";
+/// Key: the line replacing a card drafted in a coach's thread about one
+/// athlete that is about anyone else: the card was posted in their Home, to
+/// be confirmed there (carnet#2048). No placeholders.
+pub const KEY_PRIVATELY_CARD_DRAFTED_IN_HOME: &str = "privately.card_drafted_in_home";
 
 /// Key: the line replacing a card about athletes that is built to ask its
 /// owner a question. No placeholders.
@@ -1477,17 +1484,14 @@ pub const KEY_PILLARS_OPENER_ROOM: &str = "commands.pillars.opener_room";
 /// walk can never re-ask, so those arguments are refused there — before any
 /// expiry runs — and the athlete is pointed at a direct message.
 pub const KEY_PILLARS_ARG_DM_ONLY: &str = "commands.pillars.arg_dm_only";
-/// Key: a guided walk refused in a coach's thread about one athlete.
+/// Key: a guided walk typed in a coach's thread about one athlete while their
+/// Home already runs one (carnet#2048). No format placeholders.
 ///
 /// The walk is `/pillars`, `/calibrate`, `/season`, `/fortnight` or an alias
-/// of one. `{0}` = the athlete's roster display name, `{1}` = the command as
-/// typed, slash included (the string sets it in backticks).
-///
-/// A walk interviews the person typing about their own training, and every
-/// turn of that thread is about the athlete, so the walk is refused there
-/// before anything is written and the coach is pointed at their own
-/// conversation.
-pub const KEY_WALK_PLAN_THREAD: &str = "commands.walk_plan_thread";
+/// of one. Typed in that thread it runs in the coach's Home; a walk already
+/// running there is never restarted from the thread, since a restart would
+/// supersede the answers given to it, so the thread hears where it is.
+pub const KEY_PRIVATELY_WALK_OPEN_IN_HOME: &str = "privately.walk_open_in_home";
 
 /// Posted in a shared room when a command was answered in the caller's DM.
 ///

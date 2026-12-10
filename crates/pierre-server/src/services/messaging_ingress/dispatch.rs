@@ -959,7 +959,8 @@ async fn serve_turn(
     }
 
     // A group chat is read by everyone in it: a reply drawing on a member the
-    // room may not read stays in the app (carnet#1511 design call 6).
+    // room may not read is never posted there (carnet#1511 design call 6). It
+    // goes to its asker privately, or stays in the app (carnet#2048 P4).
     if room_hold::held_from_the_room(dispatch, messaging_agui, channel_config, &dispatch_result)
         .await
     {

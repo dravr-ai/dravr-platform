@@ -74,8 +74,8 @@ pub(super) fn athlete_property() -> PropertySchema {
         description: Some(
             "Roster display name of a consenting athlete whose calendar this writes. Only a \
              human coach of their group may set it, once the athlete allows calendar writes, \
-             from Dravr in a direct chat, not in a room. Defaults to the athlete of the \
-             coach's one-athlete thread."
+             in Dravr; in a room, call `answer_privately` when it is offered. Defaults to the \
+             athlete of the coach's one-athlete thread."
                 .to_owned(),
         ),
         ..Default::default()
@@ -133,8 +133,11 @@ fn human_coach_writes(context: &ToolExecutionContext, backend: &str) -> ToolResu
     )
 }
 
-/// The refusal for a call made outside the caller's own conversation, if it
-/// was. `act` says what to do from their own conversation instead.
+/// The refusal for a call made where others may read the reply, if it was.
+/// `act` names what is not done there, as a gerund ("Reading your roster"),
+/// and the asker is answered privately where the turn offers it
+/// (`answer_privately`, carnet#2048): the refusal says the same whoever asks,
+/// so a room learns nothing about the asker or the athlete.
 ///
 /// Anything [`call_room::call_room`] does not call private is refused: a
 /// group's room, its row read under the conversation's own tenant (a bound
@@ -155,7 +158,8 @@ pub(super) async fn room_refusal(
         refusal(
             "group_room",
             &format!(
-                "{act} from your own conversation with Dravr — a room is read by everyone in it."
+                "{act} is not done here: a room is read by everyone in it. Call \
+                 `answer_privately` when it is offered, so the asker is answered privately."
             ),
         )
     }))
@@ -223,7 +227,7 @@ pub(super) async fn resolve_calendar_scope(
         if let Some(refused) = external_write_refusal("calendar") {
             return Ok(Err(refused));
         }
-        if let Some(refused) = room_refusal(context, "Write an athlete's calendar").await? {
+        if let Some(refused) = room_refusal(context, "Writing an athlete's calendar").await? {
             return Ok(Err(refused));
         }
     }

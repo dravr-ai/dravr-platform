@@ -263,11 +263,11 @@ impl CoachSeat {
              The person writing is this group's coach, not an athlete in it. Their own \
              training, goals and profile are not the group's data: never present their \
              numbers as an athlete's, and never coach them on their own training here. If \
-             they ask about their own training, tell them to ask in their own conversation \
-             with Dravr, or in a group where they train as an athlete. To read an athlete's \
-             data, call get_group_member_activities with that athlete's name. For whether \
-             an athlete has a published plan, call get_group_member_plan_status and relay \
-             its where_to_read: never recite the plan's weeks here. {roster}"
+             they ask about their own training, call `answer_privately` when it is offered, \
+             so they are answered privately. To read an athlete's data, call \
+             get_group_member_activities with that athlete's name. For whether an athlete \
+             has a published plan, call get_group_member_plan_status and relay its \
+             where_to_read: never recite the plan's weeks here. {roster}"
         )
     }
 }
@@ -365,6 +365,24 @@ mod tests {
         let directive = CoachSeat { athletes: 3 }.directive();
         assert!(directive.contains("Athletes in this group: 3."));
         assert!(!directive.contains("pending"));
+    }
+
+    #[test]
+    fn the_coachs_own_training_is_answered_privately_never_sent_elsewhere() {
+        let directive = CoachSeat { athletes: 3 }.directive();
+        assert!(
+            directive.contains(
+                "If they ask about their own training, call `answer_privately` when it is \
+                 offered, so they are answered privately."
+            ),
+            "bug: the coach's own training is not answered privately: {directive}"
+        );
+        for phrase in ["own conversation", "own thread", "another thread"] {
+            assert!(
+                !directive.contains(phrase),
+                "bug: the directive sends the coach elsewhere ({phrase}): {directive}"
+            );
+        }
     }
 
     fn standing(seat: TurnSeat, walk_bound_to_sender: bool) -> TurnStanding {

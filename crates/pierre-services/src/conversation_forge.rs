@@ -32,7 +32,8 @@ use pierre_config::constants::usage_quotas::{
     DEFAULT_MAX_ACTIVE_CONVERSATIONS, UNLIMITED_CONVERSATIONS,
 };
 use pierre_contremaitre::messaging_strings::{
-    MessagingStringsRegistry, KEY_ARCHIVED_CONVERSATION_QUOTA, KEY_RESET_QUOTA,
+    MessagingStringsRegistry, KEY_ARCHIVED_CONVERSATION_QUOTA, KEY_NEW_CONVERSATION_TITLE_PREFIX,
+    KEY_RESET_QUOTA,
 };
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::agents::Agent;
@@ -55,6 +56,7 @@ use crate::agents::user_sees_coach_tools;
 use crate::answering_agent::room_agent;
 use crate::default_agent::own_thread_default;
 use crate::intake::{athlete_steps_waived, is_outstanding};
+use crate::locale::user_locale;
 
 /// Which agent the fresh conversation binds to.
 #[derive(Debug, Clone, Copy)]
@@ -936,6 +938,31 @@ pub fn dated_title(prefix: &str, locale: &str, timezone: Option<&str>, now: Time
         "{prefix} {date} {:02}:{:02}",
         local.time().hour(),
         local.time().minute()
+    )
+}
+
+/// The [`dated_title`] a thread forged for `user_id` now falls back to, in
+/// their stored language and on their stored timezone.
+///
+/// A user whose row cannot be read, or whose id does not parse, reads the
+/// default language on UTC: the title is a fallback, and a thread is still
+/// forged with it.
+pub async fn fresh_title_fallback(
+    repos: &RepositoryRegistry,
+    strings: &MessagingStringsRegistry,
+    user_id: &str,
+) -> String {
+    let user = match Uuid::parse_str(user_id) {
+        Ok(id) => repos.users.get_global(id).await.ok().flatten(),
+        Err(_) => None,
+    };
+    let locale = user_locale(user.as_ref());
+    let prefix = strings.render(KEY_NEW_CONVERSATION_TITLE_PREFIX, &locale, &[]);
+    dated_title(
+        &prefix,
+        &locale,
+        user.as_ref().and_then(|u| u.timezone.as_deref()),
+        Timestamp::now(),
     )
 }
 

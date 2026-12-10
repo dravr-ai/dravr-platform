@@ -14,7 +14,10 @@
 //! - in the coach's own conversation the name is matched against the live
 //!   members of the groups they coach ([`match_coached_member`]);
 //! - in the coach's thread about one athlete the athlete is the thread's
-//!   own, and no name is read.
+//!   own, and a name is read only to notice it names someone else. A card
+//!   about anyone else — the coach, their roster, another athlete — is read
+//!   as the coach's own conversation reads it and posted in their Home
+//!   ([`CardPlace::Home`], carnet#2048).
 //!
 //! ## No consent is read here
 //!
@@ -29,7 +32,6 @@ use pierre_contremaitre::messaging_strings::{
     KEY_ROUTINES_CARD_REFUSED_ATHLETE_AMBIGUOUS, KEY_ROUTINES_CARD_REFUSED_ATHLETE_MISSING,
     KEY_ROUTINES_CARD_REFUSED_ATHLETE_SELF, KEY_ROUTINES_CARD_REFUSED_ATHLETE_UNKNOWN,
     KEY_ROUTINES_CARD_REFUSED_SCOPE, KEY_ROUTINES_CARD_REFUSED_SCOPE_FIXED,
-    KEY_ROUTINES_CARD_REFUSED_THREAD_SCOPE,
 };
 use pierre_core::errors::AppResult;
 use pierre_core::models::{ConversationSubject, RoutineScope};
@@ -116,13 +118,26 @@ pub(crate) fn drew_beyond_coach_view(sender: &str) -> bool {
         .is_some_and(|provenance| provenance.drew_beyond_coach_view(sender))
 }
 
-/// Whom a card is about, with the name the card prints.
+/// Where a card is posted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CardPlace {
+    /// At the end of the reply that drafted it.
+    Reply,
+    /// In its sender's Home: drafted in their thread about one athlete, and
+    /// about anyone else (carnet#2048).
+    Home,
+}
+
+/// Whom a card is about, with the name the card prints and where it is
+/// posted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Resolved {
     /// Whom the routine is about.
     pub about: About,
     /// The athlete's roster name, for a routine about one.
     pub name: Option<String>,
+    /// Where the card is posted.
+    pub place: CardPlace,
 }
 
 impl Resolved {
@@ -130,6 +145,15 @@ impl Resolved {
         Self {
             about: About::Me,
             name: None,
+            place: CardPlace::Reply,
+        }
+    }
+
+    /// This card, posted in its sender's Home.
+    fn in_home(self) -> Self {
+        Self {
+            place: CardPlace::Home,
+            ..self
         }
     }
 }
@@ -148,16 +172,12 @@ pub(crate) enum AboutRefusal {
     OwnName,
     /// It is about one athlete and names none.
     Missing,
-    /// It was drafted in a thread about an athlete, the one named here, and
-    /// is about anyone else.
-    ThreadScope(String),
     /// It would change whom an existing routine is about.
     Fixed,
     /// The athlete it is about has left the sender's roster.
     Gone,
-    /// It was drafted in a thread whose athlete the sender no longer reaches.
-    /// The live turn already told them so: the block is dropped without a
-    /// word.
+    /// It is about the athlete of a thread the sender no longer reaches. The
+    /// live turn already told them so: the block is dropped without a word.
     Unreached,
 }
 
@@ -183,11 +203,6 @@ impl AboutRefusal {
             }
             Self::OwnName => strings.get(KEY_ROUTINES_CARD_REFUSED_ATHLETE_SELF, locale),
             Self::Missing => strings.get(KEY_ROUTINES_CARD_REFUSED_ATHLETE_MISSING, locale),
-            Self::ThreadScope(athlete) => strings.render(
-                KEY_ROUTINES_CARD_REFUSED_THREAD_SCOPE,
-                locale,
-                &[&shown(athlete)],
-            ),
             Self::Fixed => strings.get(KEY_ROUTINES_CARD_REFUSED_SCOPE_FIXED, locale),
             Self::Gone => strings.get(KEY_ROUTINES_CARD_ATHLETE_GONE, locale),
             Self::Unreached => return None,
@@ -233,7 +248,7 @@ pub(crate) async fn about_for(
                     .await?;
             match reached {
                 Ok(access) => Some((subject.athlete_user_id, access.display_name)),
-                Err(_) => return Ok(Err(AboutRefusal::Unreached)),
+                Err(_) => return unreached(repos, coach, subject.athlete_user_id, asked).await,
             }
         }
     };
@@ -245,6 +260,35 @@ pub(crate) async fn about_for(
         None if asked.fixed => Ok(Err(AboutRefusal::Gone)),
         _ => named(repos, coach, thread, asked.scope, asked.athlete).await,
     }
+}
+
+/// A block drafted in a thread about `athlete`, whom `coach` no longer
+/// reaches (carnet#2048, G8).
+///
+/// One about that athlete, or that names nobody, is dropped without a word:
+/// the live turn already said why. One that names anyone else (the coach,
+/// their roster, another athlete) is read as the coach's own conversation
+/// reads it, and its card is posted in their Home.
+async fn unreached(
+    repos: &RepositoryRegistry,
+    coach: Uuid,
+    athlete: Uuid,
+    asked: Asked<'_>,
+) -> AppResult<Result<Resolved, AboutRefusal>> {
+    let names_another = matches!(asked.scope, Some(RoutineScope::Me | RoutineScope::Roster))
+        || asked.athlete.is_some();
+    if asked.fixed || !names_another {
+        return Ok(Err(AboutRefusal::Unreached));
+    }
+    Ok(
+        match own_named(repos, coach, asked.scope, asked.athlete).await? {
+            Ok(resolved) if resolved.about == About::Athlete(athlete) => {
+                Err(AboutRefusal::Unreached)
+            }
+            Ok(resolved) => Ok(resolved.in_home()),
+            Err(refusal) => Err(refusal),
+        },
+    )
 }
 
 /// `held`, whom a card or a routine is already about, as it stands now: the
@@ -264,6 +308,7 @@ async fn standing(
                     Ok(Resolved {
                         about: held,
                         name: Some(seat.display_name),
+                        place: CardPlace::Reply,
                     })
                 })
         }
@@ -280,6 +325,7 @@ async fn roster(
         RosterAccess::Granted(_) => Ok(Resolved {
             about: About::Roster,
             name: None,
+            place: CardPlace::Reply,
         }),
         RosterAccess::NoCoachAccess(_) | RosterAccess::NotACoach => Err(AboutRefusal::NoRoster),
     })
@@ -288,10 +334,13 @@ async fn roster(
 /// Whom a block that names its subject is about. `thread` is the athlete of
 /// the thread it was drafted in, with their roster name.
 ///
-/// In a thread about an athlete the routine is about that athlete and nobody
-/// else; a name is read only to notice it names someone else. In the
-/// sender's own conversation an absent scope reads as the sender, unless a
-/// name is given, which can only mean that athlete.
+/// In a thread about an athlete a routine about that athlete stays there; a
+/// name is read only to notice it names someone else. A routine about anyone
+/// else — the coach, their roster, another athlete — is read as the coach's
+/// own conversation reads it ([`own_named`]) and its card is posted in their
+/// Home (carnet#2048): a refusal there is the one the coach's own
+/// conversation gives. A name the roster match reads as the thread's own
+/// athlete keeps the card in the thread.
 async fn named(
     repos: &RepositoryRegistry,
     coach: Uuid,
@@ -300,16 +349,36 @@ async fn named(
     name: Option<&str>,
 ) -> AppResult<Result<Resolved, AboutRefusal>> {
     let name = name.map(str::trim).filter(|name| !name.is_empty());
-    if let Some((athlete, roster_name)) = thread {
-        let theirs = name.is_none_or(|name| names(&roster_name, name));
-        return Ok(match scope {
-            None | Some(RoutineScope::Athlete) if theirs => Ok(Resolved {
-                about: About::Athlete(athlete),
-                name: Some(roster_name),
-            }),
-            _ => Err(AboutRefusal::ThreadScope(roster_name)),
-        });
+    let Some((athlete, roster_name)) = thread else {
+        return own_named(repos, coach, scope, name).await;
+    };
+    let theirs = name.is_none_or(|name| names(&roster_name, name));
+    if matches!(scope, None | Some(RoutineScope::Athlete)) && theirs {
+        return Ok(Ok(Resolved {
+            about: About::Athlete(athlete),
+            name: Some(roster_name),
+            place: CardPlace::Reply,
+        }));
     }
+    let elsewhere = own_named(repos, coach, scope, name).await?;
+    Ok(elsewhere.map(|resolved| {
+        if resolved.about == About::Athlete(athlete) {
+            resolved
+        } else {
+            resolved.in_home()
+        }
+    }))
+}
+
+/// Whom a block that names its subject is about, read as the sender's own
+/// conversation reads it: an absent scope reads as the sender, unless a name
+/// is given, which can only mean that athlete.
+async fn own_named(
+    repos: &RepositoryRegistry,
+    coach: Uuid,
+    scope: Option<RoutineScope>,
+    name: Option<&str>,
+) -> AppResult<Result<Resolved, AboutRefusal>> {
     match (scope, name) {
         (Some(RoutineScope::Roster), _) => roster(repos, coach).await,
         (Some(RoutineScope::Me), _) | (None, None) => Ok(Ok(Resolved::me())),
@@ -341,6 +410,7 @@ async fn athlete_named(
         Ok(found) => Ok(Resolved {
             about: About::Athlete(found.user_id),
             name: Some(found.display_name),
+            place: CardPlace::Reply,
         }),
         Err(MemberMiss::NoCoachAccess) => Err(AboutRefusal::NoRoster),
         Err(MemberMiss::Requester) => Err(AboutRefusal::OwnName),

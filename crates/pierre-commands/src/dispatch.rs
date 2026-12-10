@@ -18,7 +18,7 @@ use pierre_tool_runtime::runtime::ToolRuntime;
 use tracing::info;
 use uuid::Uuid;
 
-use crate::guided_walk::refused_in_athlete_thread;
+use crate::guided_walk::{walk_place, WalkPlace};
 use crate::{
     CommandHandler, CommandHandlerRegistry, ConversationRotation, PlatformCommandContext, RotatedTo,
 };
@@ -154,9 +154,10 @@ pub enum DispatchOutcome {
         response: CommandResponse,
         /// The conversation the athlete is now on, when the handler moved
         /// them — `/reset`, and `/group create` in the app, which moves the
-        /// command's own turn with them (carnet#1186). The surface follows
-        /// it: a messaging channel already had its session repointed, the
-        /// in-app clients open the id.
+        /// command's own turn with them (carnet#1186), as a guided walk typed
+        /// in a coach's thread about one athlete does to their Home
+        /// (carnet#2048). The surface follows it: a messaging channel already
+        /// had its session repointed, the in-app clients open the id.
         rotated_to: Option<RotatedTo>,
         /// The divider of the topic the handler opened in the athlete's
         /// personal thread instead of moving them — `/reset` there
@@ -274,7 +275,7 @@ pub async fn try_dispatch(req: DispatchRequest<'_>) -> AppResult<DispatchOutcome
         )));
     };
 
-    let ctx = PlatformCommandContext {
+    let mut ctx = PlatformCommandContext {
         user_id: req.user_id,
         tenant_id: req.tenant_id,
         channel_type: req.channel_type.to_owned(),
@@ -292,7 +293,7 @@ pub async fn try_dispatch(req: DispatchRequest<'_>) -> AppResult<DispatchOutcome
     };
 
     let result = match refuse_outliving_command(&ctx, handler.as_ref(), &parsed.name).await {
-        Ok(()) => run_handler(&req, &ctx, handler.as_ref()).await,
+        Ok(()) => run_handler(&req, &mut ctx, handler.as_ref()).await,
         Err(refused) => Err(refused),
     };
     let ok = result.is_ok();
@@ -338,32 +339,36 @@ async fn refuse_outliving_command(
     .await
 }
 
-/// Run `handler` for the turn, behind the two checks a command passes before
-/// it may write anything.
+/// Run `handler` for the turn, in the conversation it runs in, behind the
+/// two checks a command passes before it may write anything.
 async fn run_handler(
     req: &DispatchRequest<'_>,
-    ctx: &PlatformCommandContext,
+    ctx: &mut PlatformCommandContext,
     handler: &dyn CommandHandler,
 ) -> AppResult<CommandResponse> {
-    // A guided walk typed in a coach's thread about one athlete is answered
-    // with the refusal and nothing else: no walk state, no superseded
+    // A guided walk typed in a coach's thread about one athlete runs in
+    // their Home, its turn filed there. When Home already runs one, the
+    // thread hears so and nothing else happens: no walk state, no superseded
     // answers, no profile stamp, and no thread slot taken back for it.
     if handler.opens_guided_walk(&ctx.args) {
-        if let Some(refusal) = refused_in_athlete_thread(ctx).await? {
-            return Ok(refusal);
+        match walk_place(ctx).await? {
+            WalkPlace::Here => {}
+            WalkPlace::Home(home_id) => ctx.run_in_home(home_id),
+            WalkPlace::OpenInHome(reply) => return Ok(reply),
         }
     }
     // A command that carries its thread on, typed by the athlete into a
     // thread `/reset` archived, takes a quota slot back before it runs — or
     // is refused at the cap before it writes anything. The refusal is the
-    // command's outcome, recorded like any other failure.
+    // command's outcome, recorded like any other failure. The thread is the
+    // one the command runs in: Home, for a walk moved there.
     if req.origin == TurnOrigin::Athlete && handler.resumes_thread(&ctx.args) {
-        if let Some(conversation_id) = req.conversation_id {
+        if let Some(conversation_id) = ctx.conversation_id.as_deref() {
             reactivate_for_turn(
                 req.ctx.repos(),
                 req.ctx.admin_config().as_deref(),
                 &req.user_id.to_string(),
-                req.conversation_tenant_id,
+                ctx.conversation_tenant_id,
                 conversation_id,
             )
             .await?;

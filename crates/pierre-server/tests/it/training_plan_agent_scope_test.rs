@@ -313,6 +313,15 @@ fn error_text(payload: &Value) -> &str {
         .unwrap_or_else(|| panic!("expected a refusal, got: {payload}"))
 }
 
+/// Whether `error` is the plan scope's room gate (gate 1): the plan is not
+/// acted on where a room would publish it, and the asker is answered
+/// privately where the turn offers it (carnet#2048).
+fn is_room_refusal(error: &str) -> bool {
+    error.contains("An athlete's plan is not acted on here — a room would publish it")
+        && error
+            .contains("`answer_privately` when it is offered, so the asker is answered privately")
+}
+
 /// The week the agent saves: starts two days ago so today falls on the
 /// agent-written session and the athlete's compact `/plan` shows it.
 fn coach_week() -> Value {
@@ -828,7 +837,7 @@ async fn a_solo_conversation_under_the_coachs_tenant_is_a_direct_chat_only_on_a_
 
     let shared = save_in(false).await;
     assert!(
-        error_text(&shared).contains("direct chat"),
+        is_room_refusal(error_text(&shared)),
         "a shared chat with no group is refused, got: {shared}"
     );
 
@@ -1285,7 +1294,7 @@ async fn a_room_conversation_under_the_bot_tenant_is_refused() {
         .await;
     let err = error_text(&saved);
     assert!(
-        err.contains("direct chat") && err.contains("/plan share"),
+        is_room_refusal(err) && err.contains("/plan share"),
         "a room turn is refused and pointed at the share flow, got: {err}"
     );
 
@@ -1301,7 +1310,7 @@ async fn a_room_conversation_under_the_bot_tenant_is_refused() {
         })
         .await;
     assert!(
-        error_text(&fetched).contains("direct chat"),
+        is_room_refusal(error_text(&fetched)),
         "reading in a room would publish the plan too: {fetched}"
     );
 }
@@ -1338,7 +1347,7 @@ async fn a_group_bound_conversation_under_the_coachs_tenant_is_refused() {
             .await
         })
         .await;
-    assert!(error_text(&saved).contains("direct chat"), "got: {saved}");
+    assert!(is_room_refusal(error_text(&saved)), "got: {saved}");
 }
 
 /// Without `athlete`, both tools act on the caller exactly as before — the

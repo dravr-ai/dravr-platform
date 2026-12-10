@@ -235,8 +235,9 @@ pub struct CommandTurn {
     /// thread they posted to is not the thread the next turn belongs to.
     /// [`RotatedTo::AthleteAndTurn`] files this turn's own rows there too:
     /// `/group create`'s answer and invite button belong to the group's new
-    /// chat (carnet#1186), while `/reset` leaves its rows in the thread it
-    /// archives.
+    /// chat (carnet#1186), and a guided walk typed in a coach's thread about
+    /// one athlete runs in their Home (carnet#2048), while `/reset` leaves
+    /// its rows in the thread it archives.
     pub rotated_to: Option<RotatedTo>,
     /// The divider of the topic the command opened in the athlete's personal
     /// thread, where `/reset` divides the thread instead of rotating it

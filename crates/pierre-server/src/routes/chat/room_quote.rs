@@ -78,7 +78,7 @@ pub(super) async fn verify_room_quote(
             refusal(
                 ErrorCode::InvalidInput,
                 "quote_not_allowed",
-                "A room message can be quoted only in your own thread about its athlete",
+                "A room message can be quoted only in your thread about its athlete",
             )
         })?;
     let access = coached_athlete_access(repos, caller, subject.athlete_user_id, subject.group_id)

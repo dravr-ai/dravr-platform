@@ -392,7 +392,7 @@ impl McpTool<dyn ToolRuntime> for ProposeAthleteLinkTool {
                 ));
             };
             let tenant = TenantId::from_uuid(context.require_tenant()?);
-            if let Some(refused) = room_refusal(&context, "Link an athlete").await? {
+            if let Some(refused) = room_refusal(&context, "Linking an athlete").await? {
                 return Ok(refused);
             }
 

@@ -263,8 +263,9 @@ async fn covered_groups(
         CallRoom::Unresolved => {
             return Ok(Err(refusal(
                 "room_unresolved",
-                "Review your roster from your own conversation with Dravr — this conversation \
-                 could not be confirmed as private to you.",
+                "Your roster is not reviewed here — this conversation could not be confirmed as \
+                 private to you. Call `answer_privately` when it is offered, so the asker is \
+                 answered privately.",
             )));
         }
         CallRoom::Group(room_group) => {
@@ -272,8 +273,8 @@ async fn covered_groups(
             if groups.is_empty() {
                 return Ok(Err(refusal(
                     "not_this_groups_coach",
-                    "You are not this group's coach, so its roster is not reviewed here. Review \
-                     the groups you coach from your own conversation with Dravr.",
+                    "You are not this group's coach, so its roster is not reviewed here. Call \
+                     `answer_privately` when it is offered, so the asker is answered privately.",
                 )));
             }
         }

@@ -43,7 +43,9 @@ pub struct AskPrivately {
 pub enum PrivateAskOutcome {
     /// The question is asked again in this place.
     Asked(PrivatePlace),
-    /// It already was, by an earlier call for the same message.
+    /// It already was, by an earlier call for the same message: the place
+    /// is the one that question is in, whichever this call would have asked
+    /// in. Told only while that question is there.
     AlreadyAsked(PrivatePlace),
     /// It was not asked; the reason is for the model, worded for no one but
     /// the asker's own turn.
@@ -56,6 +58,7 @@ pub enum PrivateAskOutcome {
 #[async_trait]
 pub trait PrivateAsker: Send + Sync {
     /// Claim the question once, write it into the private place, and start
-    /// its turn there.
+    /// its turn there. A repeat writes nothing: it is told where the question
+    /// an earlier call wrote is, and refused while there is none.
     async fn ask_privately(&self, request: AskPrivately) -> PrivateAskOutcome;
 }

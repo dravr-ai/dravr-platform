@@ -21,7 +21,9 @@ mod group_transcript_tests {
     use futures_util::stream;
     use pierre_chat_pipeline::room_relay::reply_held_from_chat;
     use pierre_chat_pipeline::turn_stop::{question_blocks, stop_marker};
-    use pierre_contremaitre::messaging_strings::{MessagingStringsRegistry, KEY_ROOM_REPLY_HELD};
+    use pierre_contremaitre::messaging_strings::{
+        MessagingStringsRegistry, KEY_PRIVATELY_APP_FALLBACK, KEY_SLASH_ANSWERED_PRIVATELY,
+    };
     use pierre_core::errors::AppError;
     use pierre_core::llm::{
         ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, MessageRole,
@@ -48,6 +50,8 @@ mod group_transcript_tests {
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::chat::ChatRoutes;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
+    use pierre_services::admin_ops;
+    use pierre_tool_runtime::implementations::answer_privately::ANSWER_PRIVATELY_TOOL;
     use serde_json::{json, Value};
     use serial_test::serial;
     use std::collections::{BTreeMap, BTreeSet};
@@ -64,6 +68,9 @@ mod group_transcript_tests {
     const BOT_TOKEN: &str = "54321:GROUP_TRANSCRIPT_BOT";
     /// Shared Telegram supergroup chat id for the fixture group.
     const GROUP_CHAT_ID: i64 = -100_888_555;
+    /// The seated coach's own id on the chat ([`seat_coach`]), which a reply
+    /// sent to them privately is addressed to.
+    const COACH_ON_CHAT: &str = "44";
 
     /// What Alice types from Telegram; must surface verbatim to a web member.
     const ALICE_MESSAGE: &str = "Je prépare le marathon de Montréal en mai";
@@ -1965,7 +1972,7 @@ mod group_transcript_tests {
             tenant_id: scenario.bot_tenant,
             user_id: &coach_id.to_string(),
             channel_type: "telegram",
-            channel_user_id: "44",
+            channel_user_id: COACH_ON_CHAT,
             display_name: Some("Coach"),
         })
         .await
@@ -2021,6 +2028,22 @@ mod group_transcript_tests {
             .adapters
             .sends()
             .into_iter()
+            .filter_map(|sent| match sent.content {
+                MessageContent::Text { body } => Some(body),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The text bodies the scenario's chat was sent addressed to `recipient`,
+    /// in order: the room's chat id, or a member's own id on the chat, which
+    /// a Telegram private reply is addressed to.
+    fn texts_to(scenario: &Scenario, recipient: &str) -> Vec<String> {
+        scenario
+            .adapters
+            .sends()
+            .into_iter()
+            .filter(|sent| sent.recipient_id == recipient)
             .filter_map(|sent| match sent.content {
                 MessageContent::Text { body } => Some(body),
                 _ => None,
@@ -2956,11 +2979,14 @@ mod group_transcript_tests {
     /// there too. Carol shares her training with the coach alone. The
     /// coach's turn in the chat carries the room's cards (Alice's and Bob's),
     /// never Carol's, so its reply is posted; a turn that reads Carol by name
-    /// is stored about her and stays in the app, the chat told so; and the
-    /// next turn, which replays nothing about her into the chat, is posted.
+    /// is stored about her and never posted to the room. carnet#2048 P4: it
+    /// is sent to the coach alone, on their own id, never the room's; the
+    /// room hears only that they were answered privately; and their question
+    /// stays where they asked it. The next turn, which replays nothing about
+    /// her into the chat, is posted.
     #[tokio::test]
     #[serial]
-    async fn a_group_chat_reply_drawn_on_a_coach_only_member_stays_in_the_app() {
+    async fn a_group_chat_reply_drawn_on_a_coach_only_member_reaches_the_coach_alone() {
         let mock = Arc::new(CapturingLlm::new(COACH_AGENT_REPLY));
         let calls = mock.call_counter();
         let reads_member = mock.member_reader();
@@ -3003,16 +3029,38 @@ mod group_transcript_tests {
             wait_for_llm_calls(&calls, before + 2).await,
             "the read and the reply run"
         );
-        let held = MessagingStringsRegistry::new().get(KEY_ROOM_REPLY_HELD, "fr");
+        let room = GROUP_CHAT_ID.to_string();
+        let answered = MessagingStringsRegistry::new().get(KEY_SLASH_ANSWERED_PRIVATELY, "fr");
+        assert!(
+            !answered.is_empty(),
+            "test setup bug: the catalogue has no answered-privately line in fr"
+        );
         let mut told = false;
         for _ in 0..50 {
-            if sent_texts(&scenario).contains(&held) {
+            if texts_to(&scenario, &room).contains(&answered)
+                && !texts_to(&scenario, COACH_ON_CHAT).is_empty()
+            {
                 told = true;
                 break;
             }
             sleep(Duration::from_millis(200)).await;
         }
-        let sent = sent_texts(&scenario);
+        let to_the_room = texts_to(&scenario, &room);
+        let to_the_coach = texts_to(&scenario, COACH_ON_CHAT);
+        assert_eq!(
+            to_the_coach,
+            vec![COACH_AGENT_REPLY.to_owned()],
+            "bug: the held reply did not reach the coach alone, once, as stored: {:?}",
+            scenario.adapters.egress()
+        );
+        assert!(
+            !scenario
+                .adapters
+                .deletes()
+                .contains(&(room.clone(), "21".to_owned())),
+            "bug: the coach's question was deleted from the room: {:?}",
+            scenario.adapters.deletes()
+        );
         let session = db
             .get_session_by_channel_identity(
                 scenario.bot_tenant,
@@ -3057,8 +3105,8 @@ mod group_transcript_tests {
             about(&replies[1]).contains(&scenario.carol_id),
             "the held reply is stored about Carol"
         );
-        // The notice says the reply stays in the app: the coach reads it there,
-        // over the route the app reads the thread with.
+        // Sent privately, the reply is still the coach's in the app: they
+        // read it there, over the route the app reads the thread with.
         let coach_auth = bearer_for(&resources, coach_id).await;
         let page = AxumTestRequest::get(&format!("/api/chat/conversations/{thread}/messages"))
             .header("authorization", &coach_auth)
@@ -3096,7 +3144,7 @@ mod group_transcript_tests {
         );
         let mut posted = false;
         for _ in 0..50 {
-            if sent_texts(&scenario)
+            if texts_to(&scenario, &room)
                 .iter()
                 .filter(|t| *t == COACH_AGENT_REPLY)
                 .count()
@@ -3110,17 +3158,195 @@ mod group_transcript_tests {
         assert!(
             posted,
             "a held reply does not hold every later one: {:?}",
-            sent_texts(&scenario)
+            texts_to(&scenario, &room)
         );
         assert!(
             told,
-            "the chat is told the reply stays in the app: {sent:?}"
+            "bug: the room was not told the coach was answered privately: {to_the_room:?}"
         );
         assert_eq!(
-            sent.iter().filter(|t| *t == COACH_AGENT_REPLY).count(),
+            to_the_room
+                .iter()
+                .filter(|t| *t == COACH_AGENT_REPLY)
+                .count(),
             1,
-            "the reply drawn on Carol is not posted: {sent:?}"
+            "bug: the reply drawn on Carol was posted to the room: {to_the_room:?}"
         );
+        assert_eq!(
+            to_the_room.last(),
+            Some(&answered),
+            "bug: the room heard more than that the coach was answered privately: \
+             {to_the_room:?}"
+        );
+    }
+
+    /// carnet#2048 P4: a held reply whose private send the chat refuses is
+    /// never queued for a retry, whose re-send would be addressed to the
+    /// room. It stays in the app, and the one thing queued for the room is the
+    /// line saying the answer is there.
+    #[tokio::test]
+    #[serial]
+    async fn a_held_reply_the_chat_refuses_is_never_queued_and_stays_in_the_app() {
+        let mock = Arc::new(CapturingLlm::new(COACH_AGENT_REPLY));
+        let calls = mock.call_counter();
+        *mock.member_reader().lock().unwrap() = Some("Carol".to_owned());
+        let resources = create_test_server_resources_with_llm(mock).await.unwrap();
+        let scenario = Scenario {
+            adapters: Arc::new(OfflineSendAdapters::refusing_sends()),
+            ..build_scenario(Arc::clone(&resources)).await
+        };
+        seat_coach(&scenario).await;
+
+        let status = post_group_message(
+            &scenario,
+            7201,
+            addressed_message(31, 44, "Et sa semaine a elle?"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "the message is accepted");
+        assert!(
+            wait_for_llm_calls(&calls, 2).await,
+            "the read and the reply run"
+        );
+        let fallback = MessagingStringsRegistry::new().get(KEY_PRIVATELY_APP_FALLBACK, "fr");
+        assert!(
+            !fallback.is_empty(),
+            "test setup bug: the catalogue has no app-fallback line in fr"
+        );
+        let ledgered = ledger_until(&scenario, |rows| rows.contains(&fallback)).await;
+        assert!(
+            ledgered.contains(&fallback),
+            "bug: the room was not told the answer is in the app: {ledgered:?}"
+        );
+        assert!(
+            ledgered.iter().any(|body| body == COACH_AGENT_REPLY),
+            "test setup bug: no private part of the held reply was attempted: {ledgered:?}"
+        );
+
+        let queued = resources
+            .common
+            .repos
+            .messaging
+            .claim_due_outbound(50, 60_000)
+            .await
+            .unwrap();
+        let payloads: Vec<Value> = queued
+            .iter()
+            .map(|row| match &row["payload"] {
+                Value::String(payload) => serde_json::from_str(payload).unwrap(),
+                payload => payload.clone(),
+            })
+            .collect();
+        assert_eq!(
+            payloads.len(),
+            1,
+            "bug: the queue holds more than the room's line: {payloads:?}"
+        );
+        assert_eq!(
+            payloads[0]["chat_id"],
+            Value::from(GROUP_CHAT_ID.to_string()),
+            "bug: what was queued is not addressed to the room: {payloads:?}"
+        );
+        assert_eq!(
+            payloads[0]["text"],
+            Value::from(fallback.as_str()),
+            "bug: a private part of the held reply was queued for a retry: {payloads:?}"
+        );
+    }
+
+    /// carnet#2048 P4: with `answer_privately` switched off for the coach,
+    /// their held reply is not sent to them on the chat; it stays in the app,
+    /// and the room is told it is there.
+    #[tokio::test]
+    #[serial]
+    async fn a_held_reply_stays_in_the_app_when_answering_privately_is_switched_off() {
+        let mock = Arc::new(CapturingLlm::new(COACH_AGENT_REPLY));
+        let calls = mock.call_counter();
+        *mock.member_reader().lock().unwrap() = Some("Carol".to_owned());
+        let resources = create_test_server_resources_with_llm(mock).await.unwrap();
+        let scenario = build_scenario(Arc::clone(&resources)).await;
+        let coach_id = seat_coach(&scenario).await;
+        admin_ops::set_user_tool_override(
+            resources.agent.database.repositories(),
+            coach_id,
+            ANSWER_PRIVATELY_TOOL,
+            false,
+            None,
+            Some("carnet#2048".to_owned()),
+        )
+        .await
+        .unwrap();
+
+        let status = post_group_message(
+            &scenario,
+            7301,
+            addressed_message(41, 44, "Et sa semaine a elle?"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "the message is accepted");
+        assert!(
+            wait_for_llm_calls(&calls, 2).await,
+            "the read and the reply run"
+        );
+        let room = GROUP_CHAT_ID.to_string();
+        let fallback = MessagingStringsRegistry::new().get(KEY_PRIVATELY_APP_FALLBACK, "fr");
+        let mut told = false;
+        for _ in 0..50 {
+            if texts_to(&scenario, &room).contains(&fallback) {
+                told = true;
+                break;
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
+        assert!(
+            told,
+            "bug: the room was not told the answer is in the app: {:?}",
+            scenario.adapters.egress()
+        );
+        assert_eq!(
+            texts_to(&scenario, &room),
+            vec![fallback],
+            "bug: the room heard more than where the answer is"
+        );
+        assert!(
+            texts_to(&scenario, COACH_ON_CHAT).is_empty(),
+            "bug: a reply was sent privately with answer_privately switched off: {:?}",
+            scenario.adapters.egress()
+        );
+    }
+
+    /// The outbound bodies the ledger of the coach's session in the chat
+    /// holds, once `wanted` holds of them or the patience runs out.
+    async fn ledger_until(scenario: &Scenario, wanted: impl Fn(&[String]) -> bool) -> Vec<String> {
+        let db: &dyn MessagingRepository = &*scenario.resources.common.repos.messaging;
+        let mut rows = Vec::new();
+        for _ in 0..50 {
+            let session = db
+                .get_session_by_channel_identity(
+                    scenario.bot_tenant,
+                    "telegram",
+                    COACH_ON_CHAT,
+                    Some(&GROUP_CHAT_ID.to_string()),
+                )
+                .await
+                .unwrap();
+            if let Some(session) = session {
+                let id = session["id"].as_str().expect("a session id").to_owned();
+                rows = db
+                    .get_session_messages(&id, scenario.bot_tenant, 50, 0)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .filter(|row| row["direction"] == "outbound")
+                    .filter_map(|row| row["content_body"].as_str().map(str::to_owned))
+                    .collect();
+                if wanted(&rows) {
+                    break;
+                }
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
+        rows
     }
 
     /// carnet#1511 design call 8: the room words a group chat turn's prompt

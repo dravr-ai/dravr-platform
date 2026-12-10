@@ -39,6 +39,7 @@
 //! [`DIVIDER_FINISH_REASON`]).
 
 use dravr_tronc::dates::Timestamp;
+use pierre_contremaitre::messaging_strings::MessagingStringsRegistry;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
     is_in_app_channel, AddMessageParams, ConversationRecord, MessageRecord, OnboardingState,
@@ -54,8 +55,8 @@ use tracing::{info, warn};
 use crate::agent_selection::AgentSelectionSource;
 use crate::agents::require_bindable_agent;
 use crate::conversation_forge::{
-    forge_conversation, record_agent_usage, resolve_conversation_model, start_guided_flow,
-    ForgeAgent, ForgeParams, SlotQuota,
+    forge_conversation, fresh_title_fallback, record_agent_usage, resolve_conversation_model,
+    start_guided_flow, ForgeAgent, ForgeParams, SlotQuota,
 };
 
 /// The athlete's personal thread in `tenant_id`, when they have one.
@@ -177,6 +178,38 @@ pub async fn resolve_personal_thread(
         });
     }
     forge_personal(repos, user_id, tenant_id, forge).await
+}
+
+/// The person's Home in `tenant_id`, forged when they have none.
+///
+/// It takes what is filed there from another of their conversations
+/// (carnet#2048): a question asked privately, a guided walk a coach types in
+/// their thread about one athlete, a routine card drafted there about anyone
+/// else ([`resolve_personal_thread`]).
+///
+/// A Home forged here carries no walk of its own, since what is filed in it
+/// is what its owner asked for, and it is named as any fresh thread is
+/// ([`fresh_title_fallback`]).
+///
+/// # Errors
+///
+/// As [`resolve_personal_thread`].
+pub async fn home_for_filing(
+    repos: &RepositoryRegistry,
+    strings: &MessagingStringsRegistry,
+    user_id: &str,
+    tenant_id: TenantId,
+    llm_chain: &LlmChain,
+) -> AppResult<ConversationRecord> {
+    let title_fallback = fresh_title_fallback(repos, strings, user_id).await;
+    let forge = PersonalForge {
+        title_fallback: &title_fallback,
+        guided_flow: false,
+        llm_chain,
+    };
+    resolve_personal_thread(repos, user_id, tenant_id, forge)
+        .await
+        .map(|thread| thread.conversation)
 }
 
 /// The athlete's own plan thread, as [`resolve_plan_thread`] found it

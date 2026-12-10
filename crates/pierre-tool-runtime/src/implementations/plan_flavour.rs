@@ -286,8 +286,9 @@ impl RecommendPlanFlavourTool {
         properties.insert(
             "athlete".to_owned(),
             string_prop(
-                "A human coach reading a consenting athlete's profile from their own direct chat. \
-                 In the coach's thread about one athlete it defaults to that athlete.",
+                "A human coach reading a consenting athlete's profile; in a room, call \
+                 `answer_privately` when it is offered. In the coach's thread about one athlete \
+                 it defaults to that athlete.",
             ),
         );
         properties

@@ -3319,7 +3319,7 @@
   },
   {
     "name": "get_provider_roster",
-    "description": "Read the roster of the coaching platform you coach on (Intervals.icu, TrainingPeaks) and where each athlete on it stands with your Dravr groups. Dravr members it names are listed by Dravr name with a `state`, such as `linked`, `proposed` (awaiting their confirmation in the app), `proposable` (link them with `propose_athlete_link`), `member_not_sharing` (they stopped sharing with you) or `member_own_connection` (no link needed: you reach their calendar through your own account). Every other athlete is only counted, by state and by your access on the platform; their names are never shown. `next_steps` says what linking them takes. Read it from your own conversation, never a group's room.",
+    "description": "Read the roster of the coaching platform you coach on (Intervals.icu, TrainingPeaks) and where each athlete on it stands with your Dravr groups. Dravr members it names are listed by Dravr name with a `state`, such as `linked`, `proposed` (awaiting their confirmation in the app), `proposable` (link them with `propose_athlete_link`), `member_not_sharing` (they stopped sharing with you) or `member_own_connection` (no link needed: you reach their calendar through your own account). Every other athlete is only counted, by state and by your access on the platform; their names are never shown. `next_steps` says what linking them takes. Never read in a group's room: there, call `answer_privately` when it is offered.",
     "inputSchema": {
       "properties": {
         "provider": {
@@ -3600,7 +3600,7 @@
     },
     "_meta": {
       "ai.dravr.vault/tool": {
-        "def_hash": "sha256:31632eb199bfb81f400f5b7e4974129e5928a3cf65343226ebef4df70d126dac"
+        "def_hash": "sha256:ba269b155bebe7094dcd5e9a165c532ab1c19091323b74a2495b2c2be153ee6c"
       }
     }
   },

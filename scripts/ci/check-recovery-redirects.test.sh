@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# ABOUTME: Fixture test for check-recovery-redirects.sh — each locale's Group A phrase fails, split by a `\` continuation too,
+# ABOUTME: Fixture test for check-recovery-redirects.sh — each locale's Group A and Group B phrase fails, split by a `\` continuation too,
 # ABOUTME: while a comment, a #[cfg(test)] literal and a log/assert/expect argument pass; so does a clean tree and corpus
 #
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
 #
 # An unverified gate is worse than no gate: it reports green forever. Each case
-# builds a throwaway platform tree holding the gate and the three crates it reads
+# builds a throwaway platform tree holding the gate and the five crates it reads
 # (and, where the case needs one, a contremaitre corpus), runs the gate there
 # and asserts on its exit code and its lines. `cargo` is stubbed off PATH: the
 # gate asks `cargo metadata` for the pinned corpus, and nothing here needs it.
@@ -31,25 +31,29 @@ printf '#!/bin/sh\nexit 1\n' > "$TMP/bin/cargo"
 chmod +x "$TMP/bin/cargo"
 
 # tree <dir> — a platform tree: the gate, the resolver it sources, and the
-# three crates it reads, each holding one clean literal.
+# five crates it reads, each holding one clean literal.
 tree() {
     local root="$1"
     mkdir -p "$root/scripts/ci" "$root/crates/pierre-tool-runtime/src" "$root/crates/pierre-chat-pipeline/src" \
-        "$root/crates/pierre-server/src"
+        "$root/crates/pierre-server/src" "$root/crates/pierre-core/src" "$root/crates/pierre-commands/src"
     cp "$UNDER_TEST" "$root/scripts/ci/check-recovery-redirects.sh"
     cp "$SCRIPT_DIR/contremaitre-root.sh" "$root/scripts/ci/contremaitre-root.sh"
     printf 'pub const SAVED: &str = "The plan is saved.";\n' > "$root/crates/pierre-tool-runtime/src/lib.rs"
     printf 'pub const HELD: &str = "Nothing was written onto this account.";\n' > "$root/crates/pierre-chat-pipeline/src/lib.rs"
     printf 'pub const READ: &str = "This conversation is read here.";\n' > "$root/crates/pierre-server/src/lib.rs"
+    printf 'pub const NOTE: &str = "The member can be answered privately.";\n' > "$root/crates/pierre-core/src/lib.rs"
+    printf 'pub const DONE: &str = "Your walk is open in Home.";\n' > "$root/crates/pierre-commands/src/lib.rs"
     echo "$root"
 }
 
-# corpus <dir> — a contremaitre tree: one clean system prompt, one clean agent prompt.
+# corpus <dir> — a contremaitre tree: one clean system prompt, one clean agent
+# prompt and one clean tool overlay.
 corpus() {
     local cm="$1"
     mkdir -p "$cm/tools" "$cm/prompts/system" "$cm/prompts/agents/demo"
     printf '# System\n\nAnswer from what the athlete shared.\n' > "$cm/prompts/system/demo.md"
     printf '# Démo\n\nRéponds à partir de ce que la personne a partagé.\n' > "$cm/prompts/agents/demo/fr.md"
+    printf 'description: Answer the person in their own words.\n' > "$cm/tools/demo.yaml"
     echo "$cm"
 }
 
@@ -99,7 +103,7 @@ CORPUS="$(corpus "$TMP/corpora/clean")"
 root="$(tree "$TMP/trees/clean")"
 expect_exit "a clean tree and corpus pass" "$(run "$root" --contremaitre-root "$CORPUS")" 0
 expect_output "the pass counts the literals and prompts it read" \
-    "no Group A phrase in 3 Rust literals in 3 files and 2 contremaitre prompts"
+    "no Group A or Group B phrase in 5 Rust literals in 5 files and 3 contremaitre prompts"
 
 # 2. Each locale's phrases fail, each printed as file:line, the phrase and its
 #    locale. The text is written as a Rust string body, escapes included.
@@ -148,6 +152,41 @@ phrase 'Abre um novo fio.' '"novo fio" [pt: novo tópico/fio/nova conversa]'
 phrase 'Abre um novo thread.' '"novo thread" [pt: novo tópico/fio/nova conversa]'
 phrase 'Carrega em + para falar com ele.' '"Carrega em +" [pt: toca em +]'
 phrase 'Tens de começar de novo.' '"começar de novo" [pt: começar de novo]'
+
+# 2c. Group B (carnet#2048): a conversation or thread of their own, or another
+#     thread, to ask again in — noun-first forms included.
+phrase 'Tell them to ask in their own conversation with Dravr.' '"own conversation" [en: Group B: own conversation/thread]'
+phrase 'Ask from your own thread about the athlete.' '"own thread" [en: Group B: own conversation/thread]'
+phrase 'Open another thread for that athlete.' '"another thread" [en: Group B: another thread]'
+phrase 'Demande-le dans ta propre conversation.' '"propre conversation" [fr: Group B: propre conversation/fil]'
+phrase 'Ouvre son propre fil depuis le groupe.' '"propre fil" [fr: Group B: propre conversation/fil]'
+phrase 'Va dans un autre fil.' '"autre fil" [fr: Group B: un autre fil]'
+phrase 'Pregunta en tu propia conversación.' '"propia conversación" [es: Group B: propia conversación/propio hilo]'
+phrase 'Desde la conversación propia del entrenador.' '"conversación propia" [es: Group B: propia conversación/propio hilo]'
+phrase 'Abre otro hilo para eso.' '"otro hilo" [es: Group B: otro hilo]'
+phrase 'Frag in deiner eigenen Unterhaltung.' '"eigenen Unterhaltung" [de: Group B: eigene Unterhaltung/eigener Verlauf]'
+phrase 'Öffne einen anderen Thread dafür.' '"anderen Thread" [de: Group B: ein anderer Thread]'
+phrase 'Pergunta na tua própria conversa.' '"própria conversa" [pt: Group B: própria conversa/próprio tópico]'
+phrase 'Revê a partir da conversa do próprio treinador.' '"conversa do próprio" [pt: Group B: própria conversa/próprio tópico]'
+phrase 'Abre outro tópico para isso.' '"outro tópico" [pt: Group B: outro tópico/fio]'
+
+# 2d. Words of one's own that name no place pass.
+printf 'pub const TEXT: &str = "Quote them in their own words, in Dravr%s own app, from their own account.";\n' "\x27s" \
+    > "$PHRASES/crates/pierre-tool-runtime/src/lib.rs"
+expect_exit "own words, Dravr's own app and their own account pass" "$(run "$PHRASES" --contremaitre-root "$CORPUS")" 0
+
+# 2e. pierre-core and pierre-commands are read for Group B; a command naming
+#     itself there (the /reset handler) is not Group A advice.
+printf 'pub const ERR: &str = "/reset needs a conversation to rotate away from";\n' > "$PHRASES/crates/pierre-commands/src/lib.rs"
+expect_exit "a command naming itself in pierre-commands passes" "$(run "$PHRASES" --contremaitre-root "$CORPUS")" 0
+printf 'pub const SAVED: &str = "The plan is saved.";\n' > "$PHRASES/crates/pierre-tool-runtime/src/lib.rs"
+printf 'pub const NOTE: &str = "They can ask in their own conversation.";\n' > "$PHRASES/crates/pierre-core/src/lib.rs"
+printf 'pub const DONE: &str = "Run it in another thread.";\n' > "$PHRASES/crates/pierre-commands/src/lib.rs"
+expect_exit "fails: a pierre-core and a pierre-commands text" "$(run "$PHRASES" --contremaitre-root "$CORPUS")" 1
+expect_output "names the pierre-core text" 'crates/pierre-core/src/lib.rs:1: "own conversation" [en: Group B: own conversation/thread]'
+expect_output "names the pierre-commands text" 'crates/pierre-commands/src/lib.rs:1: "another thread" [en: Group B: another thread]'
+printf 'pub const NOTE: &str = "The member can be answered privately.";\n' > "$PHRASES/crates/pierre-core/src/lib.rs"
+printf 'pub const DONE: &str = "Your walk is open in Home.";\n' > "$PHRASES/crates/pierre-commands/src/lib.rs"
 
 # 2a. A route's answer in pierre-server is read too.
 printf 'pub const TEXT: &str = "Start a new conversation in Dravr.";\n' > "$PHRASES/crates/pierre-server/src/lib.rs"
@@ -254,6 +293,17 @@ expect_output "the system prompt hit names its file and line" \
 expect_output "a phrase wrapped across lines is still caught" \
     "$cm/prompts/agents/demo/fr.md:3: \"nouvelle conversation\" [fr: nouveau sujet/fil/nouvelle conversation]"
 
+# 5a. A tool overlay and a prompt outside system/ and agents/ are read too.
+cm="$(corpus "$TMP/corpora/overlay")"
+printf 'description: >\n  When it cannot be read here, send them to their own\n  thread.\n' > "$cm/tools/demo.yaml"
+mkdir -p "$cm/prompts/coaching"
+printf 'Ask in another thread.\n' > "$cm/prompts/coaching/demo.md"
+root="$(tree "$TMP/trees/overlay_hit")"
+expect_exit "a redirect in a tool overlay or another prompt folder fails" "$(run "$root" --contremaitre-root "$cm")" 1
+expect_output "the overlay hit, wrapped across lines, names its file and line" \
+    "$cm/tools/demo.yaml:2: \"own thread\" [en: Group B: own conversation/thread]"
+expect_output "the other prompt folder is read" "$cm/prompts/coaching/demo.md:1: \"another thread\" [en: Group B: another thread]"
+
 # 5b. --contremaitre-only, the way check-contremaitre-sync.sh Check 4 runs it,
 #     reads the corpus alone: a Rust phrase is not its business.
 printf 'pub const TEXT: &str = "Start a new topic to write it.";\n' > "$root/crates/pierre-tool-runtime/src/lib.rs"
@@ -261,7 +311,7 @@ expect_exit "--contremaitre-only fails on the corpus" "$(run "$root" --contremai
 expect_absent "--contremaitre-only does not read the Rust texts" "crates/pierre-tool-runtime/src/lib.rs"
 expect_exit "--contremaitre-only passes a clean corpus over a Rust phrase" \
     "$(run "$root" --contremaitre-only --contremaitre-root "$CORPUS")" 0
-expect_output "--contremaitre-only counts prompts only" "no Group A phrase in 2 contremaitre prompts."
+expect_output "--contremaitre-only counts prompts only" "no Group A or Group B phrase in 3 contremaitre prompts."
 
 # 6. The corpus resolves the way check-contremaitre-sync.sh resolves it: with
 #    no pin to read, a sibling ../dravr-contremaitre checkout.
@@ -277,7 +327,7 @@ expect_output "its hit is reported" '../dravr-contremaitre/prompts/system/demo.m
 root="$(tree "$TMP/trees/offline")"
 expect_exit "offline, a clean tree passes" "$(run "$root")" 0
 expect_output "the skip is said" "contremaitre corpus could not be resolved (offline?)"
-expect_output "the Rust half still ran" "no Group A phrase in 3 Rust literals in 3 files."
+expect_output "the Rust half still ran" "no Group A or Group B phrase in 5 Rust literals in 5 files."
 printf 'pub const TEXT: &str = "Start a new topic to write it.";\n' > "$root/crates/pierre-tool-runtime/src/lib.rs"
 expect_exit "offline, a Rust phrase still fails" "$(run "$root")" 1
 expect_exit "offline, --contremaitre-only fails closed" "$(run "$root" --contremaitre-only)" 2
@@ -292,6 +342,11 @@ rm -rf "$cm/prompts/system"
 root="$(tree "$TMP/trees/no_system")"
 expect_exit "a corpus with no system prompts fails closed" "$(run "$root" --contremaitre-root "$cm")" 2
 expect_output "the missing prompt directory is named" "SCAN-INCOMPLETE: no prompt (.md, .yaml) under $cm/prompts/system"
+cm="$(corpus "$TMP/corpora/no_overlay")"
+rm -f "$cm/tools/demo.yaml"
+root="$(tree "$TMP/trees/no_overlay")"
+expect_exit "a tools folder with no overlay fails closed" "$(run "$root" --contremaitre-root "$cm")" 2
+expect_output "the empty tools folder is named" "SCAN-INCOMPLETE: no tool overlay (.yaml) under $cm/tools"
 root="$(tree "$TMP/trees/unterminated")"
 printf 'pub const TEXT: &str = "never closed;\n' > "$root/crates/pierre-tool-runtime/src/lib.rs"
 expect_exit "an unreadable source file fails closed" "$(run "$root" --contremaitre-root "$CORPUS")" 2

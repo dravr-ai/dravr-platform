@@ -20,18 +20,26 @@
 //!    prefetch fires and injects an activity dump plus the agent's own "build a
 //!    block" query as if the athlete had asked for it.
 //! 3. **A state write that matched no row is reported, not swallowed.**
+//! 4. **Typed in a coach's thread about one athlete, it runs in their Home**
+//!    (carnet#2048), through the dispatcher every chat surface uses — or,
+//!    when Home already runs a walk, the thread hears so and nothing starts.
 
 use anyhow::Result;
+use dravr_canot::commands::CommandResponse;
+use pierre_commands::dispatch::{try_dispatch, DispatchOutcome, DispatchRequest};
 use pierre_commands::onboarding::PillarsHandler;
-use pierre_commands::{CommandHandler, ConversationRotation, PlatformCommandContext};
+use pierre_commands::{CommandHandler, ConversationRotation, PlatformCommandContext, RotatedTo};
+use pierre_contremaitre::messaging_strings::KEY_PRIVATELY_WALK_OPEN_IN_HOME;
 use pierre_core::models::{
-    CoverageTarget, OnboardingState, Pillar, TenantId, TopicSlug as OnboardingTopicSlug,
+    ConversationSubject, CoverageTarget, GuidedFlow, OnboardingState, Pillar, TenantId,
+    TopicSlug as OnboardingTopicSlug, TurnOrigin, WalkAudience,
 };
 use pierre_core::transport::TransportPolicy;
-use pierre_database::repositories::UpsertUserFactParams;
+use pierre_database::repositories::{NewSubjectConversation, UpsertUserFactParams};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_memory::{FactKind, FactSource, MemoryScope, PredicateCode};
 use pierre_runtime_context::AgentsCtx;
+use pierre_test_support::delegation::{add_group_member, create_coached_group, create_group_agent};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -310,6 +318,225 @@ async fn pillars_reports_a_state_write_that_matched_no_conversation() -> Result<
         !response.text.contains("North Star"),
         "a failed activation must not answer with the opener, got: {}",
         response.text
+    );
+    Ok(())
+}
+
+/// The coach `coach`'s thread about one athlete of a group they coach, as
+/// the in-app client opens it: under the coach's own tenant.
+async fn athlete_thread(
+    resources: &Arc<ServerContext>,
+    coach: Uuid,
+    tenant: TenantId,
+) -> Result<String> {
+    let repos = &resources.common.repos;
+    let email = format!("pillars_athlete_{}@example.com", Uuid::new_v4());
+    let (athlete, _) = common::create_test_user_with_email(resources.database(), &email).await?;
+    let athlete_tenant = repos
+        .tenants
+        .get_all()
+        .await?
+        .iter()
+        .find(|t| t.owner_user_id == athlete)
+        .map(|t| t.id)
+        .expect("the athlete should own a tenant");
+    let agent = create_group_agent(repos, coach, tenant).await?;
+    let group = create_coached_group(repos, coach, tenant, &agent, "Pillars Squad", coach).await?;
+    add_group_member(repos, group, athlete, athlete_tenant).await?;
+    let opened = repos
+        .chat
+        .open_subject_conversation(&NewSubjectConversation {
+            user_id: &coach.to_string(),
+            tenant_id: tenant,
+            title: "Athlete",
+            model: "gemini-2.0-flash",
+            agent_id: &agent,
+            subject: ConversationSubject {
+                athlete_user_id: athlete,
+                group_id: group,
+            },
+        })
+        .await?;
+    Ok(opened.conversation.id)
+}
+
+/// `typed`, sent in-app by `user` in `conversation`, through the dispatcher
+/// every chat surface uses, with the server's own command catalogue.
+async fn dispatch(
+    resources: &Arc<ServerContext>,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    conversation: &str,
+    typed: &str,
+) -> Result<(CommandResponse, Option<RotatedTo>)> {
+    use pierre_runtime_context::CommandCtx;
+    use pierre_tool_runtime::runtime::ToolRuntime;
+
+    let ctx: Arc<dyn CommandCtx> = Arc::<ServerContext>::clone(resources);
+    let tool_runtime: Arc<dyn ToolRuntime> = Arc::<ServerContext>::clone(resources);
+    let outcome = try_dispatch(DispatchRequest {
+        ctx: &ctx,
+        command_registry: resources
+            .common
+            .command_registry
+            .as_ref()
+            .expect("the server loads the command catalogue"),
+        command_handler_registry: resources
+            .common
+            .command_handler_registry
+            .as_ref()
+            .expect("the server registers the command handlers"),
+        user_id,
+        tenant_id,
+        channel_type: "web",
+        locale: "en",
+        // An in-app thread bound to no group is a direct message.
+        is_direct_message: true,
+        ambient_group_fallback: false,
+        conversation_id: Some(conversation),
+        conversation_tenant_id: tenant_id,
+        sender_id: None,
+        text: typed,
+        tool_runtime: &tool_runtime,
+        origin: TurnOrigin::Athlete,
+    })
+    .await?;
+    let DispatchOutcome::Executed {
+        response,
+        rotated_to,
+        ..
+    } = outcome
+    else {
+        panic!("{typed} did not run as a command");
+    };
+    Ok((response, rotated_to))
+}
+
+/// The user's Home, the thread the server designated as theirs.
+async fn home(resources: &Arc<ServerContext>, user_id: Uuid, tenant: TenantId) -> Result<String> {
+    Ok(resources
+        .common
+        .repos
+        .chat
+        .personal_conversation(&user_id.to_string(), tenant)
+        .await?
+        .expect("the user has a Home")
+        .id)
+}
+
+/// carnet#2048: `/pillars` typed in a coach's thread about one athlete runs
+/// in the coach's Home — the walk opens there, private and bound to the
+/// coach, with its opener — and the dispatcher hands the surface Home with
+/// the command's turn. The thread gets no walk and no row.
+#[tokio::test]
+async fn pillars_in_an_athlete_thread_starts_the_walk_in_the_coachs_home() -> Result<()> {
+    let (resources, coach, tenant, _own) = setup().await?;
+    let thread = athlete_thread(&resources, coach, tenant).await?;
+    let chat = &resources.common.repos.chat;
+
+    let (response, rotated_to) = dispatch(&resources, coach, tenant, &thread, "/pillars").await?;
+    let home = home(&resources, coach, tenant).await?;
+
+    assert_ne!(home, thread, "the coach's Home is their athlete thread");
+    assert_eq!(
+        rotated_to,
+        Some(RotatedTo::AthleteAndTurn(home.clone())),
+        "the command did not take the coach and its turn to their Home"
+    );
+    assert!(
+        response.text.contains("North Star"),
+        "the walk did not open on its first question in Home, got: {}",
+        response.text
+    );
+    let state = OnboardingState::from_column(
+        chat.get_conversation(&home, &coach.to_string(), tenant)
+            .await?
+            .expect("Home")
+            .onboarding_state
+            .as_deref(),
+    )
+    .expect("the walk should be active in Home");
+    assert_eq!(
+        (state.flow, state.audience, state.subject_user_id.as_deref()),
+        (
+            GuidedFlow::Pillars,
+            WalkAudience::Private,
+            Some(coach.to_string().as_str())
+        ),
+        "the walk in Home is not the coach's own private pillars walk"
+    );
+    let opener = chat.get_messages(&home, &coach.to_string(), tenant).await?;
+    assert_eq!(
+        opener
+            .iter()
+            .map(|row| row.content.as_str())
+            .collect::<Vec<_>>(),
+        [response.text.as_str()],
+        "Home does not hold exactly the walk's opener"
+    );
+
+    let thread_row = chat
+        .get_conversation(&thread, &coach.to_string(), tenant)
+        .await?
+        .expect("the athlete thread");
+    assert!(
+        thread_row.onboarding_state.is_none(),
+        "a walk opened in the athlete thread"
+    );
+    assert!(
+        chat.get_messages(&thread, &coach.to_string(), tenant)
+            .await?
+            .is_empty(),
+        "the walk wrote into the athlete thread"
+    );
+    Ok(())
+}
+
+/// carnet#2048: with a walk already running in the coach's Home, `/pillars`
+/// typed in their athlete thread restarts nothing — a restart would
+/// supersede the answers given to it. The thread hears that the walk is open
+/// in Home, the coach stays where they typed, and Home's walk is as it was.
+#[tokio::test]
+async fn pillars_in_an_athlete_thread_says_a_walk_already_open_in_home() -> Result<()> {
+    let (resources, coach, tenant, _own) = setup().await?;
+    let thread = athlete_thread(&resources, coach, tenant).await?;
+    let chat = &resources.common.repos.chat;
+    dispatch(&resources, coach, tenant, &thread, "/pillars").await?;
+    let home = home(&resources, coach, tenant).await?;
+    let walk = |raw: Option<String>| raw.expect("a walk runs in Home");
+    let before = walk(
+        chat.get_conversation(&home, &coach.to_string(), tenant)
+            .await?
+            .expect("Home")
+            .onboarding_state,
+    );
+    let rows_before = chat.get_messages(&home, &coach.to_string(), tenant).await?;
+
+    let (response, rotated_to) =
+        dispatch(&resources, coach, tenant, &thread, "/pillars full").await?;
+
+    assert_eq!(
+        response.text,
+        resources
+            .mcp
+            .messaging_strings_registry
+            .get(KEY_PRIVATELY_WALK_OPEN_IN_HOME, "en"),
+        "the thread was not told the walk is already open in Home"
+    );
+    assert_eq!(rotated_to, None, "the coach was moved though nothing ran");
+    let after = walk(
+        chat.get_conversation(&home, &coach.to_string(), tenant)
+            .await?
+            .expect("Home")
+            .onboarding_state,
+    );
+    assert_eq!(after, before, "the walk running in Home was restarted");
+    assert_eq!(
+        chat.get_messages(&home, &coach.to_string(), tenant)
+            .await?
+            .len(),
+        rows_before.len(),
+        "a walk that did not start wrote into Home"
     );
     Ok(())
 }

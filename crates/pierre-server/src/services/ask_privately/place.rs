@@ -13,40 +13,42 @@
 //! Home, which every person has: a coach's lane is the thread they already
 //! keep about the room's one athlete, or none, and then Home.
 
+use pierre_core::errors::AppResult;
 use pierre_core::models::groups::CoachingGroup;
 use pierre_core::models::{ConversationRecord, PrivateReach};
 use pierre_services::coached_athlete::solo_athlete;
-use pierre_services::personal_thread::{resolve_personal_thread, PersonalForge};
+use pierre_services::personal_thread::home_for_filing;
 use pierre_tool_runtime::private_asker::AskPrivately;
 use serde_json::Value;
 use tracing::warn;
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
-use crate::services::conversation_title::fresh_title_fallback;
 
 /// The coach's lane for a question asked in `origin`.
 ///
 /// The thread they keep about the one athlete of the room's group, when they
-/// are its coach and keep one. `None` otherwise, and the question goes to Home.
+/// are its coach and keep one. `None` otherwise: the question goes to Home.
+///
+/// # Errors
+///
+/// Returns the repository error when the room's group, its athlete or the
+/// thread cannot be read.
 pub(super) async fn lane(
     resources: &ServerContext,
     request: &AskPrivately,
     origin: &ConversationRecord,
-) -> Option<String> {
-    let athlete = coached_room_athlete(resources, request, origin).await?;
-    resources
+) -> AppResult<Option<String>> {
+    let Some(athlete) = coached_room_athlete(resources, request, origin).await? else {
+        return Ok(None);
+    };
+    let lane = resources
         .common
         .repos
         .chat
         .subject_conversation(&request.asker.to_string(), request.asker_tenant, athlete)
-        .await
-        .inspect_err(|e| {
-            warn!(error = %e, "answer privately: the coach's lane could not be read; asking in Home");
-        })
-        .ok()
-        .flatten()
-        .map(|conversation| conversation.id)
+        .await?;
+    Ok(lane.map(|conversation| conversation.id))
 }
 
 /// The one athlete of `origin`'s group, when the asker is its coach.
@@ -54,60 +56,48 @@ async fn coached_room_athlete(
     resources: &ServerContext,
     request: &AskPrivately,
     origin: &ConversationRecord,
-) -> Option<Uuid> {
-    let group = room_group(resources, request, origin).await?;
+) -> AppResult<Option<Uuid>> {
+    let Some(group) = room_group(resources, request, origin).await? else {
+        return Ok(None);
+    };
     if group.coach_user_id != Some(request.asker) {
-        return None;
+        return Ok(None);
     }
-    solo_athlete(&resources.common.repos, &group)
-        .await
-        .inspect_err(|e| {
-            warn!(error = %e, "answer privately: the room's athlete could not be read; asking in Home");
-        })
-        .ok()
-        .flatten()
+    solo_athlete(&resources.common.repos, &group).await
 }
 
 /// The group `origin` is the room of; `None` for a conversation bound to no
-/// group, and for a group that cannot be read (logged).
+/// group.
 async fn room_group(
     resources: &ServerContext,
     request: &AskPrivately,
     origin: &ConversationRecord,
-) -> Option<CoachingGroup> {
-    let group_id = origin.group_id.as_deref()?;
+) -> AppResult<Option<CoachingGroup>> {
+    let Some(group_id) = origin.group_id.as_deref() else {
+        return Ok(None);
+    };
     resources
         .common
         .repos
         .groups
         .get_group(group_id, request.origin_conversation_tenant)
         .await
-        .inspect_err(|e| {
-            warn!(error = %e, "answer privately: the room's group could not be read; asking in Home");
-        })
-        .ok()
-        .flatten()
 }
 
-/// The asker's Home, forged when they have none yet. `None` (logged) when it
-/// cannot be resolved.
+/// The asker's Home, forged when they have none yet, with no walk of its
+/// own: a question asked on someone's behalf never starts one
+/// ([`home_for_filing`]). `None` (logged) when it cannot be resolved.
 pub(super) async fn home(resources: &ServerContext, request: &AskPrivately) -> Option<String> {
-    let asker = request.asker.to_string();
-    let title_fallback = fresh_title_fallback(resources, &asker).await;
-    let resolved = resolve_personal_thread(
+    let resolved = home_for_filing(
         &resources.common.repos,
-        &asker,
+        &resources.mcp.messaging_strings_registry,
+        &request.asker.to_string(),
         request.asker_tenant,
-        PersonalForge {
-            title_fallback: &title_fallback,
-            // A question asked on someone's behalf never starts a walk.
-            guided_flow: false,
-            llm_chain: &resources.common.config.llm_chain,
-        },
+        &resources.common.config.llm_chain,
     )
     .await;
     match resolved {
-        Ok(thread) => Some(thread.conversation.id),
+        Ok(home) => Some(home.id),
         Err(e) => {
             warn!(error = %e, "answer privately: the asker's Home could not be resolved");
             None

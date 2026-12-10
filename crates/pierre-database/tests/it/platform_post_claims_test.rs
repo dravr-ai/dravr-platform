@@ -476,6 +476,63 @@ async fn nothing_posted_reads_as_no_landing() {
     );
 }
 
+/// A claim that never posted holds through its lease, and once the lease has
+/// passed exactly one of two calls racing for it retakes it: what asking a
+/// message privately once rests on when its first call died (carnet#2048).
+/// The dead holder's token then marks nothing.
+#[tokio::test]
+async fn a_lapsed_unposted_claim_is_retaken_by_one_of_two_racing_calls() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let claims = &repos.platform_post_claims;
+    let user_id = fresh_user(repos).await;
+    let tenant = TenantId::generate();
+    let purpose = PostPurpose::AnswerPrivately.as_str();
+    let message = Uuid::new_v4().to_string();
+    let lease = Elapsed::minutes(1);
+    let claim = |at: Timestamp| {
+        claims.claim_platform_post_once(tenant, user_id, purpose, &message, at - lease, at)
+    };
+
+    let dead = claim(noon())
+        .await
+        .unwrap()
+        .expect("bug: the message's first claim must be taken");
+    assert!(
+        claim(noon() + Elapsed::seconds(59))
+            .await
+            .unwrap()
+            .is_none(),
+        "bug: an unposted claim must hold through its lease"
+    );
+
+    let lapsed = noon() + Elapsed::seconds(61);
+    let (first, second) = tokio::join!(claim(lapsed), claim(lapsed));
+    let taken: Vec<String> = [first.unwrap(), second.unwrap()]
+        .into_iter()
+        .flatten()
+        .collect();
+    assert_eq!(
+        taken.len(),
+        1,
+        "bug: a lapsed claim must be retaken by exactly one of two racing calls"
+    );
+    assert!(
+        !claims
+            .mark_platform_post_posted(tenant, user_id, purpose, &message, &dead, lapsed)
+            .await
+            .unwrap(),
+        "bug: the dead holder's token marked the retaken claim"
+    );
+    assert!(
+        claims
+            .mark_platform_post_posted(tenant, user_id, purpose, &message, &taken[0], lapsed)
+            .await
+            .unwrap(),
+        "bug: the call that retook the claim could not mark it"
+    );
+}
+
 /// The routine engine's daily cap counts the posts the coach started, of any
 /// subject: never a routine about another athlete, an admin's announcement,
 /// the reminder of a silent spell, or the private answer to a question the

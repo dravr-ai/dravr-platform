@@ -1689,7 +1689,10 @@ async fn a_bound_messaging_room_under_the_bot_tenant_is_its_groups_room() {
         "the athlete's plan was read into a room: {refusal}"
     );
     assert!(
-        error_text(&refusal).contains("from your direct chat with me"),
+        error_text(&refusal).contains(
+            "An athlete's plan is not acted on here — a room would publish it to every member. \
+             Call `answer_privately` when it is offered, so the asker is answered privately."
+        ),
         "{refusal}"
     );
 

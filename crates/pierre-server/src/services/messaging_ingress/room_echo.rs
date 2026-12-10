@@ -1,5 +1,5 @@
-// ABOUTME: Decides what a shared room is left seeing after a slash command is answered privately
-// ABOUTME: Deletes the command echo where the channel allows it, and says where the answer went when it cannot
+// ABOUTME: Decides what a shared room is left seeing after a member is answered privately
+// ABOUTME: A slash command's echo is deleted where the channel allows it; a free-text question never is
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -11,7 +11,9 @@ use std::sync::Arc;
 
 use dravr_canot::channel::MessagingChannel;
 use dravr_canot::turn::ConversationTurnId as CanotTurnId;
-use pierre_contremaitre::messaging_strings::KEY_SLASH_ANSWERED_PRIVATELY;
+use pierre_contremaitre::messaging_strings::{
+    KEY_PRIVATELY_APP_FALLBACK, KEY_PRIVATELY_SLACK_ONLY_YOU, KEY_SLASH_ANSWERED_PRIVATELY,
+};
 use pierre_core::errors::messaging::MessagingError;
 use pierre_core::models::messaging::{ChannelType, MessageContent, OutgoingMessage};
 use pierre_core::models::TenantId;
@@ -176,7 +178,8 @@ pub async fn settle_room_echo(args: RoomEchoSettlement<'_>) -> Option<OutgoingMe
     None
 }
 
-/// A room-visible note that the answer went to the caller's direct chat.
+/// A room-visible note that the answer went to the caller's direct chat, or,
+/// on Slack, to a reply only they can see ([`answered_privately_line`]).
 ///
 /// Carries no part of the answer — a room is bound to a group that can hold
 /// several athletes, which is the whole reason the reply was redirected. It says
@@ -208,10 +211,7 @@ pub async fn answered_privately_notice(
         Uuid::parse_str(user_id).ok(),
     )
     .await;
-    let body = resources
-        .mcp
-        .messaging_strings_registry
-        .get(KEY_SLASH_ANSWERED_PRIVATELY, &locale);
+    let body = answered_privately_line(resources, channel_type, &locale);
 
     OutgoingMessage {
         channel_type,
@@ -220,5 +220,80 @@ pub async fn answered_privately_notice(
         turn_id: CanotTurnId::new(),
         reply_to: None,
         thread_id: None,
+    }
+}
+
+/// The line saying a member was answered privately, in `locale`.
+///
+/// Where it points depends on the channel's private reply: a direct chat on
+/// Telegram, `WhatsApp`, Messenger and Discord, but on Slack an ephemeral
+/// inside the room's own channel, which only they can see. Saying "it's in
+/// our direct chat" there would send them looking for a chat that holds
+/// nothing.
+fn answered_privately_line(
+    resources: &ServerContext,
+    channel_type: ChannelType,
+    locale: &str,
+) -> String {
+    let key = match channel_type {
+        ChannelType::Slack => KEY_PRIVATELY_SLACK_ONLY_YOU,
+        ChannelType::Telegram
+        | ChannelType::Discord
+        | ChannelType::WhatsApp
+        | ChannelType::Messenger => KEY_SLASH_ANSWERED_PRIVATELY,
+    };
+    resources.mcp.messaging_strings_registry.get(key, locale)
+}
+
+/// Where a member's answer that a shared room may not read ended up
+/// (carnet#2048 P4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrivateAnswer {
+    /// Every part of it reached the member privately on the chat.
+    Delivered,
+    /// It is in the Dravr app: it was not sent privately, or not every part
+    /// of it arrived.
+    InTheApp,
+}
+
+/// Everything [`settle_free_text`] needs to say what a room is left seeing.
+#[derive(Debug, Clone, Copy)]
+pub struct FreeTextSettlement<'settle> {
+    /// Server context: the strings registry.
+    pub resources: &'settle ServerContext,
+    /// The room's channel, whose private reply decides what "privately" is.
+    pub channel_type: ChannelType,
+    /// The language the line is said in: the turn's, the language the member
+    /// asked in.
+    pub locale: &'settle str,
+    /// Where the answer went.
+    pub answer: PrivateAnswer,
+}
+
+/// The one line a shared room hears once a member's free-text question was
+/// answered privately (carnet#2048 P4).
+///
+/// It says they were answered privately when every part reached them, and
+/// that the answer is in the Dravr app otherwise: where the answer is, and
+/// none of it.
+///
+/// Unlike [`settle_room_echo`], nothing is deleted, so it takes no adapter
+/// and no message to delete. A command's echo is the bot's interaction to
+/// tidy away; a free-text question is the member's own words, said in front
+/// of the room, which stays theirs and the room's to read.
+#[must_use]
+pub fn settle_free_text(args: FreeTextSettlement<'_>) -> String {
+    let FreeTextSettlement {
+        resources,
+        channel_type,
+        locale,
+        answer,
+    } = args;
+    match answer {
+        PrivateAnswer::Delivered => answered_privately_line(resources, channel_type, locale),
+        PrivateAnswer::InTheApp => resources
+            .mcp
+            .messaging_strings_registry
+            .get(KEY_PRIVATELY_APP_FALLBACK, locale),
     }
 }

@@ -40,11 +40,12 @@ pub fn members_only(lookup: &dyn ProviderTerms, provider: &str, source: Option<&
 impl Withheld {
     /// The neutral note a model answering into a messaging group chat reads in
     /// place of what was held back from it: that data exists and is not shown
-    /// in a group chat, and that the member can ask in a direct message —
-    /// never what it is, nor which service it came from.
+    /// in a group chat, and that the member can be answered privately —
+    /// never what it is, nor which service it came from, nor how they are
+    /// answered privately (carnet#2048).
     #[must_use]
     pub fn group_chat_note(&self) -> Value {
-        const NOT_IN_GROUP_CHAT: &str = "Some of this data is not shown in a group chat, because the people in the chat are not all Dravr members and the terms of the service it came from keep it to them. The member can see it in the Dravr app, or ask about it in a direct message; do not guess its contents and do not describe it here.";
+        const NOT_IN_GROUP_CHAT: &str = "Some of this data is not shown in a group chat, because the people in the chat are not all Dravr members and the terms of the service it came from keep it to them. The member can see it in the Dravr app, and can be answered privately; do not guess its contents and do not describe it here.";
         serde_json::json!({
             "items_withheld": self.off_group_chat,
             "reason": "not_shown_in_a_group_chat",
@@ -147,10 +148,27 @@ mod tests {
         assert!(!withheld.is_empty());
         let note = withheld.group_chat_note();
         assert_eq!(note["items_withheld"], 2, "{note}");
+        let said = note["note"].as_str().unwrap_or_default();
         assert!(
-            !note["note"].as_str().unwrap_or_default().contains("Garmin"),
+            !said.contains("Garmin"),
             "bug: the note never names the service it withholds: {note}"
         );
+        assert!(
+            said.contains("can be answered privately"),
+            "bug: the note does not say the member can be answered privately: {note}"
+        );
+        for elsewhere in [
+            "direct message",
+            "own conversation",
+            "own thread",
+            "another thread",
+            "answer_privately",
+        ] {
+            assert!(
+                !said.contains(elsewhere),
+                "bug: the note sends the member elsewhere or names a tool ({elsewhere}): {note}"
+            );
+        }
 
         let mut direct = payload.clone();
         assert!(

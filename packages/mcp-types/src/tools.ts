@@ -755,7 +755,7 @@ export interface GetHeartRateSeriesParams {
  */
 export interface GetPlannedWorkoutsParams {
 
-  /** Roster display name of a consenting athlete whose planned calendar to read. Only a human coach of their group may set it, once the athlete confirmed a coaching-platform link with them, from a direct chat, not in a room. Defaults to the athlete of the coach's one-athlete thread. */
+  /** Roster display name of a consenting athlete whose planned calendar to read. Only a human coach of their group may set it, once the athlete confirmed a coaching-platform link with them; in a room, call `answer_privately` when it is offered. Defaults to the athlete of the coach's one-athlete thread. */
   athlete?: string;
 
   /** Last day to read, inclusive, as YYYY-MM-DD. Defaults to 14 days after start_date. One call reads at most 366 days. */
@@ -940,7 +940,7 @@ export interface GetTrainingPlanParams {
   /** Return every stored week. By default only the current and next week come back, with `weeks_omitted` counting the rest. */
   all_weeks?: boolean;
 
-  /** Roster display name of a consenting athlete whose plan this is. Only a human coach of their group may set it, from a direct chat in Dravr, not in a room. Defaults to the athlete of the coach's one-athlete thread. */
+  /** Roster display name of a consenting athlete whose plan this is. Only a human coach of their group may set it, in Dravr; in a room, call `answer_privately` when it is offered. Defaults to the athlete of the coach's one-athlete thread. */
   athlete?: string;
 
   /** Include superseded week versions (the adjustment audit trail). */
@@ -1329,7 +1329,7 @@ export interface QueryActivitiesParams {
  */
 export interface RecommendPlanFlavourParams {
 
-  /** A human coach reading a consenting athlete's profile from their own direct chat. In the coach's thread about one athlete it defaults to that athlete. */
+  /** A human coach reading a consenting athlete's profile; in a room, call `answer_privately` when it is offered. In the coach's thread about one athlete it defaults to that athlete. */
   athlete?: string;
 
   /** The goal event. Omit to derive from the active plan's goal race. One of: run_5k, run_10k, half_marathon, marathon, ultra, crit, road_race, time_trial, gran_fondo, sprint_tri, olympic_tri, half_iron, ironman, open_water_swim, no_race. */

@@ -265,8 +265,9 @@ async fn scan_scope(
         CallRoom::Group(group) => Ok(ScanScope::Room(group)),
         CallRoom::Unresolved => Err(coach_scope::refusal(
             "room_unresolved",
-            "Ask about a group member's training in that group's room or in your own \
-             conversation with Dravr — this conversation could not be confirmed as either.",
+            "A group member's training is not read here — this conversation could not be \
+             confirmed as private to you or as that group's room. Call `answer_privately` when \
+             it is offered, so the asker is answered privately.",
         )),
     })
 }
@@ -340,7 +341,9 @@ async fn scan_shared_rosters(
 /// The refusal for a name no member of the scanned groups carries.
 ///
 /// In a room it never says whether the name belongs to another group: the
-/// room reads the reply, so it only points to where that member is read.
+/// room reads the reply, so it says the same for every name, and the asker
+/// is answered privately, where whether they may read that member is decided
+/// (carnet#2048).
 fn no_match(query: &str, scope: &ScanScope) -> Value {
     json!({ "reason": "no_match", "error": no_match_message(query, scope) })
 }
@@ -354,9 +357,8 @@ fn no_match_message(query: &str, scope: &ScanScope) -> String {
         ),
         ScanScope::Room(_) => format!(
             "No member of this room's group matches '{query}'. Another group's members are \
-             never read here, where every member reads the reply: ask in that group's room or \
-             in your own conversation with Dravr — as their coach, in your thread about that \
-             athlete."
+             never read here, where every member reads the reply: call `answer_privately` when \
+             it is offered, so the asker is answered privately."
         ),
     }
 }
@@ -721,8 +723,8 @@ impl McpTool<dyn ToolRuntime> for GetGroupMemberActivitiesTool {
                          consenting PEER's activities; your own activities come from \
                          `get_activities`. Where `get_activities` is not available, \
                          the requester is this group's coach and their own training is \
-                         not read here: tell them to ask in their own conversation \
-                         with Dravr."
+                         not read here: call `answer_privately` when it is offered, so \
+                         they are answered privately."
                     )
                 })));
             }

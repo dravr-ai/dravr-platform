@@ -502,8 +502,8 @@ fn granted_block(
          private workspace for {athlete}'s training plan, opened from the group '{group}'; \
          {athlete} does not read it.\n\n\
          - Plan and calendar tools act on {athlete} by default: leave `athlete` out. Another \
-         athlete's plan is never worked on here — the coach opens that athlete's own thread \
-         from Group info.\n\
+         athlete's plan is never worked on here: call `answer_privately` when it is offered, \
+         so the coach is answered privately.\n\
          - Every plan save is a draft {athlete} cannot see. It reaches them only when the \
          coach publishes it with `publish_training_plan`, and publishing notifies {athlete}. \
          A publish that would overwrite a week {athlete} changed since it was drafted, or a \
@@ -549,10 +549,11 @@ fn wellness_reads(athlete: &str, shared: bool, readable: &Readable) -> String {
 
 /// What the granted block says of the coach's own account. A turn the coach
 /// sent has a clean-room writer (carnet#2041): the coach's own reads answer,
-/// save those that scan beyond the athlete, and a write onto their account is
-/// composed apart from the thread, from their message alone, so nothing the
-/// thread read of the athlete reaches it. A turn the platform composed has
-/// none, and offers neither.
+/// save their training and those that scan beyond the athlete, which the
+/// coach is answered privately for where the turn offers it (carnet#2048),
+/// and a write onto their account is composed apart from the thread, from
+/// their message alone, so nothing the thread read of the athlete reaches it.
+/// A turn the platform composed has none, and offers neither.
 fn own_account(athlete: &str, platform: bool) -> String {
     if platform {
         "The coach's own data is never read on this turn.\n\
@@ -562,8 +563,10 @@ fn own_account(athlete: &str, platform: bool) -> String {
             .to_owned()
     } else {
         format!(
-            "The coach's reads of their own memory and playbooks answer here; a read that would \
-             scan other athletes or groups does not.\n\
+            "The coach's reads of their own memory and playbooks answer here; their own \
+             training, and a read that would scan other athletes or groups, do not: if the coach \
+             asks for those, call `answer_privately` when it is offered, so they are answered \
+             privately.\n\
              - Nothing said here is saved to the coach's own account: a write onto it — a fact, \
              note, follow-up, commitment, goal or physiology — is composed apart from this \
              thread, from the coach's own message alone, so nothing this thread read of \
@@ -748,6 +751,19 @@ mod tests {
                 && !sent.contains("not offered"),
             "bug: a turn the coach sent says their own reads or writes are not offered: {sent}"
         );
+        assert!(
+            sent.contains(
+                "if the coach asks for those, call `answer_privately` when it is offered, so they \
+                 are answered privately"
+            ),
+            "bug: the coach's own training is not answered privately: {sent}"
+        );
+        for phrase in ["own conversation", "own thread", "another thread"] {
+            assert!(
+                !sent.contains(phrase),
+                "bug: the block sends the coach elsewhere ({phrase}): {sent}"
+            );
+        }
         let composed = own_account("Mira", true);
         assert!(
             composed.contains("The coach's own data is never read on this turn")

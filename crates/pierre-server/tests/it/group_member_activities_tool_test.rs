@@ -1041,9 +1041,22 @@ mod peer_fetch_tests {
             );
             let said = refused["error"].as_str().unwrap();
             assert!(
-                said.contains("that group's room") && said.contains("thread about that athlete"),
-                "the refusal says where that athlete is read: {said}"
+                said.contains("Another group's members are never read here")
+                    && said.contains("call `answer_privately` when it is offered, so the asker is answered privately"),
+                "bug: the refusal does not answer the asker privately where the turn offers it, \
+                 for {args}: {said}"
             );
+            for elsewhere in [
+                "own conversation",
+                "own thread",
+                "another thread",
+                "that group's room",
+            ] {
+                assert!(
+                    !said.contains(elsewhere),
+                    "bug: the refusal sends the asker elsewhere ({elsewhere}), for {args}: {said}"
+                );
+            }
         }
 
         // Both athletes' seeded rides share one id, so the member the answer

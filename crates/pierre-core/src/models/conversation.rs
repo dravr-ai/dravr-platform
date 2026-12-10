@@ -505,6 +505,11 @@ pub const DIVIDER_FINISH_REASON: &str = "divider";
 /// carries forward, while it stays in the transcript, protected by its own
 /// reads, the same way a command row stays shown but out of every prompt. The
 /// coach follows an athlete up through the brief's links to their thread.
+///
+/// A routine card drafted in a coach's thread about one athlete, about anyone
+/// else, is posted in their personal thread the same way (carnet#2048): its
+/// text and buttons are shown there, carrying the reads of the turn that
+/// drafted it, and no later turn there is made about that athlete by it.
 pub const NOTICE_FINISH_REASON: &str = "notice";
 
 /// The `type` discriminator a persisted command reply's controls carry inside

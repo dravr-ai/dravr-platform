@@ -132,7 +132,50 @@ mod coach_tools_chat_surfaces_tests {
 
     /// What the model reads back when a name is sent where others may read
     /// the reply (`read_subject::room_refusal`).
-    const ROOM_REFUSED: &str = "Name an athlete from your own conversation with Dravr";
+    const ROOM_REFUSED: &str = "An athlete is not named here";
+
+    /// What no answer says: it never sends the asker elsewhere to ask again
+    /// (carnet#2048, the redirect gate's Group B).
+    const SENT_ELSEWHERE: [&str; 3] = ["own conversation", "own thread", "another thread"];
+
+    /// How a refusal that cannot answer where it was asked names the tool
+    /// that answers privately: only as the turn offers it, so it holds with
+    /// the tool switched off, or on a surface that never offers it
+    /// (carnet#2048).
+    const WHEN_OFFERED: &str = "`answer_privately` when it is offered";
+
+    /// The refusals of a room, a coach's seat or a coach's thread that cannot
+    /// answer where they were asked (the sites G1–G8, carnet#2048): each one
+    /// names [`WHEN_OFFERED`].
+    const ANSWERED_PRIVATELY: [&str; 6] = [
+        "is not available here",
+        "could not be confirmed",
+        "You are not this group's coach",
+        "a room is read by everyone",
+        "a room would publish it",
+        ROOM_REFUSED,
+    ];
+
+    /// `answer` sends no one elsewhere, and a refusal among
+    /// [`ANSWERED_PRIVATELY`] names `answer_privately` only as offered.
+    fn assert_answers_privately_when_offered(answer: &str, case: &str) {
+        for phrase in SENT_ELSEWHERE {
+            assert!(
+                !answer.contains(phrase),
+                "bug: {case}: the answer sends the asker elsewhere ({phrase}): {answer}"
+            );
+        }
+        if ANSWERED_PRIVATELY
+            .iter()
+            .any(|refusal| answer.contains(refusal))
+        {
+            assert!(
+                answer.contains(WHEN_OFFERED),
+                "bug: {case}: a refusal that cannot answer here does not answer privately \
+                 where the turn offers it: {answer}"
+            );
+        }
+    }
 
     /// What the model reads back when a turn that read another member
     /// writes the caller's own account (`coach_seat::after_member_read_refusal`).
@@ -2534,6 +2577,10 @@ mod coach_tools_chat_surfaces_tests {
                 "{transport:?} {room}: {tool} offered={offered} but its gate \
                  accepted={accepted}: {answer}"
             );
+            assert_answers_privately_when_offered(
+                &answer,
+                &format!("{transport:?} {room}: {tool}"),
+            );
         }
     }
 
@@ -2560,6 +2607,30 @@ mod coach_tools_chat_surfaces_tests {
             Some(group) if coaches_group(repos, who.id, &group).await.unwrap() => TurnSeat::Coach,
             _ => TurnSeat::Subject,
         };
+        answer_on_seat(
+            squad,
+            who,
+            transport,
+            (conversation, direct),
+            seat,
+            tool,
+            arguments,
+        )
+        .await
+    }
+
+    /// [`gate_answer`] on `seat`, as the pipeline binds a turn's executor to
+    /// the seat its conversation gives the caller.
+    async fn answer_on_seat(
+        squad: &Squad,
+        who: &Person,
+        transport: Transport,
+        (conversation, direct): (&str, bool),
+        seat: TurnSeat,
+        tool: &str,
+        arguments: &Value,
+    ) -> String {
+        let repos = &squad.res.common.repos;
         let runtime: Arc<dyn ToolRuntime> = squad.res.clone();
         let executor = UniversalExecutor::new(runtime)
             .with_scopes(OAuthScope::self_grant())
@@ -2589,6 +2660,111 @@ mod coach_tools_chat_surfaces_tests {
                 response.result.unwrap_or_default()
             ),
             Err(error) => error.to_string(),
+        }
+    }
+
+    /// Where a coach asks what the conversation cannot answer, the refusal
+    /// names `answer_privately` only as the turn offers it, and sends no one
+    /// elsewhere (carnet#2048): the coach's own training in their group's
+    /// room (G1), their own name to the coach tools (G1), an athlete's plan
+    /// status there (G2), a name the room's group does not hold (G4), a
+    /// roster read in a thread about one athlete (G6), and their own plan in
+    /// a thread whose athlete they no longer reach (G8). Each is asked of the
+    /// executor bound as the turn's, on the seat the conversation gives.
+    #[tokio::test]
+    async fn every_refusal_that_cannot_answer_here_answers_privately_when_offered() {
+        let squad = squad().await;
+        let repos = &squad.res.common.repos;
+        let room = repos
+            .chat
+            .create_conversation(
+                &squad.casey.id.to_string(),
+                squad.casey.tenant,
+                "Squad",
+                "mock-model",
+                Some(&squad.agent),
+                Some(&squad.group.to_string()),
+            )
+            .await
+            .unwrap()
+            .id;
+        let thread = repos
+            .chat
+            .open_subject_conversation(&NewSubjectConversation {
+                user_id: &squad.casey.id.to_string(),
+                tenant_id: squad.casey.tenant,
+                title: "Bea Bright",
+                model: "mock-model",
+                agent_id: &squad.agent,
+                subject: ConversationSubject {
+                    athlete_user_id: squad.bea.id,
+                    group_id: squad.group,
+                },
+            })
+            .await
+            .unwrap()
+            .conversation
+            .id;
+        let cases = [
+            (
+                "G1: the coach's own training in their group's room",
+                (room.as_str(), false),
+                TurnSeat::Coach,
+                "get_activities",
+                json!({}),
+            ),
+            (
+                "G1: the coach's own name to a member's activities",
+                (room.as_str(), false),
+                TurnSeat::Coach,
+                "get_group_member_activities",
+                json!({ "member": "Casey" }),
+            ),
+            (
+                "G2: an athlete's plan status in their group's room",
+                (room.as_str(), false),
+                TurnSeat::Coach,
+                "get_group_member_plan_status",
+                json!({ "member": "Bea" }),
+            ),
+            (
+                "G4: a name the room's group does not hold",
+                (room.as_str(), false),
+                TurnSeat::Coach,
+                "get_group_member_activities",
+                json!({ "member": "Zed" }),
+            ),
+            (
+                "G6: a roster read in a thread about one athlete",
+                (thread.as_str(), true),
+                TurnSeat::AthleteThread,
+                ROSTER,
+                json!({}),
+            ),
+            (
+                "G8: the coach's own plan in a thread whose athlete is unreached",
+                (thread.as_str(), true),
+                TurnSeat::UnreachedThread,
+                "get_training_plan",
+                json!({}),
+            ),
+        ];
+        for (case, conversation, seat, tool, arguments) in cases {
+            let answer = answer_on_seat(
+                &squad,
+                &squad.casey,
+                Transport::WebApp,
+                conversation,
+                seat,
+                tool,
+                &arguments,
+            )
+            .await;
+            assert!(
+                answer.contains(WHEN_OFFERED),
+                "bug: {case}: {tool} does not answer privately where the turn offers it: {answer}"
+            );
+            assert_answers_privately_when_offered(&answer, case);
         }
     }
 

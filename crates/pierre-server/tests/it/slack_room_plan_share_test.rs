@@ -13,7 +13,8 @@
 //!   and the ingress must treat them as a shared room;
 //! - a Slack bot may delete only its own messages, so `chat.delete` on the
 //!   member's slash-command echo is refused (`cant_delete_message`), the
-//!   echo survives, and the room is owed the answered-privately notice;
+//!   echo survives, and the room is owed the answered-privately notice, in
+//!   Slack's own words: the answer is a reply only the caller can see;
 //! - the private mechanism is an in-channel ephemeral (`chat.postEphemeral`
 //!   with a `user` field), never a DM redirect;
 //! - threading is `thread_ts` on the rendered payload, mapped from
@@ -53,7 +54,7 @@ mod slack_room {
     use hmac::{Hmac, Mac};
     use pierre_chat_pipeline::stages::command_persistence::is_room_visible;
     use pierre_contremaitre::messaging_strings::{
-        KEY_PLAN_SHARED_HEADER, KEY_SLASH_ANSWERED_PRIVATELY,
+        KEY_PLAN_SHARED_HEADER, KEY_PRIVATELY_SLACK_ONLY_YOU, KEY_SLASH_ANSWERED_PRIVATELY,
     };
     use pierre_core::models::agents::{AgentCategory, AgentVisibility, CreateSystemAgentRequest};
     use pierre_core::models::groups::{
@@ -766,10 +767,20 @@ mod slack_room {
             .resources
             .mcp
             .messaging_strings_registry
-            .get(KEY_SLASH_ANSWERED_PRIVATELY, "fr");
+            .get(KEY_PRIVATELY_SLACK_ONLY_YOU, "fr");
         assert_eq!(
             body, &expected,
-            "the notice is the catalogued answered-privately line in the caller's locale"
+            "the notice is Slack's catalogued answered-privately line in the caller's locale: \
+             the answer is an ephemeral only they can see, not a direct chat"
+        );
+        assert_ne!(
+            body,
+            &room
+                .resources
+                .mcp
+                .messaging_strings_registry
+                .get(KEY_SLASH_ANSWERED_PRIVATELY, "fr"),
+            "bug: a Slack room was told the answer is in a direct chat"
         );
         assert!(
             !body.contains(PLAN_SESSION),

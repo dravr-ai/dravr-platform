@@ -489,8 +489,9 @@ pub async fn resolve_plan_scope(
     // direct message (carnet#1422).
     if !call_room::call_room(request.context).await?.is_private() {
         return Ok(Err(refusal(
-            "act on an athlete's plan from your direct chat with me — a room would publish it \
-             to every member. The athlete can post their own plan in the room with `/plan share`.",
+            "An athlete's plan is not acted on here — a room would publish it to every member. \
+             Call `answer_privately` when it is offered, so the asker is answered privately. The \
+             athlete can post their own plan in the room with `/plan share`.",
         )));
     }
 
@@ -539,8 +540,9 @@ pub async fn resolve_plan_scope(
 ///
 /// `query` is the call's `athlete` argument. A name the subject's own roster
 /// name contains is the subject — in the thread about them, a shared first
-/// name means them. Any other name is refused: another athlete has a thread
-/// of their own, and the coach's own plan is never acted on here.
+/// name means them. Any other name is refused: another athlete's plan and the
+/// coach's own are never acted on here, and the coach is answered privately
+/// where the turn offers it (`answer_privately`, carnet#2048).
 async fn resolve_subject_scope(
     request: &PlanScopeRequest<'_>,
     writer: PlanWriter,
@@ -569,12 +571,12 @@ async fn resolve_subject_scope(
         let name = &access.display_name;
         let message = match other_name(data.repos(), requester, query).await? {
             OtherName::Athlete(other) => format!(
-                "This thread works on {name}'s plan — open {other}'s own thread from Group info \
-                 to work on theirs."
+                "This thread works on {name}'s plan, not {other}'s: call `answer_privately` when \
+                 it is offered, so the coach is answered privately."
             ),
             OtherName::Requester => format!(
-                "This thread works on {name}'s plan — act on your own plan from your own \
-                 conversation with me."
+                "This thread works on {name}'s plan, not the coach's own: call \
+                 `answer_privately` when it is offered, so the coach is answered privately."
             ),
             OtherName::Nobody => format!(
                 "This thread works on {name}'s plan, and '{query}' does not name them — omit \

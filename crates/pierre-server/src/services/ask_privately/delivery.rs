@@ -21,6 +21,11 @@
 //!   than a DM, a reply drawn from data a provider keeps to Dravr's members
 //!   stays in the app. A reply not delivered whole goes to the app with the
 //!   push, and the room is told the answer is in the app.
+//!
+//! The chat half ([`sent_privately`]) is also how a group chat's reply the
+//! room may not read reaches its asker (design P4,
+//! `messaging_ingress::dispatch::room_hold`): the same reply, already stored
+//! with its reads in the asker's copy of the room, sent by the same rule.
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -79,17 +84,20 @@ pub(crate) async fn deliver_private_answer(
     }
 }
 
-/// The group chat a question was asked from, as its reach names it.
-struct ChatReach<'reach> {
-    channel: &'reach str,
-    channel_type: ChannelType,
+/// The group chat a question was asked from: as its reach names it, or as
+/// the dispatch of a reply the room may not read holds it.
+pub(crate) struct ChatReach<'reach> {
+    /// The channel's slug (`"telegram"`, `"slack"`, …).
+    pub(crate) channel: &'reach str,
+    pub(crate) channel_type: ChannelType,
     /// The bot's tenant, whose channel config sends.
-    channel_tenant: TenantId,
+    pub(crate) channel_tenant: TenantId,
     /// The room, which is never sent the answer.
-    room_chat_id: &'reach str,
+    pub(crate) room_chat_id: &'reach str,
     /// The asker's own id on the channel, which the answer is sent to.
-    sender_channel_id: &'reach str,
-    thread_id: Option<&'reach str>,
+    pub(crate) sender_channel_id: &'reach str,
+    /// The forum topic the question was asked in, if any.
+    pub(crate) thread_id: Option<&'reach str>,
 }
 
 impl<'reach> ChatReach<'reach> {
@@ -159,7 +167,7 @@ async fn deliver_in_chat(
         Some(adapter) => {
             sent_privately(
                 resources,
-                asker,
+                asker.user_id,
                 envelope,
                 chat,
                 (adapter, session_id.as_deref()),
@@ -181,10 +189,13 @@ async fn deliver_in_chat(
     }
 }
 
-/// Whether the stored reply reached the asker privately, every part of it.
-async fn sent_privately(
+/// Whether the reply `envelope` stored reached its asker `asker` privately
+/// on the chat, every part of it, through the private reply alone: never
+/// addressed to the room, never queued for a retry. `sender` is the chat's
+/// adapter and the asker's session there, whose ledger records each part.
+pub(crate) async fn sent_privately(
     resources: &ServerContext,
-    asker: PostAthlete,
+    asker: Uuid,
     envelope: &TurnEnvelope,
     chat: &ChatReach<'_>,
     sender: (&Arc<dyn MessagingChannel>, Option<&str>),
@@ -210,14 +221,14 @@ async fn sent_privately(
 /// channel, and never one their transcript withholds from them now.
 async fn may_send_on_chat(
     resources: &ServerContext,
-    asker: PostAthlete,
+    asker: Uuid,
     envelope: &TurnEnvelope,
     chat: &ChatReach<'_>,
 ) -> bool {
-    let reply = &envelope.assistant.message;
-    if chat.channel_type == ChannelType::Slack
-        && ai_scope::names_members_only(&reply.ai_consent_sources)
-    {
+    if never_an_ephemeral(
+        chat.channel_type,
+        &envelope.assistant.message.ai_consent_sources,
+    ) {
         info!("answer privately: a members-only answer is never a Slack ephemeral; delivered in the app");
         return false;
     }
@@ -228,6 +239,17 @@ async fn may_send_on_chat(
         return false;
     }
     true
+}
+
+/// Whether a reply drawn from `sources` stays off `channel_type`'s private
+/// reply: Slack's is an ephemeral read inside the room's own channel, so an
+/// answer naming data a provider keeps to Dravr's members never becomes one.
+///
+/// A messaging group chat's own turn is never served such data
+/// (`ai_scope::for_group_chat`), so a reply it stored names none; an answer
+/// written in Home for a question asked from the chat can.
+fn never_an_ephemeral(channel_type: ChannelType, sources: &[String]) -> bool {
+    channel_type == ChannelType::Slack && ai_scope::names_members_only(sources)
 }
 
 /// Whether every one of `parts` reached the asker through the private reply;
@@ -259,31 +281,25 @@ async fn sent_every_part(
 }
 
 /// Whether the asker's transcript withholds the reply from them now, by the
-/// one per-reader rule. Undecided reads as withheld (logged).
-async fn withheld_from(
-    resources: &ServerContext,
-    asker: PostAthlete,
-    envelope: &TurnEnvelope,
-) -> bool {
+/// one per-reader rule, read under the tenant the conversation holding it is
+/// stored under: their own for Home and the lane, the bot's for their copy
+/// of a group chat. Undecided reads as withheld (logged).
+async fn withheld_from(resources: &ServerContext, asker: Uuid, envelope: &TurnEnvelope) -> bool {
     let repos = &resources.common.repos;
+    let conversation = &envelope.conversation;
     let decided: AppResult<bool> = async {
-        let keys = screen_reads(
-            repos,
-            TranscriptRoom::of(&envelope.conversation),
-            asker.user_id,
-            asker.tenant_id,
-        )
-        .await?;
+        let tenant = TenantId::parse_str(&conversation.tenant_id)?;
+        let keys = screen_reads(repos, TranscriptRoom::of(conversation), asker, tenant).await?;
         repos
             .chat
             .message_withheld(
-                &envelope.conversation.id,
-                &asker.user_id.to_string(),
-                asker.tenant_id,
+                &conversation.id,
+                &asker.to_string(),
+                tenant,
                 &envelope.assistant.message.id,
                 ReadableReads {
                     keys: &keys,
-                    author: Some(asker.user_id),
+                    author: Some(asker),
                 },
             )
             .await
@@ -297,7 +313,11 @@ async fn withheld_from(
 
 /// Push the asker that the answer landed in their app thread: who wrote,
 /// never what.
-async fn push_in_app(resources: &ServerContext, asker: PostAthlete, envelope: &TurnEnvelope) {
+pub(crate) async fn push_in_app(
+    resources: &ServerContext,
+    asker: PostAthlete,
+    envelope: &TurnEnvelope,
+) {
     // The push reads the stored reply as a landed post's; a pointer shows
     // nothing of it.
     let reply = PostedReply {
@@ -369,8 +389,9 @@ async fn ledger_session(resources: &ServerContext, chat: &ChatReach<'_>) -> Opti
 }
 
 /// What a send on the chat writes to the ledger of the asker's session
-/// `session_id`: no chat row is pointed at, as no reply stored in that
-/// session is sent.
+/// `session_id`: no chat row is pointed at. What is sent privately is
+/// recorded, not rated: it reaches the asker outside the room the session
+/// keeps, and a private answer's reply is stored in Home, not in that session.
 fn ledger(
     resources: &ServerContext,
     chat: &ChatReach<'_>,
@@ -381,5 +402,44 @@ fn ledger(
         session_tenant_id: chat.channel_tenant,
         session_id: session_id.to_owned(),
         chat_message_id: None,
+    }
+}
+
+#[cfg(all(test, feature = "provider-garmin"))]
+mod tests {
+    use super::*;
+
+    /// Every channel a group chat can be on.
+    const CHANNELS: [ChannelType; 5] = [
+        ChannelType::Telegram,
+        ChannelType::Discord,
+        ChannelType::WhatsApp,
+        ChannelType::Messenger,
+        ChannelType::Slack,
+    ];
+
+    /// On Slack alone, whose private reply is read in the room's channel, an
+    /// answer naming data Garmin keeps to Dravr's members stays in the app,
+    /// as an answer asked privately and a held room reply alike
+    /// (carnet#2048, Phil's answer 5). Every other channel's private reply
+    /// is a direct chat, and an answer naming no such data goes anywhere.
+    #[test]
+    fn only_slack_keeps_a_members_only_answer_off_its_private_reply() {
+        let garmin = vec!["garmin".to_owned()];
+        assert!(
+            ai_scope::names_members_only(&garmin),
+            "test setup bug: Garmin is not a members-only source in this build"
+        );
+        for channel_type in CHANNELS {
+            assert_eq!(
+                never_an_ephemeral(channel_type, &garmin),
+                channel_type == ChannelType::Slack,
+                "bug: a Garmin answer on {channel_type:?} is decided as if it were not"
+            );
+            assert!(
+                !never_an_ephemeral(channel_type, &[]),
+                "bug: an answer naming no members-only data is kept off {channel_type:?}"
+            );
+        }
     }
 }

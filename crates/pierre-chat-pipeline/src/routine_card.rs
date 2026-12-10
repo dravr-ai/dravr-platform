@@ -37,6 +37,11 @@
 //! before coach routines does not read back: it would confirm the draft as a
 //! routine about its owner.
 //!
+//! A card drafted in a coach's thread about one athlete and about anyone else
+//! is parked under the coach's Home and posted there with no model turn,
+//! where it is confirmed; the thread's reply says so in one line
+//! (carnet#2048).
+//!
 //! ## The card the platform offers on its own
 //!
 //! One card is not asked for by anyone: the offer to change a routine whose
@@ -50,9 +55,9 @@
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_contremaitre::messaging_strings::{
-    MessagingStringsRegistry, KEY_ROUTINES_CARD_CONFIRM, KEY_ROUTINES_CARD_NOT_NOW,
-    KEY_ROUTINES_CARD_NO_BUTTONS, KEY_ROUTINES_CARD_REFUSED_DAYS, KEY_ROUTINES_CARD_REFUSED_HOUR,
-    KEY_ROUTINES_CARD_REFUSED_UNREADABLE,
+    MessagingStringsRegistry, KEY_PRIVATELY_CARD_DRAFTED_IN_HOME, KEY_ROUTINES_CARD_CONFIRM,
+    KEY_ROUTINES_CARD_NOT_NOW, KEY_ROUTINES_CARD_NO_BUTTONS, KEY_ROUTINES_CARD_REFUSED_DAYS,
+    KEY_ROUTINES_CARD_REFUSED_HOUR, KEY_ROUTINES_CARD_REFUSED_UNREADABLE,
 };
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
@@ -88,6 +93,9 @@ mod baseline;
 mod change;
 /// A draft as it waits for its owner's answer.
 mod draft;
+/// A card about anyone but the athlete of the thread it was drafted in:
+/// its sender's Home, and the card posted there.
+mod home;
 /// Whom a card is about: its sender, an athlete they coach, or their roster.
 mod subject;
 /// The card's words: its summary and its refusals.
@@ -102,7 +110,7 @@ pub use change::{
 };
 use draft::parked;
 pub(crate) use draft::ParkedDraft;
-use subject::{about_for, draft_room, drew_beyond_coach_view, Asked};
+use subject::{about_for, draft_room, drew_beyond_coach_view, Asked, CardPlace};
 use wording::{refusal_line, summary};
 
 /// What a routine card's postback opens with: `rt:<choice>:<token>`.
@@ -370,6 +378,9 @@ enum Proposal {
     Card(String, RoutineCard),
     /// No card, and the one line saying why.
     Refused(String),
+    /// No card in the reply: it was posted in its owner's Home, and the one
+    /// line saying so.
+    InHome(String),
     /// No card and nothing to say: the card's buttons have no words in the
     /// owner's language.
     Nothing,
@@ -423,7 +434,7 @@ pub(crate) async fn card_for_reply(
             append_line(content, &summary);
             Some(card)
         }
-        Ok(Proposal::Refused(line)) => {
+        Ok(Proposal::Refused(line) | Proposal::InHome(line)) => {
             append_line(content, &line);
             None
         }
@@ -691,7 +702,31 @@ async fn propose(
     let cue = waiting
         .as_ref()
         .map_or_else(|| first_cue(&input.content), |waiting| waiting.draft.cue);
-    let mut parked = ParkedDraft::of(&draft, about.about, &input.conversation_id, routine_id, cue);
+    let Some(card) = buttons(strings, locale) else {
+        return Ok(Proposal::Nothing);
+    };
+    let ready = Drafted {
+        draft,
+        about,
+        routine_id,
+        cue,
+        card,
+    };
+    offer(stage, drafter, waiting, owner, ready).await
+}
+
+/// A card ready to be parked: its draft, whom it is about and where it is
+/// confirmed, the routine it changes, its cue and its buttons.
+struct Drafted {
+    draft: CustomDraft,
+    about: subject::Resolved,
+    routine_id: Option<Uuid>,
+    cue: Cue,
+    card: RoutineCard,
+}
+
+/// The card's buttons, or `None` when the locale gives them no words.
+fn buttons(strings: &MessagingStringsRegistry, locale: &str) -> Option<RoutineCard> {
     let card = RoutineCard {
         draft_id: Uuid::new_v4().simple().to_string(),
         confirm: strings.get(KEY_ROUTINES_CARD_CONFIRM, locale),
@@ -703,9 +738,49 @@ async fn propose(
             locale,
             "the routine card's buttons have no words; no card is offered"
         );
-        return Ok(Proposal::Nothing);
+        return None;
     }
-    let zone = user_routines::owner_zone(repos, user_id).await?;
+    Some(card)
+}
+
+/// Park `ready` where it is confirmed, and render it.
+///
+/// A card about anyone but the athlete of the thread it was drafted in is
+/// parked and posted in its sender's Home, where it is confirmed: one card
+/// per conversation, so the card it replaces is the one waiting there.
+async fn offer(
+    stage: &CardStage<'_>,
+    drafter: Drafter<'_>,
+    waiting: Option<Waiting>,
+    owner: Owner,
+    ready: Drafted,
+) -> AppResult<Proposal> {
+    let repos = &stage.ctx.repos;
+    let strings = &stage.ctx.messaging_strings_registry;
+    let locale = stage.profile.locale.as_str();
+    let Drafted {
+        draft,
+        about,
+        routine_id,
+        cue,
+        card,
+    } = ready;
+    let home = match about.place {
+        CardPlace::Reply => None,
+        CardPlace::Home => Some(home::home_of(stage, &drafter).await?),
+    };
+    let (drafter, waiting) = match home.as_deref() {
+        None => (drafter, waiting),
+        Some(home) => {
+            let there = Drafter {
+                conversation: home,
+                ..drafter
+            };
+            (there, waiting_draft(repos, &there).await?)
+        }
+    };
+    let mut parked = ParkedDraft::of(&draft, about.about, drafter.conversation, routine_id, cue);
+    let zone = user_routines::owner_zone(repos, drafter.user_id).await?;
     // One card per conversation: this one replaces an unusual-break card
     // that waits there.
     baseline::retire_waiting(repos, &drafter).await?;
@@ -722,7 +797,14 @@ async fn propose(
     park(repos, &drafter, &card.draft_id, &parked).await?;
     report_offer(repos, &drafter, &parked, waiting.as_ref(), answers_offer).await?;
     let summary = summary(strings, locale, &parked, about.name.as_deref(), &zone);
-    Ok(Proposal::Card(summary, card))
+    if home.is_none() {
+        return Ok(Proposal::Card(summary, card));
+    }
+    home::post_in_home(repos, &drafter, &summary, card).await?;
+    info!(conversation_id = %stage.input.conversation_id, home = %drafter.conversation, "a routine card about anyone but the thread's athlete was posted in its sender's Home");
+    Ok(Proposal::InHome(
+        strings.get(KEY_PRIVATELY_CARD_DRAFTED_IN_HOME, locale),
+    ))
 }
 
 /// Park `draft` under `token` for [`DRAFT_TTL_HOURS`].

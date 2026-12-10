@@ -73,8 +73,10 @@ const ALWAYS_ON_CEILING: usize = 50_400;
 /// `tool_discipline_shared` on this surface too: 57,250 B. Raised to 59,200
 /// for the same output-schema rules (1,077 B): 58,454 B. Raised to 59,400 for
 /// the roster agent's pointer to `answer_privately` in a group chat
-/// (contremaitre 120ce6b): 59,209 B.
-const MESSAGING_CEILING: usize = 59_400;
+/// (contremaitre 120ce6b): 59,209 B. Lowered back to 59,200 once contremaitre
+/// 2f3b4eb trimmed that sentence (the tool's own description says when to
+/// call it): 59,138 B.
+const MESSAGING_CEILING: usize = 59_200;
 
 /// The widest of the five turn-language directives.
 ///

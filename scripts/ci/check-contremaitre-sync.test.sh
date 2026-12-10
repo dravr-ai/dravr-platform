@@ -589,7 +589,7 @@ expect_output "Check 4 runs the recovery-redirect scan on the corpus" \
     "$CM/prompts/system/demo.md:3: \"new topic\" [en: new topic/chat/conversation/thread]"
 expect_output "the coupling check fails with it" "CONTREMAITRE COUPLING CHECK FAILED"
 run_override "$(catalogue_tree recovery_clean)" "$CM"
-expect_output "a corpus with no redirect passes the scan" "no Group A phrase in 2 contremaitre prompts."
+expect_output "a corpus with no redirect passes the scan" "no Group A or Group B phrase in 3 contremaitre prompts."
 expect_absent "Check 4 reads the corpus only, not the fixture's Rust" "Rust literals"
 
 # 15. A property declared as a row of a tuple list, set_physiology's shape:

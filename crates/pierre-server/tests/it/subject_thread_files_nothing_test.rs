@@ -20,10 +20,11 @@
 //! doing and not the fixture's.
 //!
 //! A guided walk interviews the person typing about their own training, so
-//! every walk command is refused in the thread before it writes anything —
-//! it would otherwise supersede the coach's earlier answers there and file
-//! the new ones nowhere. The same commands still run in the coach's own
-//! conversation.
+//! every walk command typed in the thread runs in the coach's Home instead,
+//! its rows filed there, and nothing of it lands in the thread (carnet#2048).
+//! A walk already running in Home is never restarted from the thread: the
+//! thread hears it is open there, and nothing is written. The same commands
+//! still run in a conversation of the coach's own.
 //!
 //! carnet#1084. In a group room the coach holds the coach's seat, and the same
 //! holds there: what the coach says of an athlete is filed on nobody's
@@ -60,11 +61,11 @@ use helpers::sciotte_mock::{seed_sciotte_session, spawn_mock_session_reader_serv
 use pierre_chat_pipeline::stages::capability_recovery::REPAIR_EVIDENCE_FRAME;
 use pierre_chat_pipeline::stages::prefetch::{REFRESH_GROUNDING_LEAD, STARTUP_GROUNDING_LEAD};
 use pierre_chat_pipeline::{
-    ChatPipelineContext, CommandPersistence, InputSource, PipelineHooks, ServedTurn, SurfaceId,
-    SurfaceProfile, SurfaceRequest, TurnEnvelope, TurnOrigin, TurnRequest,
+    ChatPipelineContext, CommandPersistence, CommandTurn, InputSource, PipelineHooks, RotatedTo,
+    ServedTurn, SurfaceId, SurfaceProfile, SurfaceRequest, TurnEnvelope, TurnOrigin, TurnRequest,
 };
 use pierre_config::environment::ServerConfig;
-use pierre_contremaitre::messaging_strings::KEY_WALK_PLAN_THREAD;
+use pierre_contremaitre::messaging_strings::KEY_PRIVATELY_WALK_OPEN_IN_HOME;
 use pierre_core::errors::AppError;
 use pierre_core::models::agents::{ActivityDataRequirements, DataRequirements};
 use pierre_core::models::groups::{
@@ -695,12 +696,58 @@ impl Fixture {
         seed_sciotte_session(&self.res, self.coach.id, self.coach.tenant).await;
     }
 
-    /// The reply the coach reads to the slash command `typed`.
-    async fn command(&self, conversation: &str, typed: &str) -> String {
+    /// The command turn the coach's slash command `typed` came to.
+    async fn command(&self, conversation: &str, typed: &str) -> CommandTurn {
         let ServedTurn::Command { command, .. } = self.serve(conversation, typed).await else {
             panic!("{typed} ran as a coaching turn, not a command");
         };
-        command.text
+        *command
+    }
+
+    /// The coach's Home, the thread the server designated as theirs.
+    async fn home(&self) -> String {
+        self.repos()
+            .chat
+            .personal_conversation(&self.coach.id.to_string(), self.coach.tenant)
+            .await
+            .unwrap()
+            .expect("the coach has a Home")
+            .id
+    }
+
+    /// The raw guided-walk column of `conversation`.
+    async fn walk_column(&self, conversation: &str) -> Option<String> {
+        self.repos()
+            .chat
+            .get_conversation(conversation, &self.coach.id.to_string(), self.coach.tenant)
+            .await
+            .unwrap()
+            .expect("the conversation exists")
+            .onboarding_state
+    }
+
+    /// End whatever walk `conversation` runs, so the next one may start.
+    async fn end_walk(&self, conversation: &str) {
+        assert!(
+            self.repos()
+                .chat
+                .set_conversation_onboarding_state(conversation, None, self.coach.tenant)
+                .await
+                .unwrap(),
+            "test setup bug: the conversation's walk could not be ended"
+        );
+    }
+
+    /// Every row of `conversation`, by its content.
+    async fn rows(&self, conversation: &str) -> Vec<String> {
+        self.repos()
+            .chat
+            .get_messages(conversation, &self.coach.id.to_string(), self.coach.tenant)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.content)
+            .collect()
     }
 
     /// A fresh conversation of the coach's own with the group's agent.
@@ -1183,39 +1230,124 @@ async fn the_athlete_thread_prefetches_none_of_the_coachs_rides() {
 // Guided walks
 // ════════════════════════════════════════════════════════════════════════
 
-/// Every walk command, aliases included, is refused in the athlete thread
-/// with the athlete's name and the command as typed, in the coach's locale —
-/// and nothing is written: no walk state, the coach's earlier answer still in
-/// force, their profile untouched.
+/// Every walk command, aliases included, typed in the athlete thread runs in
+/// the coach's Home (carnet#2048): the walk opens there, bound to the coach,
+/// the command's own rows are filed there and the surface follows the coach
+/// to it, while the thread gets no walk and no row of the command.
 ///
 /// The coach has a season with a phase and an earlier walk answer, so each
-/// command would write if it ran: `/pillars full` supersedes the answer,
-/// `/calibrate` and `/season` stamp the profile and open their walk, and
-/// `/fortnight` opens its rail.
+/// command writes when it runs: `/pillars full` supersedes the answer — the
+/// walk is the coach's own — and `/fortnight` opens its rail. Home's walk is
+/// ended between commands, so each starts.
 #[tokio::test]
-async fn a_guided_walk_typed_in_the_athlete_thread_is_refused_before_anything_is_written() {
+async fn a_guided_walk_typed_in_the_athlete_thread_runs_in_the_coachs_home() {
     let fx = Fixture::new().await;
     fx.seed_walk_answer().await;
     fx.coach_season_with_a_phase().await;
-    let profile_before = fx.repos().profiles.get_profile(fx.coach.id).await.unwrap();
-    let locale = web_profile().locale;
 
-    for (typed, _) in WALK_COMMANDS {
-        let command = typed.split_whitespace().next().unwrap();
-        let reply = fx.command(&fx.thread, typed).await;
+    for (typed, flow) in WALK_COMMANDS {
+        let command = fx.command(&fx.thread, typed).await;
+        let home = fx.home().await;
 
+        assert_ne!(home, fx.thread, "the coach's Home is their athlete thread");
         assert_eq!(
-            reply,
-            fx.ctx.messaging_strings_registry.render(
-                KEY_WALK_PLAN_THREAD,
-                &locale,
-                &[ATHLETE_NAME, command]
+            command.rotated_to,
+            Some(RotatedTo::AthleteAndTurn(home.clone())),
+            "{typed} did not take the coach and its turn to their Home: {}",
+            command.text
+        );
+        let state = fx.walk_state(&home).await.unwrap_or_else(|| {
+            panic!(
+                "{typed} opened no walk in the coach's Home: {}",
+                command.text
+            )
+        });
+        assert_eq!(state.flow, flow, "{typed} opened another walk in Home");
+        if flow != GuidedFlow::Fortnight {
+            assert_eq!(
+                state.subject_user_id.as_deref(),
+                Some(fx.coach.id.to_string().as_str()),
+                "{typed}'s walk in Home is not bound to the coach"
+            );
+        }
+        assert!(
+            fx.walk_state(&fx.thread).await.is_none(),
+            "{typed} opened a walk in the athlete thread"
+        );
+        let persisted = command
+            .persisted
+            .as_ref()
+            .unwrap_or_else(|| panic!("{typed}'s rows were not written"));
+        assert_eq!(
+            (
+                persisted.user_message.conversation_id.as_str(),
+                persisted.assistant_message.conversation_id.as_str(),
             ),
-            "{typed} was not refused"
+            (home.as_str(), home.as_str()),
+            "{typed}'s rows were not filed in the coach's Home"
         );
         assert!(
-            reply.contains(ATHLETE_NAME) && reply.contains(&format!("`{command}`")),
-            "the refusal names the athlete and the command as typed: {reply}"
+            fx.rows(&home).await.iter().any(|row| row == typed),
+            "{typed} is not among Home's rows"
+        );
+        assert!(
+            !fx.rows(&fx.thread).await.iter().any(|row| row == typed),
+            "{typed} left a row in the athlete thread"
+        );
+        if typed == "/pillars full" {
+            assert!(
+                fx.walk_answers().await.is_empty(),
+                "/pillars full run in Home supersedes the coach's own earlier answer"
+            );
+        }
+        fx.end_walk(&home).await;
+    }
+}
+
+/// A walk already running in the coach's Home is never restarted from the
+/// athlete thread, since a restart would supersede the answers given to it
+/// (carnet#2048). Every walk command typed in the thread then hears that the
+/// walk is open in Home, stays where it was typed, and writes nothing: Home's
+/// walk as it was, the coach's earlier answer still in force, their profile
+/// untouched.
+#[tokio::test]
+async fn a_walk_already_open_in_home_is_not_restarted_from_the_athlete_thread() {
+    let fx = Fixture::new().await;
+    fx.seed_walk_answer().await;
+    fx.coach_season_with_a_phase().await;
+    let opened = fx.command(&fx.thread, "/pillars").await;
+    let home = fx.home().await;
+    assert_eq!(
+        opened.rotated_to,
+        Some(RotatedTo::AthleteAndTurn(home.clone())),
+        "test setup bug: /pillars did not open the walk in Home"
+    );
+    let walk_before = fx.walk_column(&home).await;
+    assert!(
+        walk_before.is_some(),
+        "test setup bug: no walk runs in Home"
+    );
+    let profile_before = fx.repos().profiles.get_profile(fx.coach.id).await.unwrap();
+    let open_in_home = fx
+        .ctx
+        .messaging_strings_registry
+        .get(KEY_PRIVATELY_WALK_OPEN_IN_HOME, &web_profile().locale);
+
+    for (typed, _) in WALK_COMMANDS {
+        let command = fx.command(&fx.thread, typed).await;
+
+        assert_eq!(
+            command.text, open_in_home,
+            "{typed} did not say the walk is already open in Home"
+        );
+        assert_eq!(
+            command.rotated_to, None,
+            "{typed} moved the coach though nothing ran"
+        );
+        assert_eq!(
+            fx.walk_column(&home).await,
+            walk_before,
+            "{typed} restarted or changed the walk running in Home"
         );
         assert!(
             fx.walk_state(&fx.thread).await.is_none(),
@@ -1230,33 +1362,28 @@ async fn a_guided_walk_typed_in_the_athlete_thread_is_refused_before_anything_is
     assert_eq!(
         fx.repos().profiles.get_profile(fx.coach.id).await.unwrap(),
         profile_before,
-        "a refused walk stamped the coach's profile"
+        "a walk that did not start stamped the coach's profile"
     );
 }
 
 /// The control: each walk command typed in a conversation of the coach's own
-/// still runs — it opens its walk there, and `/pillars full` supersedes the
-/// coach's earlier answer — so the thread's refusal is the thread's doing.
+/// still runs there — it opens its walk there, without moving the coach, and
+/// `/pillars full` supersedes the coach's earlier answer — so the move to
+/// Home is the athlete thread's doing.
 #[tokio::test]
 async fn the_same_walk_in_the_coachs_own_conversation_still_starts() {
     let fx = Fixture::new().await;
     fx.seed_walk_answer().await;
     fx.coach_season_with_a_phase().await;
-    let locale = web_profile().locale;
 
     for (typed, flow) in WALK_COMMANDS {
-        let command = typed.split_whitespace().next().unwrap();
         let own = fx.own_conversation().await;
-        let reply = fx.command(&own, typed).await;
+        let command = fx.command(&own, typed).await;
+        let reply = &command.text;
 
-        assert_ne!(
-            reply,
-            fx.ctx.messaging_strings_registry.render(
-                KEY_WALK_PLAN_THREAD,
-                &locale,
-                &[ATHLETE_NAME, command]
-            ),
-            "{typed} was refused in the coach's own conversation"
+        assert_eq!(
+            command.rotated_to, None,
+            "{typed} moved the coach out of their own conversation"
         );
         let state = fx.walk_state(&own).await.unwrap_or_else(|| {
             panic!("{typed} opened no walk in the coach's own conversation: {reply}")

@@ -66,8 +66,9 @@ use crate::runtime::ToolRuntime;
 use crate::security::RuntimeTool;
 use crate::tool_data::ToolData;
 
-/// The tool's name, as the listing and the dispatch name it.
-pub(crate) const ANSWER_PRIVATELY_TOOL: &str = "answer_privately";
+/// The tool's name, as the listing, the dispatch and its per-tool switch name
+/// it. A group chat's reply its room may not read follows the same switch.
+pub const ANSWER_PRIVATELY_TOOL: &str = "answer_privately";
 
 /// The argument the coach of a one-athlete room asks about its athlete with.
 ///
@@ -475,7 +476,8 @@ pub fn create_conversation_tools() -> Vec<Box<dyn RuntimeTool>> {
 // What it writes is the asker's own question, into their own private place,
 // where the turn that answers it runs every gate again (carnet#2048). Once it
 // is asked, a repeat or a re-run of the call writes nothing: the asker's claim
-// on the message tells it where the question went. Kept in Dravr's own app:
+// on the message keeps it to one question, and that question tells the repeat
+// where it went. Kept in Dravr's own app:
 // nothing outside it holds a private place.
 crate::declare_security!(
     AnswerPrivatelyTool => empty ; app_only,

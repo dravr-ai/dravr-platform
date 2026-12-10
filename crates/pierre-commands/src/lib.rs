@@ -51,7 +51,7 @@ pub mod group_invite;
 pub mod group_membership;
 /// `/group reads` — the member's own record of their group's human coach reading their data
 pub mod group_reads;
-/// Starting a fixed-list guided walk — the sequence `/calibrate` and `/season` share
+/// Where a guided walk runs, and starting a fixed-list one — the sequence `/calibrate` and `/season` share
 pub mod guided_walk;
 /// Help command listing available commands
 pub mod help;
@@ -181,6 +181,25 @@ pub struct PlatformCommandContext {
     pub tool_runtime: Arc<dyn ToolRuntime>,
 }
 
+impl PlatformCommandContext {
+    /// Point this command at `home_id`, its caller's Home, and file its turn
+    /// there.
+    ///
+    /// The handler then reads and writes Home as the conversation it runs in:
+    /// a personal thread, so a direct message, under the caller's own tenant
+    /// ([`Self::tenant_id`]), where Home lives. The command's rows land there
+    /// and the surface follows the caller to it
+    /// ([`RotatedTo::AthleteAndTurn`]). A guided walk typed in a coach's
+    /// thread about one athlete runs this way ([`guided_walk::walk_place`],
+    /// carnet#2048).
+    pub fn run_in_home(&mut self, home_id: String) {
+        self.conversation_id = Some(home_id.clone());
+        self.conversation_tenant_id = self.tenant_id;
+        self.is_direct_message = true;
+        self.rotation.record_with_turn(home_id);
+    }
+}
+
 impl fmt::Debug for PlatformCommandContext {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // The typed command line carries invite codes and single-use confirm
@@ -207,8 +226,10 @@ impl fmt::Debug for PlatformCommandContext {
 ///
 /// Write-once: a command moves a thread at most once, and a second write
 /// would mean two handlers each believing they owned the turn. Defaults to
-/// "nothing moved", which is the answer for all but `/reset` and an in-app
-/// `/group create` that files the group's chat beside the thread.
+/// "nothing moved", which is the answer for all but `/reset`, an in-app
+/// `/group create` that files the group's chat beside the thread, and a
+/// guided walk typed in a coach's thread about one athlete, which runs in
+/// their Home.
 #[derive(Debug, Default)]
 pub struct ConversationRotation(OnceLock<ThreadMove>);
 
@@ -233,7 +254,9 @@ pub enum RotatedTo {
     Athlete(String),
     /// The athlete and the command's own turn: its rows are filed in the
     /// conversation it moved them onto — `/group create`, whose answer and
-    /// invite button belong to the group's new chat (carnet#1186).
+    /// invite button belong to the group's new chat (carnet#1186), and a
+    /// guided walk typed in a coach's thread about one athlete, which runs in
+    /// their Home (carnet#2048).
     AthleteAndTurn(String),
 }
 
@@ -272,7 +295,9 @@ impl ConversationRotation {
     /// Record the conversation the athlete is now on, and that the command's
     /// own turn belongs there rather than in the thread it was typed in —
     /// `/group create`, whose answer and invite button belong to the group's
-    /// new chat (carnet#1186). Write-once like [`Self::record`].
+    /// new chat (carnet#1186), and a walk run in the caller's Home
+    /// ([`PlatformCommandContext::run_in_home`]). Write-once like
+    /// [`Self::record`].
     pub fn record_with_turn(&self, conversation_id: String) {
         self.set(ThreadMove::Rotated(RotatedTo::AthleteAndTurn(
             conversation_id,
@@ -379,11 +404,12 @@ pub trait CommandHandler: Send + Sync {
     /// caller about their own training, or the fortnight rail that writes
     /// their own plan.
     ///
-    /// Such a command is refused in a coach's thread about one athlete,
-    /// before the handler runs and so before anything is written
-    /// ([`guided_walk::refused_in_athlete_thread`]): every turn there is
-    /// about the athlete, and a walk would supersede the coach's own earlier
-    /// answers and file the new ones nowhere. The default is `false`.
+    /// Such a command typed in a coach's thread about one athlete runs in
+    /// their Home instead, pointed there before the handler runs
+    /// ([`guided_walk::walk_place`]): every turn of the thread is about the
+    /// athlete, and a walk there would supersede the coach's own earlier
+    /// answers and file the new ones nowhere. When Home already runs a walk
+    /// the thread hears so and nothing is written. The default is `false`.
     fn opens_guided_walk(&self, _args: &[String]) -> bool {
         false
     }
