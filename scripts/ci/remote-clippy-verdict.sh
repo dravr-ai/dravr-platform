@@ -5,14 +5,14 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
 #
-# Clippy on this repo runs in a Claude Code on the web session (the remote-work skill in
-# dravr-savoir). A shell cannot reach that session, so pre-push-validate.sh Tier 1e cannot ask
-# it anything. Instead, the session records the CLEAN verdict it read, pinned to the git TREE
-# that was linted, and Tier 1e skips its local compile only when HEAD's tree is that tree.
+# The pre-push compile tiers run in a Claude Code on the web session (the remote-trigger skill in
+# dravr-savoir). A shell cannot reach that session, so pre-push-validate.sh Tiers 1e and 1f cannot
+# ask it anything. Instead, the session records the CLEAN verdict it read, pinned to the git TREE
+# that was built, and those tiers pass on it only when HEAD's tree is that tree.
 # A tree id is equal exactly when the content is equal, so an edit after the run, an untracked
-# file the run saw and the commit didn't, or a verdict for another branch all fall back to
-# the local compile. Nothing here ever weakens the gate: no record, or any mismatch, means
-# Tier 1e runs as before.
+# file the run saw and the commit didn't, or a verdict for another branch all leave the tier
+# unproven. Nothing here ever weakens the gate: no record, or any mismatch, means the tier
+# still needs its compile (in the cloud when one can be sent, else on this machine).
 #
 #   remote-clippy-verdict.sh patch <base>              the diff the cloud applies: tracked changes
 #                                                      against <base> plus every untracked file
@@ -21,7 +21,7 @@
 #   remote-clippy-verdict.sh record <patch-sha> <scope>  after VERDICT: CLEAN; refuses a report whose
 #                                                      patch sha is not this checkout's patch, or a
 #                                                      scope that was never sent with that patch
-#   remote-clippy-verdict.sh check                     exit 0 when a workspace CLEAN covers HEAD's tree
+#   remote-clippy-verdict.sh check                     exit 0 when a compile-gate CLEAN covers HEAD's tree
 #
 # The record lives in the per-worktree git dir, as <git-dir>/remote-clippy-verdict, and the sent
 # ledger beside it as <git-dir>/remote-clippy-sent. The ledger is what stops a CLEAN from a
@@ -118,10 +118,12 @@ cmd_check() {
     verdict=$(field verdict); scope=$(field scope); tree=$(field tree)
     head=$(git rev-parse 'HEAD^{tree}')
     [ "$verdict" = "CLEAN" ] || { echo "recorded verdict is '$verdict', not CLEAN"; return 1; }
-    # Tier 1e lints server test targets; only a workspace run covers every one of them.
-    [ "$scope" = "workspace" ] || { echo "recorded scope is '$scope', not workspace"; return 1; }
+    # Tiers 1e and 1f accept only the default run, scripts/ci/remote-compile-gate.sh: workspace
+    # clippy over every target plus every --no-default-features probe. Any other scope, a
+    # clippy-only 'workspace' run included, covers neither tier.
+    [ "$scope" = "compile-gate" ] || { echo "recorded scope is '$scope', not compile-gate"; return 1; }
     [ "$tree" = "$head" ] || { echo "recorded tree $tree is not HEAD's tree $head"; return 1; }
-    echo "cloud clippy CLEAN (workspace) covers HEAD's tree $head"
+    echo "cloud compile-gate CLEAN covers HEAD's tree $head"
 }
 
 case "${1:-}" in

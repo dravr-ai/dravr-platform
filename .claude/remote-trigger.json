@@ -1,13 +1,20 @@
 {
-  "$comment": "Which work runs in a Claude Code on the web session instead of on this machine. Read by the remote-work skill's guard hook and by remote-work.sh prepare (dravr-savoir platform/skills/remote-work/policy.sh). An entry names a command by 'match' (words at a command position) or 'pattern' (an extended regex matched anywhere). Overrides for one developer go in .claude/remote-work.local.json (git-ignored), deep-merged over this file; a list there replaces the list here.",
+  "$comment": "Which work runs in a Claude Code on the web session instead of on this machine. Read by the remote-trigger skill's guard hook and by remote-trigger.sh prepare (dravr-savoir platform/skills/remote-trigger/policy.sh). An entry names a command by 'match' (words at a command position) or 'pattern' (an extended regex matched anywhere). Overrides for one developer go in .claude/remote-trigger.local.json (git-ignored), deep-merged over this file; a list there replaces the list here.",
   "pressure": {
-    "$comment": "A permitted entry with remote_when_busy goes remote while the 1-minute load per core is crossed. Swap is not a threshold (JF 2026-12-06): macOS keeps swap in use long after the pressure that grew it has passed, so it held local tests remote for hours on an idle Mac.",
-    "load_per_core": 1.5
+    "$comment": "A permitted entry with remote_when_busy goes remote while any threshold is crossed; idle, it runs here, where a warm server test takes 45-90 s against a cloud round trip of ~18 min (carnet#2064). load_per_core is the 1-minute load per core; cargo_processes is the most cargo processes that may already be running on this Mac in any checkout, because load lags a build by a minute and sessions starting at once all saw an idle machine. Swap is not a threshold (JF 2026-12-06): macOS keeps swap in use long after the pressure that grew it has passed, so it held local tests remote for hours on an idle Mac.",
+    "load_per_core": 1.5,
+    "cargo_processes": 2
   },
   "forced": [
     {
       "match": "cargo clippy",
       "why": "strict clippy is heavy; the cloud runs it exactly as CI does"
+    },
+    {
+      "name": "the pre-push compile gate",
+      "pattern": "(^|[;&|(])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|env|time|nice|timeout[[:space:]]+[0-9]+[smh]?|bash|sh)[[:space:]]+)*([^[:space:];&|()]*/)?scripts/ci/remote-compile-gate\\.sh([[:space:]]|$|[;&|)<>])",
+      "unless": "remote-compile-gate\\.sh[[:space:]]+probe-crates",
+      "why": "workspace clippy plus every --no-default-features probe: what pre-push Tiers 1e and 1f accept"
     }
   ],
   "permitted": [
@@ -71,16 +78,16 @@
   ],
   "unlisted": "local",
   "sessions": {
-    "$comment": "What a cloud session is for, in this project. remote_role is enforced by remote-work.sh: \"verify\" makes prepare refuse --commit; \"commit\" lets a run commit to refs/remote-work/<id> only.",
+    "$comment": "What a cloud session is for, in this project. remote_role is enforced by remote-trigger.sh: \"verify\" makes prepare refuse --commit; \"commit\" lets a run commit to refs/remote-trigger/<id> only.",
     "remote_role": "commit",
     "rules": [
-      "A cloud session builds and tests the patch prepare sends and answers a VERDICT. It commits only when prepare --commit asks, and only to refs/remote-work/<id>: never a branch, never main, no CI.",
-      "remote-work.sh land recreates that commit on a local feature branch, signed and through the local hooks; pushes go from this machine and CI on the pushed SHA is the final word.",
+      "A cloud session builds and tests the patch prepare sends and answers a VERDICT. It commits only when prepare --commit asks, and only to refs/remote-trigger/<id>: never a branch, never main, no CI.",
+      "remote-trigger.sh land recreates that commit on a local feature branch, signed and through the local hooks; pushes go from this machine and CI on the pushed SHA is the final word.",
       "Every routine carries clear_mcp_connections: true. A cloud session never releases, deploys or writes the tracker."
     ]
   },
   "remote": {
-    "$comment": "How a run is built (remote-work.sh prepare). sources are attached to the cloud session; the proxy authenticates only attached repos, and every dravr-ai git dependency in Cargo.lock is private, so cargo_git_owner attaches those too.",
+    "$comment": "How a run is built (remote-trigger.sh prepare). sources are attached to the cloud session; the proxy authenticates only attached repos, and every dravr-ai git dependency in Cargo.lock is private, so cargo_git_owner attaches those too.",
     "describe": "the dravr-platform Rust workspace",
     "sources": [
       "dravr-ai/dravr-platform",
@@ -94,8 +101,8 @@
       "rustup component add clippy"
     ],
     "run_prefix": "CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_BUILD_WARNINGS=deny",
-    "default_command": "cargo clippy --workspace --all-targets --all-features --keep-going",
-    "default_label": "workspace",
+    "default_command": "scripts/ci/remote-compile-gate.sh",
+    "default_label": "compile-gate",
     "patch_command": "scripts/ci/remote-clippy-verdict.sh patch",
     "sent_command": "scripts/ci/remote-clippy-verdict.sh sent",
     "fallback": "push a feature/* or claude/* branch and read CI (scripts/ci/ci-verdict.sh <sha>)",
@@ -115,6 +122,48 @@
       "cmd": "cargo test -p pierre_mcp_server --test it -- auth::",
       "class": "permitted",
       "sendable": true
+    },
+    {
+      "cmd": "cargo test -p pierre-core --lib",
+      "class": "permitted",
+      "sendable": true
+    },
+    {
+      "cmd": "cargo test --workspace",
+      "class": "permitted"
+    },
+    {
+      "cmd": "cargo nextest run -p pierre_mcp_server",
+      "class": "permitted"
+    },
+    {
+      "cmd": "scripts/ci/remote-compile-gate.sh",
+      "class": "forced",
+      "sendable": true
+    },
+    {
+      "cmd": "bash ./scripts/ci/remote-compile-gate.sh",
+      "class": "forced"
+    },
+    {
+      "cmd": "scripts/ci/remote-compile-gate.sh 2>&1 | tail -20",
+      "class": "forced"
+    },
+    {
+      "cmd": "scripts/ci/remote-compile-gate.sh>out.log",
+      "class": "forced"
+    },
+    {
+      "cmd": "scripts/ci/remote-compile-gate.sh probe-crates",
+      "class": "unlisted"
+    },
+    {
+      "cmd": "git add scripts/ci/remote-compile-gate.sh",
+      "class": "unlisted"
+    },
+    {
+      "cmd": "time cargo test -p pierre_mcp_server --test it",
+      "class": "permitted"
     },
     {
       "cmd": "cargo run --bin pierre-cli -- token list",

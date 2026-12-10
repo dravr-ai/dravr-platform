@@ -505,6 +505,66 @@ require_build_warnings() {
     fi
 }
 
+# Tiers 1e and 1f decide where their compile runs (carnet#2064). Their compiles are children of
+# this script, where the remote-trigger guard never looks, so the gate applies the policy itself:
+# those compiles made passing gates take a median of 5-6 min on 2Q84 in late November, nearly all
+# of it while several sessions built at once, and Tier 1e was the gate's most frequent failure.
+# With no proof for HEAD's tree, a tier
+#   compiles here  when this Mac is idle by the policy's pressure (remote-trigger.sh busy): warm,
+#                  that costs seconds to a few minutes, against a cloud round trip of ~18 min;
+#                  also when no cloud path exists (the skill not checked out, an off switch, a
+#                  cloud session, no environment for the account) or under REMOTE_TRIGGER_LOCAL=1;
+#   defers         to branch CI when the Mac is busy and HEAD is a feature/* or claude/* branch:
+#                  that push's CI lints the whole workspace, and the squash onto main needs its
+#                  green tree anyway (scripts/ci/branch-ci-proof.sh);
+#   fails fast     on any other branch while the Mac is busy, naming the cloud run that passes it.
+REMOTE_TRIGGER_SH="$PROJECT_ROOT/.claude/skills/remote-trigger/remote-trigger.sh"
+compile_here() { # prints why this machine compiles; returns 1, printing why not, when it should not
+    local why
+    if [[ "${REMOTE_TRIGGER_LOCAL:-}" == "1" ]]; then
+        echo "REMOTE_TRIGGER_LOCAL=1"
+        return 0
+    fi
+    if [[ ! -f "$REMOTE_TRIGGER_SH" ]]; then
+        echo "the remote-trigger skill is not checked out (bash .build/ci/savoir.sh sync)"
+        return 0
+    fi
+    if ! why="$(bash "$REMOTE_TRIGGER_SH" available 2>&1)"; then
+        echo "no cloud path: ${why:-remote-trigger.sh available failed}"
+        return 0
+    fi
+    if ! why="$(bash "$REMOTE_TRIGGER_SH" busy 2>&1)"; then
+        echo "this machine is idle by the remote-trigger pressure thresholds"
+        return 0
+    fi
+    echo "this machine is busy: $why"
+    return 1
+}
+defer_to_branch_ci() { # returns 0, printing why, when a busy Mac leaves this tier to the branch's CI
+    local branch
+    branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+    case "$branch" in
+        feature/*|claude/*)
+            echo "$branch's CI lints the whole workspace on this push, and the squash onto main needs that green tree"
+            return 0 ;;
+    esac
+    return 1
+}
+refuse_compile() { # $1 = tier, $2 = why not here; stops the gate with what passes it
+    echo ""
+    echo "FAIL: Tier $1 does not compile here ($2), and nothing proves HEAD's tree yet."
+    echo "  Any of these passes it:"
+    echo "    1. the cloud compile gate on exactly this tree (~18 min; commit first, an edit after the run drops it):"
+    echo "         .claude/skills/remote-trigger/remote-trigger.sh prepare"
+    echo "       then RemoteTrigger create with the body it prints, and on VERDICT: CLEAN"
+    echo "         scripts/ci/remote-clippy-verdict.sh record <PATCH_SHA> compile-gate"
+    echo "    2. the same commit on a feature/* or claude/* branch: a busy Mac defers this tier to that"
+    echo "       branch's CI, and the squash onto main lands its green tree"
+    echo "    3. re-running the gate once the Mac is idle again"
+    echo "  Only when ChefFamille asked for a local compile: REMOTE_TRIGGER_LOCAL=1 ./scripts/ci/pre-push-validate.sh"
+    exit 1
+}
+
 # ============================================================================
 # TIER 1e: Changed server-test clippy (compiles ONLY what this push touched)
 # ============================================================================
@@ -533,9 +593,10 @@ require_build_warnings() {
 if [[ "$HAS_RUST_SRC_CHANGES" == "true" || -n "$(git diff --name-only --diff-filter=AMR "$BASE_REF"...HEAD -- 'crates/pierre-server/tests' 2>/dev/null)" ]]; then
     CHANGED_SERVER_TESTS="$(git diff --name-only --diff-filter=AMR "$BASE_REF"...HEAD -- 'crates/pierre-server/tests' 2>/dev/null \
         | "$PROJECT_ROOT/scripts/ci/server-suites.sh" changed-targets --edited-only)"
-    # A cloud clippy run (the remote-work skill) that returned CLEAN for the whole workspace
+    # A cloud compile-gate run (the remote-trigger skill) that returned CLEAN for the whole workspace
     # on exactly HEAD's tree has already linted every one of these targets, so the local
-    # compile would repeat it. Only an exact tree match counts; anything else compiles here.
+    # compile would repeat it. Only an exact tree match counts; anything else still needs the
+    # compile, where compile_here and defer_to_branch_ci decide.
     # A branch CI run whose full-workspace clippy step passed on HEAD's tree is the other
     # proof: it linted every target this would.
     if [[ -n "$CHANGED_SERVER_TESTS" ]]; then
@@ -548,7 +609,15 @@ if [[ "$HAS_RUST_SRC_CHANGES" == "true" || -n "$(git diff --name-only --diff-fil
     elif [[ -n "$CHANGED_SERVER_TESTS" ]] && { echo "  cloud clippy: $COVERED"; branch_ci_proof 1e; }; then
         echo "  skipped: branch CI linted the whole workspace on this tree"
         echo ""
+    elif [[ -n "$CHANGED_SERVER_TESTS" ]] && ! WHY_HERE="$(compile_here)"; then
+        if WHY_DEFER="$(defer_to_branch_ci)"; then
+            echo "  deferred ($WHY_HERE): $WHY_DEFER"
+            echo ""
+        else
+            refuse_compile 1e "$WHY_HERE"
+        fi
     elif [[ -n "$CHANGED_SERVER_TESTS" ]]; then
+        echo "  compiles here: $WHY_HERE"
         require_build_warnings
         while IFS= read -r target; do
             echo "  cargo clippy -p pierre_mcp_server --test $target"
@@ -590,8 +659,10 @@ fi
 #     matrix arm covers them, in CI.
 #   pierre-server itself — its unit is the whole graph, which is the cost this
 #     script exists to avoid. CI owns it.
-NO_DEFAULT_PROBE_CRATES="pierre-tool-runtime pierre-services pierre-routes-admin \
-pierre-routes-agents pierre-runtime-context pierre-auth pierre-formatters"
+# The list itself lives in scripts/ci/remote-compile-gate.sh, which the cloud run executes, so the
+# crates this tier probes and the crates a cloud CLEAN covers are one list.
+NO_DEFAULT_PROBE_CRATES="$(bash "$PROJECT_ROOT/scripts/ci/remote-compile-gate.sh" probe-crates | tr '\n' ' ')"
+[[ -n "${NO_DEFAULT_PROBE_CRATES// /}" ]] || { echo "FAIL: scripts/ci/remote-compile-gate.sh probe-crates printed no crate"; exit 1; }
 
 if [[ "$HAS_RUST_SRC_CHANGES" == "true" ]]; then
     TIER1F_CRATES=""
@@ -640,18 +711,39 @@ if [[ "$HAS_RUST_SRC_CHANGES" == "true" ]]; then
         echo "------------------------------------"
         # CI's no-default-features job checks pierre_mcp_server with every feature off, so
         # it compiles each crate of that graph exactly as this probe does; an optional
-        # dependency (pierre-routes-agents) is absent from that graph and still runs here.
+        # dependency (pierre-routes-agents) is absent from that graph and still needs its probe.
         TIER1F_PROVEN=false
-        if branch_ci_proof 1f; then TIER1F_PROVEN=true; fi
-        require_build_warnings
+        # The cloud compile gate checks every probe crate and pierre_mcp_server with features off,
+        # so its CLEAN on HEAD's tree covers every crate this tier could pick.
+        if TIER1F_COVERED="$("$PROJECT_ROOT/scripts/ci/remote-clippy-verdict.sh" check 2>&1)"; then
+            echo "  skipped: $TIER1F_COVERED"
+            TIER1F_CRATES=""
+        else
+            echo "  cloud compile gate: $TIER1F_COVERED"
+            if branch_ci_proof 1f; then TIER1F_PROVEN=true; fi
+        fi
+        # Every crate branch CI's no-default unit covers is skipped below; what is left goes where
+        # compile_here and defer_to_branch_ci decide.
+        TIER1F_LEFT=""
         for c in $TIER1F_CRATES; do
-            if [[ "$TIER1F_PROVEN" == "true" ]]; then
-                if UNIT="$("$PROJECT_ROOT/scripts/ci/branch-ci-proof.sh" no-default-unit "$c" 2>&1)"; then
-                    echo "  skipped $c: $UNIT"
-                    continue
-                fi
-                echo "  $c runs here: $UNIT"
+            if [[ "$TIER1F_PROVEN" == "true" ]] \
+                && UNIT="$("$PROJECT_ROOT/scripts/ci/branch-ci-proof.sh" no-default-unit "$c" 2>&1)"; then
+                echo "  skipped $c: $UNIT"
+                continue
             fi
+            [[ "$TIER1F_PROVEN" == "true" ]] && echo "  $c is not covered: $UNIT"
+            TIER1F_LEFT="$TIER1F_LEFT $c"
+        done
+        if [[ -n "$TIER1F_LEFT" ]] && ! WHY_HERE="$(compile_here)"; then
+            if WHY_DEFER="$(defer_to_branch_ci)"; then
+                echo "  deferred ($WHY_HERE): $WHY_DEFER"
+                TIER1F_LEFT=""
+            else
+                refuse_compile 1f "$WHY_HERE"
+            fi
+        fi
+        [[ -z "$TIER1F_LEFT" ]] || { echo "  compiles here: $WHY_HERE"; require_build_warnings; }
+        for c in $TIER1F_LEFT; do
             echo "  CARGO_BUILD_WARNINGS=deny cargo check -p $c --no-default-features"
             if ! CARGO_BUILD_WARNINGS=deny cargo check -p "$c" --no-default-features; then
                 echo ""
@@ -1274,10 +1366,10 @@ echo ""
 echo "Duration: ${DURATION}s (~$((DURATION / 60))m $((DURATION % 60))s)"
 echo "Marker:   .git/validation-passed (valid for ${VALIDATION_TTL_MINUTES} minutes)"
 echo ""
-echo "Local validation covers fmt + architecture + secrets + vendor-readonly,"
-echo "plus two scoped compile probes: changed server-test clippy (Tier 1e) and the"
-echo "--no-default-features check on changed probe crates (Tier 1f)."
-echo "The heavy gates (clippy, integration tests) run in CI on every push."
+echo "Local validation covers fmt + architecture + secrets + vendor-readonly. Its two"
+echo "compile tiers (1e changed server-test clippy, 1f --no-default-features probe) pass"
+echo "on a cloud compile-gate CLEAN or branch CI for this tree, and compile here only"
+echo "when no cloud path exists. The heavy gates run in CI on every push."
 echo ""
 
 # ============================================================================
@@ -1312,13 +1404,13 @@ if [[ "$HAS_RUST_CHANGES" == "true" ]]; then
     # would print a clippy line for every server test binary.
     ADVISORY_TARGETS=$(echo "$CHANGED_FILES" | "$PROJECT_ROOT/scripts/ci/server-suites.sh" changed-targets --edited-only)
 
-    # Clippy runs in a cloud session, not on this machine (the remote-work skill), so the
-    # advice names that run, and stays quiet when a workspace CLEAN already covers HEAD's tree.
+    # Clippy runs in a cloud session, not on this machine (the remote-trigger skill), so the
+    # advice names that run, and stays quiet when a compile-gate CLEAN already covers HEAD's tree.
     if { [[ -n "$ADVISORY_CRATES" ]] || [[ -n "$ADVISORY_TARGETS" ]]; } \
         && ! "$PROJECT_ROOT/scripts/ci/remote-clippy-verdict.sh" check >/dev/null 2>&1 \
         && ! "$PROJECT_ROOT/scripts/ci/branch-ci-proof.sh" check 1e >/dev/null 2>&1; then
         echo "NOT COVERED HERE — clippy (deliberate: CPU). CI runs it; a cloud run catches it sooner:"
-        echo "  .claude/skills/remote-work/remote-work.sh prepare   (whole workspace, as CI lints it)"
+        echo "  .claude/skills/remote-trigger/remote-trigger.sh prepare   (workspace clippy + every --no-default-features probe)"
         echo "  this push reaches: $(echo "$ADVISORY_CRATES" $ADVISORY_TARGETS | tr '\n' ' ' | xargs)"
         echo ""
         echo "  A red clippy run's error list is PARTIAL: a crate whose dependency"

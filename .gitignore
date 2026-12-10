@@ -118,7 +118,7 @@ pnpm-lock.yaml
 /.tools/
 
 .claude/settings.local.json
-.claude/remote-work.local.json
+.claude/remote-trigger.local.json
 .claude/worktrees/
 data/
 logs/
