@@ -33,7 +33,7 @@ dravr-cageux = { git = "https://github.com/dravr-ai/dravr-cageux.git", tag = "v0
 # source attribution).
 # Its dravr-cageux pin is a companion of this one (see its satellites.toml
 # stanza): the two move in one commit or Cargo.lock holds two.
-dravr-colleur = { git = "https://github.com/dravr-ai/dravr-colleur.git", tag = "v0.4.0" }
+dravr-colleur = { git = "https://github.com/dravr-ai/dravr-colleur.git", tag = "v0.4.1" }
 
 # Route and place geometry: terrain, endpoint privacy trimming, drawable
 # tracks, route composition, OSM route discovery and place clustering.
