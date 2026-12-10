@@ -33,7 +33,7 @@ use pierre_contremaitre::hosted_strings::{
     KEY_HOSTED_COMMON_USE_ANOTHER_METHOD, KEY_HOSTED_COMMON_VERIFYING_CODE,
     KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_LOGIN_DATA_AVAILABLE,
     KEY_HOSTED_SUCCESS_DATA_AVAILABLE, KEY_HOSTED_SUCCESS_DATA_AVAILABLE_GENERIC,
-    KEY_HOSTED_SUCCESS_HEADING, KEY_HOSTED_SUCCESS_HEADING_GENERIC,
+    KEY_HOSTED_SUCCESS_HEADING, KEY_HOSTED_SUCCESS_HEADING_GENERIC, KEY_HOSTED_SUCCESS_OPEN_CHAT,
     KEY_HOSTED_SUCCESS_RETURN_TO_CHAT, KEY_SCIOTTE_CODE_REJECTED,
 };
 use pierre_core::constants::oauth_providers::{self, NoticeKind};
@@ -300,6 +300,12 @@ pub(crate) struct LoginPage<'a> {
     pub target: &'a str,
     /// The channel the link came from.
     pub channel: &'a str,
+    /// The tenant the link was minted for: the success page's way back to
+    /// the chat opens its bot (carnet#2061).
+    pub tenant: &'a str,
+    /// The server's signature over `tenant` and `channel`, which the success
+    /// page checks before it offers the way back.
+    pub chat_sig: &'a str,
     /// Show the provider's exposure notice with a required checkbox above the
     /// credentials, and send the acceptance.
     pub consent_required: bool,
@@ -320,6 +326,8 @@ pub(crate) fn render_login_page(strings: &PageStrings<'_>, page: &LoginPage<'_>)
         link_token,
         target,
         channel,
+        tenant,
+        chat_sig,
         consent_required,
         consents,
         oauth_fallback,
@@ -419,6 +427,8 @@ pub(crate) fn render_login_page(strings: &PageStrings<'_>, page: &LoginPage<'_>)
         .replace("{{LINK_TOKEN}}", &escape_html_attribute(link_token))
         .replace("{{TARGET}}", &escape_html_attribute(target))
         .replace("{{CHANNEL}}", &escape_html_attribute(channel))
+        .replace("{{TENANT}}", &escape_html_attribute(tenant))
+        .replace("{{CHAT_SIG}}", &escape_html_attribute(chat_sig))
         .replace("{{FLOW_EXPIRED_REASON}}", LOGIN_FLOW_EXPIRED_REASON)
         .replace("{{LOGIN_CHALLENGE_REASON}}", LOGIN_CHALLENGE_REASON)
         .replace("{{CODE_REJECTED_REASON}}", CODE_REJECTED_REASON)
@@ -441,6 +451,7 @@ pub(crate) fn render_success_page(
     strings: &PageStrings<'_>,
     channel: &str,
     target: &str,
+    chat_url: Option<&str>,
 ) -> String {
     let (heading, data_available) = backend_resolver::brand_name(&global_registry(), target)
         .map_or_else(
@@ -468,6 +479,18 @@ pub(crate) fn render_success_page(
                 KEY_HOSTED_SUCCESS_RETURN_TO_CHAT,
                 &[&strings.channel(channel)],
             ),
+        )
+        // The way back to the chat, where the page may be in another browser
+        // than the chat's and cannot close itself into it (carnet#2061).
+        .replace(
+            "{{OPEN_CHAT}}",
+            &chat_url.map_or_else(String::new, |url| {
+                format!(
+                    r#"<a class="btn btn-primary btn-block" href="{}">{}</a>"#,
+                    escape_html_attribute(url),
+                    strings.html(KEY_HOSTED_SUCCESS_OPEN_CHAT, &[&strings.channel(channel)]),
+                )
+            }),
         )
 }
 
@@ -714,7 +737,13 @@ mod tests {
         // username provider, so it carries the same attributes.
         let picker = (
             "picker",
-            render_connect_page(&strings, "token", "web", &json!([])),
+            render_connect_page(
+                &strings,
+                "token",
+                "web",
+                ("tenant", "signature"),
+                &json!([]),
+            ),
         );
         let logins = ["strava", "garmin", "trainingpeaks", "coros"].map(|target| {
             (
@@ -725,6 +754,8 @@ mod tests {
                         link_token: "token",
                         target,
                         channel: "web",
+                        tenant: "tenant",
+                        chat_sig: "signature",
                         consent_required: false,
                         consents: &[],
                         oauth_fallback: false,

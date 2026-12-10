@@ -351,6 +351,49 @@ pub(crate) async fn telegram_add_to_group_url(
     Ok(format!("https://t.me/{bot_username}?startgroup={code}"))
 }
 
+/// The link that opens the bot `config` names in its chat's app, carrying no
+/// code: the hosted success page's way back to the chat (carnet#2061).
+///
+/// Telegram's bot and `WhatsApp`'s number are asked of their APIs exactly as
+/// [`build_linking_url`] asks them, at the origins it uses; Messenger's page is
+/// read from the config. A channel with no such link answers `None`, and so
+/// does a config that cannot name its bot: the page then offers no button,
+/// never a guessed one.
+///
+/// # Errors
+///
+/// The lookup's error when the config names a bot its API will not confirm.
+pub(super) async fn chat_open_url(
+    channel_type: ChannelType,
+    config: &serde_json::Value,
+    graph_api_base: Option<&str>,
+    adapters: &dyn ChannelAdapterFactory,
+) -> Result<Option<String>, AppError> {
+    let factory_origin = adapters.destination_api_base(channel_type);
+    match channel_type {
+        ChannelType::Telegram => {
+            let telegram_api = factory_origin.as_deref().unwrap_or(TELEGRAM_API);
+            let bot_username = telegram_bot_username(config, telegram_api).await?;
+            Ok(Some(format!("https://t.me/{bot_username}")))
+        }
+        ChannelType::WhatsApp => {
+            let graph_api = graph_api_base
+                .or(factory_origin.as_deref())
+                .unwrap_or(DEFAULT_GRAPH_API_BASE);
+            let number = whatsapp_display_number(config, graph_api).await?;
+            Ok(Some(format!("https://wa.me/{number}")))
+        }
+        ChannelType::Messenger => Ok(config
+            .get("account_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|page_id| !page_id.is_empty())
+            .map(|page_id| format!("https://m.me/{page_id}"))),
+        // A Slack or Discord bot is reached inside a workspace or server the
+        // config does not name: no link opens it.
+        ChannelType::Slack | ChannelType::Discord => Ok(None),
+    }
+}
+
 /// Build the linking URL based on channel type and method.
 ///
 /// Reads the keys [`required_credential_keys`] names for this channel and errors
@@ -501,8 +544,8 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::{
-        build_linking_url, dialable_number_in_answer, telegram_linking_url, username_in_get_me,
-        whatsapp_linking_url, ChannelType, TELEGRAM_BOT_USERNAMES,
+        build_linking_url, chat_open_url, dialable_number_in_answer, telegram_linking_url,
+        username_in_get_me, whatsapp_linking_url, ChannelType, TELEGRAM_BOT_USERNAMES,
     };
 
     const CODE: &str = "Code123";
@@ -746,6 +789,61 @@ mod tests {
         .unwrap();
 
         assert_eq!(url, "https://t.me/dravr_coach_bot?start=Code123");
+    }
+
+    /// The success page's way back to the chat (carnet#2061) opens the bot the
+    /// token resolved to, with no code; a channel no link opens gets none,
+    /// and a config that names no bot is an error, never a guessed bot.
+    #[tokio::test]
+    async fn the_way_back_to_the_chat_opens_the_bot_its_token_resolved_to() {
+        telegram_answered("444:return-token", "dravr_return_bot");
+
+        let telegram = chat_open_url(
+            ChannelType::Telegram,
+            &json!({ "bot_token": "444:return-token" }),
+            None,
+            &ConfigChannelAdapters,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            telegram.as_deref(),
+            Some("https://t.me/dravr_return_bot"),
+            "bug: the way back does not open the bot getMe named"
+        );
+
+        let messenger = chat_open_url(
+            ChannelType::Messenger,
+            &json!({ "account_id": "1234567890" }),
+            None,
+            &ConfigChannelAdapters,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            messenger.as_deref(),
+            Some("https://m.me/1234567890"),
+            "bug: the way back does not open the config's Messenger page"
+        );
+
+        for channel in [ChannelType::Slack, ChannelType::Discord] {
+            let none = chat_open_url(channel, &json!({}), None, &ConfigChannelAdapters)
+                .await
+                .unwrap();
+            assert_eq!(none, None, "bug: {channel} names a bot no link opens");
+        }
+
+        let unnamed = chat_open_url(
+            ChannelType::Telegram,
+            &json!({ "bot_username": "SomebodyElsesBot" }),
+            None,
+            &ConfigChannelAdapters,
+        )
+        .await;
+        assert!(
+            unnamed.is_err(),
+            "bug: a config with no token opened a bot: {unnamed:?}"
+        );
     }
 
     /// A name a person typed is not a destination: only the stored token's own

@@ -137,7 +137,7 @@ pub(crate) async fn authenticate(
 /// those (so the caller falls through to normal auth, which refuses a
 /// link-token). A sciotte or connect link-token is logged on its way to that
 /// refusal: no hosted page sends one, so it is a copied link.
-fn try_verify_link_token_from_headers(
+pub(crate) fn try_verify_link_token_from_headers(
     resources: &AuthRoutesContext,
     headers: &HeaderMap,
 ) -> Option<ProviderLinkTokenClaims> {

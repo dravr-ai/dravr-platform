@@ -61,6 +61,7 @@ use tracing::{error, info, warn};
 use urlencoding::encode;
 use uuid::Uuid;
 
+use crate::chat_return::chat_return_signature;
 use crate::connect_hosted_templates::{self, IntervalsIcuPage};
 use crate::connect_session::{session_from_cookie, session_from_token};
 use crate::hosted_page::{locale_for_reader, PageStrings};
@@ -290,10 +291,16 @@ pub(crate) async fn handle_intervals_icu_form_submit(
             // The athlete's locale rides along so the success page is written
             // in it too; the token never goes into a URL (carnet#1874).
             let location = format!(
-                "/providers/connect/success?channel={}&target={}&locale={}",
+                "/providers/connect/success?channel={}&target={}&locale={}&tenant={}&chat_sig={}",
                 encode(&identity.channel),
                 INTERVALS_ICU,
-                encode(&identity.locale(&resources).await)
+                encode(&identity.locale(&resources).await),
+                identity.tenant_id,
+                chat_return_signature(
+                    &resources.admin_jwt_secret,
+                    &identity.tenant_id.to_string(),
+                    &identity.channel,
+                ),
             );
             (StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response()
         }

@@ -161,6 +161,8 @@ function renderPage(page: Page, cards: unknown[] = COROS_CARDS, env: Env = {}): 
     LINK_TOKEN: 'link-token',
     TARGET: 'coros',
     CHANNEL: 'telegram',
+    TENANT: 'tenant-1',
+    CHAT_SIG: 'sig-1',
     ID_TYPE: 'email',
     ID_AUTOCOMPLETE: 'email',
     ID_LABEL: text('hosted.common.emailLabel'),
@@ -1004,6 +1006,50 @@ describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — the sign-i
     expect(view.visible('error-oauth')).toBe(true);
     view.byId('error-oauth').click();
     expect(view.navigations).toEqual([fallbackStart]);
+  });
+
+  // On a phone the provider's app can take the OAuth consent and hand the
+  // return to the default browser: the page left in the chat asks, once back
+  // in the foreground, whether the provider connected, and goes on to the
+  // success page, which opens the tenant's bot (carnet#2061).
+  it('goes on to the success an OAuth finished in another browser made, once back in the foreground', async () => {
+    const CONNECTED = '/api/providers/signin/connected';
+    const view = failedSignIn(
+      { status: 200, body: { status: 'failed' } },
+      { userAgent: IPHONE_CHROME, oauthFallback: true },
+      { [CONNECTED]: [{ status: 200, body: { connected: false } }, { status: 200, body: { connected: true } }] },
+    );
+    const asked = () => view.calls.filter((call) => call.path === CONNECTED);
+    const backInForeground = () => {
+      Object.defineProperty(view.document, 'visibilityState', { value: 'visible', configurable: true });
+      view.document.dispatchEvent(new dom!.window.Event('visibilitychange'));
+    };
+    await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
+
+    // No OAuth started: coming back asks nothing.
+    backInForeground();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(asked()).toEqual([]);
+
+    // An OAuth abandoned in the provider's app leaves the failure on screen.
+    view.byId('error-oauth').click();
+    backInForeground();
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    expect(asked()[0].body).toMatchObject({ target: 'coros' });
+    expect(asked()[0].authorization).toBe('Bearer link-token');
+    expect(view.visible('phase-error')).toBe(true);
+
+    // One that connected elsewhere takes the page to its success.
+    backInForeground();
+    const success =
+      page === 'sciotte_link_login' ? '/providers/signin/success' : '/providers/connect/success';
+    await vi.waitFor(
+      () =>
+        expect(view.navigations).toContain(
+          `${success}?channel=telegram&target=coros&locale=en&tenant=tenant-1&chat_sig=sig-1`,
+        ),
+      { timeout: 3000 },
+    );
   });
 
   // An athlete in a chat's in-app browser on a phone, whose provider put a

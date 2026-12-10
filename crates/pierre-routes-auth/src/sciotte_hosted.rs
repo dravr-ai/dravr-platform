@@ -51,6 +51,7 @@ use serde::Deserialize;
 use tracing::{info, warn};
 use uuid::Uuid;
 
+use crate::chat_return::{chat_return_signature, chat_url_for};
 use crate::connect_hosted::{oauth_fallback, start_hosted_oauth, HostedOAuthStart};
 use crate::hosted_page::{locale_for_claims, success_page_locale, PageStrings};
 use crate::oauth::compute_providers_status;
@@ -96,6 +97,13 @@ pub(crate) struct HostedSuccessQuery {
     /// connecting; absent after a sign-in, and `"true"` after an OAuth that
     /// connected.
     pub success: Option<String>,
+    /// The tenant whose bot the page's way back to the chat opens
+    /// (carnet#2061); absent, the page offers no button.
+    pub tenant: Option<String>,
+    /// The server's signature over `tenant` and `channel`
+    /// ([`crate::chat_return::chat_return_signature`]); without it, or with
+    /// a wrong one, the page offers no button.
+    pub chat_sig: Option<String>,
 }
 
 /// The hosted sign-in's OAuth fallback: a form POST to
@@ -245,6 +253,12 @@ pub(crate) async fn handle_sciotte_hosted_login_page(
             link_token: &session,
             target,
             channel: &claims.channel,
+            tenant: &claims.tid,
+            chat_sig: &chat_return_signature(
+                &resources.admin_jwt_secret,
+                &claims.tid,
+                &claims.channel,
+            ),
             consent_required,
             consents: &offer.consents,
             oauth_fallback: offer.oauth_fallback,
@@ -348,11 +362,13 @@ pub(crate) async fn handle_signin_oauth_start(
     };
     let locale = success_page_locale(form.locale.as_deref(), &headers).to_owned();
     let return_url = format!(
-        "{}/providers/signin/success?channel={}&target={}&locale={}",
+        "{}/providers/signin/success?channel={}&target={}&locale={}&tenant={}&chat_sig={}",
         resources.config.base_url.trim_end_matches('/'),
         urlencoding::encode(&claims.channel),
         urlencoding::encode(provider),
         urlencoding::encode(&locale),
+        urlencoding::encode(&claims.tid),
+        chat_return_signature(&resources.admin_jwt_secret, &claims.tid, &claims.channel),
     );
     start_hosted_oauth(
         &resources,
@@ -393,8 +409,19 @@ pub(crate) async fn handle_sciotte_hosted_success_page(
         ))
         .into_response();
     }
+    let chat_url = chat_url_for(
+        resources.chat_return.as_deref(),
+        &resources.admin_jwt_secret,
+        query.tenant.as_deref(),
+        query.chat_sig.as_deref(),
+        channel,
+    )
+    .await;
     Html(sciotte_hosted_templates::render_success_page(
-        &strings, channel, target,
+        &strings,
+        channel,
+        target,
+        chat_url.as_deref(),
     ))
     .into_response()
 }

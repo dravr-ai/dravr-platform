@@ -62,6 +62,7 @@ pub(crate) fn render_connect_page(
     strings: &PageStrings<'_>,
     link_token: &str,
     channel: &str,
+    (tenant, chat_sig): (&str, &str),
     providers: &Value,
 ) -> String {
     let channel_label = strings.channel(channel);
@@ -136,6 +137,8 @@ pub(crate) fn render_connect_page(
         )
         .replace("{{LINK_TOKEN}}", &escape_html_attribute(link_token))
         .replace("{{CHANNEL}}", &escape_html_attribute(channel))
+        .replace("{{TENANT}}", &escape_html_attribute(tenant))
+        .replace("{{CHAT_SIG}}", &escape_html_attribute(chat_sig))
         .replace("{{FLOW_EXPIRED_REASON}}", LOGIN_FLOW_EXPIRED_REASON)
         .replace("{{LOGIN_CHALLENGE_REASON}}", LOGIN_CHALLENGE_REASON)
         .replace("{{CODE_REJECTED_REASON}}", CODE_REJECTED_REASON)
@@ -231,8 +234,9 @@ pub(crate) fn render_connect_success_page(
     strings: &PageStrings<'_>,
     channel: &str,
     target: &str,
+    chat_url: Option<&str>,
 ) -> String {
-    sciotte_hosted_templates::render_success_page(strings, channel, target)
+    sciotte_hosted_templates::render_success_page(strings, channel, target, chat_url)
 }
 
 /// Render the connect error page (reuses the sign-in error template) with the

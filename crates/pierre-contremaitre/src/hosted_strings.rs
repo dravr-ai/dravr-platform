@@ -195,6 +195,8 @@ pub const KEY_HOSTED_SUCCESS_DATA_AVAILABLE: &str = "hosted.success.dataAvailabl
 pub const KEY_HOSTED_SUCCESS_DATA_AVAILABLE_GENERIC: &str = "hosted.success.dataAvailableGeneric";
 /// Key: "You can return to `{0}` to continue chatting with your agent."
 pub const KEY_HOSTED_SUCCESS_RETURN_TO_CHAT: &str = "hosted.success.returnToChat";
+/// Key: "Back to `{0}`" — the success page's button that opens the chat.
+pub const KEY_HOSTED_SUCCESS_OPEN_CHAT: &str = "hosted.success.openChat";
 /// Key: "This window will close automatically." No format placeholders.
 pub const KEY_HOSTED_SUCCESS_AUTO_CLOSE: &str = "hosted.success.autoClose";
 

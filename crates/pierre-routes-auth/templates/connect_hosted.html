@@ -198,6 +198,12 @@
             const CONFIG = {
                 token: "{{LINK_TOKEN}}",
                 channel: "{{CHANNEL}}",
+                // The tenant whose bot the success page's way back to the
+                // chat opens (carnet#2061).
+                tenant: "{{TENANT}}",
+                // The server's signature over the tenant and the channel,
+                // without which the success page offers no way back.
+                chatSig: "{{CHAT_SIG}}",
                 // Providers JSON embedded server-side (mirrors GET /api/providers):
                 // [{ provider, display_name, description, connected, history_state, history_sign_in, archive_url?, kind: 'oauth'|'credentials'|'api_key', target, consent_required, notice?, form_url?, login_identifier: 'email'|'username'|'email_or_username', oauth_fallback, consents, consents_as_relay }]
                 // `consents`: the keys of the boxes a connect of the card
@@ -437,7 +443,9 @@
             function goToSuccess(target) {
                 const qs = 'channel=' + encodeURIComponent(CONFIG.channel)
                     + '&target=' + encodeURIComponent(target)
-                    + '&locale=' + encodeURIComponent(document.documentElement.lang);
+                    + '&locale=' + encodeURIComponent(document.documentElement.lang)
+                    + '&tenant=' + encodeURIComponent(CONFIG.tenant)
+                    + '&chat_sig=' + encodeURIComponent(CONFIG.chatSig);
                 window.location.assign('/providers/connect/success?' + qs);
             }
 
@@ -450,10 +458,32 @@
             // or its credentials, whichever the card goes on to.
             let connectConsents = [];
 
+            // The provider's OAuth can finish in another browser: on a phone
+            // the provider's app takes the consent and returns to the default
+            // browser, and this page, left in the chat, still shows where it
+            // was. Back in the foreground it asks whether the provider is
+            // connected now, and goes on to the success when it is
+            // (carnet#2061). A failed ask leaves the page as it was.
+            let oauthStarted = null;
+            async function lookForConnection() {
+                const provider = oauthStarted;
+                if (provider === null || document.visibilityState !== 'visible') return;
+                try {
+                    const data = await callApi('/api/providers/signin/connected', { target: provider });
+                    if (data.connected && oauthStarted === provider) {
+                        oauthStarted = null;
+                        goToSuccess(provider);
+                    }
+                } catch (_) { /* the page stays as it was */ }
+            }
+            document.addEventListener('visibilitychange', lookForConnection);
+            window.addEventListener('pageshow', lookForConnection);
+
             // `signInBlocked`: the start is a failed sign-in's fallback, so it
             // authorizes even a dead grant instead of sending it back to the
             // sign-in that failed (carnet#1667).
             function startOAuth(provider, accepted, signInBlocked) {
+                oauthStarted = provider;
                 const form = document.createElement('form');
                 form.method = 'post';
                 form.action = '/api/providers/connect/oauth-init';

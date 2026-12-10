@@ -27,6 +27,8 @@ use std::sync::Arc;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
+/// The hosted success page's way back to the chat (carnet#2061)
+pub(crate) mod chat_return;
 mod destination;
 mod link_account;
 mod oauth_link;
@@ -125,6 +127,16 @@ pub(crate) async fn resolve_tenant_id(
     require(resolve_tenant(resources, auth, TenantMode::Required).await?)
 }
 
+/// Whether a tenant's channel config is live: a disabled one is no bot,
+/// since the webhook only routes to active configs. A config that does not
+/// say is active.
+fn channel_config_is_active(config: &Value) -> bool {
+    config
+        .get("is_active")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
 /// Generate a cryptographically random linking code
 pub(crate) fn generate_link_code() -> String {
     let mut rng = rand::rng();
@@ -196,12 +208,7 @@ pub(crate) async fn init_channel_link(
     let config = db
         .resolve_channel_config(caller_tenant_id, &channel)
         .await?
-        .filter(|config| {
-            config
-                .get("is_active")
-                .and_then(Value::as_bool)
-                .unwrap_or(true)
-        })
+        .filter(channel_config_is_active)
         .ok_or_else(|| {
             AppError::invalid_input(format!(
                 "No {channel_type} bot is available for your account, so there is \

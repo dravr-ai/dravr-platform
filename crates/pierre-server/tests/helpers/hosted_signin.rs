@@ -91,3 +91,23 @@ pub(crate) fn opened_connect_page(
         connect_session_cookie(&session, admin_jwt_secret),
     )
 }
+
+/// The signature a success URL carries beside `tenant` for its way back to
+/// `channel` (carnet#2061), as `pierre_routes_auth::chat_return` signs it:
+/// hex HMAC-SHA256 under the admin JWT secret over the length-prefixed
+/// domain, tenant and channel. Pinned here so a URL a suite compares whole
+/// fails when the server signs anything else.
+pub(crate) fn chat_return_signature(admin_jwt_secret: &str, tenant: &str, channel: &str) -> String {
+    use hmac::{Hmac, Mac};
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(admin_jwt_secret.as_bytes())
+        .expect("any secret keys an HMAC");
+    for part in [
+        b"dravr.chat-return.v1".as_slice(),
+        tenant.as_bytes(),
+        channel.as_bytes(),
+    ] {
+        mac.update(&part.len().to_be_bytes());
+        mac.update(part);
+    }
+    hex::encode(mac.finalize().into_bytes())
+}

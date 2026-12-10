@@ -27,6 +27,7 @@ use axum::http::{header, StatusCode};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use helpers::axum_test::{AxumTestRequest, AxumTestResponse};
+use helpers::hosted_signin::chat_return_signature;
 use pierre_core::models::TenantId;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::provider_link_token::{
@@ -76,12 +77,22 @@ fn location(response: &AxumTestResponse) -> Option<String> {
 
 /// The picker URL a hosted start opened with `token` returns the athlete
 /// to: the picker page its session belongs to, named by the link's `jti`
-/// (a page id, no credential).
+/// (a page id, no credential), with the chat and tenant a return to another
+/// browser shows its way back to the chat for (carnet#2061).
 fn picker_url(resources: &ServerContext, token: &str) -> String {
-    let page_id = verify_link_token(token, &resources.auth.admin_jwt_secret, CONNECT_PROVIDER)
-        .expect("verify connect token")
-        .jti;
-    format!("{BASE_URL}/providers/connect?p={page_id}")
+    let claims = verify_link_token(token, &resources.auth.admin_jwt_secret, CONNECT_PROVIDER)
+        .expect("verify connect token");
+    format!(
+        "{BASE_URL}/providers/connect?p={}&channel={}&tenant={}&chat_sig={}",
+        claims.jti,
+        claims.channel,
+        claims.tid,
+        chat_return_signature(
+            &resources.auth.admin_jwt_secret,
+            &claims.tid,
+            &claims.channel
+        ),
+    )
 }
 
 /// Start Strava's OAuth from the hosted picker and return the provider's

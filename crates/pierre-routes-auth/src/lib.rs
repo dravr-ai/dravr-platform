@@ -81,6 +81,7 @@ mod card_backend;
 /// Where a provider card's history stands.
 mod card_history;
 mod card_seats;
+pub mod chat_return;
 /// The roster probe an Intervals.icu key link owes, queued to run in a request
 /// of its own (carnet#1920).
 pub mod coach_access_probe;
@@ -167,6 +168,8 @@ mod short_link;
 pub mod sign_in_follow_up;
 #[cfg(feature = "provider-sciotte")]
 mod sign_in_grant;
+#[cfg(feature = "provider-sciotte")]
+mod signin_connected;
 /// The sign-in extension's store listings and the hosted pages' script for it
 #[cfg(feature = "provider-sciotte")]
 mod signin_extension;
@@ -328,6 +331,10 @@ pub struct AuthRoutesContext {
     /// a Cloud Tasks delivery where turns run on Cloud Tasks, a task in the
     /// process elsewhere and wherever the queue refuses it.
     pub coach_access_probes: Arc<dyn coach_access_probe::CoachAccessProbes>,
+    /// Opens the tenant's bot in a chat's app, for the hosted success page's
+    /// way back to the chat (carnet#2061). `None` where messaging is compiled
+    /// out, and the page offers no button.
+    pub chat_return: Option<Arc<dyn chat_return::ChatReturn>>,
 }
 
 impl fmt::Debug for AuthRoutesContext {
@@ -363,6 +370,7 @@ impl fmt::Debug for AuthRoutesContext {
         debug.field("sign_in_follow_ups", &self.sign_in_follow_ups);
         debug.field("connect_follow_ups", &self.connect_follow_ups);
         debug.field("coach_access_probes", &self.coach_access_probes);
+        debug.field("chat_return", &self.chat_return);
         debug.finish_non_exhaustive()
     }
 }
@@ -688,6 +696,13 @@ impl AuthRoutes {
             .route(
                 "/api/providers/signin/oauth-init",
                 post(sciotte_hosted::handle_signin_oauth_start),
+            )
+            // Is the page's provider connected now? Asked by a hosted page
+            // back in the foreground, after an OAuth that finished in another
+            // browser (carnet#2061).
+            .route(
+                "/api/providers/signin/connected",
+                post(signin_connected::handle_signin_connected),
             )
             // The login page at the path links were minted with before
             // carnet#1207: messages and short links already sent still carry

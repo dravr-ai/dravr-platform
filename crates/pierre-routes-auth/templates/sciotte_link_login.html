@@ -148,6 +148,12 @@
                 token: "{{LINK_TOKEN}}",
                 target: "{{TARGET}}",
                 channel: "{{CHANNEL}}",
+                // The tenant whose bot the success page's way back to the
+                // chat opens (carnet#2061).
+                tenant: "{{TENANT}}",
+                // The server's signature over the tenant and the channel,
+                // without which the success page offers no way back.
+                chatSig: "{{CHAT_SIG}}",
                 // The account must accept the provider's exposure notice before
                 // its credentials are sent (TrainingPeaks, until accepted).
                 consentRequired: {{CONSENT_REQUIRED}},
@@ -355,12 +361,33 @@
                 }
             }
 
+            // The provider's OAuth can finish in another browser: on a phone
+            // the provider's app takes the consent and returns to the default
+            // browser, and this page, left in the chat, still shows the
+            // failure. Back in the foreground it asks whether the provider is
+            // connected now, and goes on to the success when it is
+            // (carnet#2061). A failed ask leaves the failure and its buttons.
+            let oauthStarted = false;
+            async function lookForConnection() {
+                if (!oauthStarted || document.visibilityState !== 'visible') return;
+                try {
+                    const data = await callApi('/api/providers/signin/connected', { target: CONFIG.target });
+                    if (data.connected && oauthStarted) {
+                        oauthStarted = false;
+                        handleLoginResponse({ status: 'connected' });
+                    }
+                } catch (_) { /* the failure stays on screen */ }
+            }
+            document.addEventListener('visibilitychange', lookForConnection);
+            window.addEventListener('pageshow', lookForConnection);
+
             // The provider's OAuth, as the sign-in's fallback: a full-page
             // form POST carrying the page's sign-in session, never in a URL.
             // The start knows the sign-in failed, so a dead grant is
             // authorized rather than sent back here.
             function startOAuthFallback() {
                 currentPhase = null;
+                oauthStarted = true;
                 const form = document.createElement('form');
                 form.method = 'post';
                 form.action = '/api/providers/signin/oauth-init';
@@ -428,7 +455,9 @@
                         showPhase('success');
                         setTimeout(() => {
                             const qs = 'channel=' + encodeURIComponent(CONFIG.channel) + '&target=' + encodeURIComponent(CONFIG.target)
-                                + '&locale=' + encodeURIComponent(document.documentElement.lang);
+                                + '&locale=' + encodeURIComponent(document.documentElement.lang)
+                                + '&tenant=' + encodeURIComponent(CONFIG.tenant)
+                                + '&chat_sig=' + encodeURIComponent(CONFIG.chatSig);
                             window.location.assign('/providers/signin/success?' + qs);
                         }, 1200);
                         break;

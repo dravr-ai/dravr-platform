@@ -63,6 +63,8 @@ use pierre_tool_runtime::read_subject::may_read_others;
 #[cfg(feature = "protocol-rest")]
 use tracing::{info, warn};
 
+#[cfg(feature = "client-messaging")]
+use crate::routes::messaging::linking::chat_return::ServerChatReturn;
 #[cfg(feature = "protocol-rest")]
 use crate::services::archive_import::ops::OFFERED_SOURCES;
 #[cfg(feature = "protocol-rest")]
@@ -338,6 +340,20 @@ impl ServerContext {
                 self.coach_access_probe_runner(),
                 self.common.turns.tracker(),
             ),
+            // The success page's way back to the chat: the tenant's bot,
+            // named the way a linking URL names it (carnet#2061).
+            #[cfg(feature = "client-messaging")]
+            chat_return: Some(Arc::new(ServerChatReturn::new(
+                self.common.repos.clone(),
+                Arc::clone(&self.mcp.channel_adapters),
+                self.common
+                    .config
+                    .external_services
+                    .meta_graph_api_base
+                    .clone(),
+            ))),
+            #[cfg(not(feature = "client-messaging"))]
+            chat_return: None,
         }
     }
 

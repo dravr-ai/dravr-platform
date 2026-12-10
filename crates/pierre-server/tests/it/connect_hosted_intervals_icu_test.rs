@@ -30,8 +30,8 @@ use axum::http::StatusCode;
 use axum::Router;
 use helpers::axum_test::AxumTestRequest;
 use helpers::hosted_signin::{
-    connect_page_id, connect_session, connect_session_cookie, hidden_form_token,
-    opened_connect_page,
+    chat_return_signature, connect_page_id, connect_session, connect_session_cookie,
+    hidden_form_token, opened_connect_page,
 };
 use helpers::notify_capture::capture_logs;
 use pierre_auth::security::cookies::auth_cookie_name;
@@ -567,8 +567,18 @@ async fn posting_valid_credentials_links_the_account_and_redirects_to_success() 
     // athlete's locale as "en".
     let location = resp.header("location").expect("a redirect").to_owned();
     assert_eq!(
-        location, "/providers/connect/success?channel=telegram&target=intervals_icu&locale=en",
-        "the redirect carries the athlete's stored locale and no token"
+        location,
+        format!(
+            "/providers/connect/success?channel=telegram&target=intervals_icu&locale=en&tenant={}&chat_sig={}",
+            fixture.tenant_id,
+            chat_return_signature(
+                &fixture.resources.auth.admin_jwt_secret,
+                &fixture.tenant_id.to_string(),
+                "telegram",
+            ),
+        ),
+        "the redirect carries the athlete's stored locale, the tenant whose bot the page \
+         opens (carnet#2061), and no token"
     );
     assert!(
         !location.contains(&*urlencoding::encode(&token)),

@@ -74,6 +74,7 @@ use pierre_services::oauth_flow::{AuthUrlOptions, OAuthService};
 use uuid::Uuid;
 
 use crate::card_seats::require_garmin_seat;
+use crate::chat_return::{chat_return_signature, chat_url_for};
 use crate::connect_hosted_import::hosted_import_source;
 use crate::connect_hosted_templates;
 use crate::connect_session::{
@@ -108,6 +109,14 @@ pub(crate) struct ConnectPageQuery {
     pub success: Option<String>,
     /// The provider's refusal, when it did not.
     pub error: Option<String>,
+    /// The chat the picker was opened from, for the success page an OAuth
+    /// round trip shows in a browser holding no session (carnet#2061).
+    pub channel: Option<String>,
+    /// The tenant whose bot that success page's way back to the chat opens.
+    pub tenant: Option<String>,
+    /// The server's signature over `tenant` and `channel`
+    /// ([`crate::chat_return::chat_return_signature`]).
+    pub chat_sig: Option<String>,
 }
 
 impl ConnectPageQuery {
@@ -175,6 +184,13 @@ pub(crate) struct ConnectSuccessQuery {
     /// language. Absent or unsupported, the page follows the browser's
     /// `Accept-Language`.
     pub locale: Option<String>,
+    /// The tenant whose bot the page's way back to the chat opens
+    /// (carnet#2061); absent, the page offers no button.
+    pub tenant: Option<String>,
+    /// The server's signature over `tenant` and `channel`
+    /// ([`crate::chat_return::chat_return_signature`]); without it, or with
+    /// a wrong one, the page offers no button.
+    pub chat_sig: Option<String>,
 }
 
 /// The card kind whose click opens the credential form. The page script
@@ -526,10 +542,20 @@ pub(crate) async fn handle_connect_hosted_page(
         if query.success.as_deref() == Some("true") {
             let strings =
                 PageStrings::new(&resources.messaging_strings, preferred_locale(&headers));
+            let channel = query.channel.as_deref().unwrap_or("");
+            let chat_url = chat_url_for(
+                resources.chat_return.as_deref(),
+                &resources.admin_jwt_secret,
+                query.tenant.as_deref(),
+                query.chat_sig.as_deref(),
+                channel,
+            )
+            .await;
             return Html(connect_hosted_templates::render_connect_success_page(
                 &strings,
-                "",
+                channel,
                 query.provider.as_deref().unwrap_or(""),
+                chat_url.as_deref(),
             ))
             .into_response();
         }
@@ -597,6 +623,10 @@ async fn render_picker(
             &strings,
             session.token.expose_secret(),
             &claims.channel,
+            (
+                &claims.tid,
+                &chat_return_signature(&resources.admin_jwt_secret, &claims.tid, &claims.channel),
+            ),
             &providers,
         )),
     )
@@ -686,9 +716,12 @@ pub(crate) async fn handle_connect_oauth_start(
 /// redirect allowlist (same origin as `base_url`) before honoring it.
 fn picker_return_url(resources: &AuthRoutesContext, claims: &ProviderLinkTokenClaims) -> String {
     format!(
-        "{}/providers/connect?p={}",
+        "{}/providers/connect?p={}&channel={}&tenant={}&chat_sig={}",
         resources.config.base_url.trim_end_matches('/'),
-        encode(&claims.jti)
+        encode(&claims.jti),
+        encode(&claims.channel),
+        encode(&claims.tid),
+        chat_return_signature(&resources.admin_jwt_secret, &claims.tid, &claims.channel),
     )
 }
 
@@ -872,8 +905,19 @@ pub(crate) async fn handle_connect_hosted_success_page(
     let target = query.target.as_deref().unwrap_or("");
     let locale = success_page_locale(query.locale.as_deref(), &headers);
     let strings = PageStrings::new(&resources.messaging_strings, locale);
+    let chat_url = chat_url_for(
+        resources.chat_return.as_deref(),
+        &resources.admin_jwt_secret,
+        query.tenant.as_deref(),
+        query.chat_sig.as_deref(),
+        channel,
+    )
+    .await;
     Html(connect_hosted_templates::render_connect_success_page(
-        &strings, channel, target,
+        &strings,
+        channel,
+        target,
+        chat_url.as_deref(),
     ))
     .into_response()
 }
