@@ -288,7 +288,6 @@ commands.timezone.invalid
 commands.timezone.set
 commands.walk_parked.accept
 commands.walk_parked.offer
-commands.walk_plan_thread
 dataAccess.letter.access
 dataAccess.letter.closing
 dataAccess.letter.date
@@ -704,7 +703,6 @@ messaging.guardian.action_title.admin_impersonate_end
 messaging.guardian.action_title.admin_impersonate_start
 messaging.guardian.action_title.admin_unassign_agent
 messaging.guardian.action_title.admin_update_system_agent
-messaging.guardian.action_title.answer_privately
 messaging.guardian.action_title.commitment_cancel
 messaging.guardian.action_title.commitment_create
 messaging.guardian.action_title.compute_training_history
@@ -840,7 +838,6 @@ messaging.rate_limited
 messaging.reply_stop.filtered
 messaging.reply_stop.truncated
 messaging.reply_withheld
-messaging.room_reply_held
 messaging.scope.carve_out.nutrition
 messaging.scope.carve_out.recipes
 messaging.scope.refusal
@@ -1318,7 +1315,6 @@ routines.card.refused_instruction
 routines.card.refused_mixed
 routines.card.refused_scope
 routines.card.refused_scope_fixed
-routines.card.refused_thread_scope
 routines.card.refused_title
 routines.card.refused_unreadable
 routines.card.routine_missing

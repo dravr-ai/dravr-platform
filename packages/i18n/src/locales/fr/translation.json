@@ -1917,8 +1917,7 @@
     "walk_parked": {
       "accept": "Oui, on s'y met",
       "offer": "Pendant qu'on parlait, tu m'as demandé ceci : {0}. On s'y met maintenant ?"
-    },
-    "walk_plan_thread": "Ce fil sert à travailler sur le plan de {0}, alors `{1}` ne s'y lance pas — lance-le dans ta propre conversation avec moi."
+    }
   },
   "common": {
     "about": "À propos",
@@ -3726,7 +3725,6 @@
         "admin_impersonate_start": "Démarrer une session de soutien (admin)",
         "admin_unassign_agent": "Retirer l'agent à un utilisateur (admin)",
         "admin_update_system_agent": "Modifier l'agent système (admin)",
-        "answer_privately": "Répondre en privé",
         "commitment_cancel": "Annuler l'engagement",
         "commitment_create": "Enregistrer l'engagement",
         "compute_training_history": "Calculer l'historique d'entraînement",
@@ -3867,7 +3865,6 @@
     "archived_conversation_quota": "Cette conversation est archivée, et tu as déjà {0} conversations ouvertes — le maximum de ton forfait. Supprime-en une dans l'app pour continuer ici.",
     "rate_limited": "Tu envoies des messages un peu trop vite pour ton forfait. Attends un moment, puis réessaie — je serai là.",
     "reply_withheld": "Ma réponse n'est pas passée — elle mélangeait des détails techniques qui n'ont pas leur place ici. Renvoie ton dernier message et on reprend là où on en était.",
-    "room_reply_held": "Ma réponse s'appuie sur l'entraînement d'un membre que ce groupe ne partage pas, alors elle reste dans l'app Dravr. Ouvre le groupe là-bas pour la lire.",
     "reply_stop": {
       "truncated": "✂️ Ma réponse a été coupée avant la fin. Demande-moi de continuer et je reprends là où je me suis arrêté.",
       "filtered": "⚠️ Une partie de ma réponse a été retirée par un filtre de contenu, elle est peut-être incomplète. Essaie de reformuler ta question."
@@ -5461,7 +5458,6 @@
       "refused_athlete_ambiguous": "Plus d’un de tes athlètes correspond à « {0} » : {1}. Dis-moi lequel.",
       "refused_athlete_self": "Ce nom est le tien. Pour une routine à ton sujet, demande-la sans nommer d’athlète.",
       "refused_athlete_missing": "Dis-moi quel athlète elle concerne et je la préparerai.",
-      "refused_thread_scope": "Depuis ce fil, je peux seulement mettre en place une routine au sujet de {0}. Pour le reste, demande depuis ta propre conversation avec Dravr.",
       "refused_coach_ask": "Une routine au sujet de tes athlètes te rend compte ; elle ne peut pas te poser une question.",
       "refused_coach_event": "Une routine au sujet de tes athlètes se lance selon un horaire, pas après une activité.",
       "refused_scope_fixed": "Une routine garde la personne qu’elle concerne. Supprime-la dans Réglages, sous Routines, et demande-m’en une nouvelle.",

@@ -1917,8 +1917,7 @@
     "walk_parked": {
       "accept": "Sí, empecemos",
       "offer": "Mientras hablábamos me pediste esto: {0}. ¿Empezamos ahora?"
-    },
-    "walk_plan_thread": "Este hilo es para trabajar en el plan de {0}, así que `{1}` no se usa aquí — úsalo en tu propia conversación conmigo."
+    }
   },
   "common": {
     "about": "Acerca de",
@@ -3726,7 +3725,6 @@
         "admin_impersonate_start": "Iniciar una sesión de soporte (admin)",
         "admin_unassign_agent": "Retirar el agente a un usuario (admin)",
         "admin_update_system_agent": "Actualizar el agente del sistema (admin)",
-        "answer_privately": "Responder en privado",
         "commitment_cancel": "Cancelar el compromiso",
         "commitment_create": "Registrar el compromiso",
         "compute_training_history": "Calcular el historial de entrenamiento",
@@ -3867,7 +3865,6 @@
     "archived_conversation_quota": "Esta conversación está archivada y ya tienes {0} conversaciones abiertas — el máximo de tu plan. Elimina una en la app para continuar aquí.",
     "rate_limited": "Estás enviando mensajes un poco más rápido de lo que permite tu plan. Espera un momento y vuelve a intentarlo — aquí estaré.",
     "reply_withheld": "Mi respuesta no salió — mezclaba detalles técnicos que no tienen lugar aquí. Envíame de nuevo tu último mensaje y retomamos donde estábamos.",
-    "room_reply_held": "Mi respuesta se basa en el entrenamiento de un miembro que este chat de grupo no comparte, así que se queda en la app de Dravr. Abre el grupo allí para leerla.",
     "reply_stop": {
       "truncated": "✂️ Mi respuesta se cortó antes de terminar. Pídeme que continúe y retomo donde me quedé.",
       "filtered": "⚠️ Un filtro de contenido eliminó parte de mi respuesta, así que puede estar incompleta. Intenta reformular tu pregunta."
@@ -5461,7 +5458,6 @@
       "refused_athlete_ambiguous": "Más de uno de tus atletas coincide con «{0}»: {1}. Dime cuál.",
       "refused_athlete_self": "Ese nombre es el tuyo. Para una rutina sobre ti, pídela sin nombrar a un atleta.",
       "refused_athlete_missing": "Dime sobre qué atleta es y la preparo.",
-      "refused_thread_scope": "Desde este hilo solo puedo configurar una rutina sobre {0}. Para cualquier otra cosa, pídela desde tu propia conversación con Dravr.",
       "refused_coach_ask": "Una rutina sobre tus atletas te informa; no puede ser una que te haga una pregunta.",
       "refused_coach_event": "Una rutina sobre tus atletas se ejecuta según un horario, no tras una actividad.",
       "refused_scope_fixed": "Una rutina mantiene sobre quién trata. Elimínala en Ajustes, en Rutinas, y pídeme una nueva.",
