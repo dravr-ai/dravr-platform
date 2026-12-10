@@ -71,8 +71,10 @@ const ALWAYS_ON_CEILING: usize = 50_400;
 /// Raised to 58,000 for the same tool-use rules the public tool descriptions
 /// shed for the Claude directory policy (carnet#1996), carried by
 /// `tool_discipline_shared` on this surface too: 57,250 B. Raised to 59,200
-/// for the same output-schema rules (1,077 B): 58,454 B.
-const MESSAGING_CEILING: usize = 59_200;
+/// for the same output-schema rules (1,077 B): 58,454 B. Raised to 59,400 for
+/// the roster agent's pointer to `answer_privately` in a group chat
+/// (contremaitre 120ce6b): 59,209 B.
+const MESSAGING_CEILING: usize = 59_400;
 
 /// The widest of the five turn-language directives.
 ///
