@@ -351,7 +351,7 @@ fn form_html(
             <input type="hidden" name="token" value="{token}">
             <input type="hidden" name="terms_version" value="{terms}">
             <input type="hidden" name="privacy_version" value="{privacy}">
-            <label class="check"><input type="checkbox" name="legal_accept" value="yes" required> {label}</label>
+            <label class="check"><input type="checkbox" name="legal_accept" value="yes" required><span>{label}</span></label>
             <div class="actions">
                 <button type="submit" class="btn btn-primary btn-block">{submit}</button>
             </div>

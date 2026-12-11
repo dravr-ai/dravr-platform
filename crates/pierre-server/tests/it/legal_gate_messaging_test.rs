@@ -289,6 +289,12 @@ mod legal_gate_messaging_tests {
                 html.contains(r#"name="legal_accept""#),
                 "bug: the {open} open shows the box: {html}"
             );
+            // The box's label is the checkbox and one element: the flex row
+            // keeps its sentence and two links together on a phone.
+            assert!(
+                html.contains(r#"value="yes" required><span>"#),
+                "bug: the {open} open wraps the label's text and links in one span: {html}"
+            );
         }
 
         // An unticked box is asked again and records nothing.
