@@ -55,9 +55,7 @@ use pierre_contremaitre::hosted_strings::{
     KEY_INTERVALS_COACH_KEY_ACTION, KEY_INTERVALS_CONNECT_ACTION, KEY_INTERVALS_CREDENTIALS_HELP,
     KEY_SCIOTTE_CODE_REJECTED, TEMPLATE_KEYS,
 };
-use pierre_contremaitre::messaging_strings::{
-    DEFAULT_LOCALE, KEY_PROVIDER_DESCRIPTION_TRAININGPEAKS,
-};
+use pierre_contremaitre::messaging_strings::KEY_PROVIDER_DESCRIPTION_TRAININGPEAKS;
 use pierre_contremaitre::MessagingStringsRegistry;
 use pierre_core::html::escape_html_attribute;
 use pierre_core::models::{TenantId, SUPPORTED_LOCALES};
@@ -864,10 +862,11 @@ async fn a_relays_garmin_box_names_the_relay_in_the_athletes_locale_in_all_five(
 // An athlete with no stored preference
 // ============================================================================
 
-/// A token naming a user the platform holds no locale for is answered by the
-/// resolver's own default — not by the browser, and not by English.
+/// A token naming no account is a link to nobody: the page refuses it in the
+/// browser's language, as any other invalid link, and offers no form — an
+/// account that is gone is not admitted (carnet#1081).
 #[tokio::test]
-async fn an_athlete_without_a_stored_locale_reads_the_resolvers_default() {
+async fn a_link_naming_no_account_is_refused_in_the_browsers_language() {
     let fixture = athlete("en").await;
     let nobody = mint_connect_link_token(
         Uuid::new_v4(),
@@ -879,10 +878,17 @@ async fn an_athlete_without_a_stored_locale_reads_the_resolvers_default() {
     .expect("mint connect token");
 
     let body = fixture
-        .get(&fixture.intervals_page_of(&nobody), Some("en-US"))
+        .get(&fixture.intervals_page_of(&nobody), Some("de-DE"))
         .await;
-    assert_lang(&body, DEFAULT_LOCALE, "the form of an unknown athlete");
-    assert!(body.contains(&Catalogue::new("fr").html(KEY_HOSTED_COMMON_SUBTITLE, &[])));
+    assert_lang(&body, "de", "the page of an unknown athlete");
+    assert!(
+        body.contains(&Catalogue::new("de").html(KEY_HOSTED_ERROR_INVALID_LINK, &[])),
+        "an unknown athlete's link is refused as invalid: {body}"
+    );
+    assert!(
+        !body.contains(r#"name="api_key""#),
+        "an unknown athlete is offered no form: {body}"
+    );
 }
 
 // ============================================================================

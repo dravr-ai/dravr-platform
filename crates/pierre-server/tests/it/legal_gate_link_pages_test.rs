@@ -10,8 +10,8 @@
 //! # The legal gate on a chat's link pages (stage 2)
 //!
 //! A chat hands its linked athlete links that act for them without a
-//! session: the connect picker, the hosted provider sign-in, the hosted
-//! import page. Each is admitted as the athlete's channel link is: an
+//! session: the connect picker, the hosted provider sign-in page and its
+//! calls, the hosted import page. Each is admitted as the athlete's channel link is: an
 //! account that owes the Terms is refused there, in the words its chat uses,
 //! and the connect link it opened is not spent, so it opens once the
 //! athlete has accepted.
@@ -23,8 +23,8 @@ use pierre_core::html::escape_html_attribute;
 use pierre_core::models::{TenantId, SUPPORTED_LOCALES};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::provider_link_token::{
-    mint_connect_link_token, mint_import_link_token, verify_link_token, MintProviderLinkTokenArgs,
-    CONNECT_PROVIDER,
+    mint_connect_link_token, mint_import_link_token, mint_link_token, verify_link_token,
+    MintProviderLinkTokenArgs, CONNECT_PROVIDER, HOSTED_SIGNIN_PATH,
 };
 use pierre_routes_auth::AuthRoutes;
 use pierre_test_support::account::accept_current_terms;
@@ -34,7 +34,7 @@ use uuid::Uuid;
 use crate::archive_import_test::{call, imports_serving, seed_athlete, strava_export};
 use crate::common;
 use crate::helpers::axum_test::AxumTestRequest;
-use crate::helpers::hosted_signin::hosted_signin_session;
+use crate::helpers::hosted_signin::{embedded_page_token, hosted_signin_session};
 use crate::legal_gate::{accepting_athlete, owing_athlete};
 
 /// Where the hosted import page's script follows the Strava export import.
@@ -113,6 +113,56 @@ async fn the_connect_picker_refuses_an_owing_account_and_keeps_its_link() {
         303,
         "bug: the link refused for the Terms opens once they are accepted: {}",
         opened.text()
+    );
+}
+
+/// The hosted sign-in page the chat link `link` opens.
+async fn open_sign_in(resources: &ServerContext, link: &str) -> (u16, String) {
+    let response = AxumTestRequest::get(&format!(
+        "{HOSTED_SIGNIN_PATH}?token={}",
+        urlencoding::encode(link)
+    ))
+    .send(AuthRoutes::routes(resources.auth_routes_context()))
+    .await;
+    (response.status(), response.text())
+}
+
+#[tokio::test]
+async fn the_hosted_sign_in_page_refuses_an_owing_account_and_keeps_its_link() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = owing_athlete(&resources, "signin-page").await;
+    let link = mint_link_token(
+        &MintProviderLinkTokenArgs {
+            user_id: athlete.user.id,
+            tenant_id: athlete.tenant_id.as_uuid(),
+            provider: "sciotte",
+            target: "garmin",
+            channel: "telegram",
+            channel_thread: None,
+        },
+        &resources.auth.admin_jwt_secret,
+    )
+    .expect("a sign-in link");
+    let (status, page) = open_sign_in(&resources, &link).await;
+    assert_eq!(status, 200, "the refusal is a rendered page: {page}");
+    assert!(
+        shows_the_terms_line(&resources, &page),
+        "bug: the sign-in page tells an owing account to accept the Terms: {page}"
+    );
+    assert!(
+        !page.contains("token: \""),
+        "bug: the sign-in page minted a session for an owing account: {page}"
+    );
+
+    // The refusal spent nothing: once accepted, the same link opens the form.
+    accept_current_terms(&resources.common.repos, athlete.user.id)
+        .await
+        .unwrap();
+    let (status, page) = open_sign_in(&resources, &link).await;
+    assert_eq!(status, 200, "the sign-in page renders: {page}");
+    assert!(
+        !embedded_page_token(&page).is_empty(),
+        "bug: the link refused for the Terms opens once they are accepted"
     );
 }
 

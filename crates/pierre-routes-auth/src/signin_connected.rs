@@ -53,8 +53,9 @@ pub(crate) struct SigninConnectedResponse {
 ///
 /// # Errors
 ///
-/// A `401` without a hosted page's sign-in session; the repository's error
-/// when the caller's connections cannot be read.
+/// A `401` without a hosted page's sign-in session; the admission gate's
+/// refusal for an account that is pending, suspended or owes the Terms; the
+/// repository's error when the caller's connections cannot be read.
 pub(crate) async fn handle_signin_connected(
     State(resources): State<AuthRoutesContext>,
     headers: HeaderMap,
@@ -67,6 +68,11 @@ pub(crate) async fn handle_signin_connected(
     let tenant_id = Uuid::parse_str(&claims.tid).map_err(|_| {
         AppError::auth_invalid("Sign-in session has invalid tenant_id in tid claim")
     })?;
+    // Held to the gate the athlete's channel link is (carnet#1081).
+    resources
+        .auth_middleware
+        .admit_link_token_holder(user_id)
+        .await?;
     let page_opened = Timestamp::from_epoch_seconds(claims.iat)?;
     let backends = backend_resolver::serving_backends(&request.target);
     let connected = resources
