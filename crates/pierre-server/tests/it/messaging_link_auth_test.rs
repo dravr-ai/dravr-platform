@@ -1116,7 +1116,7 @@ async fn test_link_auth_sign_in_owing_the_terms_requires_the_box() {
     assert_eq!(resp.status(), 200);
     let body = resp.text();
     assert!(
-        body.contains("16 or older") && body.contains(r#"name="legal_accept""#),
+        body.contains("Tick the box to agree") && body.contains(r#"name="legal_accept""#),
         "bug: an owing sign-in is asked for the box, got: {body}"
     );
     assert!(
