@@ -88,7 +88,10 @@ pub(crate) fn require_link_target(
 ///    `SciotteLoginModal` component.
 ///
 /// When the link-token path is taken, the returned `LinkContext` carries the
-/// channel metadata needed to emit a post-back webhook on success.
+/// channel metadata needed to emit a post-back webhook on success, and the
+/// athlete it names is admitted as their channel link is
+/// ([`pierre_middleware::auth::McpAuthMiddleware::admit_link_token_holder`]):
+/// a pending, suspended or owing account is refused, as on a session.
 ///
 /// `connecting` names the step when it signs in to a provider (a login, a
 /// second factor, a code, a browser hand-over): an admin's support session
@@ -106,6 +109,12 @@ pub(crate) async fn authenticate(
         let tenant_id = Uuid::parse_str(&claims.tid).map_err(|_| {
             AppError::auth_invalid("Provider link-token has invalid tenant_id in tid claim")
         })?;
+        // The page stands in for the athlete's chat: held to the gate their
+        // channel link is, status first, then the Terms (carnet#1081).
+        resources
+            .auth_middleware
+            .admit_link_token_holder(user_id)
+            .await?;
         let link_context = LinkContext {
             channel: claims.channel,
             channel_thread: claims.channel_thread,

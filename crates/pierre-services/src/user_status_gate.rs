@@ -19,6 +19,7 @@
 
 use pierre_core::errors::ErrorCode;
 
+use pierre_contremaitre::legal_strings::KEY_LEGAL_CARD_GROUP;
 use pierre_contremaitre::messaging_strings::{
     KEY_ACCOUNT_PENDING, KEY_ACCOUNT_SUSPENDED, KEY_NO_PROVIDER_CONNECTED, KEY_QUOTA_EXCEEDED,
     KEY_RATE_LIMITED,
@@ -40,6 +41,25 @@ pub const fn messaging_key_for_status(code: ErrorCode) -> Option<&'static str> {
         ErrorCode::NoProviderConnected => Some(KEY_NO_PROVIDER_CONNECTED),
         ErrorCode::RateLimitExceeded => Some(KEY_RATE_LIMITED),
         ErrorCode::QuotaExceeded => Some(KEY_QUOTA_EXCEEDED),
+        _ => None,
+    }
+}
+
+/// Resolve the catalogue key a hosted page shows an account the admission
+/// gate refused ([`pierre_auth::user_status::admit_account`]): a pending or
+/// suspended account in the words its chat is refused with, and one that
+/// owes the Terms in the words a group gets, which send the athlete to their
+/// direct message for the card (carnet#1081).
+///
+/// A hosted page reached from a chat link shows these instead of acting for
+/// the account. Returns `None` for any other error, which the page answers as
+/// a link it cannot open.
+#[must_use]
+pub const fn admission_refusal_key(code: ErrorCode) -> Option<&'static str> {
+    match code {
+        ErrorCode::AccountPending => Some(KEY_ACCOUNT_PENDING),
+        ErrorCode::AccountSuspended => Some(KEY_ACCOUNT_SUSPENDED),
+        ErrorCode::LegalAcceptanceRequired => Some(KEY_LEGAL_CARD_GROUP),
         _ => None,
     }
 }

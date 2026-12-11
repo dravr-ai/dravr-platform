@@ -1,0 +1,194 @@
+// ABOUTME: The legal gate on the pages a chat link opens: the connect picker, the hosted sign-in and the hosted import page
+// ABOUTME: An owing account is refused there as its chat is, the link left unspent; an account that accepted is served (carnet#1081)
+//
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(missing_docs)]
+
+//! # The legal gate on a chat's link pages (stage 2)
+//!
+//! A chat hands its linked athlete links that act for them without a
+//! session: the connect picker, the hosted provider sign-in, the hosted
+//! import page. Each is admitted as the athlete's channel link is: an
+//! account that owes the Terms is refused there, in the words its chat uses,
+//! and the connect link it opened is not spent, so it opens once the
+//! athlete has accepted.
+
+use axum::http::StatusCode;
+use pierre_contremaitre::legal_strings::KEY_LEGAL_CARD_GROUP;
+use pierre_core::constants::oauth_providers::STRAVA_ARCHIVE;
+use pierre_core::html::escape_html_attribute;
+use pierre_core::models::{TenantId, SUPPORTED_LOCALES};
+use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_middleware::provider_link_token::{
+    mint_connect_link_token, mint_import_link_token, verify_link_token, MintProviderLinkTokenArgs,
+    CONNECT_PROVIDER,
+};
+use pierre_routes_auth::AuthRoutes;
+use pierre_test_support::account::accept_current_terms;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::archive_import_test::{call, imports_serving, seed_athlete, strava_export};
+use crate::common;
+use crate::helpers::axum_test::AxumTestRequest;
+use crate::helpers::hosted_signin::hosted_signin_session;
+use crate::legal_gate::{accepting_athlete, owing_athlete};
+
+/// Where the hosted import page's script follows the Strava export import.
+const CURRENT: &str = "/providers/connect/import/strava_archive/current";
+
+/// The connect link-token a chat sends the athlete `user_id` of `tenant`.
+fn connect_link(resources: &ServerContext, user_id: Uuid, tenant: TenantId) -> String {
+    mint_connect_link_token(
+        user_id,
+        tenant.as_uuid(),
+        "telegram",
+        None,
+        &resources.auth.admin_jwt_secret,
+    )
+    .expect("a connect token")
+}
+
+/// The import link-token the hosted import page holds for that athlete.
+fn import_link(resources: &ServerContext, user_id: Uuid, tenant: TenantId) -> String {
+    let connect = connect_link(resources, user_id, tenant);
+    let claims = verify_link_token(&connect, &resources.auth.admin_jwt_secret, CONNECT_PROVIDER)
+        .expect("the connect token verifies");
+    mint_import_link_token(&claims, STRAVA_ARCHIVE, &resources.auth.admin_jwt_secret)
+        .expect("an import token")
+}
+
+/// Whether `html` tells the athlete, in some language, to message the bot
+/// for the Terms: the line a group gets.
+fn shows_the_terms_line(resources: &ServerContext, html: &str) -> bool {
+    SUPPORTED_LOCALES.iter().any(|locale| {
+        let line = resources
+            .mcp
+            .messaging_strings_registry
+            .get(KEY_LEGAL_CARD_GROUP, locale);
+        html.contains(&escape_html_attribute(&line))
+    })
+}
+
+#[tokio::test]
+async fn the_connect_picker_refuses_an_owing_account_and_keeps_its_link() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = owing_athlete(&resources, "picker").await;
+    let link = connect_link(&resources, athlete.user.id, athlete.tenant_id);
+    let routes = || AuthRoutes::routes(resources.auth_routes_context());
+    let open = || {
+        AxumTestRequest::get(&format!(
+            "/providers/connect?token={}",
+            urlencoding::encode(&link)
+        ))
+        .header("accept-language", "en")
+    };
+
+    let refused = open().send(routes()).await;
+    assert_ne!(
+        refused.status(),
+        303,
+        "bug: an owing account's connect link opened a session"
+    );
+    let page = refused.text();
+    assert!(
+        shows_the_terms_line(&resources, &page),
+        "bug: the picker tells an owing account to accept the Terms: {page}"
+    );
+    assert!(
+        !page.contains("id=\"phase-credentials\"") && !page.contains("token: \""),
+        "bug: the picker rendered for an owing account: {page}"
+    );
+
+    // The refusal spent nothing: once accepted, the same link opens.
+    accept_current_terms(&resources.common.repos, athlete.user.id)
+        .await
+        .unwrap();
+    let opened = open().send(routes()).await;
+    assert_eq!(
+        opened.status(),
+        303,
+        "bug: the link refused for the Terms opens once they are accepted: {}",
+        opened.text()
+    );
+}
+
+/// The hosted sign-in's call with the session its page minted, for `user_id`.
+async fn sign_in(resources: &ServerContext, user_id: Uuid, tenant: TenantId) -> (u16, Value) {
+    let session = hosted_signin_session(
+        &MintProviderLinkTokenArgs {
+            user_id,
+            tenant_id: tenant.as_uuid(),
+            provider: "sciotte",
+            target: "garmin",
+            channel: "telegram",
+            channel_thread: None,
+        },
+        &resources.auth.admin_jwt_secret,
+    );
+    let response = AxumTestRequest::post("/api/providers/sciotte/login")
+        .header("authorization", &format!("Bearer {session}"))
+        .json(&json!({
+            "email": "athlete@example.com",
+            "password": "secret",
+            "target": "garmin",
+            "tos_consent": true,
+        }))
+        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .await;
+    (response.status(), response.json())
+}
+
+#[tokio::test]
+async fn the_hosted_sign_in_refuses_an_owing_account_and_serves_an_accepted_one() {
+    let resources = common::create_test_server_resources().await.unwrap();
+
+    let owing = owing_athlete(&resources, "signin-owing").await;
+    let (status, body) = sign_in(&resources, owing.user.id, owing.tenant_id).await;
+    assert_eq!(status, 403, "bug: an owing account signed in: {body}");
+    assert_eq!(
+        body["code"], "LegalAcceptanceRequired",
+        "bug: the hosted sign-in refuses an owing account for the Terms: {body}"
+    );
+
+    let accepted = accepting_athlete(&resources, "signin-accepted").await;
+    let (status, body) = sign_in(&resources, accepted.user.id, accepted.tenant_id).await;
+    assert_ne!(status, 401, "the page's session reaches the route: {body}");
+    assert_ne!(
+        body["code"], "LegalAcceptanceRequired",
+        "bug: an account that accepted was refused for the Terms: {body}"
+    );
+}
+
+#[tokio::test]
+async fn the_hosted_import_page_refuses_an_owing_account_and_serves_an_accepted_one() {
+    let (imports, _) = imports_serving(strava_export());
+    let resources = common::create_test_server_resources_with_archive_imports(imports)
+        .await
+        .expect("a server context");
+
+    let accepted = seed_athlete(&resources, "import-accepted").await;
+    let token = import_link(&resources, accepted.user_id, accepted.tenant);
+    let (status, body) = call(&resources, "GET", CURRENT, &token, None).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "bug: an account that accepted follows its import: {body}"
+    );
+
+    let owing = owing_athlete(&resources, "import-owing").await;
+    let token = import_link(&resources, owing.user.id, owing.tenant_id);
+    let (status, body) = call(&resources, "GET", CURRENT, &token, None).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: an owing account's import link was served: {body}"
+    );
+    assert_eq!(
+        body["code"], "LegalAcceptanceRequired",
+        "bug: the import page refuses an owing account for the Terms: {body}"
+    );
+}

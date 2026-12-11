@@ -94,6 +94,25 @@ impl McpAuthMiddleware {
         self.standing_account(owner, Credential::A2aGrant).await
     }
 
+    /// Admit the athlete a hosted page's link-token, or the session it was
+    /// exchanged for, acts for: the connect picker and its pages, the hosted
+    /// sign-in, the hosted import page (carnet#1081).
+    ///
+    /// The token is minted for a chat's linked athlete and stands in for
+    /// their channel link on a page, so it is admitted as one
+    /// ([`Credential::ChannelLink`]): its status first, then the legal gate.
+    /// A page refused here names nothing the chat cannot: the chat's own
+    /// card is where an owing athlete accepts.
+    ///
+    /// # Errors
+    /// `NotFound` when the account is gone, the admission gate's refusal for
+    /// one that is pending, suspended or has no legal acceptance in force, a
+    /// database error when it cannot be read.
+    pub async fn admit_link_token_holder(&self, user_id: Uuid) -> AppResult<User> {
+        self.standing_account(user_id, Credential::ChannelLink)
+            .await
+    }
+
     /// Refuse `user`'s first-party session, whatever its approval status, an
     /// action that waits for the acceptance in force: the waiting screen's
     /// routes, which verify the session without the status gate, joining a

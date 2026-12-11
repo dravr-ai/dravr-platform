@@ -59,7 +59,7 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::connect_hosted_templates::render_connect_error_page;
-use crate::connect_session::session_from_cookie;
+use crate::connect_session::{admit_link_holder, session_from_cookie};
 use crate::hosted_page::{locale_for_reader, script_json, PageStrings};
 use crate::short_link::preferred_locale;
 use crate::AuthRoutesContext;
@@ -198,6 +198,9 @@ pub(crate) async fn handle_connect_import_page(
 
     let locale = locale_for_reader(&resources, user_id, Some(tenant_id), &claims.channel).await;
     let strings = PageStrings::new(&resources.messaging_strings, locale);
+    if let Err(message_key) = admit_link_holder(&resources, user_id).await {
+        return error_page(&resources, strings.locale(), message_key);
+    }
     let requested = query.source.as_deref().unwrap_or(STRAVA_ARCHIVE);
     match import_page_for(&resources, &claims, requested) {
         Ok((source, import_token)) => {
