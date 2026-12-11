@@ -77,6 +77,12 @@ pub(crate) fn validate_required_environment() -> Result<()> {
             description: "Comma-separated client ids of the confidential OAuth clients (resource servers, created with `pierre-cli oauth2-client create --name <resource server>`) allowed to call RFC 7662 /oauth2/introspect. Any other caller is refused 401 invalid_client. Unset: none.",
         },
         EnvValidation {
+            name: "OPENAI_APPS_CHALLENGE_TOKEN",
+            value: credential_env("OPENAI_APPS_CHALLENGE_TOKEN"),
+            required: false,
+            description: "The domain-verification token the OpenAI platform portal shows when connecting the ChatGPT plugin's MCP server, served as plain text at /.well-known/openai-apps-challenge. Unset: that path answers 404.",
+        },
+        EnvValidation {
             name: "APNS_KEY_ID",
             value: env::var("APNS_KEY_ID").ok(),
             required: false,

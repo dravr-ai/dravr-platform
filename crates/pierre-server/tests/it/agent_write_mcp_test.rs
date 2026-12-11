@@ -262,10 +262,21 @@ async fn the_write_tool_is_listed_to_a_live_package_and_withheld_everywhere_else
     word_agent_write(&world);
     let client = register(&world).await;
     let (parent, token) = read_package(&world, &client).await;
-    let offered = listed(&mcp(&world, &format!("Bearer {token}"), None, &list()).await);
+    let listing = mcp(&world, &format!("Bearer {token}"), None, &list()).await;
+    let offered = listed(&listing);
     assert!(
         offered.iter().any(|name| name == TOOL),
         "bug: a read package is not listed the write tool: {offered:?}"
+    );
+    let body: Value = serde_json::from_str(&listing.body_text()).unwrap();
+    let write_tool = body["result"]["tools"]
+        .as_array()
+        .and_then(|tools| tools.iter().find(|tool| tool["name"] == TOOL))
+        .unwrap_or_else(|| panic!("bug: the write tool is not in the listing: {body}"));
+    assert_eq!(
+        write_tool["securitySchemes"],
+        json!([{"type": "oauth2", "scopes": []}]),
+        "bug: the write child authorises the write tool, so it declares no scope: {write_tool}"
     );
     assert!(
         !world

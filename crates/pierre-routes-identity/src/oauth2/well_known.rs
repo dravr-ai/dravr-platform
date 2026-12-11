@@ -6,7 +6,7 @@
 
 use axum::{
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -27,6 +27,23 @@ fn dialed_host(headers: &HeaderMap) -> Option<&str> {
 }
 
 impl OAuth2Routes {
+    /// `OpenAI`'s domain verification for the `ChatGPT` app: the token its
+    /// portal issued, as plain text, or 404 while none is configured
+    /// (`OPENAI_APPS_CHALLENGE_TOKEN`). It does no async work, so the route
+    /// wraps it in [`std::future::ready`].
+    pub(super) fn openai_apps_challenge(context: &OAuth2Context) -> Response {
+        context.config.openai_apps_challenge.as_ref().map_or_else(
+            || StatusCode::NOT_FOUND.into_response(),
+            |token| {
+                (
+                    [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                    token.clone(),
+                )
+                    .into_response()
+            },
+        )
+    }
+
     /// Handle OAuth 2.0 discovery (RFC 8414)
     pub(super) async fn handle_discovery(
         State(context): State<OAuth2Context>,

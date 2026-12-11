@@ -19,6 +19,7 @@
 /.well-known/did.json                           did:web resolvers: the key record_log checkpoints are signed with
 /.well-known/dravr-checkpoint                   Verifiers of the record log: the newest signed checkpoint
 /.well-known/agent-card.json                    A2A agents: agent card discovery
+/.well-known/openai-apps-challenge              OpenAI's plugin portal: the domain-verification token it fetches
 
 # --- A2A 1.0 protocol bindings, called by other parties' agents
 /a2a/jsonrpc                                            External A2A agents: the JSON-RPC binding

@@ -45,6 +45,7 @@ use pierre_database::repositories::{HostProfileClaimRepository, OAuthStandingPol
 use pierre_services::auth::AuthService;
 use secrecy::{ExposeSecret, SecretString};
 use std::fmt;
+use std::future::ready;
 use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 use tokio::task::spawn_blocking;
 use tracing::{debug, error, info, warn};
@@ -249,6 +250,13 @@ impl OAuth2Routes {
             .route(
                 "/.well-known/dravr-checkpoint",
                 get(Self::handle_latest_checkpoint),
+            )
+            // OpenAI's domain verification for the ChatGPT app
+            .route(
+                "/.well-known/openai-apps-challenge",
+                get(|State(context): State<OAuth2Context>| {
+                    ready(Self::openai_apps_challenge(&context))
+                }),
             )
             // RFC 7591: Dynamic Client Registration
             .route("/oauth2/register", post(Self::handle_client_registration))

@@ -523,9 +523,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:15a21e776b12287ae5799a5585403bfc7bd04a2a8db35297add05c4fcfa884cc"
+          "def_hash": "sha256:ec4d95dbdc8b47e030af9620159dc154c7df3add6fe1a8e86e9db6fd15ae76cc"
         }
       }
     },
@@ -757,9 +773,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:720ab9fd3fc69838941a238bc4d6abdaca73d47da17093d142ad466979335e93"
+          "def_hash": "sha256:789023261ee0b7af8b33e520231cbb62b54817e268bb4a8455260d2a0fb04de3"
         }
       }
     },
@@ -872,9 +904,25 @@
         "idempotentHint": true,
         "openWorldHint": true
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:8586d43503136f2035dba79afc459c03017ebd289c9ea9a3e5b8604145c90d40"
+          "def_hash": "sha256:446a2eacdeb8bcd39170eba9989e2d1576c0f1b70a1c5077f7d304b3c2517082"
         }
       }
     },
@@ -1148,9 +1196,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:d6f4b62df81686a1bc263e3fbac4438735bbd77298045294f5df72e0e295b2be"
+          "def_hash": "sha256:3cb5bce92073e7fdf33df778c77636d40bbbff38f7ab3149af3c96ebff6e7040"
         }
       }
     },
@@ -1495,9 +1559,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:80c310af8e4bd5b6bf4143e266764d456d167fe63a982c7526a86c6010879f4a"
+          "def_hash": "sha256:a4577d21e9aaccf68ecd0dc1cf9931674f591a5025db8fb78f53d6e8cafbd9d7"
         }
       }
     },
@@ -1987,9 +2067,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:6d1f6348d94738e61f7c58a408f8556c2aeda113fba821eed49ea7f8925f0845"
+          "def_hash": "sha256:f7c4a80c797b30b7c3c6922371f4e78c83bd232538fbdc7432668d7b72ecb0b4"
         }
       }
     },
@@ -2276,9 +2372,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:22457f5238bd416fc7cb36a721ff94bc4998207cd4dbec8d71285090903bd1d1"
+          "def_hash": "sha256:52a47b3106950966e738928ca61b405bf76cb6f64d130d29e56d4f58b154b2a7"
         }
       }
     },
@@ -2666,9 +2778,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:4912459590be73989a05b1e1f97992fc472b4204485d8f373e3b514b1f2454eb"
+          "def_hash": "sha256:6387b3f4fd700eaef79eaa11e30fd4e5c9e6226389a068d4727a8e1af02c7a51"
         }
       }
     },
@@ -3009,9 +3137,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:cfea6772a37464f8c2742677c1c0a9c4a12c6d5d6a59266e4acabeca26c0f16f"
+          "def_hash": "sha256:b8ebbbbeec14d7ee2893f20e333cfd2ba063e931bc4f14b497af0cb31bc287a9"
         }
       }
     },
@@ -3527,9 +3671,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:f894ec36d9339a6875d34d3b161a044d20021307e3db3e847eacb68aa9a32deb"
+          "def_hash": "sha256:8b7b02dd8dc86b48a58d286afb65ed37f037fa541e4a6201f7925199fd83deac"
         }
       }
     },
@@ -3977,9 +4137,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:64a1e40bf64d272abade1a1cda3f47902e195756dfb82539a83a0064e3d54dbc"
+          "def_hash": "sha256:d2d47d09483ecbd37b610bfd4e70d524378a6ad47a3bbdc40100d03bbd45aeae"
         }
       }
     },
@@ -4306,9 +4482,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:e57cb46bc2fa20704babbc3f42eba1469c63b6dc130f0383ea8774ecfa115484"
+          "def_hash": "sha256:8af82aeb45999fc8b2a4ca9b53b44fd0a2ab5eba462a902184d088e569f1208b"
         }
       }
     },
@@ -4408,9 +4600,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:67cdd95ada8939ad8437f487191d016c0c6f7551cc2fd2a22f9fe6fb34912085"
+          "def_hash": "sha256:e27ba5205384027fb260a73026c8e4793e52cd4ebe2dc6a0206f4ddf90394068"
         }
       }
     },
@@ -4913,9 +5121,27 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read",
+            "fitness:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read",
+              "fitness:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:4b077454436d095ab6739e878efeca912a19c2ae63aa1acc198dc5eccaa4cfa0"
+          "def_hash": "sha256:46efca098f1e2e63ea1a69869450abb2995b78905cea9f1cd223b8e618ea2edd"
         }
       }
     },
@@ -4987,9 +5213,25 @@
         "idempotentHint": false,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "profile:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "profile:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:3329134c3e4e2a8edd25e6aadf6be91d861108edce0f384e5f77f4742d70686a"
+          "def_hash": "sha256:05e6da5141c810f089c819817eacfed6a8090186d13bca39dcb01cdd984bbdcc"
         }
       }
     },
@@ -5056,9 +5298,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:9a72ef04536a6e6693f016fab022b36578dc1193eea3c22ea9495110221efe5c"
+          "def_hash": "sha256:d2df368ef54fcc6a87e199cfb54e746e101c5cdc70d220bdea1b207ccd5a9a08"
         }
       }
     },
@@ -5104,9 +5362,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:adfa721a91686e27900dbe83908b902208c1616799028d0fd8a11c248dfcbacc"
+          "def_hash": "sha256:8ba72d46d35382f21b2b16fea8bba7d80aec19d1b4ea39d56050a9781576b4e0"
         }
       }
     },
@@ -5152,9 +5426,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "profile:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "profile:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:beabdefd49bb2fccbfb61cf543cbcab2899161037338e375b0bc1676dddf23be"
+          "def_hash": "sha256:34cbc2903bd03d5c91c110e82b6a4f1780c9ff514666600b2d1e69d52afb61fd"
         }
       }
     },
@@ -5651,9 +5941,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:a362a39f9dbf9ee4ccaec0e9a3afa3b0badc2eff09f7fc9f4cfd02168a40578b"
+          "def_hash": "sha256:d9b9d83345d4611691470764086ed34d92d4ef438e5e5bf8018d2d7cabe27afb"
         }
       }
     },
@@ -5704,9 +6010,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "profile:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "profile:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:fa5e394687423295d1d9fcd5ae5059f11243f483b6adef599d9f9ba260c016d3"
+          "def_hash": "sha256:568780a3bc3a6ca485a4b2b032c31bc51a8b4ff125a86ea0e22c9502dc8ccd40"
         }
       }
     },
@@ -6000,9 +6322,25 @@
         "idempotentHint": true,
         "openWorldHint": true
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:553aedbe56946a5cb50fe6af43baac50da70144952a55fec8aaafba1d6f03139"
+          "def_hash": "sha256:dcdf3041149aa8f802ea5b24d744db32f0ab3cf73bc572266a0e6fab9815ccf3"
         }
       }
     },
@@ -6459,9 +6797,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "profile:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "profile:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:2e3685509b9a45056001460abf6587855286cb4f8db48fd4f6681bccbc762d8b"
+          "def_hash": "sha256:85dec7a2d3a4b7a57c17914d036f741338cef3c8e54c617f130ef960cefe959b"
         }
       }
     },
@@ -6718,9 +7072,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "profile:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "profile:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:408d1a4dee5b97f9a5569e9d0c342789ded1c19a2971a1c31202c14a722e3551"
+          "def_hash": "sha256:71ab20307729fc9f7ede1fb65f55e0653b795aae571179c404cdd8b1c517514c"
         }
       }
     },
@@ -6929,9 +7299,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:2a9c0dfaa46e1707c43823ad8ea1492411a792aa75b26f955e8161f24b3f30df"
+          "def_hash": "sha256:2a26178a98fc9b255881506b38d72712a2a95becdc358156aab059aae83b88a1"
         }
       }
     },
@@ -7292,9 +7678,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:c197ecbdd4457053374999b4442a798fd18787521828eee59586740d955b7762"
+          "def_hash": "sha256:f3b9fcfdd970d839efc45e27c6afe15fa068ae8213e77a1e6b29e5e73dfba16b"
         }
       }
     },
@@ -7540,9 +7942,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:9f9a18b01979f57a2d32caa2da561f3ab29af0c0c5f3c0f0504bce95d4c3a0e6"
+          "def_hash": "sha256:5f0142cbefab3ee74714a22f4980a6f2e3b2bff4059a71c396b39c22bd1a4cc0"
         }
       }
     },
@@ -7821,9 +8239,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:66e16838b1970dee02ffd69ce620f15f0bb0ec6c17b6eb85fef1ad006ed16ff3"
+          "def_hash": "sha256:d7dd777f9853cc6b6dcddb2082ec794f630660969365c8cc43430c579167e4a6"
         }
       }
     },
@@ -8592,9 +9026,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:a766dc877f426cd5b5a8dda5953a9c71476d608ebdb72a521326104b22dcc5b4"
+          "def_hash": "sha256:cfe09d4702cd57b9da0c57c186e24eb4524bb925320f091d57c79b1f38f8f9bc"
         }
       }
     },
@@ -9614,9 +10064,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:6d3bd3071a80c5c8fe08f2260c4511679511e1266034d0db98203e91d8d5550b"
+          "def_hash": "sha256:4dcbe6273ee7acbc52146c0f382e8c3be6410cc9124a3036f132415c2875a1ff"
         }
       }
     },
@@ -10143,9 +10609,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:9e2a99ca98d06246f7344537f0b4dad961cd0af7970e93d5203cb89ff88069cf"
+          "def_hash": "sha256:6649ce276c638693b86c87ac5369bbd2d3a397f13b24a8bf866c3f5013452989"
         }
       }
     },
@@ -10670,9 +11152,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "profile:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "profile:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:b88708d4c2cef3f53cc1db60e9e766eeaac7313c5b7ddbb278b93474b7feb266"
+          "def_hash": "sha256:e3aecdcee2e94e24aadac7af9cd2da9a18a7e01eb9c1eb88a00b7a7db134f4ae"
         }
       }
     },
@@ -10952,9 +11450,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "profile:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "profile:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:c5c35fc144984f9870a8c0b4ace8d54c0fb9c4fd7ad36ba92184aaa9575fe019"
+          "def_hash": "sha256:072fcdcda5c358451ca13db2c9929112560854d6bacefd6ffcc39fbefa51a70b"
         }
       }
     },
@@ -11095,9 +11609,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:e545859b76d69c99069ff548e1b3c176e5aacc167378b2be290ef317f9b4bcb2"
+          "def_hash": "sha256:e9719b01f18fc1f81f2c3483b61e902bac5836a2987b670421cf8ed4c9138086"
         }
       }
     },
@@ -11208,9 +11738,25 @@
         "idempotentHint": true,
         "openWorldHint": true
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:41e990221bf4b418f2bad7e0efa57da19205c133357496afb47c12eb404d3bdf"
+          "def_hash": "sha256:34d0c678904c19ba794ee5845026257637f57ad9855b38720661a5d316cda865"
         }
       }
     },
@@ -11404,9 +11950,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:00167e4fc77a77fd05aacc87578549c541647410a74617b2f164db4308922671"
+          "def_hash": "sha256:086d8a2f317e1d249e0a6fc431481f3287423af8fae6140a6f5fa28e327a8f06"
         }
       }
     },
@@ -11527,9 +12089,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:435eb7e4277329dc421379df696ec1bb9de30f29d1dfed5b784a03c51fd54229"
+          "def_hash": "sha256:4a576b59456ba5766f11d29be86a2993849d084a495f5425a813b5064ef1f804"
         }
       }
     },
@@ -11920,9 +12498,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:3438d9614613be219a2ea397d7517cb9a6aa69b4da18a38405b796a24632ccd9"
+          "def_hash": "sha256:b9a5ee4c7de3796565736b0adbb9689a7e39877a8dd8ed002d86857702fbdcc9"
         }
       }
     },
@@ -12394,9 +12988,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:f50010737d5eca2992fd3f6fe2984e5b5f06abebb9c6bf3712727b219629abed"
+          "def_hash": "sha256:0feb1ef87b3e4ef0c63a0e86679d60769a8c353f660f268d9cd61b8675def6d7"
         }
       }
     },
@@ -12730,9 +13340,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:6c1986a87220c3fd3dde08f6fe1b895ac7359176443110f2b30bd57925665d91"
+          "def_hash": "sha256:96890238c871508c8f44f8cf78af78a22473555b6c8b7f4a31bc75b9efb70163"
         }
       }
     },
@@ -13286,9 +13912,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:f8302ae60279faceab0e82f516ee53263970ac76a96dec967a8503e2fae82762"
+          "def_hash": "sha256:39b01d361b19aa20f8cdde5f15b29e791683aa9b16835f47e664a1445100c9d3"
         }
       }
     },
@@ -13607,9 +14249,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:24480becaf0602bfc883da857da4174f429870a3c28fff44ff949a6f5ca6687d"
+          "def_hash": "sha256:9c9d9bf1a7c4c3dba73321ebdaccfd09840ef7df30150a09c925b167bffd263d"
         }
       }
     },
@@ -13852,9 +14510,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:333cc6645331b16ce2da85d3dfd39f6289a05981ec4f99bd63c8bfeb19250c2e"
+          "def_hash": "sha256:2030e81cd73f0ebeea47978832497fc6c90420937b56c5f7ad4d99ddefd5b3b4"
         }
       }
     },
@@ -14251,9 +14925,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:d4475e36e7aa8226a3158450cb58ccad321af013492068fec423e9ece2e36531"
+          "def_hash": "sha256:d7954e7a4fdfc8027c54009094a520bf86718e4db179e05059ac960822d51646"
         }
       }
     },
@@ -14555,9 +15245,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:cd22b880127cf2ba378fc717e36c73cd49e726a957a5ab484b67540015ca758b"
+          "def_hash": "sha256:d4dd8200335597e10a8811be2a7a6a46d03507f81aa58d62e416e9d4ebe84aa1"
         }
       }
     },
@@ -14780,9 +15486,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:660c6a63e4f009c68c44616e072296025438ef6a8d8f44f36082a42837bf272a"
+          "def_hash": "sha256:0acb7d56c377f8c7ac35c0ab67490cdd1ad6038c5be6f396a3fb8f35725b1871"
         }
       }
     },
@@ -15485,9 +16207,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:db92e5fda09ab3f556f886df84935af61d6a786bbafffc009080ac3381b99195"
+          "def_hash": "sha256:e4efaf7daf792adf9b5828cec99018c3c41264381eca3a7b6a116969c53b767c"
         }
       }
     },
@@ -15958,9 +16696,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:5f1774aa6747bc106c676040d91b06347002e582d46857b72a3a9868884131fd"
+          "def_hash": "sha256:f3bf7e210d62898bfd47f13a99734f99688002ef8269fbe82cd806ee12056e01"
         }
       }
     },
@@ -16609,9 +17363,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:507bdc4e08e599c3faf28592120522cbc53de5cf9c0325316b9a3646f8ee40cb"
+          "def_hash": "sha256:216a7d40e80a1ac10de7a5efd6dbe102e0a06552ebde883fae78d28e3f12da7a"
         }
       }
     },
@@ -16760,9 +17530,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:828b86d62f6a0c60be67ba8efd1664c90d0498ee171b3837bacf799ccdca8166"
+          "def_hash": "sha256:0291207acaf476b0bf65385ec3e9cc20047f7510442050190c38e5a222175d48"
         }
       }
     },
@@ -17447,9 +18233,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:d501d6405e68007f6457e3a91ce8cf5e50e7b562599a8fc41a4106f791c4d2f1"
+          "def_hash": "sha256:2834eae7bee3d631d06614c96a188cab58e0d735065a3f06747954f1eb09396f"
         }
       }
     },
@@ -20646,9 +21448,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:284f38de65424a174bacd02e0f93f4d1600b7ce6311429c5c3d2c0a81420a220"
+          "def_hash": "sha256:03eed87cef111a6531e5be84d2fb2bb5b986d7f49f79bed1b22426a5ea1e7928"
         }
       }
     },
@@ -20978,9 +21796,25 @@
         "idempotentHint": true,
         "openWorldHint": true
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:011eea5e7bbe1cf40ee1a28e55734caa27ed4282ad4b611079096672462ef99a"
+          "def_hash": "sha256:a9483cd366cb0a9b5f55b7e1f3bfcec1b95c46334a9d5ba187812f8ae57dfc2a"
         }
       }
     },
@@ -21189,9 +22023,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:fcd13afbc97f9677be90a9153e592de28892f415839db3b0e5c1a90969b5143f"
+          "def_hash": "sha256:ae33ae0df50c5bc9c767f86596c4f6aafe2a8ad9044874bf8c641db40bcaff1d"
         }
       }
     },
@@ -22990,9 +23840,27 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "profile:read",
+            "profile:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "profile:read",
+              "profile:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:1d06fb9e2ff4f7a208967b97b65ec5c05bbbc1d78c0c61a9910ad4bbee44d7d2"
+          "def_hash": "sha256:79771a8c24aa9168de0db31d31f1c61fe0792f223dd22cd85aa9422b0007777f"
         }
       }
     },
@@ -23197,9 +24065,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:b6d2cbc434772c08c7218a036618a3dbf5b285791879e1f0dd1a2ab2e9625e17"
+          "def_hash": "sha256:cf947d76f47f5b6224b54c7d5779253a408cf489cedeb13377e49ec96fb053fa"
         }
       }
     },
@@ -23405,9 +24289,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:36ec1bffeec65281be74202f02379f5f1cba694ada62d207c90ecdb55a5cc22f"
+          "def_hash": "sha256:9576c44239ceb54081bf05db2ff148db846ec253d6d228ade3839d0b974ae5b6"
         }
       }
     },
@@ -23696,9 +24596,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "profile:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "profile:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:2c545bad70ce785eae61f1c0605b94827662f3974298e2dc4e8d81114ce8c786"
+          "def_hash": "sha256:58b95d5fae842df48c1c15e3bac9e0032c9148febb714b484454076727021a03"
         }
       }
     },
@@ -23832,9 +24748,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:555fdd5a8c1fd08b630db58493db58bbe37240da9dbfc1a6ae71372e61059083"
+          "def_hash": "sha256:1af0976962b77e6409d6da0ba11487d97310db773137f2896b0f2f6677bee3af"
         }
       }
     },
@@ -26162,9 +27094,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:6ca53e490607cc2a8dbd4ed41bc2b38d7cece9a6c0a1f09aa4bb22ffd64bf083"
+          "def_hash": "sha256:7ff5163628c18298cc9db16597cd2685424f3ce9928e91a9eea0bc34a8bc4397"
         }
       }
     },
@@ -26300,9 +27248,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:ca2c9c978466394e078767048f8fb0be1333409f32100176b10fa3866992443b"
+          "def_hash": "sha256:48f0b8d517929f9d912adf9c1cf75b105f84fb7f549da2ec5b8370c407e5c091"
         }
       }
     },
@@ -26427,9 +27391,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:70fa98659e1cabe9a40f948759cad439dc5f21c058f32935a87ca2ed22b79b63"
+          "def_hash": "sha256:070e1d60accc52098be0c11e527859e778f51d1d302a203c8bac0300c59cac53"
         }
       }
     },
@@ -26614,9 +27594,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:1b7cce68b1b4b639ab81e417e18f13ef530fb245d3c55a5f329334352e599d1b"
+          "def_hash": "sha256:99c32a42c9fe833983013a508be3b24fea67367a6882509f3ba021ceb88f35af"
         }
       }
     },
@@ -26985,9 +27981,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:0d97046e45d0cafe8c0b7b54a2c1fc59a12c69660b140df2cb572cf864297fa0"
+          "def_hash": "sha256:8fed5973996856830d1b83135a7cac85fb21fbbc006bfc079da5631009b50329"
         }
       }
     },
@@ -28244,9 +29256,25 @@
         "idempotentHint": false,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:ee41a2f63c8074b5abc65d477e09385a4fff93f64f5fd71c3a5c13fb3f779cff"
+          "def_hash": "sha256:32c73ce56e62c32ebb9b8e2a61abbe630a23b4195e1130fbedfbc22d1a2e74c4"
         }
       }
     },
@@ -28493,9 +29521,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:f63329a6a005fbe7220808cdcf773656509251d54e41f7d56ead20b093da599b"
+          "def_hash": "sha256:016be58fb1f5f116cef8f95f7605d9025ec0d89ca0460a1ebc3f977f72e57f75"
         }
       }
     },
@@ -29834,9 +30878,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:193eb1580ee0e04350b8a4f9cc91d1bdd6c51e04957c5417779174eee61cddb1"
+          "def_hash": "sha256:30eaecc86f0416bb06bf3f264a1562e8a43f4b2a204198dc5618e39264a0593d"
         }
       }
     },
@@ -30748,9 +31808,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "profile:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "profile:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:393e9b3a236e02703643fac95b0d331a473dbd94cd12ca1fc45aee4e90340aa6"
+          "def_hash": "sha256:8e54de089324fdcea3a7b2689e9b404add224339cc121cc93f2fd18028161ec4"
         }
       }
     },
@@ -30909,9 +31985,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:3e3b187de7af0f0c10502594148a78c3a219448a95f23e2e749b0339d285c661"
+          "def_hash": "sha256:7dcf86c971657cf41dc5f2f8784af3d9b83b8c7ebd38c34687b0022d73cd9d5f"
         }
       }
     },
@@ -31133,9 +32225,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:59fd4483c9db8b8fd134af720933b4693d71b218cdbc77e562c1420ee0f1b1f1"
+          "def_hash": "sha256:c21e48a86bedd8d38766821d7b5cd8c1c9fbd060323068bb693ad1300b060b8a"
         }
       }
     },
@@ -31268,9 +32376,25 @@
         "idempotentHint": false,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:4e776f26782663da8c7a3c9e3ef8693cea70a6703bdd48b21b91d083ea8fa7bd"
+          "def_hash": "sha256:a6655d780baa31b578bfdbfaa0f49f754abd30560d88ec67e3c4a8a126fc06e7"
         }
       }
     },
@@ -32705,9 +33829,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:9b1a06b30be6f9612d8b3c4234e9a28146d7e62e54880836f7b6d3576621736c"
+          "def_hash": "sha256:a3aeb8a9057b41b3b1bc9b4a0c0750cdeb37ef0a3759a21f99819eb3f2720a28"
         }
       }
     },
@@ -32849,9 +33989,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:77f63727394b4fac4810fcb647c9f8e01dc5d168fcc549f7066e2a4a85092f63"
+          "def_hash": "sha256:2677e6fa41d2ac4877edf8e197b884bff5f204ecc73e6b2d16c87946ec2477e7"
         }
       }
     },
@@ -32984,9 +34140,25 @@
         "idempotentHint": true,
         "openWorldHint": true
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:9369783b3d2115cb1d043f75c454df0f79b50e7a16b0fd36fb8ccf42cbcacc34"
+          "def_hash": "sha256:b06245d49a7c48804901514854c54ccf4e3ade59a3daff0cd3aff75911ef3526"
         }
       }
     },
@@ -33187,9 +34359,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:6c4db03440ffb0cdba61c7d9d766063d2096ba24e14f72a1653f4b6e6b160378"
+          "def_hash": "sha256:b362dd81c50f5d130a356152a808e9fe1d1148448d09ed99906020fdf712ee51"
         }
       }
     },
@@ -33263,9 +34451,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:9fe456dfd3df64fb97d8609d93695259e19f559e2b780b66ecf43c4fd3dc902b"
+          "def_hash": "sha256:25480cb370b9c79244902df7a865e305babc3286a035ff6a1b4a09dd6b4b33c2"
         }
       }
     },
@@ -33362,9 +34566,25 @@
         "idempotentHint": false,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:839afd6ff03159c97565ecff7472abefe8b1a584efebcc81b1d027017ac37b83"
+          "def_hash": "sha256:ec970b7a58888fbda87b98391a7af4301983a127862b90a8804c2cbd8e9bb146"
         }
       }
     },
@@ -34846,9 +36066,27 @@
         "idempotentHint": false,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "profile:read",
+            "profile:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "profile:read",
+              "profile:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:cbfbbbf74a6de161b54e45bbf01fb536bceb3a3788a4a377ee32ae21b1148c8c"
+          "def_hash": "sha256:828917304f22757c6c06261434055020fe5e0f80b9871f0b195d03c6a010bd30"
         }
       }
     },
@@ -34906,9 +36144,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:a093686a57f7ed83882d9d14669e8965d93f70e5f72248666785922fcacf76fb"
+          "def_hash": "sha256:ff3d0fbf40c4fd62b841346b1a652caac17fab1dee98c98d8a0949defb21dd22"
         }
       }
     },
@@ -35175,9 +36429,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "profile:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "profile:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:58ceeaa438099884b3ee8c4db1bb5d07d988a82055d3b048f62b2fc104f5b71d"
+          "def_hash": "sha256:26fdc9413bd64aa98cc0c2ec1e33e3065a1275f24b2e8d9d67ed007b4811f9c9"
         }
       }
     },
@@ -35324,9 +36594,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:1d9571cc1fd6a385d399841530c5df0382c56ec189c027abf9b08ef867d665ba"
+          "def_hash": "sha256:170aeb3dbc29a42fa7c980439744dd184986e54728cbad1d1237adaf8a50fae1"
         }
       }
     },
@@ -35674,9 +36960,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:f4f0e7b21c10dea0e4efb3d9dfd300c0cfde6bfae449eaae144c077767314081"
+          "def_hash": "sha256:ca92aab2492cea8c43cc8e69b693818c092c2b8fbcbb90bfdc4aa9fd8e860461"
         }
       }
     },
@@ -35812,9 +37114,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:0dd14e3bd299b60ca32ce510425af182226ff3af7f139e52353c5483573e74a6"
+          "def_hash": "sha256:5bbe8c3ead3a61ae73bea60fadaeecda46104ace2b226d5f053df31482ede271"
         }
       }
     },
@@ -35982,9 +37300,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:5984fe7710a5f7a8e47cb10984597e2567ec5d0a356b91c96e54ff5a2e68cad6"
+          "def_hash": "sha256:32918b43fdf96bf6e73125d91d9dbd29740b7aeb0ec12ac15121d208de056571"
         }
       }
     },
@@ -36132,9 +37466,25 @@
       "execution": {
         "taskSupport": "optional"
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:bdc9bd9118da80f89451937717b19f5b66331012bb39a4c3788d491e65025f4a"
+          "def_hash": "sha256:554e70449a3e0e5fd9e777655f75260abf8ed55e97e9f98f08884ced3664edce"
         }
       }
     },
@@ -36372,9 +37722,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:62857a3e16948d5a88923ef1f05d17571c7695d7ac46d6f14c38ce72de41fffa"
+          "def_hash": "sha256:0c47daa1f67a2ca524e9d2e9bfd37038600ac92ceda162b422ef4d1f98d490dc"
         }
       }
     },
@@ -36432,9 +37798,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "profile:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "profile:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:6e1213b4558e49593cc6029977a9a5a8a186cee63c2f14e8a53d29ecf9c94eea"
+          "def_hash": "sha256:20651d27466160243bbb3fe591d94c722f002bfd9fe7cf04af0362d8685207fb"
         }
       }
     },
@@ -36654,9 +38036,25 @@
         "idempotentHint": true,
         "openWorldHint": true
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:0f0ba38aebf6548fe0640c85def8de0f322a8ddf7bfbb240c071ee74e3bfa2fe"
+          "def_hash": "sha256:d794e8a00add79b9527e9ecde1e067225e55a7a035a9c2dd98791a9988801375"
         }
       }
     },
@@ -36750,9 +38148,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:read"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:read"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:bd62d9021f7aee86d02d71b19b91aa82ad67775b04f3cc0d8d9304e709419ee0"
+          "def_hash": "sha256:cf55da54ce62fc9a009e4fd2a26359f90b69476f785dafa034ead55c60a104f0"
         }
       }
     },
@@ -36875,9 +38289,25 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:write"
+          ]
+        }
+      ],
       "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "fitness:write"
+            ]
+          }
+        ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:7a2d9392e8b415423aa93f1ec7fcd57ec0d3227c7fbe3812c7d64bcdc9899ee3"
+          "def_hash": "sha256:739d6bbfc9eba98cc2c545eaa8181d5b9a55a9d1022c06b5ac4e76c7fe4c1fe8"
         }
       }
     }

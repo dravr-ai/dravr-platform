@@ -27,7 +27,6 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use dravr_tronc::mcp::auth::{AuthError, AuthHook};
-use dravr_tronc::mcp::canonical::to_canonical_value;
 use dravr_tronc::mcp::host::{CallToolOutcome, ToolDispatcher};
 use dravr_tronc::mcp::modern::meta_keys;
 use dravr_tronc::mcp::protocol::JsonRpcRequest;
@@ -39,7 +38,7 @@ use dravr_tronc::mcp::server::{InstructionsSource, McpServer};
 use dravr_tronc::mcp::tasks::{
     TaskError, TaskManager, TaskOptions, TaskOwner, TaskRun, TaskStatus,
 };
-use dravr_tronc::mcp::tool::{ToolCapabilities, ToolContext, ToolRegistry};
+use dravr_tronc::mcp::tool::{ToolContext, ToolRegistry};
 use pierre_auth::auth::AuthResult;
 use pierre_auth::config::www_authenticate_challenge;
 use pierre_auth::oauth2_server::first_party::names_third_party;
@@ -59,9 +58,7 @@ use pierre_providers::ai_scope;
 use pierre_tool_runtime::context::{AuthMethod, SUPPORT_SESSION};
 use pierre_tool_runtime::deployment_tools;
 use pierre_tool_runtime::protocol::executor::agent_write::offered_package;
-use pierre_tool_runtime::protocol::provider_offer::accept_no_provider_answer;
 use pierre_tool_runtime::protocol::{record_refused_admin_call, RefusedAdminCall};
-use pierre_tool_runtime::registry::ToolRegistry as RuntimeToolRegistry;
 use pierre_tool_runtime::runtime::ToolRuntime;
 use pierre_tool_runtime::scopes::missing_scope;
 use pierre_tool_runtime::support_session::{CALLER_CREDENTIAL, END_TOOL};
@@ -88,11 +85,14 @@ mod agent_write_challenge;
 mod auth_challenge;
 /// The handler for the methods the engine leaves open: `resources/*` and `prompts/*`
 mod method_handler;
+/// The definition `tools/list` publishes for a tool, its `securitySchemes` included
+mod published;
 /// An admin's support session through their assistant, as `/mcp` serves it (carnet#1511)
 mod support;
 
 use auth_challenge::{auth_refusal, insufficient_scope_challenge};
 pub use method_handler::PierreMethodHandler;
+pub(crate) use published::published_tool;
 
 /// Supported MCP protocol revisions advertised by the platform server, in
 /// preference order.
@@ -168,49 +168,6 @@ fn build_context(
     }
 
     ctx
-}
-
-/// Convert a typed [`ToolSchema`] into the engine's raw-JSON [`Tool`] definition.
-///
-/// The SEP-2663 task-support declaration rides along from the tool's own
-/// `definition()` — the same declaration the dispatcher's handle path reads back
-/// off the registry — so the advertisement and the behaviour cannot drift.
-fn schema_to_tool(schema: ToolSchema) -> Tool {
-    // Canonical so the catalog is byte-identical across replicas: the schema's
-    // `properties` is a HashMap and serde_json runs with preserve_order, so an
-    // unsorted render reshuffles on every request.
-    let mut tool = Tool::new(
-        schema.name,
-        schema.description,
-        to_canonical_value(&schema.input_schema),
-    );
-    tool.annotations = schema.annotations;
-    // Canonical for the same reason as the input schema: two replicas must
-    // answer `tools/list` with the same bytes.
-    tool.output_schema = schema.output_schema.as_ref().map(to_canonical_value);
-    tool.execution = schema.execution;
-    tool
-}
-
-/// The definition `tools/list` publishes for `schema`: the engine's [`Tool`],
-/// with a tool that needs a provider declaring the no-provider answer it may
-/// give instead of its declared output.
-///
-/// The one place a listed definition is shaped, so the hash a client pins
-/// (`Tool::def_hash`) and the one the catalog records are taken over the same
-/// definition (carnet#1543).
-pub(crate) fn published_tool(registry: &RuntimeToolRegistry, schema: ToolSchema) -> Tool {
-    let answers_no_provider = registry.get(&schema.name).is_some_and(|tool| {
-        tool.capabilities()
-            .contains(ToolCapabilities::REQUIRES_PROVIDER)
-    });
-    let mut tool = schema_to_tool(schema);
-    if answers_no_provider {
-        tool.output_schema = tool
-            .output_schema
-            .map(|declared| to_canonical_value(&accept_no_provider_answer(declared)));
-    }
-    tool
 }
 
 /// Resolves the instructions advertised in `initialize` from the prompt

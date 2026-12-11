@@ -411,6 +411,12 @@ pub struct OAuth2ServerConfig {
     /// Where Dravr's own web and mobile apps may receive their authorization
     /// code: the web app's origins (`FRONTEND_URL`, then the issuer).
     pub first_party_redirects: FirstPartyRedirects,
+    /// The domain-verification token `OpenAI` issues for a `ChatGPT` app, served
+    /// verbatim at `/.well-known/openai-apps-challenge`, from
+    /// `OPENAI_APPS_CHALLENGE_TOKEN`, trimmed. `None` when unset, blank or the
+    /// unset-secret placeholder, which answers that path 404. A public value:
+    /// `OpenAI` fetches it to confirm the app's submitter controls the domain.
+    pub openai_apps_challenge: Option<String>,
 }
 
 impl Default for OAuth2ServerConfig {
@@ -430,6 +436,7 @@ impl Default for OAuth2ServerConfig {
             first_party_redirects: FirstPartyRedirects {
                 web_origins: vec!["http://localhost:8081".to_owned()],
             },
+            openai_apps_challenge: None,
         }
     }
 }
@@ -650,6 +657,7 @@ impl OAuth2ServerConfig {
             apple_sign_in: AppleSignInConfig::from_env().map(Box::new),
             passkeys: None,
             first_party_redirects,
+            openai_apps_challenge: credential_env("OPENAI_APPS_CHALLENGE_TOKEN"),
         }
     }
 }

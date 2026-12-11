@@ -260,3 +260,108 @@ async fn the_authorization_server_advertises_what_a_marketplace_client_reads() {
         "{discovery}"
     );
 }
+
+#[tokio::test]
+async fn the_openai_apps_challenge_is_the_configured_token_as_plain_text() {
+    let unset = resources_with(path_bearing()).await;
+    let missing = get_via(&unset, "/.well-known/openai-apps-challenge", MCP_HOST).await;
+    assert_eq!(
+        missing.status(),
+        404,
+        "no token configured, nothing to verify"
+    );
+
+    let configured = resources_with(OAuth2ServerConfig {
+        openai_apps_challenge: Some("challenge-token-123".to_owned()),
+        ..path_bearing()
+    })
+    .await;
+    let served = get_via(&configured, "/.well-known/openai-apps-challenge", MCP_HOST).await;
+    assert_eq!(served.status(), 200, "a configured token is served");
+    assert!(
+        served
+            .header("content-type")
+            .is_some_and(|value| value.starts_with("text/plain")),
+        "OpenAI reads the token as plain text, never JSON"
+    );
+    assert_eq!(
+        served.text(),
+        "challenge-token-123",
+        "the exact token, nothing else"
+    );
+}
+
+#[tokio::test]
+async fn every_listed_tool_declares_oauth2_with_the_scopes_its_call_requires() {
+    let resources = resources_with(path_bearing()).await;
+    let (user, _session) = create_test_tenant(&resources, "security-schemes@example.test")
+        .await
+        .unwrap();
+    let tenant = resources
+        .common
+        .repos
+        .tenants
+        .list_for_user(user.id)
+        .await
+        .unwrap()
+        .first()
+        .map(|tenant| tenant.id.to_string());
+    let scopes = [
+        "fitness:read",
+        "fitness:write",
+        "profile:read",
+        "profile:write",
+    ]
+    .map(str::to_owned);
+    let token = resources
+        .auth
+        .auth_manager
+        .generate_oauth_access_token(
+            &resources.auth.jwks_manager,
+            &DelegatedGrant {
+                client_id: "mcp_client_test",
+                scopes: &scopes,
+                audience: Some(MCP_RESOURCE),
+            },
+            &user.id,
+            tenant,
+        )
+        .unwrap();
+
+    let listed: Value = tools_list(&resources, Some(&token)).await.json();
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty(), "{listed}");
+    for tool in tools {
+        let schemes = &tool["_meta"]["securitySchemes"];
+        let declared = schemes
+            .as_array()
+            .unwrap_or_else(|| panic!("{} declares no securitySchemes: {tool}", tool["name"]));
+        assert_eq!(
+            declared.len(),
+            1,
+            "/mcp needs a bearer token, so oauth2 alone, never noauth: {tool}"
+        );
+        assert_eq!(declared[0]["type"], "oauth2", "{tool}");
+        assert!(declared[0]["scopes"].is_array(), "{tool}");
+        assert_eq!(
+            &tool["securitySchemes"], schemes,
+            "the top-level declaration and its _meta mirror are one value: {tool}"
+        );
+    }
+    let named = |name: &str| {
+        tools
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is listed"))
+    };
+    assert_eq!(
+        named("get_activities")["_meta"]["securitySchemes"][0]["scopes"],
+        json!(["fitness:read"]),
+        "a read declares the read scope its call is checked against"
+    );
+    assert_eq!(
+        named("get_athlete")["_meta"]["securitySchemes"][0]["scopes"],
+        json!(["profile:read"]),
+        "a profile read declares the profile scope"
+    );
+}
