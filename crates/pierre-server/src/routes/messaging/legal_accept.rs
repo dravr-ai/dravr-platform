@@ -17,11 +17,16 @@
 //! records the agreement from `messaging_page`, surface `messaging`, in the
 //! athlete's language. The page sends no `Referer`, so the token in its URL
 //! does not follow the athlete to the Terms or the Privacy Policy.
+//!
+//! Both read the account's status first, as every admission does: a pending
+//! or suspended account is told its status in the words its chat uses, and is
+//! neither offered the box nor recorded as agreeing.
 
 use std::sync::Arc;
 
 use axum::extract::{Form, Query, State};
 use axum::response::{Html, IntoResponse, Response};
+use pierre_auth::user_status::enforce_user_status;
 use pierre_contremaitre::hosted_strings::{
     KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_ERROR_LINK_ALREADY_OPENED,
     KEY_HOSTED_ERROR_MISSING_TOKEN, KEY_HOSTED_LEGAL_ACCEPT_INTRO, KEY_HOSTED_LEGAL_ACCEPT_LABEL,
@@ -42,6 +47,7 @@ use pierre_core::models::{
 };
 use pierre_middleware::provider_link_token::{verify_legal_accept_link_token, LEGAL_ACCEPT_PATH};
 use pierre_services::legal_acceptance::record_legal_acceptance;
+use pierre_services::user_status_gate::admission_refusal_key;
 use serde::Deserialize;
 use tracing::{error, info, warn};
 use uuid::Uuid;
@@ -98,12 +104,9 @@ pub(super) async fn legal_accept_page(
             &PageState::Error(KEY_HOSTED_ERROR_MISSING_TOKEN),
         );
     };
-    let Some(user) = token_account(&resources, &token).await else {
-        return render(
-            strings,
-            None,
-            &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK),
-        );
+    let user = match token_account(&resources, &token).await {
+        Ok(user) => user,
+        Err((locale, key)) => return render(strings, locale.as_deref(), &PageState::Error(key)),
     };
     let locale = Some(user.locale.as_str());
     match resources
@@ -141,12 +144,9 @@ pub(super) async fn legal_accept_submit(
     Form(form): Form<LegalAcceptForm>,
 ) -> Response {
     let strings = &resources.mcp.messaging_strings_registry;
-    let Some(user) = token_account(&resources, &form.token).await else {
-        return render(
-            strings,
-            None,
-            &PageState::Error(KEY_HOSTED_ERROR_INVALID_LINK),
-        );
+    let user = match token_account(&resources, &form.token).await {
+        Ok(user) => user,
+        Err((locale, key)) => return render(strings, locale.as_deref(), &PageState::Error(key)),
     };
     let locale = user.locale.clone();
     let repos = &resources.common.repos;
@@ -233,16 +233,32 @@ async fn record_from_page(
     }
 }
 
-/// The account a valid Terms link-token names; `None` for a token that does
-/// not verify or an account that is gone.
-async fn token_account(resources: &ServerContext, token: &str) -> Option<User> {
-    let claims = verify_legal_accept_link_token(token, &resources.auth.admin_jwt_secret)
-        .map_err(|e| warn!("Terms link refused: {e}"))
-        .ok()?;
-    let user_id = Uuid::parse_str(&claims.sub)
-        .map_err(|e| warn!("Terms link names no account id: {e}"))
-        .ok()?;
-    resources
+/// Why the page does not serve a Terms link: the account's language when
+/// one was read, and the catalogue key of what the page says instead.
+type Refusal = (Option<String>, &'static str);
+
+/// The account a valid Terms link-token names, when it may accept.
+///
+/// Its status is read before anything is offered or recorded, as every
+/// admission reads it before the Terms ([`enforce_user_status`]): a pending
+/// or suspended account is told so in the words its chat uses, and the page
+/// neither shows the box nor records an agreement for it.
+///
+/// # Errors
+/// An invalid link for a token that does not verify or an account that is
+/// gone, the status refusal for one that is pending or suspended.
+async fn token_account(resources: &ServerContext, token: &str) -> Result<User, Refusal> {
+    let invalid: Refusal = (None, KEY_HOSTED_ERROR_INVALID_LINK);
+    let claims =
+        verify_legal_accept_link_token(token, &resources.auth.admin_jwt_secret).map_err(|e| {
+            warn!("Terms link refused: {e}");
+            invalid.clone()
+        })?;
+    let user_id = Uuid::parse_str(&claims.sub).map_err(|e| {
+        warn!("Terms link names no account id: {e}");
+        invalid.clone()
+    })?;
+    let user = resources
         .common
         .repos
         .users
@@ -251,6 +267,13 @@ async fn token_account(resources: &ServerContext, token: &str) -> Option<User> {
         .map_err(|e| error!(user_id = %user_id, "Terms page could not read the account: {e}"))
         .ok()
         .flatten()
+        .ok_or(invalid)?;
+    if let Err(e) = enforce_user_status(user.user_status) {
+        warn!(user_id = %user_id, status = ?user.user_status, "Terms page refused: the account is not active");
+        let key = admission_refusal_key(e.code).unwrap_or(KEY_HOSTED_ERROR_INVALID_LINK);
+        return Err((Some(user.locale), key));
+    }
+    Ok(user)
 }
 
 /// Spend the link: its `jti`, once.

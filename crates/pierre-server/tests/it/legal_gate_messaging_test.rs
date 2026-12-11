@@ -24,6 +24,7 @@ mod legal_gate_messaging_tests {
     use std::time::Duration;
 
     use axum::http::StatusCode;
+    use dravr_tronc::dates::Timestamp;
     use pierre_contremaitre::hosted_strings::{
         KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_LEGAL_ACCEPT_REQUIRED,
     };
@@ -31,13 +32,17 @@ mod legal_gate_messaging_tests {
         KEY_HOSTED_LEGAL_ACCEPT_DONE_TITLE, KEY_LEGAL_CARD_BUTTON, KEY_LEGAL_CARD_GROUP,
         KEY_LEGAL_CARD_TITLE,
     };
+    use pierre_contremaitre::messaging_strings::{KEY_ACCOUNT_PENDING, KEY_ACCOUNT_SUSPENDED};
     use pierre_core::constants::legal::{PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION};
+    use pierre_core::errors::ErrorCode;
     use pierre_core::html::escape_html_attribute;
     use pierre_core::models::groups::{GroupRespondMode, GroupRole};
     use pierre_core::models::messaging::{MessageContent, OutgoingMessage};
     use pierre_core::models::{LegalAcceptanceSource, LegalAcceptanceSurface};
+    use pierre_core::models::{LegalRequirement, UserStatus};
     use pierre_database::backends::{CreateChannelLinkParams, MessagingRepository};
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
+    use pierre_middleware::auth::McpAuthMiddleware;
     use pierre_middleware::provider_link_token::{mint_legal_accept_link_token, LEGAL_ACCEPT_PATH};
     use serial_test::serial;
     use tokio::time::sleep;
@@ -47,7 +52,9 @@ mod legal_gate_messaging_tests {
     use crate::helpers::axum_test::AxumTestRequest;
     use crate::helpers::command_e2e::{CommandE2e, Member, RoomE2e, RouterLlm};
     use crate::legal_acceptance_test::{current_receipt, receipts};
-    use crate::legal_gate::owing_athlete;
+    use crate::legal_gate::{
+        accept_url, accepting_athlete, owing_athlete, NOTICE_OPEN, NOTICE_OVER,
+    };
 
     async fn start() -> Arc<CommandE2e> {
         let llm = RouterLlm::new();
@@ -371,6 +378,116 @@ mod legal_gate_messaging_tests {
         assert!(
             !html.contains(r#"name="legal_accept""#),
             "bug: an invalid link showed the box: {html}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn a_suspended_or_pending_account_is_told_its_status_and_records_nothing() {
+        let e2e = start().await;
+        for (index, (status, key)) in [
+            (UserStatus::Suspended, KEY_ACCOUNT_SUSPENDED),
+            (UserStatus::Pending, KEY_ACCOUNT_PENDING),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let member = owing_member(&e2e, &format!("9101{index}")).await;
+            e2e.resources
+                .common
+                .repos
+                .users
+                .update_status(member.user_id, status, None)
+                .await
+                .unwrap();
+            let token = token_for(&e2e, &member);
+
+            let (status_code, html) = page(&e2e, &token).await;
+            assert_eq!(
+                status_code,
+                StatusCode::OK,
+                "bug: the {status:?} page failed"
+            );
+            assert!(
+                html.contains(&on_page(&e2e, key)),
+                "bug: a {status:?} account is told its status: {html}"
+            );
+            assert!(
+                !html.contains(r#"name="legal_accept""#),
+                "bug: a {status:?} account was offered the box: {html}"
+            );
+
+            let (_, html) = agree(&e2e, &token, true).await;
+            assert!(
+                html.contains(&on_page(&e2e, key)),
+                "bug: a {status:?} account's agreement is answered with its status: {html}"
+            );
+            assert!(
+                receipts(&e2e.resources, member.user_id).await.is_empty(),
+                "bug: a {status:?} account's agreement was recorded"
+            );
+        }
+    }
+
+    /// The middleware the server builds, holding accounts to `required`.
+    fn gate_under(e2e: &CommandE2e, required: LegalRequirement) -> McpAuthMiddleware {
+        McpAuthMiddleware::new(
+            (*e2e.resources.auth.auth_manager).clone(),
+            Arc::clone(&e2e.resources.common.repos),
+            Arc::clone(&e2e.resources.auth.jwks_manager),
+            accept_url(&e2e.resources),
+        )
+        .with_legal_requirement(required)
+    }
+
+    /// An account that owes the new Terms inside their notice window still
+    /// holds an acceptance in force: its channel link admits its turn. Only
+    /// once the notice runs out is it refused for the Terms.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn an_account_owing_inside_the_notice_window_keeps_its_chat_turn() {
+        let e2e = start().await;
+        // Accepted the versions in force today, which the bump makes the
+        // previous pair.
+        let athlete = accepting_athlete(&e2e.resources, "messaging-window").await;
+        let db: &dyn MessagingRepository = &*e2e.resources.common.repos.messaging;
+        db.create_channel_link(&CreateChannelLinkParams {
+            id: &Uuid::new_v4().to_string(),
+            tenant_id: e2e.bot_tenant,
+            user_id: &athlete.user.id.to_string(),
+            channel_type: "telegram",
+            channel_user_id: "91020",
+            display_name: Some("Window Member"),
+        })
+        .await
+        .unwrap();
+
+        let open = e2e
+            .resources
+            .common
+            .repos
+            .legal_acceptances
+            .legal_status_under(athlete.user.id, NOTICE_OPEN, Timestamp::now())
+            .await
+            .unwrap();
+        assert!(
+            open.outstanding && !open.blocking,
+            "test setup: inside the notice the account owes but is not blocked: {open:?}"
+        );
+        let admitted = gate_under(&e2e, NOTICE_OPEN)
+            .authenticate_channel(e2e.bot_tenant, "telegram", "91020")
+            .await
+            .expect("bug: inside the notice window the chat turn is admitted");
+        assert_eq!(admitted.user_id, athlete.user.id);
+
+        let refused = gate_under(&e2e, NOTICE_OVER)
+            .authenticate_channel(e2e.bot_tenant, "telegram", "91020")
+            .await
+            .expect_err("past the notice the chat turn is refused");
+        assert_eq!(
+            refused.code,
+            ErrorCode::LegalAcceptanceRequired,
+            "bug: past the notice the turn is refused for the Terms: {refused}"
         );
     }
 }
