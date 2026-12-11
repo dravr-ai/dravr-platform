@@ -104,6 +104,14 @@ alert.provider_sign_in_rejected.extract = "method_used"
 alert.provider_sign_in_rejected.extract = "account"
 alert.provider_sign_in_rejected.extract = "routes_checked"
 
+# The Garmin sign-in canary's verdict line (crates/pierre-cli/src/canary.rs,
+# CanaryVerdict::to_json), printed on stdout by the scheduled job; the alert
+# reads these fields to say which provider stopped the login and why.
+alert.sciotte_login_canary_failed.extract = "provider"
+alert.sciotte_login_canary_failed.extract = "verdict"
+alert.sciotte_login_canary_failed.extract = "reason"
+alert.sciotte_login_canary_failed.extract = "detail"
+
 # Google's own request logs of a URL that carries a bearer secret, dropped by
 # the _Default sink (crates/pierre-middleware/src/redaction.rs holds the list
 # of secret-bearing URLs every exclusion answers to). Each exclusion is scoped

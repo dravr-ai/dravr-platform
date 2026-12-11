@@ -17,6 +17,7 @@
 
 use dravr_sciotte::client::{ClientError, SciotteClient, StatusCode};
 use dravr_sciotte::wire::{LoginMethod, LoginOutcome, SESSION_EXPIRED};
+use pierre_core::errors::AppError;
 use serde_json::{json, Value};
 use tracing::warn;
 
@@ -59,14 +60,25 @@ pub enum CanaryVerdict {
         /// The service's or the provider's own words, when there were any.
         detail: String,
     },
-    /// The service could not be asked: nothing is known about the provider.
+    /// The service could not be asked, or the job is not configured to ask
+    /// it: nothing is known about the provider.
     Infra {
-        /// What went wrong reaching the service.
+        /// What went wrong reaching or configuring the service.
         detail: String,
     },
 }
 
 impl CanaryVerdict {
+    /// The verdict of a job that could not start (`why` is its
+    /// configuration error): it still prints a line, so the alert that reads
+    /// the verdict sees a run that never asked the provider.
+    #[must_use]
+    pub fn unconfigured(why: &AppError) -> Self {
+        Self::Infra {
+            detail: why.message.clone(),
+        }
+    }
+
     /// The verdict as the one JSON line the canary prints.
     #[must_use]
     pub fn to_json(&self, provider: &str) -> Value {
@@ -169,6 +181,56 @@ fn classify(result: Result<LoginOutcome, ClientError>) -> CanaryVerdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pierre_test_support::monitoring_contract;
+
+    /// The deployment's Garmin canary alert reads the verdict line's fields
+    /// by name (the monitoring contract lists them, dravr-chantier holds the
+    /// terraform to it): a refused login carries every one, and a run that
+    /// never asked the provider every one but the provider's reason.
+    #[test]
+    fn a_failing_verdict_carries_every_field_the_alert_reads() {
+        let fields = monitoring_contract::values("alert.sciotte_login_canary_failed.extract");
+        assert!(!fields.is_empty(), "the contract lists the alert's fields");
+        let fail = CanaryVerdict::Fail {
+            reason: FailReason::Captcha,
+            detail: "captcha in front of the sign-in".to_owned(),
+        }
+        .to_json("garmin");
+        for field in &fields {
+            assert!(
+                fail.get(*field).is_some_and(|v| !v.is_null()),
+                "a refused login's verdict line lacks `{field}` the alert reads: {fail}"
+            );
+        }
+        let infra = CanaryVerdict::Infra {
+            detail: "no response".to_owned(),
+        }
+        .to_json("garmin");
+        for field in fields.iter().filter(|f| **f != "reason") {
+            assert!(
+                infra.get(*field).is_some_and(|v| !v.is_null()),
+                "an unreachable service's verdict line lacks `{field}` the alert reads: {infra}"
+            );
+        }
+        assert!(
+            infra.get("reason").is_none(),
+            "a run that never asked the provider names no provider reason: {infra}"
+        );
+    }
+
+    /// A job missing its account or its service still prints its verdict,
+    /// naming what it lacks, so the alert sees a run that never asked.
+    #[test]
+    fn a_job_that_cannot_start_prints_an_infra_verdict_naming_why() {
+        let why = AppError::config("SCIOTTE_CANARY_EMAIL is not set");
+        assert_eq!(
+            CanaryVerdict::unconfigured(&why).to_json("garmin"),
+            json!({
+                "provider": "garmin", "verdict": "infra",
+                "detail": "SCIOTTE_CANARY_EMAIL is not set"
+            })
+        );
+    }
 
     #[test]
     fn the_verdict_line_names_the_provider_the_verdict_and_its_reason() {

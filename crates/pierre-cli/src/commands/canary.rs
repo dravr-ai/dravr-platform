@@ -11,9 +11,11 @@
 //! (Secret Manager), never from arguments, and the service from
 //! `DRAVR_SCIOTTE_REMOTE_URL` / `DRAVR_SCIOTTE_AUDIENCE`, which the job points
 //! at the service athletes sign in through (the sign-in service once the API's
-//! `DRAVR_SCIOTTE_LOGIN_URL` splits sign-ins off, carnet#1504). A login
-//! the provider stopped logs at ERROR and fails the job, which is what the
-//! `dravr-mcp-server-job-failures` alert counts.
+//! `DRAVR_SCIOTTE_LOGIN_URL` splits sign-ins off, carnet#1504). Every run
+//! prints one JSON verdict line, a misconfigured job's included, and the
+//! deployment's Garmin canary alert reads that line's fields
+//! (`alert.sciotte_login_canary_failed.extract` in the monitoring contract)
+//! to say which provider stopped the login and why.
 
 use std::env;
 
@@ -54,15 +56,29 @@ pub(crate) async fn dispatch(action: CanaryCommand) -> AppResult<()> {
 }
 
 async fn sciotte_login(provider: &str) -> AppResult<()> {
-    let email = required_env(EMAIL_ENV)?;
-    let password = required_env(PASSWORD_ENV)?;
-    let client = SciotteClient::require_from_env()
-        .map_err(|e| AppError::config(format!("session-read service is not configured: {e}")))?;
-
+    let (email, password, client) = match configured() {
+        Ok(configured) => configured,
+        // A job that cannot start still prints its verdict: the alert reads
+        // that line, and a run that printed nothing would pass in silence.
+        // The job then fails with its own configuration error.
+        Err(e) => {
+            println!("{}", CanaryVerdict::unconfigured(&e).to_json(provider));
+            return Err(e);
+        }
+    };
     info!(provider, account = %mask_email(&email), "Starting the credential-login canary");
     let verdict = run_login_canary(&client, provider, &email, &password).await;
     println!("{}", verdict.to_json(provider));
     report(provider, verdict)
+}
+
+/// The canary account and the service the job signs it in through.
+fn configured() -> AppResult<(String, String, SciotteClient)> {
+    let email = required_env(EMAIL_ENV)?;
+    let password = required_env(PASSWORD_ENV)?;
+    let client = SciotteClient::require_from_env()
+        .map_err(|e| AppError::config(format!("session-read service is not configured: {e}")))?;
+    Ok((email, password, client))
 }
 
 /// Log the verdict and turn a stopped or unasked login into the job's failure.
