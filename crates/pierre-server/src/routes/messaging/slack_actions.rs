@@ -495,8 +495,9 @@ fn is_direct_message(channel_id: &str) -> bool {
     channel_id.starts_with('D')
 }
 
-/// The reply a Slack tap refused because its account owes the Terms gets,
-/// built as a refused typed turn's is ([`build_auth_denial_reply`]): in a
+/// The reply to a Slack tap refused because its account owes the Terms.
+///
+/// Built as a refused typed turn's is ([`build_auth_denial_reply`]): in a
 /// direct message, the card linking to the hosted accept page; in a
 /// channel, the line asking the athlete to message the bot directly
 /// (carnet#1081). Addressed to the chat `channel_id` the tap came from, and
