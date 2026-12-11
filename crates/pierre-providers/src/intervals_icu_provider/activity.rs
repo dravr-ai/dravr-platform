@@ -15,12 +15,10 @@ use dravr_tronc::dates::{CivilDateTime, Timestamp};
 use serde::Deserialize;
 
 use super::QUERY_DATETIME_FORMAT;
-use crate::intervals_icu_calendar::event_sport;
+use crate::intervals_icu_calendar::sport_of_type;
 use crate::intervals_icu_self_report::{feel_from_icu, rpe_from_icu};
 use crate::intervals_icu_source::upstream_source;
-use crate::models::{
-    Activity, ActivityBuilder, ActivityComment, CalendarKey, SportType, TimeSeriesData,
-};
+use crate::models::{Activity, ActivityBuilder, ActivityComment, CalendarKey, TimeSeriesData};
 
 /// Intervals.icu activity payload shape (subset we map to `Activity`).
 ///
@@ -122,30 +120,31 @@ pub(super) struct IntervalsIcuActivity {
 /// Garmin device model its attribution shows, whichever service relayed it
 /// (carnet#521).
 ///
+/// Its sport is read through the table a planned event's is
+/// ([`sport_of_type`], carnet#2070): intervals.icu names both from one
+/// vocabulary, so a `Crossfit` activity is the sport of a `Crossfit` session
+/// planned beside it, and a Dravr record reads back as the sport it was
+/// written as.
+///
 /// An activity Dravr wrote to record a planned session as done
 /// ([`dravr_statement`]) is a statement, not a recording: it starts at UTC
 /// midnight of the day its wall clock names, the start every row read
 /// date-only carries, so the day it was stated for holds wherever the athlete
-/// lives; it is the sport Dravr wrote it as ([`event_sport`]); and its key
-/// stands as its `source`. `merge_duplicates` then reads it as a copy of the
-/// same day's recording of that sport, which stays the session.
+/// lives; and its key stands as its `source`. `merge_duplicates` then reads it
+/// as a copy of the same day's recording of that sport, which stays the
+/// session.
 pub(super) fn map_activity(
     raw: IntervalsIcuActivity,
     streams: Option<TimeSeriesData>,
     comments: Option<Vec<ActivityComment>>,
 ) -> Option<Activity> {
     let statement = dravr_statement(raw.external_id.as_deref());
-    let (start_date, sport) = if statement.is_some() {
-        (
-            stated_day(&raw.start_date_local)?,
-            event_sport(raw.activity_type.as_deref()),
-        )
+    let start_date = if statement.is_some() {
+        stated_day(&raw.start_date_local)?
     } else {
-        (
-            start_instant(&raw)?,
-            sport_for(raw.activity_type.as_deref()),
-        )
+        start_instant(&raw)?
     };
+    let sport = sport_of_type(raw.activity_type.as_deref());
     let name = raw
         .name
         .unwrap_or_else(|| format!("Intervals.icu {}", raw.id));
@@ -270,19 +269,6 @@ pub(crate) fn parse_local_dt(value: &str) -> Option<Timestamp> {
     })
 }
 
-fn sport_for(label: Option<&str>) -> SportType {
-    match label.unwrap_or("").to_ascii_lowercase().as_str() {
-        "ride" | "virtualride" | "ebikeride" | "cycling" => SportType::Ride,
-        "run" | "trailrun" | "virtualrun" | "running" => SportType::Run,
-        "swim" => SportType::Swim,
-        "walk" | "hike" => SportType::Walk,
-        "yoga" => SportType::Yoga,
-        "weighttraining" | "workout" => SportType::Workout,
-        other if !other.is_empty() => SportType::Other(other.to_owned()),
-        _ => SportType::Other("intervals_icu".to_owned()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use dravr_tronc::dates::Timestamp;
@@ -290,6 +276,7 @@ mod tests {
 
     use super::{map_activity, IntervalsIcuActivity};
     use crate::deduplication::{self, DedupConfig};
+    use crate::intervals_icu_calendar::sport_of_type;
     use crate::models::{Activity, ActivityBuilder, SportType};
 
     /// A 17:00 ride in Québec on 2026-09-20 (EDT, UTC−4) is 21:00 UTC.
@@ -300,6 +287,60 @@ mod tests {
     fn mapped(payload: Value) -> Activity {
         let raw: IntervalsIcuActivity = serde_json::from_value(payload).unwrap();
         map_activity(raw, None, None).unwrap()
+    }
+
+    /// A recording of intervals.icu type `kind` (`None` leaves it unstated).
+    fn recorded_as(kind: Option<&str>) -> SportType {
+        mapped(json!({
+            "id": "i7",
+            "type": kind,
+            "start_date": "2026-09-20T21:00:00Z",
+            "start_date_local": "2026-09-20T17:00:00",
+        }))
+        .sport_type()
+        .clone()
+    }
+
+    /// intervals.icu names an activity's sport and a planned event's from
+    /// one vocabulary: a `Crossfit` recording is the sport of the `Crossfit`
+    /// session planned beside it, an indoor ride a virtual ride (carnet#2070).
+    #[test]
+    fn an_activity_reads_its_type_as_a_planned_event_does() {
+        for (kind, sport) in [
+            ("Ride", SportType::Ride),
+            ("VirtualRide", SportType::VirtualRide),
+            ("EBikeRide", SportType::EbikeRide),
+            ("TrailRun", SportType::TrailRunning),
+            ("VirtualRun", SportType::VirtualRun),
+            ("Hike", SportType::Hike),
+            ("WeightTraining", SportType::StrengthTraining),
+            ("Crossfit", SportType::Crossfit),
+            ("Pilates", SportType::Pilates),
+            ("NordicSki", SportType::CrossCountrySkiing),
+        ] {
+            assert_eq!(
+                (recorded_as(Some(kind)), sport_of_type(Some(kind))),
+                (sport.clone(), sport),
+                "bug: an intervals.icu {kind} activity is not the sport of a {kind} event"
+            );
+        }
+    }
+
+    #[test]
+    fn a_label_outside_the_table_resolves_through_the_aliases_or_stays_itself() {
+        assert_eq!(
+            (
+                recorded_as(Some("cycling")),
+                recorded_as(Some("Velomobile")),
+                recorded_as(None),
+            ),
+            (
+                SportType::Ride,
+                SportType::Other("Velomobile".to_owned()),
+                SportType::Workout,
+            ),
+            "bug: an aliased label, an unknown one or no type read as the wrong sport"
+        );
     }
 
     #[test]

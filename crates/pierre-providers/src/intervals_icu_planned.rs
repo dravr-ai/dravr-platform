@@ -46,7 +46,7 @@ use serde_json::Value;
 use tracing::warn;
 
 use crate::constants::oauth::INTERVALS_ICU;
-use crate::intervals_icu_calendar::event_sport;
+use crate::intervals_icu_calendar::sport_of_type;
 use crate::models::{CalendarKey, PlannedWorkout, PlannedWorkoutBuilder, PushedEventPairing};
 
 /// The `fields` a pairing read asks `GET /activities` for: the activity's id
@@ -259,7 +259,7 @@ impl PlannedEvent {
             INTERVALS_ICU,
             self.id.to_string(),
             self.date,
-            event_sport(event.event_type.as_deref()),
+            sport_of_type(event.event_type.as_deref()),
             if self.hidden {
                 hidden_title(&title)
             } else {

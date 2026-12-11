@@ -44,7 +44,7 @@ use serde_json::Value;
 use tracing::warn;
 
 use crate::constants::units::METERS_PER_KM;
-use crate::intervals_icu_calendar::event_sport;
+use crate::intervals_icu_calendar::sport_of_type;
 use crate::intervals_icu_planned::lenient;
 use crate::models::{ProviderThreshold, ProviderThresholds, SportType};
 use dravr_cageux::models::sport_alias::{sport_family_head, sport_matches_family};
@@ -113,7 +113,7 @@ impl SportSettings {
             .types
             .iter()
             .flatten()
-            .map(|name| event_sport(Some(name)))
+            .map(|name| sport_of_type(Some(name)))
             .collect();
         let as_of = settings
             .updated

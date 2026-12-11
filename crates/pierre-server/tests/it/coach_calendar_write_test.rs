@@ -3112,6 +3112,35 @@ async fn a_recording_the_calendar_paired_with_another_session_that_day_leaves_th
 }
 
 #[tokio::test]
+async fn a_crossfit_class_the_calendar_holds_unpaired_is_never_recorded_a_second_time() {
+    // intervals.icu names an activity's sport as it names an event's: the
+    // class on the calendar is the CrossFit session's own (carnet#2070).
+    let w = World::new().await;
+    w.athlete("Alex Athlete", "i307", Some(json!("WRITE")), true)
+        .await;
+    let day = three_days_ago();
+    *w.api.events.lock().unwrap() = vec![crossfit_on(day)];
+    *w.api.pairing.lock().unwrap() = vec![calendar_activity("i780", "Crossfit", day, None, None)];
+
+    let (payload, refused) = w
+        .in_dm(
+            &RecordSessionDoneTool,
+            json!({ "athlete": "Alex", "event_id": "501", "date": day.to_string() }),
+        )
+        .await;
+    assert!(
+        refused,
+        "bug: a CrossFit class already on the calendar was recorded again: {payload}"
+    );
+    assert_eq!(reason(&payload), "activity_on_calendar", "bug: {payload}");
+    assert!(
+        writes(&w.api).is_empty(),
+        "bug: a refused record wrote to a calendar: {:?}",
+        w.api.hits()
+    );
+}
+
+#[tokio::test]
 async fn dravrs_record_of_another_session_that_day_leaves_this_one_free() {
     let w = World::new().await;
     w.athlete("Alex Athlete", "i306", Some(json!("WRITE")), true)

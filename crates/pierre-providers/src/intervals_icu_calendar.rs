@@ -1,5 +1,5 @@
 // ABOUTME: Intervals.icu calendar rendering — a PlannedSession into the EventEx body, steps into the workout text DSL
-// ABOUTME: Pure functions and wire shapes; the calendar-write methods call event_body, and event_sport reads an event type back
+// ABOUTME: Pure functions and wire shapes; the calendar-write methods call event_body, and sport_of_type reads an intervals.icu type back
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -16,6 +16,7 @@
 //! The DSL is parsed server-side on every write and cannot be disabled, which
 //! is why prose is escaped rather than trusted.
 
+use dravr_cageux::models::sport_alias::resolve_sport_type;
 use dravr_tronc::dates::CivilDate;
 use serde::Deserialize;
 use serde_json::json;
@@ -54,13 +55,17 @@ pub(crate) fn intervals_event_type(sport: &SportType) -> &'static str {
     }
 }
 
-/// The [`SportType`] an Intervals.icu event `type` names: the inverse of
+/// The [`SportType`] an Intervals.icu `type` names, on an activity or a
+/// planned event alike: intervals.icu names both from one vocabulary, so Dravr
+/// reads both through this one table (carnet#2070). It is the inverse of
 /// [`intervals_event_type`], so a session Dravr wrote reads back as the sport
-/// it was written for, then the shared activity-type vocabulary for any other
-/// type. An event that states no type is a generic workout, the type
-/// [`intervals_event_type`] writes for a sport it has no name for.
-pub(crate) fn event_sport(event_type: Option<&str>) -> SportType {
-    match event_type.map_or_default(str::trim) {
+/// it was written for. A type outside it reads through the shared activity
+/// vocabulary, then through cageux's alias table for a lowercase or aliased
+/// label ("cycling"), and stays its own label when neither knows it. A type
+/// left unstated is a generic workout, the type [`intervals_event_type`]
+/// writes for a sport it has no name for.
+pub(crate) fn sport_of_type(intervals_type: Option<&str>) -> SportType {
+    match intervals_type.map_or_default(str::trim) {
         "Ride" => SportType::Ride,
         "VirtualRide" => SportType::VirtualRide,
         "EBikeRide" => SportType::EbikeRide,
@@ -78,7 +83,12 @@ pub(crate) fn event_sport(event_type: Option<&str>) -> SportType {
         "NordicSki" => SportType::CrossCountrySkiing,
         "AlpineSki" => SportType::AlpineSkiing,
         "Workout" | "" => SportType::Workout,
-        other => SportType::from_provider_string(other, None),
+        other => match SportType::from_provider_string(other, None) {
+            SportType::Other(_) => {
+                resolve_sport_type(other).unwrap_or_else(|| SportType::Other(other.to_owned()))
+            }
+            known => known,
+        },
     }
 }
 
@@ -515,23 +525,40 @@ mod tests {
             SportType::Workout,
         ] {
             assert_eq!(
-                event_sport(Some(intervals_event_type(&sport))),
+                sport_of_type(Some(intervals_event_type(&sport))),
                 sport,
-                "{sport:?}"
+                "bug: {sport:?} written to intervals.icu reads back as another sport"
             );
         }
     }
 
     #[test]
     fn a_type_dravr_never_writes_reads_through_the_activity_vocabulary() {
-        assert_eq!(event_sport(Some("Canoeing")), SportType::Canoeing);
         assert_eq!(
-            event_sport(Some("Velomobile")),
-            SportType::Other("Velomobile".to_owned())
+            sport_of_type(Some("Canoeing")),
+            SportType::Canoeing,
+            "bug: a type the shared vocabulary knows did not read through it"
         );
-        assert_eq!(event_sport(Some(" Ride ")), SportType::Ride);
-        assert_eq!(event_sport(None), SportType::Workout);
-        assert_eq!(event_sport(Some("")), SportType::Workout);
+        assert_eq!(
+            sport_of_type(Some("Velomobile")),
+            SportType::Other("Velomobile".to_owned()),
+            "bug: a type no table knows must stay its own label"
+        );
+        assert_eq!(
+            sport_of_type(Some(" Ride ")),
+            SportType::Ride,
+            "bug: a padded type must read as its trimmed name"
+        );
+        assert_eq!(
+            sport_of_type(None),
+            SportType::Workout,
+            "bug: an unstated type must read as a generic workout"
+        );
+        assert_eq!(
+            sport_of_type(Some("")),
+            SportType::Workout,
+            "bug: an empty type must read as a generic workout"
+        );
     }
 
     fn titled(kind: PlannedSessionKind, credit_dravr: bool) -> PlannedSession {
