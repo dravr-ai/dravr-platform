@@ -45,10 +45,12 @@ pub const fn messaging_key_for_status(code: ErrorCode) -> Option<&'static str> {
     }
 }
 
-/// Resolve the catalogue key a hosted page shows an account the admission
-/// gate refused ([`pierre_auth::user_status::admit_account`]): a pending or
-/// suspended account in the words its chat is refused with, and one that
-/// owes the Terms in the words a group gets, which send the athlete to their
+/// Resolve the catalogue key a hosted page shows a refused account.
+///
+/// The refusal comes from the admission gate
+/// ([`pierre_auth::user_status::admit_account`]): a pending or suspended
+/// account reads the words its chat is refused with, and one that owes the
+/// Terms reads the words a group gets, which send the athlete to their
 /// direct message for the card (carnet#1081).
 ///
 /// A hosted page reached from a chat link shows these instead of acting for
