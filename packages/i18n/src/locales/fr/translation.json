@@ -6796,5 +6796,25 @@
       "needsActivePasskey": "Pour la retirer, il faut une clé d’accès dont le délai de 24 heures est écoulé.",
       "unsupported": "Ce navigateur ne peut pas utiliser de clé d’accès. Ouvre les Réglages dans un navigateur à jour sur ton téléphone ou ton ordinateur."
     }
+  },
+  "stepUps": {
+    "title": "En attente de ton approbation",
+    "hint": "Des applis ont demandé plus que ce que tu as permis. Approuve une demande avec ta clé d’accès et l’appli pourra réessayer sans se reconnecter. Une demande expire 15 minutes après la dernière tentative de l’appli.",
+    "readKind": "Veut consulter une seule fois tes dossiers de santé",
+    "writeKind": "Veut te proposer des données à vérifier",
+    "askedWith": "Demandé en utilisant {{tool}}",
+    "expires": "En attente jusqu’à {{time}}",
+    "review": "Examiner",
+    "working": "En attente de ton appareil…",
+    "approved": "Approuvé. {{name}} peut réessayer maintenant.",
+    "declined": "Demande refusée.",
+    "gone": "Cette demande n’est plus en attente. L’appli peut la refaire.",
+    "changed": "Cette demande a changé. Examine-la de nouveau.",
+    "notConfirmed": "Ta clé d’accès n’a pas confirmé. Réessaie.",
+    "noPasskey": "Pour approuver, il faut une clé d’accès. Ajoutes-en une sous Clés d’accès; une nouvelle clé peut approuver après 24 heures.",
+    "held": "Ta nouvelle clé d’accès pourra approuver à partir de {{time}}.",
+    "unsupported": "Ce navigateur ne prend pas en charge les clés d’accès. Ouvre Dravr dans un navigateur à jour sur ton téléphone ou ton ordinateur.",
+    "accountBlocked": "Ton compte ne peut pas approuver de demandes pour l’instant.",
+    "failed": "Ça n’a pas fonctionné. Réessaie."
   }
 }

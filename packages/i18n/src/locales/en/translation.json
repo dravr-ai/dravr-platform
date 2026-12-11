@@ -6796,5 +6796,25 @@
       "needsActivePasskey": "Removing it needs a passkey that is past its 24-hour hold.",
       "unsupported": "This browser cannot use passkeys. Open Settings in an up-to-date browser on your phone or computer."
     }
+  },
+  "stepUps": {
+    "title": "Waiting for your approval",
+    "hint": "Apps that asked for more than you allowed. Approve a request with your passkey and the app can try again without reconnecting. A request expires 15 minutes after the app last asked.",
+    "readKind": "Wants a one-off look at your health records",
+    "writeKind": "Wants to propose records for you to review",
+    "askedWith": "Asked while using {{tool}}",
+    "expires": "Waits until {{time}}",
+    "review": "Review",
+    "working": "Waiting for your device…",
+    "approved": "Approved. {{name}} can try again now.",
+    "declined": "Request declined.",
+    "gone": "This request is no longer waiting. The app can ask again.",
+    "changed": "This request changed. Review it again.",
+    "notConfirmed": "Your passkey did not confirm this. Try again.",
+    "noPasskey": "Approving needs a passkey. Add one under Passkeys; a new passkey can approve after 24 hours.",
+    "held": "Your new passkey can approve from {{time}}.",
+    "unsupported": "This browser cannot use passkeys. Open Dravr in an up-to-date browser on your phone or computer.",
+    "accountBlocked": "Your account cannot approve requests right now.",
+    "failed": "That did not work. Try again."
   }
 }

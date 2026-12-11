@@ -6796,5 +6796,25 @@
       "needsActivePasskey": "Zum Entfernen brauchst du einen Passkey, dessen 24-Stunden-Wartezeit abgelaufen ist.",
       "unsupported": "Dieser Browser kann keine Passkeys verwenden. Öffne die Einstellungen in einem aktuellen Browser auf deinem Telefon oder Computer."
     }
+  },
+  "stepUps": {
+    "title": "Wartet auf deine Genehmigung",
+    "hint": "Apps, die mehr angefragt haben, als du erlaubt hast. Genehmige eine Anfrage mit deinem Passkey, dann kann die App es ohne neue Verbindung erneut versuchen. Eine Anfrage läuft 15 Minuten nach der letzten Anfrage der App ab.",
+    "readKind": "Möchte einmalig deine Gesundheitsdaten einsehen",
+    "writeKind": "Möchte dir Einträge zur Prüfung vorschlagen",
+    "askedWith": "Angefragt bei der Nutzung von {{tool}}",
+    "expires": "Wartet bis {{time}}",
+    "review": "Prüfen",
+    "working": "Warte auf dein Gerät…",
+    "approved": "Genehmigt. {{name}} kann es jetzt erneut versuchen.",
+    "declined": "Anfrage abgelehnt.",
+    "gone": "Diese Anfrage wartet nicht mehr. Die App kann erneut anfragen.",
+    "changed": "Diese Anfrage hat sich geändert. Prüfe sie erneut.",
+    "notConfirmed": "Dein Passkey hat das nicht bestätigt. Versuche es erneut.",
+    "noPasskey": "Zum Genehmigen brauchst du einen Passkey. Füge unter Passkeys einen hinzu; ein neuer Passkey kann nach 24 Stunden genehmigen.",
+    "held": "Dein neuer Passkey kann ab {{time}} genehmigen.",
+    "unsupported": "Dieser Browser kann keine Passkeys verwenden. Öffne Dravr in einem aktuellen Browser auf deinem Telefon oder Computer.",
+    "accountBlocked": "Dein Konto kann gerade keine Anfragen genehmigen.",
+    "failed": "Das hat nicht geklappt. Versuche es erneut."
   }
 }

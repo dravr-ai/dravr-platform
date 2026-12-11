@@ -6796,5 +6796,25 @@
       "needsActivePasskey": "Para a remover, precisas de uma chave de acesso cujo período de espera de 24 horas já tenha terminado.",
       "unsupported": "Este navegador não consegue usar chaves de acesso. Abre as Definições num navegador atualizado no teu telemóvel ou computador."
     }
+  },
+  "stepUps": {
+    "title": "À espera da tua aprovação",
+    "hint": "Aplicações que pediram mais do que permitiste. Aprova um pedido com a tua chave de acesso e a aplicação pode tentar de novo sem voltar a ligar-se. Um pedido expira 15 minutos depois da última tentativa da aplicação.",
+    "readKind": "Quer consultar uma única vez os teus registos de saúde",
+    "writeKind": "Quer propor-te registos para reveres",
+    "askedWith": "Pedido ao usar {{tool}}",
+    "expires": "Aguarda até às {{time}}",
+    "review": "Rever",
+    "working": "À espera do teu dispositivo…",
+    "approved": "Aprovado. {{name}} pode tentar de novo agora.",
+    "declined": "Pedido recusado.",
+    "gone": "Este pedido já não está à espera. A aplicação pode voltar a pedir.",
+    "changed": "Este pedido mudou. Revê-o de novo.",
+    "notConfirmed": "A tua chave de acesso não confirmou. Tenta de novo.",
+    "noPasskey": "Para aprovar precisas de uma chave de acesso. Adiciona uma em Chaves de acesso; uma chave nova só pode aprovar após 24 horas.",
+    "held": "A tua nova chave de acesso pode aprovar a partir das {{time}}.",
+    "unsupported": "Este navegador não consegue usar chaves de acesso. Abre o Dravr num navegador atualizado no teu telemóvel ou computador.",
+    "accountBlocked": "A tua conta não pode aprovar pedidos neste momento.",
+    "failed": "Não funcionou. Tenta de novo."
   }
 }

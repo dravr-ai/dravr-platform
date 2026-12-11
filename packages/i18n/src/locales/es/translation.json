@@ -6796,5 +6796,25 @@
       "needsActivePasskey": "Para eliminarla necesitas una llave de acceso que ya haya superado su periodo de espera de 24 horas.",
       "unsupported": "Este navegador no puede usar llaves de acceso. Abre Ajustes en un navegador actualizado en tu teléfono o tu ordenador."
     }
+  },
+  "stepUps": {
+    "title": "Esperando tu aprobación",
+    "hint": "Apps que pidieron más de lo que permitiste. Aprueba una solicitud con tu llave de acceso y la app podrá volver a intentarlo sin reconectarse. Una solicitud caduca 15 minutos después del último intento de la app.",
+    "readKind": "Quiere consultar una sola vez tus registros de salud",
+    "writeKind": "Quiere proponerte registros para que los revises",
+    "askedWith": "Pedido al usar {{tool}}",
+    "expires": "Espera hasta las {{time}}",
+    "review": "Revisar",
+    "working": "Esperando a tu dispositivo…",
+    "approved": "Aprobado. {{name}} puede volver a intentarlo ahora.",
+    "declined": "Solicitud rechazada.",
+    "gone": "Esta solicitud ya no está esperando. La app puede volver a pedirlo.",
+    "changed": "Esta solicitud cambió. Revísala de nuevo.",
+    "notConfirmed": "Tu llave de acceso no lo confirmó. Inténtalo de nuevo.",
+    "noPasskey": "Para aprobar necesitas una llave de acceso. Añade una en Llaves de acceso; una llave nueva puede aprobar pasadas 24 horas.",
+    "held": "Tu nueva llave de acceso podrá aprobar a partir de las {{time}}.",
+    "unsupported": "Este navegador no puede usar llaves de acceso. Abre Dravr en un navegador actualizado en tu teléfono u ordenador.",
+    "accountBlocked": "Tu cuenta no puede aprobar solicitudes ahora mismo.",
+    "failed": "No funcionó. Inténtalo de nuevo."
   }
 }
