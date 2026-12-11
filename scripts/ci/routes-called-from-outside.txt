@@ -87,3 +87,4 @@
 
 # --- The native iOS app, a separate repository (dravr-ai/dravr-ios), which does not use the api-client
 /api/oauth/mobile/init/{provider}       dravr-ios: DravrAccount ProviderEndpoints.authorizationStart starts a provider connect
+/api/notifications/devices/{installation_id} dravr-ios: DravrAccount PushDeviceEndpoints registers (PUT) and forgets (DELETE) the device's APNs token

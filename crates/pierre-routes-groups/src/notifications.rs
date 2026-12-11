@@ -197,7 +197,6 @@ impl NotificationRoutes {
                 "/api/notifications/{id}",
                 delete(Self::handle_delete_notification::<C>),
             )
-            // LIMITATION(registre#2049): /api/notifications/devices/{installation_id} has no caller in this tree until dravr-ios registers its device
             .route(
                 "/api/notifications/devices/{installation_id}",
                 put(Self::handle_register_device::<C>).delete(Self::handle_forget_device::<C>),
