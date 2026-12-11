@@ -64,14 +64,13 @@ pub(super) async fn answer_quota_unlock_tap(
     // rides in the interactive payload.
     let raiser = format!("@{}", action.slack_username);
 
-    let admin =
-        match authorize_admin(resources, &action.slack_user_id, AdminDecision::RaiseTier).await {
-            Ok(admin) => admin,
-            Err(refused) => {
-                keep_card_with_reason(resources, action, &refused.room_line(&raiser));
-                return Err(refused.error);
-            }
-        };
+    let admin = match authorize_admin(resources, action, AdminDecision::RaiseTier).await {
+        Ok(admin) => admin,
+        Err(refused) => {
+            keep_card_with_reason(resources, action, &refused.room_line(&raiser));
+            return Err(refused.error);
+        }
+    };
 
     let note = format!(
         "raised to enterprise from Slack #{} by {raiser}",

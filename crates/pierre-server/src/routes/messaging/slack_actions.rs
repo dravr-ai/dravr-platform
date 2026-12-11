@@ -32,7 +32,10 @@ mod sign_up_tap;
 
 use super::webhooks;
 use crate::mcp::resources::ServerContext;
-use crate::services::messaging_ingress::parse_choice;
+use crate::services::messaging_ingress::outbound_send::send_channel_response;
+use crate::services::messaging_ingress::{
+    build_auth_denial_reply, parse_choice, AuthDenialReplyInputs,
+};
 use crate::services::ops_slack;
 use coach_access_tap::answer_coach_access_tap;
 use feedback_reply_tap::{answer_feedback_tap, answer_reply_submission};
@@ -40,7 +43,8 @@ pub use ops_decisions::{channel_matches, OpsDecisionActions};
 use ops_decisions::{
     parse_action_id, verify_ops_channel, ActionType, CoachAccessDecision, OpsAction,
 };
-use pierre_core::errors::{AppError, AppResult};
+use pierre_core::errors::{AppError, AppResult, ErrorCode};
+use pierre_core::models::messaging::{ChannelType, OutgoingMessage};
 use pierre_core::transport::Transport;
 use pierre_providers::ai_scope;
 use pierre_services::locale::resolve_channel_locale;
@@ -138,7 +142,7 @@ pub(crate) async fn handle_slack_action(
 
     match ActionRoute::of(&action.action_id) {
         ActionRoute::Command => {
-            return handle_command_postback(resources, &action, &action.action_id).await;
+            return handle_command_postback(resources, adapters, &action, &action.action_id).await;
         }
         ActionRoute::AthleteTurn => {
             return webhooks::ingest(resources, adapters, SLACK_CHANNEL, headers, body).await;
@@ -264,9 +268,12 @@ async fn session_thread(
 /// Handle a messaging command postback from a Slack interactive action.
 ///
 /// Executes the command on behalf of the authorized clicker and updates the
-/// originating card with the reply via the Bot Token.
+/// originating card with the reply via the Bot Token. A clicker whose
+/// account owes the Terms is answered in the chat as a typed message would
+/// be ([`send_legal_refusal`]), and the command does not run.
 async fn handle_command_postback(
     resources: &Arc<ServerContext>,
+    adapters: &dyn ChannelAdapterFactory,
     action: &SlackAction,
     command_text: &str,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -274,13 +281,25 @@ async fn handle_command_postback(
     let bot_token = configured_bot_token(resources)
         .ok_or_else(|| AppError::internal("SLACK_BOT_TOKEN not configured"))?;
 
-    let response_text = execute_postback_command(
+    let response_text = match execute_postback_command(
         resources,
         &action.slack_user_id,
         &action.channel_id,
         command_text,
     )
-    .await?;
+    .await
+    {
+        Ok(text) => text,
+        Err(refusal) => {
+            if send_legal_refusal(resources, adapters, action, &refusal).await {
+                return Ok((
+                    StatusCode::OK,
+                    Json(json!({ "status": "legal_acceptance_required" })),
+                ));
+            }
+            return Err(refusal);
+        }
+    };
 
     // Send response to Slack channel
     let slack_client = build_slack_client(bot_token.expose_secret(), resources);
@@ -351,10 +370,7 @@ pub async fn execute_postback_command(
     )
     .await;
 
-    // Slack block_actions payloads don't expose event.channel_type; use the
-    // channel ID prefix convention ("D" = IM, "C" = channel, "G" = private
-    // group).
-    let is_direct_message = channel_id.starts_with('D');
+    let is_direct_message = is_direct_message(channel_id);
     // The session an inbound message from this chat is routed to: a DM's
     // lives under the caller's own tenant, a channel's under the tenant the
     // channel link lives in, the one the link lookup above found.
@@ -469,6 +485,111 @@ async fn authorize_postback(
         user_tenant,
         link_tenant,
     })
+}
+
+/// Whether the Slack chat `channel_id` is a direct message.
+///
+/// Slack `block_actions` payloads don't expose `event.channel_type`; the
+/// channel ID prefix says it ("D" = IM, "C" = channel, "G" = private group).
+fn is_direct_message(channel_id: &str) -> bool {
+    channel_id.starts_with('D')
+}
+
+/// The reply a Slack tap refused because its account owes the Terms gets,
+/// built as a refused typed turn's is ([`build_auth_denial_reply`]): in a
+/// direct message, the card linking to the hosted accept page; in a
+/// channel, the line asking the athlete to message the bot directly
+/// (carnet#1081). Addressed to the chat `channel_id` the tap came from, and
+/// paired with the tenant the tapper's channel link lives in, whose Slack
+/// config sends it.
+///
+/// `None` for any other refusal, or a Slack identity no channel link names.
+/// Exposed for the postback integration tests, as
+/// [`execute_postback_command`] is.
+pub async fn legal_refusal_reply(
+    resources: &ServerContext,
+    slack_user_id: &str,
+    channel_id: &str,
+    refusal: &AppError,
+) -> Option<(TenantId, OutgoingMessage)> {
+    if refusal.code != ErrorCode::LegalAcceptanceRequired {
+        return None;
+    }
+    let link_tenant = resources
+        .common
+        .repos
+        .messaging
+        .get_channel_link_tenant(SLACK_CHANNEL, slack_user_id)
+        .await
+        .map_err(|e| {
+            warn!(slack_user = %slack_user_id, error = %e, "Slack tap refused for the Terms: its channel link could not be read");
+        })
+        .ok()
+        .flatten()?;
+    let reply = build_auth_denial_reply(AuthDenialReplyInputs {
+        resources,
+        tenant_id: link_tenant,
+        channel: SLACK_CHANNEL,
+        channel_type: ChannelType::Slack,
+        sender_id: slack_user_id,
+        conversation_id: Some(channel_id),
+        thread_id: None,
+        is_direct_message: is_direct_message(channel_id),
+        err: refusal,
+    })
+    .await;
+    Some((link_tenant, reply))
+}
+
+/// Send [`legal_refusal_reply`] into the chat the tap came from, through
+/// the Slack config of the tenant the tapper's channel link lives in.
+///
+/// `false` when nothing was sent: another refusal, an unlinked identity, or
+/// no config that builds an adapter; the caller then answers with the
+/// refusal itself.
+async fn send_legal_refusal(
+    resources: &ServerContext,
+    adapters: &dyn ChannelAdapterFactory,
+    action: &SlackAction,
+    refusal: &AppError,
+) -> bool {
+    let Some((link_tenant, reply)) = legal_refusal_reply(
+        resources,
+        &action.slack_user_id,
+        &action.channel_id,
+        refusal,
+    )
+    .await
+    else {
+        return false;
+    };
+    let config = match resources
+        .common
+        .repos
+        .messaging
+        .get_channel_config(link_tenant, SLACK_CHANNEL)
+        .await
+    {
+        Ok(Some(config)) => config,
+        Ok(None) => {
+            warn!(tenant_id = %link_tenant, "Slack tap refused for the Terms: no Slack config to answer through");
+            return false;
+        }
+        Err(e) => {
+            warn!(tenant_id = %link_tenant, error = %e, "Slack tap refused for the Terms: the Slack config could not be read");
+            return false;
+        }
+    };
+    let adapter = match adapters.build(ChannelType::Slack, &config) {
+        Ok(adapter) => adapter,
+        Err(e) => {
+            warn!(tenant_id = %link_tenant, error = %e, "Slack tap refused for the Terms: the Slack config builds no adapter");
+            return false;
+        }
+    };
+    // Pre-session send, as a refused typed turn's: no session to ledger it in.
+    send_channel_response(resources, link_tenant, SLACK_CHANNEL, &adapter, reply, None).await;
+    true
 }
 
 /// The Dravr account behind a Slack identity that tapped a button.

@@ -139,15 +139,23 @@ fn a_body_without_a_payload_field_is_refused() {
 mod command_postback_authorization {
     use crate::common::create_test_server_resources;
     use dravr_tronc::dates::{Elapsed, Timestamp};
+    use pierre_contremaitre::legal_strings::{KEY_LEGAL_CARD_GROUP, KEY_LEGAL_CARD_TITLE};
+    use pierre_core::errors::AppError;
     use pierre_core::errors::ErrorCode;
+    use pierre_core::models::messaging::MessageContent;
+    use pierre_core::models::SUPPORTED_LOCALES;
     use pierre_core::models::{Tenant, TenantId, User, UserStatus};
     use pierre_database::backends::{CreateChannelLinkParams, MessagingRepository};
     use pierre_database::repositories::{
         CreateSessionParams, PendingAgentDraft, AGENT_PROPOSAL_ACTION,
     };
     use pierre_mcp_server::mcp::resources::ServerContext;
-    use pierre_mcp_server::routes::messaging::slack_actions::execute_postback_command;
+    use pierre_mcp_server::routes::messaging::slack_actions::{
+        execute_postback_command, legal_refusal_reply,
+    };
     use pierre_test_support::account::accept_current_terms;
+
+    use crate::legal_gate::owing_athlete;
     use serde_json::json;
     use uuid::Uuid;
 
@@ -499,6 +507,84 @@ mod command_postback_authorization {
         assert!(
             !analytics_consent(&resources, user_id).await,
             "a refused postback must not have run the command"
+        );
+    }
+
+    /// A clicker whose account owes the Terms runs no command, and the chat
+    /// the tap came from is answered as a typed message would be
+    /// (carnet#1081): a direct message gets the card linking to the hosted
+    /// accept page, a channel the line naming no link.
+    #[tokio::test]
+    async fn owing_account_postback_is_answered_with_the_terms() {
+        let resources = create_test_server_resources().await.unwrap();
+        let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
+        let athlete = owing_athlete(&resources, "slack-postback").await;
+        link_slack(db, athlete.tenant_id, athlete.user.id, "U0OWING01").await;
+
+        let refused =
+            execute_postback_command(&resources, "U0OWING01", CARD_CHANNEL, "/privacy on")
+                .await
+                .expect_err("an owing account must not execute commands from a card button");
+        assert_eq!(refused.code, ErrorCode::LegalAcceptanceRequired);
+        assert!(
+            !analytics_consent(&resources, athlete.user.id).await,
+            "a refused postback must not have run the command"
+        );
+
+        let strings = &resources.mcp.messaging_strings_registry;
+        let in_some_locale = |text: &str, key: &str| {
+            SUPPORTED_LOCALES
+                .iter()
+                .any(|locale| strings.get(key, locale) == text)
+        };
+
+        let (tenant, card) = legal_refusal_reply(&resources, "U0OWING01", CARD_CHANNEL, &refused)
+            .await
+            .expect("bug: an owing clicker in a DM is answered");
+        assert_eq!(
+            tenant, athlete.tenant_id,
+            "bug: sent through the link's tenant"
+        );
+        assert_eq!(
+            card.recipient_id, CARD_CHANNEL,
+            "bug: answered in the tapped chat"
+        );
+        let MessageContent::Card { title, actions, .. } = &card.content else {
+            panic!("bug: a DM gets the Terms card: {card:?}");
+        };
+        assert!(
+            in_some_locale(title.as_str(), KEY_LEGAL_CARD_TITLE),
+            "bug: the card is the Terms card: {title}"
+        );
+        assert_eq!(
+            actions.len(),
+            1,
+            "bug: the card has one button: {actions:?}"
+        );
+        assert!(
+            actions[0].value.contains("/r/"),
+            "bug: the button opens the shortened accept link: {}",
+            actions[0].value
+        );
+
+        let (_, line) = legal_refusal_reply(&resources, "U0OWING01", "C0ROOMTEST", &refused)
+            .await
+            .expect("bug: an owing clicker in a channel is answered");
+        let MessageContent::Text { body } = &line.content else {
+            panic!("bug: a channel gets a plain line, never the card: {line:?}");
+        };
+        assert!(
+            in_some_locale(body.as_str(), KEY_LEGAL_CARD_GROUP),
+            "bug: a channel gets the line naming no link: {body}"
+        );
+
+        // Any other refusal is answered as before, with no Terms reply.
+        let other = AppError::auth_invalid("not linked");
+        assert!(
+            legal_refusal_reply(&resources, "U0OWING01", CARD_CHANNEL, &other)
+                .await
+                .is_none(),
+            "bug: only a refusal for the Terms gets the Terms reply"
         );
     }
 }

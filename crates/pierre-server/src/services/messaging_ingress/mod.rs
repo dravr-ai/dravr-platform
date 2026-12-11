@@ -97,6 +97,7 @@ use text_only_reply::{send_text_only_reply, TextOnlyReply};
 /// prose past the channel's per-message ceiling.
 pub mod block_render;
 mod channel_auth_outcome;
+pub(crate) use channel_auth_outcome::{build_auth_denial_reply, AuthDenialReplyInputs};
 pub mod identity_leak_notify;
 pub(crate) mod scene_publisher;
 /// Per-conversation dispatch ordering + the pipeline panic boundary.

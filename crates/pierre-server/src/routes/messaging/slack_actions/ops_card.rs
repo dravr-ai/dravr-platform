@@ -5,12 +5,13 @@
 // Copyright (c) 2026 dravr.ai
 
 use pierre_core::errors::{AppError, ErrorCode};
+use pierre_core::models::messaging::MessageContent;
 use pierre_core::models::User;
 use serde_json::{json, Value};
 use tracing::warn;
 use uuid::Uuid;
 
-use super::{authorize_postback, update_card, SlackAction, SLACK_CHANNEL};
+use super::{authorize_postback, legal_refusal_reply, update_card, SlackAction, SLACK_CHANNEL};
 use crate::mcp::resources::ServerContext;
 
 /// What the room is told about `e`: a refusal or a settled request in its own
@@ -63,12 +64,19 @@ pub(super) struct AdminRefusal {
     pub(super) error: AppError,
     /// The linked account, as [`acting_as`] words it.
     account: Option<String>,
+    /// What the room reads instead of the error's own words: the line a
+    /// chat gets when the tapper's account owes the Terms
+    /// ([`legal_refusal_reply`]).
+    reason: Option<String>,
 }
 
 impl AdminRefusal {
     /// The line the room reads under the card for `tapper`.
     pub(super) fn room_line(&self, tapper: &str) -> String {
-        let reason = room_text(&self.error);
+        let reason = self
+            .reason
+            .as_deref()
+            .unwrap_or_else(|| room_text(&self.error));
         self.account.as_ref().map_or_else(
             || format!("{tapper}: {reason}"),
             |account| format!("{tapper}: {reason}. This Slack account acts as {account}."),
@@ -133,26 +141,40 @@ async fn linked_account(resources: &ServerContext, slack_user_id: &str) -> Optio
     })
 }
 
-/// The Dravr account a Slack identity acts as on an admin's decision:
-/// the one its channel link names, through the gate every command postback
-/// walks ([`authorize_postback`]), and only when it is an active admin.
-/// `decision` names what the room is told when the account is not one.
+/// The Dravr account the Slack identity that tapped `action` acts as on an
+/// admin's decision: the one its channel link names, through the gate every
+/// command postback walks ([`authorize_postback`]), and only when it is an
+/// active admin. `decision` names what the room is told when the account is
+/// not one.
 ///
 /// # Errors
 ///
-/// Refuses an unlinked Slack identity, a pending or suspended account, and
-/// an account that is not an active admin, naming the linked account when
-/// there is one.
+/// Refuses an unlinked Slack identity, a pending or suspended account, one
+/// that owes the Terms (told in the words a chat gets,
+/// [`legal_refusal_reply`]), and an account that is not an active admin,
+/// naming the linked account when there is one.
 pub(super) async fn authorize_admin(
     resources: &ServerContext,
-    slack_user_id: &str,
+    action: &SlackAction,
     decision: AdminDecision,
 ) -> Result<Uuid, AdminRefusal> {
+    let slack_user_id = action.slack_user_id.as_str();
     let user_id = match authorize_postback(resources, slack_user_id).await {
         Ok(caller) => caller.user_id,
         Err(error) => {
             let account = linked_account(resources, slack_user_id).await;
-            return Err(AdminRefusal { error, account });
+            let reason = legal_refusal_reply(resources, slack_user_id, &action.channel_id, &error)
+                .await
+                .and_then(|(_, reply)| match reply.content {
+                    // The room line adds its own sentence after the reason.
+                    MessageContent::Text { body } => Some(body.trim_end_matches('.').to_owned()),
+                    _ => None,
+                });
+            return Err(AdminRefusal {
+                error,
+                account,
+                reason,
+            });
         }
     };
     let user = resources
@@ -164,6 +186,7 @@ pub(super) async fn authorize_admin(
         .map_err(|error| AdminRefusal {
             error,
             account: None,
+            reason: None,
         })?;
     if user.as_ref().is_some_and(User::is_active_admin) {
         return Ok(user_id);
@@ -176,6 +199,7 @@ pub(super) async fn authorize_admin(
     Err(AdminRefusal {
         error: decision.refusal(),
         account: user.as_ref().map(acting_as),
+        reason: None,
     })
 }
 
@@ -267,6 +291,7 @@ mod tests {
                 UserStatus::Active,
                 true,
             ))),
+            reason: None,
         };
         assert_eq!(
             refusal.room_line("@jf"),
@@ -292,6 +317,7 @@ mod tests {
         let refusal = AdminRefusal {
             error: AdminDecision::CoachAccess.refusal(),
             account: None,
+            reason: None,
         };
         assert_eq!(
             refusal.room_line("@op"),

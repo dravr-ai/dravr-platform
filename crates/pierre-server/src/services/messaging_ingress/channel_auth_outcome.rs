@@ -180,18 +180,18 @@ pub(super) async fn handle_channel_auth_outcome(
 }
 
 /// Inputs for [`build_auth_denial_reply`].
-pub(super) struct AuthDenialReplyInputs<'a> {
-    pub(super) resources: &'a ServerContext,
-    pub(super) tenant_id: TenantId,
-    pub(super) channel: &'a str,
-    pub(super) channel_type: ChannelType,
-    pub(super) sender_id: &'a str,
-    pub(super) conversation_id: Option<&'a str>,
-    pub(super) thread_id: Option<String>,
+pub(crate) struct AuthDenialReplyInputs<'a> {
+    pub(crate) resources: &'a ServerContext,
+    pub(crate) tenant_id: TenantId,
+    pub(crate) channel: &'a str,
+    pub(crate) channel_type: ChannelType,
+    pub(crate) sender_id: &'a str,
+    pub(crate) conversation_id: Option<&'a str>,
+    pub(crate) thread_id: Option<String>,
     /// Direct message vs group — gates the tokenized connect Card (a user-scoped
     /// connect link must never be posted into a shared room).
-    pub(super) is_direct_message: bool,
-    pub(super) err: &'a AppError,
+    pub(crate) is_direct_message: bool,
+    pub(crate) err: &'a AppError,
 }
 
 /// Resolve the user's account email for a `(channel, channel_user_id)`
@@ -231,7 +231,7 @@ pub(super) async fn resolve_channel_user_email(
 /// Build a localized "denied" reply for the authentication outcomes that need
 /// to surface user-facing text (`Pending`, `Suspended`, `RateLimitExceeded`,
 /// `NoProviderConnected`, `LegalAcceptanceRequired`).
-pub(super) async fn build_auth_denial_reply(inputs: AuthDenialReplyInputs<'_>) -> OutgoingMessage {
+pub(crate) async fn build_auth_denial_reply(inputs: AuthDenialReplyInputs<'_>) -> OutgoingMessage {
     let locale = resolve_channel_locale(
         inputs.resources.common.repos.messaging.as_ref(),
         inputs.resources.common.repos.users.as_ref(),
