@@ -39,7 +39,7 @@ use crate::services::ops_slack::SLACK_API_ORIGIN;
 use destination::build_linking_url;
 pub(crate) use destination::can_complete_a_link;
 pub(crate) use destination::telegram_add_to_group_url;
-use link_account::resolve_user_from_form;
+use link_account::{accept_owed_terms, resolve_user_from_form};
 use oauth_link::{complete_oauth_link, pending_oauth_link, require_starter, signed_in_account};
 use pierre_auth::auth::AuthResult;
 use pierre_core::errors::AppError;
@@ -454,14 +454,15 @@ pub(crate) struct ChannelLinkAuthForm {
     pub action: String,
     /// Display name (only for registration)
     pub display_name: Option<String>,
-    /// The sign-up form's required box: `yes` when the Terms, the Privacy
-    /// Policy and the 16+ confirmation were ticked (only for registration)
+    /// The form's legal box: `yes` when the Terms, the Privacy Policy and
+    /// the 16+ confirmation were ticked. Required for registration, and for a
+    /// sign-in whose active account owes the acceptance
     #[serde(default)]
     pub legal_accept: Option<String>,
-    /// The Terms of Service version the page showed (only for registration)
+    /// The Terms of Service version the page showed
     #[serde(default)]
     pub terms_version: Option<String>,
-    /// The Privacy Policy version the page showed (only for registration)
+    /// The Privacy Policy version the page showed
     #[serde(default)]
     pub privacy_version: Option<String>,
 }
@@ -566,8 +567,9 @@ pub(crate) async fn channel_link_auth(
     };
 
     // For login (existing user), verify the bot that issued this code serves
-    // them (see `bot_serves_user`). For register (new user), skip — they were
-    // just created and have no tenants yet.
+    // them (see `bot_serves_user`), then take the Terms they owe. For
+    // register (new user), skip — they were just created with the box
+    // recorded, and have no tenants yet.
     if form.action != "register" {
         let serves = match bot_serves_user(&resources, user_id, tenant_id, &channel).await {
             Ok(serves) => serves,
@@ -590,6 +592,19 @@ pub(crate) async fn channel_link_auth(
                 sender_name,
                 &form.code,
                 Some("Cannot link to this channel. Your account does not belong to this organization."),
+            )
+            .into_response();
+        }
+
+        // An active account that owes the Terms ticks the box here, and it
+        // is recorded before the link is made (carnet#1081).
+        if let Err(msg) = accept_owed_terms(&resources, &form, user_id, user_status).await {
+            return templates::render_link_login_page(
+                &resources.mcp.messaging_strings_registry,
+                &channel,
+                sender_name,
+                &form.code,
+                Some(&msg),
             )
             .into_response();
         }

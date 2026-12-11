@@ -31,6 +31,7 @@ mod messaging_e2e_tests {
     };
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
+    use pierre_test_support::account::accept_current_terms;
     use serde_json::json;
     use sha2::Sha256;
     use std::sync::Arc;
@@ -85,6 +86,11 @@ mod messaging_e2e_tests {
 
         let user_id = user.id;
         resources.common.repos.users.create(&user).await.unwrap();
+        // An account that accepted the Terms: its link-page sign-in asks for
+        // no box and its chat is served (carnet#1081).
+        accept_current_terms(&resources.common.repos, user_id)
+            .await
+            .unwrap();
 
         // Create a tenant with this user as owner
         let tenant_id = TenantId::generate();

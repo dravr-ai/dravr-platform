@@ -31,6 +31,7 @@ use pierre_core::models::{
 use pierre_database::backends::{CreateLinkStateParams, MessagingRepository};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::messaging::MessagingRoutes;
+use pierre_test_support::account::accept_current_terms;
 use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
@@ -108,8 +109,23 @@ async fn add_user_to_tenant(resources: &ServerContext, user_id: Uuid, tenant_id:
         .unwrap();
 }
 
-/// Create a test user with bcrypt-hashed password and return the `user_id`
+/// Create a test user with bcrypt-hashed password who accepted the current
+/// Terms and Privacy Policy, and return the `user_id`
 async fn create_test_user_with_password(
+    resources: &ServerContext,
+    email: &str,
+    password: &str,
+) -> Uuid {
+    let user_id = create_owing_user_with_password(resources, email, password).await;
+    accept_current_terms(&resources.common.repos, user_id)
+        .await
+        .unwrap();
+    user_id
+}
+
+/// Create an active test user with bcrypt-hashed password who never accepted
+/// the Terms (carnet#1081), and return the `user_id`
+async fn create_owing_user_with_password(
     resources: &ServerContext,
     email: &str,
     password: &str,
@@ -1054,4 +1070,135 @@ async fn test_link_auth_suspended_account_is_linked_and_told() {
         .unwrap()
         .expect("the link is made, as the in-chat flow makes it");
     assert_eq!(link["user_id"], user_id.to_string());
+}
+
+// ════════════════════════════════════════════════════════════════
+// POST /messaging/link/auth — Sign-in of an account owing the Terms
+// ════════════════════════════════════════════════════════════════
+
+/// The sign-in form of a link page, ticked or not, naming the versions the
+/// page showed.
+fn sign_in_form<'a>(code: &'a str, email: &'a str, ticked: bool) -> Vec<(&'a str, &'a str)> {
+    let mut form = vec![
+        ("code", code),
+        ("email", email),
+        ("password", "SecurePass123!"),
+        ("action", "login"),
+        ("terms_version", TERMS_ACCEPTANCE_VERSION),
+        ("privacy_version", PRIVACY_ACCEPTANCE_VERSION),
+    ];
+    if ticked {
+        form.push(("legal_accept", "yes"));
+    }
+    form
+}
+
+/// An active account that owes the Terms links only once its sign-in ticks
+/// the box, which is recorded from the link page in messaging (carnet#1081):
+/// a link made without it would carry a chat whose every turn is refused.
+#[tokio::test]
+async fn test_link_auth_sign_in_owing_the_terms_requires_the_box() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
+    let (_owner_id, tenant_id) = seed_tenant_with_owner(&resources).await;
+    let code =
+        create_channel_initiated_link_state(db, tenant_id, "telegram", "tg-owing", None, false)
+            .await;
+    let user_id =
+        create_owing_user_with_password(&resources, "owing@example.com", "SecurePass123!").await;
+    add_user_to_tenant(&resources, user_id, tenant_id).await;
+
+    // Unticked: asked for the box, not linked, nothing recorded.
+    let resp = AxumTestRequest::post("/messaging/link/auth")
+        .form(&sign_in_form(&code, "owing@example.com", false))
+        .send(MessagingRoutes::routes(resources.clone()))
+        .await;
+    assert_eq!(resp.status(), 200);
+    let body = resp.text();
+    assert!(
+        body.contains("16 or older") && body.contains(r#"name="legal_accept""#),
+        "bug: an owing sign-in is asked for the box, got: {body}"
+    );
+    assert!(
+        !body.contains("<h1>Account Linked!</h1>"),
+        "bug: an owing sign-in without the box was linked, got: {body}"
+    );
+    assert!(
+        db.get_channel_link(tenant_id, "telegram", "tg-owing")
+            .await
+            .unwrap()
+            .is_none(),
+        "bug: an owing sign-in without the box made a link"
+    );
+    assert!(
+        receipts(&resources, user_id).await.is_empty(),
+        "bug: an unticked box recorded a receipt"
+    );
+
+    // Ticked, on the same link: recorded from link_page in messaging, then linked.
+    let resp = AxumTestRequest::post("/messaging/link/auth")
+        .form(&sign_in_form(&code, "owing@example.com", true))
+        .send(MessagingRoutes::routes(resources.clone()))
+        .await;
+    assert_eq!(resp.status(), 200);
+    let body = resp.text();
+    assert!(
+        body.contains("<h1>Account Linked!</h1>"),
+        "bug: an owing sign-in that ticks the box is linked, got: {body}"
+    );
+    let link = db
+        .get_channel_link(tenant_id, "telegram", "tg-owing")
+        .await
+        .unwrap()
+        .expect("bug: the ticked sign-in made the link");
+    assert_eq!(link["user_id"], user_id.to_string());
+    assert_eq!(
+        receipts(&resources, user_id).await,
+        vec![current_receipt(
+            LegalAcceptanceSource::LinkPage,
+            LegalAcceptanceSurface::Messaging,
+            Some("en"),
+        )],
+        "bug: the sign-in's box is recorded from link_page in messaging"
+    );
+}
+
+/// An account that owes nothing signs in as before: no box required, and a
+/// ticked one records nothing more.
+#[tokio::test]
+async fn test_link_auth_sign_in_owing_nothing_needs_no_box() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
+    let (_owner_id, tenant_id) = seed_tenant_with_owner(&resources).await;
+    let user_id =
+        create_test_user_with_password(&resources, "accepted@example.com", "SecurePass123!").await;
+    add_user_to_tenant(&resources, user_id, tenant_id).await;
+    let seeded = receipts(&resources, user_id).await;
+
+    for (channel_user_id, ticked) in [("tg-accepted-plain", false), ("tg-accepted-ticked", true)] {
+        let code = create_channel_initiated_link_state(
+            db,
+            tenant_id,
+            "telegram",
+            channel_user_id,
+            None,
+            false,
+        )
+        .await;
+        let resp = AxumTestRequest::post("/messaging/link/auth")
+            .form(&sign_in_form(&code, "accepted@example.com", ticked))
+            .send(MessagingRoutes::routes(resources.clone()))
+            .await;
+        assert_eq!(resp.status(), 200);
+        let body = resp.text();
+        assert!(
+            body.contains("<h1>Account Linked!</h1>"),
+            "bug: an account owing nothing is linked (box ticked: {ticked}), got: {body}"
+        );
+    }
+    assert_eq!(
+        receipts(&resources, user_id).await,
+        seeded,
+        "bug: a sign-in owing nothing recorded an acceptance"
+    );
 }

@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!-- ABOUTME: Hosted page a messaging link opens: log in or register to link the chat identity to a Dravr account -->
-<!-- ABOUTME: Styled by the shared Boreal sheet the renderer injects; the greeting, error and legal-box blocks arrive pre-escaped -->
+<!-- ABOUTME: Styled by the shared Boreal sheet the renderer injects; the greeting, error and legal-box blocks arrive pre-escaped; the box shows in both modes -->
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <!-- Copyright (c) 2026 dravr.ai -->
 <html lang="en">
@@ -37,8 +37,9 @@
                     <label for="display_name">Display Name</label>
                     <input type="text" id="display_name" name="display_name" autocomplete="name">
                 </div>
-                <label class="check"><input type="checkbox" id="legal_accept" name="legal_accept" value="yes"> {{LEGAL_LABEL}}</label>
             </div>
+            <!-- Shown for sign-in too: an account that owes the acceptance ticks it there, and the server asks for it only then -->
+            <label class="check"><input type="checkbox" id="legal_accept" name="legal_accept" value="yes"> {{LEGAL_LABEL}}</label>
             <button type="submit" class="btn btn-primary btn-block" id="submitBtn">Log In</button>
         </form>
         <button type="button" class="btn btn-tertiary btn-block" id="toggleLink" onclick="toggleMode()">No account? Create one</button>

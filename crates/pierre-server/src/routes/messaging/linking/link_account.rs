@@ -1,5 +1,5 @@
 // ABOUTME: The account behind a messaging link page submission — sign in, or sign up through the one signup path
-// ABOUTME: Returns the account id and status, or the words the link page shows when it refuses
+// ABOUTME: Returns the account id and status, or the words the link page shows when it refuses; records the Terms the box gives
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -11,9 +11,12 @@ use pierre_auth::oauth2_server::rate_limiting::{OAuth2RateLimiter, SignInAttempt
 use pierre_auth::password::verify_password;
 use pierre_core::constants::error_messages;
 use pierre_core::errors::{AppError, ErrorCode};
-use pierre_core::models::{LegalAcceptanceInput, UserStatus};
+use pierre_core::models::{
+    LegalAcceptanceInput, LegalAcceptanceSource, LegalAcceptanceSurface, UserStatus,
+};
 use pierre_database::backends::UserRepository;
 use pierre_routes_auth::meter_sign_up;
+use pierre_services::legal_acceptance::record_legal_acceptance;
 use pierre_services::signup_policy::{is_signup_paused, SIGNUP_PAUSED};
 use secrecy::SecretString;
 use tracing::{error, info, warn};
@@ -26,7 +29,8 @@ use crate::routes::messaging::templates::LINK_PAGE_LOCALE;
 /// What the link page says to an unknown address or a wrong password, alike.
 const INVALID_CREDENTIALS: &str = "Invalid email or password.";
 
-/// What the link page says to a sign-up whose legal box was not ticked.
+/// What the link page says to a sign-up, or a sign-in whose account owes the
+/// acceptance, whose legal box was not ticked.
 const LEGAL_BOX_REQUIRED: &str =
     "Tick the box to agree to the Terms and the Privacy Policy and confirm you are 16 or older.";
 
@@ -163,20 +167,7 @@ async fn register_user(
     form: &ChannelLinkAuthForm,
     client: Option<IpAddr>,
 ) -> Result<(Uuid, UserStatus), String> {
-    if form.legal_accept.as_deref() != Some("yes") {
-        return Err(LEGAL_BOX_REQUIRED.to_owned());
-    }
-    // The versions the page showed, in its one language: a page rendered
-    // before a version moved is never recorded as accepting the new text.
-    let legal = LegalAcceptanceInput {
-        terms_version: form.terms_version.clone().unwrap_or_default(),
-        privacy_version: form.privacy_version.clone().unwrap_or_default(),
-        age_16_plus: true,
-        locale: Some(LINK_PAGE_LOCALE.to_owned()),
-    };
-    if !legal.names_current_versions() {
-        return Err(LEGAL_VERSIONS_CHANGED.to_owned());
-    }
+    let legal = ticked_legal_box(form)?;
     meter_sign_up(&resources.auth.oauth2_rate_limiter, client)
         .await
         .map_err(|e| registration_refusal(&e))?;
@@ -206,6 +197,79 @@ async fn register_user(
     })?;
     info!(user_id = %user_id, "User registered via channel link auth");
     Ok((user_id, registered.user_status))
+}
+
+/// The acceptance the form's legal box gives, or the words the page shows
+/// when it cannot be recorded: the box left unticked, or a page that showed
+/// versions no longer current.
+fn ticked_legal_box(form: &ChannelLinkAuthForm) -> Result<LegalAcceptanceInput, String> {
+    if form.legal_accept.as_deref() != Some("yes") {
+        return Err(LEGAL_BOX_REQUIRED.to_owned());
+    }
+    // The versions the page showed, in its one language: a page rendered
+    // before a version moved is never recorded as accepting the new text.
+    let legal = LegalAcceptanceInput {
+        terms_version: form.terms_version.clone().unwrap_or_default(),
+        privacy_version: form.privacy_version.clone().unwrap_or_default(),
+        age_16_plus: true,
+        locale: Some(LINK_PAGE_LOCALE.to_owned()),
+    };
+    if !legal.names_current_versions() {
+        return Err(LEGAL_VERSIONS_CHANGED.to_owned());
+    }
+    Ok(legal)
+}
+
+/// Record the acceptance a signed-in account owes from the link page's box,
+/// before its link is made (carnet#1081), or the words the page shows when it
+/// cannot.
+///
+/// Asked only of an active account that owes one: a link made without it
+/// would carry a chat whose every turn is refused for the Terms. An account
+/// that owes nothing signs in as before, the box ticked or not, and nothing
+/// is recorded. A pending or suspended account is linked and told its status
+/// as before, never asked here: its chat answers its status first, as every
+/// admission reads it before the Terms, and the Terms card follows once it
+/// is served.
+///
+/// The acceptance is recorded as a sign-up on this page records it: from
+/// `link_page`, in `messaging`.
+pub(super) async fn accept_owed_terms(
+    resources: &ServerContext,
+    form: &ChannelLinkAuthForm,
+    user_id: Uuid,
+    status: UserStatus,
+) -> Result<(), String> {
+    if status != UserStatus::Active {
+        return Ok(());
+    }
+    let repos = &resources.common.repos;
+    let owed = repos
+        .legal_acceptances
+        .legal_status(user_id)
+        .await
+        .map_err(|e| {
+            error!(user_id = %user_id, error = %e, "Link page could not read the account's legal status");
+            SIGN_IN_FAULT.to_owned()
+        })?;
+    if !owed.outstanding {
+        return Ok(());
+    }
+    let legal = ticked_legal_box(form)?;
+    record_legal_acceptance(
+        repos,
+        user_id,
+        &legal,
+        LegalAcceptanceSource::LinkPage,
+        LegalAcceptanceSurface::Messaging,
+    )
+    .await
+    .map_err(|e| {
+        error!(user_id = %user_id, error = %e, "Link page sign-in: the legal acceptance was not recorded");
+        SIGN_IN_FAULT.to_owned()
+    })?;
+    info!(user_id = %user_id, "Legal acceptance recorded on the link page's sign-in");
+    Ok(())
 }
 
 /// The link page's words for a refused registration: the reason when it is
