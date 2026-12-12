@@ -61,7 +61,12 @@ RUN mkdir -p /db \
     && rm -f trails.osm.pbf
 
 FROM --platform=linux/amd64 ${DEBIAN_IMAGE} AS runtime
-ARG APT_SECURITY_EPOCH=2026-12-01
+# Bumping the epoch busts the layer cache so apt-get upgrade reads today's
+# Debian security archive; the trivy gate refuses an image carrying a fixed HIGH.
+# 2026-12-12: glibc +deb13u6 (CVE-2026-136270) and openssl 3.5.10-1~deb13u1
+# (CVE-2026-107494, CVE-2026-124709), all HIGH; the server image took openssl
+# on 2026-12-04 and glibc on 2026-12-09.
+ARG APT_SECURITY_EPOCH=2026-12-12
 RUN echo "apt epoch ${APT_SECURITY_EPOCH}" \
     && apt-get update && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
