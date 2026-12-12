@@ -121,6 +121,49 @@ pub fn set_notify_actions(actions: Arc<dyn NotifyActions>) {
     }
 }
 
+/// Overrides the environment label the notify routing rules are matched
+/// against, e.g. `NOTIFY_ENVIRONMENT=development` to test a Slack post from
+/// a laptop.
+const NOTIFY_ENVIRONMENT_ENV: &str = "NOTIFY_ENVIRONMENT";
+
+/// The label a process off Cloud Run reports to the notify routing rules.
+const LOCAL_NOTIFY_ENVIRONMENT: &str = "local";
+
+/// The label [`notify_environment`] resolved for this process, set once by
+/// [`LoggingConfig::init`].
+static NOTIFY_LABEL: OnceLock<String> = OnceLock::new();
+
+/// The environment label the notify routing rules match in this process.
+///
+/// A Slack path outside the notify layer, such as the feedback screenshot
+/// upload, checks a rule's `enabled_envs` against it so a laptop never
+/// reaches a room the rules keep it out of. `None` until logging is
+/// initialised, as in a test harness that installs its own subscriber.
+#[must_use]
+pub fn notify_environment_label() -> Option<&'static str> {
+    NOTIFY_LABEL.get().map(String::as_str)
+}
+
+/// The environment label the notify routing rules see.
+///
+/// A laptop and the deployed dev service both report `ENVIRONMENT`
+/// `development`, so a rule could not keep a laptop's sign-ups and cost
+/// lines out of the rooms the deployed service posts to. Off Cloud Run the
+/// label is `local` instead; `override_label` (`NOTIFY_ENVIRONMENT`) wins
+/// everywhere. Only the notify rules read it: every other reader of
+/// `ENVIRONMENT` is unchanged.
+fn notify_environment(
+    environment: &str,
+    on_cloud_run: bool,
+    override_label: Option<&str>,
+) -> String {
+    match override_label.filter(|label| !label.trim().is_empty()) {
+        Some(label) => label.trim().to_owned(),
+        None if on_cloud_run => environment.to_owned(),
+        None => LOCAL_NOTIFY_ENVIRONMENT.to_owned(),
+    }
+}
+
 /// Host identity for outbound alerts: the Cloud Run revision name when
 /// deployed (`K_REVISION`), else the machine hostname. Resolved once per
 /// process. Alert layers and the notify enricher stamp it on everything
@@ -432,7 +475,15 @@ impl LoggingConfig {
         // set (local dev), which makes the layer a no-op via Option<Layer>
         // passthrough — the events still land in Cloud Logging through the
         // formatter layer.
-        let notify_layer = Self::build_notify_layer(&self.environment);
+        let notify_label = notify_environment(
+            &self.environment,
+            deployment::on_cloud_run(),
+            env::var(NOTIFY_ENVIRONMENT_ENV).ok().as_deref(),
+        );
+        let notify_layer = Self::build_notify_layer(&notify_label);
+        if NOTIFY_LABEL.set(notify_label).is_err() {
+            debug!("notify environment label already set; keeping the first");
+        }
 
         // Build the OTLP pipeline once (if active) and reuse its tracer across
         // the format branches. `Option<Tracer>` is subscriber-agnostic, so the
@@ -571,6 +622,19 @@ impl LoggingConfig {
             "Pierre MCP Server starting up"
         );
 
+        // A server off Cloud Run reports `local`, which the routing defaults
+        // do not list: say so, or a self-hosted deployment with a bot token
+        // would post nothing to Slack and never learn why.
+        if notify_environment_label() == Some(LOCAL_NOTIFY_ENVIRONMENT)
+            && env::var("SLACK_BOT_TOKEN").is_ok_and(|token| !token.is_empty())
+        {
+            info!(
+                notify.environment = LOCAL_NOTIFY_ENVIRONMENT,
+                "off Cloud Run: notify events post to Slack only when \
+                 NOTIFY_ENVIRONMENT names a label the routing rules list"
+            );
+        }
+
         // Log configuration summary
         let config_summary = json!({
             "service": {
@@ -643,7 +707,8 @@ impl LoggingConfig {
     /// layer. The Slack routing rules come from the process-wide
     /// [`NOTIFY_ROUTING_PROVIDER`] which the contremaitre sync engine
     /// hot-reloads from `config/notify-routing.yaml`; they never gate a
-    /// capture.
+    /// capture. `environment` is the label their `enabled_envs` match, as
+    /// [`notify_environment`] resolves it, not the raw `ENVIRONMENT`.
     fn build_notify_layer(environment: &str) -> Option<NotifyLayer<ContremaitreRoutingProvider>> {
         let analytics = ANALYTICS_PROVIDER
             .get()
@@ -794,7 +859,7 @@ mod tests {
     use tracing::{info, subscriber};
     use tracing_subscriber::layer::SubscriberExt as _;
 
-    use super::LoggingConfig;
+    use super::{notify_environment, LoggingConfig};
 
     /// The event names a [`RecordingProvider`] was asked about.
     type EventLog = Arc<Mutex<Vec<String>>>;
@@ -890,6 +955,30 @@ mod tests {
         assert!(
             LoggingConfig::assemble_notify_layer("test", None, None).is_none(),
             "bug: with neither Slack nor PostHog there is nothing for the layer to do"
+        );
+    }
+
+    #[test]
+    fn a_process_off_cloud_run_reports_local_to_the_notify_rules() {
+        assert_eq!(
+            notify_environment("development", false, None),
+            "local",
+            "a laptop must not pass for the deployed dev service"
+        );
+        assert_eq!(
+            notify_environment("development", true, None),
+            "development",
+            "the deployed service keeps its ENVIRONMENT"
+        );
+        assert_eq!(
+            notify_environment("development", false, Some("development")),
+            "development",
+            "a developer opts in to post from a laptop"
+        );
+        assert_eq!(
+            notify_environment("production", true, Some("  ")),
+            "production",
+            "a blank override is no override"
         );
     }
 }

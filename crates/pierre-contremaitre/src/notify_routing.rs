@@ -22,7 +22,9 @@
 //! - **[`ContremaitreRoutingProvider`]** — thread-safe registry holding an
 //!   `Arc<RoutingTable>` in an `ArcSwap`. The `RoutingProvider` impl
 //!   merges overrides on top of defaults to produce the [`RoutingRule`] the
-//!   layer applies. Boot-time state is the routing compiled in from the
+//!   layer applies, and its `admits` turns away the single occurrences an
+//!   event's `skip_when` names by field value while the event's other
+//!   lines still post. Boot-time state is the routing compiled in from the
 //!   pinned contremaitre rev ([`ContremaitreRoutingProvider::compiled_in`]),
 //!   so an event raised before the first sync still reaches its real room.
 //!   The first full sync takes ~40 s on a cold Cloud Run instance, which
@@ -71,9 +73,10 @@ struct RoutingTable {
 }
 
 /// Sparse per-event override merged on top of [`RoutingTable::defaults`]
-/// inside [`ContremaitreRoutingProvider::route_for`]. Every field is
+/// inside [`ContremaitreRoutingProvider::route_for`]. Every rule field is
 /// `Option` because the YAML schema is sparse — only keys present in the
-/// document touch the merged rule.
+/// document touch the merged rule. `skip_when` is never merged: it is read
+/// per occurrence by [`ContremaitreRoutingProvider`]'s `admits`.
 #[derive(Debug, Default, Clone)]
 struct EventOverride {
     channel: Option<String>,
@@ -82,6 +85,20 @@ struct EventOverride {
     enabled_envs: Option<Vec<String>>,
     dedup: Option<DedupRule>,
     batch: Option<BatchRule>,
+    /// Field values whose occurrences of the event never post: field name
+    /// to the values that turn a line away. Empty when the event skips none.
+    skip_when: HashMap<String, Vec<String>>,
+}
+
+impl EventOverride {
+    /// Whether one occurrence, with these merged fields, is turned away.
+    fn skips(&self, fields: &HashMap<String, String>) -> bool {
+        self.skip_when.iter().any(|(field, values)| {
+            fields
+                .get(field)
+                .is_some_and(|value| values.iter().any(|skipped| skipped == value))
+        })
+    }
 }
 
 impl Default for RoutingTable {
@@ -241,6 +258,13 @@ impl RoutingProvider for ContremaitreRoutingProvider {
         }
         Some(merged)
     }
+
+    fn admits(&self, event: &str, fields: &HashMap<String, String>) -> bool {
+        self.snapshot()
+            .overrides
+            .get(event)
+            .is_none_or(|over| !over.skips(fields))
+    }
 }
 
 /// Schema version this loader understands. Bumping the YAML version in
@@ -275,8 +299,9 @@ struct RoutingDefaultsYaml {
 }
 
 /// Per-event override block. Sparse — only keys present in the YAML touch
-/// the merged rule. `dedup_per` + `dedup_window` together produce a
-/// [`DedupRule`]; `batch` produces a [`BatchRule`]. Missing the window or
+/// the merged rule; `skip_when` filters single occurrences instead.
+/// `dedup_per` + `dedup_window` together produce a [`DedupRule`]; `batch`
+/// produces a [`BatchRule`]. Missing the window or
 /// the dedup-keys list is a validation error so the loader catches typos
 /// at sync time.
 #[derive(Debug, Default, Deserialize)]
@@ -288,6 +313,10 @@ struct RoutingOverrideYaml {
     dedup_per: Option<Vec<String>>,
     dedup_window: Option<String>,
     batch: Option<String>,
+    /// Field name to the values whose occurrences never post, e.g.
+    /// `call_type: [health_probe]`. The event's other lines still post.
+    #[serde(default)]
+    skip_when: HashMap<String, Vec<String>>,
 }
 
 /// Translate the parsed YAML document into the in-memory [`RoutingTable`].
@@ -353,6 +382,11 @@ fn build_event_override(event: &str, yaml: RoutingOverrideYaml) -> AppResult<Eve
             parse_duration(&format!("{event}.batch"), &s).map(|interval| BatchRule { interval })
         })
         .transpose()?;
+    if let Some((field, _)) = yaml.skip_when.iter().find(|(_, values)| values.is_empty()) {
+        return Err(AppError::invalid_input(format!(
+            "notify-routing YAML: {event}.skip_when.{field} must list at least one value"
+        )));
+    }
     Ok(EventOverride {
         channel: yaml.channel,
         enabled: yaml.enabled,
@@ -360,6 +394,7 @@ fn build_event_override(event: &str, yaml: RoutingOverrideYaml) -> AppResult<Eve
         enabled_envs: yaml.enabled_envs,
         dedup,
         batch,
+        skip_when: yaml.skip_when,
     })
 }
 
@@ -524,5 +559,106 @@ events:
             provider.route_for("user.signed_up").unwrap().channel,
             "#firehose"
         );
+    }
+
+    /// The merged fields of one `embacle.cost_usd` occurrence of `call_type`.
+    fn cost_line(call_type: &str) -> HashMap<String, String> {
+        HashMap::from([("call_type".to_owned(), call_type.to_owned())])
+    }
+
+    /// The platform's own probes post no cost line, while an athlete's call
+    /// of the same event still does; an event with no `skip_when` admits all.
+    #[test]
+    fn skip_when_turns_away_only_the_listed_field_values() {
+        let provider = ContremaitreRoutingProvider::new_empty();
+        provider
+            .reload(
+                r##"
+version: 1
+defaults:
+  channel: "#firehose"
+  enabled: true
+events:
+  embacle.cost_usd:
+    skip_when:
+      call_type: [health_probe, tier_check]
+"##,
+            )
+            .unwrap();
+        assert!(
+            !provider.admits("embacle.cost_usd", &cost_line("health_probe")),
+            "bug: a listed call_type must be turned away"
+        );
+        assert!(
+            !provider.admits("embacle.cost_usd", &cost_line("tier_check")),
+            "bug: every listed call_type must be turned away"
+        );
+        assert!(
+            provider.admits("embacle.cost_usd", &cost_line("chat")),
+            "bug: an unlisted call_type must still post"
+        );
+        assert!(
+            provider.admits("embacle.cost_usd", &HashMap::new()),
+            "a line without the field is not turned away"
+        );
+        assert!(
+            provider.admits("user.signed_up", &cost_line("health_probe")),
+            "the skip belongs to its own event only"
+        );
+        assert!(
+            provider.route_for("embacle.cost_usd").is_some(),
+            "the event itself stays routed"
+        );
+    }
+
+    #[test]
+    fn a_skip_when_field_with_no_values_is_rejected() {
+        let provider = ContremaitreRoutingProvider::new_empty();
+        let error = provider
+            .reload(
+                r"
+version: 1
+events:
+  embacle.cost_usd:
+    skip_when:
+      call_type: []
+",
+            )
+            .expect_err("an empty value list skips nothing and is a typo");
+        assert!(
+            error
+                .to_string()
+                .contains("embacle.cost_usd.skip_when.call_type"),
+            "{error}"
+        );
+    }
+
+    /// The shipped routing keeps the platform's own probe cost lines out of
+    /// Slack while an athlete's call still posts, and only the deployed
+    /// service's labels post at all: a laptop reports `local`.
+    #[test]
+    fn the_compiled_in_routing_keeps_probes_and_laptops_out_of_slack() {
+        let provider = ContremaitreRoutingProvider::compiled_in();
+        assert!(
+            !provider.admits("embacle.cost_usd", &cost_line("health_probe")),
+            "the shipped routing must keep health-probe cost lines out of Slack"
+        );
+        assert!(
+            !provider.admits("embacle.cost_usd", &cost_line("tier_check")),
+            "the shipped routing must keep tier-check cost lines out of Slack"
+        );
+        assert!(
+            provider.admits("embacle.cost_usd", &cost_line("chat")),
+            "the shipped routing must still post an athlete's cost line"
+        );
+
+        let rule = provider
+            .route_for("user.signed_up")
+            .expect("the compiled-in routing posts sign-ups");
+        assert!(
+            rule.allows_env("development"),
+            "the deployed dev service posts"
+        );
+        assert!(!rule.allows_env("local"), "a laptop or CI process does not");
     }
 }

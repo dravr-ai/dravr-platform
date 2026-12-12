@@ -24,6 +24,7 @@
 
 use bytes::Bytes;
 use dravr_tronc::notifications::{SlackClient, SlackConfig, SlackFile, SlackResult};
+use dravr_tronc::notify::RoutingRule;
 use pierre_contremaitre::notify_routing::NOTIFY_ROUTING_PROVIDER;
 use pierre_core::models::TenantId;
 use pierre_services::answering_agent::answering_agent;
@@ -131,13 +132,18 @@ pub(crate) fn emit_feedback_recorded(feedback: &FeedbackRecorded<'_>) {
 /// the request answers rather than left to run where a Cloud Run instance
 /// with `cpu_idle` has no CPU for it (carnet#1352). The room is the one the
 /// `feedback.recorded` rule names, never the routing's default room, and a
-/// deployment without a bot token or that rule shares nothing.
+/// deployment without a bot token or that rule shares nothing. A process
+/// whose environment label the rule's `enabled_envs` does not list, such as
+/// a laptop, shares nothing either: its card is not posted, so the image
+/// would land in the room alone.
 pub(crate) async fn share_feedback_image(
     resources: &ServerContext,
     feedback_id: &str,
     media_type: &str,
     bytes: Bytes,
 ) {
+    use dravr_tronc::notify::RoutingProvider;
+
     let Some(bot_token) = resources.common.config.webhooks.slack_bot_token.as_ref() else {
         warn!(
             feedback_id,
@@ -145,6 +151,18 @@ pub(crate) async fn share_feedback_image(
         );
         return;
     };
+    if !shares_in_this_environment(
+        NOTIFY_ROUTING_PROVIDER
+            .route_for(FEEDBACK_RECORDED_EVENT)
+            .as_ref(),
+        pierre_logging::notify_environment_label(),
+    ) {
+        info!(
+            feedback_id,
+            "the feedback rule does not post from this environment; the screenshot was not shared"
+        );
+        return;
+    }
     let Some(room) = NOTIFY_ROUTING_PROVIDER.event_channel(FEEDBACK_RECORDED_EVENT) else {
         warn!(
             feedback_id,
@@ -167,6 +185,18 @@ pub(crate) async fn share_feedback_image(
         api_origin.as_deref(),
     );
     upload_screenshot(&client, &room, feedback_id, media_type, bytes).await;
+}
+
+/// Whether the screenshot goes where its card goes: `rule`, the
+/// `feedback.recorded` rule, admits the process's environment `label`.
+/// With no label (logging not initialised) the rule's environments are not
+/// consulted, as no card was held back by them either.
+fn shares_in_this_environment(rule: Option<&RoutingRule>, label: Option<&str>) -> bool {
+    match (rule, label) {
+        (Some(rule), Some(label)) => rule.allows_env(label),
+        (None, Some(_)) => false,
+        (_, None) => true,
+    }
 }
 
 /// Upload `bytes`, the `media_type` screenshot of feedback `feedback_id`,
@@ -266,6 +296,28 @@ mod tests {
             cut,
             format!("{fits}…"),
             "bug: one character past the bound must be cut on a character, not a byte, and marked"
+        );
+    }
+
+    #[test]
+    fn a_screenshot_follows_its_card_out_of_an_environment_the_rule_skips() {
+        let mut rule = RoutingRule::to_channel("C0FEEDBACK");
+        rule.enabled_envs = Some(vec!["development".to_owned(), "production".to_owned()]);
+        assert!(
+            !shares_in_this_environment(Some(&rule), Some("local")),
+            "bug: a laptop must not upload a screenshot whose card the rule keeps out"
+        );
+        assert!(
+            shares_in_this_environment(Some(&rule), Some("development")),
+            "bug: the deployed service must share the screenshot beside its card"
+        );
+        assert!(
+            !shares_in_this_environment(None, Some("development")),
+            "bug: a disabled feedback rule posts no card, so no screenshot either"
+        );
+        assert!(
+            shares_in_this_environment(Some(&rule), None),
+            "bug: with no resolved label the environments were never consulted"
         );
     }
 
