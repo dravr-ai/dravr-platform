@@ -150,6 +150,16 @@ async fn a_web_sign_up_records_its_personal_tenant_and_only_tag_shaped_campaign_
         spans.recorded("utm_medium").is_empty(),
         "free text in a campaign field never reaches the analytics sink"
     );
+    let register_span = spans
+        .spans()
+        .into_iter()
+        .find(|span| span.name == "handle_public_register")
+        .expect("the register route opened its span");
+    assert!(
+        !register_span.fields.contains_key("peer"),
+        "the client address never rides the sign-up span into user.signed_up: {:?}",
+        register_span.fields
+    );
 }
 
 /// What a dravr.ai button link can carry, every value tag-shaped: the button's

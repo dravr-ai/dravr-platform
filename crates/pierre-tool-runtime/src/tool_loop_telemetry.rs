@@ -151,7 +151,7 @@ pub(crate) fn log_iteration_start(
 /// iteration re-asked on a cheaper model would otherwise inherit the turn's
 /// `model` from the `chat.turn` span, and twelve Haiku calls read as Opus
 /// (carnet#1194). The cache split rides along so the line and the
-/// `llm call cost` line for the same `call_sequence` agree without a back-solve.
+/// `LLM call cost` line for the same `call_sequence` agree without a back-solve.
 pub(crate) fn log_iteration_response(
     iteration: usize,
     call_sequence: Option<i64>,

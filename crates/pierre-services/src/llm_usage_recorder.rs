@@ -228,7 +228,7 @@ impl LlmCallRecorder for UsageRepoCallRecorder {
                 cached_write_1h_tokens = record.cached_write_1h_tokens,
                 reasoning_tokens = record.reasoning_tokens,
                 cost_usd = cost_usd,
-                "llm call cost"
+                "LLM call cost"
             );
             // A real LLM call that accounts for nothing is the silent failure
             // this warning exists to surface: the row lands priced at zero and,
@@ -299,11 +299,11 @@ mod tests {
     use super::*;
     use crate::pricing::cost_for_record;
 
-    /// The `llm call cost` lines the capture saw, leaving none behind.
+    /// The `LLM call cost` lines the capture saw, leaving none behind.
     fn cost_lines(log: &CapturedLog) -> Vec<CapturedEvent> {
         log.drain()
             .into_iter()
-            .filter(|event| event.message() == Some("llm call cost"))
+            .filter(|event| event.message() == Some("LLM call cost"))
             .collect()
     }
 

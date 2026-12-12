@@ -131,7 +131,7 @@ async fn send_registration_email(
 /// address's window, then the bot check, then the admin's bounds inside
 /// [`pierre_services::auth::AuthService::self_register`].
 #[tracing::instrument(
-    skip(resources, headers, body),
+    skip(resources, peer, headers, body),
     fields(
         route = "public_register",
         user_id = Empty,
