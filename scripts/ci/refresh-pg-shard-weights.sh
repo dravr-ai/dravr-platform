@@ -175,7 +175,7 @@ collateral = sorted(set(weights) - set(announced))
 if collateral:
     fail(f"tests of modules no shard declared completed in an it run: {collateral}")
 
-header = f"""# ABOUTME: Measured wall-clock seconds per pierre-server test suite, for the ci-postgres shard packing.
+header = f"""# ABOUTME: Measured wall-clock seconds per pierre-server test suite, the weights scripts/ci/pack-shards.sh packs the PostgreSQL and SQLite shards by.
 # ABOUTME: Written by scripts/ci/refresh-pg-shard-weights.sh from one green full-suite run; do not edit by hand.
 #
 # Source: run {run_id} ({branch}, {sha}, green, full suite).
@@ -185,10 +185,10 @@ header = f"""# ABOUTME: Measured wall-clock seconds per pierre-server test suite
 # weighted at the p90 of this table so a new test is never assumed to be free.
 # A stale entry costs balance, never coverage.
 #
-# A top-level suite weighs its own binary's run; the packer adds a per-file
-# BUILD cost to it (0.61s, fitted from run 33917276134). An `it` module weighs
-# its share of the shared `it` run's wall clock and carries no build cost of its
-# own; one whose filter completed no test in that run weighs 0.0.
+# A top-level suite weighs its own binary's run, which the packer takes as
+# is: the shards run prebuilt binaries, so no suite carries a build cost. An
+# `it` module weighs its share of the shared `it` run's wall clock; one whose
+# filter completed no test in that run weighs 0.0.
 # Refresh with: scripts/ci/refresh-pg-shard-weights.sh <run-id>
 """
 partial = f"{out}.partial"

@@ -198,7 +198,7 @@ jobs:
   #                          test files THIS push touched (~10-12 min)
   #   feature-profiles     — the 2-profile server feature matrix: production clippy + no-default-features check (~5 min)
   #   backend-test-binaries, backend-tests
-  #                        — SQLite shards, cron (or a dispatch asking for them): one build, four shards running its binaries
+  #                        — SQLite shards, cron (or a dispatch asking for them): one build, six shards running its binaries
   #   leaf-crate-tests     — the tests/ dirs and unit tests of every non-pierre-server crate a push reaches
   #                          (every one on main's anchor runs, schedule and dispatch), plus pierre-server's unit tests
   #   release-binary       — the fat-LTO server (~18 min); main, or a branch push that touches a
@@ -484,7 +484,7 @@ jobs:
       # test's `rm -rf` deletes the repo. Run 38208374304 failed that way, with
       # every assertion green: "rm: cannot remove '.../.git/objects': Directory
       # not empty". Only a process writing into the repo mid-delete does that.
-      - name: Gate self-tests (file sizes, advisory reviews, migration versions, migration immutability, moved symbols, one wellness merge, activity writers, host CLI caller, history walk single source, inline paths, phantom surface routes, pipe into quiet grep, contremaitre tool list, contremaitre bump gate, backend pairs, dev process scope, tunnel env, tier selection, contremaitre fallback sync, deploy ancestry, build floor, dev config fetch, deploy recovery, lockfile duplicates, satellite pins, satellite gate, satellite Cloud Run tail, dev Cloud Run rollout serialisation, deployed digest tags, frontend asset carry-forward, cron lane monitor, standing issues, Copilot CLI protocol target, session-read local harness, first-party sign-in smoke, workflow test targets, generated stylesheets, backend name exposure, email log redaction, merge risk, recovery redirects, shared test-module filter, production src scan, server feature parity, carnet footer sweep, server test scoping, prebuilt test binaries, bench A/B, commit verdict, push base resolution, server build key, proven-on-branch job proof, crate scope, scope base, PostgreSQL shard names, rust-input filter coverage, cache budget report, CI time report, reversible setup edits, branch CI proof)
+      - name: Gate self-tests (file sizes, advisory reviews, migration versions, migration immutability, moved symbols, one wellness merge, activity writers, host CLI caller, history walk single source, inline paths, phantom surface routes, pipe into quiet grep, contremaitre tool list, contremaitre bump gate, backend pairs, dev process scope, tunnel env, tier selection, contremaitre fallback sync, deploy ancestry, build floor, dev config fetch, deploy recovery, lockfile duplicates, satellite pins, satellite gate, satellite Cloud Run tail, dev Cloud Run rollout serialisation, deployed digest tags, frontend asset carry-forward, cron lane monitor, standing issues, Copilot CLI protocol target, session-read local harness, first-party sign-in smoke, workflow test targets, generated stylesheets, backend name exposure, email log redaction, merge risk, recovery redirects, shared test-module filter, production src scan, server feature parity, carnet footer sweep, server test scoping, prebuilt test binaries, bench A/B, commit verdict, push base resolution, server build key, proven-on-branch job proof, crate scope, scope base, PostgreSQL shard names, shard packing, rust-input filter coverage, cache budget report, CI time report, reversible setup edits, branch CI proof)
         env:
           GIT_CONFIG_COUNT: "2"
           GIT_CONFIG_KEY_0: maintenance.auto
@@ -542,6 +542,7 @@ jobs:
           ./scripts/ci/affected-crates.test.sh
           ./scripts/ci/scope-base.test.sh
           ./scripts/ci/pg-shard-names.test.sh
+          ./scripts/ci/pack-shards.test.sh
           ./scripts/setup/config-edit.test.sh
           ./scripts/ci/check-workflow-test-targets.test.sh
           ./scripts/ci/check-hosted-css.test.sh
@@ -1202,7 +1203,7 @@ jobs:
         env:
           CARGO_BUILD_WARNINGS: deny
 
-  # The SQLite shards' binaries, built once and downloaded by all four, as in
+  # The SQLite shards' binaries, built once and downloaded by every shard, as in
   # ci-postgres.yml (carnet#1115): each shard used to compile the whole tree
   # itself. The same `cargo test --test ...` from the workspace root that
   # `server-suites.sh run` used to run on every shard, so the features resolve
@@ -1282,14 +1283,19 @@ jobs:
             ${{ runner.temp }}/sqlite-pack/cargo-git.tar.zst
 
   backend-tests:
-    name: Backend Tests (SQLite ${{ matrix.shard }}/4)
+    name: Backend Tests (SQLite ${{ matrix.shard }}/${{ strategy.job-total }})
     timeout-minutes: 45  # one SQLite shard of the full suite, from prebuilt binaries
     runs-on: ubuntu-24.04
     needs: backend-test-binaries
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        # Six, not four: packed, a shard carries ~1050s of the suite on four,
+        # and a runner 1.4x slower than its peers (run 48917331446, shards 2
+        # and 3, the same suites as 12-09) took two past the 1500s binary
+        # deadline. Six leaves ~700s a shard. The count is this list alone:
+        # the job name and the step read strategy.job-total.
+        shard: [1, 2, 3, 4, 5, 6]
 
     steps:
       - name: Checkout code
@@ -1323,27 +1329,39 @@ jobs:
           bun install --frozen-lockfile --ignore-scripts
           bun run build
 
-      - name: Run test shard ${{ matrix.shard }}/4
+      - name: Run test shard ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
-          mapfile -t ALL_TESTS < <(
-            scripts/ci/server-suites.sh list \
-              | cut -f1 \
-              | grep -v 'database_plugins_postgresql_test'
-          )
+          # Gate on list's exit status: `mapfile < <(...)` would discard it,
+          # and a listing cut short would pack fewer suites and report green.
+          if ! LISTING="$(scripts/ci/server-suites.sh list)" || [ -z "$LISTING" ]; then
+            echo "::error::server-suites.sh list failed or named no suites — refusing to report green."
+            exit 1
+          fi
+          mapfile -t ALL_TESTS < <(cut -f1 <<< "$LISTING" | grep -v 'database_plugins_postgresql_test')
           if [ "${#ALL_TESTS[@]}" -eq 0 ]; then
             echo "::error::no server suites listed — refusing to report green."
             exit 1
           fi
           TOTAL=${#ALL_TESTS[@]}
           SHARD=${{ matrix.shard }}
-          SHARDS=4
+          SHARDS=${{ strategy.job-total }}
 
-          SHARD_TESTS=()
-          for i in "${!ALL_TESTS[@]}"; do
-            if (( (i % SHARDS) + 1 == SHARD )); then
-              SHARD_TESTS+=("${ALL_TESTS[$i]}")
-            fi
-          done
+          # Packed by measured run time, not dealt round-robin: dealing ignored
+          # weight, and shard 4 of run 48690092715 ran past its 1500s binary
+          # deadline while shards 1-3 finished in 923-1063s (carnet#2066).
+          # Each shard packs the same listing with the same weights, so every
+          # shard computes one assignment. The PostgreSQL lane's manifest is the
+          # weight source: both backends run the same suites, and a suite it
+          # does not name (a *_sqlite_test, or one added after the run it was
+          # measured on) is weighted at its p90.
+          ASSIGNMENTS="$RUNNER_TEMP/sqlite-assignments.tsv"
+          scripts/ci/pack-shards.sh "$SHARDS" .github/ci-postgres-test-durations.tsv \
+            < <(printf '%s\n' "${ALL_TESTS[@]}") > "$ASSIGNMENTS"
+          mapfile -t SHARD_TESTS < <(awk -F'\t' -v s="$SHARD" '$1 == s { print $2 }' "$ASSIGNMENTS")
+          if [ "${#SHARD_TESTS[@]}" -eq 0 ]; then
+            echo "::error::shard $SHARD/$SHARDS was packed no suites — refusing to report green."
+            exit 1
+          fi
 
           echo "=== Shard $SHARD/$SHARDS: ${#SHARD_TESTS[@]} of $TOTAL suites ==="
           printf '  %s\n' "${SHARD_TESTS[@]}"

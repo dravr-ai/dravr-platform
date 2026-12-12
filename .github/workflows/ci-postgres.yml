@@ -28,6 +28,7 @@ on:
       # The build packs and the shards run through these.
       - 'scripts/ci/test-binaries.sh'
       - 'scripts/ci/server-suites.sh'
+      - 'scripts/ci/pack-shards.sh'
       - 'scripts/ci/proven-on-branch.sh'
       # The lane step judges the push's scope with these (carnet#1282).
       - 'scripts/ci/scope-base.sh'
@@ -52,6 +53,7 @@ on:
       - '.github/actions/rust-setup/**'
       - 'scripts/ci/test-binaries.sh'
       - 'scripts/ci/server-suites.sh'
+      - 'scripts/ci/pack-shards.sh'
       - 'scripts/ci/proven-on-branch.sh'
       # The lane step judges the push's scope with these (carnet#1282).
       - 'scripts/ci/scope-base.sh'
@@ -356,75 +358,14 @@ jobs:
             exit 1
           fi
           echo "$LANE" > "$PACK/lane"
-          # Longest-processing-time packing, not round-robin. The partition used
-          # to walk an alphabetical list, which is duration-blind: on run
-          # 33914305535 that produced shard run times of 490/801/718/802s, a
-          # 1.64x spread, because one shard drew oauth2_rate_limiting_e2e_test
-          # (121s) plus a heavy tail. A lane costs whatever its slowest shard
-          # costs, so the imbalance spent the savings the rest of this lane
-          # makes. LPT over the same files and the same measured weights packs
-          # every shard to 703s — a 1.00x spread, 99s off the critical path.
-          #
-          # The manifest supplies WEIGHTS ONLY. ALL_TESTS above is still the
-          # filesystem's answer, so a file the manifest does not name still runs;
-          # it is weighted at the manifest's p90 so a new test is never assumed
-          # free and never rides along on an already-full shard. A stale manifest
-          # costs balance, never coverage.
+          # Longest-processing-time packing over measured weights, shared with
+          # the SQLite shards of ci-backend.yml: scripts/ci/pack-shards.sh says
+          # why, and fails closed unless every suite lands on one shard. The
+          # manifest supplies weights only; ALL_TESTS above stays the
+          # filesystem's answer, so a stale manifest costs balance, never
+          # coverage.
           DURATIONS=.github/ci-postgres-test-durations.tsv
-          if [ ! -s "$DURATIONS" ]; then
-            echo "::error::$DURATIONS is missing or empty — refusing to pack shards on unknown weights."
-            exit 1
-          fi
-          # p90 is computed here rather than in the packing script: sorting an
-          # array needs gawk's asort, and the runner's awk is mawk, which does
-          # not have it. `sort -n` is portable and this runs once.
-          P90=$(
-            awk -F'\t' '!/^#/ && NF == 2 { print $2 }' "$DURATIONS" \
-              | sort -n \
-              | awk '{ v[NR] = $1 } END { if (NR == 0) { print 1 } else { i = int(0.9 * NR); if (i < 1) i = 1; print v[i] } }'
-          )
-          # Output is "<shard>\t<suite>". A suite weighs its run time alone:
-          # the shards no longer compile, so the per-binary build cost the
-          # packer used to add to a top-level suite (0.61s a file, fitted on
-          # run 33917276134) is gone with the build.
-          DURATIONS="$DURATIONS" P90="$P90" awk '
-            function weight(n) { return (n in w) ? w[n] : p90 }
-            BEGIN {
-              shards = ENVIRON["PG_SHARDS"] + 0
-              p90 = ENVIRON["P90"] + 0
-              while ((getline line < ENVIRON["DURATIONS"]) > 0) {
-                if (line ~ /^#/ || line == "") continue
-                split(line, f, "\t")
-                w[f[1]] = f[2] + 0
-              }
-            }
-            { name[NR] = $0 }
-            END {
-              # Heaviest first, ties broken by name, so the packing is
-              # deterministic: the same tree assigns the same files every run.
-              for (i = 1; i <= NR; i++) ord[i] = name[i]
-              for (i = 1; i <= NR; i++)
-                for (j = i + 1; j <= NR; j++) {
-                  wi = weight(ord[i]); wj = weight(ord[j])
-                  if (wj > wi || (wj == wi && ord[j] < ord[i])) { t = ord[i]; ord[i] = ord[j]; ord[j] = t }
-                }
-              for (b = 1; b <= shards; b++) load[b] = 0
-              for (i = 1; i <= NR; i++) {
-                best = 1
-                for (b = 2; b <= shards; b++) if (load[b] < load[best]) best = b
-                load[best] += weight(ord[i])
-                print best "\t" ord[i]
-              }
-            }
-          ' < <(printf '%s\n' "${ALL_TESTS[@]}") > "$PACK/assignments.tsv"
-          # Fail closed: every file must land on exactly one shard. A packing bug
-          # that dropped one would otherwise report green over a test that never
-          # ran, which is the failure mode this lane exists to prevent.
-          ASSIGNED=$(grep -c . "$PACK/assignments.tsv" || true)
-          if [ "$ASSIGNED" -ne "${#ALL_TESTS[@]}" ]; then
-            echo "::error::shard packing assigned $ASSIGNED of ${#ALL_TESTS[@]} suites — refusing to report green over a suite that would not run."
-            exit 1
-          fi
+          scripts/ci/pack-shards.sh "$PG_SHARDS" "$DURATIONS" < <(printf '%s\n' "${ALL_TESTS[@]}") > "$PACK/assignments.tsv"
           for shard in $(seq 1 "$PG_SHARDS"); do
             echo "Shard $shard/$PG_SHARDS: $(awk -F'\t' -v s="$shard" '$1 == s' "$PACK/assignments.tsv" | grep -c . || true) suites"
           done

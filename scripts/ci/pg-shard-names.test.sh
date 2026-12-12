@@ -25,7 +25,7 @@ trap 'rm -rf "$WORK"' EXIT
 # test. Prints one line per disagreement and "checked <n> shards" at the end, so
 # a checker that crashed or stopped early is never read as agreement.
 cat >"$WORK/check.py" <<'PY'
-import json, os, re, subprocess, sys, tempfile, yaml
+import json, os, re, shutil, subprocess, sys, tempfile, yaml
 
 with open(sys.argv[1]) as handle:
     doc = yaml.safe_load(handle)
@@ -179,13 +179,16 @@ if sorted(asked) != sorted(wanted):
 
 # The pack: the packing command itself, over more suites than shards.
 pack = step(build, "name", "Select, pack and build the lane's test binaries")["run"]
-found = re.search(r"^[^\n]*awk '\n\s*function weight.*?assignments\.tsv\"$", pack, re.M | re.S)
+found = re.search(r"^\s*scripts/ci/pack-shards\.sh .*assignments\.tsv\"$", pack, re.M)
 if not found:
     sys.exit("cannot find the packing command in the pack step")
+# The step runs the repo's packer: the real script, beside the stubs above.
+shutil.copy(os.path.join(os.path.dirname(sys.argv[2]), "pack-shards.sh"),
+            os.path.join(tmp, "scripts", "ci", "pack-shards.sh"))
 with open(os.path.join(tmp, "durations.tsv"), "w") as handle:
     handle.write("# header\n" + "".join(f"suite_{n}\t{n % 7 + 1}.5\n" for n in range(40)))
 listing = " ".join(f"suite_{n}" for n in range(40)) + " unweighted"
-result, _ = run(f"PACK=. DURATIONS=durations.tsv P90=3.0 ALL_TESTS=({listing})\n" + found.group(0), {})
+result, _ = run(f"PACK=. DURATIONS=durations.tsv ALL_TESTS=({listing})\n" + found.group(0).strip(), {})
 if result.returncode != 0:
     rows = []
     problems.append(f"the packing command failed: {result.stderr.strip()}")
@@ -330,7 +333,7 @@ breaks "the matrix reads an output nothing writes" "no output of the naming step
 breaks "the job name carries a literal total" "the proof asks for other names" \
   '${{ strategy.job-total }}' '5'
 breaks "the pack fills a literal count" "the pack fills shards" \
-  'ENVIRON["PG_SHARDS"] + 0' '4'
+  'pack-shards.sh "$PG_SHARDS"' 'pack-shards.sh 4'
 breaks "the pack step sets its own count" "sets a shard count of its own" \
   '          PACK="$RUNNER_TEMP/pg-pack"
           mkdir' \

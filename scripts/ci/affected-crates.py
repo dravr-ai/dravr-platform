@@ -101,7 +101,7 @@ NONE_FILES = {
 CI_DEFINITIONS = (
     ".github/workflows/ci-backend.yml", ".github/workflows/ci-postgres.yml",
     ".github/actions/", "scripts/ci/affected-crates.py", "scripts/ci/scope-base.sh",
-    "scripts/ci/server-suites.sh", "scripts/ci/test-binaries.sh",
+    "scripts/ci/server-suites.sh", "scripts/ci/test-binaries.sh", "scripts/ci/pack-shards.sh",
     "scripts/ci/check-leaf-test-targets.sh", "scripts/ci/proven-on-branch.sh",
     "scripts/ci/check-rust-inputs.py",
 )
