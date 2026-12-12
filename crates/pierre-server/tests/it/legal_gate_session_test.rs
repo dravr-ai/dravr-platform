@@ -26,8 +26,8 @@
 use crate::common;
 use crate::helpers::impersonation::impersonation_of;
 use crate::legal_gate::{
-    accept_url, accepting_athlete, active_just_now, backdate_last_active, owing_athlete,
-    server_with_web_app, Athlete, NOTICE_OPEN, NOTICE_OVER,
+    accept_url, accepting_athlete, active_just_now, backdate_last_active, gate_under,
+    owing_athlete, server_with_web_app, Athlete, NOTICE_OPEN, NOTICE_OVER,
 };
 
 use std::sync::Arc;
@@ -43,7 +43,6 @@ use pierre_core::errors::ErrorCode;
 use pierre_core::models::{LegalRequirement, UserStatus, LEGAL_ACCEPTANCE_ACTION};
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
-use pierre_middleware::auth::McpAuthMiddleware;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -658,17 +657,6 @@ fn cookie_headers(token: &str) -> HeaderMap {
         HeaderValue::from_str(&format!("{}={token}", auth_cookie_name())).unwrap(),
     );
     headers
-}
-
-/// The middleware the server builds, holding accounts to `required`.
-fn gate_under(resources: &ServerContext, required: LegalRequirement) -> McpAuthMiddleware {
-    McpAuthMiddleware::new(
-        (*resources.auth.auth_manager).clone(),
-        Arc::clone(&resources.common.repos),
-        Arc::clone(&resources.auth.jwks_manager),
-        accept_url(resources),
-    )
-    .with_legal_requirement(required)
 }
 
 #[tokio::test]

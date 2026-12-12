@@ -38,11 +38,9 @@ mod legal_gate_messaging_tests {
     use pierre_core::html::escape_html_attribute;
     use pierre_core::models::groups::{GroupRespondMode, GroupRole};
     use pierre_core::models::messaging::{MessageContent, OutgoingMessage};
-    use pierre_core::models::{LegalAcceptanceSource, LegalAcceptanceSurface};
-    use pierre_core::models::{LegalRequirement, UserStatus};
+    use pierre_core::models::{LegalAcceptanceSource, LegalAcceptanceSurface, UserStatus};
     use pierre_database::backends::{CreateChannelLinkParams, MessagingRepository};
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
-    use pierre_middleware::auth::McpAuthMiddleware;
     use pierre_middleware::provider_link_token::{mint_legal_accept_link_token, LEGAL_ACCEPT_PATH};
     use serial_test::serial;
     use tokio::time::sleep;
@@ -53,7 +51,7 @@ mod legal_gate_messaging_tests {
     use crate::helpers::command_e2e::{CommandE2e, Member, RoomE2e, RouterLlm};
     use crate::legal_acceptance_test::{current_receipt, receipts};
     use crate::legal_gate::{
-        accept_url, accepting_athlete, owing_athlete, NOTICE_OPEN, NOTICE_OVER,
+        accepting_athlete, gate_under, owing_athlete, NOTICE_OPEN, NOTICE_OVER,
     };
 
     async fn start() -> Arc<CommandE2e> {
@@ -429,17 +427,6 @@ mod legal_gate_messaging_tests {
         }
     }
 
-    /// The middleware the server builds, holding accounts to `required`.
-    fn gate_under(e2e: &CommandE2e, required: LegalRequirement) -> McpAuthMiddleware {
-        McpAuthMiddleware::new(
-            (*e2e.resources.auth.auth_manager).clone(),
-            Arc::clone(&e2e.resources.common.repos),
-            Arc::clone(&e2e.resources.auth.jwks_manager),
-            accept_url(&e2e.resources),
-        )
-        .with_legal_requirement(required)
-    }
-
     /// An account that owes the new Terms inside their notice window still
     /// holds an acceptance in force: its channel link admits its turn. Only
     /// once the notice runs out is it refused for the Terms.
@@ -474,13 +461,13 @@ mod legal_gate_messaging_tests {
             open.outstanding && !open.blocking,
             "test setup: inside the notice the account owes but is not blocked: {open:?}"
         );
-        let admitted = gate_under(&e2e, NOTICE_OPEN)
+        let admitted = gate_under(&e2e.resources, NOTICE_OPEN)
             .authenticate_channel(e2e.bot_tenant, "telegram", "91020")
             .await
             .expect("bug: inside the notice window the chat turn is admitted");
         assert_eq!(admitted.user_id, athlete.user.id);
 
-        let refused = gate_under(&e2e, NOTICE_OVER)
+        let refused = gate_under(&e2e.resources, NOTICE_OVER)
             .authenticate_channel(e2e.bot_tenant, "telegram", "91020")
             .await
             .expect_err("past the notice the chat turn is refused");

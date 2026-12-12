@@ -1,4 +1,4 @@
-// ABOUTME: The legal gate on the pages a chat link opens: the connect picker, the hosted sign-in and the hosted import page
+// ABOUTME: The legal gate on the pages a chat link opens: the connect picker and its pages, the hosted sign-in and the import page
 // ABOUTME: An owing account is refused there as its chat is, the link left unspent; an account that accepted is served (carnet#1081)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -16,11 +16,14 @@
 //! and the connect link it opened is not spent, so it opens once the
 //! athlete has accepted.
 
+use std::sync::Arc;
+
 use axum::http::StatusCode;
+use axum::Router;
 use pierre_contremaitre::legal_strings::KEY_LEGAL_CARD_GROUP;
 use pierre_core::constants::oauth_providers::STRAVA_ARCHIVE;
 use pierre_core::html::escape_html_attribute;
-use pierre_core::models::{TenantId, SUPPORTED_LOCALES};
+use pierre_core::models::{LegalRequirement, TenantId, SUPPORTED_LOCALES};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::provider_link_token::{
     mint_connect_link_token, mint_import_link_token, mint_link_token, verify_link_token,
@@ -34,8 +37,10 @@ use uuid::Uuid;
 use crate::archive_import_test::{call, imports_serving, seed_athlete, strava_export};
 use crate::common;
 use crate::helpers::axum_test::AxumTestRequest;
-use crate::helpers::hosted_signin::{embedded_page_token, hosted_signin_session};
-use crate::legal_gate::{accepting_athlete, owing_athlete};
+use crate::helpers::hosted_signin::{
+    connect_session, embedded_page_token, hosted_signin_session, opened_connect_page,
+};
+use crate::legal_gate::{accepting_athlete, gate_under, owing_athlete, NOTICE_OPEN, NOTICE_OVER};
 
 /// Where the hosted import page's script follows the Strava export import.
 const CURRENT: &str = "/providers/connect/import/strava_archive/current";
@@ -280,5 +285,308 @@ async fn the_hosted_import_page_refuses_an_owing_account_and_serves_an_accepted_
     assert_eq!(
         body["code"], "LegalAcceptanceRequired",
         "bug: the import page refuses an owing account for the Terms: {body}"
+    );
+}
+
+/// A server whose Strava OAuth app is configured, on the loopback origin the
+/// redirect allowlist accepts: the server an OAuth start reaches Strava on
+/// (`hosted_connect_oauth_state_test`).
+async fn strava_server() -> Arc<ServerContext> {
+    let mut config = common::test_server_config();
+    "http://localhost:8081".clone_into(&mut config.base_url);
+    common::create_test_server_resources_with_config(config)
+        .await
+        .unwrap()
+}
+
+/// The picker's OAuth start, posted with the connect session `session`.
+async fn connect_oauth_start(
+    resources: &ServerContext,
+    session: &str,
+) -> (u16, Option<String>, String) {
+    let response = AxumTestRequest::post("/api/providers/connect/oauth-init")
+        .form(&[("token", session), ("provider", "strava")])
+        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .await;
+    (
+        response.status(),
+        response.header("location").map(str::to_owned),
+        response.text(),
+    )
+}
+
+#[tokio::test]
+async fn the_pickers_oauth_start_refuses_an_owing_account_and_starts_once_accepted() {
+    let resources = strava_server().await;
+    let athlete = owing_athlete(&resources, "connect-start").await;
+    let link = connect_link(&resources, athlete.user.id, athlete.tenant_id);
+    let session = connect_session(&link, &resources.auth.admin_jwt_secret);
+
+    let (status, location, page) = connect_oauth_start(&resources, &session).await;
+    assert_eq!(status, 200, "the refusal is a rendered page: {page}");
+    assert_eq!(
+        location, None,
+        "bug: an owing account's OAuth start redirected"
+    );
+    assert!(
+        shows_the_terms_line(&resources, &page),
+        "bug: the OAuth start tells an owing account to accept the Terms: {page}"
+    );
+
+    // The refusal spent nothing: once accepted, the same session starts.
+    accept_current_terms(&resources.common.repos, athlete.user.id)
+        .await
+        .unwrap();
+    let (status, location, page) = connect_oauth_start(&resources, &session).await;
+    assert_eq!(
+        status, 302,
+        "bug: the session refused for the Terms starts once they are accepted: {page}"
+    );
+    assert!(
+        location
+            .as_deref()
+            .is_some_and(|to| to.contains("client_id=")),
+        "the start reaches Strava's authorization: {location:?}"
+    );
+}
+
+/// The hosted sign-in's OAuth fallback, posted with the sign-in session
+/// `session` its page minted.
+async fn sign_in_oauth_start(
+    resources: &ServerContext,
+    session: &str,
+) -> (u16, Option<String>, String) {
+    let response = AxumTestRequest::post("/api/providers/signin/oauth-init")
+        .form(&[("token", session), ("locale", "en")])
+        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .await;
+    (
+        response.status(),
+        response.header("location").map(str::to_owned),
+        response.text(),
+    )
+}
+
+#[tokio::test]
+async fn the_sign_ins_oauth_start_refuses_an_owing_account_and_starts_once_accepted() {
+    let resources = strava_server().await;
+    let athlete = owing_athlete(&resources, "signin-start").await;
+    // The session the sign-in page mints for a Strava sign-in.
+    let session = hosted_signin_session(
+        &MintProviderLinkTokenArgs {
+            user_id: athlete.user.id,
+            tenant_id: athlete.tenant_id.as_uuid(),
+            provider: "sciotte",
+            target: "strava",
+            channel: "telegram",
+            channel_thread: None,
+        },
+        &resources.auth.admin_jwt_secret,
+    );
+
+    let (status, location, page) = sign_in_oauth_start(&resources, &session).await;
+    assert_eq!(status, 200, "the refusal is a rendered page: {page}");
+    assert_eq!(
+        location, None,
+        "bug: an owing account's sign-in fallback redirected"
+    );
+    assert!(
+        shows_the_terms_line(&resources, &page),
+        "bug: the sign-in fallback tells an owing account to accept the Terms: {page}"
+    );
+
+    // The refusal spent nothing: once accepted, the same session starts.
+    accept_current_terms(&resources.common.repos, athlete.user.id)
+        .await
+        .unwrap();
+    let (status, location, page) = sign_in_oauth_start(&resources, &session).await;
+    assert_eq!(
+        status, 302,
+        "bug: an account that accepted starts the sign-in's fallback: {page}"
+    );
+    assert!(
+        location
+            .as_deref()
+            .is_some_and(|to| to.contains("client_id=")),
+        "the fallback reaches Strava's authorization: {location:?}"
+    );
+}
+
+/// The hosted page at `url` as the browser holding `cookie` opens it.
+async fn open_page(resources: &ServerContext, url: &str, cookie: &str) -> (u16, String) {
+    let response = AxumTestRequest::get(url)
+        .header("cookie", cookie)
+        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .await;
+    (response.status(), response.text())
+}
+
+/// The hosted Intervals.icu page and its POST target.
+#[cfg(feature = "provider-intervals-icu")]
+const INTERVALS_PAGE: &str = "/providers/connect/intervals_icu";
+
+/// The Intervals.icu form posted with the connect session `session` and a
+/// blank key: the form's own check refuses it before Intervals.icu is
+/// called, so an admitted account reads that refusal and no test reaches the
+/// network.
+#[cfg(feature = "provider-intervals-icu")]
+async fn submit_blank_key(resources: &ServerContext, session: &str) -> (u16, String) {
+    let response = AxumTestRequest::post(INTERVALS_PAGE)
+        .form(&[
+            ("token", session),
+            ("athlete_id", "i123456"),
+            ("api_key", "   "),
+        ])
+        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .await;
+    (response.status(), response.text())
+}
+
+#[cfg(feature = "provider-intervals-icu")]
+#[tokio::test]
+async fn the_intervals_page_refuses_an_owing_account_and_serves_it_once_accepted() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = owing_athlete(&resources, "intervals-page").await;
+    let link = connect_link(&resources, athlete.user.id, athlete.tenant_id);
+    let (url, cookie) =
+        opened_connect_page(INTERVALS_PAGE, &link, &resources.auth.admin_jwt_secret);
+
+    let (status, page) = open_page(&resources, &url, &cookie).await;
+    assert_eq!(status, 200, "the refusal is a rendered page: {page}");
+    assert!(
+        shows_the_terms_line(&resources, &page),
+        "bug: the Intervals.icu page tells an owing account to accept the Terms: {page}"
+    );
+    assert!(
+        !page.contains(r#"name="api_key""#),
+        "bug: the Intervals.icu form rendered for an owing account: {page}"
+    );
+
+    // The refusal spent nothing: once accepted, the same session opens the form.
+    accept_current_terms(&resources.common.repos, athlete.user.id)
+        .await
+        .unwrap();
+    let (status, page) = open_page(&resources, &url, &cookie).await;
+    assert_eq!(status, 200, "the form renders: {page}");
+    assert!(
+        page.contains(r#"name="api_key""#),
+        "bug: the page refused for the Terms opens once they are accepted: {page}"
+    );
+}
+
+#[cfg(feature = "provider-intervals-icu")]
+#[tokio::test]
+async fn the_intervals_submit_refuses_an_owing_account_before_reading_its_key() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = owing_athlete(&resources, "intervals-submit").await;
+    let link = connect_link(&resources, athlete.user.id, athlete.tenant_id);
+    let session = connect_session(&link, &resources.auth.admin_jwt_secret);
+
+    let (status, page) = submit_blank_key(&resources, &session).await;
+    assert_eq!(
+        status, 401,
+        "bug: an owing account's Intervals.icu submit was read: {page}"
+    );
+    assert!(
+        shows_the_terms_line(&resources, &page),
+        "bug: the submit tells an owing account to accept the Terms: {page}"
+    );
+
+    accept_current_terms(&resources.common.repos, athlete.user.id)
+        .await
+        .unwrap();
+    let (status, page) = submit_blank_key(&resources, &session).await;
+    assert_eq!(
+        status, 400,
+        "bug: an account that accepted reaches the form's own check: {page}"
+    );
+    assert!(
+        !shows_the_terms_line(&resources, &page),
+        "bug: an account that accepted was refused for the Terms: {page}"
+    );
+}
+
+#[tokio::test]
+async fn the_import_page_refuses_an_owing_account_and_serves_it_once_accepted() {
+    let (imports, _) = imports_serving(strava_export());
+    let resources = common::create_test_server_resources_with_archive_imports(imports)
+        .await
+        .expect("a server context");
+    let athlete = owing_athlete(&resources, "import-page").await;
+    let link = connect_link(&resources, athlete.user.id, athlete.tenant_id);
+    let (url, cookie) = opened_connect_page(
+        "/providers/connect/import",
+        &link,
+        &resources.auth.admin_jwt_secret,
+    );
+
+    let (status, page) = open_page(&resources, &url, &cookie).await;
+    assert_eq!(status, 200, "the refusal is a rendered page: {page}");
+    assert!(
+        shows_the_terms_line(&resources, &page),
+        "bug: the import page tells an owing account to accept the Terms: {page}"
+    );
+    assert!(
+        !page.contains("token: \""),
+        "bug: the import page minted an import token for an owing account: {page}"
+    );
+
+    accept_current_terms(&resources.common.repos, athlete.user.id)
+        .await
+        .unwrap();
+    let (status, page) = open_page(&resources, &url, &cookie).await;
+    assert_eq!(status, 200, "the import page renders: {page}");
+    assert!(
+        page.contains("source: \"strava_archive\"") && page.contains("token: \""),
+        "bug: the page refused for the Terms opens once they are accepted: {page}"
+    );
+}
+
+/// The auth routes, their link pages admitting athletes under `required`.
+fn routes_under(resources: &ServerContext, required: LegalRequirement) -> Router {
+    let mut context = resources.auth_routes_context();
+    context.auth_middleware = Arc::new(gate_under(resources, required));
+    AuthRoutes::routes(context)
+}
+
+/// A picker session opened before a Terms bump outlives it: once the bump's
+/// notice runs out, the picker it re-renders from its cookie refuses the
+/// account for the Terms, as its chat does.
+#[tokio::test]
+async fn a_picker_session_is_refused_once_a_terms_bump_blocks_its_account() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    // Accepted the versions in force today, which the bump makes the previous pair.
+    let athlete = accepting_athlete(&resources, "picker-bump").await;
+    let link = connect_link(&resources, athlete.user.id, athlete.tenant_id);
+    let (url, cookie) = opened_connect_page(
+        "/providers/connect",
+        &link,
+        &resources.auth.admin_jwt_secret,
+    );
+    let open = |routes: Router| {
+        AxumTestRequest::get(&url)
+            .header("cookie", &cookie)
+            .header("accept-language", "en")
+            .send(routes)
+    };
+
+    let page = open(routes_under(&resources, NOTICE_OPEN)).await;
+    assert_eq!(page.status(), 200);
+    let page = page.text();
+    assert!(
+        page.contains("id=\"phase-credentials\"") && page.contains("token: \""),
+        "inside the notice the picker renders from its cookie: {page}"
+    );
+
+    let page = open(routes_under(&resources, NOTICE_OVER)).await;
+    assert_eq!(page.status(), 200, "the refusal is a rendered page");
+    let page = page.text();
+    assert!(
+        shows_the_terms_line(&resources, &page),
+        "bug: past the notice the picker tells the account to accept the Terms: {page}"
+    );
+    assert!(
+        !page.contains("id=\"phase-credentials\"") && !page.contains("token: \""),
+        "bug: past the notice the picker rendered for a blocked account: {page}"
     );
 }

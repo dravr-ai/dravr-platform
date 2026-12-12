@@ -25,8 +25,8 @@
 
 use crate::common;
 use crate::legal_gate::{
-    accept_url, accepting_athlete, active_just_now, backdate_last_active, owing_athlete,
-    server_with_web_app, Athlete, NOTICE_OPEN, NOTICE_OVER, WEB_APP,
+    accept_url, accepting_athlete, active_just_now, backdate_last_active, gate_under,
+    owing_athlete, server_with_web_app, Athlete, NOTICE_OPEN, NOTICE_OVER, WEB_APP,
 };
 
 use std::sync::Arc;
@@ -38,7 +38,7 @@ use pierre_core::errors::ErrorCode;
 use pierre_core::models::{CreateUserMcpTokenRequest, LegalRequirement, UserStatus};
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
-use pierre_middleware::auth::{McpAuthMiddleware, ScopedDoor};
+use pierre_middleware::auth::ScopedDoor;
 use pierre_test_support::account::accept_current_terms;
 use secrecy::ExposeSecret;
 use serde_json::{json, Value};
@@ -525,17 +525,6 @@ async fn a_refused_request_still_counts_as_activity() {
             "bug: {credential} refused for the terms is a person in the accept loop, not an idle seat"
         );
     }
-}
-
-/// The middleware the server builds, holding accounts to `required`.
-fn gate_under(resources: &ServerContext, required: LegalRequirement) -> McpAuthMiddleware {
-    McpAuthMiddleware::new(
-        (*resources.auth.auth_manager).clone(),
-        Arc::clone(&resources.common.repos),
-        Arc::clone(&resources.auth.jwks_manager),
-        accept_url(resources),
-    )
-    .with_legal_requirement(required)
 }
 
 #[tokio::test]
