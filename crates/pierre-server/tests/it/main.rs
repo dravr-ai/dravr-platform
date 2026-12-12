@@ -495,6 +495,7 @@ mod history_walk_settle_test;
 mod history_walk_test;
 mod home_sync_truth_e2e_test;
 mod hosted_chat_return_test;
+mod hosted_check_label_test;
 mod hosted_connect_oauth_state_test;
 mod hosted_import_test;
 mod http_api_integration_test;

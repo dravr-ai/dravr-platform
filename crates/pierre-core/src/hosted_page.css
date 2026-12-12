@@ -445,23 +445,46 @@ code {
   font-weight: 600;
 }
 
-/* A checkbox whose empty state shows: the outline token is its edge (WCAG 1.4.11). */
+/* A checkbox whose empty state shows: the outline token is its edge (WCAG 1.4.11).
+   The label's text is one flow hung 28px from the edge (16px box + 12px gap,
+   where the hints under it indent to), and the box sits in that indent. Never
+   a flex row: a row makes every loose text run and link its own column, and a
+   consent line with two links ran off a phone's screen, checkbox and all. */
 .check {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  position: relative;
+  display: block;
+  padding-left: 28px;
   color: inherit;
   font-weight: 500;
+  text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
+}
+
+/* The element that wraps the text is the label's text block. */
+.check > span {
+  display: block;
+}
+
+/* A box that ends a form's fields keeps the fields' 20px gap before the
+   button, as a .field does: the accept page and the messaging register form. */
+.check + .actions {
+  margin-top: 20px;
+}
+
+.register-fields > .check:last-child {
+  margin-bottom: 20px;
 }
 
 .check input[type="checkbox"] {
   -webkit-appearance: none;
   appearance: none;
-  flex-shrink: 0;
+  position: absolute;
+  top: 0;
+  left: 0;
   width: 16px;
   height: 16px;
-  margin-top: 1px;
+  margin: 1px 0 0;
   border: 1px solid rgb(var(--color-outline));
   border-radius: 4px;
   background-color: rgb(var(--color-field));
@@ -488,7 +511,9 @@ code {
 .check input[type="radio"] {
   -webkit-appearance: none;
   appearance: none;
-  flex-shrink: 0;
+  position: absolute;
+  top: 0;
+  left: 0;
   width: 16px;
   height: 16px;
   margin: 3.5px 0 0;

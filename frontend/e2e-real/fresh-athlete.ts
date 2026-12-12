@@ -31,23 +31,28 @@ export async function currentLegalAcceptance(ctx: APIRequestContext): Promise<Re
   return { terms_version: legal.terms_version, privacy_version: legal.privacy_version, age_16_plus: true, locale: 'en' };
 }
 
-/** Register a fresh athlete named `displayName`, approve them as the seeded admin, and return a bearer for them. */
-export async function freshAthlete(
+/**
+ * Register an athlete named `displayName` with the analytics answer the sign-up
+ * form always sends, approve them as the seeded admin, and return their id.
+ * `legalAcceptance` is the ticked legal box; an account registered without one
+ * owes the Terms, and the hosted sign-in stops on its accept page.
+ */
+export async function registerApprovedAthlete(
   ctx: APIRequestContext,
   email: string,
   password: string,
   displayName: string,
-): Promise<{ userId: string; token: string }> {
+  legalAcceptance: Record<string, unknown> | undefined,
+): Promise<string> {
   // The sign-up form always sends its usage-analytics answer; an account
   // registered without one would stop on the onboarding question (carnet#1366).
-  // It always sends its ticked legal box too (carnet#1081).
   const registered = await ctx.post('/api/auth/register', {
     data: {
       email,
       password,
       display_name: displayName,
       analytics_consent: false,
-      legal_acceptance: await currentLegalAcceptance(ctx),
+      ...(legalAcceptance ? { legal_acceptance: legalAcceptance } : {}),
     },
   });
   expect(registered.status(), `register failed: ${registered.status()}`).toBe(201);
@@ -60,6 +65,18 @@ export async function freshAthlete(
     });
     expect(approved.ok(), `approve-user failed: ${approved.status()}`).toBeTruthy();
   }
+  return userId as string;
+}
+
+/** Register a fresh athlete named `displayName`, approve them as the seeded admin, and return a bearer for them. */
+export async function freshAthlete(
+  ctx: APIRequestContext,
+  email: string,
+  password: string,
+  displayName: string,
+): Promise<{ userId: string; token: string }> {
+  // The sign-up form always sends its ticked legal box (carnet#1081).
+  const userId = await registerApprovedAthlete(ctx, email, password, displayName, await currentLegalAcceptance(ctx));
   return { userId, token: await accessToken(ctx, email, password) };
 }
 

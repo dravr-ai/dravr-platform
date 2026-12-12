@@ -509,6 +509,11 @@ jobs:
           # runner's one address; the per-address sign-up window (5 a minute)
           # is pinned by the server's own tests, not by this lane.
           SIGN_UP_RATE_LIMIT_RPM: "100000"
+          # Every e2e-real spec signs in from this one address too, and the
+          # per-address authorize window (60 a minute) would refuse the specs
+          # that run after a sign-in-heavy file with 429; the window itself is
+          # pinned by the server's own tests, not by this lane.
+          OAUTH_AUTHORIZE_RATE_LIMIT_RPM: "100000"
           # The web app signs in through the hosted login page and receives its
           # code at <FRONTEND_URL>/auth/callback, which the server accepts only
           # on its configured web origin (carnet#787): the SPA Vite serves.
