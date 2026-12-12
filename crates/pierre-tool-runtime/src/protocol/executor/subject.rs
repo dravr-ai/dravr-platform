@@ -8,9 +8,10 @@
 //!
 //! A training- or wellness-class tool reads a coached athlete when the call
 //! names one: the athlete of a coach's thread about them, or `athlete=` over
-//! MCP and A2A. A wellness-class tool also needs their `coach_wellness_read`,
-//! on either path. [`UniversalExecutor::read_subject`] resolves that
-//! once, before the body runs; [`Parties`] then tells every later step whose
+//! MCP and A2A and on the coach's own turn in Home (carnet#2068). A
+//! wellness-class tool also needs their `coach_wellness_read`, on every path.
+//! [`UniversalExecutor::read_subject`] resolves that once, before the body
+//! runs; [`Parties`] then tells every later step whose
 //! configuration, data sources and consents it asks (the athlete's) from
 //! whose turn and charge it is (the coach's).
 
@@ -28,14 +29,15 @@ use tracing::info;
 use uuid::Uuid;
 
 use super::UniversalExecutor;
-use crate::ai_view::attach_notes;
+use crate::ai_view::{attach_notes, COACHED_MEMBER_KEY};
 use crate::context::AuthMethod;
 use crate::guardian;
 use crate::protocol::types::{UniversalRequest, UniversalResponse};
 use crate::protocols::ProtocolError;
+use crate::read_subject::named::{names_matched_for, NamingCall};
 use crate::read_subject::{
     self, resolve_read_subject, DataClass, MatchAudience, ReadSubject, ReadSubjectRequest,
-    ATHLETE_ARGUMENT,
+    SubjectSource, ATHLETE_ARGUMENT,
 };
 use crate::reconnect::{RECONNECT_BACKEND_KEY, RECONNECT_REQUIRED_KEY};
 use crate::runtime::ToolRuntime;
@@ -147,14 +149,17 @@ impl UniversalExecutor {
             return Ok(Ok(None));
         };
         let athlete = take_athlete_argument(args);
-        let first_party =
-            ai_scope::effective_transport(self.transport).is_some_and(Transport::is_first_party);
-        // Named outside Dravr's own app: by an MCP client or an A2A agent,
-        // or on a chat turn served over an API key or the A2A text turn,
-        // whose catalogue offers the argument by the same rule `/mcp` lists
-        // it by (carnet#1511, Q16). In the app a chat turn never offers it.
-        let named_externally =
-            (self.caller_writes_reply || self.turn_role.is_some()) && !first_party;
+        // The rule the turn's listing offers the argument by (I7): outside
+        // Dravr's app as `/mcp` lists it (carnet#1511, Q16), and in the app on
+        // the coach's own turn in Home (carnet#2068).
+        let named_for = names_matched_for(NamingCall {
+            transport: ai_scope::effective_transport(self.transport),
+            seat: self.seat,
+            chat_turn: self.turn_role.is_some(),
+            writes_own_reply: self.caller_writes_reply,
+            support_session: self.support_session.is_some(),
+            clean_room: self.runs_clean_room(),
+        });
         let resolved = resolve_read_subject(ReadSubjectRequest {
             resources: &self.resources,
             requester,
@@ -165,7 +170,7 @@ impl UniversalExecutor {
             conversation_tenant: self.conversation_tenant_id.map(TenantId::from_uuid),
             direct_message: self.turn_direct_message,
             athlete: athlete.as_deref(),
-            named_externally,
+            named_for,
             tool_name,
         })
         .await
@@ -260,23 +265,23 @@ impl UniversalExecutor {
     }
 }
 
-/// The field a read result served to an outside assistant names the coached
-/// member it was read from by.
-const COACHED_MEMBER_KEY: &str = "coached_member";
-
 /// Shape the result of a read of `subject`, a coached member, served over
 /// `transport`: the reconnect offer is taken out
 /// ([`withhold_reconnect_offer`]), and a result served to an outside
 /// assistant names the member it came from, so a name fragment the assistant
-/// sent is visibly answered for the one member it reached (EFVP 9.4c). Dravr's
-/// own surfaces already name the athlete of the thread the read is made in.
+/// sent is visibly answered for the one member it reached (EFVP 9.4c). So does
+/// a read the coach named in Dravr's app (carnet#2068); a thread's read needs
+/// no name, since the thread names its athlete.
 pub(super) fn answered_for_member(
     response: &mut UniversalResponse,
     subject: &ReadSubject,
     transport: Option<Transport>,
 ) {
     withhold_reconnect_offer(response);
-    if response.success && MatchAudience::served_over(transport) == MatchAudience::OutsideAssistant
+    let named_in_app = subject.via == SubjectSource::AppArgument;
+    if response.success
+        && (named_in_app
+            || MatchAudience::served_over(transport) == MatchAudience::OutsideAssistant)
     {
         let mut named = Map::new();
         named.insert(

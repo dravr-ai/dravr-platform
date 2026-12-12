@@ -462,12 +462,12 @@ impl ToolRegistry {
     /// Each schema here omits `format`: a chat turn never picks TOON
     /// (carnet#1314). The MCP listings (`all_schemas` and the rest)
     /// keep it, for external clients that opt in. A training- or
-    /// wellness-class tool also omits `athlete`: in a coach's thread in
-    /// Dravr's own app the athlete is implicit, and anywhere else in the app
-    /// a name would be the model's guess, which the dispatch chokepoint
-    /// refuses (carnet#1387). A turn served outside the app starts from
+    /// wellness-class tool also omits `athlete`: in a coach's thread the
+    /// athlete is implicit (carnet#1387). A turn that takes a name, served
+    /// outside the app or the coach's own turn in Home, starts from
     /// `chat_callable_schemas_naming_athletes` instead, where the one access
-    /// check decides who is offered the argument (carnet#1511, Q16).
+    /// check decides who is offered the argument (carnet#1511 Q16,
+    /// carnet#2068).
     #[must_use]
     pub fn chat_callable_schemas(&self) -> Vec<ToolSchema> {
         let mut schemas = self.chat_callable_schemas_naming_athletes();

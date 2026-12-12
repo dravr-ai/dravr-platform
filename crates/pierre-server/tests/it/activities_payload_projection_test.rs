@@ -183,6 +183,22 @@ fn the_projection_drops_the_duplicate_copies_and_the_sidecars() {
     );
 }
 
+/// A coach's read by name answers for one member, and the result says which:
+/// the projection keeps `coached_member`, or the model credits the sessions to
+/// whoever it took the name to mean (EFVP 9.4c, carnet#2068).
+#[test]
+fn the_projection_says_whose_window_a_read_by_name_is() {
+    let mut envelope = activities_envelope(3);
+    envelope["coached_member"] = json!("Mira Subject");
+
+    let projected = project_activities_payload("get_activities", &envelope).unwrap();
+    assert_eq!(
+        projected["coached_member"],
+        json!("Mira Subject"),
+        "bug: the projection drops whose window it is: {projected}"
+    );
+}
+
 /// The one sidecar that survives, and the reason it has to.
 ///
 /// A window served without a dead connection is a PARTIAL window. The tool

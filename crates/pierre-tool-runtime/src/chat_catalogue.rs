@@ -68,10 +68,11 @@ use tracing::warn;
 use uuid::Uuid;
 
 use crate::clean_room::HeldWrites;
-use crate::coach_seat::{self, TurnSeat};
+use crate::coach_seat;
 use crate::deployment_tools;
 use crate::implementations::answer_privately;
 use crate::implementations::call_room::CallRoom;
+use crate::read_subject::named::{names_matched_for, NamingCall};
 use crate::read_subject::strip_athlete_argument;
 use crate::registry::ToolRegistry;
 use crate::security::RoomReach;
@@ -457,8 +458,10 @@ pub struct OfferedTo<'grant> {
 /// The `athlete` argument follows the `/mcp` rule on such a turn
 /// ([`tool_access::retain_offered`], carnet#1511 Q16): a human coach is
 /// offered it on the reads, and every other caller on no tool. In Dravr's
-/// own app, and in a coach's thread about one athlete wherever it is served,
-/// no chat turn is offered it on a training or wellness read
+/// own app the coach is offered it on those reads in Home and their direct
+/// messages alone (carnet#2068); dispatch takes a name by the same rule
+/// ([`names_matched_for`]). In a coach's thread about one athlete, wherever
+/// it is served, no chat turn is offered it on a training or wellness read
 /// ([`ToolRegistry::chat_callable_schemas`]): the thread names its athlete.
 /// A plan tool keeps the `athlete` it declares itself there (the plan reads,
 /// and in the app the plan writes and `propose_athlete_link`), offered to
@@ -531,24 +534,32 @@ pub fn offered_schemas(
         // Nor in an outside client's package: a turn is Dravr's agent's.
         package: None,
     };
-    // In a coach's thread about one athlete the thread names the athlete, so
-    // no seat-holder is offered the argument on a training or wellness read
-    // there, outside the app either; a plan tool keeps its own `athlete`,
-    // which dispatch takes only naming the thread's athlete. Nowhere others
-    // read the reply is it offered at all, where every room gate refuses a
-    // name, a plan tool's own `athlete` included.
+    // A training or wellness read is offered the argument where dispatch
+    // takes a name ([`names_matched_for`]): never in a coach's thread about
+    // one athlete, which names its athlete, nor in a clean room, which reads
+    // its person and its write's target alone (carnet#2041). A plan tool
+    // keeps its own `athlete`, which dispatch takes there only naming the
+    // thread's athlete. Nowhere others read the reply is it offered at all,
+    // where every room gate refuses a name, a plan tool's own `athlete`
+    // included.
     let private = readers == TurnReaders::CallerAlone;
-    // A clean room reads its person and its write's target alone: no read
-    // is offered the argument that names anyone else (carnet#2041).
+    // A clean room's listing offers no read a name, on every transport.
     let clean_room = matches!(listing.offer(), Offer::CleanRoom { .. });
-    let chat_callable = if transport.is_some_and(Transport::is_first_party)
-        || seat == TurnSeat::AthleteThread
-        || !private
-        || clean_room
-    {
-        registry.chat_callable_schemas()
-    } else {
+    let names_athletes = private
+        && !clean_room
+        && names_matched_for(NamingCall {
+            transport,
+            seat,
+            chat_turn: true,
+            writes_own_reply: false,
+            support_session: listing.support_session(),
+            clean_room,
+        })
+        .is_some();
+    let chat_callable = if names_athletes {
         registry.chat_callable_schemas_naming_athletes()
+    } else {
+        registry.chat_callable_schemas()
     };
     let mut schemas: Vec<ToolSchema> = chat_callable
         .into_iter()
@@ -694,6 +705,7 @@ mod tests {
     use pierre_core::models::{TenantPlan, ToolCategory, ToolEnablementSource};
 
     use super::*;
+    use crate::coach_seat::TurnSeat;
 
     fn effective(name: &str, is_enabled: bool, source: ToolEnablementSource) -> EffectiveTool {
         EffectiveTool {

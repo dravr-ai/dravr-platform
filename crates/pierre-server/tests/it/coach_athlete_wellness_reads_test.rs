@@ -66,7 +66,7 @@ pub(crate) const ATHLETE_WELLNESS: Wellness = Wellness {
     hrv_series: [61.25, 66.75],
 };
 
-const COACH_WELLNESS: Wellness = Wellness {
+pub(crate) const COACH_WELLNESS: Wellness = Wellness {
     sleep_seconds: 18_360,
     hrv: 31.7,
     resting_hr: 59,
@@ -339,7 +339,7 @@ fn at<'payload>(payload: &'payload Value, pointer: &str) -> &'payload Value {
 }
 
 /// Whether `payload` carries any of `wellness`'s numbers.
-fn carries(payload: &Value, wellness: Wellness) -> bool {
+pub(crate) fn carries(payload: &Value, wellness: Wellness) -> bool {
     [
         wellness.sleep_seconds.to_string(),
         wellness.hrv.to_string(),

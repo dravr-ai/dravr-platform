@@ -1158,8 +1158,8 @@ mod coach_tools_chat_surfaces_tests {
             turn.conversation
         );
         assert!(
-            !turn.naming.contains("get_activities"),
-            "in the app a read never takes `athlete`: the coach's thread names the athlete: {:?}",
+            turn.naming.contains("get_activities"),
+            "bug: the coach's Home turn is offered `athlete` on a read (carnet#2068): {:?}",
             turn.naming
         );
     }
@@ -1234,28 +1234,75 @@ mod coach_tools_chat_surfaces_tests {
         }
     }
 
-    /// In Dravr's own app the dispatch refuses a name: a coach's web turn
-    /// that names an athlete is refused, and reads no one.
+    /// carnet#2068: a coach's Home turn, in the app and in their direct
+    /// messages, is offered `athlete` on the reads and reads the member it
+    /// names, saying whose data it is: Home names no athlete, as a thread
+    /// does. Never the coach's own.
     #[tokio::test]
-    async fn a_coachs_web_turn_that_names_an_athlete_is_refused() {
+    async fn a_coachs_home_turn_offers_the_athlete_argument_and_reads_the_named_member() {
         let squad = squad().await;
-        let turn = turn_calling(
-            &squad,
-            &squad.casey,
-            Transport::WebApp,
-            &OAuthScope::self_grant(),
-            ("get_activities", json!({ "athlete": "Alex" })),
-        )
+        upload_alex_ride(&squad).await;
+        for transport in [Transport::WebApp, Transport::Messaging] {
+            let turn = turn_calling(
+                &squad,
+                &squad.casey,
+                transport,
+                &OAuthScope::self_grant(),
+                ("get_activities", json!({ "athlete": "Alex" })),
+            )
+            .await;
+            assert!(
+                turn.naming.contains("get_activities"),
+                "bug: {transport:?}: Home does not offer `athlete` on a read: {:?}",
+                turn.naming
+            );
+            assert!(
+                turn.conversation.contains(ALEX_UPLOAD)
+                    && turn.conversation.contains("coached_member")
+                    && turn.conversation.contains(ALEX_NAME),
+                "bug: {transport:?}: the named member is not read, or not named: {}",
+                turn.conversation
+            );
+            assert!(
+                !turn.conversation.contains("ride casey-1")
+                    && !turn.conversation.contains(ATHLETE_ARGUMENT_REFUSED),
+                "bug: {transport:?}: the coach's own data answered, or the name was refused: {}",
+                turn.conversation
+            );
+        }
+    }
+
+    /// carnet#2068: what a Home turn read of a named athlete holds back on
+    /// the coach's account, as every read of another member does
+    /// (carnet#1511 call 16): a free-text write onto the coach's own account
+    /// is refused after it, and taken on a turn that read no one.
+    #[tokio::test]
+    async fn a_home_read_by_name_holds_the_coachs_free_text_writes() {
+        let squad = squad().await;
+        upload_alex_ride(&squad).await;
+        let own = own_conversation(&squad, "Home").await;
+        let (write, note) = remember("prefers morning sessions");
+        let (read, alex) = read_naming_alex();
+        let after_read = ai_scope::tracking(Provenance::new(), async {
+            let named = private_call(&squad, &squad.casey, &own, &read, &alex).await;
+            assert!(
+                named.contains(ALEX_UPLOAD),
+                "premise: the read by name ran in Home: {named}"
+            );
+            private_call(&squad, &squad.casey, &own, &write, &note).await
+        })
         .await;
         assert!(
-            turn.conversation.contains(ATHLETE_ARGUMENT_REFUSED),
-            "the app's dispatch refuses a named athlete: {}",
-            turn.conversation
+            after_read.contains("member_read_withheld"),
+            "bug: a free-text write onto the coach was taken after Home read Alex: {after_read}"
         );
+        let unread = ai_scope::tracking(Provenance::new(), async {
+            private_call(&squad, &squad.casey, &own, &write, &note).await
+        })
+        .await;
         assert!(
-            !turn.conversation.contains("ride alex-1"),
-            "the named athlete is never read: {}",
-            turn.conversation
+            !unread.contains("member_read_withheld"),
+            "the control: a turn that read no one takes the coach's write: {unread}"
         );
     }
 
@@ -1642,11 +1689,8 @@ mod coach_tools_chat_surfaces_tests {
         let (status, body) = post_message(&app, &squad.casey.auth, &room).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
-            squad
-                .model
-                .conversation()
-                .contains(ATHLETE_ARGUMENT_REFUSED),
-            "in the app a name is refused in the group chat, as everywhere in the app: {}",
+            squad.model.conversation().contains(ROOM_REFUSED),
+            "in the app a name is refused in the group chat, which everyone in it reads: {}",
             squad.model.conversation()
         );
         assert!(
@@ -1966,6 +2010,20 @@ mod coach_tools_chat_surfaces_tests {
             "the named read ran, so the turn had Alex to file: {}",
             named.conversation
         );
+        // The same read by name in the coach's Home in the app (carnet#2068).
+        let home_named = turn_calling(
+            &squad,
+            &squad.casey,
+            Transport::WebApp,
+            &OAuthScope::self_grant(),
+            ("get_activities", json!({ "athlete": "Alex" })),
+        )
+        .await;
+        assert!(
+            home_named.conversation.contains(ALEX_UPLOAD),
+            "Home's read by name ran, so the turn had Alex to file: {}",
+            home_named.conversation
+        );
         // In the app a turn reads a member through the roster, in the coach's
         // own conversation: the read is on the turn's provenance, so
         // carnet#1070's rule files nothing it says on the coach.
@@ -2016,7 +2074,8 @@ mod coach_tools_chat_surfaces_tests {
         assert_eq!(
             extracted(ALEX_UPLOAD),
             0,
-            "no fact is extracted on the coach from a turn that read Alex"
+            "no fact is extracted on the coach from a turn that read Alex, by name over the key \
+             or in Home"
         );
         assert_eq!(
             extracted(ALEX_NAME),
@@ -2215,11 +2274,8 @@ mod coach_tools_chat_surfaces_tests {
         let (status, body) = post_message(&app, &squad.casey.auth, &personal).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
-            squad
-                .model
-                .conversation()
-                .contains(ATHLETE_ARGUMENT_REFUSED),
-            "in the app a name is refused in the group chat's row, as everywhere in the app: {}",
+            squad.model.conversation().contains(ROOM_REFUSED),
+            "in the app a name is refused in the group chat's row, which everyone in it reads: {}",
             squad.model.conversation()
         );
         assert!(
@@ -2405,10 +2461,13 @@ mod coach_tools_chat_surfaces_tests {
     /// coach seat of the group's room, which reads no one's data but through
     /// the group tools, and a coach-only tool's refusal of someone who
     /// coaches no group or whose coach access is off (carnet#1511 I7).
-    const ROOM_GATE_REFUSALS: [&str; 11] = [
+    const ROOM_GATE_REFUSALS: [&str; 12] = [
         // A tool the turn did not offer is refused before any gate
         // (carnet#1511 design call 13).
         NOT_OFFERED,
+        // A name on a read where the call takes none: a coach's seat, a
+        // thread about one athlete (carnet#2068).
+        ATHLETE_ARGUMENT_REFUSED,
         "is not available here",
         "could not be confirmed",
         "You are not this group's coach",
@@ -2429,8 +2488,8 @@ mod coach_tools_chat_surfaces_tests {
     /// In each of `rooms` (`(name, conversation, marked direct)`), `who`'s
     /// turn, over an API key, in the app and in a messaging chat, is offered
     /// each coach tool exactly where the tool's own gate takes the call, and
-    /// `athlete` on each plan tool likewise: a coach where the caller alone
-    /// reads, anyone else nowhere (Q16).
+    /// `athlete` on each plan tool and on a training read likewise: a coach
+    /// where the caller alone reads, anyone else nowhere (Q16, carnet#2068).
     async fn assert_offered_is_accepted(
         squad: &Squad,
         who: &Person,
@@ -2448,6 +2507,9 @@ mod coach_tools_chat_surfaces_tests {
             ("propose_athlete_link", json!({ "athlete": "Bea" }), true),
         ];
         let naming = [
+            // A training read takes a name where a plan tool does, the app's
+            // Home included (carnet#2068).
+            ("get_activities", json!({ "athlete": "Bea" })),
             ("get_training_plan", json!({ "athlete": "Bea" })),
             ("get_planned_workouts", json!({ "athlete": "Bea" })),
             (

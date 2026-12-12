@@ -61,8 +61,10 @@ impl UniversalExecutor {
     }
 
     /// Whether this executor runs a clean room: a tool loop over it runs
-    /// under its turn's key and settles none of what the turn left there.
-    #[cfg(feature = "client-chat")]
+    /// under its turn's key and settles none of what the turn left there, and
+    /// in Dravr's app none of its reads takes a name ([`names_matched_for`]).
+    ///
+    /// [`names_matched_for`]: crate::read_subject::named::names_matched_for
     #[must_use]
     pub(crate) const fn runs_clean_room(&self) -> bool {
         matches!(self.clean_room, CleanRoomRole::Inside(_))

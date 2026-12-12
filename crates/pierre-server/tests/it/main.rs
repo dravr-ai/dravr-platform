@@ -271,6 +271,7 @@ mod coach_data_reads_test;
 mod coach_digest_test;
 mod coach_group_view_reads_test;
 mod coach_groups_tools_gate_test;
+mod coach_home_named_reads_test;
 mod coach_home_seed_test;
 mod coach_outside_assistant_names_test;
 mod coach_outside_client_chat_test;

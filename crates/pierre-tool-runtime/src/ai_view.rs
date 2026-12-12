@@ -26,6 +26,11 @@ use crate::protocol::types::UniversalResponse;
 /// Key of the note added to a tool result that had data withheld from AI.
 pub const WITHHELD_KEY: &str = "_withheld";
 
+/// Key of the note naming the coached member a read by name was answered
+/// for: served to an outside assistant (EFVP 9.4c), and on the coach's own
+/// turn in Home (carnet#2068).
+pub(crate) const COACHED_MEMBER_KEY: &str = "coached_member";
+
 /// Key of the note added to a tool result that had data dropped because the
 /// call came over a transport the data's terms keep it off.
 pub(crate) const UNAVAILABLE_HERE_KEY: &str = "_unavailable_over_this_interface";

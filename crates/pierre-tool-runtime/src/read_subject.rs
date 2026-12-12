@@ -76,7 +76,7 @@ use crate::runtime::ToolRuntime;
 use crate::security::{Audience, RuntimeTool};
 
 mod coach_read_log;
-mod named;
+pub(crate) mod named;
 mod peer_read;
 pub(crate) mod platform_refusal;
 mod wellness;
@@ -285,6 +285,8 @@ pub(crate) enum SubjectSource {
     Thread,
     /// An MCP or A2A caller named them with `athlete=`.
     ExternalArgument,
+    /// The coach named them with `athlete=` in Dravr's app (carnet#2068).
+    AppArgument,
 }
 
 impl SubjectSource {
@@ -294,6 +296,7 @@ impl SubjectSource {
         match self {
             Self::Thread => "thread",
             Self::ExternalArgument => "external_argument",
+            Self::AppArgument => "app_argument",
         }
     }
 }
@@ -400,10 +403,9 @@ pub(crate) struct ReadSubjectRequest<'request> {
     pub direct_message: Option<bool>,
     /// The `athlete` argument, as the call sent it.
     pub athlete: Option<&'request str>,
-    /// Whether the call arrived over an external transport: from an MCP
-    /// client or an A2A agent, which writes its own reply, or from a chat
-    /// turn served over an API key or the A2A text turn (carnet#1511, Q16).
-    pub named_externally: bool,
+    /// Whom a name in `athlete` is matched for, `None` where the call takes
+    /// none ([`named::names_matched_for`], carnet#1511 Q16, carnet#2068).
+    pub named_for: Option<MatchAudience>,
     /// The tool asking, for the refusal's wording.
     pub tool_name: &'request str,
 }
@@ -419,7 +421,7 @@ impl fmt::Debug for ReadSubjectRequest<'_> {
             .field("conversation_tenant", &self.conversation_tenant)
             .field("direct_message", &self.direct_message)
             .field("athlete", &self.athlete)
-            .field("named_externally", &self.named_externally)
+            .field("named_for", &self.named_for)
             .field("tool_name", &self.tool_name)
             .finish_non_exhaustive()
     }
@@ -447,18 +449,16 @@ pub(crate) async fn resolve_read_subject(
         .athlete
         .map(str::trim)
         .filter(|name| !name.is_empty());
-    // A name is refused wherever the turn already says whose data it reads:
-    // in Dravr's own app, and in a coach's thread about one athlete, served
-    // there or outside it, where the thread's athlete is read and a name for
-    // anyone else would be silently ignored (carnet#1387, carnet#1511 Q16).
-    if athlete.is_some() && (!request.named_externally || request.seat == TurnSeat::AthleteThread) {
+    // A name is refused wherever the call takes none ([`named::taken_for`]).
+    let named_for = named::taken_for(&request);
+    if athlete.is_some() && named_for.is_none() {
         return Ok(Err(athlete_argument_refusal(request.tool_name)));
     }
     let resolved = if request.seat == TurnSeat::AthleteThread {
         thread_subject(&request).await?
     } else {
-        match athlete {
-            Some(name) => named::named_subject(&request, name).await?,
+        match athlete.zip(named_for) {
+            Some((name, audience)) => named::named_subject(&request, name, audience).await?,
             None => Ok(None),
         }
     };
@@ -628,8 +628,8 @@ fn refusal(reason: &str, message: String) -> UniversalResponse {
     }
 }
 
-/// The refusal of an `athlete` argument a chat model sent: another athlete is
-/// answered privately where the turn offers it, else Group info's pointer.
+/// The refusal of an `athlete` argument a call that takes none sent: another
+/// athlete is answered privately where the turn offers it, and by name in Home.
 fn athlete_argument_refusal(tool_name: &str) -> UniversalResponse {
     refusal(
         "athlete_argument",
@@ -637,8 +637,8 @@ fn athlete_argument_refusal(tool_name: &str) -> UniversalResponse {
             "'{tool_name}' takes no `athlete` here. In a coach's thread about one athlete, data \
              tools read that athlete with `athlete` left out; anywhere else in this chat they \
              read only the caller's own data. To read another athlete, call `answer_privately` \
-             when it is offered, so the asker is answered privately; otherwise, to read a \
-             coached athlete's training, the coach opens that athlete's thread from Group info."
+             when it is offered, so the asker is answered privately: their Home reads a coached \
+             athlete by name."
         ),
     )
 }
@@ -1024,7 +1024,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_athlete_argument_refusal_points_the_coach_at_the_athletes_thread() {
+    fn the_athlete_argument_refusal_answers_another_athlete_privately() {
         let refused = athlete_argument_refusal("get_activities");
         assert!(!refused.success, "an athlete argument from chat is refused");
         assert_eq!(
@@ -1038,8 +1038,8 @@ mod tests {
             "bug: the refusal names the tool and the argument it refused: {message}"
         );
         assert!(
-            message.contains("thread from Group info"),
-            "bug: the refusal points the coach at the athlete's thread: {message}"
+            message.contains("Home reads a coached athlete") && !message.contains("Group info"),
+            "bug: the refusal says Home reads a named athlete, not the athlete's thread: {message}"
         );
         assert!(
             message.contains(

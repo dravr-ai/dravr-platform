@@ -1,4 +1,4 @@
-// ABOUTME: A coach's training reads of a coached athlete: the thread's athlete by default, athlete= over MCP/A2A only
+// ABOUTME: A coach's training reads of a coached athlete: the thread's athlete by default, or one named with athlete=
 // ABOUTME: Each scoped tool reads the athlete and none of the coach; the gates refuse every other case before anything is read
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -43,6 +43,7 @@ use pierre_tool_runtime::coach_seat::TurnSeat;
 use pierre_tool_runtime::protocols::{
     ProtocolError, UniversalRequest, UniversalResponse, UniversalToolExecutor,
 };
+use pierre_tool_runtime::tool_access::CallerRole;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -272,6 +273,17 @@ impl Fixture {
         UniversalToolExecutor::new(self.res.clone())
             .with_scopes(OAuthScope::self_grant())
             .with_transport(Transport::WebApp)
+            .with_turn_token(Uuid::new_v4().to_string())
+    }
+
+    /// The executor a chat turn the coach sent outside a thread about one
+    /// athlete dispatches through, over `transport`: Home in the app, or
+    /// their direct messages (carnet#2068).
+    pub(crate) async fn home_executor(&self, transport: Transport) -> UniversalToolExecutor {
+        UniversalToolExecutor::new(self.res.clone())
+            .with_scopes(OAuthScope::self_grant())
+            .with_transport(transport)
+            .with_turn_role(CallerRole::resolve(self.repos(), self.coach.id).await)
             .with_turn_token(Uuid::new_v4().to_string())
     }
 
@@ -758,8 +770,14 @@ async fn a_thread_that_names_no_athlete_reads_no_one() {
     );
 }
 
+/// A name is refused where the call already says whose data it reads, or
+/// where no coach asked: in the coach's thread about one athlete, on a call
+/// from the app that is no chat turn, and on a turn the platform composed in
+/// Home, whose post would announce an athlete's consent change on the
+/// platform's clock (carnet#1886). The coach's own Home turn takes it
+/// (`coach_home_named_reads_test`, carnet#2068).
 #[tokio::test]
-async fn an_athlete_argument_from_chat_is_refused_in_the_thread_and_in_the_dm() {
+async fn an_athlete_argument_is_refused_in_the_thread_and_off_a_turn_the_coach_sent() {
     let f = fixture().await;
     let in_thread = f
         .in_thread("get_activities", json!({ "athlete": "Mira" }))
@@ -767,10 +785,10 @@ async fn an_athlete_argument_from_chat_is_refused_in_the_thread_and_in_the_dm() 
     assert_eq!(
         refused_reason(&in_thread),
         "athlete_argument",
-        "bug: chat never offers `athlete`, so a name from the thread's model is refused"
+        "bug: the thread names its athlete, so a name from the thread's model is refused"
     );
 
-    let in_dm = f
+    let no_turn = f
         .call(
             &f.own_executor(),
             f.coach,
@@ -779,9 +797,23 @@ async fn an_athlete_argument_from_chat_is_refused_in_the_thread_and_in_the_dm() 
         )
         .await;
     assert_eq!(
-        refused_reason(&in_dm),
+        refused_reason(&no_turn),
         "athlete_argument",
-        "a name the model guessed in a DM must not quietly read anyone"
+        "bug: a call from the app that is no chat turn read a named athlete"
+    );
+
+    let platform_turn = f
+        .call(
+            &f.home_executor(Transport::PlatformJob).await,
+            f.coach,
+            "get_activities",
+            json!({ "athlete": "Mira" }),
+        )
+        .await;
+    assert_eq!(
+        refused_reason(&platform_turn),
+        "athlete_argument",
+        "bug: a turn the platform composed in Home read a named athlete"
     );
 }
 

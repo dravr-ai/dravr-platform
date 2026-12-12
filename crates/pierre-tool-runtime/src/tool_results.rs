@@ -22,7 +22,7 @@ use pierre_llm::FunctionResponse;
 use serde_json::{Map, Value};
 use tracing::info;
 
-use crate::ai_view::WITHHELD_KEY;
+use crate::ai_view::{COACHED_MEMBER_KEY, WITHHELD_KEY};
 use crate::consent_offers::{consent_offers_in_payload, ConsentOffers};
 use crate::incomplete_window::incomplete_window_in_payload;
 use crate::prompt_projection;
@@ -90,7 +90,11 @@ pub fn project_tool_payload(tool_name: &str, response: &Value) -> Option<Value> 
 /// recordings back from is partial, and its note says why and where the
 /// athlete gives the consent: the switch under the reply on the web app
 /// (carnet#1968), the settings elsewhere.
-const ACTIVITIES_ENVELOPE_KEPT: [&str; 14] = [
+///
+/// `coached_member` is kept because it says whose window this is: a coach's
+/// read by name answers for one member, and without it the model credits the
+/// sessions to whoever it thinks the name meant (EFVP 9.4c, carnet#2068).
+const ACTIVITIES_ENVELOPE_KEPT: [&str; 15] = [
     "activity_list",
     "provider",
     "count",
@@ -105,6 +109,7 @@ const ACTIVITIES_ENVELOPE_KEPT: [&str; 14] = [
     SERVED_WITHOUT_SIDECARS[1],
     REPLY_BUDGET_KEY,
     WITHHELD_KEY,
+    COACHED_MEMBER_KEY,
 ];
 
 /// The sidecars a `get_activities` window carries when it was served without
