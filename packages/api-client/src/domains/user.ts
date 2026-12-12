@@ -27,7 +27,7 @@ import type {
   PasskeyLinkPurpose,
   PasskeyLinkResponse,
   PasskeyListResponse,
-  PasskeyRemovalChallenge,
+  PasskeyChallenge,
   PasskeySummary,
   RedeemSignupCodeResponse,
   ThemePreference,
@@ -202,8 +202,8 @@ export function createUserApi(axios: AxiosInstance) {
      * The assertion that removing passkey `id` asks for; 403 when the athlete
      * holds no passkey past its hold to give it.
      */
-    async getPasskeyRemovalOptions(id: string): Promise<PasskeyRemovalChallenge> {
-      const response = await axios.post<PasskeyRemovalChallenge>(ENDPOINTS.USER.PASSKEY_REMOVAL_OPTIONS(id));
+    async getPasskeyRemovalOptions(id: string): Promise<PasskeyChallenge> {
+      const response = await axios.post<PasskeyChallenge>(ENDPOINTS.USER.PASSKEY_REMOVAL_OPTIONS(id));
       return response.data;
     },
 

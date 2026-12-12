@@ -41,7 +41,9 @@ use pierre_core::errors::AppResult;
 use pierre_core::models::supported_ui_locale;
 use pierre_database::backends::{factory::Database, OAuth2ServerRepository};
 use pierre_database::database::repositories::{TenantRepository, UserRepository};
-use pierre_database::repositories::{HostProfileClaimRepository, OAuthStandingPolicyRepository};
+use pierre_database::repositories::{
+    HostProfileClaimRepository, OAuthStandingPolicyRepository, PendingStepUpRepository,
+};
 use pierre_services::auth::AuthService;
 use secrecy::{ExposeSecret, SecretString};
 use std::fmt;
@@ -61,6 +63,8 @@ use self::session::SignInCookie;
 mod admin_access;
 /// The agent-write section of the consent screen and its approval
 mod agent_write;
+/// The Dravr app's approval of an app's refused step-up (carnet#1833)
+mod app_approval;
 /// "Continue with Apple": server-side Sign in with Apple on the hosted login page
 mod apple_login;
 /// Sign in with Apple's server-to-server notifications about an account
@@ -71,6 +75,8 @@ mod authorize_params;
 mod consent;
 /// What the consent screen says about who is asking and where the data goes
 mod consent_copy;
+/// The step-up and agent-write wording, as page markup or plain lines
+mod consent_lines;
 /// Which role lines the consent screen shows the signed-in user (carnet#1511)
 mod consent_role;
 /// The consent flow's text, in the reader's language
@@ -119,6 +125,7 @@ mod visible_text;
 /// The RFC 8414 and RFC 9728 discovery documents
 mod well_known;
 
+pub use app_approval::AppApprovalRoutes;
 pub use apple_login::AppleSignIn;
 pub use consent_text::ConsentText;
 pub use google_login::GoogleSignIn;
@@ -140,6 +147,10 @@ pub struct OAuth2Context {
     /// The per-request Host Profile claims `/mcp` recorded, which a step-up
     /// of a client with no metadata document stands on
     pub host_profile_claims: Arc<dyn HostProfileClaimRepository>,
+    /// The asks an app was refused that the athlete may approve in the
+    /// Dravr app (carnet#1833): answered there, and deleted when the hosted
+    /// screen stores the child they asked for
+    pub pending_step_ups: Arc<dyn PendingStepUpRepository>,
     /// Tenant repository for user-tenant lookups
     pub tenants: Arc<dyn TenantRepository>,
     /// User repository for credential and profile lookups

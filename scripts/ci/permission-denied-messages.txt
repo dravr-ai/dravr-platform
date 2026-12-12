@@ -96,6 +96,12 @@ crates/pierre-routes-groups/src/groups.rs:Only the owner can promote members to 
 crates/pierre-routes-groups/src/groups.rs:Owner cannot leave the group. Transfer ownership or delete the group instead.
 crates/pierre-routes-groups/src/groups.rs:Owner role required for this operation
 crates/pierre-routes-groups/src/notifications.rs:Only the Dravr iOS app registers a device for push
+crates/pierre-routes-identity/src/oauth2/app_approval.rs:accept the Terms and the Privacy Policy in the Dravr app before approving an app's request
+crates/pierre-routes-identity/src/oauth2/app_approval.rs:only your own Dravr session can answer an app's request; sign in to the Dravr app
+crates/pierre-routes-identity/src/oauth2/app_approval.rs:passkey_required: your account has no passkey; add one in Settings ({}), then approve this request again
+crates/pierre-routes-identity/src/oauth2/app_approval.rs:passkey_required: your new passkey can approve this from {}; approve this request again then
+crates/pierre-routes-identity/src/oauth2/app_approval.rs:the passkey confirmation did not verify for this request; approve it again
+crates/pierre-routes-identity/src/oauth2/app_approval.rs:this app's connection no longer allows what this request asks; the app has to connect again
 crates/pierre-server/src/routes/access_feed.rs:Who read your data is not served to outside apps. The athlete sees it in Dravr.
 crates/pierre-server/src/routes/agent_proposals.rs:Agent proposals are reviewed by the athlete in Dravr, never by an outside app.
 crates/pierre-server/src/routes/announcements.rs:Sending an announcement requires a super-admin token

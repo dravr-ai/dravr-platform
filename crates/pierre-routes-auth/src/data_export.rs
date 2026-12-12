@@ -119,8 +119,6 @@ use tokio_stream::wrappers::ReceiverStream;
 use tracing::{error, field::Empty, info, warn, Span};
 use uuid::Uuid;
 
-use pierre_auth::auth::AuthMethod;
-use pierre_auth::oauth2_server::first_party::names_third_party;
 use pierre_cache::{CacheKey, CacheResource};
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::TenantId;
@@ -513,15 +511,7 @@ pub(crate) async fn own_session(
         .auth_middleware
         .authenticate_request_with_headers(headers)
         .await?;
-    let first_party_client = !names_third_party(auth.client_id.as_deref());
-    let own_session = matches!(
-        auth.auth_method,
-        AuthMethod::JwtToken {
-            impersonation: None,
-            ..
-        }
-    );
-    if !own_session || !first_party_client {
+    if !auth.is_own_first_party_session() {
         return Err(AppError::new(
             ErrorCode::PermissionDenied,
             "Your personal data can only be reached from your own signed-in session",

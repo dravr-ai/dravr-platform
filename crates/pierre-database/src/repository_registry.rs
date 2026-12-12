@@ -11,6 +11,7 @@ use std::sync::Arc;
 use crate::backends::postgres::PostgresDatabase;
 use crate::database::Database as SqliteDatabase;
 use crate::repositories::AgentArtefactRepository;
+use crate::repositories::PendingStepUpRepository;
 use crate::repositories::{
     A2ARepository, A2ATaskReaperRepository, AccountDeletionRepository, AccountResetRepository,
     ActivityBackfillJobRepository, ActivityCacheRepository, ActivityConversationRepository,
@@ -110,6 +111,9 @@ pub struct RepositoryRegistry {
     pub passkey_ceremonies: Arc<dyn PasskeyCeremonyRepository>,
     /// The emailed passkey enrolment and recovery links, each redeemed once (carnet#1849)
     pub passkey_enrolment_links: Arc<dyn PasskeyEnrolmentLinkRepository>,
+    /// The in-app step-up asks: written by a refusal an approval would cure,
+    /// read and answered by the athlete in the Dravr app (carnet#1833)
+    pub pending_step_ups: Arc<dyn PendingStepUpRepository>,
     /// Standing per-email pre-approvals consulted by the registration approval
     /// decision; managed by `pierre-cli user allow / disallow / list-allowed`
     pub pre_approved_emails: Arc<dyn PreApprovedEmailRepository>,
@@ -418,6 +422,7 @@ impl RepositoryRegistry {
             user_passkeys: db.clone(),
             passkey_ceremonies: db.clone(),
             passkey_enrolment_links: db.clone(),
+            pending_step_ups: db.clone(),
             pre_approved_emails: db.clone(),
             federated_identities: db.clone(),
             website_sign_in_tokens: db.clone(),
@@ -560,6 +565,7 @@ impl RepositoryRegistry {
             user_passkeys: db.clone(),
             passkey_ceremonies: db.clone(),
             passkey_enrolment_links: db.clone(),
+            pending_step_ups: db.clone(),
             pre_approved_emails: db.clone(),
             federated_identities: db.clone(),
             website_sign_in_tokens: db.clone(),

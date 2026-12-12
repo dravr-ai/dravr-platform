@@ -40,6 +40,50 @@ pub const STEP_UP_MAX_AGE_SECS: i64 = 300;
 /// challenge to the consent screen and the approval.
 pub const HOST_PROFILE_CLAIM_MAX_AGE_SECS: i64 = 900;
 
+/// How long an in-app step-up ask lives after the last refusal that
+/// recorded it, in seconds (carnet#1833).
+///
+/// The Host Profile claim a read ask's approval may stand on lapses at the
+/// same age, so a longer-lived ask would offer an approval that can no
+/// longer succeed. Each refused retry records the ask again and moves its
+/// expiry.
+pub const PENDING_STEP_UP_TTL_SECS: i64 = HOST_PROFILE_CLAIM_MAX_AGE_SECS;
+
+/// What an in-app step-up ask asks the athlete to approve (carnet#1833): the
+/// kind of child grant an approval stores under the app's parent grant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PendingStepUpKind {
+    /// A single-use read of named T2 streams beyond the grant
+    /// (a `one_off_question` read child)
+    OneOffRead,
+    /// Proposing records to named streams (a `pdpp:agent_write` child)
+    AgentWrite,
+}
+
+impl PendingStepUpKind {
+    /// The stored value (`pending_step_ups.kind`), as the table's CHECK
+    /// lists it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OneOffRead => "one_off_read",
+            Self::AgentWrite => "agent_write",
+        }
+    }
+
+    /// The kind a stored value names; `None` for a value this server never
+    /// writes.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "one_off_read" => Some(Self::OneOffRead),
+            "agent_write" => Some(Self::AgentWrite),
+            _ => None,
+        }
+    }
+}
+
 /// A per-request Host Profile claim `/mcp` saw on a call a step-up would
 /// cure (owl §6.2 carrier B): what a step-up of a client with no metadata
 /// document stands on (`declared_request`).
@@ -232,6 +276,22 @@ mod tests {
             HostProfileBasis::parse("verified_somehow"),
             None,
             "bug: a basis this server never writes read"
+        );
+    }
+
+    #[test]
+    fn a_stored_step_up_kind_reads_back_and_an_unknown_one_reads_none() {
+        for kind in [PendingStepUpKind::OneOffRead, PendingStepUpKind::AgentWrite] {
+            assert_eq!(
+                PendingStepUpKind::parse(kind.as_str()),
+                Some(kind),
+                "bug: round trip"
+            );
+        }
+        assert_eq!(
+            PendingStepUpKind::parse("profile_write"),
+            None,
+            "bug: a kind this server never writes read"
         );
     }
 

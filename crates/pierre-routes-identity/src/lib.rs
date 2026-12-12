@@ -52,8 +52,8 @@ pub mod user_oauth_apps;
 pub mod passkey_enrol;
 
 pub use oauth2::{
-    AppleSignIn, ConsentHtmlParams, ConsentRole, ConsentText, GoogleSignIn, LoginHtmlParams,
-    LoginPageLabels, OAuth2Routes, PasskeyApprovals,
+    AppApprovalRoutes, AppleSignIn, ConsentHtmlParams, ConsentRole, ConsentText, GoogleSignIn,
+    LoginHtmlParams, LoginPageLabels, OAuth2Routes, PasskeyApprovals,
 };
 pub use passkey_enrol::{PasskeyEnrolContext, PasskeyEnrolRoutes};
 pub use user_oauth_apps::UserOAuthAppRoutes;

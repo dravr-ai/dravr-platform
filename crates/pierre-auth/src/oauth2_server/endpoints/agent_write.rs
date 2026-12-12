@@ -163,9 +163,27 @@ impl OAuth2AuthorizationServer {
         else {
             return Ok(None);
         };
+        self.live_write_child_of(user_id, tenant_id, &parent.id, now)
+            .await
+    }
+
+    /// The agent-write detail of the write child under parent grant
+    /// `parent_id` of `user_id` in `tenant_id` when it is live at `now`;
+    /// `None` when the parent holds none, or only a revoked or expired one.
+    ///
+    /// # Errors
+    /// A database error when the child cannot be read, an internal one when
+    /// its stored detail does not read.
+    pub async fn live_write_child_of(
+        &self,
+        user_id: &str,
+        tenant_id: &str,
+        parent_id: &str,
+        now: Timestamp,
+    ) -> AppResult<Option<ResolvedAgentWrite>> {
         let child = self
             .oauth2_server
-            .find_write_child_grant(user_id, tenant_id, &parent.id)
+            .find_write_child_grant(user_id, tenant_id, parent_id)
             .await?
             .filter(|child| child.is_live_at(now));
         Ok(child

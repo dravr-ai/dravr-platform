@@ -35,18 +35,20 @@ pub(crate) const UNAVAILABLE_HERE_KEY: &str = "_unavailable_over_this_interface"
 /// Dravr's members (carnet#1170).
 pub(crate) const NOT_IN_GROUP_CHAT_KEY: &str = "_not_shown_in_this_group_chat";
 
-/// The web app's privacy settings under `frontend_url`, where the athlete
-/// gives or withdraws each consent to AI use of their data (carnet#1953).
+/// The web app's privacy settings under `app`, the web app's origin
+/// ([`app_url`](pierre_services::passkey_enrolment::app_url)), where the
+/// athlete gives or withdraws each consent to AI use of their data
+/// (carnet#1953).
 #[must_use]
-pub(crate) fn privacy_settings_page(frontend_url: &str) -> String {
-    format!("{}/#settings/privacy", frontend_url.trim_end_matches('/'))
+pub(crate) fn privacy_settings_page(app: &str) -> String {
+    format!("{}/#settings/privacy", app.trim_end_matches('/'))
 }
 
 /// Where a withheld note sends the athlete to give a missing consent.
 ///
 /// The switch under the reply when the surface draws one (carnet#1968), the
 /// sensitive tier keeping `settings_link`; else that link, when the
-/// deployment names a web app and the consents are the caller's own.
+/// consents are the caller's own.
 #[must_use]
 pub(crate) const fn consent_pointer(
     switch_in_reply: bool,

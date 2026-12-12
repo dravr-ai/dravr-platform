@@ -676,6 +676,10 @@ pub const USER_EXPORT_EXCLUDED_TABLES: &[(&str, &str)] = &[
         "operational: when a connection last read another member, timing its writes",
     ),
     (
+        "pending_step_ups",
+        "a refused app request the athlete has not answered, not athlete data",
+    ),
+    (
         "user_feature_overrides",
         "admin configuration, not collected from the athlete",
     ),

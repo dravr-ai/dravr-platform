@@ -134,6 +134,12 @@ export const QUERY_KEYS = {
     allGrantReceipts: () => ['oauth', 'grant-receipts'] as const,
     /** The athlete's standing policies (`GET /api/me/oauth-standing-policies`), reread after a removal. */
     standingPolicies: () => ['oauth', 'standing-policies'] as const,
+    /**
+     * The asks outside apps were refused and the athlete can approve in the
+     * app (`GET /api/me/step-ups`, carnet#1833), reread after every approval
+     * or decline.
+     */
+    stepUps: () => ['oauth', 'step-ups'] as const,
   },
 
   // ==================== ACCESS FEED ====================

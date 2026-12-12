@@ -18,7 +18,8 @@
 //!   the step-up challenge for `health:write:<stream>` ([`WriteChild::Challenge`]),
 //!   naming the live child's own streams too: the approved child replaces it,
 //!   so a challenge naming the new stream alone would end the others;
-//! - revoked: `grant_revoked`; expired: `grant_expired`;
+//! - revoked: `grant_revoked`; expired: `grant_expired`, naming the stream
+//!   ([`WriteChild::Expired`]), since a new write child cures it;
 //! - live and targeting the stream: admitted, with its terms
 //!   ([`WriteChild::Admitted`]).
 //!
@@ -40,7 +41,7 @@ use pierre_auth::oauth2_server::step_up_scope::WRITE_STREAM_SCOPE;
 use pierre_contremaitre::consent_strings::agent_write_worded;
 use pierre_contremaitre::messaging_strings::MessagingStringsRegistry;
 use pierre_core::errors::AppResult;
-use pierre_core::models::STEP_UP_MAX_AGE_SECS;
+use pierre_core::models::PendingStepUpKind;
 use pierre_core::permissions::impersonation::CallerCredential;
 use pierre_database::RepositoryRegistry;
 use pierre_services::agent_writes::target_stream;
@@ -52,6 +53,7 @@ use super::subject::Parties;
 use super::UniversalExecutor;
 use crate::protocol::types::UniversalResponse;
 use crate::security::{RuntimeTool, ToolReach};
+use crate::step_up_ask::{approve_in_app, Approval};
 
 /// `error_code` of a call no live package authorises.
 pub const AGENT_WRITE_PACKAGE_REQUIRED: &str = "agent_write_package_required";
@@ -99,8 +101,11 @@ pub enum WriteChild {
     UnknownStream(String),
     /// The newest child was revoked.
     Revoked,
-    /// The newest child expired.
-    Expired,
+    /// The newest child expired: a new one targeting `named` cures the call.
+    Expired {
+        /// The stream the call names.
+        named: Stream,
+    },
 }
 
 /// The package `credential` names, while the catalogue words the write
@@ -155,7 +160,7 @@ pub async fn write_child_standing(
         return Ok(WriteChild::Revoked);
     }
     if !child.is_live_at(now) {
-        return Ok(WriteChild::Expired);
+        return Ok(WriteChild::Expired { named: stream });
     }
     let detail = child
         .authorization_details
@@ -214,12 +219,42 @@ pub(super) fn no_package(tool_name: &str) -> UniversalResponse {
     )
 }
 
+/// The write scope of `streams`, as a re-authorization asks for it.
+fn write_scope(streams: &[Stream]) -> String {
+    streams
+        .iter()
+        .map(|stream| format!("{WRITE_STREAM_SCOPE}{}", stream.name()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The `step_up` block of a refusal a write step-up for `streams` cures,
+/// approved the way `approval` says: by re-authorizing within a fresh
+/// sign-in's `max_age`, or in the Dravr app at its `approval_url`
+/// (carnet#1833).
+fn write_step_up(scope: &str, streams: &[Stream], approval: &Approval) -> Value {
+    let mut step_up = json!({
+        "required": true,
+        "approval": approval.as_str(),
+        "scope": scope,
+        "streams": streams.iter().map(|stream| stream.name()).collect::<Vec<_>>(),
+    });
+    approval.complete(&mut step_up);
+    step_up
+}
+
 /// The in-band answer of a call `standing` does not admit; `None` when it
 /// is admitted.
+///
+/// A step-up challenge says how the athlete approves it ([`Approval`]): by
+/// the app connecting again, or in the Dravr app where an ask is waiting
+/// (carnet#1833). An expired child states the same cure, in a `step_up`
+/// block, only when an ask is waiting; re-authorizing, it reads as before.
 #[must_use]
 pub(crate) fn standing_refusal(
     tool_name: &str,
     standing: &WriteChild,
+    approval: &Approval,
 ) -> Option<UniversalResponse> {
     match standing {
         WriteChild::Admitted(_) => None,
@@ -231,37 +266,50 @@ pub(crate) fn standing_refusal(
             GRANT_REVOKED,
             "The athlete withdrew this application's permission to propose records.".to_owned(),
         )),
-        WriteChild::Expired => Some(refusal(
-            GRANT_EXPIRED,
-            "This application's permission to propose records has expired; ask the athlete \
-             again."
-                .to_owned(),
-        )),
+        WriteChild::Expired { named } => Some(match approval {
+            Approval::Reauthorize => refusal(
+                GRANT_EXPIRED,
+                "This application's permission to propose records has expired; ask the athlete \
+                 again."
+                    .to_owned(),
+            ),
+            Approval::InApp { url } => {
+                let streams = [*named];
+                let scope = write_scope(&streams);
+                let mut refused = refusal(
+                    GRANT_EXPIRED,
+                    format!(
+                        "This application's permission to propose records has expired. {}",
+                        approve_in_app(url, &scope)
+                    ),
+                );
+                if let Some(object) = refused.result.as_mut().and_then(Value::as_object_mut) {
+                    object.insert(
+                        "step_up".to_owned(),
+                        write_step_up(&scope, &streams, approval),
+                    );
+                }
+                refused
+            }
+        }),
         WriteChild::Challenge { named, streams } => {
-            let scope = streams
-                .iter()
-                .map(|stream| format!("{WRITE_STREAM_SCOPE}{}", stream.name()))
-                .collect::<Vec<_>>()
-                .join(" ");
-            let mut refused = refusal(
-                STEP_UP_REQUIRED,
-                format!(
-                    "'{tool_name}' needs the athlete's permission to propose `{}` records. \
-                     Connect again asking for {scope}, and they approve it after signing in \
-                     to Dravr.",
-                    named.name()
-                ),
+            let scope = write_scope(streams);
+            let lead = format!(
+                "'{tool_name}' needs the athlete's permission to propose `{}` records.",
+                named.name()
             );
+            let error = match approval {
+                Approval::Reauthorize => format!(
+                    "{lead} Connect again asking for {scope}, and they approve it after signing \
+                     in to Dravr."
+                ),
+                Approval::InApp { url } => format!("{lead} {}", approve_in_app(url, &scope)),
+            };
+            let mut refused = refusal(STEP_UP_REQUIRED, error);
             if let Some(object) = refused.result.as_mut().and_then(Value::as_object_mut) {
                 object.insert(
                     "step_up".to_owned(),
-                    json!({
-                        "required": true,
-                        "approval": "reauthorize",
-                        "scope": scope,
-                        "streams": streams.iter().map(|stream| stream.name()).collect::<Vec<_>>(),
-                        "max_age": STEP_UP_MAX_AGE_SECS,
-                    }),
+                    write_step_up(&scope, streams, approval),
                 );
             }
             Some(refused)
@@ -304,7 +352,10 @@ impl UniversalExecutor {
         .await
         {
             Ok(standing) => {
-                let refused = standing_refusal(tool_name, &standing);
+                let approval = self
+                    .write_approval((user_id, tenant.as_str()), tool_name, &standing)
+                    .await;
+                let refused = standing_refusal(tool_name, &standing, &approval);
                 if refused.is_some() {
                     info!(
                         tool_name,
@@ -324,11 +375,44 @@ impl UniversalExecutor {
             }
         }
     }
+
+    /// How the athlete can approve the write step-up `standing` asks of a
+    /// call to `tool_name` by `user_id` in `tenant_id`: a challenge or an
+    /// expired child records an ask for the one stream the call named
+    /// (carnet#1833); every other answer, and a call no client makes,
+    /// re-authorizes.
+    async fn write_approval(
+        &self,
+        (user_id, tenant_id): (Uuid, &str),
+        tool_name: &str,
+        standing: &WriteChild,
+    ) -> Approval {
+        let (WriteChild::Challenge { named, .. } | WriteChild::Expired { named }) = standing else {
+            return Approval::Reauthorize;
+        };
+        let client_id = self
+            .credential
+            .as_ref()
+            .and_then(|credential| credential.client_id.as_deref());
+        let Some(client_id) = client_id else {
+            return Approval::Reauthorize;
+        };
+        let streams = [named.name().to_owned()];
+        self.in_app_approval(
+            (user_id, tenant_id),
+            client_id,
+            (PendingStepUpKind::AgentWrite, streams.as_slice()),
+            tool_name,
+        )
+        .await
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PROPOSE: &str = "propose_health_records";
 
     #[test]
     fn a_challenge_names_the_write_scope_of_its_stream() {
@@ -338,6 +422,7 @@ mod tests {
                 named: Stream::Sleep,
                 streams: vec![Stream::Sleep],
             },
+            &Approval::Reauthorize,
         )
         .expect("a challenge refuses");
         let result = refused.result.unwrap_or_default();
@@ -363,6 +448,7 @@ mod tests {
                 named: Stream::Sleep,
                 streams: vec![Stream::Labs, Stream::Sleep],
             },
+            &Approval::Reauthorize,
         )
         .expect("a challenge refuses");
         let result = refused.result.unwrap_or_default();
@@ -386,13 +472,70 @@ mod tests {
     fn revoked_and_expired_are_typed() {
         for (standing, code) in [
             (WriteChild::Revoked, GRANT_REVOKED),
-            (WriteChild::Expired, GRANT_EXPIRED),
+            (
+                WriteChild::Expired {
+                    named: Stream::Sleep,
+                },
+                GRANT_EXPIRED,
+            ),
         ] {
-            let refused = standing_refusal("t", &standing).expect("refused");
+            let refused =
+                standing_refusal("t", &standing, &Approval::Reauthorize).expect("refused");
+            let result = refused.result.unwrap_or_default();
             assert_eq!(
-                refused.result.unwrap_or_default()["error_code"],
-                code,
+                result["error_code"], code,
                 "bug: {standing:?} answered another error code"
+            );
+            assert!(
+                result.get("step_up").is_none(),
+                "bug: {standing:?} states a cure with no ask waiting: {result}"
+            );
+        }
+    }
+
+    /// With an ask waiting in the Dravr app, a challenge and an expired
+    /// child both say so: `dravr_app`, its link, the scope and streams a
+    /// re-authorization would still ask for, and no sign-in age.
+    #[test]
+    fn an_ask_waiting_in_the_app_is_linked_from_a_challenge_and_an_expiry() {
+        let url = "https://app.dravr.test/#settings/account";
+        let approval = Approval::InApp {
+            url: url.to_owned(),
+        };
+        let scope = format!("{WRITE_STREAM_SCOPE}{}", Stream::Sleep.name());
+        for (standing, code) in [
+            (
+                WriteChild::Challenge {
+                    named: Stream::Sleep,
+                    streams: vec![Stream::Sleep],
+                },
+                STEP_UP_REQUIRED,
+            ),
+            (
+                WriteChild::Expired {
+                    named: Stream::Sleep,
+                },
+                GRANT_EXPIRED,
+            ),
+        ] {
+            let refused = standing_refusal(PROPOSE, &standing, &approval).expect("refused");
+            let result = refused.result.unwrap_or_default();
+            assert_eq!(result["error_code"], code, "bug: {standing:?}: {result}");
+            assert_eq!(
+                result["step_up"],
+                json!({
+                    "required": true,
+                    "approval": "dravr_app",
+                    "approval_url": url,
+                    "scope": scope,
+                    "streams": [Stream::Sleep.name()],
+                }),
+                "bug: {standing:?} does not link the waiting ask"
+            );
+            let error = refused.error.unwrap_or_default();
+            assert!(
+                error.contains(url) && error.contains(&scope),
+                "bug: {standing:?}'s prose names neither the app nor the scope: {error}"
             );
         }
     }

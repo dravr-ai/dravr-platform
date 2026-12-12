@@ -200,6 +200,10 @@ export type { HealthRecordsApi, HealthRecordsWindow } from './domains/healthReco
 // (frontend/src/services/api/agentProposals.ts).
 export { createAgentProposalsApi } from './domains/agentProposals';
 export type { AgentProposalsApi } from './domains/agentProposals';
+// Not built by createPierreApi either: only the web's lazy Connected apps screen reaches it
+// (frontend/src/services/api/stepUps.ts).
+export { createStepUpsApi } from './domains/stepUps';
+export type { StepUpsApi } from './domains/stepUps';
 export { createDataAccessRequestsApi } from './domains/dataAccessRequests';
 export type { DataAccessRequestsApi } from './domains/dataAccessRequests';
 export { uploadExport } from './core/exportUpload';

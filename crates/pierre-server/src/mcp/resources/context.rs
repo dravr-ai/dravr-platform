@@ -42,7 +42,7 @@ use pierre_database::backends::StoreListingsRepository;
 use pierre_database::database::repositories::AgentsRepository;
 use pierre_services::admin_mail::PendingSignupMail;
 #[cfg(feature = "protocol-rest")]
-use pierre_services::passkey_enrolment::{PasskeyEnrolment, PasskeyEnrolmentParts};
+use pierre_services::passkey_enrolment::{self, PasskeyEnrolment, PasskeyEnrolmentParts};
 #[cfg(feature = "health-sync")]
 use pierre_services::personal_bests::PersonalBests;
 #[cfg(feature = "health-sync")]
@@ -430,12 +430,6 @@ impl ServerContext {
         #[cfg(not(feature = "client-notifications"))]
         let notifications = None;
         let config = &self.common.config;
-        let app_url = config
-            .frontend_url
-            .as_deref()
-            .filter(|url| !url.trim().is_empty())
-            .unwrap_or(&config.base_url)
-            .to_owned();
         Some(Arc::new(PasskeyEnrolment::new(PasskeyEnrolmentParts {
             passkeys,
             repos: Arc::clone(&self.common.repos),
@@ -443,7 +437,7 @@ impl ServerContext {
             strings: Arc::clone(&self.mcp.messaging_strings_registry),
             notifications,
             issuer_url: config.oauth2_server.issuer_url.clone(),
-            app_url,
+            app_url: passkey_enrolment::app_url(config),
         })))
     }
 
@@ -455,7 +449,8 @@ impl ServerContext {
     #[must_use]
     pub fn passkey_approvals(&self) -> Option<PasskeyApprovals> {
         let service = Arc::clone(self.auth.passkeys.as_ref()?);
-        let settings_url = self.passkey_enrolment()?.settings_url().to_owned();
+        let app = passkey_enrolment::app_url(&self.common.config);
+        let settings_url = passkey_enrolment::account_settings_url(&app);
         Some(PasskeyApprovals {
             service,
             settings_url,

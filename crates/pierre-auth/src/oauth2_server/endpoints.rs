@@ -457,17 +457,10 @@ impl OAuth2AuthorizationServer {
             .map(|requested| bound_audience(&self.served(), requested))
             .transpose()?;
         // RFC 9396: details the server cannot resolve are refused now too.
-        let asked = self.step_up_details(step_up.as_ref(), request, resource.as_deref())?;
         let RequestDetails {
             details,
             agent_write,
-        } = self.resolve_request_details(
-            asked
-                .as_deref()
-                .or(request.authorization_details.as_deref()),
-            resource.as_deref(),
-            request.dpop_jkt.as_deref(),
-        )?;
+        } = self.requested_details(step_up.as_ref(), request, resource.as_deref())?;
         let preset_source = self
             .preset_sources(resource.as_deref())
             .first()

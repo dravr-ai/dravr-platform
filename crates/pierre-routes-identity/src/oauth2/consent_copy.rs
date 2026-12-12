@@ -25,6 +25,7 @@ use pierre_contremaitre::consent_strings::{
 use pierre_core::html::escape_html_attribute;
 use url::Url;
 
+use super::consent_lines::Form;
 use super::consent_text::{self, ConsentText};
 
 /// A client Dravr knows by its metadata-document URL: the one place a
@@ -125,40 +126,46 @@ pub(super) fn client_span(client_label: &str) -> String {
 /// other, and for one that returns to the athlete's own machine, what that
 /// means.
 pub(super) fn trust_line(trust: &ClientTrust, text: &ConsentText<'_>) -> String {
+    let sentence = trust_sentence(trust, text, Form::Markup);
+    match trust {
+        ClientTrust::Verified { .. } => {
+            format!(r#"<p class="fineprint"><strong>{sentence}</strong></p>"#)
+        }
+        ClientTrust::Unverified { .. } => format!(r#"<p class="alert alert-error">{sentence}</p>"#),
+    }
+}
+
+/// What [`trust_line`] says, in `form`.
+pub(super) fn trust_sentence(trust: &ClientTrust, text: &ConsentText<'_>, form: Form) -> String {
     match trust {
         ClientTrust::Verified {
             product, operator, ..
-        } => format!(
-            r#"<p class="fineprint"><strong>{}</strong></p>"#,
-            text.html(
-                KEY_CONSENT_VERIFIED,
-                &[
-                    &escape_html_attribute(product),
-                    &escape_html_attribute(operator)
-                ],
-            ),
+        } => form.line(
+            text,
+            KEY_CONSENT_VERIFIED,
+            &[&form.value(product), &form.value(operator)],
         ),
         ClientTrust::Unverified {
             loopback_only,
             document_host,
         } => {
             let mut line = format!(
-                r#"<p class="alert alert-error"><strong>{}</strong> {}"#,
-                text.html(KEY_CONSENT_UNVERIFIED_TITLE, &[]),
-                text.html(KEY_CONSENT_UNVERIFIED_BODY, &[]),
+                "{} {}",
+                form.strong(&form.line(text, KEY_CONSENT_UNVERIFIED_TITLE, &[])),
+                form.line(text, KEY_CONSENT_UNVERIFIED_BODY, &[]),
             );
             if let Some(host) = document_host {
                 line.push(' ');
-                line.push_str(&text.html(
+                line.push_str(&form.line(
+                    text,
                     KEY_CONSENT_UNVERIFIED_PUBLISHED_BY,
-                    &[&format!("<strong>{}</strong>", escape_html_attribute(host))],
+                    &[&form.strong(&form.value(host))],
                 ));
             }
             if *loopback_only {
                 line.push(' ');
-                line.push_str(&text.html(KEY_CONSENT_UNVERIFIED_LOOPBACK, &[]));
+                line.push_str(&form.line(text, KEY_CONSENT_UNVERIFIED_LOOPBACK, &[]));
             }
-            line.push_str("</p>");
             line
         }
     }
@@ -167,11 +174,21 @@ pub(super) fn trust_line(trust: &ClientTrust, text: &ConsentText<'_>) -> String 
 /// What the data is, and that it is wellness information. A preset grant's
 /// screen (`preset`) points at the data it lists instead.
 pub(super) fn health_line(client_label: &str, preset: bool, text: &ConsentText<'_>) -> String {
-    let key = consent_text::preset_or(preset, KEY_CONSENT_HEALTH_PRESET, KEY_CONSENT_HEALTH);
     format!(
         r#"<p class="disclosure">{}</p>"#,
-        text.html(key, &[&client_span(client_label)]),
+        health_sentence(client_label, preset, text, Form::Markup),
     )
+}
+
+/// What [`health_line`] says, in `form`.
+pub(super) fn health_sentence(
+    client_label: &str,
+    preset: bool,
+    text: &ConsentText<'_>,
+    form: Form,
+) -> String {
+    let key = consent_text::preset_or(preset, KEY_CONSENT_HEALTH_PRESET, KEY_CONSENT_HEALTH);
+    form.line(text, key, &[&form.client(client_label)])
 }
 
 /// Law 25 s.8: that the information may be communicated outside Québec, and
@@ -183,23 +200,38 @@ pub(super) fn outside_quebec_line(
     client_label: &str,
     text: &ConsentText<'_>,
 ) -> String {
-    let client = client_span(client_label);
-    let line = match trust {
+    format!(
+        r#"<p class="disclosure">{}</p>"#,
+        outside_quebec_sentence(trust, client_label, text, Form::Markup)
+    )
+}
+
+/// What [`outside_quebec_line`] says, in `form`.
+pub(super) fn outside_quebec_sentence(
+    trust: &ClientTrust,
+    client_label: &str,
+    text: &ConsentText<'_>,
+    form: Form,
+) -> String {
+    let client = form.client(client_label);
+    match trust {
         ClientTrust::Verified {
             operator,
             processes_in,
             ..
-        } => text.html(
+        } => form.line(
+            text,
             KEY_CONSENT_OUTSIDE_QUEBEC_KNOWN,
             &[
                 &client,
-                &escape_html_attribute(operator),
-                &text.html(processes_in, &[]),
+                &form.value(operator),
+                &form.line(text, processes_in, &[]),
             ],
         ),
-        ClientTrust::Unverified { .. } => text.html(KEY_CONSENT_OUTSIDE_QUEBEC_UNKNOWN, &[&client]),
-    };
-    format!(r#"<p class="disclosure">{line}</p>"#)
+        ClientTrust::Unverified { .. } => {
+            form.line(text, KEY_CONSENT_OUTSIDE_QUEBEC_UNKNOWN, &[&client])
+        }
+    }
 }
 
 /// Law 25 s.12: health data is sensitive, so consent is expressly asked for,
@@ -212,13 +244,24 @@ pub(super) fn express_consent_line(
 ) -> String {
     format!(
         r#"<p class="disclosure">{}</p>"#,
-        text.html(
-            consent_text::preset_or(preset, KEY_CONSENT_EXPRESS_PRESET, KEY_CONSENT_EXPRESS),
-            &[
-                &text.html(KEY_CONSENT_ALLOW, &[]),
-                &client_span(client_label)
-            ],
-        ),
+        express_consent_sentence(client_label, preset, text, Form::Markup),
+    )
+}
+
+/// What [`express_consent_line`] says, in `form`.
+pub(super) fn express_consent_sentence(
+    client_label: &str,
+    preset: bool,
+    text: &ConsentText<'_>,
+    form: Form,
+) -> String {
+    form.line(
+        text,
+        consent_text::preset_or(preset, KEY_CONSENT_EXPRESS_PRESET, KEY_CONSENT_EXPRESS),
+        &[
+            &form.line(text, KEY_CONSENT_ALLOW, &[]),
+            &form.client(client_label),
+        ],
     )
 }
 
@@ -240,31 +283,45 @@ pub(super) fn step_up_express_line(
     streams: &[String],
     text: &ConsentText<'_>,
 ) -> Option<String> {
+    step_up_express_sentence(client_label, streams, text, Form::Markup)
+        .map(|line| format!(r#"<p class="disclosure">{line}</p>"#))
+}
+
+/// What [`step_up_express_line`] says, in `form`, `streams` already in it.
+pub(super) fn step_up_express_sentence(
+    client_label: &str,
+    streams: &[String],
+    text: &ConsentText<'_>,
+    form: Form,
+) -> Option<String> {
     if text.line(KEY_STEP_UP_EXPRESS).is_empty() {
         return None;
     }
-    let named = named_list(streams, text)?;
-    Some(format!(
-        r#"<p class="disclosure">{}</p>"#,
-        text.html(
-            KEY_STEP_UP_EXPRESS,
-            &[
-                &text.html(KEY_CONSENT_ALLOW, &[]),
-                &client_span(client_label),
-                &named,
-            ],
-        ),
+    let named = named_list_in(streams, text, form)?;
+    Some(form.line(
+        text,
+        KEY_STEP_UP_EXPRESS,
+        &[
+            &form.line(text, KEY_CONSENT_ALLOW, &[]),
+            &form.client(client_label),
+            &named,
+        ],
     ))
 }
 
 /// `names`, already markup, as one phrase: "A", "A and B", "A, B and C";
 /// `None` for no name.
 pub(super) fn named_list(names: &[String], text: &ConsentText<'_>) -> Option<String> {
+    named_list_in(names, text, Form::Markup)
+}
+
+/// `names`, already in `form`, as one phrase in it ([`named_list`]).
+fn named_list_in(names: &[String], text: &ConsentText<'_>, form: Form) -> Option<String> {
     let (last, rest) = names.split_last()?;
     Some(if rest.is_empty() {
         last.clone()
     } else {
-        text.html(KEY_CONSENT_LIST_PAIR, &[&rest.join(", "), last])
+        form.line(text, KEY_CONSENT_LIST_PAIR, &[&rest.join(", "), last])
     })
 }
 

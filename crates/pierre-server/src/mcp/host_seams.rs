@@ -28,7 +28,6 @@ use std::time::Duration;
 use async_trait::async_trait;
 use dravr_tronc::mcp::auth::{AuthError, AuthHook};
 use dravr_tronc::mcp::host::{CallToolOutcome, ToolDispatcher};
-use dravr_tronc::mcp::modern::meta_keys;
 use dravr_tronc::mcp::protocol::JsonRpcRequest;
 use dravr_tronc::mcp::schema::{
     OAuth2Capability, PromptsCapability, ResourcesCapability, ServerCapabilities, TaskSupport,
@@ -42,10 +41,7 @@ use dravr_tronc::mcp::tool::{ToolContext, ToolRegistry};
 use pierre_auth::auth::AuthResult;
 use pierre_auth::config::www_authenticate_challenge;
 use pierre_auth::oauth2_server::first_party::names_third_party;
-use pierre_auth::oauth2_server::host_profile::{self, CurableCall};
-use pierre_auth::oauth2_server::step_up_scope;
 use pierre_config::timeouts::ServerTimeouts;
-use pierre_contremaitre::consent_strings;
 use pierre_core::models::TenantId;
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
@@ -87,6 +83,8 @@ mod auth_challenge;
 mod method_handler;
 /// The definition `tools/list` publishes for a tool, its `securitySchemes` included
 mod published;
+/// `/mcp`'s 403 for a one-off read a step-up would cure, and its in-app ask (carnet#1833)
+mod read_challenge;
 /// An admin's support session through their assistant, as `/mcp` serves it (carnet#1511)
 mod support;
 
@@ -238,64 +236,6 @@ impl PierreAuthHook {
         }
         let capabilities = self.resources.mcp.tool_registry.get(name)?.capabilities();
         missing_scope(granted, capabilities)
-    }
-
-    /// The step-up scope a `tools/call` in `request` is challenged with.
-    ///
-    /// A call under a consent grant's ceiling that the ceiling refuses and a
-    /// one-off question would open ([`tool_access::step_up_cure`]), while the
-    /// step-up screen is worded, from a client that can complete a step-up
-    /// ([`host_profile::may_step_up`]: its metadata document declares a Host
-    /// Profile T2, or, with no metadata document, this request does); `None`
-    /// for every other request, which the dispatch chokepoint refuses in band.
-    async fn step_up_scope_for(
-        &self,
-        request: &JsonRpcRequest,
-        auth: &AuthResult,
-    ) -> Option<String> {
-        let ceiling = auth.ceiling.as_ref()?;
-        let name = called_tool(request)?;
-        if !consent_strings::step_up_worded(&self.resources.mcp.messaging_strings_registry) {
-            return None;
-        }
-        let args = request
-            .params
-            .as_ref()
-            .and_then(|params| params.get("arguments"))
-            .cloned()
-            .unwrap_or(Value::Null);
-        let streams = tool_access::step_up_cure(
-            &self.resources.mcp.tool_registry,
-            (name, &args),
-            &auth.scopes,
-            ceiling,
-        )?;
-        let repos = &self.resources.common.repos;
-        let call = CurableCall {
-            tenant_id: &ceiling.tenant_id,
-            client_id: auth.client_id.as_deref()?,
-            user_id: &auth.user_id.to_string(),
-            client_grant_id: &ceiling.client_grant_id,
-            request_tier: request
-                .params
-                .as_ref()
-                .and_then(|params| params.get("_meta"))
-                .and_then(|meta| meta.get(meta_keys::CLIENT_CAPABILITIES))
-                .and_then(host_profile::request_host_tier),
-        };
-        if !host_profile::may_step_up(
-            repos.oauth2_server.as_ref(),
-            repos.host_profile_claims.as_ref(),
-            call,
-        )
-        .await
-        {
-            return None;
-        }
-        Some(step_up_scope::challenge_scope(
-            &OAuthScope::render_granted(&auth.scopes),
-            &streams,
-        ))
     }
 
     /// Put the call `request` names on the admin audit trail as `refused`
@@ -468,20 +408,24 @@ impl AuthHook<dyn ToolRuntime> for PierreAuthHook {
                 // same call in band, from the same predicate.
                 // Boxed: the hook's future rides in every request's.
                 let tenant = tenant_ctx.tenant_id.to_string();
-                let write_scope =
+                let write_challenge =
                     Box::pin(self.write_step_up_scope_for(request, &auth_result, &tenant)).await;
-                let scope = match write_scope {
-                    Some(scope) => Some(scope),
+                let challenge = match write_challenge {
+                    Some(challenge) => Some(challenge),
                     None => Box::pin(self.step_up_scope_for(request, &auth_result)).await,
                 };
-                if let Some(scope) = scope {
+                if let Some(challenge) = challenge {
                     debug!(
-                        scope,
+                        scope = %challenge.scope,
+                        in_app = challenge.in_app.is_some(),
                         "MCP request rejected: a step-up would open what this tool reads"
                     );
                     return Err(AuthError::InsufficientScope {
-                        www_authenticate: insufficient_scope_challenge(resource_url, &scope),
-                        reason: "The athlete's one-off approval is needed for this tool".to_owned(),
+                        www_authenticate: insufficient_scope_challenge(
+                            resource_url,
+                            &challenge.scope,
+                        ),
+                        reason: challenge.reason(),
                     });
                 }
 

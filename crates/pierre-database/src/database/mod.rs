@@ -145,6 +145,8 @@ pub mod passkeys;
 pub mod password_reset_tokens;
 /// A member's record of their peers' reads (`SQLite`)
 pub mod peer_data_reads;
+/// The in-app step-up asks an athlete approves in the Dravr app (`SQLite`) backing `PendingStepUpRepository`.
+pub mod pending_step_ups;
 /// The persona-held notifications each digest returned (`SQLite`)
 pub mod persona_digest_returns;
 /// Personal bests at the standard running distances and the runs scanned for them (`SQLite`)

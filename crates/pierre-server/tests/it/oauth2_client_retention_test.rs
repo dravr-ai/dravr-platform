@@ -555,6 +555,7 @@ async fn the_register_endpoint_answers_past_the_ceiling_with_429_and_an_rfc7591_
         oauth2_server: Arc::clone(&repos.oauth2_server),
         standing_policies: Arc::clone(&repos.oauth_standing_policies),
         host_profile_claims: Arc::clone(&repos.host_profile_claims),
+        pending_step_ups: Arc::clone(&repos.pending_step_ups),
         tenants: Arc::clone(&repos.tenants),
         users: Arc::clone(&repos.users),
         auth_manager: common::create_test_auth_manager(),

@@ -47,8 +47,8 @@ use pierre_auth::oauth2_server::step_up_scope;
 use pierre_contremaitre::consent_strings::KEY_SIGN_IN_STEP_UP_REASON;
 use pierre_core::errors::AppError;
 use pierre_core::models::{
-    ChildGrant, GrantApproval, HostProfileBasis, HostProfileClaim, OAuthClientGrant, StepUpTerms,
-    OWNER_VERIFIED_ACR,
+    ChildGrant, GrantApproval, HostProfileBasis, HostProfileClaim, OAuthClientGrant,
+    PendingStepUpKind, StepUpTerms, OWNER_VERIFIED_ACR,
 };
 use tracing::{error, info, warn};
 use uuid::Uuid;
@@ -214,7 +214,8 @@ impl OAuth2Routes {
     /// `user_id` in `tenant_id`, the athlete having confirmed it with a
     /// passkey at `confirmed_at` ([`Self::confirm_passkey`]), which the child
     /// records as its `auth_time`. Returns the **parent's** id, the grant the
-    /// code and its tokens name.
+    /// code and its tokens name. The app's pending asks for a one-off
+    /// question (carnet#1833) are answered by it and deleted.
     ///
     /// # Errors
     /// `access_denied` when the client holds no live grant, or declares no
@@ -227,23 +228,14 @@ impl OAuth2Routes {
         user_id: Uuid,
         tenant_id: &str,
     ) -> Result<String, OAuth2Error> {
-        let StepUpApproval {
-            client_id,
-            scope,
-            details,
-            review_digest,
-            consent_locale,
-            zone,
-        } = approval;
-        let now = Timestamp::now();
+        let client_id = approval.client_id;
         let failed = |e: AppError| {
             error!(user_id = %user_id, client_id, error = %e, "Failed to record a step-up grant");
             OAuth2Error::server_error(super::consent::CONSENT_NOT_RECORDED)
         };
-        let user = user_id.to_string();
         // Never an agent-write profile grant: it reads nothing to step up.
         let parent = Self::authorization_server(context)
-            .live_read_parent(&user, tenant_id, client_id, now)
+            .live_read_parent(&user_id.to_string(), tenant_id, client_id, Timestamp::now())
             .await
             .map_err(failed)?
             .ok_or_else(|| OAuth2Error::access_denied(STEP_UP_NEEDS_A_GRANT))?;
@@ -252,36 +244,69 @@ impl OAuth2Routes {
         if parent.authorization_details.is_none() {
             return Err(OAuth2Error::access_denied(STEP_UP_NEEDS_A_PRESET));
         }
+        Self::record_step_up_under(context, approval, &parent, confirmed_at, user_id, tenant_id)
+            .await?
+            .ok_or_else(|| OAuth2Error::access_denied(STEP_UP_NEEDS_A_GRANT))?;
+        Self::answer_asks(
+            context,
+            user_id,
+            tenant_id,
+            client_id,
+            PendingStepUpKind::OneOffRead,
+        )
+        .await;
+        Ok(parent.id)
+    }
+
+    /// Record `approval` as a child of `parent`, the client's live read
+    /// grant, for `user_id` in `tenant_id`, confirmed with a passkey at
+    /// `confirmed_at`: the hosted screen's step-up, and an ask answered in
+    /// the Dravr app (carnet#1833). Returns the child's id; `None` when the
+    /// parent is no longer live, so nothing was stored.
+    ///
+    /// # Errors
+    /// `access_denied` when the approval's scope is wider than the parent's,
+    /// or the client declares no Host Profile T2; `server_error` when the
+    /// grant cannot be read or written.
+    pub(super) async fn record_step_up_under(
+        context: &OAuth2Context,
+        approval: StepUpApproval<'_>,
+        parent: &OAuthClientGrant,
+        confirmed_at: Timestamp,
+        user_id: Uuid,
+        tenant_id: &str,
+    ) -> Result<Option<String>, OAuth2Error> {
+        let StepUpApproval {
+            client_id,
+            scope,
+            details,
+            review_digest,
+            consent_locale,
+            zone,
+        } = approval;
         // The code carries the request's scope, and its tokens name the
         // parent: a step-up never widens the parent's scope.
         let held: Vec<&str> = parent.scope.split_whitespace().collect();
         if !scope.split_whitespace().all(|asked| held.contains(&asked)) {
             return Err(OAuth2Error::access_denied(STEP_UP_WIDER_SCOPE));
         }
-        let declared = context
-            .oauth2_server
-            .client_host_profile(client_id)
-            .await
-            .map_err(failed)?;
-        let claim = context
-            .host_profile_claims
-            .host_profile_claim(tenant_id, &user, &parent.id)
-            .await
-            .map_err(failed)?;
-        let (host_basis, host_tier) = host_basis(
-            ASSESSED_HOSTS,
-            client_id,
-            declared.as_deref(),
-            claim.as_ref(),
-            now,
-        )
-        .ok_or_else(|| {
-            warn!(
-                client_id,
-                "step-up refused: the client declares no Host Profile T2"
-            );
-            OAuth2Error::access_denied(HOST_PROFILE_MISSING)
-        })?;
+        let now = Timestamp::now();
+        let failed = |e: AppError| {
+            error!(user_id = %user_id, client_id, error = %e, "Failed to record a step-up grant");
+            OAuth2Error::server_error(super::consent::CONSENT_NOT_RECORDED)
+        };
+        let user = user_id.to_string();
+        let (host_basis, host_tier) =
+            Self::step_up_host_basis(context, client_id, tenant_id, &user, &parent.id, now)
+                .await
+                .map_err(failed)?
+                .ok_or_else(|| {
+                    warn!(
+                        client_id,
+                        "step-up refused: the client declares no Host Profile T2"
+                    );
+                    OAuth2Error::access_denied(HOST_PROFILE_MISSING)
+                })?;
         let (frozen, expires_at) = details.freeze(now, &zone).map_err(failed)?;
         let child = ChildGrant {
             grant: OAuthClientGrant {
@@ -307,21 +332,51 @@ impl OAuth2Routes {
                 host_profile_tier: host_tier,
             },
         };
-        let stored = context
+        let Some(stored) = context
             .oauth2_server
             .store_child_grant(&child, &GrantApproval::by_user())
             .await
             .map_err(failed)?
-            .ok_or_else(|| OAuth2Error::access_denied(STEP_UP_NEEDS_A_GRANT))?;
-        // The token about to be minted reads the parent's standing: drop the
-        // cached one so the child is in it.
+        else {
+            return Ok(None);
+        };
+        // The token about to be minted, and the next call's ceiling, read
+        // the parent's standing: drop the cached one so the child is in it.
         context
             .accounts
             .grant_standings()
             .forget(user_id, tenant_id, client_id)
             .await;
         info!(user_id = %user_id, client_id, child_grant_id = %stored, parent_grant_id = %parent.id, "Step-up grant recorded");
-        Ok(parent.id)
+        Ok(Some(stored))
+    }
+
+    /// The Host Profile a step-up of `client_id` under parent grant
+    /// `parent_id` of `user` in `tenant_id` stands on at `now`, and its tier
+    /// ([`host_basis`]); `None` when none reaches T2.
+    ///
+    /// # Errors
+    /// A database error when the declaration or the claim cannot be read.
+    pub(super) async fn step_up_host_basis(
+        context: &OAuth2Context,
+        client_id: &str,
+        tenant_id: &str,
+        user: &str,
+        parent_id: &str,
+        now: Timestamp,
+    ) -> Result<Option<(HostProfileBasis, String)>, AppError> {
+        let declared = context.oauth2_server.client_host_profile(client_id).await?;
+        let claim = context
+            .host_profile_claims
+            .host_profile_claim(tenant_id, user, parent_id)
+            .await?;
+        Ok(host_basis(
+            ASSESSED_HOSTS,
+            client_id,
+            declared.as_deref(),
+            claim.as_ref(),
+            now,
+        ))
     }
 }
 

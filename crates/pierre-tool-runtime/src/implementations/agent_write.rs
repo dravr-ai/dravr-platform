@@ -44,6 +44,7 @@ use crate::protocol::executor::agent_write::{
 };
 use crate::read_subject::DataClass;
 use crate::runtime::ToolRuntime;
+use crate::step_up_ask::Approval;
 use crate::support_session;
 use crate::tool_data::{ToolData, WriteKind};
 
@@ -265,9 +266,12 @@ impl McpTool<dyn ToolRuntime> for ProposeHealthRecordsTool {
             if let WriteChild::Admitted(admitted) = &standing {
                 return propose_under(&context, admitted, &args, now).await;
             }
-            let refusal = standing_refusal(PROPOSE_HEALTH_RECORDS, &standing)
-                .and_then(|response| response.result)
-                .unwrap_or_default();
+            // The chokepoint admitted this call, so it records no ask: the
+            // backstop says only how to connect again (carnet#1833).
+            let refusal =
+                standing_refusal(PROPOSE_HEALTH_RECORDS, &standing, &Approval::Reauthorize)
+                    .and_then(|response| response.result)
+                    .unwrap_or_default();
             Ok(ToolResult::error(refusal))
         }
         .await;

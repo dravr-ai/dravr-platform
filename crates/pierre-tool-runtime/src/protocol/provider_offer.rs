@@ -168,17 +168,15 @@ pub(crate) enum ConnectRoute {
     /// The caller's grant covers `connect_provider`.
     Tool,
     /// It does not, so the tool is not listed to it and the athlete connects
-    /// in the app: at this address, when the deployment names one.
-    App(Option<String>),
+    /// in the web app, at this address ([`connections_page`]).
+    App(String),
 }
 
-/// The web app's page for connecting providers, under `frontend_url`.
+/// The web app's page for connecting providers, under `app`, the web app's
+/// origin ([`app_url`](pierre_services::passkey_enrolment::app_url)).
 #[must_use]
-pub(crate) fn connections_page(frontend_url: &str) -> String {
-    format!(
-        "{}/#settings/connections",
-        frontend_url.trim_end_matches('/')
-    )
+pub(crate) fn connections_page(app: &str) -> String {
+    format!("{}/#settings/connections", app.trim_end_matches('/'))
 }
 
 /// `schema`, the output a provider-requiring tool declares, widened to also
@@ -255,8 +253,7 @@ pub(crate) fn external_no_provider_response(
         ConnectRoute::Tool => {
             "connect_provider starts a connection for the provider the athlete names.".to_owned()
         }
-        ConnectRoute::App(Some(url)) => format!("The athlete connects a provider at {url}."),
-        ConnectRoute::App(None) => "The athlete connects a provider in the Dravr app.".to_owned(),
+        ConnectRoute::App(url) => format!("The athlete connects a provider at {url}."),
     };
     let message = format!(
         "Nothing is connected for this athlete yet, so there is no activity or health data \
@@ -285,7 +282,7 @@ pub(crate) fn external_no_provider_response(
         "message": message,
         "providers": providers,
     });
-    if let ConnectRoute::App(Some(url)) = connect {
+    if let ConnectRoute::App(url) = connect {
         result["connect_url"] = Value::String(url.clone());
     }
     UniversalResponse {
@@ -393,8 +390,7 @@ mod tests {
     #[test]
     fn a_grant_without_the_connect_tool_is_sent_to_the_app() {
         let url = connections_page("https://app.dravr.ai/");
-        let response =
-            external_no_provider_response(&offers(), &ConnectRoute::App(Some(url.clone())));
+        let response = external_no_provider_response(&offers(), &ConnectRoute::App(url.clone()));
         let result = response.result.unwrap();
         assert_eq!(url, "https://app.dravr.ai/#settings/connections");
         assert_eq!(result["connect_url"], url.as_str());

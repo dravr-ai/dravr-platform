@@ -5,11 +5,14 @@
 // Copyright (c) 2026 dravr.ai
 
 use dravr_barrage::Stream;
+use dravr_tronc::dates::Timestamp;
 use dravr_tronc::mcp::tool::ToolCapabilities;
 use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
 use pierre_auth::oauth2_server::host_profile::{self, CurableCall};
+use pierre_auth::oauth2_server::pending_step_up::PendingAsk;
 use pierre_contremaitre::consent_strings;
 use pierre_core::ai_policy::{self, ConsentPointer};
+use pierre_core::models::PendingStepUpKind;
 use pierre_core::transport::Transport;
 use pierre_providers::ai_scope;
 use serde_json::Value;
@@ -26,6 +29,7 @@ use crate::protocols::ProtocolError;
 use crate::read_subject::{declares_athlete_argument, requires_athlete_argument};
 use crate::registry::chat_withholds;
 use crate::security::{Audience, RuntimeTool};
+use crate::step_up_ask::{self, Approval};
 use crate::tool_access::{
     coach_role_refusal, is_human_coach, withheld_call, Caller, CallerRole, Withheld,
 };
@@ -118,18 +122,13 @@ impl UniversalExecutor {
                     && !(live_coach_rule && *why == Withheld::Role(Audience::Coach))
             })
         });
-        // A tier or stream refusal the athlete's step-up would cure says so,
-        // once the step-up screen is worded (carnet#1544 slice 4b), to a
-        // client that can complete one, as `/mcp`'s 403 challenge is given.
+        // A tier or stream refusal the athlete's step-up would cure says so.
         if let (Some(Withheld::Tier(_) | Withheld::Stream), Some(ceiling)) = (answer, ceiling) {
-            let streams: Vec<Stream> = registry
-                .call_data(tool_name, args)
-                .map_or_default(|data| data.required_streams().collect());
-            if ceiling.step_up_cures(&streams)
-                && consent_strings::step_up_worded(self.resources.messaging_strings_registry())
-                && self.client_can_step_up(user_id, ceiling).await
+            if let Some(refusal) = self
+                .step_up_refusal((tool_name, args), user_id, ceiling)
+                .await
             {
-                return Ok(Some(grant_ceiling_refusal::step_up(tool_name, &streams)));
+                return Ok(Some(refusal));
             }
         }
         let Some(answer) = answer else {
@@ -156,19 +155,54 @@ impl UniversalExecutor {
         Ok(Some(refusal))
     }
 
-    /// Whether the calling client may be told to step up, by the rule
+    /// The `step_up_required` refusal of a call `user_id` makes under
+    /// `ceiling` that the athlete's step-up would cure, once the step-up
+    /// screen is worded (carnet#1544 slice 4b), to a client that can complete
+    /// one, as `/mcp`'s 403 challenge is given; `None` when it would not.
+    async fn step_up_refusal(
+        &self,
+        (tool_name, args): (&str, &Value),
+        user_id: Uuid,
+        ceiling: &GrantCeiling,
+    ) -> Option<UniversalResponse> {
+        let streams: Vec<Stream> = self
+            .resources
+            .tool_registry()
+            .call_data(tool_name, args)
+            .map_or_default(|data| data.required_streams().collect());
+        if !ceiling.step_up_cures(&streams)
+            || !consent_strings::step_up_worded(self.resources.messaging_strings_registry())
+        {
+            return None;
+        }
+        let client_id = self.client_can_step_up(user_id, ceiling).await?;
+        let names: Vec<String> = streams
+            .iter()
+            .map(|stream| stream.name().to_owned())
+            .collect();
+        let approval = self
+            .in_app_approval(
+                (user_id, ceiling.tenant_id.as_str()),
+                client_id,
+                (PendingStepUpKind::OneOffRead, names.as_slice()),
+                tool_name,
+            )
+            .await;
+        Some(grant_ceiling_refusal::step_up(
+            tool_name, &streams, &approval,
+        ))
+    }
+
+    /// The calling client, when it may be told to step up, by the rule
     /// `/mcp`'s 403 challenge follows ([`host_profile::may_step_up`]), for a
     /// call of `user_id` under `ceiling` and the Host Profile claim its own
-    /// request declares. A call with no OAuth client (an API key, a
-    /// session) may not.
-    async fn client_can_step_up(&self, user_id: Uuid, ceiling: &GrantCeiling) -> bool {
-        let Some(client_id) = self
+    /// request declares. `None` for a call with no OAuth client (an API key,
+    /// a session), which may not.
+    async fn client_can_step_up(&self, user_id: Uuid, ceiling: &GrantCeiling) -> Option<&str> {
+        let client_id = self
             .credential
             .as_ref()
-            .and_then(|credential| credential.client_id.as_deref())
-        else {
-            return false;
-        };
+            .and_then(|credential| credential.client_id.as_deref())?;
         let repos = self.resources.repos();
         let call = CurableCall {
             tenant_id: &ceiling.tenant_id,
@@ -181,6 +215,50 @@ impl UniversalExecutor {
             repos.oauth2_server.as_ref(),
             repos.host_profile_claims.as_ref(),
             call,
+        )
+        .await
+        .then_some(client_id)
+    }
+
+    /// How the athlete can approve what a call of `client_id` refused for
+    /// `user_id` in `tenant_id` asks, a `kind` over `streams`: in the Dravr
+    /// app once an ask is recorded under the token's own parent grant, else
+    /// by re-authorizing, the refusal it had before (carnet#1833).
+    ///
+    /// The parent is the credential's package (its `client_grant_id` claim),
+    /// never a grant the ceiling picked for a token without one: such a token,
+    /// an API key or a session records nothing. Neither does an admin's
+    /// support session, which approves nothing for the athlete.
+    pub(super) async fn in_app_approval(
+        &self,
+        (user_id, tenant_id): (Uuid, &str),
+        client_id: &str,
+        (kind, streams): (PendingStepUpKind, &[String]),
+        tool_name: &str,
+    ) -> Approval {
+        let parent = self
+            .credential
+            .as_ref()
+            .and_then(|credential| credential.package_grant_id.as_deref())
+            .filter(|_| self.support_session.is_none());
+        let Some(parent_grant_id) = parent else {
+            return Approval::Reauthorize;
+        };
+        let user_id = user_id.to_string();
+        let ask = PendingAsk {
+            tenant_id,
+            user_id: &user_id,
+            client_id,
+            parent_grant_id,
+            kind,
+            streams,
+            tool_name,
+        };
+        step_up_ask::record_in_app(
+            self.resources.repos(),
+            self.resources.config(),
+            &ask,
+            Timestamp::now(),
         )
         .await
     }

@@ -416,7 +416,9 @@ impl ProviderToolRouter {
         #[cfg(feature = "client-oauth-apps")]
         use pierre_routes_identity::UserOAuthAppRoutes;
         #[cfg(feature = "oauth")]
-        use pierre_routes_identity::{OAuth2Routes, PasskeyEnrolContext, PasskeyEnrolRoutes};
+        use pierre_routes_identity::{
+            AppApprovalRoutes, OAuth2Routes, PasskeyEnrolContext, PasskeyEnrolRoutes,
+        };
         #[cfg(feature = "client-admin-ui")]
         use pierre_routes_web_admin::WebAdminRoutes;
 
@@ -640,6 +642,7 @@ impl ProviderToolRouter {
                 oauth2_server: resources.common.repos.oauth2_server.clone(),
                 standing_policies: resources.common.repos.oauth_standing_policies.clone(),
                 host_profile_claims: resources.common.repos.host_profile_claims.clone(),
+                pending_step_ups: resources.common.repos.pending_step_ups.clone(),
                 tenants: resources.common.repos.tenants.clone(),
                 users: resources.common.repos.users.clone(),
                 auth_manager: resources.auth.auth_manager.clone(),
@@ -664,7 +667,13 @@ impl ProviderToolRouter {
                     .into(),
                 passkeys: resources.passkey_approvals(),
             };
-            app.merge(OAuth2Routes::routes(oauth2_context))
+            app.merge(OAuth2Routes::routes(oauth2_context.clone()))
+                // The Dravr app's approval of an app's refused step-up
+                // (carnet#1833): its session is the server's to authenticate.
+                .merge(AppApprovalRoutes::routes(
+                    oauth2_context,
+                    Arc::clone(resources),
+                ))
                 // The add-a-passkey page an emailed link opens (carnet#1849).
                 .merge(PasskeyEnrolRoutes::routes(PasskeyEnrolContext {
                     enrolment: resources.passkey_enrolment(),

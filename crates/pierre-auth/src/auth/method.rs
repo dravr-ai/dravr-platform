@@ -222,6 +222,23 @@ impl AuthResult {
         }
     }
 
+    /// Whether the credential is the athlete's own signed-in session of one
+    /// of Dravr's apps: a `JWT` naming no third-party client
+    /// ([`names_third_party`]) and minted for no impersonation. An API key,
+    /// a personal MCP token, a channel link, an outside app's token and an
+    /// admin's support session are not.
+    #[must_use]
+    pub fn is_own_first_party_session(&self) -> bool {
+        !names_third_party(self.client_id.as_deref())
+            && matches!(
+                self.auth_method,
+                AuthMethod::JwtToken {
+                    impersonation: None,
+                    ..
+                }
+            )
+    }
+
     /// Whether the credential is an outside client's acting for the user: an
     /// API key, an MCP token, or a token naming an OAuth application that is
     /// not one of Dravr's own apps ([`names_third_party`]).
@@ -411,6 +428,74 @@ pub(crate) async fn record_impersonation_refusal(
             error = %e,
             action = IMPERSONATION_REFUSED_ACTION,
             "Failed to record a refused support-session write in the audit trail"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::oauth2_server::first_party::WEB_CLIENT_ID;
+
+    fn authenticated(auth_method: AuthMethod, client_id: Option<&str>) -> AuthResult {
+        AuthResult {
+            user_id: Uuid::new_v4(),
+            auth_method,
+            active_tenant_id: None,
+            scopes: Vec::new(),
+            client_id: client_id.map(str::to_owned),
+            grant_id: None,
+            client_grant_id: None,
+            session_family: None,
+            ceiling: None,
+        }
+    }
+
+    fn jwt(impersonation: Option<ImpersonationGrant>) -> AuthMethod {
+        AuthMethod::JwtToken {
+            tier: "starter".to_owned(),
+            impersonation,
+        }
+    }
+
+    #[test]
+    fn only_the_athletes_own_app_session_is_their_first_party_session() {
+        assert!(
+            authenticated(jwt(None), None).is_own_first_party_session(),
+            "bug: a session naming no client is not the athlete's own"
+        );
+        assert!(
+            authenticated(jwt(None), Some(WEB_CLIENT_ID)).is_own_first_party_session(),
+            "bug: the web app's session is not the athlete's own"
+        );
+        assert!(
+            !authenticated(jwt(None), Some("outside-app")).is_own_first_party_session(),
+            "bug: an outside app's token read as the athlete's session"
+        );
+        let support = ImpersonationGrant {
+            session_id: "support".to_owned(),
+            impersonator_id: Uuid::new_v4(),
+        };
+        assert!(
+            !authenticated(jwt(Some(support)), None).is_own_first_party_session(),
+            "bug: an admin's support session read as the athlete's session"
+        );
+        let key = AuthMethod::ApiKey {
+            key_id: "key".to_owned(),
+            tier: "starter".to_owned(),
+        };
+        assert!(
+            !authenticated(key, None).is_own_first_party_session(),
+            "bug: an API key read as the athlete's session"
+        );
+        let mcp = AuthMethod::McpToken {
+            token_id: "pmcp".to_owned(),
+            tier: "starter".to_owned(),
+        };
+        assert!(
+            !authenticated(mcp, None).is_own_first_party_session(),
+            "bug: a personal MCP token read as the athlete's session"
         );
     }
 }

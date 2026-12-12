@@ -60,6 +60,7 @@ import { useStandingPolicies } from '../hooks/useGrantHistory';
 import StandingPoliciesSection from './settings/StandingPoliciesSection';
 import PasskeysSection from './settings/PasskeysSection';
 import AgentProposalsSection, { AGENT_PROPOSALS_ANCHOR } from './settings/AgentProposalsSection';
+import StepUpRequestsSection from './settings/StepUpRequestsSection';
 import GrantHistorySection from './settings/GrantHistorySection';
 import { useFeatureFlags, FEATURE_KEYS } from '../hooks/useFeatureFlags';
 import { LanguageSwitcher } from './LanguageSwitcher';
@@ -1332,6 +1333,8 @@ Authorization: Bearer <your-token-here>`}
                   // the API Tokens pane, which lists self-registered agent clients.
                   return (
                       <div key={section} data-testid="account-section-connected-mcp-apps" className="space-y-10">
+                        {/* An app's refused asks, above the apps: they lapse within minutes. */}
+                        <StepUpRequestsSection />
                         <Section title={t('tokens.connectedMcpApps')} description={t('tokens.connectedAppsHint')}>
 
                         {isLoadingConnectedApps ? (

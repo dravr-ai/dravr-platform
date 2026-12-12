@@ -34,8 +34,11 @@ const RATE_LIMITED = 429;
 /** `ResourceUnavailable`: the list's answer on a server without passkeys. */
 export const PASSKEYS_UNAVAILABLE = 503;
 
-/** Server errors this read does not retry: an answer, not a hiccup. */
-function retryList(failureCount: number, error: Error): boolean {
+/**
+ * Server errors a passkey-backed read does not retry: an answer, not a
+ * hiccup. The step-up asks' list (`useStepUps`) reads the same way.
+ */
+export function retryList(failureCount: number, error: Error): boolean {
   const status = apiErrorStatus(error);
   if (status !== undefined && (status < 500 || status === PASSKEYS_UNAVAILABLE)) {
     return false;

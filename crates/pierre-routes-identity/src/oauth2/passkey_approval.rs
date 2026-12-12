@@ -73,6 +73,10 @@ const FIELD_PASSKEY_RESPONSE: &str = "passkey_response";
 /// review digest.
 const BINDING_PREFIX: &str = "approve:";
 
+/// What the binding of a ceremony approving an ask in the Dravr app starts
+/// with (carnet#1833), before the review's digest and the ask's id.
+const APP_BINDING_PREFIX: &str = "approve-app:";
+
 /// The longest review digest the options POST takes: a SHA-256 in hex is 64.
 const MAX_DIGEST_CHARS: usize = 128;
 
@@ -115,27 +119,49 @@ async fn missing_proof_refusal(
     }
 }
 
-/// What a verified, refused or unreadable passkey confirmation answers:
-/// `now`, the instant it verified, or the refusal.
-fn proof_outcome(
-    verified: Result<(), PasskeyError>,
+/// Finish the approval ceremony `ceremony_id` of `user_id` under `binding`
+/// with the browser's `response`: the consent screen's confirmation and an
+/// ask's approval in the Dravr app (carnet#1833) alike. Answers the instant
+/// it verified, which the approval records as its `auth_time`.
+///
+/// # Errors
+/// As [`PasskeyService::finish_approval`] refuses the proof; a refusal is
+/// logged by the check that failed, never with the proof.
+pub(super) async fn confirm_passkey_proof(
+    approvals: &PasskeyApprovals,
+    binding: &str,
+    ceremony_id: &str,
+    response: &str,
     user_id: Uuid,
-    now: Timestamp,
-) -> Result<Timestamp, OAuth2Error> {
-    match verified {
+) -> Result<Timestamp, PasskeyError> {
+    let now = Timestamp::now();
+    match approvals
+        .service
+        .finish_approval(user_id, ceremony_id, binding, response, now)
+        .await
+    {
         Ok(()) => {
             info!(user_id = %user_id, "Approval confirmed with a passkey");
             Ok(now)
         }
         Err(PasskeyError::Store(e)) => {
             error!(user_id = %user_id, error = %e, "The passkey confirmation could not be checked");
-            Err(OAuth2Error::server_error(CONSENT_NOT_RECORDED))
+            Err(PasskeyError::Store(e))
         }
         Err(e) => {
             // The reason names the check that failed, never the proof.
             warn!(user_id = %user_id, reason = %e, "Approval refused: the passkey confirmation did not verify");
-            Err(OAuth2Error::access_denied(PASSKEY_PROOF_REFUSED))
+            Err(e)
         }
+    }
+}
+
+/// What the consent screen answers a passkey confirmation that did not
+/// verify, `error` as [`confirm_passkey_proof`] refused it.
+fn proof_refusal(error: &PasskeyError) -> OAuth2Error {
+    match error {
+        PasskeyError::Store(_) => OAuth2Error::server_error(CONSENT_NOT_RECORDED),
+        _ => OAuth2Error::access_denied(PASSKEY_PROOF_REFUSED),
     }
 }
 
@@ -147,6 +173,14 @@ fn proof_outcome(
 /// of it.
 fn approval_binding(digest: &str, client_id: &str) -> String {
     format!("{BINDING_PREFIX}{digest}:{client_id}")
+}
+
+/// The binding a ceremony approving ask `ask_id` in the Dravr app, whose
+/// review has digest `digest`, is started and finished under (carnet#1833).
+/// The ask names it, so a proof made for one ask approves no other, even of
+/// the same client and terms, nor any hosted screen: its prefix is its own.
+pub(super) fn app_approval_binding(digest: &str, ask_id: &str) -> String {
+    format!("{APP_BINDING_PREFIX}{digest}:{ask_id}")
 }
 
 /// The refusal of a passkey-confirmed approval for an athlete who cannot
@@ -331,17 +365,15 @@ impl OAuth2Routes {
         else {
             return Err(missing_proof_refusal(approvals, user_id, now).await);
         };
-        let verified = approvals
-            .service
-            .finish_approval(
-                user_id,
-                ceremony_id,
-                &approval_binding(digest, client_id),
-                response,
-                now,
-            )
-            .await;
-        proof_outcome(verified, user_id, now)
+        confirm_passkey_proof(
+            approvals,
+            &approval_binding(digest, client_id),
+            ceremony_id,
+            response,
+            user_id,
+        )
+        .await
+        .map_err(|e| proof_refusal(&e))
     }
 
     /// `POST /oauth2/passkey/approval/options`: start the assertion that
@@ -453,6 +485,32 @@ mod tests {
             approval_binding("abc", "client-1"),
             approval_binding("abc", "client-2"),
             "bug: two clients' screens with one digest share a binding"
+        );
+        assert_eq!(
+            app_approval_binding("abc", "ask-1"),
+            "approve-app:abc:ask-1",
+            "bug: an in-app binding is not its kind, digest and ask"
+        );
+        for (digest, other) in [("abc", "client-1"), ("abc", "ask-1"), ("approve:abc", "x")] {
+            assert_ne!(
+                app_approval_binding(digest, other),
+                approval_binding(digest, other),
+                "bug: an in-app binding equals a hosted one"
+            );
+            assert!(
+                !app_approval_binding(digest, other).starts_with(BINDING_PREFIX)
+                    && !app_approval_binding(digest, other).starts_with("remove:"),
+                "bug: an in-app binding spelled another ceremony kind"
+            );
+        }
+        assert!(
+            !approval_binding("-app:abc", "ask-1").starts_with(APP_BINDING_PREFIX),
+            "bug: a hosted binding spelled an in-app one"
+        );
+        assert_ne!(
+            app_approval_binding("abc", "ask-1"),
+            app_approval_binding("abc", "ask-2"),
+            "bug: two asks with one digest share a binding"
         );
     }
 

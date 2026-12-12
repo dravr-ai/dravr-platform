@@ -732,7 +732,7 @@ export type {
   ApiKeyUsageResponse,
 } from './api-keys';
 
-// The athlete's passkeys, as /api/user/passkeys serves them, and the removal proof's WebAuthn JSON
+// The athlete's passkeys, as /api/user/passkeys serves them, and a ceremony's WebAuthn JSON
 export type {
   PasskeySummary,
   PasskeyListResponse,
@@ -740,9 +740,13 @@ export type {
   PasskeyLinkResponse,
   PasskeyAllowedCredentialJson,
   PasskeyRequestOptionsJson,
-  PasskeyRemovalChallenge,
+  PasskeyChallenge,
   PasskeyAssertionJson,
 } from './passkeys';
+
+// An app's refused ask the athlete approves in the Dravr app with a passkey (carnet#1833)
+export type { PendingStepUp, PendingStepUpKind, StepUpApprovalChallenge } from './step-ups';
+export { parsePendingStepUpList, parseStepUpApprovalChallenge } from './step-ups';
 
 // Billing: subscription, invoices, plan catalogue, quota snapshot, checkout and portal
 export type {

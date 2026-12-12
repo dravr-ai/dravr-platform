@@ -50,6 +50,7 @@ mod oauth2_server_repository_test;
 mod oauth_child_grant_race_test;
 mod oauth_grant_index_rollout_test;
 mod passkeys_test;
+mod pending_step_ups_test;
 mod platform_post_claims_test;
 mod pool_fault_test;
 mod product_updates_ordering_test;

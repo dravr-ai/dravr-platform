@@ -17,6 +17,7 @@
 
 use dravr_barrage::Tier;
 use dravr_tronc::mcp::tool::ToolContext;
+use pierre_auth::auth::AuthResult;
 use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
 use pierre_auth::oauth2_server::host_profile;
 use pierre_core::errors::AppResult;
@@ -88,6 +89,25 @@ pub(super) async fn live(
         Transport::McpHttp,
     )
     .await
+}
+
+/// Whether `auth`'s `credential` runs an admin's support session now; a
+/// lookup that fails reads as one. Neither a write challenge nor an in-app
+/// step-up ask is given over one: support approves nothing for the athlete.
+pub(super) async fn support_session_bound(
+    resources: &ServerContext,
+    auth: &AuthResult,
+    credential: &CallerCredential,
+) -> bool {
+    support_session::live_support(
+        &resources.common.repos,
+        auth.user_id,
+        &auth.scopes,
+        Some(credential),
+        Transport::McpHttp,
+    )
+    .await
+    .map_or(true, |live| live.is_some())
 }
 
 /// Whether `tool_name` runs as the admin even while a session is live: the

@@ -200,6 +200,14 @@ export const ENDPOINTS = {
     STANDING_POLICIES: '/api/me/oauth-standing-policies',
     /** Remove one standing policy by id */
     STANDING_POLICY: (id: string) => `/api/me/oauth-standing-policies/${id}`,
+    /** The asks outside apps were refused and the athlete can approve here (GET, session only; carnet#1833) */
+    STEP_UPS: '/api/me/step-ups',
+    /** The consent wording of one ask and the passkey ceremony that signs it (POST) */
+    STEP_UP_APPROVAL_OPTIONS: (id: string) => `/api/me/step-ups/${encodeURIComponent(id)}/approval/options`,
+    /** Approve one ask with that ceremony's assertion (POST `{ceremony_id, response, streams?}`) */
+    STEP_UP_APPROVAL: (id: string) => `/api/me/step-ups/${encodeURIComponent(id)}/approval`,
+    /** Decline one ask; no passkey (POST) */
+    STEP_UP_DECLINE: (id: string) => `/api/me/step-ups/${encodeURIComponent(id)}/decline`,
   },
 
   // ==================== ACCESS FEED ====================

@@ -30,6 +30,8 @@ pub mod known_device;
 pub mod mobile_attestation;
 /// OAuth 2.0 data models and types
 pub mod models;
+/// The in-app step-up ask a curable refusal records for the athlete (carnet#1833)
+pub mod pending_step_up;
 /// PKCE (RFC 7636) challenge and verifier checks
 mod pkce;
 /// RFC 9126 pushed authorization requests: the `request_uri` and its lifetime

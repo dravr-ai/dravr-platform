@@ -48,11 +48,10 @@ use pierre_contremaitre::consent_strings::{
     KEY_CONSENT_GRANT_PURPOSE, KEY_CONSENT_GRANT_REQUESTED, KEY_CONSENT_GRANT_SLEEP_COACH,
     KEY_CONSENT_GRANT_SLEEP_COACH_HINT, KEY_CONSENT_GRANT_TRAINING_COACH,
     KEY_CONSENT_GRANT_TRAINING_COACH_HINT, KEY_CONSENT_GRANT_TRAINING_COACH_SUMMARY_HINT,
-    KEY_CONSENT_STANDING_POLICY, KEY_STEP_UP_HOST, KEY_STEP_UP_STREAMS_TITLE,
-    KEY_STEP_UP_STREAM_ACTIVITY_DAILY, KEY_STEP_UP_STREAM_BODY, KEY_STEP_UP_STREAM_CARDIO_DAILY,
-    KEY_STEP_UP_STREAM_FITNESS, KEY_STEP_UP_STREAM_LABS, KEY_STEP_UP_STREAM_PROFILE,
-    KEY_STEP_UP_STREAM_RECOVERY_DAILY, KEY_STEP_UP_STREAM_SLEEP, KEY_STEP_UP_STREAM_TRAINING_LOAD,
-    KEY_STEP_UP_STREAM_WORKOUT, KEY_STEP_UP_T2_DISCLOSURE, KEY_STEP_UP_TITLE,
+    KEY_CONSENT_STANDING_POLICY, KEY_STEP_UP_STREAM_ACTIVITY_DAILY, KEY_STEP_UP_STREAM_BODY,
+    KEY_STEP_UP_STREAM_CARDIO_DAILY, KEY_STEP_UP_STREAM_FITNESS, KEY_STEP_UP_STREAM_LABS,
+    KEY_STEP_UP_STREAM_PROFILE, KEY_STEP_UP_STREAM_RECOVERY_DAILY, KEY_STEP_UP_STREAM_SLEEP,
+    KEY_STEP_UP_STREAM_TRAINING_LOAD, KEY_STEP_UP_STREAM_WORKOUT,
 };
 use pierre_contremaitre::consent_strings::{KEY_STEP_UP_LASTS_DAY, KEY_STEP_UP_LASTS_HOUR};
 use pierre_contremaitre::consent_strings::{
@@ -67,6 +66,7 @@ use pierre_core::models::{OAuthClientGrant, User};
 use tracing::{error, warn};
 
 use super::agent_write::WriteOffer;
+use super::consent_lines::{stream_labels, Form, StepUpWording};
 use super::consent_text::ConsentText;
 use super::consent_version::{consent_version, screen_version, ConsentSubject};
 use super::passkey_approval::PasskeyGate;
@@ -363,7 +363,7 @@ impl GrantChoice {
     pub(super) fn step_up_streams(&self, text: &ConsentText<'_>) -> Option<Vec<String>> {
         match &self.offer {
             Offer::Requested { details, .. } if details.preset().requires_step_up() => {
-                Some(step_up_stream_labels(details, text))
+                Some(stream_labels(details, text, Form::Markup))
             }
             _ => None,
         }
@@ -471,14 +471,18 @@ fn lasts_line(details: &ResolvedDetails, text: &ConsentText<'_>) -> String {
 /// the singular English, French, Spanish, German and Portuguese all give a
 /// whole count of one. Until the catalogue words that line, the line for any
 /// count.
-fn step_up_lasts_line(details: &ResolvedDetails, text: &ConsentText<'_>) -> String {
+pub(super) fn step_up_lasts_line(
+    details: &ResolvedDetails,
+    text: &ConsentText<'_>,
+    form: Form,
+) -> String {
     let (count, any, one) = lasts(details);
     let key = if count == 1 && !text.line(one).is_empty() {
         one
     } else {
         any
     };
-    text.html(key, &[&count.to_string()])
+    form.line(text, key, &[&count.to_string()])
 }
 
 /// The picker: Everything preselected with the Admin access box beside it,
@@ -594,19 +598,19 @@ fn step_up_html(
     client: &str,
     text: &ConsentText<'_>,
 ) -> String {
+    let wording = StepUpWording::new(details, client, Form::Markup);
     let mut html = format!(
-        r#"<div class="scopes grant-requested step-up"><p class="grant-label">{}</p><p>{} {}</p><p class="step-up-host">{}</p>"#,
-        text.html(KEY_STEP_UP_TITLE, &[client]),
-        text.html(KEY_STEP_UP_T2_DISCLOSURE, &[client]),
-        step_up_lasts_line(details, text),
-        text.html(KEY_STEP_UP_HOST, &[client]),
+        r#"<div class="scopes grant-requested step-up"><p class="grant-label">{}</p><p>{}</p><p class="step-up-host">{}</p>"#,
+        wording.title(text),
+        wording.disclosure(text),
+        wording.host(text),
     );
-    let labels = step_up_stream_labels(details, text);
+    let labels = wording.stream_labels(text);
     if !labels.is_empty() {
         write!(
             html,
             r#"<p class="grant-label">{}</p><ul class="step-up-streams">"#,
-            text.html(KEY_STEP_UP_STREAMS_TITLE, &[client])
+            wording.streams_title(text)
         )
         .ok();
         // `labels` follows `picked_streams` one for one, so each checkbox
@@ -624,39 +628,13 @@ fn step_up_html(
         }
         html.push_str("</ul>");
     }
-    if let Some(purpose) = details.purpose_description() {
-        write!(
-            html,
-            "<p>{}</p>",
-            text.html(
-                KEY_CONSENT_GRANT_PURPOSE,
-                &[client, &escape_html_attribute(purpose)]
-            )
-        )
-        .ok();
+    if let Some(purpose) = wording.purpose(text) {
+        write!(html, "<p>{purpose}</p>").ok();
     }
     html.push_str(&hidden("authorization_details", raw));
     html.push_str(&hidden(FIELD_DIGEST, review_digest));
     html.push_str("</div>");
     html
-}
-
-/// The streams a step-up's `details` read, each as markup the screen names
-/// it by: the list under its streams title and its express-consent line both
-/// read these, so the line never names fewer streams than the list shows.
-fn step_up_stream_labels(details: &ResolvedDetails, text: &ConsentText<'_>) -> Vec<String> {
-    details
-        .picked_streams()
-        .into_iter()
-        .map(|stream| {
-            // A stream with no label is named as owl names it: the screen
-            // never hides what the request reads.
-            stream_label_key(stream)
-                .map(|key| text.html(key, &[]))
-                .filter(|label| !label.is_empty())
-                .unwrap_or_else(|| escape_html_attribute(stream.name()))
-        })
-        .collect()
 }
 
 /// The one-off question the athlete approved on the step-up screen:
@@ -669,11 +647,25 @@ pub(super) fn ticked_details(
     form: &HashMap<String, String>,
     details: &ResolvedDetails,
 ) -> Result<ResolvedDetails, OAuth2Error> {
-    let mut ticked = Vec::new();
     let ticked_names = form
         .keys()
         .filter_map(|key| key.strip_prefix(FIELD_STEP_UP_STREAM));
-    for name in ticked_names {
+    narrowed_to_streams(details, ticked_names)
+}
+
+/// `details`, a one-off question, narrowed to the streams `names` (owl's
+/// names) keep: the hosted screen's ticked boxes, or the streams the Dravr
+/// app's review left ticked (carnet#1833).
+///
+/// # Errors
+/// `access_denied` when none is kept, or one the question did not ask for
+/// is: nothing is dropped or added silently.
+pub(super) fn narrowed_to_streams<'n>(
+    details: &ResolvedDetails,
+    names: impl IntoIterator<Item = &'n str>,
+) -> Result<ResolvedDetails, OAuth2Error> {
+    let mut ticked = Vec::new();
+    for name in names {
         let stream = Stream::from_name(name)
             .filter(|stream| details.picked_streams().contains(stream))
             .ok_or_else(|| {

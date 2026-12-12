@@ -213,6 +213,7 @@ account_reset_tables!(
     "provider_terms_consents",
     "passkey_ceremonies",
     "passkey_enrolment_links",
+    "pending_step_ups",
     "strava_seat_reclaim_warnings",
     "grant_member_reads",
     "oauth_notifications",

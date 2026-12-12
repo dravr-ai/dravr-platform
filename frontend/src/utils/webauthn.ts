@@ -7,7 +7,7 @@
 import { base64UrlEncode } from '@pierre/api-client';
 import type {
   PasskeyAssertionJson,
-  PasskeyRemovalChallenge,
+  PasskeyChallenge,
 } from '@pierre/shared-types';
 
 /** Whether this browser can run a passkey ceremony at all. */
@@ -34,7 +34,7 @@ export function fromBase64Url(text: string): ArrayBuffer {
  * each allowed credential id decoded to bytes, every other field as sent.
  * Builds a new object, so the challenge it was read from stays JSON.
  */
-export function assertionRequest(challenge: PasskeyRemovalChallenge): CredentialRequestOptions {
+export function assertionRequest(challenge: PasskeyChallenge): CredentialRequestOptions {
   const { challenge: encodedChallenge, allowCredentials, ...rest } = challenge.options.publicKey;
   const publicKey = {
     ...rest,
@@ -82,7 +82,7 @@ export function ceremonyDeclined(err: unknown): boolean {
 }
 
 /** Run the assertion a challenge asks for and answer it as JSON. */
-export async function getAssertion(challenge: PasskeyRemovalChallenge): Promise<PasskeyAssertionJson> {
+export async function getAssertion(challenge: PasskeyChallenge): Promise<PasskeyAssertionJson> {
   const credential = await navigator.credentials.get(assertionRequest(challenge));
   if (!credential) {
     // The browser answered nothing: as for a dismissed prompt, nothing was confirmed.

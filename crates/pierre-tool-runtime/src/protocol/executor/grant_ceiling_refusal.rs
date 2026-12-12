@@ -14,12 +14,12 @@
 //! above the grant's `max_tier`.
 
 use dravr_barrage::{Stream, Tier};
-use pierre_core::models::STEP_UP_MAX_AGE_SECS;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use tracing::info;
 
 use crate::protocol::types::{UniversalResponse, GRANT_BLOCK};
+use crate::step_up_ask::{approve_in_app, Approval};
 
 /// The reason of a T3 tool refused to a remote client (owl PDPP §6.1).
 const TIER_T3_REMOTE: &str = "tier_t3_remote";
@@ -97,33 +97,44 @@ pub(super) fn stream(tool_name: &str) -> UniversalResponse {
 }
 
 /// `tool_name` reads `streams`, beyond the grant, which the athlete's
-/// step-up would open: owl's `step_up_required`, with what to ask for. A
-/// host re-authorizes with a `one_off_question` request for those streams;
-/// the athlete approves it after signing in to Dravr again, on the step-up
-/// screen of that authorization, so `approval` is `reauthorize`.
-pub(super) fn step_up(tool_name: &str, streams: &[Stream]) -> UniversalResponse {
-    let mut refused = refusal(
-        tool_name,
-        STEP_UP_REQUIRED,
-        None,
-        format!(
-            "'{tool_name}' reads health records the access the athlete gave this application \
-             does not cover. The athlete can allow a one-off look: connect again asking for a \
+/// step-up would open: owl's `step_up_required`, with what to ask for.
+///
+/// A host re-authorizes with a `one_off_question` request for those
+/// streams, and the athlete approves it on the step-up screen of that
+/// authorization ([`Approval::Reauthorize`]: `approval` is `reauthorize`).
+/// When an ask is waiting in the Dravr app ([`Approval::InApp`],
+/// carnet#1833) `approval` is `dravr_app` with its `approval_url`, and no
+/// `max_age`: the athlete's passkey approves it, not a fresh sign-in.
+pub(super) fn step_up(
+    tool_name: &str,
+    streams: &[Stream],
+    approval: &Approval,
+) -> UniversalResponse {
+    let lead = format!(
+        "'{tool_name}' reads health records the access the athlete gave this application \
+         does not cover."
+    );
+    let error = match approval {
+        Approval::Reauthorize => format!(
+            "{lead} The athlete can allow a one-off look: connect again asking for a \
              one_off_question, and they approve it after signing in to Dravr."
         ),
-    );
+        Approval::InApp { url } => format!(
+            "{lead} The athlete can allow a one-off look. {}",
+            approve_in_app(url, "a one_off_question")
+        ),
+    };
+    let mut refused = refusal(tool_name, STEP_UP_REQUIRED, None, error);
     if let Some(object) = refused.result.as_mut().and_then(Value::as_object_mut) {
         let names: Vec<&str> = streams.iter().map(|stream| stream.name()).collect();
-        object.insert(
-            "step_up".to_owned(),
-            json!({
-                "required": true,
-                "approval": "reauthorize",
-                "preset": "one_off_question",
-                "streams": names,
-                "max_age": STEP_UP_MAX_AGE_SECS,
-            }),
-        );
+        let mut step_up = json!({
+            "required": true,
+            "approval": approval.as_str(),
+            "preset": "one_off_question",
+            "streams": names,
+        });
+        approval.complete(&mut step_up);
+        object.insert("step_up".to_owned(), step_up);
     }
     refused
 }
@@ -144,10 +155,15 @@ pub(super) fn window(tool_name: &str) -> UniversalResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pierre_core::models::STEP_UP_MAX_AGE_SECS;
 
     #[test]
     fn a_curable_refusal_says_step_up_required_and_what_to_ask_for() {
-        let refused = step_up("get_health_records", &[Stream::Labs]);
+        let refused = step_up(
+            "get_health_records",
+            &[Stream::Labs],
+            &Approval::Reauthorize,
+        );
         assert!(!refused.success, "bug: a refusal read as a success");
         let result = refused.result.unwrap();
         assert_eq!(result["error_code"], STEP_UP_REQUIRED, "bug: {result}");
@@ -168,6 +184,37 @@ mod tests {
                 .and_then(|metadata| metadata.get("blocked_reason").cloned()),
             Some(Value::from(GRANT_BLOCK)),
             "bug: a transport cannot pass the refusal on"
+        );
+    }
+
+    #[test]
+    fn a_curable_refusal_with_an_ask_waiting_links_the_dravr_app() {
+        let url = "https://app.dravr.test/#settings/account";
+        let refused = step_up(
+            "get_health_records",
+            &[Stream::Labs],
+            &Approval::InApp {
+                url: url.to_owned(),
+            },
+        );
+        assert!(!refused.success, "bug: a refusal read as a success");
+        let result = refused.result.unwrap();
+        assert_eq!(result["error_code"], STEP_UP_REQUIRED, "bug: {result}");
+        assert_eq!(
+            result["step_up"],
+            json!({
+                "required": true,
+                "approval": "dravr_app",
+                "approval_url": url,
+                "preset": "one_off_question",
+                "streams": ["labs.summary"],
+            }),
+            "bug: the in-app approval is not stated, or a sign-in age still gates it"
+        );
+        let error = refused.error.unwrap_or_default();
+        assert!(
+            error.contains(url) && error.contains("one_off_question"),
+            "bug: the prose names neither the app nor the way back: {error}"
         );
     }
 }

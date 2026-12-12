@@ -37,6 +37,7 @@ use pierre_auth::passkeys::{
     passkey_name, CreationChallengeResponse, PasskeyChallenge, PasskeyError, PasskeyService,
     RequestChallengeResponse,
 };
+use pierre_config::environment::ServerConfig;
 use pierre_contremaitre::passkey_strings::{
     KEY_PASSKEY_EMAIL_ADDED_BODY, KEY_PASSKEY_EMAIL_ADDED_BUTTON, KEY_PASSKEY_EMAIL_ADDED_HOLD,
     KEY_PASSKEY_EMAIL_ADDED_NOT_YOU, KEY_PASSKEY_EMAIL_ADDED_SUBJECT,
@@ -78,8 +79,30 @@ pub const ENROL_PAGE_PATH: &str = "/oauth2/passkey/enrol";
 pub const ENROL_CHECK_PATH: &str = "/oauth2/passkey/enrol/check";
 
 /// The web app's Account pane, whose Security section lists and cancels
-/// passkeys: the hash names a pane, never a section inside one.
+/// passkeys and whose Connected apps section lists an app's waiting asks
+/// (carnet#1833): the hash names a pane, never a section inside one.
 const SETTINGS_SECTION: &str = "/#settings/account";
+
+/// The web app's origin, where every link to it starts: the configured
+/// `frontend_url`, or the server's own `base_url` when none is set (one
+/// origin serving both), without a trailing slash.
+#[must_use]
+pub fn app_url(config: &ServerConfig) -> String {
+    config
+        .frontend_url
+        .as_deref()
+        .filter(|url| !url.trim().is_empty())
+        .unwrap_or(&config.base_url)
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+/// The web app's Account pane under `app` ([`app_url`]): where the athlete
+/// lists and cancels passkeys and approves an app's waiting asks.
+#[must_use]
+pub fn account_settings_url(app: &str) -> String {
+    format!("{}{SETTINGS_SECTION}", app.trim_end_matches('/'))
+}
 
 /// What a binding of a removal proof starts with: the proof removes the
 /// passkey named after it, and nothing else.
@@ -192,7 +215,6 @@ impl PasskeyEnrolment {
     /// Enrolment over `parts`.
     #[must_use]
     pub fn new(parts: PasskeyEnrolmentParts) -> Self {
-        let app = parts.app_url.trim_end_matches('/');
         Self {
             passkeys: parts.passkeys,
             repos: parts.repos,
@@ -200,7 +222,7 @@ impl PasskeyEnrolment {
             strings: parts.strings,
             notifications: parts.notifications,
             issuer_url: parts.issuer_url.trim_end_matches('/').to_owned(),
-            settings_url: format!("{app}{SETTINGS_SECTION}"),
+            settings_url: account_settings_url(&parts.app_url),
         }
     }
 
@@ -595,6 +617,45 @@ fn invalid_link() -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_app_url_is_the_frontend_else_the_server_without_a_trailing_slash() {
+        let mut config = ServerConfig {
+            base_url: "https://api.dravr.test/".to_owned(),
+            ..ServerConfig::default()
+        };
+        assert_eq!(
+            app_url(&config),
+            "https://api.dravr.test",
+            "bug: a server with no web app origin links nowhere, or keeps its slash"
+        );
+        config.frontend_url = Some("  ".to_owned());
+        assert_eq!(
+            app_url(&config),
+            "https://api.dravr.test",
+            "bug: a blank frontend URL was taken for the web app"
+        );
+        config.frontend_url = Some("https://app.dravr.test/".to_owned());
+        assert_eq!(
+            app_url(&config),
+            "https://app.dravr.test",
+            "bug: the web app's own origin was not preferred"
+        );
+    }
+
+    #[test]
+    fn the_account_pane_is_one_hash_under_the_app() {
+        assert_eq!(
+            account_settings_url("https://app.dravr.test"),
+            "https://app.dravr.test/#settings/account",
+            "bug: the Account pane is not one hash under the app"
+        );
+        assert_eq!(
+            account_settings_url("https://app.dravr.test/"),
+            "https://app.dravr.test/#settings/account",
+            "bug: a trailing slash doubles in the link"
+        );
+    }
 
     #[test]
     fn a_removal_proof_is_bound_to_the_passkey_it_removes() {

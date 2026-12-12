@@ -11,16 +11,20 @@
 //! holds a read package (the training-coach preset, a detailed read-only
 //! grant) and calls the write tool with and without a write child, with and
 //! without the athlete's passkey confirmation, and with and without `DPoP`.
+//! A refused call the athlete could cure also leaves an ask they approve in
+//! the Dravr app (carnet#1833), for the one stream it named.
 
 use crate::agent_write_grant_test::{
     approve, approve_proved, mcp_origin, package_request, redeem, screen, word_agent_write,
     write_child_of, write_detail,
 };
 use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
+use crate::helpers::impersonation::support_grant;
 use crate::oauth2_grant_details_test::{
     app, approve_with, code_of, exchange, live_grants, mcp_resource, passkey_world, register,
-    tokens, Client, World,
+    tokens, world, Client, World,
 };
+use crate::oauth2_step_up_challenge_test::{asks, in_app_link};
 use crate::oauth2_step_up_test::{challenged_scope, hosted_sign_in, param};
 use dravr_barrage::agent_write::row_schema;
 use dravr_barrage::Stream;
@@ -29,13 +33,15 @@ use futures_util::future::join_all;
 use pierre_contremaitre::consent_strings::health_field_key;
 use pierre_core::models::usage::JwtUsage;
 use pierre_core::models::{
-    GrantActor, GrantApproval, OAuthClientGrant, WriteChildGrant, AGENT_WRITE_SCOPE,
+    GrantActor, GrantApproval, OAuthClientGrant, PendingStepUpKind, WriteChildGrant,
+    AGENT_WRITE_SCOPE,
 };
 use pierre_core::permissions::impersonation::{CallerCredential, CredentialKind};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
 use pierre_database::repositories::{AgentReviewState, USER_EXPORT_TABLES};
 use pierre_test_support::dpop::A;
+use pierre_tool_runtime::context::SUPPORT_SESSION;
 use pierre_tool_runtime::protocols::{UniversalRequest, UniversalToolExecutor};
 use pierre_tool_runtime::support_session::CALLER_CREDENTIAL;
 use pierre_tool_runtime::tool_access::CallerRole;
@@ -44,6 +50,8 @@ use uuid::Uuid;
 
 const TOOL: &str = "propose_health_records";
 const STREAM: &str = "health.vault.recovery.daily.summary";
+/// [`STREAM`] as a step-up names it.
+const STREAM_NAME: &str = "recovery.daily.summary";
 
 /// A recovery row of `day` this month.
 fn recovery(day: u32) -> Value {
@@ -1115,5 +1123,203 @@ async fn a_write_step_up_with_no_live_child_asks_the_defaults() {
     assert_eq!(
         per_day, 50,
         "bug: a first step-up's rate is not the default"
+    );
+}
+
+// ============================================================================
+// The in-app ask (carnet#1833)
+// ============================================================================
+
+/// `/mcp`'s write challenge records an ask for the one stream the call
+/// named, under the token's own package, and its reason links the app; a
+/// retry records no second ask.
+#[tokio::test]
+async fn a_challenged_write_records_one_ask_for_the_stream_it_named() {
+    let world = passkey_world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    let (parent, token) = read_package(&world, &client).await;
+    let bearer = format!("Bearer {token}");
+    let link = in_app_link(&world);
+    let arguments = proposal(&[recovery(20)]);
+
+    let challenged = mcp(&world, &bearer, None, &call(&arguments)).await;
+    assert_eq!(
+        challenged.status(),
+        403,
+        "premise: no write child is challenged: {}",
+        challenged.body_text()
+    );
+    assert!(
+        challenged.body_text().contains(&link),
+        "bug: the 403's reason does not link the waiting ask {link}: {}",
+        challenged.body_text()
+    );
+    let recorded = asks(&world).await;
+    assert_eq!(recorded.len(), 1, "bug: one refusal, one ask: {recorded:?}");
+    let ask = &recorded[0];
+    assert_eq!(ask.kind, PendingStepUpKind::AgentWrite, "bug: {ask:?}");
+    assert_eq!(
+        ask.parent_grant_id, parent,
+        "bug: the ask is not under the token's own package: {ask:?}"
+    );
+    assert_eq!(ask.client_id, client.id, "bug: {ask:?}");
+    assert_eq!(
+        ask.streams,
+        vec![STREAM_NAME.to_owned()],
+        "bug: the ask names other streams than the call did: {ask:?}"
+    );
+    assert_eq!(ask.tool_name, TOOL, "bug: {ask:?}");
+
+    let retried = mcp(&world, &bearer, None, &call(&arguments)).await;
+    assert_eq!(
+        retried.status(),
+        403,
+        "premise: the retry is challenged too"
+    );
+    let again = asks(&world).await;
+    assert_eq!(again.len(), 1, "bug: a retry added a second ask: {again:?}");
+    assert_eq!(again[0].id, ask.id, "bug: a retry replaced the ask");
+    assert_eq!(
+        pending(&world).await,
+        0,
+        "bug: a refused call stored a record"
+    );
+}
+
+/// An expired write child is cured by a new one: the chokepoint records an
+/// ask for the stream the call named and says so in band, beside
+/// `grant_expired`.
+#[tokio::test]
+async fn an_expired_write_child_records_an_ask_and_links_it_in_band() {
+    let world = passkey_world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    let (parent, token) = read_package(&world, &client).await;
+    store_write_child(
+        &world,
+        &client,
+        &parent,
+        Some(Timestamp::now() - Elapsed::hours(1)),
+    )
+    .await;
+    let link = in_app_link(&world);
+
+    let (content, is_error) = answered(
+        &mcp(
+            &world,
+            &format!("Bearer {token}"),
+            None,
+            &call(&proposal(&[recovery(19)])),
+        )
+        .await,
+    );
+    assert!(
+        is_error,
+        "bug: an expired child admitted a write: {content}"
+    );
+    assert_eq!(content["error_code"], "grant_expired", "premise: {content}");
+    let step_up = &content["step_up"];
+    assert_eq!(step_up["approval"], "dravr_app", "bug: {content}");
+    assert_eq!(step_up["approval_url"], link.as_str(), "bug: {content}");
+    assert_eq!(
+        step_up["streams"],
+        json!([STREAM_NAME]),
+        "bug: the cure names other streams than the call did: {content}"
+    );
+    let recorded = asks(&world).await;
+    assert_eq!(recorded.len(), 1, "bug: {recorded:?}");
+    assert_eq!(
+        recorded[0].kind,
+        PendingStepUpKind::AgentWrite,
+        "bug: the ask records another kind of child: {recorded:?}"
+    );
+    assert_eq!(
+        recorded[0].parent_grant_id, parent,
+        "bug: the ask is not under the token's own grant: {recorded:?}"
+    );
+    assert_eq!(
+        recorded[0].streams,
+        vec![STREAM_NAME.to_owned()],
+        "bug: the ask names other streams than the call did: {recorded:?}"
+    );
+}
+
+/// A server with passkeys off cannot finish an in-app approval: the write
+/// challenge is today's, and nothing is recorded.
+#[tokio::test]
+async fn with_passkeys_off_a_challenged_write_records_no_ask() {
+    let world = world().await;
+    let config = &world.resources.common.config;
+    assert!(
+        config.oauth2_server.passkeys.is_none(),
+        "premise: passkeys are off on this server"
+    );
+    word_agent_write(&world);
+    let client = register(&world).await;
+    let (_, token) = read_package(&world, &client).await;
+    let challenged = mcp(
+        &world,
+        &format!("Bearer {token}"),
+        None,
+        &call(&proposal(&[recovery(20)])),
+    )
+    .await;
+    assert_eq!(
+        challenged.status(),
+        403,
+        "premise: no write child is challenged: {}",
+        challenged.body_text()
+    );
+    assert!(
+        !challenged.body_text().contains(&in_app_link(&world)),
+        "bug: an approval no passkey can confirm was linked: {}",
+        challenged.body_text()
+    );
+    assert!(
+        asks(&world).await.is_empty(),
+        "bug: an ask was recorded where no passkey can approve it"
+    );
+}
+
+/// An admin's support session approves nothing for the athlete, so a write
+/// called in one leaves no ask, however it is refused (today the access
+/// check refuses it before the write child is read).
+#[tokio::test]
+async fn a_support_session_leaves_no_write_ask() {
+    let world = passkey_world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    let (parent, _) = read_package(&world, &client).await;
+    let support = support_grant(&world.resources, world.user.id).await;
+    let response = SUPPORT_SESSION
+        .scope(
+            Some(support),
+            CALLER_CREDENTIAL.scope(Some(package_credential(&client, &parent)), async {
+                UniversalToolExecutor::new(world.resources.clone())
+                    .with_scopes(OAuthScope::delegable_grant())
+                    .with_transport(Transport::A2a)
+                    .with_caller_writing_reply()
+                    .execute_tool(UniversalRequest {
+                        tool_name: TOOL.to_owned(),
+                        parameters: proposal(&[recovery(20)]),
+                        user_id: world.user.id.to_string(),
+                        protocol: "a2a".to_owned(),
+                        tenant_id: Some(world.tenant_id.clone()),
+                    })
+                    .await
+            }),
+        )
+        .await
+        .unwrap();
+    let result = response.result.unwrap_or_default();
+    assert!(
+        asks(&world).await.is_empty(),
+        "bug: a support session left an ask for the athlete: {result}"
+    );
+    assert_eq!(
+        pending(&world).await,
+        0,
+        "bug: a support session stored a record"
     );
 }

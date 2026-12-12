@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The athlete's passkeys as /api/user/passkeys serves them — the listing, an emailed link, the removal proof
+// ABOUTME: The athlete's passkeys as /api/user/passkeys serves them — the listing, an emailed link, a ceremony's challenge
 // ABOUTME: Mirrors PasskeySummary (pierre-services passkey_enrolment) and the WebAuthn JSON the hosted passkey.js speaks
 
 /** One passkey, without its stored credential. Dates are RFC 3339. */
@@ -55,8 +55,13 @@ export interface PasskeyRequestOptionsJson {
   [field: string]: unknown;
 }
 
-/** `POST /api/user/passkeys/{id}/removal/options`: the ceremony a removal proves. */
-export interface PasskeyRemovalChallenge {
+/**
+ * A passkey ceremony the server opened: the id to finish it under and the
+ * request options to assert with. A removal's proof
+ * (`POST /api/user/passkeys/{id}/removal/options`) and an app's step-up
+ * approval (`POST /api/me/step-ups/{id}/approval/options`) both answer one.
+ */
+export interface PasskeyChallenge {
   ceremony_id: string;
   options: { publicKey: PasskeyRequestOptionsJson };
 }

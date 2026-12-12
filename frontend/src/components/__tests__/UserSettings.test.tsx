@@ -12,6 +12,7 @@ import UserSettings from '../UserSettings';
 import { ThemeProvider } from '../../hooks/useTheme';
 import { ToastProvider } from '../ui';
 import { userApi } from '../../services/api';
+import { stepUpsApi } from '../../services/api/stepUps';
 import { i18n } from '@pierre/i18n';
 import { OAUTH_RESULT_KEY } from '../../utils/oauthReturn';
 import type { HistoryState } from '@pierre/shared-types';
@@ -127,6 +128,17 @@ vi.mock('../../services/api/agentProposals', () => ({
   agentProposalsApi: {
     list: vi.fn().mockResolvedValue([]),
     review: vi.fn().mockResolvedValue({ decided: [], reviewState: 'confirmed' }),
+  },
+}));
+
+// Connected apps' refused asks read their own lazy module too; none waits here, so the
+// section renders nothing (settings/__tests__/StepUpRequestsSection.test.tsx pins it).
+vi.mock('../../services/api/stepUps', () => ({
+  stepUpsApi: {
+    list: vi.fn().mockResolvedValue([]),
+    approvalOptions: vi.fn(),
+    approve: vi.fn(),
+    decline: vi.fn(),
   },
 }));
 
@@ -912,6 +924,33 @@ describe('UserSettings Component', () => {
       expect(scrolled).toHaveBeenCalledTimes(1);
       expect(window.location.hash).toBe(hash);
       expect(screen.queryByTestId('connected-app-agent-write-reader-1')).not.toBeInTheDocument();
+    });
+
+    // An app's refused ask waits above the apps themselves (carnet#1833); its
+    // own behaviour is pinned in settings/__tests__/StepUpRequestsSection.test.tsx.
+    it('puts the asks waiting for approval above the connected apps', async () => {
+      vi.mocked(stepUpsApi.list).mockResolvedValueOnce([
+        {
+          id: 'ask-1',
+          client_id: 'client-claude',
+          client_name: 'Claude',
+          client_host: 'claude.ai',
+          kind: 'one_off_read',
+          streams: ['labs.summary'],
+          tool_name: 'get_health_records',
+          expires_at: '2999-01-01T00:00:00Z',
+        },
+      ]);
+
+      await act(async () => {
+        renderUserSettings({ initialTab: 'account' });
+      });
+
+      const pane = await screen.findByTestId('account-section-connected-mcp-apps');
+      const asks = await within(pane).findByTestId('step-ups');
+      expect(within(asks).getByTestId('step-up-ask-1')).toHaveTextContent('Claude');
+      const apps = within(pane).getByText(i18n.t('tokens.connectedMcpApps'));
+      expect(asks.compareDocumentPosition(apps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
     it('says what a one-off question reads and on what the app\'s word stands', async () => {

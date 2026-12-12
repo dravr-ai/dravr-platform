@@ -173,6 +173,8 @@ pub mod security;
 mod session_days;
 /// Refusals the conversation's state caused, kept from replaying as facts (carnet#2041).
 pub mod state_refusal;
+/// How a curable step-up refusal says the athlete approves: re-authorize, or in the Dravr app (carnet#1833).
+pub mod step_up_ask;
 /// An admin's support session through their own assistant over MCP and A2A (carnet#1511)
 pub mod support_session;
 /// Cooperative cancel flag for tool calls running behind an MCP task handle.

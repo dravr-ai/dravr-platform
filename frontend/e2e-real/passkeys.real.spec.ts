@@ -4,151 +4,25 @@
 // ABOUTME: Real-backend E2E: a passkey is added from an enrolment link with Chrome's virtual authenticator, cancelled on hold, and removed with its own proof
 // ABOUTME: Drives the hosted enrol page and Settings → Account against a live server; the emailed link is seeded in its database (carnet#1849)
 
-import { createHash, randomInt, randomUUID } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
-import { test, expect, request as apiRequest, type APIRequestContext, type Page } from '@playwright/test';
+import { test, expect, request as apiRequest, type APIRequestContext } from '@playwright/test';
 import { freshAthlete, retireAthlete, skipOnboarding } from './fresh-athlete';
 import { signInThroughUi } from './ui-sign-in';
+import {
+  addVirtualAuthenticator,
+  confirmDialog,
+  endHold,
+  enrolPasskey,
+  FRONTEND_URL,
+  listPasskeys,
+  openAccountSettings,
+  PIERRE_URL,
+  seedEnrolmentLink,
+  type PasskeySummary,
+} from './passkey-fixture';
 
-// Opt-in real-server spec (`bun run test:e2e:real`). It needs a Pierre server
-// whose OAuth issuer is on `localhost` (or https): that is what turns passkeys
-// on, under the RP ID `localhost` with any port allowed
-// (crates/pierre-auth/src/config/passkey.rs). CI's e2e-real server sets
-// neither BASE_URL nor OAUTH2_ISSUER_URL, so its issuer is
-// http://localhost:8081; a local stack whose .envrc points BASE_URL at a
-// tunnel has passkeys bound to the tunnel's host instead, and this spec fails
-// on its first ceremony. The server has no mailer there, so the spec writes
-// the enrolment link the email would carry straight into the SQLite file
-// E2E_REAL_DATABASE_PATH names, hashed as the server hashes it.
-const PIERRE_URL = process.env.PIERRE_URL ?? 'http://127.0.0.1:8081';
-const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5173';
-const DATABASE_PATH = process.env.E2E_REAL_DATABASE_PATH;
-
-/** `password_reset::SELECTOR_LEN` and `VERIFIER_LEN` (pierre-config): the link token's two halves. */
-const SELECTOR_LEN = 16;
-const VERIFIER_LEN = 32;
-const ALPHANUMERIC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-
-/** A passkey as `GET /api/user/passkeys` lists it. */
-interface PasskeySummary {
-  id: string;
-  name: string;
-  created_at: string;
-  last_used_at: string | null;
-  approves_after: string;
-}
-
-function randomAlphanumeric(length: number): string {
-  let text = '';
-  for (let i = 0; i < length; i += 1) {
-    text += ALPHANUMERIC[randomInt(ALPHANUMERIC.length)];
-  }
-  return text;
-}
-
-/** A time in the text form the server writes it (`Timestamp::to_rfc3339`), so its text comparisons hold. */
-function stored(at: Date): string {
-  return at.toISOString().replace('Z', '+00:00');
-}
-
-/** Run `work` on the server's database, waiting out the server's own writes on the same file. */
-function withDatabase<T>(work: (db: DatabaseSync) => T): T {
-  expect(DATABASE_PATH, 'E2E_REAL_DATABASE_PATH names the SQLite file the server under test uses').toBeTruthy();
-  const db = new DatabaseSync(DATABASE_PATH as string);
-  try {
-    db.exec('PRAGMA busy_timeout = 5000');
-    return work(db);
-  } finally {
-    db.close();
-  }
-}
-
-/**
- * Store an enrolment link for `userId`, valid an hour, as
- * `PasskeyEnrolment::request` stores the one it emails: the selector in
- * clear and the lowercase hex SHA-256 of the verifier. Returns the
- * `<selector>.<verifier>` token the email would carry.
- */
-function seedEnrolmentLink(userId: string): string {
-  const selector = randomAlphanumeric(SELECTOR_LEN);
-  const verifier = randomAlphanumeric(VERIFIER_LEN);
-  const now = new Date();
-  withDatabase((db) => {
-    db.prepare(
-      `INSERT INTO passkey_enrolment_links (id, user_id, purpose, selector, token_hash, expires_at, created_at)
-       VALUES (?, ?, 'enrol', ?, ?, ?, ?)`,
-    ).run(
-      randomUUID(),
-      userId,
-      selector,
-      createHash('sha256').update(verifier).digest('hex'),
-      stored(new Date(now.getTime() + 3600_000)),
-      stored(now),
-    );
-  });
-  return `${selector}.${verifier}`;
-}
-
-/** End passkey `id`'s 24-hour hold a minute ago: no request can move a hold, so the fixture writes it. */
-function endHold(userId: string, id: string): void {
-  const changed = withDatabase((db) =>
-    db
-      .prepare('UPDATE user_passkeys SET approves_after = ? WHERE id = ? AND user_id = ?')
-      .run(stored(new Date(Date.now() - 60_000)), id, userId),
-  );
-  expect(Number(changed.changes), 'the passkey whose hold is ended is stored').toBe(1);
-}
-
-async function listPasskeys(ctx: APIRequestContext, token: string): Promise<PasskeySummary[]> {
-  const listed = await ctx.get('/api/user/passkeys', { headers: { Authorization: `Bearer ${token}` } });
-  expect(
-    listed.status(),
-    // Passkeys are on wherever the issuer is https or localhost, mailer or not
-    // (ServerContext::passkey_enrolment): a 503 is the server's issuer.
-    'the passkey list answers 200 (503: passkeys are off, so BASE_URL or OAUTH2_ISSUER_URL names neither an https nor a localhost issuer)',
-  ).toBe(200);
-  return ((await listed.json()) as { passkeys: PasskeySummary[] }).passkeys;
-}
-
-/** Standard base64 (as CDP writes a credential id) to the unpadded base64url the server names a passkey by. */
-function base64Url(standard: string): string {
-  return standard.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-/**
- * Open the link `token` on the hosted enrol page, name the passkey and add it
- * with the page's virtual authenticator; returns once the page shows it added.
- * The page is opened on the web app's origin, through its /oauth proxy: the
- * RP ID is `localhost`, so a ceremony on a 127.0.0.1 page would be refused by
- * the browser itself.
- */
-async function enrolPasskey(page: Page, token: string, name: string): Promise<void> {
-  await page.goto(`${FRONTEND_URL}/oauth2/passkey/enrol#token=${encodeURIComponent(token)}`);
-  const form = page.locator('form#passkey-enrol');
-  await expect(form, 'the link checks and the page offers the form').toBeVisible({ timeout: 15_000 });
-  // The script clears the token from the address bar once it has read it.
-  await expect.poll(() => new URL(page.url()).hash).toBe('');
-  await page.locator('#passkey-name').fill(name);
-  await page.locator('#passkey-add').click();
-  await expect(page.locator('#passkey-done'), 'the registration finishes').toBeVisible({ timeout: 15_000 });
-  await expect(form).toBeHidden();
-}
-
-/** Settings → Account, read fresh from the server. */
-async function openAccountSettings(page: Page): Promise<void> {
-  await page.goto(`${FRONTEND_URL}/#settings/account`);
-  await expect(page.getByTestId('passkeys'), 'Settings → Account shows the Passkeys group').toBeVisible({
-    timeout: 20_000,
-  });
-}
-
-/** Confirm the open ConfirmDialog: its confirm button is its last. */
-async function confirmDialog(page: Page): Promise<void> {
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole('button').last().click();
-  await expect(dialog).toBeHidden({ timeout: 15_000 });
-}
+// Opt-in real-server spec (`bun run test:e2e:real`); what the server under
+// test must offer (a localhost or https issuer, E2E_REAL_DATABASE_PATH) is
+// said in ./passkey-fixture.ts.
 
 test.describe('passkeys — real backend, virtual authenticator', () => {
   let ctx: APIRequestContext;
@@ -185,20 +59,7 @@ test.describe('passkeys — real backend, virtual authenticator', () => {
     test.setTimeout(150_000);
     expect(await listPasskeys(ctx, bearer)).toEqual([]);
 
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('WebAuthn.enable');
-    const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
-      options: {
-        protocol: 'ctap2',
-        transport: 'internal',
-        hasResidentKey: true,
-        hasUserVerification: true,
-        isUserVerified: true,
-        automaticPresenceSimulation: true,
-      },
-    });
-    const authenticatorCredentials = async (): Promise<string[]> =>
-      (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials.map((c) => base64Url(c.credentialId));
+    const { credentials: authenticatorCredentials } = await addVirtualAuthenticator(page);
 
     await page.addInitScript(() => window.localStorage.setItem('pierre_app_language', 'en'));
     await signInThroughUi(page, FRONTEND_URL, email, password);

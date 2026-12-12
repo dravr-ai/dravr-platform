@@ -216,6 +216,8 @@ pub mod passkeys;
 pub mod password_reset_tokens;
 /// A member's record of fellow group members reading their data under peer consent (carnet#1543).
 pub mod peer_data_reads;
+/// Repository trait, statements and shared body for the in-app step-up asks an athlete approves in the Dravr app (carnet#1833).
+pub mod pending_step_ups;
 /// Repository trait for the persona-held notifications each digest returned.
 pub mod persona_digest_returns;
 /// Repository trait for an athlete's personal bests at the standard running distances.
@@ -486,6 +488,7 @@ pub use passkeys::{
     UserPasskeyRepository,
 };
 pub use peer_data_reads::{NewPeerDataRead, PeerDataRead, PeerDataReadRepository};
+pub use pending_step_ups::{NewPendingStepUp, PendingStepUp, PendingStepUpRepository};
 pub use persona_digest_returns::PersonaDigestReturnRepository;
 pub use personal_bests::{PersonalBest, PersonalBestRepository};
 pub use personal_bests::{PersonalBestSeed, PersonalBestSeedCandidate};

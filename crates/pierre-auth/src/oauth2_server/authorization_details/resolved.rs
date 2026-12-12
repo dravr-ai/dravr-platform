@@ -355,6 +355,13 @@ impl ResolvedDetails {
         Elapsed::seconds(parse_seconds(&self.1.lifetime).unwrap_or_default())
     }
 
+    /// The resource the grant's tokens read from (`source.id`): what a
+    /// one-off question under this grant reads from too.
+    #[must_use]
+    pub fn source_id(&self) -> &str {
+        &self.0.source.id
+    }
+
     /// The client's purpose, in its own words.
     #[must_use]
     pub fn purpose_description(&self) -> Option<&str> {

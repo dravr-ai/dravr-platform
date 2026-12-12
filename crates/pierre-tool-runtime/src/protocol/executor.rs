@@ -55,6 +55,7 @@ use pierre_core::permissions::impersonation::CallerCredential;
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
 use pierre_providers::ai_scope;
+use pierre_services::passkey_enrolment;
 use pierre_services::provider_notice;
 use serde_json::Value as JsonValue;
 use setup::CallSetup;
@@ -596,13 +597,9 @@ impl UniversalExecutor {
         if covered {
             ConnectRoute::Tool
         } else {
-            ConnectRoute::App(
-                self.resources
-                    .config()
-                    .frontend_url
-                    .as_deref()
-                    .map(connections_page),
-            )
+            ConnectRoute::App(connections_page(&passkey_enrolment::app_url(
+                self.resources.config(),
+            )))
         }
     }
 
@@ -1081,13 +1078,9 @@ impl UniversalExecutor {
         // plus the notes saying what was held back. The note links the
         // caller's own privacy settings, so only a note about their consents.
         let own_consents = subject.is_none() && !read_another_person;
-        let settings_link = self
-            .resources
-            .config()
-            .frontend_url
-            .as_deref()
-            .filter(|_| own_consents)
-            .map(ai_view::privacy_settings_page);
+        let settings_link = own_consents.then(|| {
+            ai_view::privacy_settings_page(&passkey_enrolment::app_url(self.resources.config()))
+        });
         // On the web app the switch for a missing consent is drawn under the
         // reply instead (carnet#1968), in the athlete's own thread: a group
         // thread's members would each see their own switch. The turn collects

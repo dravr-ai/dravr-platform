@@ -159,6 +159,7 @@ mod api_tool_iteration_routing_test;
 mod api_tool_stream_test;
 mod app_attest_sign_in_test;
 mod app_error_retry_after_test;
+mod app_step_up_approval_test;
 mod approval_notification_strings_test;
 mod archive_import_gear_test;
 mod archive_import_test;

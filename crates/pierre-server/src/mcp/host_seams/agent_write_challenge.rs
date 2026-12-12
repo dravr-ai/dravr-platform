@@ -9,26 +9,27 @@
 //! write child targeting the stream it names is challenged with
 //! `insufficient_scope` naming the token's grant and
 //! `health:write:<stream>` ([`write_challenge_scope`]). No Host Profile is
-//! asked. A revoked or expired child, and every other answer, is the
+//! asked. Where the athlete can approve it in the Dravr app, the challenge
+//! records an ask for the one stream the call named and links it
+//! (carnet#1833). A revoked or expired child, and every other answer, is the
 //! chokepoint's to give in band.
 
 use dravr_tronc::dates::Timestamp;
 use dravr_tronc::mcp::protocol::JsonRpcRequest;
 use pierre_auth::auth::AuthResult;
+use pierre_auth::oauth2_server::pending_step_up::PendingAsk;
 use pierre_auth::oauth2_server::step_up_scope::write_challenge_scope;
-use pierre_core::permissions::impersonation::CallerCredential;
+use pierre_core::models::PendingStepUpKind;
 use pierre_core::permissions::scopes::OAuthScope;
-use pierre_core::transport::Transport;
 use pierre_tool_runtime::protocol::executor::agent_write::{
     offered_package, write_child_standing, WriteChild,
 };
 use pierre_tool_runtime::security::ToolReach;
-use pierre_tool_runtime::support_session::live_support;
-
-use crate::mcp::resources::ServerContext;
 use serde_json::Value;
 use tracing::warn;
 
+use super::read_challenge::Challenge;
+use super::support::support_session_bound;
 use super::{called_tool, PierreAuthHook};
 
 impl PierreAuthHook {
@@ -40,17 +41,19 @@ impl PierreAuthHook {
             .is_some_and(|tool| tool.reach() == ToolReach::AgentWrite)
     }
 
-    /// The write step-up scope a `tools/call` in `request` is challenged
-    /// with, by `auth` in `tenant_id`; `None` for every other request.
+    /// The write step-up a `tools/call` in `request` is challenged with, by
+    /// `auth` in `tenant_id`, and the in-app ask it recorded; `None` for every
+    /// other request.
     pub(super) async fn write_step_up_scope_for(
         &self,
         request: &JsonRpcRequest,
         auth: &AuthResult,
         tenant_id: &str,
-    ) -> Option<String> {
+    ) -> Option<Challenge> {
         if !self.calls_agent_write_tool(request) {
             return None;
         }
+        let tool_name = called_tool(request)?;
         // The package as the chokepoint reads it: dark while the catalogue
         // does not word the write consent, and none in an admin's support
         // session, which the chokepoint refuses in band.
@@ -80,30 +83,30 @@ impl PierreAuthHook {
             |error| warn!(%error, "an agent-write child could not be read for /mcp's challenge"),
         )
         .ok()?;
-        match standing {
-            WriteChild::Challenge { streams, .. } => Some(write_challenge_scope(
-                &OAuthScope::render_granted(&auth.scopes),
-                &streams,
-            )),
-            _ => None,
-        }
+        let WriteChild::Challenge { named, streams } = standing else {
+            return None;
+        };
+        let scope = write_challenge_scope(&OAuthScope::render_granted(&auth.scopes), &streams);
+        // The ask names the one stream this call did (carnet#1833): the
+        // approval adds it to what the live child already targets.
+        let Some(client_id) = auth.client_id.as_deref() else {
+            return Some(Challenge {
+                scope,
+                in_app: None,
+            });
+        };
+        let named = [named.name().to_owned()];
+        let user_id = auth.user_id.to_string();
+        let ask = PendingAsk {
+            tenant_id,
+            user_id: &user_id,
+            client_id,
+            parent_grant_id: package,
+            kind: PendingStepUpKind::AgentWrite,
+            streams: named.as_slice(),
+            tool_name,
+        };
+        let in_app = self.record_in_app(&ask).await;
+        Some(Challenge { scope, in_app })
     }
-}
-
-/// Whether `auth`'s `credential` runs an admin's support session now; a
-/// lookup that fails reads as one, so no challenge is given over it.
-async fn support_session_bound(
-    resources: &ServerContext,
-    auth: &AuthResult,
-    credential: &CallerCredential,
-) -> bool {
-    live_support(
-        &resources.common.repos,
-        auth.user_id,
-        &auth.scopes,
-        Some(credential),
-        Transport::McpHttp,
-    )
-    .await
-    .map_or(true, |live| live.is_some())
 }
