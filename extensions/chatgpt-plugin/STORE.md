@@ -44,10 +44,10 @@ root. Bump `version` for every new upload.
 
 | Field | Value | Why |
 |---|---|---|
-| `category` | `Health & Fitness` | **UNVERIFIED.** The docs say "a category title from the dashboard" and name only Productivity and Developer Tools; confirm the exact title in the portal dropdown before upload |
+| `category` | `Healthcare` | The portal accepts 13 values only ([submission errors](https://developers.openai.com/plugins/deploy/submission-errors), `plugin_category_unknown`), and there is no fitness one. Healthcare names the data Dravr reads (heart rate, sleep, recovery); the long description says it does not diagnose or treat. `Other` is the fallback if review objects. `build.sh` refuses any value outside the 13 |
 | `brandColor` | `#255F4D` | Boreal `primary` light (`frontend/DESIGN.md`): **7.44:1** against white (needs ≥ 2:1) |
 | `brandColorDark` | `#A3D0BE` | Boreal `primary` dark: **9.45:1** against `#212121` (needs ≥ 2:1) |
-| `supportURL` | `https://dravr.ai/support` | Returns 404 today: see blockers |
+| `supportURL` | `https://dravr.ai/support` | Live once dravr-ai/dravr-website#51 deploys: see blockers |
 | Data sources in `longDescription` | intervals.icu, Wahoo, uploads | Provider terms keep Strava, Garmin, WHOOP and COROS data first-party (`pierre_core::ai_policy::first_party_only`), including items relayed through another service |
 | `logoDark` / `composerIconDark` | mint mark on transparent | Reads only on a dark ground: check the portal preview |
 
@@ -91,8 +91,8 @@ host, not `mcp.dravr.ai`. **Re-run that curl before every upload** and update `m
 
 ## Blockers before submitting
 
-1. **Support URL 404**: `https://dravr.ai/support` returns 404. It is required for MCP review;
-   publish the page (dravr-website) or point `supportURL` at an existing support page.
+1. **Support URL**: the page is written (dravr-ai/dravr-website#51, `/support` and `/fr/support`);
+   `https://dravr.ai/support` answers 404 until that pull request merges and deploys.
 2. **Demo video**: required for MCP review; none recorded. It must show the test cases.
 3. **Country availability**: `publication.countries` is a pending decision with JF; omitted, so the
    portal setting applies.
@@ -107,4 +107,3 @@ host, not `mcp.dravr.ai`. **Re-run that curl before every upload** and update `m
    submitting. None has been run in ChatGPT yet; run all eight and adjust the package to what the
    live server returns. `verify_claim` in case 2 is the name most likely to differ: the server's
    instructions ask the host to call it, but the host decides.
-8. **Category title**: confirm `Health & Fitness` exists in the portal's dropdown.

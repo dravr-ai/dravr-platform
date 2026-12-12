@@ -42,7 +42,8 @@ check "($ui.displayName | type == \"string\") and ($ui.displayName | length) >= 
 check "($ui.shortDescription | type == \"string\") and ($ui.shortDescription | length) >= 1 and ($ui.shortDescription | length) <= 30" 'shortDescription must be 1-30 characters'
 check "($ui.longDescription | type == \"string\") and ($ui.longDescription | length) >= 1 and ($ui.longDescription | length) <= 4000" 'longDescription must be 1-4000 characters'
 check "($ui.developerName | type == \"string\") and ($ui.developerName | length) >= 1 and ($ui.developerName | length) <= 80" 'developerName must be 1-80 characters'
-check "($ui.category | type == \"string\") and ($ui.category | length) >= 1" 'category is required'
+# The portal refuses any other value (plugin_category_unknown, developers.openai.com/plugins/deploy/submission-errors).
+check "$ui.category | IN(\"Productivity\", \"Creativity\", \"Developer Tools\", \"Business & Operations\", \"Data & Analytics\", \"Communication\", \"Education & Research\", \"Security\", \"Finance\", \"Healthcare\", \"Travel\", \"Entertainment\", \"Other\")" 'category must be one of the 13 the portal accepts'
 check "(($ui.capabilities // []) | length) <= 20 and all(($ui.capabilities // [])[]; length <= 120)" 'at most 20 capabilities of at most 120 characters'
 check "(($ui.defaultPrompt // []) | if type == \"string\" then [.] else . end) as \$p | (\$p | length) <= 3 and all(\$p[]; length <= 128) and (\$p | unique | length) == (\$p | length)" 'at most 3 unique defaultPrompt entries of at most 128 characters'
 for url in websiteURL supportURL privacyPolicyURL termsOfServiceURL; do
