@@ -166,9 +166,9 @@ async fn the_hosted_sign_in_page_refuses_an_owing_account_and_keeps_its_link() {
     );
 }
 
-/// The hosted sign-in's call with the session its page minted, for `user_id`.
-async fn sign_in(resources: &ServerContext, user_id: Uuid, tenant: TenantId) -> (u16, Value) {
-    let session = hosted_signin_session(
+/// The sign-in session the hosted page mints for `user_id` of `tenant`.
+fn signin_session(resources: &ServerContext, user_id: Uuid, tenant: TenantId) -> String {
+    hosted_signin_session(
         &MintProviderLinkTokenArgs {
             user_id,
             tenant_id: tenant.as_uuid(),
@@ -178,7 +178,12 @@ async fn sign_in(resources: &ServerContext, user_id: Uuid, tenant: TenantId) -> 
             channel_thread: None,
         },
         &resources.auth.admin_jwt_secret,
-    );
+    )
+}
+
+/// The hosted sign-in's call with the session its page minted, for `user_id`.
+async fn sign_in(resources: &ServerContext, user_id: Uuid, tenant: TenantId) -> (u16, Value) {
+    let session = signin_session(resources, user_id, tenant);
     let response = AxumTestRequest::post("/api/providers/sciotte/login")
         .header("authorization", &format!("Bearer {session}"))
         .json(&json!({
@@ -210,6 +215,41 @@ async fn the_hosted_sign_in_refuses_an_owing_account_and_serves_an_accepted_one(
     assert_ne!(
         body["code"], "LegalAcceptanceRequired",
         "bug: an account that accepted was refused for the Terms: {body}"
+    );
+}
+
+/// What the sign-in page asks when it comes back to the foreground, for
+/// `user_id`, with the session its page minted.
+async fn ask_connected(resources: &ServerContext, user_id: Uuid, tenant: TenantId) -> (u16, Value) {
+    let session = signin_session(resources, user_id, tenant);
+    let response = AxumTestRequest::post("/api/providers/signin/connected")
+        .header("authorization", &format!("Bearer {session}"))
+        .json(&json!({ "target": "garmin" }))
+        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .await;
+    (response.status(), response.json())
+}
+
+#[tokio::test]
+async fn the_sign_in_pages_connected_check_refuses_an_owing_account_and_serves_an_accepted_one() {
+    let resources = common::create_test_server_resources().await.unwrap();
+
+    let owing = owing_athlete(&resources, "connected-owing").await;
+    let (status, body) = ask_connected(&resources, owing.user.id, owing.tenant_id).await;
+    assert_eq!(
+        status, 403,
+        "bug: an owing account read its connections: {body}"
+    );
+    assert_eq!(
+        body["code"], "LegalAcceptanceRequired",
+        "bug: the connected check refuses an owing account for the Terms: {body}"
+    );
+
+    let accepted = accepting_athlete(&resources, "connected-accepted").await;
+    let (status, body) = ask_connected(&resources, accepted.user.id, accepted.tenant_id).await;
+    assert_eq!(
+        status, 200,
+        "bug: an account that accepted reads whether it is connected: {body}"
     );
 }
 

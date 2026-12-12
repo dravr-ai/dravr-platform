@@ -59,8 +59,7 @@ pub const fn messaging_key_for_status(code: ErrorCode) -> Option<&'static str> {
 #[must_use]
 pub const fn admission_refusal_key(code: ErrorCode) -> Option<&'static str> {
     match code {
-        ErrorCode::AccountPending => Some(KEY_ACCOUNT_PENDING),
-        ErrorCode::AccountSuspended => Some(KEY_ACCOUNT_SUSPENDED),
+        ErrorCode::AccountPending | ErrorCode::AccountSuspended => messaging_key_for_status(code),
         ErrorCode::LegalAcceptanceRequired => Some(KEY_LEGAL_CARD_GROUP),
         _ => None,
     }

@@ -301,6 +301,28 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_for_the_terms_reads_the_chat_line_not_the_errors_words() {
+        let refusal = AdminRefusal {
+            error: AppError::new(
+                ErrorCode::LegalAcceptanceRequired,
+                "Legal acceptance required",
+            ),
+            account: Some(acting_as(&account(
+                UserRole::Admin,
+                UserStatus::Active,
+                true,
+            ))),
+            reason: Some("Message me directly to accept the Terms".to_owned()),
+        };
+        assert_eq!(
+            refusal.room_line("@jf"),
+            "@jf: Message me directly to accept the Terms. \
+             This Slack account acts as jf@dravr.ai (role admin, active).",
+            "bug: an owing tapper's room line carries the chat's Terms line"
+        );
+    }
+
+    #[test]
     fn the_account_reads_as_suspended_or_deactivated_whatever_its_role() {
         assert_eq!(
             acting_as(&account(UserRole::Admin, UserStatus::Suspended, true)),

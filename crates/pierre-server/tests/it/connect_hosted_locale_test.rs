@@ -859,7 +859,7 @@ async fn a_relays_garmin_box_names_the_relay_in_the_athletes_locale_in_all_five(
 }
 
 // ============================================================================
-// An athlete with no stored preference
+// A link naming no account
 // ============================================================================
 
 /// A token naming no account is a link to nobody: the page refuses it in the

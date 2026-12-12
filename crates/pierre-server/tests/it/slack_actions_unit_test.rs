@@ -138,10 +138,10 @@ fn a_body_without_a_payload_field_is_refused() {
 /// Pierre user.
 mod command_postback_authorization {
     use crate::common::create_test_server_resources;
+    use crate::legal_gate::owing_athlete;
     use dravr_tronc::dates::{Elapsed, Timestamp};
     use pierre_contremaitre::legal_strings::{KEY_LEGAL_CARD_GROUP, KEY_LEGAL_CARD_TITLE};
-    use pierre_core::errors::AppError;
-    use pierre_core::errors::ErrorCode;
+    use pierre_core::errors::{AppError, ErrorCode};
     use pierre_core::models::messaging::MessageContent;
     use pierre_core::models::SUPPORTED_LOCALES;
     use pierre_core::models::{Tenant, TenantId, User, UserStatus};
@@ -154,8 +154,6 @@ mod command_postback_authorization {
         execute_postback_command, legal_refusal_reply,
     };
     use pierre_test_support::account::accept_current_terms;
-
-    use crate::legal_gate::owing_athlete;
     use serde_json::json;
     use uuid::Uuid;
 
