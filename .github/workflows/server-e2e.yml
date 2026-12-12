@@ -441,7 +441,9 @@ jobs:
 
       - name: Install Playwright browsers
         working-directory: frontend
-        run: bunx playwright install --with-deps chromium
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/ci/apt-drop-unused-sources.sh"
+          bunx playwright install --with-deps chromium
 
       - name: Create data directory
         run: mkdir -p data

@@ -93,7 +93,9 @@ jobs:
           exit 1
 
       - name: Install osmium
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends osmium-tool
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/ci/apt-drop-unused-sources.sh"
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends osmium-tool
 
       # Two passes, because one tags-filter expression cannot AND two keys:
       # the first keeps the families arpenteur queries, the second the named

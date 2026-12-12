@@ -77,6 +77,8 @@ runs:
             && sudo timeout 300 apt-get install -y --no-install-recommends "$@"
         }
 
+        bash "${{ github.action_path }}/../../../scripts/ci/apt-drop-unused-sources.sh"
+
         installed=false
         for attempt in 1 2 3; do
           if apt_try mold; then installed=true; break; fi

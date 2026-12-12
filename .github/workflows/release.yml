@@ -227,6 +227,7 @@ jobs:
       - name: Install musl tools (Linux musl only)
         if: matrix.target == 'x86_64-unknown-linux-musl'
         run: |
+          bash "$GITHUB_WORKSPACE/scripts/ci/apt-drop-unused-sources.sh"
           sudo apt-get update
           sudo apt-get install -y musl-tools
 

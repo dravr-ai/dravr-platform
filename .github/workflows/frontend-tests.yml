@@ -271,7 +271,9 @@ jobs:
 
       - name: Install Playwright browsers
         working-directory: frontend
-        run: bunx playwright install --with-deps chromium
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/ci/apt-drop-unused-sources.sh"
+          bunx playwright install --with-deps chromium
 
       - name: Run Playwright E2E tests
         working-directory: frontend
@@ -340,7 +342,9 @@ jobs:
 
       - name: Install Playwright browsers
         working-directory: frontend
-        run: bunx playwright install --with-deps chromium
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/ci/apt-drop-unused-sources.sh"
+          bunx playwright install --with-deps chromium
 
       - name: Run production-build E2E tests
         working-directory: frontend

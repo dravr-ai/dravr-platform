@@ -304,7 +304,9 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Install ripgrep
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/ci/apt-drop-unused-sources.sh"
+          sudo apt-get update && sudo apt-get install -y ripgrep
 
       # The diff-scoped gates judge a push against its base. A pull request
       # names it and a push to an existing branch names its before-sha, but a
@@ -543,6 +545,7 @@ jobs:
           ./scripts/ci/scope-base.test.sh
           ./scripts/ci/pg-shard-names.test.sh
           ./scripts/ci/pack-shards.test.sh
+          ./scripts/ci/apt-drop-unused-sources.test.sh
           ./scripts/setup/config-edit.test.sh
           ./scripts/ci/check-workflow-test-targets.test.sh
           ./scripts/ci/check-hosted-css.test.sh

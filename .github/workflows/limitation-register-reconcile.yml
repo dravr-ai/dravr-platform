@@ -50,7 +50,9 @@ jobs:
           submodules: recursive
 
       - name: Install ripgrep
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/ci/apt-drop-unused-sources.sh"
+          sudo apt-get update && sudo apt-get install -y ripgrep
 
       - name: Reconcile markers with dravr-carnet
         env:
