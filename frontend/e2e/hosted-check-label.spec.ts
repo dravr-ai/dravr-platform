@@ -75,8 +75,24 @@ function hostedPage(body: string, lang: Lang): string {
 <body><main class="card card-center"><form>${filled}</form></main></body></html>`;
 }
 
+/**
+ * The layout once the web fonts have arrived. The hosted sheet imports its
+ * faces from Google Fonts with `display=swap`, so the page can be laid out in
+ * a fallback face first and again when a web face lands; waiting on
+ * `document.fonts.ready` measures the face the page settles on. A swap between
+ * two separate measurements is the suspected cause of the gap CI read as 6 and
+ * 8.5 px while its failure screenshot shows about 24 (carnet#2079); it was
+ * never reproduced, so this wait is a precaution, not a proven fix.
+ */
+async function settleFonts(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+}
+
 /** The page fits its viewport and every checkbox sits inside it. */
 async function expectNoSidewaysScroll(page: Page, where: string): Promise<void> {
+  await settleFonts(page);
   const geometry = await page.evaluate(() => ({
     viewport: document.documentElement.clientWidth,
     scroll: document.documentElement.scrollWidth,
@@ -95,11 +111,22 @@ async function expectNoSidewaysScroll(page: Page, where: string): Promise<void> 
 
 /** The space between the consent label's bottom edge and the top of the button that submits it. */
 async function labelToButtonGap(page: Page, label: string, button: string): Promise<number> {
-  const labelBox = await page.locator(label).boundingBox();
-  const buttonBox = await page.locator(button).boundingBox();
-  expect(labelBox, `${label} is drawn`).not.toBeNull();
-  expect(buttonBox, `${button} is drawn`).not.toBeNull();
-  return (buttonBox?.y ?? 0) - ((labelBox?.y ?? 0) + (labelBox?.height ?? 0));
+  await settleFonts(page);
+  // Both edges come from one read, so they always belong to the same layout.
+  const edges = await page.evaluate(
+    ([labelSelector, buttonSelector]) => {
+      const labelElement = document.querySelector(labelSelector);
+      const buttonElement = document.querySelector(buttonSelector);
+      if (!labelElement || !buttonElement) return null;
+      return {
+        labelBottom: labelElement.getBoundingClientRect().bottom,
+        buttonTop: buttonElement.getBoundingClientRect().top,
+      };
+    },
+    [label, button] as const
+  );
+  expect(edges, `${label} and ${button} are drawn`).not.toBeNull();
+  return (edges?.buttonTop ?? 0) - (edges?.labelBottom ?? 0);
 }
 
 /** The gap a `.field` keeps before the next control, which a consent box ending the fields keeps too. */
