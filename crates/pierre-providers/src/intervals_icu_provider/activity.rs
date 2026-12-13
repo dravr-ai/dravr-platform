@@ -446,8 +446,8 @@ mod tests {
         );
     }
 
-    /// The power keys an intervals.icu `Activity` carries, as its OpenAPI
-    /// schema names them. The bare `average_watts` / `weighted_average_watts`
+    /// The power keys an intervals.icu `Activity` carries, as its API schema
+    /// names them. The bare `average_watts` / `weighted_average_watts`
     /// are keys of its interval schemas only, so a row carrying just those
     /// has no power (carnet#2088).
     #[test]
