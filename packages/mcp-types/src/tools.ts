@@ -14,7 +14,7 @@
 
 
 /**
- * Analyze a single activity: a short summary with insights and recommendations, plus its performance metrics (distance, duration, elevation, average and peak heart rate, calories). An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.
+ * Analyze a single activity: a short summary with insights and recommendations, plus its metrics (distance, duration, elevation, heart rate, calories; power: NP, and IF and TSS against the saved FTP). An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.
  */
 export interface AnalyzeActivityParams {
 
@@ -579,7 +579,7 @@ export interface GetActivitiesParams {
 
 
 /**
- * Get insights and recommendations for one activity from its distance, elevation gain, heart rate and calories, with its performance metrics. An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.
+ * Get insights and recommendations for one activity from its distance, elevation, heart rate, calories and power (NP; IF and TSS against the saved FTP), with its metrics. An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.
  */
 export interface GetActivityIntelligenceParams {
 

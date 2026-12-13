@@ -6229,6 +6229,7 @@ fn get_activity_intelligence_declares_the_shape_it_now_enforces() {
             recommendations: vec!["Repeat this next week".to_owned()],
             source: "deterministic".to_owned(),
             hr_zones_unavailable: None,
+            ftp_unavailable: None,
         },
         performance_metrics: ActivityPerformanceMetrics {
             distance_km: Some(12.1),
@@ -6237,6 +6238,11 @@ fn get_activity_intelligence_declares_the_shape_it_now_enforces() {
             average_heart_rate: Some(142),
             max_heart_rate: Some(158),
             calories: Some(710),
+            average_power: Some(210),
+            normalized_power: Some(231.0),
+            ftp_watts: Some(250),
+            intensity_factor: Some(0.924),
+            training_stress_score: Some(85.0),
         },
         auto_selected: None,
         provider_context: Some(ProviderActivityContext {
@@ -6277,6 +6283,11 @@ fn get_activity_intelligence_declares_the_shape_it_now_enforces() {
                  saved (set_physiology)"
                     .to_owned(),
             ),
+            ftp_unavailable: Some(
+                "intensity factor and TSS need the athlete's FTP, which is not saved \
+                 (set_physiology); never assume one"
+                    .to_owned(),
+            ),
         },
         performance_metrics: ActivityPerformanceMetrics {
             distance_km: None,
@@ -6285,6 +6296,11 @@ fn get_activity_intelligence_declares_the_shape_it_now_enforces() {
             average_heart_rate: None,
             max_heart_rate: None,
             calories: None,
+            average_power: Some(190),
+            normalized_power: None,
+            ftp_watts: None,
+            intensity_factor: None,
+            training_stress_score: None,
         },
         provider_context: None,
         auto_selected: Some(AutoSelectedActivity {

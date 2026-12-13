@@ -368,7 +368,7 @@ impl McpTool<dyn ToolRuntime> for AnalyzeActivityTool {
         let schema = object_schema_with_format(properties, Some(vec!["activity_id".to_owned()]));
         answers_with::<Formatted<ActivityIntelligenceResult>>(task_capable(tool_definition(
             "analyze_activity",
-            "Analyze a single activity: a short summary with insights and recommendations, plus its performance metrics (distance, duration, elevation, average and peak heart rate, calories). An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.",
+            "Analyze a single activity: a short summary with insights and recommendations, plus its metrics (distance, duration, elevation, heart rate, calories; power: NP, and IF and TSS against the saved FTP). An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.",
             schema,
             annotations("Analyze activity", Effect::ReadOnly, Reach::AthleteAccount),
         )))
@@ -470,9 +470,9 @@ impl McpTool<dyn ToolRuntime> for GetActivityIntelligenceTool {
         let schema = object_schema_with_format(properties, Some(vec!["activity_id".to_owned()]));
         answers_with::<Formatted<ActivityIntelligenceResult>>(task_capable(tool_definition(
             "get_activity_intelligence",
-            "Get insights and recommendations for one activity from its distance, elevation \
-             gain, heart rate and calories, with its performance metrics. An ID that is not \
-             found analyzes the most recent activity instead and says so under \
+            "Get insights and recommendations for one activity from its distance, elevation, \
+             heart rate, calories and power (NP; IF and TSS against the saved FTP), with its \
+             metrics. An unknown ID analyzes the most recent activity instead and says so under \
              `auto_selected`. `provider_context`: the provider's zones and best efforts, not \
              Dravr's.",
             schema,

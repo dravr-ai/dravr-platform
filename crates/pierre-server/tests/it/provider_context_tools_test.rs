@@ -1,5 +1,5 @@
 // ABOUTME: Strava's own zones, best efforts, records, weight and gear on the analyse and profile tools, labelled, live and never stored
-// ABOUTME: The gear ledger and the effective physiology never take them; an absent, refused or failed read leaves the block out
+// ABOUTME: The gear ledger and the effective physiology never take them; the analysis reads a ride's power against the saved FTP
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -31,11 +31,11 @@ use pierre_core::models::provider_context::{
 };
 use pierre_core::models::{
     Activity, ActivityBuilder, Athlete, GearDeclaration, GearKind, SportType, TenantId,
-    UserOAuthToken,
+    UserOAuthToken, UserPhysiologicalProfile,
 };
 use pierre_core::pagination::{CursorPage, PaginationParams};
 use pierre_core::permissions::scopes::OAuthScope;
-use pierre_core::transport::Transport;
+use pierre_core::transport::{Transport, TransportPolicy};
 use pierre_database::repositories::{CoachReadClass, PersonalBest};
 use pierre_mcp_server::context::ServerContext;
 use pierre_providers::core::{
@@ -113,6 +113,26 @@ fn run() -> Activity {
     .build()
 }
 
+/// The id of the athlete's ride with a power meter.
+const RIDE_ID: &str = "9002";
+
+/// An hour's ride at 210 W average and 231 W normalized power, as `provider`
+/// reports it.
+fn ride(provider: &str) -> Activity {
+    ActivityBuilder::new(
+        RIDE_ID,
+        "Sweet spot",
+        SportType::Ride,
+        Timestamp::now() - Elapsed::days(1),
+        3_600,
+        provider,
+    )
+    .average_power(210)
+    .normalized_power(231)
+    .average_heart_rate(150)
+    .build()
+}
+
 #[async_trait]
 impl FitnessProvider for Strava {
     fn name(&self) -> &'static str {
@@ -156,10 +176,10 @@ impl FitnessProvider for Strava {
         Ok(CursorPage::new(vec![run()], None, None, false))
     }
     async fn get_activity(&self, id: &str) -> AppResult<Activity> {
-        if id == "9001" {
-            Ok(run())
-        } else {
-            Err(AppError::not_found(id.to_owned()))
+        match id {
+            "9001" => Ok(run()),
+            RIDE_ID => Ok(ride(self.name)),
+            _ => Err(AppError::not_found(id.to_owned())),
         }
     }
     async fn read_activity_zones(&self, _id: &str) -> AppResult<Option<ProviderActivityZones>> {
@@ -895,5 +915,142 @@ async fn a_coachs_profile_read_carries_the_providers_weight_only_under_the_welln
         wellness_reads().await,
         1,
         "bug: the coach's read of the athlete's weight is not on their record as wellness"
+    );
+}
+
+// ── The ride's power against the athlete's saved FTP (carnet#2093) ───────
+
+/// Save `ftp_watts` on the athlete's profile, stamped `policy`.
+async fn save_ftp(a: &AthleteFixture, ftp_watts: u32, policy: TransportPolicy) {
+    let mut profile = UserPhysiologicalProfile::new(a.user_id, SportType::Ride);
+    profile.ftp_watts = Some(ftp_watts);
+    profile.transport_policy = policy;
+    a.resources
+        .common
+        .repos
+        .user_physiological_profile
+        .upsert_user_physiological_profile(a.tenant, a.user_id, &profile)
+        .await
+        .unwrap();
+}
+
+/// `intelligence` and `performance_metrics` of an analysis.
+fn analysis(body: &Value) -> (&Value, &Value) {
+    (
+        block(body, "intelligence").unwrap_or_else(|| panic!("no intelligence in {body}")),
+        block(body, "performance_metrics")
+            .unwrap_or_else(|| panic!("no performance_metrics in {body}")),
+    )
+}
+
+#[tokio::test]
+async fn an_analysed_ride_reads_its_power_against_the_saved_ftp() {
+    let a = athlete(Mode::Reports).await;
+    let asked = json!({ "provider": "strava", "activity_id": RIDE_ID });
+
+    // No FTP saved: the power is reported, and the reply says why nothing is
+    // read against a threshold rather than leaving the model to assume one.
+    let body = payload(&call(&a, "get_activity_intelligence", asked.clone()).await);
+    let (intelligence, metrics) = analysis(&body);
+    assert_eq!(metrics["average_power"], 210, "bug: power dropped: {body}");
+    assert_eq!(
+        metrics["normalized_power"], 231.0,
+        "bug: NP dropped: {body}"
+    );
+    assert!(
+        metrics.get("ftp_watts").is_none(),
+        "bug: an FTP no one saved"
+    );
+    assert!(metrics.get("intensity_factor").is_none(), "{body}");
+    assert!(
+        intelligence["ftp_unavailable"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("set_physiology")),
+        "bug: the missing FTP is not named: {body}"
+    );
+
+    // The FTP set_physiology saved, on both tools that analyse one activity.
+    save_ftp(&a, 250, TransportPolicy::AnyTransport).await;
+    for tool in ["get_activity_intelligence", "analyze_activity"] {
+        let body = payload(&call(&a, tool, asked.clone()).await);
+        let (intelligence, metrics) = analysis(&body);
+        assert_eq!(metrics["ftp_watts"], 250, "{tool}: the saved FTP: {body}");
+        let factor = metrics["intensity_factor"].as_f64().unwrap_or_default();
+        assert!(
+            (factor - 0.924).abs() < 1e-9,
+            "{tool}: bug: 231 W over 250 W read as IF {factor}: {body}"
+        );
+        assert_eq!(
+            metrics["training_stress_score"], 85.0,
+            "{tool}: one hour at IF 0.924 is 85 points: {body}"
+        );
+        assert!(intelligence["ftp_unavailable"].is_null(), "{tool}: {body}");
+        let insights = intelligence["insights"].to_string();
+        assert!(
+            insights.contains("Intensity factor: 0.92 against the saved FTP of 250 W"),
+            "{tool}: bug: the insights do not read the IF: {insights}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_ftp_saved_from_first_party_only_data_is_withheld_from_an_external_caller() {
+    // Intervals.icu's terms serve every transport, so its ride reaches an MCP
+    // client; the profile written from first-party-only data does not
+    // (carnet#769).
+    let a = athlete(Mode::Reports).await;
+    a.resources
+        .agent
+        .database
+        .repositories()
+        .oauth_tokens
+        .upsert_token(&UserOAuthToken::new(
+            a.user_id,
+            a.tenant.to_string(),
+            INTERVALS_ICU.to_owned(),
+            "key".to_owned(),
+            None,
+            Some(Timestamp::now() + Elapsed::hours(6)),
+            None,
+        ))
+        .await
+        .unwrap();
+    // 265 W: a number nothing else in the answer carries.
+    save_ftp(&a, 265, TransportPolicy::FirstPartyOnly).await;
+    let asked = json!({ "provider": INTERVALS_ICU, "activity_id": RIDE_ID });
+
+    let external = payload(
+        &call_over(
+            &a,
+            Transport::McpHttp,
+            "get_activity_intelligence",
+            asked.clone(),
+        )
+        .await,
+    );
+    let (intelligence, metrics) = analysis(&external);
+    assert_eq!(
+        metrics["normalized_power"], 231.0,
+        "the ride's own power is served: {external}"
+    );
+    assert!(
+        metrics.get("ftp_watts").is_none() && metrics.get("intensity_factor").is_none(),
+        "bug: a first-party-only FTP went to an external caller: {external}"
+    );
+    assert!(
+        !mentions_number(&external.to_string(), "265"),
+        "bug: the withheld FTP appears in the answer: {external}"
+    );
+    assert!(
+        intelligence["ftp_unavailable"].is_string(),
+        "an external caller is told there is no FTP to read against: {external}"
+    );
+
+    // On Dravr's own surface the same profile is read.
+    let own = payload(&call(&a, "get_activity_intelligence", asked).await);
+    let (_, metrics) = analysis(&own);
+    assert_eq!(
+        metrics["ftp_watts"], 265,
+        "a first-party read keeps the FTP: {own}"
     );
 }

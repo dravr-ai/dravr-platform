@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "analyze_activity",
-      "description": "Analyze a single activity: a short summary with insights and recommendations, plus its performance metrics (distance, duration, elevation, average and peak heart rate, calories). An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.",
+      "description": "Analyze a single activity: a short summary with insights and recommendations, plus its metrics (distance, duration, elevation, heart rate, calories; power: NP, and IF and TSS against the saved FTP). An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.",
       "inputSchema": {
         "properties": {
           "activity_id": {
@@ -32,6 +32,13 @@
           "ActivityIntelligence": {
             "description": "The analysis itself — the part a language model may write.\n\n`Deserialize` because it is parsed back OUT of a model's reply: the client\nLLM is asked for this shape, and an answer that does not fit is wrapped\nrather than passed through. Before that, whatever the model emitted became\nthe tool's answer unchecked, which is a contract no schema could state.",
             "properties": {
+              "ftp_unavailable": {
+                "description": "Why the session's power was not read against a threshold: no FTP is\nsaved for the athlete. Null when it was read against their FTP (or\nthe session carried no power).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "hr_zones_unavailable": {
                 "description": "Why the session's heart rate was not read for intensity: the athlete's\nheart-rate zones are unknown. Null when it was read against their\nzones (or the session carried no heart rate).",
                 "type": [
@@ -67,7 +74,8 @@
               "insights",
               "recommendations",
               "source",
-              "hr_zones_unavailable"
+              "hr_zones_unavailable",
+              "ftp_unavailable"
             ],
             "type": "object"
           },
@@ -138,6 +146,15 @@
                   "null"
                 ]
               },
+              "average_power": {
+                "description": "Mean power in watts; absent without a power meter.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "calories": {
                 "description": "Energy in kilocalories, as the provider estimated it.",
                 "format": "uint32",
@@ -171,12 +188,45 @@
                   "null"
                 ]
               },
+              "ftp_watts": {
+                "description": "The FTP saved on the athlete's profile, which `intensity_factor` and\n`training_stress_score` read the power against. Absent without power\nor without a saved FTP (`intelligence.ftp_unavailable` says so).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "intensity_factor": {
+                "description": "Normalized power (average power without it) over `ftp_watts`, or the\nprovider's own intensity factor when it records one.",
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
               "max_heart_rate": {
                 "description": "Peak heart rate; absent without a strap.",
                 "format": "uint32",
                 "minimum": 0,
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "normalized_power": {
+                "description": "Normalized power in watts: the provider's figure, else computed from\nthe power stream; absent without power.",
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "training_stress_score": {
+                "description": "Training stress score: the provider's when it records one, else the\npower against `ftp_watts` over the session's duration.",
+                "format": "double",
+                "type": [
+                  "number",
                   "null"
                 ]
               }
@@ -541,7 +591,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:ec4d95dbdc8b47e030af9620159dc154c7df3add6fe1a8e86e9db6fd15ae76cc"
+          "def_hash": "sha256:e54578cbae1b4131afbfb68c2b09d6f79d00966e62e76155184462608ebd1f91"
         }
       }
     },
@@ -10088,7 +10138,7 @@
     },
     {
       "name": "get_activity_intelligence",
-      "description": "Get insights and recommendations for one activity from its distance, elevation gain, heart rate and calories, with its performance metrics. An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.",
+      "description": "Get insights and recommendations for one activity from its distance, elevation, heart rate, calories and power (NP; IF and TSS against the saved FTP), with its metrics. An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.",
       "inputSchema": {
         "properties": {
           "activity_id": {
@@ -10118,6 +10168,13 @@
           "ActivityIntelligence": {
             "description": "The analysis itself — the part a language model may write.\n\n`Deserialize` because it is parsed back OUT of a model's reply: the client\nLLM is asked for this shape, and an answer that does not fit is wrapped\nrather than passed through. Before that, whatever the model emitted became\nthe tool's answer unchecked, which is a contract no schema could state.",
             "properties": {
+              "ftp_unavailable": {
+                "description": "Why the session's power was not read against a threshold: no FTP is\nsaved for the athlete. Null when it was read against their FTP (or\nthe session carried no power).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "hr_zones_unavailable": {
                 "description": "Why the session's heart rate was not read for intensity: the athlete's\nheart-rate zones are unknown. Null when it was read against their\nzones (or the session carried no heart rate).",
                 "type": [
@@ -10153,7 +10210,8 @@
               "insights",
               "recommendations",
               "source",
-              "hr_zones_unavailable"
+              "hr_zones_unavailable",
+              "ftp_unavailable"
             ],
             "type": "object"
           },
@@ -10224,6 +10282,15 @@
                   "null"
                 ]
               },
+              "average_power": {
+                "description": "Mean power in watts; absent without a power meter.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "calories": {
                 "description": "Energy in kilocalories, as the provider estimated it.",
                 "format": "uint32",
@@ -10257,12 +10324,45 @@
                   "null"
                 ]
               },
+              "ftp_watts": {
+                "description": "The FTP saved on the athlete's profile, which `intensity_factor` and\n`training_stress_score` read the power against. Absent without power\nor without a saved FTP (`intelligence.ftp_unavailable` says so).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "intensity_factor": {
+                "description": "Normalized power (average power without it) over `ftp_watts`, or the\nprovider's own intensity factor when it records one.",
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
               "max_heart_rate": {
                 "description": "Peak heart rate; absent without a strap.",
                 "format": "uint32",
                 "minimum": 0,
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "normalized_power": {
+                "description": "Normalized power in watts: the provider's figure, else computed from\nthe power stream; absent without power.",
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "training_stress_score": {
+                "description": "Training stress score: the provider's when it records one, else the\npower against `ftp_watts` over the session's duration.",
+                "format": "double",
+                "type": [
+                  "number",
                   "null"
                 ]
               }
@@ -10627,7 +10727,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:6649ce276c638693b86c87ac5369bbd2d3a397f13b24a8bf866c3f5013452989"
+          "def_hash": "sha256:6b6c2efca88fb4fabba85c276c0561c61bd6e77cbec5faad48ff9b606690fb26"
         }
       }
     },
