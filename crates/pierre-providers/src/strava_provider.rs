@@ -35,6 +35,7 @@ use async_trait::async_trait;
 use dravr_cageux::models::sport_alias::resolve_sport_type;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::models::PhysiologicalSex;
+use power_source::WattsSource;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use std::fmt;
@@ -306,6 +307,9 @@ impl StravaProvider {
             .filter(|s| !s.is_empty())
             .unwrap_or(&activity.activity_type)
             .to_owned();
+        // Watts Strava estimated without a power meter are left out
+        // (see `power_source`).
+        let watts = WattsSource::from_device_watts(activity.device_watts);
 
         Ok(ActivityBuilder::new(
             activity.id.to_string(),
@@ -323,9 +327,9 @@ impl StravaProvider {
         .average_heart_rate_opt(activity.average_heartrate.map(f32_to_u32))
         .max_heart_rate_opt(activity.max_heartrate.map(f32_to_u32))
         .average_cadence_opt(activity.average_cadence.map(f32_to_u32))
-        .average_power_opt(activity.average_watts.map(f32_to_u32))
-        .max_power_opt(activity.max_watts.map(f32_to_u32))
-        .normalized_power_opt(activity.weighted_average_watts.map(f32_to_u32))
+        .average_power_opt(watts.whole(activity.average_watts))
+        .max_power_opt(watts.whole(activity.max_watts))
+        .normalized_power_opt(watts.whole(activity.weighted_average_watts))
         .calories_opt(activity.calories.map(f32_to_u32))
         .suffer_score_opt(activity.suffer_score.map(f32_to_u32))
         .moving_time_seconds_opt(
@@ -375,8 +379,11 @@ impl StravaProvider {
         streams: Option<TimeSeriesData>,
     ) -> AppResult<Activity> {
         let splits = Self::convert_strava_splits(detailed.splits_metric.as_deref());
-        let laps = Self::convert_strava_laps(detailed.laps.as_deref());
-        let efforts = Self::convert_strava_segment_efforts(detailed.segment_efforts.as_deref());
+        // A ride's laps and efforts carry the estimate its summary does.
+        let watts = WattsSource::from_device_watts(detailed.summary.device_watts);
+        let laps = Self::convert_strava_laps(detailed.laps.as_deref(), watts);
+        let efforts =
+            Self::convert_strava_segment_efforts(detailed.segment_efforts.as_deref(), watts);
 
         // Kudos, comment, athlete, photo, and achievement counts are surfaced
         // only to the Strava UI — not to agent reasoning — so we drop them
@@ -529,8 +536,9 @@ impl StravaProvider {
     /// Strava laps are athlete-triggered or auto-detected intervals with
     /// richer telemetry than splits. Laps without a distance are skipped.
     /// The provider's u64 id is stringified so the cageux type stays
-    /// provider-agnostic.
-    fn convert_strava_laps(raw: Option<&[StravaLap]>) -> Option<Vec<Lap>> {
+    /// provider-agnostic. A lap's watts map only when the activity's `watts`
+    /// were measured.
+    fn convert_strava_laps(raw: Option<&[StravaLap]>, watts: WattsSource) -> Option<Vec<Lap>> {
         let slice = raw?;
         let converted: Vec<Lap> = slice
             .iter()
@@ -552,7 +560,7 @@ impl StravaProvider {
                     average_heart_rate: l.average_heartrate.map(f32_to_u32),
                     max_heart_rate: l.max_heartrate.map(f32_to_u32),
                     average_cadence: l.average_cadence.map(f32_to_u32),
-                    average_power: l.average_watts.map(f32_to_u32),
+                    average_power: watts.whole(l.average_watts),
                 })
             })
             .collect();
@@ -1118,6 +1126,9 @@ fn strava_utc_offset(seconds: f64) -> Option<i32> {
 
 /// The field dictionary guard for this mapper.
 mod field_guard;
+
+/// Whether Strava measured an activity's watts or estimated them.
+mod power_source;
 
 /// Segment efforts: the detail read's, and one segment's listed.
 mod segments;

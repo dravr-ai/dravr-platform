@@ -214,6 +214,25 @@ pub fn format_activities_as_list<S: BuildHasher>(
             }
             (None, None) => {}
         }
+        // Power beside heart rate: the average and the normalized power, each
+        // only when the activity has it. This line is the one copy of a row's
+        // figures that the tool loop, the pre-loaded window and the athlete
+        // all read, so a power figure absent here reached the coach from no
+        // activity read (carnet#2092). A 0 W reading is no power meter.
+        let average_power = activity.average_power().filter(|watts| *watts > 0);
+        let normalized_power = activity.normalized_power().filter(|watts| *watts > 0);
+        match (average_power, normalized_power) {
+            (Some(avg), Some(np)) => {
+                let _ = write!(extras, " - {avg} W avg, NP {np} W");
+            }
+            (Some(avg), None) => {
+                let _ = write!(extras, " - {avg} W avg");
+            }
+            (None, Some(np)) => {
+                let _ = write!(extras, " - NP {np} W");
+            }
+            (None, None) => {}
+        }
         if let Some(elevation) = activity.elevation_gain() {
             // Round to whole meters — the agent reasoning doesn't need
             // decimals and the Strava field comes as Option<f32> which
@@ -478,6 +497,72 @@ mod tests {
             "a row naming no device carries nothing: {rendered}"
         );
         assert_eq!(rendered.matches("Garmin").count(), 0, "{rendered}");
+    }
+
+    /// The rendered row of one ride carrying `average` and `normalized` watts.
+    fn power_row(average: Option<u32>, normalized: Option<u32>) -> String {
+        let ride = ActivityBuilder::new(
+            "p",
+            "Seuil",
+            SportType::Ride,
+            Timestamp::parse_from_rfc3339("2026-12-12T15:00:00Z").unwrap(),
+            5_400,
+            "strava",
+        )
+        .average_heart_rate(152)
+        .max_heart_rate(174)
+        .elevation_gain(410.0)
+        .average_power_opt(average)
+        .normalized_power_opt(normalized)
+        .build();
+        let rendered = format_activities_as_list(
+            &[ride],
+            &HashMap::new(),
+            None,
+            "fr",
+            Some("America/Toronto"),
+            Timestamp::parse_from_rfc3339("2026-12-13T12:00:00Z").unwrap(),
+        );
+        rendered
+            .lines()
+            .find(|line| line.starts_with("1. "))
+            .unwrap_or_else(|| panic!("bug: no activity row: {rendered}"))
+            .to_owned()
+    }
+
+    #[test]
+    fn a_ride_with_power_names_its_average_and_np_beside_its_heart_rate() {
+        let row = power_row(Some(201), Some(226));
+        assert!(
+            row.ends_with(" - HR 152/174 - 201 W avg, NP 226 W - +410m"),
+            "bug: the row does not carry its power: {row}"
+        );
+    }
+
+    #[test]
+    fn a_ride_with_one_power_figure_names_only_that_one() {
+        let average_only = power_row(Some(201), None);
+        assert!(
+            average_only.contains(" - 201 W avg - +410m") && !average_only.contains("NP"),
+            "bug: an average with no NP prints the average alone: {average_only}"
+        );
+        let np_only = power_row(None, Some(226));
+        assert!(
+            np_only.contains(" - HR 152/174 - NP 226 W - +410m") && !np_only.contains("avg"),
+            "bug: an NP with no average prints the NP alone: {np_only}"
+        );
+    }
+
+    #[test]
+    fn a_ride_without_power_carries_no_watts() {
+        for (average, normalized) in [(None, None), (Some(0), Some(0))] {
+            let row = power_row(average, normalized);
+            assert!(
+                row.ends_with(" - HR 152/174 - +410m"),
+                "bug: a ride without a power meter shows watts: {row}"
+            );
+            assert!(!row.contains(" W"), "bug: {row}");
+        }
     }
 
     #[test]

@@ -90,6 +90,10 @@ pub struct StravaActivityResponse {
     /// reports it only for rides recorded with a power meter; rides whose
     /// watts it estimated from speed and grade omit the field.
     pub(crate) weighted_average_watts: Option<f32>,
+    /// Whether a power meter measured the watts. `false` marks watts Strava
+    /// estimated from speed, grade and the athlete's weight on a ride
+    /// recorded without one; absent on an activity that carries no watts.
+    pub(crate) device_watts: Option<bool>,
     pub(crate) suffer_score: Option<f32>,
     /// Strava's workout tag: for runs 0 default, 1 race, 2 long run,
     /// 3 workout; for rides 10 default, 11 race, 12 workout.
