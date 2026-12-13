@@ -33,7 +33,7 @@ use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
 use std::sync::Arc;
 
-use dravr_tronc::dates::Timestamp;
+use dravr_tronc::dates::{CivilDate, Timestamp};
 use uuid::Uuid;
 
 use common::{create_test_server_resources_with_chat_provider, create_test_user_with_plan};
@@ -53,7 +53,8 @@ use pierre_chat_pipeline::{
 use pierre_contremaitre::messaging_strings::KEY_TURN_LANGUAGE;
 use pierre_core::models::agents::{AgentCategory, CreateAgentRequest};
 use pierre_core::models::{
-    ConversationTurnId, CoverageTarget, GuidedFlow, OnboardingState, TenantId,
+    ConversationTurnId, CoverageTarget, GuidedFlow, OnboardingState, SportType, TenantId,
+    UserPhysiologicalProfile,
 };
 use pierre_core::prompt_fingerprint::{extract_canary_marker, inject_canary_marker};
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -915,4 +916,41 @@ async fn the_tool_index_names_exactly_what_the_chat_surface_serves() {
          from that one set — so none of {visible_only:?} is advertised"
     );
     sole_offset(&prompt, "## Your tools", "the tool index");
+}
+
+/// The FTP the athlete saved reaches the prompt as an anchor of the athlete
+/// context, with its source and day, above the turn's task (carnet#2094).
+///
+/// Live 2026-12-12 the agent told an athlete twice that it had no FTP for
+/// him, while the 250 W he had saved with `set_physiology` on 2026-11-29 was
+/// loaded on every turn and dropped before the prompt was built.
+#[tokio::test]
+async fn a_saved_ftp_reaches_the_athlete_context_above_the_turns_task() {
+    let fx = setup("wire-physiology@test.com").await;
+    let mut profile = UserPhysiologicalProfile::new(fx.user_id, SportType::Ride);
+    profile.ftp_watts = Some(250);
+    profile.threshold_stated_on.ftp_watts = Some(CivilDate::from_ymd(2026, 11, 29).unwrap());
+    fx.resources
+        .common
+        .repos
+        .user_physiological_profile
+        .upsert_user_physiological_profile(fx.tenant_id, fx.user_id, &profile)
+        .await
+        .unwrap();
+    let conv = fx.conversation(None).await;
+
+    let prompt = fx.turn(&conv, OPENER, "fr").await;
+
+    let section = sole_offset(&prompt, "## Physiology anchors", "the physiology section");
+    let ftp = sole_offset(
+        &prompt,
+        "source=\"athlete\">FTP 250 W, the athlete's own value, stated 2026-11-29</user_fact>",
+        "the saved FTP, fenced with its source and day",
+    );
+    let task = sole_offset(&prompt, ORDINARY_MARKER, "the turn's task");
+    assert!(
+        section < ftp && ftp < task,
+        "the saved FTP must sit in the physiology section, above the turn's task that \
+         points the agent at it"
+    );
 }

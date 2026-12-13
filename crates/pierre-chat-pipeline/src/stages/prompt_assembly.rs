@@ -151,6 +151,11 @@ context, not a competing identity.";
 /// Carries no length or format rule either: those belong to the Stage 7g
 /// channel constraints, so this block cannot contradict them.
 ///
+/// The first line names the physiology anchors the athlete context carries
+/// (Stage 7e). Live 2026-12-12 the agent told an athlete twice it had no FTP
+/// for him, while the 250 W he had saved two weeks earlier was loaded on
+/// every turn and dropped before the prompt (carnet#2094).
+///
 /// ## Why it names one tool
 ///
 /// Every other line here is about reading. The physiology line is the only
@@ -174,7 +179,8 @@ context, not a competing identity.";
 /// testable without standing up the full async assembly stage — the same
 /// reason [`close_with_identity_anchor`] is public.
 pub const TURN_DIRECTIVE: &str = "\n\n# This turn\n\
-     Answer the athlete's question using their history and the facts above.\n\
+     Answer the athlete's question using their history and the facts above, including any \
+     physiology anchors saved on their profile.\n\
      Ground every recommendation in something specific you know about them — their volume, \
      their injury history, their event, or what they told you earlier in this conversation.\n\
      If you need data you do not have, call one tool and then answer.\n\
