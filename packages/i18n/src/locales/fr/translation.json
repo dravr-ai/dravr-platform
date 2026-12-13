@@ -5025,6 +5025,10 @@
     },
     "announcement": {
       "workout_credit": "Du nouveau : les séances que je mets sur ton calendrier intervals.icu ont maintenant un titre court qui se termine par « · Dravr », comme « Endurance 2h Z2 · Dravr ». Quand tu en fais une sur Zwift, c’est ce titre que Strava affiche. Tous les détails de la séance restent dans sa description. Si tu préfères ne pas créditer Dravr, désactive « Créditer Dravr sur mes séances » dans Réglages, sous Sources de données."
+    },
+    "cohort": {
+      "ending": "Petit rappel : ton accès à l’alpha Dravr se termine le {0}. D’ici là, mes réponses n’ont pas de plafond mensuel, dans les limites d’un usage raisonnable. Ensuite, les limites habituelles de ton forfait s’appliquent et, si tu t’abonnes, l’offre fondatrice des testeurs alpha s’applique au paiement, sans code à saisir.",
+      "window_ending": "Petit rappel : l’offre fondatrice des testeurs alpha se termine le {0}. Abonne-toi avant cette date et elle s’applique au paiement, sans code à saisir."
     }
   },
   "privately": {
@@ -6816,5 +6820,11 @@
     "unsupported": "Ce navigateur ne prend pas en charge les clés d’accès. Ouvre Dravr dans un navigateur à jour sur ton téléphone ou ton ordinateur.",
     "accountBlocked": "Ton compte ne peut pas approuver de demandes pour l’instant.",
     "failed": "Ça n’a pas fonctionné. Réessaie."
+  },
+  "cohort": {
+    "banner": {
+      "body": "Mes réponses n’ont pas de plafond mensuel jusqu’au {{date}}, dans les limites d’un usage raisonnable. Si tu t’abonnes ensuite, l’offre fondatrice des testeurs alpha s’applique au paiement.",
+      "title": "Tu fais partie de l’alpha Dravr"
+    }
   }
 }

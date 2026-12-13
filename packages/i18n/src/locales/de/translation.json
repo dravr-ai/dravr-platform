@@ -5025,6 +5025,10 @@
     },
     "announcement": {
       "workout_credit": "Neu: Workouts, die ich in deinen intervals.icu-Kalender eintrage, haben jetzt einen kurzen Titel, der auf „· Dravr“ endet, etwa „Grundlage 2h Z2 · Dravr“. Wenn du eines auf Zwift fährst, zeigt Strava genau diesen Titel. Alle Details der Einheit bleiben in der Beschreibung des Workouts. Wenn du Dravr lieber nicht nennen willst, schalte „Dravr in meinen Workouts nennen“ in den Einstellungen unter Datenquellen aus."
+    },
+    "cohort": {
+      "ending": "Zur Erinnerung: Dein Zugang zur Dravr-Alpha endet am {0}. Bis dahin haben meine Antworten keine monatliche Obergrenze, im Rahmen einer fairen Nutzung. Danach gelten die üblichen Grenzen deines Tarifs, und wenn du ein Abo abschließt, wird das Gründerangebot für Alpha-Tester beim Bezahlen angewendet, ohne Code.",
+      "window_ending": "Zur Erinnerung: Das Gründerangebot für Alpha-Tester endet am {0}. Schließ vorher ein Abo ab, dann wird es beim Bezahlen angewendet, ohne Code."
     }
   },
   "privately": {
@@ -6816,5 +6820,11 @@
     "unsupported": "Dieser Browser kann keine Passkeys verwenden. Öffne Dravr in einem aktuellen Browser auf deinem Telefon oder Computer.",
     "accountBlocked": "Dein Konto kann gerade keine Anfragen genehmigen.",
     "failed": "Das hat nicht geklappt. Versuche es erneut."
+  },
+  "cohort": {
+    "banner": {
+      "body": "Meine Antworten haben bis zum {{date}} keine monatliche Obergrenze, im Rahmen einer fairen Nutzung. Wenn du danach ein Abo abschließt, wird das Gründerangebot für Alpha-Tester beim Bezahlen angewendet.",
+      "title": "Du bist in der Dravr-Alpha"
+    }
   }
 }

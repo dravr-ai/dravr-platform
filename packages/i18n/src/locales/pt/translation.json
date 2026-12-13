@@ -5025,6 +5025,10 @@
     },
     "announcement": {
       "workout_credit": "Novidade: os treinos que ponho no teu calendário do intervals.icu têm agora um título curto que termina em «· Dravr», como «Resistência 2h Z2 · Dravr». Quando fazes um no Zwift, é esse o título que o Strava mostra. Todos os detalhes da sessão ficam na descrição do treino. Se preferires não mencionar a Dravr, desativa «Mencionar a Dravr nos meus treinos» em Definições, em Fontes de dados."
+    },
+    "cohort": {
+      "ending": "Um lembrete: o teu acesso à alfa do Dravr termina a {0}. Até lá, as minhas respostas não têm limite mensal, dentro de uma utilização razoável. Depois disso aplicam-se os limites habituais do teu plano e, se subscreveres, a oferta fundadora para quem testa a alfa é aplicada no pagamento, sem código para introduzir.",
+      "window_ending": "Um lembrete: a oferta fundadora para quem testa a alfa termina a {0}. Subscreve antes disso e ela é aplicada no pagamento, sem código para introduzir."
     }
   },
   "privately": {
@@ -6816,5 +6820,11 @@
     "unsupported": "Este navegador não consegue usar chaves de acesso. Abre o Dravr num navegador atualizado no teu telemóvel ou computador.",
     "accountBlocked": "A tua conta não pode aprovar pedidos neste momento.",
     "failed": "Não funcionou. Tenta de novo."
+  },
+  "cohort": {
+    "banner": {
+      "body": "As minhas respostas não têm limite mensal até {{date}}, dentro de uma utilização razoável. Se subscreveres depois disso, a oferta fundadora para quem testa a alfa é aplicada no pagamento.",
+      "title": "Fazes parte da alfa do Dravr"
+    }
   }
 }
