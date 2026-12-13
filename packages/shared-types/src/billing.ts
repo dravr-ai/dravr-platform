@@ -80,7 +80,6 @@ export interface PlanView {
   unlimited: boolean;
   daily_messages: number;
   daily_tokens: number;
-  monthly_tokens: number;
   max_active_agents: number;
   daily_tool_calls: number;
   /** Monthly USD included before metered overage; `null` for a tier without overage. */

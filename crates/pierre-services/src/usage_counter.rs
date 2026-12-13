@@ -423,7 +423,6 @@ pub fn default_limit(counter_type: &str, tier: &UserTier) -> i64 {
         "daily_messages" => q.daily_messages,
         "daily_tokens" => q.daily_tokens,
         "weekly_tokens" => q.weekly_tokens,
-        "monthly_tokens" => q.monthly_tokens,
         "daily_tool_calls" => q.daily_tool_calls,
         "weekly_tool_calls" => q.weekly_tool_calls,
         "daily_conversations" => q.max_conversations_per_day,

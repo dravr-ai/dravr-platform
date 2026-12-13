@@ -35,7 +35,7 @@ use async_trait::async_trait;
 use common::{create_test_server_resources, create_test_user, create_test_user_with_plan};
 use embacle_tool_host::ToolSurface;
 use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
-use pierre_chat_pipeline::ToolSessionTurn;
+use pierre_chat_pipeline::{ToolSessionTurn, TurnOrigin};
 use pierre_core::models::{ConversationTurnId, TenantId};
 use pierre_core::transport::{Transport, TransportPolicy};
 use pierre_mcp_server::mcp::resources::tool_surface::{HostedToolBridge, TurnToolSurface};
@@ -129,6 +129,7 @@ async fn surface_in(
                 switched_off: &SwitchedOff::default(),
                 grant: &OAuthScope::self_grant(),
                 role,
+                origin: TurnOrigin::Athlete,
             },
             ToolLoading::AllLoaded,
         ))
@@ -330,6 +331,7 @@ async fn the_athlete_thread_of_a_turn_with_a_writer_lists_the_coachs_own_tools()
                 switched_off: &switched_off,
                 grant: &grant,
                 role,
+                origin: TurnOrigin::Athlete,
             },
             ToolLoading::AllLoaded,
         )
@@ -537,6 +539,7 @@ async fn the_loopback_reads_the_room_under_the_conversations_own_tenant() {
                         switched_off: &SwitchedOff::default(),
                         grant: &OAuthScope::self_grant(),
                         role,
+                        origin: TurnOrigin::Athlete,
                     },
                     ToolLoading::AllLoaded,
                 ))

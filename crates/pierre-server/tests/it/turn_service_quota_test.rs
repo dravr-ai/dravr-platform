@@ -43,8 +43,8 @@ mod turn_service_quota_tests {
     };
     use pierre_core::errors::AppError;
     use pierre_core::llm::{
-        ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, StreamChunk,
-        TokenUsage,
+        ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, MessageRole,
+        StreamChunk, TokenUsage,
     };
     use pierre_core::models::ConnectionType;
     use pierre_core::models::{ConversationTurnId, Tenant, TenantId, User, UserStatus};
@@ -66,9 +66,16 @@ mod turn_service_quota_tests {
     use tokio::time::sleep;
     use uuid::Uuid;
 
+    /// The words that mark an athlete's follow-up question, the one a
+    /// [`CountingMockProvider::follow_up`] usage answers.
+    const FOLLOW_UP: &str = "Et pour demain";
+
     /// Deterministic agent: one short reply, the given token counts, no tools.
     struct CountingMockProvider {
         usage: TokenUsage,
+        /// The counts reported instead once the athlete has asked the
+        /// [`FOLLOW_UP`] question.
+        follow_up: Option<TokenUsage>,
     }
 
     impl CountingMockProvider {
@@ -77,6 +84,18 @@ mod turn_service_quota_tests {
         fn plain() -> Self {
             Self {
                 usage: TokenUsage::new(25, 15, 40),
+                follow_up: None,
+            }
+        }
+
+        /// The counts this provider reports for `request`.
+        fn usage_for(&self, request: &ChatRequest) -> TokenUsage {
+            let asks_follow_up = request.messages.iter().any(|message| {
+                message.role == MessageRole::User && message.content.contains(FOLLOW_UP)
+            });
+            match &self.follow_up {
+                Some(usage) if asks_follow_up => usage.clone(),
+                _ => self.usage.clone(),
             }
         }
     }
@@ -99,12 +118,12 @@ mod turn_service_quota_tests {
             &[]
         }
 
-        async fn complete(&self, _request: &ChatRequest) -> Result<ChatResponse, AppError> {
+        async fn complete(&self, request: &ChatRequest) -> Result<ChatResponse, AppError> {
             Ok(ChatResponse {
                 replay_blocks: None,
                 content: "Ta semaine est bien dosée: garde le volume et dors davantage.".to_owned(),
                 model: "mock-model".to_owned(),
-                usage: Some(self.usage.clone()),
+                usage: Some(self.usage_for(request)),
                 finish_reason: Some("stop".to_owned()),
                 warnings: None,
                 tool_calls: None,
@@ -364,6 +383,25 @@ mod turn_service_quota_tests {
         provider: CountingMockProvider,
         email: &str,
     ) -> (Arc<ServerContext>, Uuid, TenantId) {
+        let (resources, athlete_id, athlete_tenant, conversation_id) =
+            web_conversation(provider, email).await;
+        serve_turn_in(
+            &resources,
+            athlete_id,
+            athlete_tenant,
+            &conversation_id,
+            "Comment se présente ma semaine d'entraînement?",
+        )
+        .await;
+        (resources, athlete_id, athlete_tenant)
+    }
+
+    /// A server with `provider` as the agent, an athlete, and a web
+    /// conversation of theirs to serve turns in.
+    async fn web_conversation(
+        provider: CountingMockProvider,
+        email: &str,
+    ) -> (Arc<ServerContext>, Uuid, TenantId, String) {
         let resources = create_test_server_resources_with_llm(Arc::new(provider))
             .await
             .unwrap();
@@ -383,7 +421,18 @@ mod turn_service_quota_tests {
             )
             .await
             .unwrap();
+        (resources, athlete_id, athlete_tenant, conversation.id)
+    }
 
+    /// Serve the athlete's `content` as one plain-prose web turn of
+    /// `conversation_id`, through [`pierre_chat_pipeline::execute`].
+    async fn serve_turn_in(
+        resources: &Arc<ServerContext>,
+        athlete_id: Uuid,
+        athlete_tenant: TenantId,
+        conversation_id: &str,
+        content: &str,
+    ) {
         // The same profile the web handler resolves: no transport behind it.
         let profile = SurfaceProfile::resolve(&SurfaceRequest {
             surface: SurfaceId::Web,
@@ -397,11 +446,11 @@ mod turn_service_quota_tests {
             TurnRequest {
                 origin: TurnOrigin::Athlete,
                 input_source: InputSource::Typed,
-                conversation_id: conversation.id.clone(),
+                conversation_id: conversation_id.to_owned(),
                 user_id: athlete_id,
                 conversation_tenant_id: athlete_tenant,
                 tool_tenant_id: athlete_tenant,
-                content: "Comment se présente ma semaine d'entraînement?".to_owned(),
+                content: content.to_owned(),
                 turn_id: ConversationTurnId::new(),
                 ambient_context: None,
                 quote: None,
@@ -431,8 +480,6 @@ mod turn_service_quota_tests {
             envelope.locale, "fr",
             "the turn's own locale rides back out on the envelope"
         );
-
-        (resources, athlete_id, athlete_tenant)
     }
 
     /// A web turn spends the same counter, through the same service.
@@ -469,6 +516,7 @@ mod turn_service_quota_tests {
     async fn web_turn_charges_no_prompt_cache_reads_against_the_token_budget() {
         let provider = CountingMockProvider {
             usage: TokenUsage::new(455_493, 15, 455_508).with_cache(Some(378_608), Some(76_873)),
+            follow_up: None,
         };
         let (resources, athlete_id, athlete_tenant) =
             serve_web_turn(provider, "web-cache-quota-pin@example.com").await;
@@ -482,6 +530,52 @@ mod turn_service_quota_tests {
             counter(&resources, athlete_tenant, athlete_id, "weekly_tokens").await,
             76_885 + 15,
             "the weekly budget is charged the same weighed count"
+        );
+    }
+
+    /// A cache write is charged only beyond the prefix the conversation
+    /// already had cached (carnet#1195). The first turn caches 136,000 tokens
+    /// and pays for the 6,000 it wrote. The follow-up comes after the history
+    /// entry expired: it reads 41,000 (system prompt and tools) and writes
+    /// 95,700 again, of which only the 700 past the earlier prefix are new.
+    #[tokio::test]
+    #[serial]
+    async fn a_cold_rewrite_of_the_cached_history_charges_only_what_is_new() {
+        let provider = CountingMockProvider {
+            usage: TokenUsage::new(136_000, 15, 136_015).with_cache(Some(130_000), Some(6_000)),
+            follow_up: Some(
+                TokenUsage::new(136_700, 15, 136_715).with_cache(Some(41_000), Some(95_700)),
+            ),
+        };
+        let (resources, athlete_id, athlete_tenant, conversation_id) =
+            web_conversation(provider, "web-cache-rewrite-pin@example.com").await;
+
+        serve_turn_in(
+            &resources,
+            athlete_id,
+            athlete_tenant,
+            &conversation_id,
+            "Comment se présente ma semaine d'entraînement?",
+        )
+        .await;
+        assert_eq!(
+            counter(&resources, athlete_tenant, athlete_id, "daily_tokens").await,
+            6_000 + 15,
+            "the first turn's writes are all new content"
+        );
+
+        serve_turn_in(
+            &resources,
+            athlete_id,
+            athlete_tenant,
+            &conversation_id,
+            &format!("{FOLLOW_UP}, je cours ou je me repose?"),
+        )
+        .await;
+        assert_eq!(
+            counter(&resources, athlete_tenant, athlete_id, "daily_tokens").await,
+            6_000 + 15 + 700 + 15,
+            "bug: re-caching the expired history was charged to the athlete"
         );
     }
 }

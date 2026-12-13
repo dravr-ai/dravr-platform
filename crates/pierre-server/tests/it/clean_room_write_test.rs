@@ -1168,6 +1168,7 @@ async fn the_loopback_takes_the_write_through_the_clean_room() {
                     switched_off: &switched_off,
                     grant: &grant,
                     role: CallerRole::default(),
+                    origin: TurnOrigin::Athlete,
                 },
                 ToolLoading::AllLoaded,
             )

@@ -125,7 +125,6 @@ describe('BillingPage', () => {
           unlimited: false,
           daily_messages: 500,
           daily_tokens: 500_000,
-          monthly_tokens: 5_000_000,
           max_active_agents: 10,
           daily_tool_calls: 2_000,
           included_usd: 20,

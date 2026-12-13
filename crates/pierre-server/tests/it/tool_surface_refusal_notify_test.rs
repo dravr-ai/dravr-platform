@@ -39,7 +39,7 @@ use common::{create_test_server_resources, create_test_user};
 use embacle_tool_host::ToolSurface;
 use helpers::notify_capture::{capture_notify, named, only};
 use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
-use pierre_chat_pipeline::ToolSessionTurn;
+use pierre_chat_pipeline::{ToolSessionTurn, TurnOrigin};
 use pierre_core::models::{ConversationTurnId, TenantId};
 use pierre_mcp_server::mcp::resources::tool_surface::HostedToolBridge;
 use pierre_tool_runtime::chat_catalogue::SwitchedOff;
@@ -82,6 +82,7 @@ async fn a_spent_tool_budget_fires_its_own_catalogued_event() {
             switched_off: &SwitchedOff::default(),
             grant: &OAuthScope::self_grant(),
             role: CallerRole::default(),
+            origin: TurnOrigin::Athlete,
         },
         ToolLoading::AllLoaded,
     ));

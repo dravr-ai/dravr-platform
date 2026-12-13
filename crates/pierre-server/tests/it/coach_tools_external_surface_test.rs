@@ -39,7 +39,7 @@ mod coach_tools_external_surface_tests {
     use dravr_tronc::dates::{Elapsed, Timestamp};
     use embacle_tool_host::ToolSurface;
     use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
-    use pierre_chat_pipeline::ToolSessionTurn;
+    use pierre_chat_pipeline::{ToolSessionTurn, TurnOrigin};
     use pierre_core::ai_policy::ProviderTerms;
     use pierre_core::constants::oauth::providers::{INTERVALS_ICU, STRAVA};
     use pierre_core::models::{
@@ -533,6 +533,7 @@ mod coach_tools_external_surface_tests {
                             switched_off: &SwitchedOff::default(),
                             grant: &OAuthScope::self_grant(),
                             role,
+                            origin: TurnOrigin::Athlete,
                         },
                         ToolLoading::AllLoaded,
                     ))
@@ -641,6 +642,7 @@ mod coach_tools_external_surface_tests {
                                 switched_off: &SwitchedOff::default(),
                                 grant: &OAuthScope::self_grant(),
                                 role: coach_role,
+                                origin: TurnOrigin::Athlete,
                             },
                             ToolLoading::AllLoaded,
                         ))
@@ -1152,6 +1154,7 @@ mod coach_tools_external_surface_tests {
                             switched_off: &SwitchedOff::default(),
                             grant: &OAuthScope::self_grant(),
                             role,
+                            origin: TurnOrigin::Athlete,
                         },
                         ToolLoading::AllLoaded,
                     ));

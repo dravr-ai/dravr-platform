@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use pierre_core::errors::AppError;
 use pierre_core::tokens::join_prompt_text;
-use pierre_llm::call_record::{emit_call_record_with_text, CallRecordInputs};
+use pierre_llm::call_record::{emit_failed_call_record, CallRecordInputs};
 use pierre_llm::served_tier::observe_served_tier;
 use pierre_llm::{ChatMessage, ChatRequest, ChatResponse, McpServerConfig};
 use tracing::info;
@@ -115,9 +115,10 @@ pub(crate) async fn completion_call(
         }
         Err(e) => {
             // The prompt reached the provider before it failed, so the
-            // abandoned leg is charged for what it actually sent.
+            // abandoned leg is charged for what it actually sent, unless the
+            // provider refused it outright.
             let prompt_text = join_prompt_text(llm_messages.iter().map(|m| m.content.as_str()));
-            emit_call_record_with_text(
+            emit_failed_call_record(
                 CallRecordInputs {
                     recorder: params.call_recorder.as_ref(),
                     provider: params.provider.name(),
@@ -130,8 +131,8 @@ pub(crate) async fn completion_call(
                     call_sequence: call_seq,
                     tools_called: Vec::new(),
                 },
-                Some(&prompt_text),
-                None,
+                &e,
+                &prompt_text,
             )
             .await;
             Err(e)

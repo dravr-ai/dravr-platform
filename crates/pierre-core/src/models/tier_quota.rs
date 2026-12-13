@@ -17,12 +17,13 @@ pub struct TierQuotaConfig {
     pub daily_messages: i64,
     /// Daily cap on billable LLM tokens: fresh prompt + cache-write prompt +
     /// completion. Prompt-cache reads are weighted by the chat pipeline's
-    /// `CACHE_READ_QUOTA_WEIGHT_PERCENT`, which is zero (carnet#691).
+    /// `CACHE_READ_QUOTA_WEIGHT_PERCENT`, which is zero (carnet#691), and a
+    /// cache write counts only beyond the prefix the conversation already had
+    /// cached, so re-caching it after an expiry or a failover is free
+    /// (carnet#1195).
     pub daily_tokens: i64,
     /// Weekly cap on billable LLM tokens, counted like `daily_tokens`.
     pub weekly_tokens: i64,
-    /// Monthly cap on billable LLM tokens.
-    pub monthly_tokens: i64,
     /// Cap on new chat conversations created per day.
     pub max_conversations_per_day: i64,
     /// Cap on messages within a single conversation (lifetime).
@@ -62,7 +63,6 @@ pub const STARTER: TierQuotaConfig = TierQuotaConfig {
     daily_messages: 50,
     daily_tokens: 1_000_000,
     weekly_tokens: 4_000_000,
-    monthly_tokens: 16_000_000,
     max_conversations_per_day: 10,
     max_messages_per_conversation: 100,
     max_messages_per_agent_per_day: 25,
@@ -81,7 +81,6 @@ pub const PROFESSIONAL: TierQuotaConfig = TierQuotaConfig {
     daily_messages: 500,
     daily_tokens: 10_000_000,
     weekly_tokens: 50_000_000,
-    monthly_tokens: 200_000_000,
     max_conversations_per_day: 100,
     max_messages_per_conversation: 1_000,
     max_messages_per_agent_per_day: 200,
@@ -101,7 +100,6 @@ pub const ENTERPRISE: TierQuotaConfig = TierQuotaConfig {
     daily_messages: i64::MAX,
     daily_tokens: i64::MAX,
     weekly_tokens: i64::MAX,
-    monthly_tokens: i64::MAX,
     max_conversations_per_day: i64::MAX,
     max_messages_per_conversation: i64::MAX,
     max_messages_per_agent_per_day: i64::MAX,

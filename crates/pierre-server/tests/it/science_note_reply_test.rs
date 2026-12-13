@@ -362,13 +362,13 @@ async fn served_reply_in(
     let ctx = resources.chat_pipeline_context();
     // Tracked the way `turn_service::execute`, the only caller of `run`,
     // tracks every turn.
-    let envelope = ai_scope::serve_over(
+    let envelope = Box::pin(ai_scope::serve_over(
         Transport::WebApp,
         ai_scope::tracking(
             Provenance::new(),
             pierre_chat_pipeline::run(&ctx, input, &profile, &PipelineHooks::none()),
         ),
-    )
+    ))
     .await
     .expect("the turn is served");
 

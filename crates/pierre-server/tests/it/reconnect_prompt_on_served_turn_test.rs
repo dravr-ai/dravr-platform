@@ -113,6 +113,7 @@ pub(crate) fn loop_result(blank: Option<&str>, served: Option<&str>) -> ToolLoop
     ToolLoopResult {
         content: AGENT_ANSWER.to_owned(),
         usage: None,
+        quota_exempt_usage: None,
         finish_reason: None,
         activity_list: None,
         tool_calls_count: 1,
@@ -1536,6 +1537,7 @@ fn envelope_state(result: &ToolLoopResult, recovery: AuthRecovery) -> TurnState 
             activity_list_captured: result.activity_list.is_some(),
             activities_prefetched: false,
             usage: None,
+            quota_exempt_usage: None,
             identity_leak: None,
             provider_warnings: Vec::new(),
         },

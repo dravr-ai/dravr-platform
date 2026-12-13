@@ -23,13 +23,19 @@
 //! 3. **Above the emergency threshold** — sliding-window
 //!    fallback: drop the oldest turns outright. This is the one place there is
 //!    no budget for a summarizer LLM call before the window would overflow, and
-//!    the backstop when summarization can't shrink an over-cap thread.
+//!    the backstop when summarization can't shrink an over-cap thread. When the
+//!    token cliff or a kept-out oldest run (carnet#1158) sends a thread here,
+//!    the cut lands at `PERSISTED_SLIDE_BUDGET_PERCENT` of the warn budget
+//!    and is persisted as an omitted-turns block carrying only
+//!    `OMITTED_TURNS_NOTE`, so later turns load only what follows it instead
+//!    of reloading the dropped rows and sliding again on every turn.
 //!
 //! The service intentionally takes a `&mut Vec<ChatMessage>` rather than
 //! rebuilding the message list from scratch — the caller owns prompt
 //! assembly and the compactor just edits the slice.
 
 use core::iter::once;
+use core::ops::Range;
 use pierre_providers::ai_scope;
 use std::fmt;
 use std::sync::Arc;
@@ -40,6 +46,7 @@ use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::TenantId;
 use pierre_core::narration::scrub_replayed_narration;
 use pierre_core::tokens::estimate_context_tokens;
+use pierre_core::transport::TransportPolicy;
 use pierre_database::repositories::{HarnessMemoryRepository, InsertCompactionBlockParams};
 use pierre_llm::call_record::{complete_recorded, LlmCallRecorder};
 use pierre_llm::stage::LlmStage;
@@ -52,6 +59,29 @@ use pierre_llm::ChatProvider;
 /// Prefix used on compaction summary messages so the UI can render them as
 /// "earlier conversation summary" callouts.
 pub const COMPACTION_MARKER: &str = "[pierre:compaction]\n";
+
+/// The summary an omitted-turns block carries: the cut point an emergency
+/// slide persists over the turns it dropped.
+///
+/// Fixed text and nothing drawn from the rows it covers, so a block over rows
+/// kept out of the agent's memory carries none of their content (carnet#1158)
+/// and names no consent. It replays under [`REPLAYED_SUMMARY_PREFIX`] like any
+/// block, which tells the model earlier turns exist without restating them.
+const OMITTED_TURNS_NOTE: &str = "Earlier turns of this conversation were omitted to keep \
+     it within the context window. Nothing from them is carried here.";
+
+/// Share of the warn budget, in percent, the history keeps after a slide that
+/// persists its cut point.
+///
+/// The budget counts history only. Cutting to the warn budget itself would
+/// leave the system prompt on top of a full warn budget of history, so every
+/// following turn would cross the emergency line, slide again, move the
+/// history start and defeat the provider's prompt cache. At 60% a system
+/// prompt under the remaining 40% of warn lands the next prompt below the
+/// warn line, and the next turns add to a stable history start; the
+/// ~30k-token production system prompt leaves about 84k against the 89.6k
+/// warn line.
+const PERSISTED_SLIDE_BUDGET_PERCENT: u32 = 60;
 
 /// Which bound sent the thread to the sliding-window drop.
 ///
@@ -68,6 +98,20 @@ enum SlideReason {
     SummarizationFailed,
     /// Every row of the oldest run is kept out of summaries (carnet#1158).
     KeptOutOfSummaries,
+}
+
+/// A contiguous run of dropped history rows one omitted-turns block covers.
+struct OmittedRun<'ids> {
+    /// First persisted row id of the run.
+    first_id: &'ids str,
+    /// Last persisted row id of the run.
+    last_id: &'ids str,
+    /// Index in the prompt of the run's first message.
+    start: usize,
+    /// Index in the prompt of the run's last message, inclusive.
+    end: usize,
+    /// Token estimate of the run's messages.
+    original_tokens: u32,
 }
 
 /// Fewest real turns worth summarizing into a block.
@@ -116,13 +160,20 @@ pub enum CompactionOutcome {
         estimated_tokens_before: u32,
         /// Estimated prompt tokens after the oldest turns were dropped.
         estimated_tokens_after: u32,
-        /// Number of messages removed from the head of the non-system slice.
+        /// Number of messages cut from the head of the non-system slice. A
+        /// slide that persists its cut puts one omitted-turns note in place of
+        /// each persisted run and keeps the summaries spliced inside the cut,
+        /// so the prompt can shrink by fewer messages than this.
         dropped: usize,
+        /// The omitted-turns blocks persisted over the dropped rows, one per
+        /// contiguous run of them; empty when the slide persists no cut.
+        omitted: Vec<CompactionBlock>,
     },
 }
 
 impl CompactionOutcome {
-    /// Returns the compaction block if the outcome persisted one.
+    /// Returns the summary block if the outcome persisted one. A slide's
+    /// omitted-turns blocks are in [`Self::SlidingWindow`]'s `omitted`.
     #[must_use]
     pub fn block(&self) -> Option<&CompactionBlock> {
         match self {
@@ -212,9 +263,9 @@ impl ConversationCompactor {
             self.config.warn_tokens(),
             self.config.emergency_tokens(),
         ) {
-            CompactionAction::Slide => {
-                Ok(self.run_emergency_sliding(ctx.llm_messages, before, SlideReason::TokenCliff))
-            }
+            CompactionAction::Slide => Ok(self
+                .slide_and_mark(&mut ctx, before, SlideReason::TokenCliff)
+                .await),
             CompactionAction::NoOp => Ok(CompactionOutcome::NoOp {
                 estimated_tokens: before,
             }),
@@ -258,7 +309,8 @@ impl ConversationCompactor {
     fn log_slide(&self, llm_messages: &[ChatMessage], before: u32, reason: SlideReason) {
         let message = match reason {
             SlideReason::TokenCliff => {
-                "Conversation above the emergency token threshold — sliding window fallback"
+                "Conversation above the emergency token threshold — sliding window fallback; \
+                 the dropped turns are persisted as omitted"
             }
             SlideReason::MessageCapBackstop => {
                 "Over the message cap and nothing could be summarized — sliding window \
@@ -268,8 +320,8 @@ impl ConversationCompactor {
                 "Summarization did not produce a usable block — sliding window fallback"
             }
             SlideReason::KeptOutOfSummaries => {
-                "The oldest turns are kept out of summaries — sliding window; history is \
-                 dropped without a compaction block"
+                "The oldest turns are kept out of summaries — sliding window; the dropped \
+                 turns are persisted as omitted"
             }
         };
         let non_system = non_system_count(llm_messages);
@@ -307,6 +359,82 @@ impl ConversationCompactor {
             estimated_tokens_before: before,
             estimated_tokens_after: after,
             dropped,
+            omitted: Vec::new(),
+        }
+    }
+
+    /// Sliding window that persists its cut point: the token cliff and a
+    /// kept-out oldest run (carnet#1158).
+    ///
+    /// Both recur on every later turn unless the dropped rows stay dropped. A
+    /// failed summary may succeed next turn, and the message-cap backstop
+    /// found nothing to summarize, so those two slide through
+    /// [`Self::run_emergency_sliding`] and leave the rows for a later summary.
+    ///
+    /// Cuts to [`PERSISTED_SLIDE_BUDGET_PERCENT`] of the warn budget, then
+    /// writes one omitted-turns block per contiguous run of dropped history
+    /// rows. A run stops at a spliced summary (a `None` source id): a block
+    /// spanning an earlier block's rows would overlap it, and the read side
+    /// keeps the earlier block and skips the overlapping one, which would leave
+    /// the dropped rows to reload on the next turn.
+    ///
+    /// The block is written only when `source_ids` is index-aligned with the
+    /// messages, as [`Self::plan_summary`] requires; otherwise the turn still
+    /// slides and nothing is anchored. A write failure is logged and the turn
+    /// keeps its slide: the next turn then reloads the rows and slides again.
+    ///
+    /// This turn's prompt then reads as the next turn's will: each persisted
+    /// run gives way to its omitted-turns note, rendered as the replay renders
+    /// a block, and a summary spliced inside the cut stays in place, since the
+    /// next turn splices it again. The prompt prefix therefore does not change
+    /// between this turn and the next, and the model is told on this turn too
+    /// that earlier turns were omitted.
+    async fn slide_and_mark<R: HarnessMemoryRepository + ?Sized>(
+        &self,
+        ctx: &mut CompactionContext<'_, R>,
+        before: u32,
+        reason: SlideReason,
+    ) -> CompactionOutcome {
+        self.log_slide(ctx.llm_messages, before, reason);
+        let budget = persisted_slide_budget(&self.config);
+        let system_count = leading_system_count(ctx.llm_messages);
+        let dropped = slide_drop_count(ctx.llm_messages, &self.config, budget);
+        let source_ids: &[Option<String>] = ctx.source_ids;
+        let aligned = source_ids.len() == ctx.llm_messages.len();
+        let cut = system_count..system_count + dropped;
+        let runs = if aligned {
+            omitted_runs(source_ids, ctx.llm_messages, cut.clone())
+        } else {
+            if dropped > 0 {
+                warn!(
+                    source_ids = source_ids.len(),
+                    messages = ctx.llm_messages.len(),
+                    "Source ids out of step with the prompt — sliding without persisting the cut"
+                );
+            }
+            Vec::new()
+        };
+        let persisted = persist_omitted(ctx, &runs).await;
+        let replacement = if aligned {
+            persisted_cut_replacement(ctx, cut.clone(), &runs, &persisted)
+        } else {
+            Vec::new()
+        };
+        ctx.llm_messages.splice(cut, replacement);
+        let omitted: Vec<CompactionBlock> = persisted.into_iter().flatten().collect();
+        let after = estimate_messages_tokens(ctx.llm_messages);
+        info!(
+            tokens_before = before,
+            tokens_after = after,
+            dropped,
+            omitted_blocks = omitted.len(),
+            "Sliding window cut persisted as omitted turns"
+        );
+        CompactionOutcome::SlidingWindow {
+            estimated_tokens_before: before,
+            estimated_tokens_after: after,
+            dropped,
+            omitted,
         }
     }
 
@@ -323,13 +451,12 @@ impl ConversationCompactor {
             });
         };
         // Every row of the range is kept out of summaries (carnet#1158):
-        // there is nothing to summarize, and the rows are dropped instead.
+        // there is nothing to summarize, and the rows are dropped instead,
+        // the cut persisted so the next turn does not reload them.
         if plan.combined.is_empty() {
-            return Ok(self.run_emergency_sliding(
-                ctx.llm_messages,
-                before,
-                SlideReason::KeptOutOfSummaries,
-            ));
+            return Ok(self
+                .slide_and_mark(ctx, before, SlideReason::KeptOutOfSummaries)
+                .await);
         }
 
         let summary = match summarize_turns(ctx, &plan.combined).await {
@@ -599,10 +726,23 @@ pub const fn decide_action(
 /// preserved and excluded from the message cap). Exposed for integration tests.
 #[must_use]
 pub fn non_system_count(messages: &[ChatMessage]) -> usize {
-    let system_count = messages
+    messages
+        .len()
+        .saturating_sub(leading_system_count(messages))
+}
+
+/// 1 when `messages` opens on the system prompt, else 0.
+fn leading_system_count(messages: &[ChatMessage]) -> usize {
+    messages
         .first()
-        .map_or(0, |m| usize::from(matches!(m.role, MessageRole::System)));
-    messages.len().saturating_sub(system_count)
+        .map_or(0, |m| usize::from(matches!(m.role, MessageRole::System)))
+}
+
+/// The history token budget a slide that persists its cut keeps:
+/// [`PERSISTED_SLIDE_BUDGET_PERCENT`] of the warn budget.
+fn persisted_slide_budget(config: &CompactionConfig) -> u32 {
+    let warn = config.warn_tokens();
+    u32::try_from(u64::from(warn) * u64::from(PERSISTED_SLIDE_BUDGET_PERCENT) / 100).unwrap_or(warn)
 }
 
 /// Drop the oldest non-system turns until the prompt fits within both the
@@ -619,13 +759,23 @@ pub fn sliding_window_to_fit(
     llm_messages: &mut Vec<ChatMessage>,
     config: &CompactionConfig,
 ) -> usize {
-    let system_count = llm_messages
-        .first()
-        .map_or(0, |m| usize::from(matches!(m.role, MessageRole::System)));
+    let system_count = leading_system_count(llm_messages);
+    let dropped = slide_drop_count(llm_messages, config, config.warn_tokens());
+    llm_messages.drain(system_count..system_count + dropped);
+    dropped
+}
+
+/// How many of the oldest non-system messages a slide to `token_budget` (and
+/// the message cap) drops, by the rules [`sliding_window_to_fit`] documents.
+fn slide_drop_count(
+    llm_messages: &[ChatMessage],
+    config: &CompactionConfig,
+    token_budget: u32,
+) -> usize {
+    let system_count = leading_system_count(llm_messages);
     let total = llm_messages.len();
     let non_system = total.saturating_sub(system_count);
     let min_keep = non_system.min(2);
-    let token_budget = config.warn_tokens();
     let msg_cap = config.max_messages.max(min_keep);
 
     let mut kept = 0usize;
@@ -650,12 +800,141 @@ pub fn sliding_window_to_fit(
     }
 
     let max_droppable = non_system.saturating_sub(min_keep);
-    let dropped = fit_dropped.max(config.sliding_drop_n).min(max_droppable);
-    if dropped == 0 {
-        return 0;
+    fit_dropped.max(config.sliding_drop_n).min(max_droppable)
+}
+
+/// The contiguous runs of persisted history rows among `messages[range]`,
+/// split at every non-history entry (a `None` source id: the system prompt or
+/// a spliced summary). `source_ids` is index-aligned with `messages`.
+fn omitted_runs<'a>(
+    source_ids: &'a [Option<String>],
+    messages: &[ChatMessage],
+    range: Range<usize>,
+) -> Vec<OmittedRun<'a>> {
+    let mut runs = Vec::new();
+    let mut current: Option<OmittedRun<'a>> = None;
+    let first = range.start;
+    let ids_with_messages = source_ids[range.clone()].iter().zip(&messages[range]);
+    for (offset, (id, message)) in ids_with_messages.enumerate() {
+        let index = first + offset;
+        let Some(id) = id.as_deref() else {
+            runs.extend(current.take());
+            continue;
+        };
+        let run = current.get_or_insert(OmittedRun {
+            first_id: id,
+            last_id: id,
+            start: index,
+            end: index,
+            original_tokens: 0,
+        });
+        run.last_id = id;
+        run.end = index;
+        run.original_tokens = run
+            .original_tokens
+            .saturating_add(estimate_context_tokens(&message.content));
     }
-    llm_messages.drain(system_count..system_count + dropped);
-    dropped
+    runs.extend(current);
+    runs
+}
+
+/// What `ctx.llm_messages[cut]` becomes once `runs` were persisted as
+/// `persisted` (index-aligned with `runs`): each persisted run gives way to the
+/// omitted-turns note, rendered as the replay renders a block.
+fn persisted_cut_replacement<R: HarnessMemoryRepository + ?Sized>(
+    ctx: &CompactionContext<'_, R>,
+    cut: Range<usize>,
+    runs: &[OmittedRun<'_>],
+    persisted: &[Option<CompactionBlock>],
+) -> Vec<ChatMessage> {
+    let persisted_runs: Vec<(usize, usize)> = runs
+        .iter()
+        .zip(persisted)
+        .filter(|(_, block)| block.is_some())
+        .map(|(run, _)| (run.start, run.end))
+        .collect();
+    let note = (ctx.summary_for_prompt)(OMITTED_TURNS_NOTE);
+    let marker =
+        (!note.is_empty()).then(|| ChatMessage::user(format!("{REPLAYED_SUMMARY_PREFIX}{note}")));
+    cut_replacement(
+        ctx.llm_messages,
+        ctx.source_ids,
+        cut,
+        &persisted_runs,
+        marker.as_ref(),
+    )
+}
+
+/// What a persisted cut leaves in place of `llm_messages[cut]`, as the next
+/// turn's replay will read it: `marker` once in place of each `persisted_runs` entry
+/// (inclusive prompt indices), every spliced summary inside the cut (a `None`
+/// source id) kept, and every other row dropped.
+fn cut_replacement(
+    llm_messages: &[ChatMessage],
+    source_ids: &[Option<String>],
+    cut: Range<usize>,
+    persisted_runs: &[(usize, usize)],
+    marker: Option<&ChatMessage>,
+) -> Vec<ChatMessage> {
+    let mut kept = Vec::new();
+    for index in cut {
+        let run = persisted_runs
+            .iter()
+            .find(|&&(first, last)| first <= index && index <= last);
+        match run {
+            Some(&(first, _)) if index == first => kept.extend(marker.cloned()),
+            Some(_) => {}
+            None => {
+                if source_ids.get(index).is_some_and(Option::is_none) {
+                    kept.extend(llm_messages.get(index).cloned());
+                }
+            }
+        }
+    }
+    kept
+}
+
+/// Persist one omitted-turns block per run, index-aligned with `runs`; a
+/// failed write is logged and left `None` (see
+/// [`ConversationCompactor::slide_and_mark`]).
+///
+/// The block carries [`OMITTED_TURNS_NOTE`] and nothing from its rows, so it
+/// names no consent source (carnet#1157, #1158) and may go over any transport.
+async fn persist_omitted<R: HarnessMemoryRepository + ?Sized>(
+    ctx: &CompactionContext<'_, R>,
+    runs: &[OmittedRun<'_>],
+) -> Vec<Option<CompactionBlock>> {
+    let summary_tokens =
+        i32::try_from(estimate_context_tokens(OMITTED_TURNS_NOTE)).unwrap_or(i32::MAX);
+    let mut blocks = Vec::with_capacity(runs.len());
+    for run in runs {
+        let inserted = ctx
+            .repo
+            .insert_compaction_block(&InsertCompactionBlockParams {
+                tenant_id: ctx.tenant_id,
+                conversation_id: ctx.conversation_id,
+                summary: OMITTED_TURNS_NOTE,
+                summary_tokens,
+                original_tokens: i32::try_from(run.original_tokens).unwrap_or(i32::MAX),
+                first_message_id: run.first_id,
+                last_message_id: run.last_id,
+                transport_policy: TransportPolicy::AnyTransport,
+                about_user_id: None,
+                ai_consent_sources: &[],
+            })
+            .await;
+        match inserted {
+            Ok(block) => blocks.push(Some(block)),
+            Err(e) => {
+                warn!(
+                    error = %e,
+                    "Could not persist the omitted-turns block; the next turn reloads those rows"
+                );
+                blocks.push(None);
+            }
+        }
+    }
+    blocks
 }
 
 /// Everything the compactor needs per call.

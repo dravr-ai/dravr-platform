@@ -149,7 +149,7 @@ describe('plan rows, quota counters and statuses', () => {
   it('reads a value the tables do not know as the spaced slug, and an inherited name as unknown', () => {
     const t = (key: string): string => `t:${key}`;
     expect(billingLabel('past_due', subscriptionStatusLabelKey, t)).toBe('t:plan.subscriptionStatus.pastDue');
-    expect(billingLabel('monthly_tokens', quotaCounterLabelKey, t)).toBe('monthly tokens');
+    expect(billingLabel('yearly_tokens', quotaCounterLabelKey, t)).toBe('yearly tokens');
     expect(billingLabel('toString', invoiceStatusLabelKey, t)).toBe('toString');
   });
 

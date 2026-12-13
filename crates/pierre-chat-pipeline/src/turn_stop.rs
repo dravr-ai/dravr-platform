@@ -62,6 +62,7 @@ use pierre_core::uuid_utils::parse_uuid;
 use pierre_database::database::{ConversationRecord, MessageRecord};
 use pierre_database::repositories::ChatRepository;
 use pierre_llm::TokenUsage;
+use pierre_services::llm_usage_recorder::ESTIMATED_CALL_TYPE_SUFFIX;
 use pierre_tool_runtime::envelope_notices::{merge_notice_days, NoticeDay};
 use pierre_tool_runtime::guardian::TurnKey;
 use serde_json::Value;
@@ -72,6 +73,7 @@ use tracing::{debug, info, warn};
 
 use crate::envelope::{build_envelope, QuotaState, TurnEnvelope, TurnState, TurnTelemetry};
 use crate::hooks::PipelineHooks;
+use crate::recorders::{CAPABILITY_REASK_CALL_TYPE, CAPABILITY_RETRY_CALL_TYPE};
 use crate::stages::envelope_notice::{notice_reader, stop_notice_blocks};
 use crate::stages::units::reader_units;
 use crate::supervised::{spawn_supervised, TaskOwner};
@@ -612,6 +614,7 @@ async fn stopped_envelope(
     );
     let content = notice.content.clone();
     let notice_blocks = stopped_notice_blocks(scope, stop, &conversation, &question, &notice).await;
+    let consumed = consumed_usage(scope).await;
     Ok(build_envelope(
         scope.profile,
         TurnState {
@@ -639,7 +642,8 @@ async fn stopped_envelope(
                 tool_calls_count: 0,
                 activity_list_captured: false,
                 activities_prefetched: false,
-                usage: consumed_usage(scope).await,
+                usage: consumed.usage,
+                quota_exempt_usage: consumed.quota_exempt,
                 identity_leak: None,
                 provider_warnings: Vec::new(),
             },
@@ -806,23 +810,73 @@ impl StopRow {
 ///
 /// Each call writes its own `llm_usage` row as it returns, keyed on the turn,
 /// so the rows on file are exactly what the athlete's stop did not save them.
-/// `None` when no call had finished — the turn service then charges the
-/// question and the notice by estimate, as it does for any reply without a
-/// provider count.
-async fn consumed_usage(scope: &StopScope<'_>) -> Option<TokenUsage> {
-    let calls = scope
+/// Both halves are `None` when no call had finished — the turn service then
+/// charges the question and the notice by estimate, as it does for any reply
+/// without a provider count.
+async fn consumed_usage(scope: &StopScope<'_>) -> ConsumedUsage {
+    match scope
         .ctx
         .repos
         .llm_usage
         .find_llm_usage_by_turn_id(scope.turn_id)
         .await
-        .inspect_err(|e| warn!(error = %e, turn_id = %scope.turn_id, "could not read the stopped turn's usage rows"))
-        .ok()?;
+    {
+        Ok(calls) => ConsumedUsage::of(&calls),
+        Err(e) => {
+            warn!(error = %e, turn_id = %scope.turn_id, "could not read the stopped turn's usage rows");
+            ConsumedUsage::default()
+        }
+    }
+}
+
+/// What a stopped turn's finished calls spent, and the share of it the
+/// athlete's quota does not carry.
+#[derive(Debug, Default)]
+struct ConsumedUsage {
+    /// Every finished call's tokens, summed.
+    usage: Option<TokenUsage>,
+    /// The tokens of the calls the platform made on its own decision — the
+    /// capability re-ask's — which the quota leaves out (carnet#2083), as it
+    /// does on a turn that finished.
+    quota_exempt: Option<TokenUsage>,
+}
+
+impl ConsumedUsage {
+    /// The usage `calls` record, split as the quota reads it.
+    fn of(calls: &[LlmUsageRecord]) -> Self {
+        let all: Vec<&LlmUsageRecord> = calls.iter().collect();
+        let exempt: Vec<&LlmUsageRecord> = calls
+            .iter()
+            .filter(|call| is_quota_exempt_call(&call.call_type))
+            .collect();
+        Self {
+            usage: summed_usage(&all),
+            quota_exempt: summed_usage(&exempt),
+        }
+    }
+}
+
+/// Whether a row of `call_type` is a re-ask the platform made on its own
+/// decision, its `_estimated` suffix (a row whose counts were estimated)
+/// ignored.
+///
+/// Both re-asks count: the retry with every tool loaded and the capability
+/// recovery's. A finished turn never charges either, so a stopped one does
+/// not.
+pub(crate) fn is_quota_exempt_call(call_type: &str) -> bool {
+    let call_type = call_type
+        .strip_suffix(ESTIMATED_CALL_TYPE_SUFFIX)
+        .unwrap_or(call_type);
+    call_type == CAPABILITY_RETRY_CALL_TYPE || call_type == CAPABILITY_REASK_CALL_TYPE
+}
+
+/// `calls`' tokens summed field by field; `None` when there are none.
+fn summed_usage(calls: &[&LlmUsageRecord]) -> Option<TokenUsage> {
     if calls.is_empty() {
         return None;
     }
     let sum = |field: fn(&LlmUsageRecord) -> i64| {
-        u32::try_from(calls.iter().map(field).sum::<i64>().max(0)).unwrap_or(u32::MAX)
+        u32::try_from(calls.iter().map(|&call| field(call)).sum::<i64>().max(0)).unwrap_or(u32::MAX)
     };
     Some(
         TokenUsage::new(
@@ -1073,6 +1127,73 @@ mod tests {
             stored,
             stop_entry("q", StopState::Pending),
             "bug: a marker with no state reads as pending"
+        );
+    }
+
+    fn usage_row(call_type: &str, prompt: i64, completion: i64, cached: i64) -> LlmUsageRecord {
+        LlmUsageRecord {
+            id: call_type.to_owned(),
+            tenant_id: "tenant".to_owned(),
+            user_id: "alice".to_owned(),
+            conversation_id: Some("conv".to_owned()),
+            turn_id: ConversationTurnId::new(),
+            provider: "anthropic".to_owned(),
+            model: "claude-sonnet-5".to_owned(),
+            prompt_tokens: prompt,
+            completion_tokens: completion,
+            total_tokens: prompt + completion,
+            cached_tokens: cached,
+            cached_write_tokens: 0,
+            cached_write_1h_tokens: 0,
+            reasoning_tokens: 0,
+            call_type: call_type.to_owned(),
+            tool_calls_count: 0,
+            tools_called: "[]".to_owned(),
+            execution_time_ms: None,
+            cost_usd: 0.0,
+            call_sequence: None,
+            created_at: "2026-12-12T10:00:00Z".to_owned(),
+            outcome: None,
+        }
+    }
+
+    /// A turn stopped during its capability re-ask spends what every call
+    /// cost, and its quota carries the athlete's calls alone (carnet#2083).
+    #[test]
+    fn a_stopped_turn_exempts_only_the_platform_reasks() {
+        let rows = [
+            usage_row("chat", 1_000, 100, 400),
+            usage_row(CAPABILITY_RETRY_CALL_TYPE, 900, 90, 0),
+            usage_row(
+                &format!("{CAPABILITY_RETRY_CALL_TYPE}{ESTIMATED_CALL_TYPE_SUFFIX}"),
+                50,
+                0,
+                0,
+            ),
+            usage_row(CAPABILITY_REASK_CALL_TYPE, 300, 30, 0),
+        ];
+
+        let consumed = ConsumedUsage::of(&rows);
+
+        let usage = consumed.usage.expect("the turn's usage"); // Safe: four rows on file
+        assert_eq!(
+            usage.total_tokens, 2_470,
+            "bug: a row is missing from the turn's usage"
+        );
+        assert_eq!(
+            usage.cached_read_tokens,
+            Some(400),
+            "bug: the turn's cache reads are not summed"
+        );
+        let exempt = consumed.quota_exempt.expect("the re-asks' usage"); // Safe: three re-ask rows
+        assert_eq!(
+            (exempt.prompt_tokens, exempt.completion_tokens),
+            (1_250, 120),
+            "bug: the exempt share is not both re-asks' rows, estimated ones included"
+        );
+        assert!(
+            ConsumedUsage::of(&rows[..1]).quota_exempt.is_none(),
+            "bug: a turn with no re-ask exempts something"
         );
     }
 }

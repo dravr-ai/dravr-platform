@@ -124,6 +124,8 @@ pub(crate) mod subject_athlete;
 pub mod subject_context;
 /// Pre-dispatch prep + multi-turn tool execution loop.
 pub mod tool_dispatch;
+/// Older tool output replays as a stub naming the tool and its size.
+pub(crate) mod tool_output_replay;
 /// The turn clock, sent after the cache breakpoints (carnet#895).
 pub mod turn_clock;
 /// What the peer-claim verifier may treat as evidence: platform-framed data only.

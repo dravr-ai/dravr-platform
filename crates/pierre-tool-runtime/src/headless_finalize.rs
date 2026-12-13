@@ -165,6 +165,7 @@ pub async fn finalize_headless_turn(
     let mut result = ToolLoopResult {
         content,
         usage,
+        quota_exempt_usage: None,
         finish_reason,
         // Extracted from the results the runtime reported, the same ones
         // recorded as the turn's rounds above.

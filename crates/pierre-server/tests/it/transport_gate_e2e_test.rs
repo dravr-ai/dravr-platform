@@ -23,7 +23,7 @@ use embacle_tool_host::ToolSurface;
 use pierre_auth::api_keys::{ApiKey, ApiKeyManager, ApiKeyTier};
 use pierre_chat_pipeline::stages::persistence::get_conversation_history;
 use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
-use pierre_chat_pipeline::ToolSessionTurn;
+use pierre_chat_pipeline::{ToolSessionTurn, TurnOrigin};
 use pierre_core::ai_policy::SourcePolicy;
 use pierre_core::config::profiles::FitnessLevel;
 use pierre_core::errors::{AppError, AppResult};
@@ -694,6 +694,7 @@ fn copilot_surface(resources: &Arc<ServerContext>, rider: &Rider) -> TurnToolSur
                 switched_off: &SwitchedOff::default(),
                 grant: &OAuthScope::self_grant(),
                 role: CallerRole::default(),
+                origin: TurnOrigin::Athlete,
             },
             ToolLoading::AllLoaded,
         ),

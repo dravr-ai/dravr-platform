@@ -133,6 +133,7 @@ fn telemetry(identity_leak: Option<IdentityLeakMatch>) -> TurnTelemetry {
         activity_list_captured: true,
         activities_prefetched: false,
         usage: None,
+        quota_exempt_usage: None,
         identity_leak,
         provider_warnings: Vec::new(),
     }

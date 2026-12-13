@@ -283,6 +283,19 @@ pub(crate) const LLM_USAGE_BY_TURN_SQL: &str = concat!(
       ORDER BY call_sequence ASC NULLS LAST, created_at ASC"
 );
 
+/// The newest `$4` calls of conversation `$3` that user `$2` made under tenant
+/// `$1` and whose provider reported a prompt-cache split — a read or a write —
+/// newest first. A call reported without one says nothing about what the
+/// provider holds cached, so it is left out.
+pub(crate) const CACHED_CONVERSATION_CALLS_SQL: &str = concat!(
+    "SELECT ",
+    llm_usage_read_columns!(),
+    " FROM llm_usage \
+      WHERE tenant_id = $1 AND user_id = $2 AND conversation_id = $3 \
+        AND (cached_tokens > 0 OR cached_write_tokens > 0) \
+      ORDER BY created_at DESC, call_sequence DESC NULLS LAST LIMIT $4"
+);
+
 /// The calls behind one aggregate row, summed per side of a prompt-size
 /// threshold, for a model whose price depends on each call's own prompt.
 ///
@@ -837,6 +850,30 @@ macro_rules! impl_llm_usage_repository {
                     .await
                     .map_err(|e| {
                         AppError::database(format!("Failed to query LLM usage rows: {e}"))
+                    })?
+                    .iter()
+                    .map(llm_usage_record_from_row)
+                    .collect()
+            }
+
+            async fn find_cached_calls_in_conversation(
+                &self,
+                tenant_id: &str,
+                user_id: &str,
+                conversation_id: &str,
+                limit: i64,
+            ) -> AppResult<Vec<LlmUsageRecord>> {
+                sqlx::query(CACHED_CONVERSATION_CALLS_SQL)
+                    .bind(tenant_id)
+                    .bind(user_id)
+                    .bind(conversation_id)
+                    .bind(limit)
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!(
+                            "Failed to query a conversation's cached LLM calls: {e}"
+                        ))
                     })?
                     .iter()
                     .map(llm_usage_record_from_row)

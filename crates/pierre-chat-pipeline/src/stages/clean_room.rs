@@ -48,7 +48,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use embacle_tool_host::ToolSession;
 use pierre_core::errors::AppResult;
-use pierre_core::models::{ConversationTurnId, TenantId, UsageAttribution};
+use pierre_core::models::{ConversationTurnId, TenantId, TurnOrigin, UsageAttribution};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_llm::call_record::LlmCallRecorder;
 use pierre_llm::{ChatMessage, ChatProvider, Tool};
@@ -137,6 +137,7 @@ pub(crate) fn turn_writer(ctx: &ChatPipelineContext, turn: WriterTurn<'_>) -> Op
             turn_agent_id: turn.turn_agent_id.map(ToOwned::to_owned),
             grant: input.grant.clone(),
             role: input.role,
+            origin: input.origin,
             usage: input.usage,
             seat: turn.seat,
             readers: turn.readers,
@@ -172,6 +173,9 @@ struct RoomTurn {
     max_iterations: usize,
     /// Who the turn's calls are charged to: the clean room's are the turn's.
     usage: UsageAttribution,
+    /// Who started the turn: the clean room's tool calls spend the athlete's
+    /// counters exactly when the turn's do (carnet#2083).
+    origin: TurnOrigin,
 }
 
 /// The chat pipeline's [`CleanRoomWriter`].
@@ -327,6 +331,7 @@ fn room_tools<'turn>(
             switched_off: &turn.switched_off,
             grant: &turn.grant,
             role: turn.role,
+            origin: turn.origin,
         },
         ToolLoading::AllLoaded,
     )

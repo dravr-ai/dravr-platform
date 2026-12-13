@@ -345,12 +345,13 @@ impl PlatformPost for PipelinePlatformPost {
                 ..PipelineHooks::none()
             },
         };
-        // Through the same turn service a live turn takes, so the post spends
-        // the athlete's budget, honours their BYO LLM key and is refused by the
-        // same caps — a proactive post is a real model call, and a ladder of
-        // its own is how one stops being any of those things. Nobody waits
-        // on it, so the provider reads its tools make count as background
-        // (carnet#1661): the turn runs its tool calls in this task.
+        // Through the same turn service a live turn takes, so the post
+        // honours the athlete's BYO LLM key and is refused by the same caps —
+        // a proactive post is a real model call, and a ladder of its own is
+        // how one stops being either. It spends none of the athlete's
+        // allowance: its cost lands in `llm_usage` only (carnet#2083). Nobody
+        // waits on it, so the provider reads its tools make count as
+        // background (carnet#1661): the turn runs its tool calls in this task.
         match in_background(pierre_chat_pipeline::execute(&ctx, turn, &profile)).await {
             Ok(ServedTurn::Pipeline(envelope)) if envelope.posted => Ok(PostedReply {
                 assistant: envelope.assistant,

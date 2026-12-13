@@ -112,6 +112,16 @@ mod turns {
     const ASK_TWO: &str = "status check two";
     const LATER: &str = "what should I look at next?";
     const STATUS_TOOL: &str = "get_group_member_plan_status";
+    /// A status read from before the two newest turns, replayed as a stub
+    /// (carnet#2083): its row still replays, its output does not.
+    const STUBBED_STATUS: &str = "[Tool Result for get_group_member_plan_status]: [Earlier \
+                                  output omitted from replay";
+
+    /// How many earlier status reads `prompt` replays as a stub, summed over
+    /// every request a turn sent: each request replays the same history.
+    fn stubbed_reads(prompt: &str) -> usize {
+        prompt.matches(STUBBED_STATUS).count()
+    }
 
     /// Records every call's non-system messages. On the newest of [`ASK_ONE`] or
     /// [`ASK_TWO`], it reads that athlete's plan status once, then answers.
@@ -855,15 +865,21 @@ mod turns {
                 .unwrap(),
             "premise: Bruno's membership takes the revocation"
         );
+        let from = fx.model.calls();
         let later = fx.turn(LATER).await;
+        let requests = fx.model.calls() - from;
+        assert!(requests >= 1, "premise: the turn asked the model");
 
         assert!(
             !later.contains(BRUNO_RACE),
             "Bruno stopped sharing: his earlier status must not reach the model: {later}"
         );
-        assert!(
-            later.contains(ALICE_RACE),
-            "Alice still shares: her status, read before any of Bruno's, stays: {later}"
+        assert_eq!(
+            stubbed_reads(&later),
+            requests,
+            "Alice still shares: her status read, before any of Bruno's and now past \
+             the full-replay window, stays as one stub in each of the turn's {requests} \
+             requests: {later}"
         );
         assert!(
             later.contains(ASK_ONE),
@@ -892,6 +908,11 @@ mod turns {
             "Alice withdrew: nothing from her first read on reaches the model, the turn \
              that replayed her included: {restated}"
         );
+        assert_eq!(
+            stubbed_reads(&restated),
+            0,
+            "Alice withdrew: neither read replays, not even as a stub: {restated}"
+        );
     }
 
     #[tokio::test]
@@ -907,15 +928,21 @@ mod turns {
                 .unwrap(),
             "premise: Bruno leaves the group"
         );
+        let from = fx.model.calls();
         let later = fx.turn(LATER).await;
+        let requests = fx.model.calls() - from;
+        assert!(requests >= 1, "premise: the turn asked the model");
 
         assert!(
             !later.contains(BRUNO_RACE),
             "Bruno left the group: his earlier status must not reach the model: {later}"
         );
-        assert!(
-            later.contains(ALICE_RACE),
-            "Alice stayed: her status, read before any of Bruno's, stays: {later}"
+        assert_eq!(
+            stubbed_reads(&later),
+            requests,
+            "Alice stayed: her status read, before any of Bruno's and now past the \
+             full-replay window, stays as one stub in each of the turn's {requests} \
+             requests: {later}"
         );
     }
 
@@ -937,19 +964,29 @@ mod turns {
                 "bug: {race} reached the model for a coach whose coach access is off: {later}"
             );
         }
+        assert_eq!(
+            stubbed_reads(&later),
+            0,
+            "bug: an athlete's read replayed, as a stub, for a coach whose coach access is \
+             off: {later}"
+        );
         assert!(
             later.contains(ASK_ONE),
             "the coach's own question stays in the thread: {later}"
         );
 
         users.set_manages_roster(fx.coach.id, true).await.unwrap();
+        let from = fx.model.calls();
         let back = fx.turn(LATER).await;
-        for race in [ALICE_RACE, BRUNO_RACE] {
-            assert!(
-                back.contains(race),
-                "access is back: {race} is replayed again: {back}"
-            );
-        }
+        let requests = fx.model.calls() - from;
+        assert!(requests >= 1, "premise: the turn asked the model");
+        // Two turns have passed since either read, so both replay as stubs.
+        assert_eq!(
+            stubbed_reads(&back),
+            2 * requests,
+            "access is back: both athletes' reads are replayed again, as two stubs in \
+             each of the turn's {requests} requests: {back}"
+        );
     }
 
     /// No turn has compacted the room yet, so each summary is seeded over one

@@ -25,8 +25,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use pierre_core::errors::AppResult;
-use pierre_core::llm::{ChatRequest, ChatResponse, LlmProvider, TokenUsage};
+use pierre_core::errors::{AppError, AppResult};
+use pierre_core::llm::{
+    is_rejected_before_usage, ChatRequest, ChatResponse, LlmProvider, TokenUsage,
+};
 use pierre_core::tokens::{estimate_chat_tokens, estimate_prompt_tokens};
 use tracing::info;
 
@@ -44,7 +46,9 @@ use crate::served_tier::observe_served_tier;
 ///   the prompt was assembled, sent, and paid for before the error. Recording a
 ///   zero here prices that abandoned work at nothing, which bends COGS downward
 ///   exactly when the system is misbehaving — a timed-out ACP turn has pushed
-///   the whole 40-55K-token prefix upstream by the time it fails.
+///   the whole 40-55K-token prefix upstream by the time it fails. A call the
+///   provider *refused* — a spent credit, a rate limit, an auth failure — billed
+///   nothing, and [`emit_failed_call_record`] never estimates one.
 /// - **neither**: nothing is known. A fabricated count would be worse than an
 ///   honest zero, so the row stays zero and is not marked estimated.
 #[must_use]
@@ -267,7 +271,8 @@ pub async fn emit_call_record_with_text(
     // judge. A loop announcing its own calls would leave every other path
     // uncounted and the cost rows outnumbering the completions (carnet#1194).
     // `ok = false` lets the routing rule amplify failures past the sample
-    // rate; the tokens on a failed call are the prompt it sent, estimated.
+    // rate; the tokens on a failed call are the prompt it sent, estimated,
+    // or none on a call the provider refused (`emit_failed_call_record`).
     // `tenant_id`, `user_id`, `turn_id` and `conversation_id` come from the
     // enclosing `chat.turn` span.
     info!(
@@ -313,6 +318,41 @@ pub async fn emit_call_record_with_text(
         .await;
 }
 
+/// Announce one failed LLM call and, unless the provider refused it, hand its
+/// record to the optional sink with its prompt estimated.
+///
+/// A call that failed after `prompt_text` was sent is charged for that prompt
+/// ([`recorded_token_counts`]). One the provider refused before doing any work
+/// ([`is_rejected_before_usage`]) billed nothing: an estimated row for it
+/// invented $0.139 a call while the chain's head had no credit (carnet#2083).
+/// It is still announced (`ok = false`, no tokens) and logged, so a failing
+/// tier stays visible; only the cost row is not written.
+pub async fn emit_failed_call_record(
+    inputs: CallRecordInputs<'_>,
+    error: &AppError,
+    prompt_text: &str,
+) {
+    if is_rejected_before_usage(error) {
+        info!(
+            provider = inputs.provider,
+            model = inputs.model,
+            error_code = ?error.code,
+            "LLM call refused by the provider before any usage: no cost row written"
+        );
+        emit_call_record_with_text(
+            CallRecordInputs {
+                recorder: None,
+                ..inputs
+            },
+            None,
+            None,
+        )
+        .await;
+        return;
+    }
+    emit_call_record_with_text(inputs, Some(prompt_text), None).await;
+}
+
 /// One completion, its usage handed to `recorder`.
 ///
 /// The path for an LLM call made outside the tool loops, so each writes its
@@ -320,7 +360,8 @@ pub async fn emit_call_record_with_text(
 /// nothing on paper. The row names the chain tier that answered rather than
 /// the head the chain is named after, and a call that failed still records
 /// the prompt it sent, estimated: that prompt was billed before the error
-/// came back. The call is announced whether or not a recorder is handed in;
+/// came back, unless the provider refused the call
+/// ([`emit_failed_call_record`]). The call is announced whether or not a recorder is handed in;
 /// only the row needs one.
 ///
 /// # Errors
@@ -340,34 +381,46 @@ pub async fn complete_recorded<P: LlmProvider + ?Sized>(
         .model
         .as_deref()
         .unwrap_or_else(|| provider.default_model());
-    let (model, usage, success, completion) = outcome.as_ref().map_or_else(
-        |_| (requested_model, None, false, None),
-        |reply| {
-            (
-                reply.model.as_str(),
-                reply.usage.as_ref(),
-                true,
+    match &outcome {
+        Ok(reply) => {
+            emit_call_record_with_text(
+                CallRecordInputs {
+                    recorder,
+                    provider: provider_name,
+                    model: reply.model.as_str(),
+                    configured_provider: provider.name(),
+                    configured_model: requested_model,
+                    usage: reply.usage.as_ref(),
+                    latency_ms,
+                    success: true,
+                    call_sequence: None,
+                    tools_called: Vec::new(),
+                },
+                Some(&prompt),
                 Some(reply.content.as_str()),
             )
-        },
-    );
-    emit_call_record_with_text(
-        CallRecordInputs {
-            recorder,
-            provider: provider_name,
-            model,
-            configured_provider: provider.name(),
-            configured_model: requested_model,
-            usage,
-            latency_ms,
-            success,
-            call_sequence: None,
-            tools_called: Vec::new(),
-        },
-        Some(&prompt),
-        completion,
-    )
-    .await;
+            .await;
+        }
+        Err(error) => {
+            emit_failed_call_record(
+                CallRecordInputs {
+                    recorder,
+                    provider: provider_name,
+                    model: requested_model,
+                    configured_provider: provider.name(),
+                    configured_model: requested_model,
+                    usage: None,
+                    latency_ms,
+                    success: false,
+                    call_sequence: None,
+                    tools_called: Vec::new(),
+                },
+                error,
+                &prompt,
+            )
+            .await;
+        }
+    }
     outcome
 }
 
@@ -385,6 +438,10 @@ fn prompt_text(request: &ChatRequest) -> String {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::mem;
+    use std::sync::{Mutex, PoisonError};
+
+    use pierre_core::errors::ErrorCode;
 
     use pierre_test_support::log_capture::capture_events;
 
@@ -484,5 +541,130 @@ mod tests {
         assert_eq!(field("completion_tokens"), Some("0"));
         assert_ne!(field("prompt_tokens"), Some("0"));
         assert_eq!(field("call_sequence"), None);
+    }
+
+    /// A sink keeping every row it is handed.
+    #[derive(Default)]
+    struct Rows(Mutex<Vec<LlmCallRecord>>);
+
+    #[async_trait]
+    impl LlmCallRecorder for Rows {
+        async fn record(&self, record: LlmCallRecord) {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(record);
+        }
+    }
+
+    impl Rows {
+        fn taken(&self) -> Vec<LlmCallRecord> {
+            mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        }
+    }
+
+    /// The rows and completion events one failed call with `error` leaves.
+    async fn failed_with(error: &AppError) -> (Vec<LlmCallRecord>, Vec<HashMap<String, String>>) {
+        let rows = Arc::new(Rows::default());
+        let recorder: Arc<dyn LlmCallRecorder> = Arc::<Rows>::clone(&rows);
+        let prompt = "word ".repeat(400);
+        let (log, _guard) = capture_events();
+        emit_failed_call_record(
+            CallRecordInputs {
+                recorder: Some(&recorder),
+                provider: "anthropic",
+                model: "claude-sonnet-5",
+                configured_provider: "anthropic",
+                configured_model: "claude-sonnet-5",
+                usage: None,
+                latency_ms: 300,
+                success: false,
+                call_sequence: Some(1),
+                tools_called: Vec::new(),
+            },
+            error,
+            &prompt,
+        )
+        .await;
+        let events = log
+            .drain()
+            .into_iter()
+            .filter(|event| event.field("event") == Some("embacle.call_completed"))
+            .map(|event| event.fields)
+            .collect();
+        (rows.taken(), events)
+    }
+
+    /// The 12-09 shape: the chain's head had no credit, the vendor refused
+    /// every call and billed nothing, yet each wrote an estimated cost row
+    /// (carnet#2083). A refused call is announced and writes no row.
+    #[tokio::test]
+    async fn a_call_the_provider_refused_writes_no_cost_row() {
+        let refusals = [
+            AppError::invalid_input(
+                "Provider rejected the request: Your credit balance is too low",
+            ),
+            AppError::new(
+                ErrorCode::ExternalRateLimited,
+                "LLM provider rate limited or out of quota: 402",
+            ),
+            AppError::auth_invalid("invalid x-api-key"),
+        ];
+        for error in &refusals {
+            let (rows, events) = failed_with(error).await;
+            assert!(
+                rows.is_empty(),
+                "bug: a call refused with {:?} wrote a cost row: {rows:?}",
+                error.code
+            );
+            let line = the_one_line(&events);
+            assert_eq!(
+                line.get("ok").map(String::as_str),
+                Some("false"),
+                "bug: a refused call is not announced as failed"
+            );
+            assert_eq!(
+                line.get("prompt_tokens").map(String::as_str),
+                Some("0"),
+                "bug: a refused call is announced as having spent its prompt"
+            );
+        }
+    }
+
+    /// A call that failed after its prompt went out — a timeout, a vendor
+    /// fault — still costs that prompt, estimated.
+    #[tokio::test]
+    async fn a_call_that_failed_after_sending_keeps_its_estimated_row() {
+        let failures = [
+            AppError::new(
+                ErrorCode::ResourceUnavailable,
+                "LLM provider timed out: 120s",
+            ),
+            AppError::external_service("LLM provider", "502 bad gateway"),
+        ];
+        for error in &failures {
+            let (rows, events) = failed_with(error).await;
+            assert_eq!(
+                rows.len(),
+                1,
+                "bug: a call failed with {:?} wrote no row",
+                error.code
+            );
+            let row = rows.first().expect("one row"); // Safe: asserted above
+            assert!(
+                row.token_counts_estimated,
+                "bug: the failed leg's prompt is not estimated"
+            );
+            assert!(
+                row.prompt_tokens > 0,
+                "bug: the failed leg's prompt is priced at nothing"
+            );
+            assert!(!row.success, "bug: the failed leg's row reads as a success");
+            assert_eq!(
+                the_one_line(&events).get("ok").map(String::as_str),
+                Some("false"),
+                "bug: the failed leg is not announced as failed"
+            );
+        }
     }
 }

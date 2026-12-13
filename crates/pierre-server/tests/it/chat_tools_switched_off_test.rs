@@ -20,7 +20,7 @@ use std::sync::Arc;
 use crate::helpers::axum_test::AxumTestRequest;
 use embacle_tool_host::ToolSurface;
 use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
-use pierre_chat_pipeline::ToolSessionTurn;
+use pierre_chat_pipeline::{ToolSessionTurn, TurnOrigin};
 use pierre_core::models::{ConversationTurnId, TenantId};
 use pierre_core::transport::Transport;
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
@@ -74,6 +74,7 @@ async fn loopback_surface(
                 switched_off,
                 grant: &OAuthScope::self_grant(),
                 role: CallerRole::default(),
+                origin: TurnOrigin::Athlete,
             },
             ToolLoading::AllLoaded,
         ))

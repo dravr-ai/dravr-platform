@@ -193,8 +193,9 @@ pub(crate) struct PlatformReplyDraft<'a> {
 /// withheld reply stores nothing at all: no assistant row, no tool rounds (the
 /// turn held them for this decision), no verdicts, no memory pass, no session
 /// finalize, because the athlete was told nothing. The
-/// envelope still carries the turn's token usage, so the model calls it made
-/// count against the athlete's budget like any other served turn.
+/// envelope still carries the turn's token usage, so what the model calls
+/// cost is recorded; like every platform turn, it spends none of the
+/// athlete's allowance (carnet#2083).
 pub(crate) fn withheld_platform_reply(
     ctx: &ChatPipelineContext,
     profile: &SurfaceProfile,
@@ -265,6 +266,7 @@ pub(crate) fn withheld_platform_reply(
                 activity_list_captured: grounding.activity_list_captured,
                 activities_prefetched: grounding.activities_prefetched,
                 usage: draft.result.usage.clone(),
+                quota_exempt_usage: draft.result.quota_exempt_usage.clone(),
                 identity_leak: draft.identity_leak,
                 provider_warnings: draft.result.provider_warnings.clone(),
             },

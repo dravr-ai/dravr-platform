@@ -44,6 +44,10 @@ use uuid::Uuid;
 use crate::coach_roster::seat_holder;
 use crate::pricing::GLOBAL_PRICING_REGISTRY;
 
+/// The suffix a row's `call_type` carries when its token counts were
+/// estimated rather than reported by the provider.
+pub const ESTIMATED_CALL_TYPE_SUFFIX: &str = "_estimated";
+
 /// Where `llm_usage` rows go: the repository they are written to.
 #[derive(Clone)]
 pub struct LlmUsageSink {
@@ -248,7 +252,7 @@ impl LlmCallRecorder for UsageRepoCallRecorder {
                 );
             }
             let call_type_owned = if record.token_counts_estimated {
-                format!("{base_call_type}_estimated")
+                format!("{base_call_type}{ESTIMATED_CALL_TYPE_SUFFIX}")
             } else {
                 base_call_type.to_owned()
             };

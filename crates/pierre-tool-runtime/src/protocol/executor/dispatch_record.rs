@@ -26,6 +26,21 @@ pub(super) struct DispatchRecord<'a> {
 }
 
 impl UniversalExecutor {
+    /// Bind whether a call this executor dispatches is charged to its
+    /// caller's `daily_tool_calls` / `weekly_tool_calls` (carnet#2083).
+    ///
+    /// A chat turn binds it from its origin: a turn the platform started — a
+    /// routine wake, a check-in, a backfill's re-ask — charges the athlete
+    /// nothing, on the in-process tool loop and on the loopback surface a
+    /// headless agent calls through alike, since both dispatch through an
+    /// executor the turn bound. A nested dispatch inherits it. Every other
+    /// executor charges, as [`Self::new`] starts it.
+    #[must_use]
+    pub const fn with_tool_call_charge(mut self, charged: bool) -> Self {
+        self.charges_tool_calls = charged;
+        self
+    }
+
     /// Charge the athlete's tool budget and tell admins a tool ran.
     ///
     /// Both belong HERE and nowhere else. Every transport funnels through
@@ -55,6 +70,9 @@ impl UniversalExecutor {
     /// return a response is catalogued here, because that surface dispatches
     /// through this executor like every other transport.
     ///
+    /// A call made for a platform-started turn is reported and never charged
+    /// ([`Self::with_tool_call_charge`]).
+    ///
     /// Fire-and-forget: a counter write must never fail a tool the athlete
     /// already received an answer from.
     pub(super) async fn record_dispatch(&self, r: DispatchRecord<'_>) {
@@ -72,7 +90,7 @@ impl UniversalExecutor {
             "tool executed"
         );
 
-        if !r.response.success || tenant_id.is_empty() {
+        if !self.charges_tool_calls || !r.response.success || tenant_id.is_empty() {
             return;
         }
 

@@ -299,6 +299,21 @@ pub trait LlmUsageRepository: Send + Sync {
         &self,
         turn_id: ConversationTurnId,
     ) -> AppResult<Vec<LlmUsageRecord>>;
+
+    /// The newest `limit` calls of `conversation_id` that `user_id` made under
+    /// `tenant_id` and whose provider reported a prompt-cache split (a read or
+    /// a write), newest first.
+    ///
+    /// What the conversation's prompt cache held before a turn, and what each
+    /// of the turn's calls re-cached of it, is read from these: the quota
+    /// charges a cache write only beyond the prefix already cached.
+    async fn find_cached_calls_in_conversation(
+        &self,
+        tenant_id: &str,
+        user_id: &str,
+        conversation_id: &str,
+        limit: i64,
+    ) -> AppResult<Vec<LlmUsageRecord>>;
 }
 
 /// LLM credential management repository

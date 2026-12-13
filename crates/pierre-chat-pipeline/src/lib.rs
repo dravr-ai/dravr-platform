@@ -1062,6 +1062,7 @@ async fn answer_stored_turn(
                 activity_list_captured,
                 activities_prefetched,
                 usage: result.usage,
+                quota_exempt_usage: result.quota_exempt_usage,
                 identity_leak,
                 provider_warnings: result.provider_warnings,
             },

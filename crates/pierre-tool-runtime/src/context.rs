@@ -147,6 +147,16 @@ tokio::task_local! {
     /// `None` on every call that reads its caller's own data.
     pub(crate) static READ_SUBJECT: Option<ReadSubject>;
 
+    /// Whether the in-flight tool call is charged to its caller's tool-call
+    /// counters (carnet#2083).
+    ///
+    /// Scoped by the executor around each tool body for the reason
+    /// [`GUARDIAN_TURN_TOKEN`] is: a nested dispatch builds its child executor
+    /// via `new`, which reads this, so a call a platform-started turn's tool
+    /// makes through another is not charged to the athlete either. Absent
+    /// outside any tool body, where a call is charged.
+    pub(crate) static TOOL_CALLS_CHARGED: bool;
+
     /// Who decided the in-flight tool call should run. Scoped by the chat
     /// pipeline around a read it runs on the athlete's behalf before the model
     /// has said anything; absent everywhere else, which means the model

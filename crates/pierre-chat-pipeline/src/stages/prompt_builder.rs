@@ -40,6 +40,7 @@ use pierre_services::provider_history;
 use pierre_tool_runtime::tool_execution::strip_simulation_artifacts;
 
 use super::platform_markers::{defang_athlete_text, defang_platform_markers};
+use super::tool_output_replay::{full_tool_output_from, stubbed_tool_output};
 
 #[cfg(feature = "tools-groups")]
 use pierre_core::errors::AppResult;
@@ -256,6 +257,9 @@ pub fn build_llm_messages(
 /// (like the system prompt): it is not a persisted history row, so Tier 1
 /// compaction's `source_ids`-aware guard treats it as off-limits and never
 /// re-summarizes an already-injected summary.
+///
+/// Tool output older than the newest two athlete turns replays as a stub
+/// (`stages::tool_output_replay`); its row keeps its role and source id.
 #[must_use]
 pub fn build_llm_messages_with_blocks(
     system_prompt: Option<&str>,
@@ -323,6 +327,7 @@ pub fn build_llm_messages_with_blocks(
     // block boundary in O(1) and fast-forward over the rows it covers.
     let block_start: HashMap<usize, &AcceptedBlock<'_>> =
         accepted.iter().map(|a| (a.first_index, a)).collect();
+    let full_tool_output = full_tool_output_from(history);
 
     let mut i = 0usize;
     while i < history.len() {
@@ -353,7 +358,8 @@ pub fn build_llm_messages_with_blocks(
             i = block.last_index + 1;
             continue;
         }
-        push_history_row(&history[i], &mut messages, &mut source_ids);
+        let stub = i < full_tool_output;
+        push_history_row(&history[i], stub, &mut messages, &mut source_ids);
         i += 1;
     }
 
@@ -414,9 +420,11 @@ fn guardian_reply_note(msg: &MessageRecord) -> Option<String> {
 ///
 /// Shared by [`build_llm_messages`] and [`build_llm_messages_with_blocks`] so
 /// the per-row mapping lives in exactly one place: the no-blocks path is then
-/// byte-identical to the legacy single-function output.
+/// byte-identical to the legacy single-function output. `stub_tool_output`
+/// replays a `tool_result` row's large results as stubs.
 fn push_history_row(
     msg: &MessageRecord,
+    stub_tool_output: bool,
     messages: &mut Vec<ChatMessage>,
     source_ids: &mut Vec<Option<String>>,
 ) {
@@ -524,7 +532,15 @@ fn push_history_row(
                 Cow::Owned(defang_athlete_text(&quoted_question(&quote, &stripped)).into_owned())
             },
         ),
-        "tool_result" => defang_platform_markers(&stripped),
+        // Older tool output replays as a stub naming the tool and its size;
+        // a small block the stub keeps whole is still defanged.
+        "tool_result" => stub_tool_output
+            .then(|| stubbed_tool_output(&stripped))
+            .flatten()
+            .map_or_else(
+                || defang_platform_markers(&stripped),
+                |stubbed| Cow::Owned(defang_platform_markers(&stubbed).into_owned()),
+            ),
         _ => Cow::Borrowed(stripped.as_str()),
     };
     if replayed.is_empty() {

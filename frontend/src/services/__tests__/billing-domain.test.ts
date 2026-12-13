@@ -94,7 +94,6 @@ describe('shared billing domain', () => {
           unlimited: false,
           daily_messages: 50,
           daily_tokens: 500_000,
-          monthly_tokens: 5_000_000,
           max_active_agents: 3,
           daily_tool_calls: 200,
           included_usd: null,

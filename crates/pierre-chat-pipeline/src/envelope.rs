@@ -538,6 +538,11 @@ pub struct TurnTelemetry {
     /// Token usage reported by the LLM provider, if available. CLI-based
     /// providers return `None`, in which case callers estimate from characters.
     pub usage: Option<TokenUsage>,
+    /// The part of [`Self::usage`] spent on calls the platform decided to make
+    /// on its own — capability recovery's re-ask (carnet#2083). Recorded with
+    /// the turn's cost like any other token, and subtracted from what the turn
+    /// charges the athlete's quota.
+    pub quota_exempt_usage: Option<TokenUsage>,
     /// `Some` when the assistant reply was withheld because it identified as
     /// the underlying model/provider (a persona break).
     ///

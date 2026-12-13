@@ -20,10 +20,10 @@ use crate::backends::postgres::PostgresDatabase;
 use crate::repositories::llm_usage::{
     aggregate_from_row, call_sequence_column, daily_from_row, impl_llm_usage_repository,
     llm_usage_column_error, llm_usage_daily_series_sql, llm_usage_token_sums, outside_read_kind,
-    prompt_band_from_row, recorded_at, since_bound, INSERT_DELEGATED_USAGE_SQL,
-    INSERT_LLM_USAGE_SQL, LIST_OUTSIDE_READS_SQL, LLM_CALLS_BETWEEN_SQL,
-    LLM_USAGE_AGGREGATES_BY_USER_SQL, LLM_USAGE_AGGREGATES_SQL, LLM_USAGE_BY_TURN_SQL,
-    LLM_USAGE_PROMPT_BANDS_SQL, RECENT_LLM_CALLS_SQL, TOOL_CALLS_SINCE_SQL,
+    prompt_band_from_row, recorded_at, since_bound, CACHED_CONVERSATION_CALLS_SQL,
+    INSERT_DELEGATED_USAGE_SQL, INSERT_LLM_USAGE_SQL, LIST_OUTSIDE_READS_SQL,
+    LLM_CALLS_BETWEEN_SQL, LLM_USAGE_AGGREGATES_BY_USER_SQL, LLM_USAGE_AGGREGATES_SQL,
+    LLM_USAGE_BY_TURN_SQL, LLM_USAGE_PROMPT_BANDS_SQL, RECENT_LLM_CALLS_SQL, TOOL_CALLS_SINCE_SQL,
 };
 use crate::repositories::uuid_columns::NativeUuid;
 use crate::repositories::{LlmUsagePromptBand, LlmUsageRepository, LlmUsageScope};

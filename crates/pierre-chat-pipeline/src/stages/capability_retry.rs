@@ -297,7 +297,10 @@ fn retry_messages(llm_messages: &[ChatMessage], retry: &str) -> Vec<ChatMessage>
 /// Fold the re-ask's `outcome` into the turn's `result`.
 ///
 /// The re-ask continues the first pass ([`ToolLoopResult::after_prior`]): its
-/// answer, and the tools, tokens and findings of both. One that came back with
+/// answer, and the tools, tokens and findings of both. The re-ask's tokens
+/// are the platform's decision, not the person's ask, so they ride as
+/// [`ToolLoopResult::quota_exempt_usage`]: kept in the turn's usage and cost
+/// rows, left out of the quota charge (carnet#2083). One that came back with
 /// nothing and wrote nothing leaves the first reply standing. Whichever reply
 /// stands is stamped when it still carries the capability refusal, as the
 /// first is when the re-ask failed: the platform could not stand behind it,
@@ -324,7 +327,7 @@ fn settle(
     let first = mem::take(result);
     let first_reply =
         keeps_first_reply.then(|| (first.content.clone(), first.finish_reason.clone()));
-    *result = reask.after_prior(first);
+    *result = reask.exempt_from_quota().after_prior(first);
     if let Some((content, finish_reason)) = first_reply {
         result.content = content;
         result.finish_reason = finish_reason;
@@ -524,6 +527,11 @@ mod tests {
             result.usage.map(|usage| usage.total_tokens),
             Some(165),
             "bug: the tokens of both passes are not summed"
+        );
+        assert_eq!(
+            result.quota_exempt_usage.map(|usage| usage.total_tokens),
+            Some(55),
+            "bug: the re-ask's tokens are charged to the person's quota"
         );
         assert!(
             !result.capability_claim_unverified,

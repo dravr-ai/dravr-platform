@@ -76,7 +76,7 @@ impl From<RunnerError> for AppError {
             ErrorKind::Config => Self::config(err.message),
             ErrorKind::Guardrail => Self::new(
                 ErrorCode::InvalidInput,
-                format!("Content blocked by guardrail: {}", err.message),
+                format!("{GUARDRAIL_BLOCKED}: {}", err.message),
             ),
             ErrorKind::ContextLength => Self::new(
                 ErrorCode::InvalidInput,
@@ -108,6 +108,37 @@ impl From<RunnerError> for AppError {
                 format!("LLM provider rate limited or out of quota: {}", err.message),
             ),
         }
+    }
+}
+
+/// What a guardrail block's message starts with: the one `InvalidInput` a
+/// provider may have billed, since a guardrail can reject the response.
+const GUARDRAIL_BLOCKED: &str = "Content blocked by guardrail";
+
+/// Whether `error` says the call was refused before the provider did any
+/// billable work, so recording an estimated cost for it would invent spend.
+///
+/// The refusals: a rate limit, a spent quota or credit (`ExternalRateLimited`,
+/// an HTTP 402 included), an auth failure (`AuthInvalid`, `ExternalAuthFailed`,
+/// `AuthExpired`), a config error the call never left with (`ConfigError`),
+/// and a request the provider turned away (`InvalidInput`: an invalid request
+/// or one past the context window, Anthropic's spent credit arriving as a 400
+/// among them). A guardrail block also converts to `InvalidInput`, but a
+/// guardrail can reject the response the provider already billed, so it is
+/// not a refusal. A timeout, an unavailable model (both
+/// `ResourceUnavailable`), a vendor fault and a runner bug may have sent the
+/// whole prompt before failing, and are not refusals either: their cost
+/// stays estimated (`pierre_llm::call_record`).
+#[must_use]
+pub fn is_rejected_before_usage(error: &AppError) -> bool {
+    match error.code {
+        ErrorCode::ExternalRateLimited
+        | ErrorCode::AuthInvalid
+        | ErrorCode::ExternalAuthFailed
+        | ErrorCode::AuthExpired
+        | ErrorCode::ConfigError => true,
+        ErrorCode::InvalidInput => !error.message.starts_with(GUARDRAIL_BLOCKED),
+        _ => false,
     }
 }
 
@@ -260,6 +291,38 @@ mod tests {
                 is_llm_provider_fault(&error),
                 kind.is_provider_fault(),
                 "{kind:?} -> {:?} must be a provider fault exactly when embacle says so",
+                error.code
+            );
+        }
+    }
+
+    /// A call refused before any billable work is exactly a rate limit, an
+    /// auth or config failure, or a request the provider turned away; a
+    /// guardrail, a timeout or a vendor fault may have been billed.
+    #[test]
+    fn a_refusal_before_usage_is_classified_for_every_kind() {
+        for kind in every_error_kind() {
+            let refused = match kind {
+                ErrorKind::RateLimit
+                | ErrorKind::AuthFailure
+                | ErrorKind::Config
+                | ErrorKind::ContextLength
+                | ErrorKind::InvalidRequest => true,
+                ErrorKind::Internal
+                | ErrorKind::ExternalService
+                | ErrorKind::Timeout
+                | ErrorKind::BinaryNotFound
+                | ErrorKind::Guardrail
+                | ErrorKind::ModelUnavailable => false,
+            };
+            let error = AppError::from(RunnerError {
+                kind,
+                message: "scripted".to_owned(),
+            });
+            assert_eq!(
+                is_rejected_before_usage(&error),
+                refused,
+                "{kind:?} -> {:?}: refused before usage must be {refused}",
                 error.code
             );
         }

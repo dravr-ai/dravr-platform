@@ -18,8 +18,8 @@ use crate::clean_room::CleanRoomRole;
 use crate::coach_seat::TurnSeat;
 use crate::context::{
     scoped_read_subject, DispatchOrigin, TurnAsk, CONVERSATION_ID, CONVERSATION_TENANT,
-    GRANTED_SCOPES, GUARDIAN_TURN_TOKEN, READ_SUBJECT, SUPPORT_SESSION, TURN_AGENT_ID, TURN_ASK,
-    TURN_DIRECT_MESSAGE, TURN_LOCALE,
+    GRANTED_SCOPES, GUARDIAN_TURN_TOKEN, READ_SUBJECT, SUPPORT_SESSION, TOOL_CALLS_CHARGED,
+    TURN_AGENT_ID, TURN_ASK, TURN_DIRECT_MESSAGE, TURN_LOCALE,
 };
 use crate::guardian::{self, GateOutcome, ReadFingerprint, TurnKey};
 use crate::implementations::answer_privately::{self, PrivateAskOffer};
@@ -250,6 +250,10 @@ pub struct UniversalExecutor {
     /// bound by a chat turn with [`Self::with_private_ask`], scoped around
     /// each tool body, never inherited by a nested dispatch.
     private_ask: Option<PrivateAskOffer>,
+    /// Whether a call is charged to its caller's tool-call counters: bound
+    /// off by a platform-started turn ([`Self::with_tool_call_charge`],
+    /// carnet#2083), inherited by a nested dispatch.
+    charges_tool_calls: bool,
 }
 
 impl UniversalExecutor {
@@ -312,6 +316,10 @@ impl UniversalExecutor {
             ceiling: ai_scope::grant_ceiling(),
             clean_room: CleanRoomRole::Absent,
             private_ask: None,
+            // A nested dispatch is charged as its caller is.
+            charges_tool_calls: TOOL_CALLS_CHARGED
+                .try_with(|charged| *charged)
+                .unwrap_or(true),
         }
     }
 
@@ -948,7 +956,10 @@ impl UniversalExecutor {
         // otherwise ride inline in every caller's future.
         let body = SUPPORT_SESSION.scope(
             self.support_session.clone(),
-            answer_privately::with_offer(self.private_ask.clone(), body),
+            TOOL_CALLS_CHARGED.scope(
+                self.charges_tool_calls,
+                answer_privately::with_offer(self.private_ask.clone(), body),
+            ),
         );
         let body = Box::pin(if subject.is_some() {
             Either::Left(ai_scope::with_subject_consent(

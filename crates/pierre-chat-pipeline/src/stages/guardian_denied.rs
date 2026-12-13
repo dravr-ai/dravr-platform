@@ -163,6 +163,7 @@ mod tests {
         ToolLoopResult {
             content: String::new(),
             usage: None,
+            quota_exempt_usage: None,
             finish_reason: Some("guardian_denied".to_owned()),
             activity_list: None,
             tool_calls_count: 1,

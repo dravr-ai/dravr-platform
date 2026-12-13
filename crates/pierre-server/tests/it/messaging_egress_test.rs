@@ -131,6 +131,7 @@ fn telemetry() -> TurnTelemetry {
         activity_list_captured: false,
         activities_prefetched: false,
         usage: None,
+        quota_exempt_usage: None,
         identity_leak: None,
         provider_warnings: Vec::new(),
     }

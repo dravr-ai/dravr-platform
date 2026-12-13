@@ -27,7 +27,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::errors::ErrorCode;
 use pierre_core::models::usage::InsertLlmUsage;
 use pierre_core::models::{
-    ApiKey, ApiKeyTier, ApiKeyUsage, ConversationTurnId, JwtMonthlyUsage, JwtUsage,
+    ApiKey, ApiKeyTier, ApiKeyUsage, ConversationTurnId, JwtMonthlyUsage, JwtUsage, LlmUsageRecord,
     MonthlyLimitOverride, TenantId, User, WindowUsage, DIRECT_TOOL_CALL_TYPE,
     TURN_SUMMARY_CALL_TYPE,
 };
@@ -645,6 +645,85 @@ async fn an_llm_usage_row_reads_back_as_its_insert_returned_it() {
     let tokens: i64 = totals.iter().map(|row| row.total_tokens).sum();
     assert!(calls >= 3, "cross-tenant, at least this test's rows");
     assert!(tokens >= 420);
+}
+
+/// The calls the quota reads a conversation's prompt cache from: its own,
+/// under its tenant and user, only those that reported a cache split, newest
+/// first and no more than asked for (carnet#1195).
+#[tokio::test]
+async fn a_conversations_cached_calls_read_newest_first_within_their_scope() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let repo = &repos.llm_usage;
+    let tenant = TenantId::generate().to_string();
+    let user = Uuid::new_v4().to_string();
+    let earlier = ConversationTurnId::from_uuid(Uuid::new_v4());
+    let turn = ConversationTurnId::from_uuid(Uuid::new_v4());
+
+    let oldest = repo
+        .insert_llm_usage(&llm_call(&tenant, &user, earlier, 1))
+        .await
+        .unwrap();
+    // No cache split reported: says nothing about the cache.
+    repo.insert_llm_usage(&InsertLlmUsage {
+        cached_tokens: 0,
+        cached_write_tokens: 0,
+        ..llm_call(&tenant, &user, earlier, 2)
+    })
+    .await
+    .unwrap();
+    let write_only = repo
+        .insert_llm_usage(&InsertLlmUsage {
+            cached_tokens: 0,
+            ..llm_call(&tenant, &user, turn, 1)
+        })
+        .await
+        .unwrap();
+    let newest = repo
+        .insert_llm_usage(&llm_call(&tenant, &user, turn, 2))
+        .await
+        .unwrap();
+    // Another conversation, another user, another tenant: none of them read.
+    repo.insert_llm_usage(&InsertLlmUsage {
+        conversation_id: Some("conv-2"),
+        ..llm_call(&tenant, &user, turn, 3)
+    })
+    .await
+    .unwrap();
+    let other_user = Uuid::new_v4().to_string();
+    repo.insert_llm_usage(&llm_call(&tenant, &other_user, turn, 4))
+        .await
+        .unwrap();
+    let other_tenant = TenantId::generate().to_string();
+    repo.insert_llm_usage(&llm_call(&other_tenant, &user, turn, 5))
+        .await
+        .unwrap();
+
+    let ids = |rows: &[LlmUsageRecord]| rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+    let calls = repo
+        .find_cached_calls_in_conversation(&tenant, &user, "conv-1", 64)
+        .await
+        .unwrap();
+    assert_eq!(
+        ids(&calls),
+        vec![newest.id.clone(), write_only.id.clone(), oldest.id],
+        "bug: a call outside the conversation's scope or without a cache split was read, \
+         or the order is not newest first"
+    );
+    assert_eq!(
+        calls[1].cached_write_tokens, 5,
+        "bug: a write-only call's cache write does not read back"
+    );
+
+    let capped = repo
+        .find_cached_calls_in_conversation(&tenant, &user, "conv-1", 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        ids(&capped),
+        vec![newest.id, write_only.id],
+        "bug: the limit does not keep the newest calls"
+    );
 }
 
 /// A direct MCP tool execution and a turn summary land in `llm_usage`, and neither

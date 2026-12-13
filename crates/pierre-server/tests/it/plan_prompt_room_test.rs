@@ -492,6 +492,7 @@ async fn the_headless_tool_surface_authors_a_save_as_the_turns_agent() {
             switched_off: &SwitchedOff::default(),
             grant: &OAuthScope::self_grant(),
             role: CallerRole::default(),
+            origin: TurnOrigin::Athlete,
         },
         ToolLoading::AllLoaded,
     ));

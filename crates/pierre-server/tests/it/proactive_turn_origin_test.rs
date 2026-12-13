@@ -22,6 +22,7 @@
 
 use crate::common;
 use crate::helpers;
+use crate::llm_usage_ledger_test::charges_of;
 use pierre_core::models::PostPurpose;
 use pierre_core::permissions::scopes::OAuthScope;
 
@@ -46,6 +47,7 @@ use pierre_core::llm::{
 };
 use pierre_core::models::{AddMessageParams, ConversationTurnId, TenantId};
 use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_providers::ai_scope::Provenance;
 use pierre_runtime_context::default_admin_config;
 use pierre_services::usage_counter::UsageCounterService;
 
@@ -403,19 +405,32 @@ async fn a_platform_turn_reports_its_origin_as_platform() {
     );
 }
 
-/// The messages `fx`'s athlete has spent of today's allowance.
-async fn spent_today(fx: &Fixture) -> i64 {
+/// What `fx`'s athlete has spent of `counter` in its current period.
+async fn spent(fx: &Fixture, counter: &str) -> i64 {
     UsageCounterService::new(
         fx.resources.common.repos.usage_counters.as_ref(),
         default_admin_config(),
     )
-    .get_current(
-        &fx.tenant_id.to_string(),
-        &fx.user_id.to_string(),
-        "daily_messages",
-    )
+    .get_current(&fx.tenant_id.to_string(), &fx.user_id.to_string(), counter)
     .await
     .unwrap()
+}
+
+/// The messages `fx`'s athlete has spent of today's allowance.
+async fn spent_today(fx: &Fixture) -> i64 {
+    spent(fx, "daily_messages").await
+}
+
+/// Every counter a served turn charges: messages and tokens, daily and
+/// weekly, and the conversation's own message count.
+fn charged_counters(fx: &Fixture) -> [String; 5] {
+    [
+        "daily_messages".to_owned(),
+        "weekly_messages".to_owned(),
+        "daily_tokens".to_owned(),
+        "weekly_tokens".to_owned(),
+        format!("conversation_messages:{}", fx.conversation_id),
+    ]
 }
 
 /// carnet#2021: a post the platform composed and withheld reached nobody, so
@@ -461,4 +476,63 @@ async fn a_withheld_platform_turn_spends_none_of_the_athletes_allowance() {
         1,
         "bug: the athlete's own turn no longer spends a message"
     );
+}
+
+/// carnet#2083 (JF 2026-12-12): a post the platform started charges none of
+/// the athlete's counters even when it is posted — a routine wake's reply
+/// reached them, but they never asked for it. Its cost stays in `llm_usage`.
+/// Their own turn still charges every counter.
+#[tokio::test]
+async fn a_posted_routine_wake_charges_none_of_the_athletes_counters() {
+    let fx = setup().await;
+    let ctx = fx.resources.chat_pipeline_context();
+
+    let mut wake = request(
+        &fx,
+        TurnOrigin::Platform(PostPurpose::Routine),
+        "Fais le point sur la semaine de l'athlète.",
+    );
+    // The findings the routine computed ground the reply, so it is posted.
+    wake.hooks = PipelineHooks {
+        supplied_findings: Some(Provenance::new()),
+        ..PipelineHooks::none()
+    };
+    let served = pierre_chat_pipeline::execute(&ctx, wake, &web_profile())
+        .await
+        .expect("the routine wake is served");
+    let ServedTurn::Pipeline(envelope) = served else {
+        panic!("a plain-prose turn runs the pipeline");
+    };
+    assert!(
+        envelope.posted,
+        "test setup bug: supplied findings ground the reply, so it should be posted"
+    );
+    for counter in charged_counters(&fx) {
+        assert_eq!(
+            spent(&fx, &counter).await,
+            0,
+            "bug: a posted routine wake charged the athlete's {counter}"
+        );
+    }
+    let charges = charges_of(&fx.resources.agent.database, &fx.user_id.to_string()).await;
+    assert!(
+        charges
+            .iter()
+            .any(|charge| charge.purpose.as_deref() == Some(PostPurpose::Routine.as_str())),
+        "bug: the routine wake's model calls left no llm_usage row: {charges:?}"
+    );
+
+    pierre_chat_pipeline::execute(
+        &ctx,
+        request(&fx, TurnOrigin::Athlete, "et la semaine prochaine?"),
+        &web_profile(),
+    )
+    .await
+    .expect("the athlete's turn is served");
+    for counter in charged_counters(&fx) {
+        assert!(
+            spent(&fx, &counter).await > 0,
+            "bug: the athlete's own turn no longer charges {counter}"
+        );
+    }
 }

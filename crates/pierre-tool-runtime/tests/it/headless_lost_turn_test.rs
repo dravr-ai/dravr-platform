@@ -30,6 +30,7 @@ fn answered() -> ToolLoopResult {
     ToolLoopResult {
         content: "Tu as couru 42 km ce mois-ci.".to_owned(),
         usage: None,
+        quota_exempt_usage: None,
         finish_reason: Some("stop".to_owned()),
         activity_list: None,
         tool_calls_count: 1,

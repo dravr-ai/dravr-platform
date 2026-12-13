@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// ABOUTME: E2E test for the full Tier-1 conversation-compaction cycle — a long thread is
-// ABOUTME: summarized into a persisted CompactionBlock and that summary is reconstructed into a later prompt.
+// ABOUTME: E2E test for the full Tier-1 compaction cycle — a long thread is summarized into a persisted
+// ABOUTME: CompactionBlock reconstructed into a later prompt, and an emergency slide persists its cut as omitted turns.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
@@ -17,6 +17,7 @@ use dravr_tronc::dates::Timestamp;
 use futures_util::stream;
 
 use pierre_core::config::CompactionConfig;
+use pierre_core::constants::oauth_providers::GARMIN;
 use pierre_core::errors::AppError;
 use pierre_core::models::{AddMessageParams, ConversationTurnId, Tenant, TenantId, User};
 use pierre_database::backends::factory::Database;
@@ -25,8 +26,8 @@ use pierre_llm::call_record::LlmCallRecorder;
 use pierre_llm::prompts::CONVERSATION_SUMMARY_PROMPT;
 use pierre_llm::stage::LlmStage;
 use pierre_llm::{
-    ChatProvider, ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, MessageRole,
-    StreamChunk, TokenUsage,
+    ChatMessage, ChatProvider, ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider,
+    MessageRole, StreamChunk, TokenUsage,
 };
 use pierre_services::llm_usage_recorder::{LlmUsageSink, UsageRepoCallRecorder};
 use pierre_test_support::db::create_test_db;
@@ -37,8 +38,8 @@ use pierre_chat_pipeline::stages::prompt_builder::{
     build_llm_messages, build_llm_messages_with_blocks,
 };
 use pierre_services::conversation_compaction::{
-    CompactionContext, CompactionOutcome, ConversationCompactor, COMPACTION_MARKER,
-    REPLAYED_SUMMARY_PREFIX,
+    estimate_messages_tokens, CompactionContext, CompactionOutcome, ConversationCompactor,
+    COMPACTION_MARKER, REPLAYED_SUMMARY_PREFIX,
 };
 
 /// Fixed summary the stubbed summarizer always returns, so the test can assert
@@ -379,7 +380,7 @@ async fn compaction_cycle_summarizes_persists_and_reconstructs() {
         (MESSAGE_COUNT + 1) - net_shrink,
         "{covered} oldest turns collapse to one summary message: net -{net_shrink}"
     );
-    let summary_msgs: Vec<&pierre_llm::ChatMessage> = llm_messages
+    let summary_msgs: Vec<&ChatMessage> = llm_messages
         .iter()
         .filter(|m| m.content.contains(STUB_SUMMARY))
         .collect();
@@ -428,7 +429,7 @@ async fn compaction_cycle_summarizes_persists_and_reconstructs() {
     }
     // Exactly one User message carries the block summary, framed as recovered
     // history, and it does NOT carry the UI-only compaction marker.
-    let recon_summary_msgs: Vec<&pierre_llm::ChatMessage> = reconstructed
+    let recon_summary_msgs: Vec<&ChatMessage> = reconstructed
         .iter()
         .filter(|m| m.content.ends_with(&block.summary))
         .collect();
@@ -724,5 +725,365 @@ async fn a_block_whose_first_row_scrolled_out_is_clamped_not_dropped() {
     assert!(
         source_ids.contains(&Some(history[4].id.clone())),
         "the first row after the block must still render raw"
+    );
+}
+
+/// What a Garmin-derived row of the persisted-cut tests says: content no
+/// omitted-turns block may carry (carnet#1158).
+const GARMIN_ROW_FIGURE: &str = "187 km";
+
+/// A compaction config whose bands a few dozen short rows reach: warn at
+/// 1,000 tokens, emergency at 3,000, the message cap left at its default so
+/// only the token bands route.
+fn small_window() -> CompactionConfig {
+    CompactionConfig {
+        window_tokens: 10_000,
+        warn_threshold: 0.1,
+        emergency_threshold: 0.3,
+        ..CompactionConfig::default()
+    }
+}
+
+/// Add one row per `(content, consent sources)` to the conversation,
+/// alternating user and assistant from a user row.
+async fn add_rows(
+    db: &Database,
+    tenant_id: TenantId,
+    conversation_id: &str,
+    user_id: &str,
+    rows: &[(String, Vec<String>)],
+) {
+    for (i, (content, sources)) in rows.iter().enumerate() {
+        let role = if i % 2 == 0 { "user" } else { "assistant" };
+        db.repositories()
+            .chat
+            .add_message(&AddMessageParams {
+                tenant_id,
+                conversation_id,
+                user_id,
+                role,
+                content,
+                token_count: None,
+                finish_reason: None,
+                prompt_tokens: None,
+                model: Some("stub-model"),
+                content_blocks: None,
+                transport_policy: TransportPolicy::AnyTransport,
+                channel_type: None,
+                about_user_id: None,
+                turn_attempted_write: None,
+                answered_by: None,
+                ai_consent_sources: sources,
+            })
+            .await
+            .expect("message should be added");
+    }
+}
+
+/// The prompt a turn assembles: every row and every persisted block, spliced
+/// as the pipeline splices them, with the consent keys of each emitted row.
+async fn load_prompt(
+    db: &Database,
+    tenant_id: TenantId,
+    conversation_id: &str,
+    user_id: &str,
+) -> (Vec<ChatMessage>, Vec<Option<String>>, Vec<Vec<String>>) {
+    let repos = db.repositories();
+    let history = repos
+        .chat
+        .get_messages(conversation_id, user_id, tenant_id)
+        .await
+        .expect("messages should load");
+    let blocks = repos
+        .memory
+        .list_compaction_blocks(conversation_id, tenant_id)
+        .await
+        .expect("blocks should load");
+    let (messages, source_ids) =
+        build_llm_messages_with_blocks(Some("system prompt"), &history, &blocks);
+    let consents = source_ids
+        .iter()
+        .map(|id| {
+            history
+                .iter()
+                .find(|row| Some(&row.id) == id.as_ref())
+                .map_or_else(Vec::new, |row| row.ai_consent_sources.clone())
+        })
+        .collect();
+    (messages, source_ids, consents)
+}
+
+/// Run the compactor over the prompt the next turn assembles, returning its
+/// outcome and the prompt as the compactor left it.
+async fn compact_next_turn(
+    db: &Database,
+    tenant_id: TenantId,
+    conversation_id: &str,
+    user_id: &str,
+) -> (CompactionOutcome, Vec<ChatMessage>) {
+    let (mut llm_messages, source_ids, source_consents) =
+        load_prompt(db, tenant_id, conversation_id, user_id).await;
+    let provider = ChatProvider::Custom(Arc::new(StubSummarizer::default()));
+    let outcome = ConversationCompactor::new(small_window())
+        .compact_if_needed(CompactionContext {
+            repo: db.repositories().memory.as_ref(),
+            provider: &provider,
+            summary_prompt: CONVERSATION_SUMMARY_PROMPT,
+            recorder: None,
+            tenant_id,
+            conversation_id,
+            source_ids: &source_ids,
+            source_consents: &source_consents,
+            llm_messages: &mut llm_messages,
+            summary_for_prompt: str::to_owned,
+        })
+        .await
+        .expect("compaction should succeed");
+    (outcome, llm_messages)
+}
+
+/// The role and text of each message, for comparing two prompts.
+fn shape(messages: &[ChatMessage]) -> Vec<(MessageRole, &str)> {
+    messages
+        .iter()
+        .map(|message| (message.role, message.content.as_str()))
+        .collect()
+}
+
+/// A thread whose oldest run is all kept out of summaries persists its cut.
+///
+/// Nothing in that run may be summarized (carnet#1158), so the turn slides.
+/// A slide that wrote nothing would leave every later turn to reload the
+/// dropped rows, cross the emergency line and slide again with a moving
+/// history start, as one athlete's ~136k-token prompt did (carnet#2083). The
+/// cut is an omitted-turns block carrying none of the rows' content and
+/// naming no consent, and the next turn's prompt sits under the warn line.
+#[tokio::test]
+async fn a_kept_out_oldest_run_persists_its_cut_and_the_next_load_fits() {
+    let db = create_test_db().await.expect("test db should initialize");
+    let (user_id, tenant_id) = seed_user_and_tenant(&db).await;
+    let user_id = user_id.as_str();
+    let conversation = db
+        .repositories()
+        .chat
+        .create_conversation(user_id, tenant_id, "kept-out cut", "stub-model", None, None)
+        .await
+        .expect("conversation should be created");
+    let config = small_window();
+    let padding = "steady aerobic work on the bike this week ".repeat(5);
+    // 30 rows of ~54 tokens: over warn, under emergency and the message cap,
+    // so the turn summarizes, and the oldest `summarize_oldest_n` rows quote
+    // Garmin.
+    let rows: Vec<(String, Vec<String>)> = (0..30)
+        .map(|i| {
+            if i < config.summarize_oldest_n {
+                (
+                    format!("row-{i:02} Ta sortie Garmin de {GARMIN_ROW_FIGURE}. {padding}"),
+                    vec![GARMIN.to_owned()],
+                )
+            } else {
+                (format!("row-{i:02} {padding}"), Vec::new())
+            }
+        })
+        .collect();
+    add_rows(&db, tenant_id, &conversation.id, user_id, &rows).await;
+    let history = db
+        .repositories()
+        .chat
+        .get_messages(&conversation.id, user_id, tenant_id)
+        .await
+        .expect("messages should load");
+    let (before, _, _) = load_prompt(&db, tenant_id, &conversation.id, user_id).await;
+    let before = estimate_messages_tokens(&before);
+    assert!(
+        before >= config.warn_tokens() && before < config.emergency_tokens(),
+        "premise: the thread sits in the summarize band, got {before}"
+    );
+
+    let (outcome, _) = compact_next_turn(&db, tenant_id, &conversation.id, user_id).await;
+
+    let CompactionOutcome::SlidingWindow {
+        dropped, omitted, ..
+    } = outcome
+    else {
+        panic!("premise: a kept-out oldest run slides, got {outcome:?}");
+    };
+    assert!(
+        dropped >= config.summarize_oldest_n,
+        "the slide drops at least the kept-out run, dropped {dropped}"
+    );
+    assert_eq!(
+        omitted.len(),
+        1,
+        "one contiguous run, one omitted-turns block"
+    );
+    let stored = db
+        .repositories()
+        .memory
+        .list_compaction_blocks(&conversation.id, tenant_id)
+        .await
+        .expect("blocks should load");
+    assert_eq!(stored.len(), 1, "the cut is persisted");
+    let marker = &stored[0];
+    assert_eq!(
+        marker.first_message_id, history[0].id,
+        "bug: the block does not start at the oldest dropped row"
+    );
+    assert_eq!(
+        marker.last_message_id,
+        history[dropped - 1].id,
+        "bug: the block does not end at the newest dropped row"
+    );
+    assert!(
+        !marker.summary.contains(GARMIN_ROW_FIGURE) && !marker.summary.contains("row-"),
+        "the block carries nothing from the rows it covers: {}",
+        marker.summary
+    );
+    assert!(
+        marker.ai_consent_sources.is_empty(),
+        "the block names no consent, so no consent filter withholds it and \
+         re-expands the rows: {:?}",
+        marker.ai_consent_sources
+    );
+
+    let (next, source_ids, _) = load_prompt(&db, tenant_id, &conversation.id, user_id).await;
+    let next_tokens = estimate_messages_tokens(&next);
+    assert!(
+        next_tokens < config.warn_tokens(),
+        "the next turn loads only what follows the cut: {next_tokens} tokens"
+    );
+    for covered in &history[..dropped] {
+        assert!(
+            !source_ids.contains(&Some(covered.id.clone())),
+            "row {} is behind the cut and must not reload",
+            covered.id
+        );
+    }
+    assert!(
+        next.iter()
+            .all(|message| !message.content.contains(GARMIN_ROW_FIGURE)),
+        "no Garmin row reaches the next prompt"
+    );
+    assert!(
+        next.iter()
+            .any(|message| message.content.contains(&marker.summary)),
+        "the next prompt says earlier turns were omitted"
+    );
+}
+
+/// A slide at the token cliff persists its cut, and the next turn does not
+/// slide again.
+///
+/// The dropped head holds a summary spliced from an earlier block, so the cut
+/// is persisted as one block per run of rows on either side of it: a single
+/// block across both would overlap the earlier one, which the read side keeps,
+/// skipping the new block and reloading every row it was meant to cut.
+#[tokio::test]
+async fn a_token_cliff_slide_persists_its_cut_and_the_next_turn_does_not_slide() {
+    let db = create_test_db().await.expect("test db should initialize");
+    let (user_id, tenant_id) = seed_user_and_tenant(&db).await;
+    let user_id = user_id.as_str();
+    let conversation = db
+        .repositories()
+        .chat
+        .create_conversation(
+            user_id,
+            tenant_id,
+            "token cliff cut",
+            "stub-model",
+            None,
+            None,
+        )
+        .await
+        .expect("conversation should be created");
+    let config = small_window();
+    let padding = "steady aerobic work on the bike this week ".repeat(13);
+    // 30 rows of ~138 tokens: over the emergency line, under the message cap.
+    let rows: Vec<(String, Vec<String>)> = (0..30)
+        .map(|i| (format!("row-{i:02} {padding}"), Vec::new()))
+        .collect();
+    add_rows(&db, tenant_id, &conversation.id, user_id, &rows).await;
+    let history = db
+        .repositories()
+        .chat
+        .get_messages(&conversation.id, user_id, tenant_id)
+        .await
+        .expect("messages should load");
+    db.repositories()
+        .memory
+        .insert_compaction_block(&InsertCompactionBlockParams {
+            tenant_id,
+            conversation_id: &conversation.id,
+            summary: STUB_SUMMARY,
+            summary_tokens: 12,
+            original_tokens: 400,
+            first_message_id: &history[4].id,
+            last_message_id: &history[7].id,
+            transport_policy: TransportPolicy::AnyTransport,
+            about_user_id: None,
+            ai_consent_sources: &[],
+        })
+        .await
+        .expect("block should insert");
+    let (before, _, _) = load_prompt(&db, tenant_id, &conversation.id, user_id).await;
+    let before = estimate_messages_tokens(&before);
+    assert!(
+        before >= config.emergency_tokens(),
+        "premise: the thread is over the emergency line, got {before}"
+    );
+
+    let (outcome, slid) = compact_next_turn(&db, tenant_id, &conversation.id, user_id).await;
+
+    let CompactionOutcome::SlidingWindow { omitted, .. } = outcome else {
+        panic!("premise: the token cliff slides, got {outcome:?}");
+    };
+    // The slide turn's prompt is the one the next turn replays: each cut run
+    // reads as its omitted-turns note, and the summary inside the cut stays.
+    let (replayed, _, _) = load_prompt(&db, tenant_id, &conversation.id, user_id).await;
+    assert_eq!(
+        shape(&slid),
+        shape(&replayed),
+        "the slide turn's prompt must read as the next turn's replay of it"
+    );
+    assert_eq!(
+        omitted.len(),
+        2,
+        "one omitted-turns block per run of rows around the spliced summary"
+    );
+    assert_eq!(
+        omitted[0].first_message_id, history[0].id,
+        "bug: the first run does not start at the oldest row"
+    );
+    assert_eq!(
+        omitted[0].last_message_id, history[3].id,
+        "bug: the first run does not stop before the spliced summary"
+    );
+    assert_eq!(
+        omitted[1].first_message_id, history[8].id,
+        "bug: the second run does not start after the spliced summary"
+    );
+
+    // The athlete's next exchange.
+    let next_rows = vec![
+        ("row-30 how did the week go?".to_owned(), Vec::new()),
+        ("row-31 it went well".to_owned(), Vec::new()),
+    ];
+    add_rows(&db, tenant_id, &conversation.id, user_id, &next_rows).await;
+    let (next, source_ids, _) = load_prompt(&db, tenant_id, &conversation.id, user_id).await;
+    let next_tokens = estimate_messages_tokens(&next);
+    assert!(
+        next_tokens < config.warn_tokens(),
+        "the next turn loads only what follows the cut: {next_tokens} tokens"
+    );
+    assert!(
+        !source_ids.contains(&Some(history[0].id.clone()))
+            && !source_ids.contains(&Some(history[8].id.clone())),
+        "rows behind the cut do not reload"
+    );
+
+    let (next_outcome, _) = compact_next_turn(&db, tenant_id, &conversation.id, user_id).await;
+    assert!(
+        matches!(next_outcome, CompactionOutcome::NoOp { .. }),
+        "the turn after a persisted cut does not slide again: {next_outcome:?}"
     );
 }

@@ -55,6 +55,15 @@ impl TurnOrigin {
         matches!(self, Self::Athlete)
     }
 
+    /// Whether the turn spends the athlete's allowance: their messages and
+    /// tokens, and the tool calls the turn makes. Only a turn the athlete
+    /// sent does; one the platform started (a routine wake, a check-in, a
+    /// re-ask) charges none of their counters (carnet#2083).
+    #[must_use]
+    pub const fn charges_athlete_quota(self) -> bool {
+        matches!(self, Self::Athlete)
+    }
+
     /// Whether the turn's prompt is the athlete's own words: a message they
     /// sent, or their earlier question the platform asks again once their
     /// history has loaded ([`PostPurpose::BackfillComplete`]).

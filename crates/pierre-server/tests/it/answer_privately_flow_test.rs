@@ -40,7 +40,7 @@ use futures_util::stream;
 use pierre_chat_pipeline::stages::persistence::{answers_question, asked_privately};
 use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
 use pierre_chat_pipeline::turn_stop::question_blocks;
-use pierre_chat_pipeline::ToolSessionTurn;
+use pierre_chat_pipeline::{ToolSessionTurn, TurnOrigin};
 use pierre_core::errors::AppError;
 use pierre_core::llm::{
     ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, MessageRole, StreamChunk,
@@ -472,6 +472,7 @@ impl Flow {
                             switched_off: &switched_off,
                             grant: &grant,
                             role: CallerRole::default(),
+                            origin: TurnOrigin::Athlete,
                         },
                         ToolLoading::AllLoaded,
                     )

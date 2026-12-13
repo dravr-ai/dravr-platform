@@ -803,13 +803,15 @@ mod tests {
         (db, usage)
     }
 
-    /// Every tier the boot probe asks is a billed call, so each writes its
-    /// row: under the platform's nil tenant, typed as the probe (carnet#2025).
+    /// Every tier the boot probe asks and that answers is a billed call, so
+    /// it writes its row: under the platform's nil tenant, typed as the probe
+    /// (carnet#2025). A tier that refused for a spent credit billed nothing,
+    /// so it writes none (carnet#2083).
     #[tokio::test]
-    async fn the_boot_probe_writes_a_row_for_every_tier_it_asks() {
+    async fn the_boot_probe_writes_a_row_for_every_tier_that_answers() {
         let _chain_guard = fresh_chain_guard().await;
         let (head_tier, _head) = account("anthropic", LlmProviderType::Anthropic, true);
-        let (second_tier, _second) = account("gemini", LlmProviderType::Gemini, false);
+        let (second_tier, second) = account("gemini", LlmProviderType::Gemini, false);
         let chain = chain_of(vec![head_tier, second_tier]);
         let health = LlmHealthState::new();
         let (db, usage) = usage_sink().await;
@@ -823,12 +825,16 @@ mod tests {
             .get_recent_llm_calls_admin(Some(&TenantId::nil().to_string()), 10)
             .await
             .expect("the probe's rows");
-        let mut tiers: Vec<&str> = rows.iter().map(|row| row.provider.as_str()).collect();
-        tiers.sort_unstable();
+        assert!(
+            second.calls() >= 1,
+            "premise: the boot probe asked the tier that refuses"
+        );
+        let tiers: Vec<&str> = rows.iter().map(|row| row.provider.as_str()).collect();
         assert_eq!(
             tiers,
-            ["anthropic", "gemini"],
-            "bug: each tier the boot probe asked writes one row, the one that refused too: {rows:?}"
+            ["anthropic"],
+            "bug: the tier that answered writes one row, and the one that refused for a spent \
+             credit, billed nothing, writes none: {rows:?}"
         );
         assert!(
             rows.iter()
@@ -838,11 +844,13 @@ mod tests {
         );
     }
 
-    /// The chain's second opinion on a head that rejected a call is a billed
-    /// probe of that head, so it writes its row once the chain records its
-    /// checks: the platform's own, typed as a tier check (carnet#2025).
+    /// The chain's second opinion on its head is a probe of that head, so
+    /// once the chain records its checks a head that answers it writes its
+    /// row: the platform's own, typed as a tier check (carnet#2025). A head
+    /// that refuses it for a spent credit billed nothing and writes none
+    /// (carnet#2083).
     #[tokio::test]
-    async fn a_dead_tiers_second_opinion_writes_its_row() {
+    async fn a_tiers_second_opinion_writes_its_row_when_billed() {
         let _chain_guard = fresh_chain_guard().await;
         let (head_tier, head) = account("anthropic", LlmProviderType::Anthropic, false);
         let (second_tier, _second) = account("gemini", LlmProviderType::Gemini, true);
@@ -861,8 +869,36 @@ mod tests {
             chain.bench_head_if_dead().await,
             "test setup bug: a head that refuses the probe is dead"
         );
-
         assert_eq!(head.calls(), 1, "the second opinion asked the head once");
+        let rows = db
+            .repositories()
+            .llm_usage
+            .get_recent_llm_calls_admin(Some(&TenantId::nil().to_string()), 10)
+            .await
+            .expect("the checks' rows");
+        assert_eq!(
+            rows.len(),
+            0,
+            "bug: a second opinion the head refused for a spent credit billed nothing, yet \
+             wrote a row: {rows:?}"
+        );
+
+        let (live_tier, live) = account("anthropic-live", LlmProviderType::Anthropic, true);
+        let (behind_tier, _behind) = account("gemini-live", LlmProviderType::Gemini, true);
+        let live_chain = chain_of(vec![live_tier, behind_tier]);
+        assert!(
+            record_tier_checks(&live_chain, &usage),
+            "test setup bug: a chain takes its check recorder once"
+        );
+        assert!(
+            !live_chain.bench_head_if_dead().await,
+            "test setup bug: a head that answers the probe is alive"
+        );
+        assert_eq!(
+            live.calls(),
+            1,
+            "the second opinion asked the live head once"
+        );
         let rows = db
             .repositories()
             .llm_usage
@@ -870,13 +906,13 @@ mod tests {
             .await
             .expect("the check's row");
         let [row] = rows.as_slice() else {
-            panic!("bug: one second opinion, one row: {rows:?}");
+            panic!("bug: one billed second opinion, one row: {rows:?}");
         };
         assert!(
-            row.provider == "anthropic"
+            row.provider == "anthropic-live"
                 && row.call_type.starts_with(TIER_CHECK_CALL_TYPE)
                 && row.user_id == Uuid::nil().to_string(),
-            "bug: the check is the platform's probe of the head that rejected: {row:?}"
+            "bug: the check is the platform's probe of the head it asked: {row:?}"
         );
     }
 

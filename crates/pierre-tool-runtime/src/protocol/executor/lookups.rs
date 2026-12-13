@@ -68,6 +68,7 @@ impl fmt::Debug for UniversalExecutor {
             .field("ceiling", &self.ceiling)
             .field("clean_room", &self.clean_room)
             .field("private_ask", &self.private_ask)
+            .field("charges_tool_calls", &self.charges_tool_calls)
             .finish_non_exhaustive()
     }
 }

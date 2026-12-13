@@ -54,8 +54,9 @@
 use std::mem;
 use std::time::Instant;
 
+use pierre_core::errors::AppError;
 use pierre_core::tokens::join_prompt_text;
-use pierre_llm::call_record::{emit_call_record_with_text, CallRecordInputs};
+use pierre_llm::call_record::{emit_failed_call_record, CallRecordInputs};
 use pierre_llm::served_tier::observe_served_tier;
 use pierre_llm::{ChatMessage, ChatRequest, ChatResponseWithTools, TokenUsage};
 use tracing::info;
@@ -359,7 +360,7 @@ async fn head_call(
             Ok(response)
         }
         Err(error) => {
-            call.record_failure(llm_messages).await;
+            call.record_failure(llm_messages, &error).await;
             Err(ApiLoopError::Head {
                 error,
                 prior: Box::new(mem::take(tally).interrupted(spend.reported())),
@@ -408,13 +409,14 @@ impl CallFacts<'_> {
         .await;
     }
 
-    /// Bill a call that failed after `llm_messages` were sent; the recorder
-    /// announces it.
-    async fn record_failure(&self, llm_messages: &[ChatMessage]) {
+    /// Bill a call that failed with `error` after `llm_messages` were sent;
+    /// the recorder announces it.
+    async fn record_failure(&self, llm_messages: &[ChatMessage], error: &AppError) {
         // The prompt reached the provider before it failed, so the abandoned
-        // leg is charged for what it actually sent.
+        // leg is charged for what it actually sent, unless the provider
+        // refused it outright.
         let prompt_text = join_prompt_text(llm_messages.iter().map(|m| m.content.as_str()));
-        emit_call_record_with_text(
+        emit_failed_call_record(
             CallRecordInputs {
                 recorder: self.params.call_recorder.as_ref(),
                 provider: self.params.provider.name(),
@@ -427,8 +429,8 @@ impl CallFacts<'_> {
                 call_sequence: self.call_seq,
                 tools_called: Vec::new(),
             },
-            Some(&prompt_text),
-            None,
+            error,
+            &prompt_text,
         )
         .await;
     }

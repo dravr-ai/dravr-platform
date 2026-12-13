@@ -31,7 +31,7 @@ use common::{
 };
 use embacle_tool_host::{ToolOutcome, ToolSurface};
 use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
-use pierre_chat_pipeline::ToolSessionTurn;
+use pierre_chat_pipeline::{ToolSessionTurn, TurnOrigin};
 use pierre_core::models::{ConversationTurnId, TenantId};
 use pierre_mcp_server::mcp::resources::tool_surface::HostedToolBridge;
 use pierre_tool_runtime::chat_catalogue::SwitchedOff;
@@ -120,6 +120,7 @@ async fn loopback_calls_in_one_turn_share_a_guardian_turn_key() {
             switched_off: &SwitchedOff::default(),
             grant: &OAuthScope::self_grant(),
             role: CallerRole::default(),
+            origin: TurnOrigin::Athlete,
         },
         ToolLoading::AllLoaded,
     ));
@@ -176,6 +177,7 @@ async fn loopback_calls_in_one_turn_share_a_guardian_turn_key() {
             switched_off: &SwitchedOff::default(),
             grant: &OAuthScope::self_grant(),
             role: CallerRole::default(),
+            origin: TurnOrigin::Athlete,
         },
         ToolLoading::AllLoaded,
     ));
@@ -216,6 +218,7 @@ async fn a_denied_call_stops_the_agents_later_writes_in_the_same_turn() {
             switched_off: &SwitchedOff::default(),
             grant: &OAuthScope::self_grant(),
             role: CallerRole::default(),
+            origin: TurnOrigin::Athlete,
         },
         ToolLoading::AllLoaded,
     ));

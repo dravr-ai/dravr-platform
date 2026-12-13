@@ -75,9 +75,6 @@ use crate::stages::prompt_assembly::answering_agent_id;
 use crate::surface_profile::{SurfaceId, SurfaceProfile};
 use crate::turn::{AmbientContext, TurnInput};
 use crate::turn_stop::StopScope;
-use crate::usage_counters::{
-    increment_usage_counters_scoped, quota_tokens_from_envelope, UsageIncrementScope,
-};
 use crate::ChatPipelineContext;
 use crate::{chat_provider_from_resources_arc, record_turn_span_context};
 
@@ -119,7 +116,8 @@ pub struct TurnRequest<'a> {
     /// Every inbound surface sends [`TurnOrigin::Athlete`]. A background job
     /// re-entering the pipeline to answer on its own initiative sends
     /// [`TurnOrigin::Platform`], which keeps the prompt out of the athlete's
-    /// transcript and out of their guided flow.
+    /// transcript and out of their guided flow, and its cost out of their
+    /// quota counters (carnet#2083).
     pub origin: TurnOrigin,
     /// How the athlete produced [`Self::content`], as the surface saw it
     /// (carnet#828). A suggestion's postback is resolved by [`execute`], which
@@ -683,20 +681,20 @@ async fn execute_turn(
         }
     };
 
-    // A post the platform composed and withheld reached nobody, so it spends
-    // none of the athlete's allowance (carnet#2021); what it cost is still
-    // recorded as the turn's usage. The athlete's own turn always counts.
-    if envelope.posted || request.origin == TurnOrigin::Athlete {
-        let quota_tokens = quota_tokens_from_envelope(&envelope, &request.content);
-        increment_usage_counters_scoped(
+    // Only a turn the athlete sent spends their allowance (carnet#2083).
+    if request.origin.charges_athlete_quota() {
+        usage_charge::charge_athlete_turn(
             ctx,
-            request.tool_tenant_id,
-            request.user_id,
-            quota_tokens,
-            &UsageIncrementScope {
-                conversation_id: Some(request.conversation_id.as_str()),
+            &usage_charge::AthleteTurnCharge {
+                tenant_id: request.tool_tenant_id,
+                user_id: request.user_id,
+                conversation_id: &request.conversation_id,
+                turn_id: request.turn_id,
+                content: &request.content,
                 agent_id: agent_id.as_deref(),
             },
+            &envelope,
+            &profile,
         )
         .await;
     }

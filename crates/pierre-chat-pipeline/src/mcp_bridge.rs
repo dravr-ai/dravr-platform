@@ -19,7 +19,7 @@
 //! the session to keep it valid.
 
 use embacle_tool_host::ToolSession;
-use pierre_core::models::{ConversationTurnId, TenantId};
+use pierre_core::models::{ConversationTurnId, TenantId, TurnOrigin};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_tool_runtime::chat_catalogue::SwitchedOff;
 use pierre_tool_runtime::coach_seat::TurnSeat;
@@ -86,6 +86,10 @@ pub struct ToolSessionTurn<'a> {
     /// The role the turn is decided for ([`crate::turn::TurnInput::role`]):
     /// its executor's, and what the session's listing offers by.
     pub role: CallerRole,
+    /// Who started the turn ([`crate::turn::TurnInput::origin`]): a turn the
+    /// platform started charges none of the session's tool calls to the
+    /// athlete's counters (carnet#2083).
+    pub origin: TurnOrigin,
 }
 
 impl<'a> ToolSessionTurn<'a> {
@@ -113,6 +117,7 @@ impl<'a> ToolSessionTurn<'a> {
             switched_off,
             grant: &input.grant,
             role: input.role,
+            origin: input.origin,
         }
     }
 }

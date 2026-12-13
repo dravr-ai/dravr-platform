@@ -26,7 +26,7 @@ use async_trait::async_trait;
 use embacle_tool_host::{ToolOutcome, ToolSurface};
 use pierre_auth::auth::ImpersonationGrant;
 use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
-use pierre_chat_pipeline::ToolSessionTurn;
+use pierre_chat_pipeline::{ToolSessionTurn, TurnOrigin};
 use pierre_core::models::{ConversationTurnId, TenantId};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
@@ -269,6 +269,7 @@ async fn surface_with(
                             switched_off: &turn.switched_off,
                             grant: &grant,
                             role: CallerRole::default(),
+                            origin: TurnOrigin::Athlete,
                         },
                         ToolLoading::AllLoaded,
                     )
@@ -427,6 +428,7 @@ async fn the_askers_home_offers_it_not_and_refuses_it_by_name() {
                     switched_off: &switched_off,
                     grant: &grant,
                     role: CallerRole::default(),
+                    origin: TurnOrigin::Athlete,
                 },
                 ToolLoading::AllLoaded,
             )

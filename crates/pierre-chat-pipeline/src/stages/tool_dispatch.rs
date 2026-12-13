@@ -81,6 +81,9 @@ pub(crate) struct TurnBinding {
     /// conversation (carnet#2041).
     conversation: Option<(String, TenantId)>,
     turn_id: String,
+    /// Whether the turn's tool calls spend the athlete's tool-call counters:
+    /// only a turn the athlete sent does (carnet#2083).
+    charges_tool_calls: bool,
 }
 
 impl TurnBinding {
@@ -91,6 +94,7 @@ impl TurnBinding {
             role: input.role,
             conversation: Some((input.conversation_id.clone(), input.conversation_tenant_id)),
             turn_id: input.turn_id.0.to_string(),
+            charges_tool_calls: input.origin.charges_athlete_quota(),
         }
     }
 
@@ -102,6 +106,7 @@ impl TurnBinding {
             role: turn.role,
             conversation: Some((turn.conversation_id.to_owned(), turn.conversation_tenant_id)),
             turn_id: turn.turn_id.0.to_string(),
+            charges_tool_calls: turn.origin.charges_athlete_quota(),
         }
     }
 
@@ -142,7 +147,10 @@ pub(crate) fn executor_on(
         .with_turn_token(binding.turn_id.clone())
         // The coach's seats refuse what they withhold (carnet#742,
         // carnet#1070) and read the thread's athlete (carnet#1387).
-        .with_seat(seat);
+        .with_seat(seat)
+        // A turn the platform started spends none of the athlete's tool
+        // calls, on this executor or the loopback's (carnet#2083).
+        .with_tool_call_charge(binding.charges_tool_calls);
     match &binding.conversation {
         // Bound so a tool that spawns detached work (e.g. a historical
         // activity backfill) can route a completion notice back to the

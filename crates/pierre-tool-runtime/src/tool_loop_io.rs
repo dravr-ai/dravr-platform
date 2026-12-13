@@ -261,6 +261,14 @@ pub struct ToolLoopResult {
     pub content: String,
     /// Token usage statistics if available
     pub usage: Option<TokenUsage>,
+    /// The part of [`Self::usage`] spent on a call the platform decided to
+    /// make on its own, such as capability recovery's re-ask of a refusal
+    /// (carnet#2083).
+    ///
+    /// Still inside `usage`, so telemetry and the turn's cost rows keep the
+    /// spend; the turn leaves it out of the tokens it charges the athlete's
+    /// quota, since nobody asked for that call.
+    pub quota_exempt_usage: Option<TokenUsage>,
     /// Finish reason if available
     pub finish_reason: Option<String>,
     /// Activity list from `get_activities` tool (to prepend to response)
@@ -382,6 +390,7 @@ impl ToolLoopTally {
         ToolLoopResult {
             content: String::new(),
             usage,
+            quota_exempt_usage: None,
             finish_reason: Some("provider_auth_required".to_owned()),
             activity_list: self.activity_list,
             tool_calls_count: self.tool_calls_count,
@@ -408,6 +417,7 @@ impl ToolLoopTally {
         ToolLoopResult {
             content: String::new(),
             usage,
+            quota_exempt_usage: None,
             finish_reason: Some(GUARDIAN_DENIED_FINISH_REASON.to_owned()),
             activity_list: self.activity_list,
             tool_calls_count: self.tool_calls_count,
@@ -435,6 +445,7 @@ impl ToolLoopTally {
         ToolLoopResult {
             content,
             usage,
+            quota_exempt_usage: None,
             finish_reason,
             activity_list: self.activity_list,
             tool_calls_count: self.tool_calls_count,
@@ -457,6 +468,7 @@ impl ToolLoopTally {
         ToolLoopResult {
             content: String::new(),
             usage,
+            quota_exempt_usage: None,
             finish_reason: Some(MAX_ITERATIONS_FINISH_REASON.to_owned()),
             activity_list: self.activity_list,
             tool_calls_count: self.tool_calls_count,
@@ -518,9 +530,9 @@ impl ToolLoopResult {
     ///
     /// The answer, every exit signal and what the answering agent was shown
     /// of its tools are this result's; the tools that ran,
-    /// their count, the tokens spent and the warnings seen are both results'
-    /// together, earlier rounds first, and so are the consents offered as
-    /// switches. The activity list and the
+    /// their count, the tokens spent (the quota-exempt share among them) and
+    /// the warnings seen are both results' together, earlier rounds first,
+    /// and so are the consents offered as switches. The activity list and the
     /// served-without-a-provider offer are this result's when it has its own,
     /// else the earlier rounds': the tail may answer from the tool results it
     /// was handed without calling the tool again.
@@ -536,6 +548,7 @@ impl ToolLoopResult {
         }
         Self {
             usage: sum_usage(prior.usage, self.usage),
+            quota_exempt_usage: sum_usage(prior.quota_exempt_usage, self.quota_exempt_usage),
             activity_list: self.activity_list.or(prior.activity_list),
             tool_calls_count: prior.tool_calls_count.saturating_add(self.tool_calls_count),
             tools_called,
@@ -557,6 +570,18 @@ impl ToolLoopResult {
             provider_warnings,
             ..self
         }
+    }
+
+    /// This result with every token it spent marked quota-exempt: the call
+    /// was the platform's own decision, never the athlete's ask.
+    ///
+    /// Its tokens stay in [`Self::usage`] for telemetry and cost rows; the
+    /// turn subtracts [`Self::quota_exempt_usage`] from what it charges the
+    /// athlete's quota (carnet#2083).
+    #[must_use]
+    pub fn exempt_from_quota(mut self) -> Self {
+        self.quota_exempt_usage.clone_from(&self.usage);
+        self
     }
 
     /// `true` when this turn produced nothing the athlete can be shown.
@@ -728,6 +753,7 @@ mod tests {
         ToolLoopResult {
             content: "Tu as couru 42 km ce mois-ci.".to_owned(),
             usage: None,
+            quota_exempt_usage: None,
             finish_reason: Some("stop".to_owned()),
             activity_list: None,
             tool_calls_count: 1,
@@ -977,6 +1003,76 @@ mod tests {
         assert!(
             !merged.tool_discovery.left_tools_unseen(),
             "bug: the merged result reports what the head was shown, not the answering tail"
+        );
+    }
+
+    /// A tail that continues a failed head is the athlete's own turn served
+    /// elsewhere: both legs' tokens stay charged.
+    #[test]
+    fn a_failover_keeps_every_token_charged() {
+        let head =
+            tally(&["get_activities"], None, "w").interrupted(Some(TokenUsage::new(100, 0, 100)));
+        let tail = tally(&[], None, "w").answered(
+            "answer".to_owned(),
+            Some(TokenUsage::new(40, 10, 50)),
+            None,
+        );
+
+        let merged = tail.after_prior(head);
+
+        assert_eq!(
+            merged.usage.as_ref().map(|usage| usage.total_tokens),
+            Some(150),
+            "bug: the legs' tokens are not summed"
+        );
+        assert!(
+            merged.quota_exempt_usage.is_none(),
+            "bug: a failover's tokens are exempted from the athlete's quota"
+        );
+    }
+
+    /// An exempt continuation keeps its tokens in the turn's usage and marks
+    /// only its own share exempt, whatever share the earlier rounds had.
+    #[test]
+    fn an_exempt_continuation_marks_only_its_own_tokens() {
+        let mut first = tally(&[], None, "w").answered(
+            "refused".to_owned(),
+            Some(TokenUsage::new(100, 10, 110).with_cache(Some(60), Some(40))),
+            None,
+        );
+        first.quota_exempt_usage = Some(TokenUsage::new(7, 0, 7));
+        let reask = tally(&[], None, "w").answered(
+            "answer".to_owned(),
+            Some(TokenUsage::new(50, 5, 55).with_cache(Some(30), Some(0))),
+            None,
+        );
+
+        let merged = reask.exempt_from_quota().after_prior(first);
+
+        let usage = merged.usage.expect("the turn's usage"); // Safe: both passes reported
+        assert_eq!(
+            usage.total_tokens, 165,
+            "bug: the passes' tokens are not summed"
+        );
+        assert_eq!(
+            usage.cached_read_tokens,
+            Some(90),
+            "bug: the passes' cache reads are not summed"
+        );
+        let exempt = merged.quota_exempt_usage.expect("an exempt share"); // Safe: the re-ask reported
+        assert_eq!(
+            (
+                exempt.prompt_tokens,
+                exempt.completion_tokens,
+                exempt.total_tokens
+            ),
+            (57, 5, 62),
+            "bug: the exempt share is not the re-ask's tokens plus the earlier exempt share"
+        );
+        assert_eq!(
+            exempt.cached_read_tokens,
+            Some(30),
+            "bug: the exempt share's cache reads are not the re-ask's"
         );
     }
 }

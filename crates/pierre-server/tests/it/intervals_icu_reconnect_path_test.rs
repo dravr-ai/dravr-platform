@@ -189,6 +189,7 @@ fn dead_intervals_turn() -> ToolLoopResult {
     ToolLoopResult {
         content: String::new(),
         usage: None,
+        quota_exempt_usage: None,
         finish_reason: None,
         activity_list: None,
         tool_calls_count: 1,

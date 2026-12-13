@@ -1004,7 +1004,11 @@ pub(crate) async fn run_headless_tool_loop(
         }
         Err(e) => {
             // `prompt_text` is already assembled above for the success
-            // path; the failed leg sent exactly the same prompt.
+            // path; the failed leg sent exactly the same prompt. Estimated
+            // whatever the error: one `converse()` is a whole ACP session, so
+            // a rate limit or an auth failure may end it after model calls
+            // that were billed, and `emit_failed_call_record`'s refusal rule
+            // does not hold for it.
             emit_call_record_with_text(
                 CallRecordInputs {
                     recorder: params.call_recorder.as_ref(),
