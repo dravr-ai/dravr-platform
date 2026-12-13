@@ -69,12 +69,14 @@ pub(super) struct IntervalsIcuActivity {
     calories: Option<u32>,
     #[serde(default)]
     average_cadence: Option<f64>,
+    /// Average power. A bare `average_watts` is a key of intervals.icu's
+    /// interval schemas only, never of an `Activity`, which carries no
+    /// maximum power either (carnet#2088).
     #[serde(default)]
-    average_watts: Option<f64>,
+    icu_average_watts: Option<f64>,
+    /// Normalized power, which intervals.icu calls weighted average power.
     #[serde(default)]
-    max_watts: Option<f64>,
-    #[serde(default)]
-    weighted_average_watts: Option<f64>,
+    icu_weighted_avg_watts: Option<f64>,
     #[serde(default)]
     icu_ftp: Option<f64>,
     /// How the athlete felt, 1–5 with **1 as the best** — the reverse of most
@@ -190,13 +192,10 @@ pub(super) fn map_activity(
     if let Some(c) = raw.average_cadence {
         builder = builder.average_cadence(c as u32);
     }
-    if let Some(p) = raw.average_watts {
+    if let Some(p) = raw.icu_average_watts {
         builder = builder.average_power(p as u32);
     }
-    if let Some(p) = raw.max_watts {
-        builder = builder.max_power(p as u32);
-    }
-    if let Some(p) = raw.weighted_average_watts {
+    if let Some(p) = raw.icu_weighted_avg_watts {
         builder = builder.normalized_power(p as u32);
     }
     if let Some(ftp) = raw.icu_ftp {
@@ -447,6 +446,51 @@ mod tests {
         );
     }
 
+    /// The power keys an intervals.icu `Activity` carries, as its OpenAPI
+    /// schema names them. The bare `average_watts` / `weighted_average_watts`
+    /// are keys of its interval schemas only, so a row carrying just those
+    /// has no power (carnet#2088).
+    #[test]
+    fn an_intervals_icu_activity_reads_its_power_from_the_icu_keys() {
+        let base = json!({
+            "id": "i44",
+            "type": "Ride",
+            "start_date": "2026-12-12T17:00:00Z",
+            "start_date_local": "2026-12-12T12:00:00",
+            "elapsed_time": 3_600,
+        });
+
+        let mut ride = base.clone();
+        ride["icu_average_watts"] = json!(201);
+        ride["icu_weighted_avg_watts"] = json!(226);
+        let ride = mapped(ride);
+        assert_eq!(
+            ride.average_power(),
+            Some(201),
+            "bug: `icu_average_watts` is the activity's average power: {ride:?}"
+        );
+        assert_eq!(
+            ride.normalized_power(),
+            Some(226),
+            "bug: `icu_weighted_avg_watts` is the activity's normalized power: {ride:?}"
+        );
+
+        let mut interval_keys = base;
+        interval_keys["average_watts"] = json!(201);
+        interval_keys["weighted_average_watts"] = json!(226);
+        let interval_keys = mapped(interval_keys);
+        assert_eq!(
+            interval_keys.average_power(),
+            None,
+            "bug: an interval schema's `average_watts` read as activity power: {interval_keys:?}"
+        );
+        assert_eq!(
+            interval_keys.normalized_power(),
+            None,
+            "bug: an interval schema's `weighted_average_watts` read as NP: {interval_keys:?}"
+        );
+    }
+
     #[test]
     fn the_intervals_icu_mapper_fills_what_its_descriptor_declares() {
         use crate::field_support::tests::assert_mapper_fills;
@@ -464,8 +508,8 @@ mod tests {
             "distance": 45_000.0,
             "average_heartrate": 141.0,
             "max_heartrate": 176.0,
-            "average_watts": 196.0,
-            "weighted_average_watts": 214.0,
+            "icu_average_watts": 196,
+            "icu_weighted_avg_watts": 214,
             "calories": 980,
             "average_cadence": 84.0,
             "icu_rpe": 6,
