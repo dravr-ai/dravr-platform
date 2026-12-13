@@ -297,9 +297,6 @@ mod tests {
             .map(|(key, _, _)| key)
             .filter(|key| key.starts_with("oauth.stepUp."))
             .filter(|key| !STEP_UP_SCREEN_KEYS.contains(&key.as_str()))
-            // A stream label only the agent-write section shows is its
-            // digest's.
-            .filter(|key| !AGENT_WRITE_SCREEN_KEYS.contains(&key.as_str()))
             .collect();
         missing.sort_unstable();
         missing.dedup();

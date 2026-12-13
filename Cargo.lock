@@ -1693,8 +1693,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-barrage"
-version = "0.39.0"
-source = "git+https://github.com/dravr-ai/dravr-barrage.git?tag=v0.39.0#b57e084d4aec63c067990a03e3e3216fbfbe5013"
+version = "0.40.0"
+source = "git+https://github.com/dravr-ai/dravr-barrage.git?tag=v0.40.0#d18ab5adc42a80335fb24305365b8fdde57b1246"
 dependencies = [
  "async-trait",
  "base64 0.22.1",

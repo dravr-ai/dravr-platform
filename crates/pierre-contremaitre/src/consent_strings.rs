@@ -155,6 +155,20 @@ pub const KEY_STEP_UP_HOST: &str = "oauth.stepUp.host";
 /// Key: above the streams a one-off question reads: `{0}`, the client, may
 /// read these once
 pub const KEY_STEP_UP_STREAMS_TITLE: &str = "oauth.stepUp.streamsTitle";
+/// Key: the vital signs stream, on the step-up screen. No placeholders.
+pub const KEY_STEP_UP_STREAM_VITALS: &str = "oauth.stepUp.stream.vitals";
+/// Key: the clinical reports stream, on the step-up screen. No placeholders.
+pub const KEY_STEP_UP_STREAM_REPORTS: &str = "oauth.stepUp.stream.reports";
+/// Key: the medications stream, on the step-up screen. No placeholders.
+pub const KEY_STEP_UP_STREAM_MEDICATIONS: &str = "oauth.stepUp.stream.medications";
+/// Key: the conditions stream, on the step-up screen. No placeholders.
+pub const KEY_STEP_UP_STREAM_CONDITIONS: &str = "oauth.stepUp.stream.conditions";
+/// Key: the allergies stream, on the step-up screen. No placeholders.
+pub const KEY_STEP_UP_STREAM_ALLERGIES: &str = "oauth.stepUp.stream.allergies";
+/// Key: the immunizations stream, on the step-up screen. No placeholders.
+pub const KEY_STEP_UP_STREAM_IMMUNIZATIONS: &str = "oauth.stepUp.stream.immunizations";
+/// Key: the procedures stream, on the step-up screen. No placeholders.
+pub const KEY_STEP_UP_STREAM_PROCEDURES: &str = "oauth.stepUp.stream.procedures";
 /// Key: the daily activity stream, on the step-up screen. No placeholders.
 pub const KEY_STEP_UP_STREAM_ACTIVITY_DAILY: &str = "oauth.stepUp.stream.activityDaily";
 /// Key: the workouts stream, on the step-up screen. No placeholders.
@@ -204,11 +218,23 @@ const STEP_UP_REPLACING_KEYS: [&str; 3] = [
 /// Every line the step-up screen can show beside the requested details': its
 /// own review digest covers them, and its test holds every `oauth.stepUp.`
 /// key in the catalogue to this list.
-pub const STEP_UP_SCREEN_KEYS: [&str; 17] = [
+///
+/// The seven clinical summary labels come first among the stream labels, in
+/// this order: the agent-write digest reads [`AGENT_WRITE_SCREEN_KEYS`], then
+/// these labels as listed, and every recorded agent-write approval is bound
+/// to that sequence, so reordering them asks each of those approvals again.
+pub const STEP_UP_SCREEN_KEYS: [&str; 24] = [
     KEY_STEP_UP_TITLE,
     KEY_STEP_UP_T2_DISCLOSURE,
     KEY_STEP_UP_HOST,
     KEY_STEP_UP_STREAMS_TITLE,
+    KEY_STEP_UP_STREAM_VITALS,
+    KEY_STEP_UP_STREAM_REPORTS,
+    KEY_STEP_UP_STREAM_MEDICATIONS,
+    KEY_STEP_UP_STREAM_CONDITIONS,
+    KEY_STEP_UP_STREAM_ALLERGIES,
+    KEY_STEP_UP_STREAM_IMMUNIZATIONS,
+    KEY_STEP_UP_STREAM_PROCEDURES,
     KEY_STEP_UP_STREAM_ACTIVITY_DAILY,
     KEY_STEP_UP_STREAM_WORKOUT,
     KEY_STEP_UP_STREAM_TRAINING_LOAD,
@@ -262,20 +288,6 @@ pub const KEY_AGENT_WRITE_RATE_HOURLY: &str = "oauth.agentWrite.rateHourly";
 pub const KEY_AGENT_WRITE_UNTIL: &str = "oauth.agentWrite.until";
 /// Key: above a stream's proposable fields. No placeholders.
 pub const KEY_AGENT_WRITE_FIELDS_TITLE: &str = "oauth.agentWrite.fieldsTitle";
-/// Key: the vital signs stream. No placeholders.
-pub const KEY_STEP_UP_STREAM_VITALS: &str = "oauth.stepUp.stream.vitals";
-/// Key: the clinical reports stream. No placeholders.
-pub const KEY_STEP_UP_STREAM_REPORTS: &str = "oauth.stepUp.stream.reports";
-/// Key: the medications stream. No placeholders.
-pub const KEY_STEP_UP_STREAM_MEDICATIONS: &str = "oauth.stepUp.stream.medications";
-/// Key: the conditions stream. No placeholders.
-pub const KEY_STEP_UP_STREAM_CONDITIONS: &str = "oauth.stepUp.stream.conditions";
-/// Key: the allergies stream. No placeholders.
-pub const KEY_STEP_UP_STREAM_ALLERGIES: &str = "oauth.stepUp.stream.allergies";
-/// Key: the immunizations stream. No placeholders.
-pub const KEY_STEP_UP_STREAM_IMMUNIZATIONS: &str = "oauth.stepUp.stream.immunizations";
-/// Key: the procedures stream. No placeholders.
-pub const KEY_STEP_UP_STREAM_PROCEDURES: &str = "oauth.stepUp.stream.procedures";
 
 /// The prefix of every stream label key, on the step-up screen and in the
 /// agent-write section.
@@ -308,13 +320,10 @@ pub fn health_field_keys() -> BTreeSet<String> {
 /// Every line the agent-write section can show beside the stream labels.
 ///
 /// Its review digest covers them, and its test holds every
-/// `oauth.agentWrite.` key, and every `oauth.stepUp.` key the step-up list
-/// leaves out, to this list.
-///
-/// The seven stream labels are not step-up lines: no step-up preset reads
-/// those streams, and listing them there would turn the step-up off under a
-/// catalogue that lacks them.
-pub const AGENT_WRITE_SCREEN_KEYS: [&str; 14] = [
+/// `oauth.agentWrite.` key to this list. The stream labels, the clinical
+/// summaries' included, are the step-up screen's ([`STEP_UP_SCREEN_KEYS`]):
+/// a one-off question may read those streams.
+pub const AGENT_WRITE_SCREEN_KEYS: [&str; 7] = [
     KEY_AGENT_WRITE_TITLE,
     KEY_AGENT_WRITE_PROPOSES,
     KEY_AGENT_WRITE_REVIEW,
@@ -322,13 +331,6 @@ pub const AGENT_WRITE_SCREEN_KEYS: [&str; 14] = [
     KEY_AGENT_WRITE_RATE_HOURLY,
     KEY_AGENT_WRITE_UNTIL,
     KEY_AGENT_WRITE_FIELDS_TITLE,
-    KEY_STEP_UP_STREAM_VITALS,
-    KEY_STEP_UP_STREAM_REPORTS,
-    KEY_STEP_UP_STREAM_MEDICATIONS,
-    KEY_STEP_UP_STREAM_CONDITIONS,
-    KEY_STEP_UP_STREAM_ALLERGIES,
-    KEY_STEP_UP_STREAM_IMMUNIZATIONS,
-    KEY_STEP_UP_STREAM_PROCEDURES,
 ];
 
 /// Whether `strings` word every line of the agent-write section in English:

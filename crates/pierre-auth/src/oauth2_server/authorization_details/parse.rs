@@ -757,10 +757,10 @@ mod tests {
         assert_eq!(requested.from, None, "bug: a window nobody asked for");
     }
 
-    /// The summary streams barrage holds for agent writes have no reader
-    /// yet: a question cannot pick one, though owl's T0–T2 rule would allow it.
+    /// owl's seven clinical summaries are T1 or T2 summary streams, each read
+    /// alone by its own `get_health_records` kind: a question may pick one.
     #[test]
-    fn a_one_off_question_cannot_pick_a_stream_only_agents_write() {
+    fn a_one_off_question_may_pick_a_clinical_summary() {
         for name in [
             "vitals.summary",
             "reports.summary",
@@ -770,13 +770,22 @@ mod tests {
             "immunizations.summary",
             "procedures.summary",
         ] {
-            assert!(
-                Stream::from_name(name).is_some(),
-                "bug: barrage does not name {name}"
-            );
-            assert_refused(
-                &json!([one_off(&json!({"streams": [{"name": name}]}))]),
-                "summary streams of tiers T0 to T2",
+            let stream = Stream::from_name(name)
+                .unwrap_or_else(|| panic!("bug: barrage does not name {name}"));
+            let requested = parse_authorization_details(
+                &json!([
+                    one_off(&json!({"streams": [{"name": name}]})),
+                    step_up_constraints(&json!({}))
+                ])
+                .to_string(),
+            )
+            .unwrap()
+            .data_access
+            .unwrap();
+            assert_eq!(
+                requested.streams,
+                [stream],
+                "bug: {name} was not the stream read"
             );
         }
     }

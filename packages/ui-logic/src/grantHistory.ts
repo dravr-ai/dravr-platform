@@ -65,6 +65,13 @@ export const STEP_UP_STREAM_KEYS: Readonly<Record<string, string>> = {
   'recovery.daily.summary': 'oauth.stepUp.stream.recoveryDaily',
   'profile.summary': 'oauth.stepUp.stream.profile',
   'labs.summary': 'oauth.stepUp.stream.labs',
+  'vitals.summary': 'oauth.stepUp.stream.vitals',
+  'reports.summary': 'oauth.stepUp.stream.reports',
+  'medications.summary': 'oauth.stepUp.stream.medications',
+  'conditions.summary': 'oauth.stepUp.stream.conditions',
+  'allergies.summary': 'oauth.stepUp.stream.allergies',
+  'immunizations.summary': 'oauth.stepUp.stream.immunizations',
+  'procedures.summary': 'oauth.stepUp.stream.procedures',
 };
 
 /**
