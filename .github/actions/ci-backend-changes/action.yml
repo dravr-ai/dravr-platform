@@ -68,6 +68,7 @@ runs:
             - '.github/actions/ci-backend-changes/**'
             - '.github/actions/rust-setup/**'
             - '.github/actions/server-binaries/**'
+            - '.github/actions/fetch-test-binaries/**'
           # What a branch builds the fat-LTO release binary for. Main always
           # builds it when `rust` is set: it ships, and publish-images reuses
           # it. A branch builds it only when the push can change how it links

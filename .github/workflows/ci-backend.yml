@@ -80,6 +80,7 @@ on:
       - '.github/workflows/monitor-capture-staleness.yml'
       - '.github/actions/rust-setup/**'
       - '.github/actions/server-binaries/**'
+      - '.github/actions/fetch-test-binaries/**'
       # check-server-features.sh compares the builder stage's --features with the
       # action above and the production clippy entry (carnet#928). The image
       # inputs are here too because publish-images.yml deploys only on this
@@ -145,6 +146,7 @@ on:
       - '.github/workflows/monitor-capture-staleness.yml'
       - '.github/actions/rust-setup/**'
       - '.github/actions/server-binaries/**'
+      - '.github/actions/fetch-test-binaries/**'
       # check-server-features.sh compares the builder stage's --features with the
       # action above and the production clippy entry (carnet#928). The image
       # inputs are here too because publish-images.yml deploys only on this
@@ -1304,14 +1306,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Download the suite's test binaries
-        uses: actions/download-artifact@v4
+      - name: Fetch the suite's test binaries
+        # Downloads, proves both archives whole, downloads once more if not, unpacks.
+        uses: $/.github/actions/fetch-test-binaries
         with:
           name: sqlite-test-binaries
           path: ${{ runner.temp }}/sqlite-pack
-
-      - name: Unpack the suite's test binaries
-        run: scripts/ci/test-binaries.sh unpack "$RUNNER_TEMP/sqlite-pack"
 
       - name: Setup Node.js (for SDK E2E tests runtime)
         uses: actions/setup-node@v7

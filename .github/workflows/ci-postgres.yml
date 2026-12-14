@@ -27,6 +27,7 @@ on:
       - '.github/actions/rust-setup/**'
       # The build packs and the shards run through these.
       - 'scripts/ci/test-binaries.sh'
+      - '.github/actions/fetch-test-binaries/**'
       - 'scripts/ci/server-suites.sh'
       - 'scripts/ci/pack-shards.sh'
       - 'scripts/ci/proven-on-branch.sh'
@@ -52,6 +53,7 @@ on:
       - '.github/ci-postgres-test-durations.tsv'
       - '.github/actions/rust-setup/**'
       - 'scripts/ci/test-binaries.sh'
+      - '.github/actions/fetch-test-binaries/**'
       - 'scripts/ci/server-suites.sh'
       - 'scripts/ci/pack-shards.sh'
       - 'scripts/ci/proven-on-branch.sh'
@@ -559,14 +561,12 @@ jobs:
         # were compiled against.
         uses: actions/checkout@v6
 
-      - name: Download the lane's test binaries
-        uses: actions/download-artifact@v4
+      - name: Fetch the lane's test binaries
+        # Downloads, proves both archives whole, downloads once more if not, unpacks.
+        uses: $/.github/actions/fetch-test-binaries
         with:
           name: pg-test-binaries
           path: ${{ runner.temp }}/pg-pack
-
-      - name: Unpack the lane's test binaries
-        run: scripts/ci/test-binaries.sh unpack "$RUNNER_TEMP/pg-pack"
 
       - name: Setup Node.js (for SDK E2E tests runtime)
         uses: actions/setup-node@v7

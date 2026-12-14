@@ -26,9 +26,13 @@
 #         cargo-git.tar.zst  $CARGO_HOME/git/checkouts, relative to $CARGO_HOME
 #       It samples /proc/meminfo while cargo runs and reports the runner's peak
 #       memory, failed build or not: an out-of-memory link is a failed build.
+#   test-binaries.sh verify <dir>
+#       Checks both archives are whole (zstd -t) before anything trusts them:
+#       a download can end green with an archive cut short.
 #   test-binaries.sh unpack <dir>
-#       Restores both archives on a runner that has not compiled anything and
-#       checks every binary in the map is there and executable.
+#       Verifies the pack, then restores both archives on a runner that has
+#       not compiled anything and checks every binary in the map is there and
+#       executable.
 #   test-binaries.sh run <map> <package dir> <target> [<test args>...]
 #       Execs every binary <map> lists for <target> in <package dir>, as
 #       `cargo test --test <target>` would, from the workspace root. A target
@@ -198,10 +202,30 @@ build() {
     fi
 }
 
+# Proves a downloaded pack is whole before anything is unpacked from it.
+# actions/download-artifact@v4 can end its step green with an archive cut
+# short and none of its own digest lines printed: run 49181226010 (attempt 1)
+# handed all six PostgreSQL shards a binaries.tar.zst that zstd read to a
+# "premature end", and run 49155039473 two of them. Every shard then failed
+# with no test run. zstd's frame checksum is the evidence: a cut or corrupted
+# archive fails `zstd -t`, so a caller can fetch the pack again (the
+# fetch-test-binaries action does, once) and unpack never extracts half a
+# tree. Exit 0 when the pack is whole, nonzero naming the damaged archive.
+verify() {
+    local dir="$1" archive
+    [ -f "$dir/workspace" ] && [ -f "$dir/test-binaries.tsv" ] && [ -f "$dir/binaries.tar.zst" ] \
+        || die "verify: $dir holds no test-binaries pack"
+    for archive in "$dir/binaries.tar.zst" "$dir/cargo-git.tar.zst"; do
+        [ -f "$archive" ] || continue
+        zstd -q -t "$archive" \
+            || die "verify: $archive is cut short or corrupted (zstd -t failed); the download did not deliver the whole pack"
+    done
+    echo "The pack in $dir is whole"
+}
+
 unpack() {
     local dir="$1" built cargo_home="${CARGO_HOME:-$HOME/.cargo}"
-    [ -f "$dir/workspace" ] && [ -f "$dir/test-binaries.tsv" ] && [ -f "$dir/binaries.tar.zst" ] \
-        || die "unpack: $dir holds no test-binaries pack"
+    verify "$dir"
     built="$(cat "$dir/workspace")"
     [ "$built" = "$PWD" ] \
         || die "unpack: the binaries were built in $built but this workspace is $PWD; their compile-time paths would name nothing here"
@@ -361,7 +385,8 @@ command="${1:-}"
 [ $# -gt 0 ] && shift
 case "$command" in
     build) [ $# -ge 1 ] || die "build: no output directory"; build "$@" ;;
+    verify) [ $# -eq 1 ] || die "verify: name the pack directory"; verify "$1" ;;
     unpack) [ $# -eq 1 ] || die "unpack: name the pack directory"; unpack "$1" ;;
     run) [ $# -ge 3 ] || die "run: name the map, the package directory and the target"; run "$@" ;;
-    *) die "usage: test-binaries.sh build <dir> [--keep <package dir>]... <cargo test args>... | unpack <dir> | run <map> <package dir> <target> [<test args>...]" ;;
+    *) die "usage: test-binaries.sh build <dir> [--keep <package dir>]... <cargo test args>... | verify <dir> | unpack <dir> | run <map> <package dir> <target> [<test args>...]" ;;
 esac

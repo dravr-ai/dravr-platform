@@ -1,0 +1,61 @@
+# ABOUTME: Downloads a lane's test-binaries pack, proves it whole, fetches it once more when it is not, and unpacks it
+# ABOUTME: Single source for the PostgreSQL shards (ci-postgres.yml) and the SQLite shards (ci-backend.yml)
+
+name: Fetch Test Binaries
+description: >-
+  Downloads the test-binaries pack a build job of the same run uploaded, checks both archives
+  with `scripts/ci/test-binaries.sh verify`, downloads it a second time when a check fails, and
+  unpacks it (unpack verifies again, so a second bad download fails the job before any test).
+  The calling job checks the repository out first.
+
+inputs:
+  name:
+    description: The artifact the build job uploaded (pg-test-binaries, sqlite-test-binaries)
+    required: true
+  path:
+    description: Where the pack is downloaded and unpacked from
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # actions/download-artifact@v4 can end green with an archive cut short and
+    # none of its digest lines printed: on run 49181226010 (attempt 1) all six
+    # PostgreSQL shards got a binaries.tar.zst that zstd read to a "premature
+    # end" and failed with no test run, while the same artifact downloaded
+    # whole on the rerun. The download is the flaky part, so it is retried
+    # once; a pack that is still damaged fails in unpack.
+    - name: Download the test binaries
+      uses: actions/download-artifact@v4
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+
+    - name: Check the pack arrived whole
+      id: check
+      shell: bash
+      env:
+        PACK: ${{ inputs.path }}
+        ARTIFACT: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        if scripts/ci/test-binaries.sh verify "$PACK"; then
+          echo "whole=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning::the $ARTIFACT download arrived damaged; downloading it again"
+          rm -rf "$PACK"
+          echo "whole=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Download the test binaries again
+      if: steps.check.outputs.whole == 'false'
+      uses: actions/download-artifact@v4
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+
+    - name: Unpack the test binaries
+      shell: bash
+      env:
+        PACK: ${{ inputs.path }}
+      run: scripts/ci/test-binaries.sh unpack "$PACK"

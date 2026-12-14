@@ -247,6 +247,31 @@ TEST_BINARY_DEADLINE_SECS=soon expect "a deadline that is not a number of second
 TEST_BINARY_IDLE_SECS=0 expect "an idle bound that is not a positive number of seconds is refused" 1 "$TREE" \
     run "$RUNMAP" "$TREE/crates/pierre-database" smoke_test
 
+# A download that ends green with the archive cut short (run 49181226010).
+expect "a whole pack verifies" 0 "$TREE" verify "$PACK"
+cp -R "$PACK" "$WORK/pack-cut"
+size=$(wc -c <"$PACK/binaries.tar.zst")
+head -c $((size / 2)) "$PACK/binaries.tar.zst" >"$WORK/pack-cut/binaries.tar.zst"
+expect "a pack whose binaries archive is cut short fails verify" 1 "$TREE" verify "$WORK/pack-cut"
+if grep -qF "binaries.tar.zst is cut short or corrupted" "$OUT"; then pass "the refusal names the cut archive"; else
+    fail "the refusal names the cut archive"
+    sed 's/^/      /' "$OUT"
+fi
+rm -rf "$TREE/target"
+expect "an unpack of a cut pack fails before extracting anything" 1 "$TREE" unpack "$WORK/pack-cut"
+if [ ! -e "$TREE/target" ]; then pass "nothing was extracted from the cut pack"; else
+    fail "nothing was extracted from the cut pack"
+fi
+cp "$PACK/binaries.tar.zst" "$WORK/pack-cut/binaries.tar.zst"
+size=$(wc -c <"$PACK/cargo-git.tar.zst")
+head -c $((size - 4)) "$PACK/cargo-git.tar.zst" >"$WORK/pack-cut/cargo-git.tar.zst"
+expect "a pack whose checkouts archive lost its last bytes fails verify" 1 "$TREE" verify "$WORK/pack-cut"
+if grep -qF "cargo-git.tar.zst is cut short or corrupted" "$OUT"; then pass "the refusal names the cut checkouts archive"; else
+    fail "the refusal names the cut checkouts archive"
+    sed 's/^/      /' "$OUT"
+fi
+HOME_DIR="$WORK/fresh-home" expect "the restored tree still unpacks after the refusals" 0 "$TREE" unpack "$PACK"
+
 mkdir -p "$WORK/elsewhere"
 expect "an unpack in another workspace path is refused" 1 "$WORK/elsewhere" unpack "$PACK"
 if grep -q "were built in $TREE" "$OUT"; then pass "the refusal names the build's workspace"; else
