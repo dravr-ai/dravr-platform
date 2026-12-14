@@ -457,6 +457,8 @@ pub(crate) mod rows;
 pub(crate) mod sql;
 /// The `data_json` a row stores: the activity without its samples
 pub(crate) mod stored_json;
+/// Strava's estimated watts a row cached before carnet#2092 holds, withheld on read
+mod strava_estimate;
 
 /// The place a cached row's start belongs to, as every rows read returns it
 mod place;

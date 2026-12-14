@@ -78,7 +78,11 @@ pub const GENERATION_SETTING_KEY: &str = "derived.precedence_generation";
 /// and a timed capture counting as one provider, and a copy it ties adds no
 /// volume (carnet#1384): two short rides summed into one session, stops between
 /// them included, score as two, and one ride summed with its copy scores as one.
-pub const PRECEDENCE_GENERATION: u32 = 3;
+///
+/// 4: a Strava ride cached with the watts Strava estimated without a power
+/// meter reads without them (carnet#2105), so its session no longer takes
+/// the estimate as measured power: a day scored on it is scored again.
+pub const PRECEDENCE_GENERATION: u32 = 4;
 
 /// What one pass did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

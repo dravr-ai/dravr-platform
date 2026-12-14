@@ -394,7 +394,9 @@ mod snapshot_tenant_tests {
     }
 
     /// Hour-long power-only rides over the last two weeks, scored against the
-    /// FTP when there is one.
+    /// FTP when there is one. Each carries the max power Strava sends only for
+    /// a power meter's ride: a cached Strava ride without it reads as Strava's
+    /// estimate (carnet#2105).
     fn power_rides() -> Vec<Activity> {
         (1..=14)
             .map(|day| {
@@ -408,6 +410,7 @@ mod snapshot_tenant_tests {
                 )
                 .distance_meters(32_000.0)
                 .average_power(230)
+                .max_power(610)
                 .build()
             })
             .collect()
