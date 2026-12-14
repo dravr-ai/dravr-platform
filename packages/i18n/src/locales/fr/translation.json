@@ -6824,7 +6824,7 @@
   },
   "cohort": {
     "banner": {
-      "body": "Mes réponses n’ont pas de plafond mensuel jusqu’au {{date}}, dans les limites d’un usage raisonnable. Si tu t’abonnes ensuite, l’offre fondatrice des testeurs alpha s’applique au paiement.",
+      "body": "Mes réponses n’ont pas de plafond mensuel jusqu’au {{date}}, dans les limites d’un usage raisonnable. Si tu t’abonnes, l’offre fondatrice des testeurs alpha s’applique au paiement.",
       "title": "Tu fais partie de l’alpha Dravr"
     }
   }

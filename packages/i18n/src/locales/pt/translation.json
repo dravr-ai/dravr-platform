@@ -6824,7 +6824,7 @@
   },
   "cohort": {
     "banner": {
-      "body": "As minhas respostas não têm limite mensal até {{date}}, dentro de uma utilização razoável. Se subscreveres depois disso, a oferta fundadora para quem testa a alfa é aplicada no pagamento.",
+      "body": "As minhas respostas não têm limite mensal até {{date}}, dentro de uma utilização razoável. Se subscreveres, a oferta fundadora para quem testa a alfa é aplicada no pagamento.",
       "title": "Fazes parte da alfa do Dravr"
     }
   }

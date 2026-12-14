@@ -6824,7 +6824,7 @@
   },
   "cohort": {
     "banner": {
-      "body": "Meine Antworten haben bis zum {{date}} keine monatliche Obergrenze, im Rahmen einer fairen Nutzung. Wenn du danach ein Abo abschließt, wird das Gründerangebot für Alpha-Tester beim Bezahlen angewendet.",
+      "body": "Meine Antworten haben bis zum {{date}} keine monatliche Obergrenze, im Rahmen einer fairen Nutzung. Wenn du ein Abo abschließt, wird das Gründerangebot für Alpha-Tester beim Bezahlen angewendet.",
       "title": "Du bist in der Dravr-Alpha"
     }
   }

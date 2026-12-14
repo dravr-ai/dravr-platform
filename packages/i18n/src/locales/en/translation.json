@@ -6824,7 +6824,7 @@
   },
   "cohort": {
     "banner": {
-      "body": "My replies have no monthly cap through {{date}}, under fair use. If you subscribe after that, the founding offer for alpha testers is applied at checkout.",
+      "body": "My replies have no monthly cap through {{date}}, under fair use. If you subscribe, the founding offer for alpha testers is applied at checkout.",
       "title": "You're in the Dravr alpha"
     }
   }
