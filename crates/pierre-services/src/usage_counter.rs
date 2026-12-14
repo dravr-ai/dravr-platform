@@ -462,10 +462,11 @@ fn next_reset_time(counter_type: &str) -> String {
 mod tests {
     use std::collections::HashMap;
 
+    use dravr_tronc::dates::Timestamp;
     use pierre_config::admin_definitions::register_usage_quotas;
     use pierre_core::models::UserTier;
 
-    use super::{counter_type_to_config_key, default_limit};
+    use super::{counter_type_to_config_key, current_period, default_limit, LIFETIME_PERIOD};
 
     #[test]
     fn the_catalog_shows_the_caps_a_starter_account_without_an_override_gets() {
@@ -519,5 +520,24 @@ mod tests {
                 "catalog bug: {key}'s description must name \"{named}\", the cap a {name} account with no override is held to; it reads: {description}"
             );
         }
+    }
+
+    #[test]
+    fn a_conversation_message_counter_resets_each_utc_day() {
+        // carnet#2100: max_messages_per_conversation is a daily cap. Its
+        // counter must keep today's period, never the lifetime one, or Home's
+        // one long conversation would close for good once the cap is reached.
+        let before = Timestamp::now().utc_date().to_string();
+        let period = current_period("conversation_messages:3f2b6c1e-conversation");
+        let after = Timestamp::now().utc_date().to_string();
+        assert!(
+            period == before || period == after,
+            "quota bug: the per-conversation message counter must reset each UTC day, so its period is today's date ({before}); got {period}"
+        );
+        assert_eq!(
+            current_period("lifetime_rows:grant"),
+            LIFETIME_PERIOD,
+            "quota bug: a lifetime_ counter keeps one period for ever, which is what the per-conversation counter must not do"
+        );
     }
 }

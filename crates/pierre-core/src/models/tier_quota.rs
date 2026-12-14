@@ -26,7 +26,11 @@ pub struct TierQuotaConfig {
     pub weekly_tokens: i64,
     /// Cap on new chat conversations created per day.
     pub max_conversations_per_day: i64,
-    /// Cap on messages within a single conversation (lifetime).
+    /// Daily cap on messages within a single conversation: its counter
+    /// (`conversation_messages:<conversation id>`) carries no period prefix,
+    /// so it resets each UTC day like the other daily caps. Not a lifetime
+    /// cap: Home keeps one conversation for good, and a lifetime cap would
+    /// shut an athlete out of it (carnet#2100).
     pub max_messages_per_conversation: i64,
     /// Cap on messages with a given agent per day.
     pub max_messages_per_agent_per_day: i64,

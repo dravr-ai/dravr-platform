@@ -726,7 +726,7 @@ export TOKIO_THREAD_NAME="pierre-worker"
 # export QUOTA_COUNTER_RETENTION_DAYS=""       # Retention for usage_counters rows
 
 # Two caps have no config key and so cannot be pinned or overridden: the
-# per-conversation message cap and the per-coach daily cap. They come from
+# daily per-conversation message cap and the per-coach daily cap. They come from
 # the tier matrix in pierre-core (TierQuotaConfig); change a user's tier to
 # move them.
 
