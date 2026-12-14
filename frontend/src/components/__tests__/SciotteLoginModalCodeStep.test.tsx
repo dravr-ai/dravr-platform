@@ -28,7 +28,7 @@ vi.mock('../OAuthAppSetupModal', () => ({ default: () => null }));
 const CODE_LABEL = 'Enter the 6-digit code COROS sent you';
 
 /** The app's sentence for a sign-in a provider stopped at a security check. */
-const CHALLENGED = "COROS asked for an extra security check we can't complete automatically right now. Please try again in a little while.";
+const CHALLENGED = "COROS asked for an extra security check our servers can't pass right now. To connect now, sign in from your own device with one of the other options. Otherwise, try again in a little while.";
 
 /** A provider security check, as the server refuses it. */
 const challengeRefusal = {

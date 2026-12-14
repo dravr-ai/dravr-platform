@@ -802,8 +802,9 @@ pub fn friendly_login_challenge_message(provider: &str) -> String {
     let display = backend_resolver::brand_name(&global_registry(), provider)
         .unwrap_or("Your fitness account");
     format!(
-        "{display} asked for an extra security check we can't complete automatically \
-         right now. Please try again in a little while."
+        "{display} asked for an extra security check our servers can't pass right now. \
+         To connect now, sign in from your own device with one of the other options. \
+         Otherwise, try again in a little while."
     )
 }
 
