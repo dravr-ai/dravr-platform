@@ -25,14 +25,14 @@
 use dravr_tronc::dates::civil_clock::format_civil_day;
 use pierre_contremaitre::anchor_strings::AnchorReader;
 use pierre_contremaitre::messaging_strings::{
-    envelope_purpose_key, MessagingStringsRegistry, KEY_ENVELOPE_DAY, KEY_ENVELOPE_HEADING,
+    envelope_purpose_key, filled, MessagingStringsRegistry, KEY_ENVELOPE_DAY, KEY_ENVELOPE_HEADING,
     KEY_ENVELOPE_RELABELLED,
 };
 use pierre_core::models::{UnitSystem, ENVELOPE_NOTICE_BLOCK_TYPE};
 use pierre_database::database::ConversationRecord;
 use pierre_memory::training_plans;
 use pierre_tool_runtime::envelope_notices::NoticeDay;
-use pierre_tool_runtime::envelope_words::{anchor_sentence, filled, finding_sentence};
+use pierre_tool_runtime::envelope_words::{anchor_sentence, finding_sentence};
 use serde_json::{json, Value};
 use tracing::warn;
 
@@ -302,6 +302,60 @@ mod tests {
         assert!(
             line.contains("threshold pace 4:10/km"),
             "bug: an anchor stored before it named its sport reads as run pace: {line}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_threshold_the_athlete_stated_reads_as_their_number_never_an_estimate() -> TestResult {
+        let strings = MessagingStringsRegistry::new();
+        // The FTP an athlete saved with `set_physiology`, as the one anchors
+        // reader maps it off the profile row and a measured day stores it.
+        let stated = |origin: &str| {
+            let mut notice = day(vec![finding("cycle_mean_floor", Some(71.6), Some(80.0))?]);
+            notice.anchor = Some(TargetAnchor {
+                sport: Some(SportFamily::Ride),
+                anchor: SportAnchorName::Ftp,
+                kind: None,
+                value: AnchorValue {
+                    value: 250.0,
+                    low: None,
+                    high: None,
+                    origin: Some(origin.to_owned()),
+                    as_of: None,
+                    method: None,
+                    confidence: AnchorConfidence::Low,
+                },
+                own_conversions: false,
+            });
+            Ok::<_, Box<dyn Error>>(notice)
+        };
+        let own = envelope_notice_block(
+            &strings,
+            "en",
+            AnchorReader::Athlete,
+            UnitSystem::Metric,
+            &[stated("athlete")?],
+        )
+        .ok_or("a notice")?;
+        let line = lines(&own).join("\n");
+        assert!(
+            line.contains("Anchor: FTP 250 W, your own value."),
+            "bug: the FTP the athlete stated reads as an estimate in the notice: {line}"
+        );
+
+        let unknown = envelope_notice_block(
+            &strings,
+            "en",
+            AnchorReader::Athlete,
+            UnitSystem::Metric,
+            &[stated("intervals.icu")?],
+        )
+        .ok_or("a notice")?;
+        let line = lines(&unknown).join("\n");
+        assert!(
+            line.contains("Anchor: FTP about 250 W (estimate), from intervals.icu."),
+            "bug: an anchor stored before kinds were, from a provider, reads as a plain number: {line}"
         );
         Ok(())
     }

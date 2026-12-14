@@ -771,7 +771,7 @@ const KEPT_PROFILE_QUESTION: &str = "Looking at my power on the bike over the pa
 
 /// How the athlete context reads an FTP the athlete saved.
 fn saved_ftp_line(watts: u32) -> String {
-    format!("FTP {watts} W, the athlete's own value")
+    format!("Anchor: FTP {watts} W, the athlete's own value.")
 }
 
 /// Save `watts` as `rider`'s FTP, the profile stamped `policy`.

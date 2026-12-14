@@ -201,10 +201,11 @@ async fn the_athlete_reads_every_anchor_with_its_range_source_and_date() {
         &json!({
             "anchor": "ftp", "unit": "watts", "value": 285.0, "low": null, "high": null,
             "origin": "athlete", "as_of": "2026-10-20", "method": null, "confidence": "low",
-            "value_text": "about 285 W (estimate)", "range_text": null,
+            "value_text": "285 W", "range_text": null,
             "source_text": "your own value"
         }),
-        "bug: a profile-row threshold maps at low confidence and reads as an estimate"
+        "bug: a profile-row threshold maps at low confidence, and the number the athlete stated \
+         reads as theirs, never as an estimate (carnet#2094)"
     );
     let map = anchor(ride, "map");
     assert_eq!(

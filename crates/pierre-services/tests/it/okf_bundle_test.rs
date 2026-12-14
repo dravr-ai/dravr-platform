@@ -17,7 +17,21 @@ use uuid::Uuid;
 /// The budget `render_okf_bundle_default` renders under. Pinned here rather
 /// than read from the crate: the default is a prompt-size decision, and
 /// changing it should fail this file and be made on purpose.
-const DEFAULT_BUDGET: u32 = 600;
+///
+/// Raised from 600 to 900 on 2026-12-14 (carnet#2094): the bundle now always
+/// carries the athlete's physiology anchors, and a full section of them (every
+/// threshold the profile row holds, 286 tokens measured with
+/// `estimate_context_tokens`; about 170 for a typical profile in the
+/// carnet#2107 study) would otherwise take its room from the pillar facts.
+/// The 600 the pillars had is kept, plus a 300-token allowance for the
+/// anchors.
+///
+/// The pillars' 600 was already short of a full window before this change:
+/// the carnet#2107 study renders a full 40-fact window at 1,684–2,126 tokens
+/// in this format, which would need about 2,200, and about 1,200 once facts
+/// are compacted. Compaction and per-fact admission are carnet#2107's, not
+/// this change's, so this raise keeps the pillars' room as it was.
+const DEFAULT_BUDGET: u32 = 900;
 
 fn fact(object: &str) -> DossierFact {
     DossierFact {

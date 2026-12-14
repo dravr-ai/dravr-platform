@@ -18,7 +18,8 @@
 //! and confidence — and the words the screen prints, through the same
 //! formatter the envelope notice names an anchor with: its value (a range
 //! or an estimate at low confidence, an estimate at any confidence unless
-//! the anchor was measured; a speed as pace per kilometre or mile as the
+//! the anchor was measured; the number itself for a threshold the athlete
+//! stated on the profile row; a speed as pace per kilometre or mile as the
 //! athlete's units say, per 100 m in the pool), the range it states when the
 //! value does not already read as it, and who set it.
 //!
@@ -188,8 +189,9 @@ struct PhysiologyAnchor {
     /// How far to trust it, as stored.
     confidence: AnchorConfidence,
     /// The value as the envelope notice writes it: a range or an estimate at
-    /// low confidence, an estimate at any confidence unless measured, a speed
-    /// as pace in the reader's units.
+    /// low confidence, an estimate at any confidence unless measured, the
+    /// number itself for a threshold the athlete stated on the profile row, a
+    /// speed as pace in the reader's units.
     value_text: String,
     /// The range it states, when `value_text` does not already read as it;
     /// `null` at low confidence, where the value is the range.
@@ -519,6 +521,37 @@ mod tests {
         assert_eq!(
             ride[1].value_text, "380 W",
             "bug: a measured high-confidence anchor still reads as its value"
+        );
+    }
+
+    #[test]
+    fn a_threshold_the_athlete_stated_reads_as_their_number_at_the_rows_low_confidence() {
+        let strings = MessagingStringsRegistry::new();
+        let mut profile = UserPhysiologicalProfile::new(Uuid::nil(), SportType::Ride);
+        profile.ftp_watts = Some(250);
+        let anchors = sport_anchors::held_anchors(&profile, &[]);
+
+        let sports = sports_of(
+            &anchors,
+            &strings,
+            "fr",
+            UnitSystem::Metric,
+            AnchorReader::Athlete,
+        );
+        let ftp = &sports[0].anchors[0];
+
+        assert_eq!(
+            ftp.confidence,
+            AnchorConfidence::Low,
+            "premise: the reader maps a row value at low confidence, never derived higher"
+        );
+        assert_eq!(
+            ftp.value_text, "250 W",
+            "bug: the FTP the athlete stated reads as an estimate on their screen (carnet#2094)"
+        );
+        assert_eq!(
+            ftp.source_text, "ta propre valeur",
+            "bug: the athlete's own FTP is not named as theirs"
         );
     }
 

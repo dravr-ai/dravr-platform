@@ -123,6 +123,13 @@ impl<'a> SentenceRenderer<'a> {
         Self { strings, locale }
     }
 
+    /// The live string catalogue it renders from, for the OKF bundle's other
+    /// sections, which word the athlete's physiology anchors from it.
+    #[must_use]
+    pub const fn strings(&self) -> &'a MessagingStringsRegistry {
+        self.strings
+    }
+
     /// The catalogue text for `code` with the athlete's own words in place of
     /// `{0}`. A PAR-Q flag's object is the question id, so it is first turned
     /// into the question's text in this locale (`messaging.intake.parq.<id>`).

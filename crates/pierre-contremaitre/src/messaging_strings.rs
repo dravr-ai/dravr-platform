@@ -2882,3 +2882,36 @@ pub fn format_template(template: &str, args: &[&str]) -> String {
     }
     out
 }
+
+/// `rendered` when it carries text and no `{0}`–`{3}` slot left unfilled:
+/// a sentence missing a value is withheld rather than shown with a gap.
+#[must_use]
+pub fn filled(rendered: String) -> Option<String> {
+    let complete = !rendered.trim().is_empty()
+        && !(0..4).any(|slot| rendered.contains(&format!("{{{slot}}}")));
+    complete.then_some(rendered)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sentence_with_a_slot_left_open_is_withheld() {
+        assert_eq!(
+            filled("Work bouts of 40 s are outside the range (limit {1} s).".to_owned()),
+            None,
+            "bug: a sentence missing a number is shown with a gap"
+        );
+        assert_eq!(
+            filled("   ".to_owned()),
+            None,
+            "bug: an empty sentence is shown"
+        );
+        assert_eq!(
+            filled("Anchor: FTP 280 W, your own.".to_owned()).as_deref(),
+            Some("Anchor: FTP 280 W, your own."),
+            "bug: a complete sentence is withheld"
+        );
+    }
+}
