@@ -716,6 +716,7 @@ messaging.guardian.action_title.delete_routine
 messaging.guardian.action_title.disconnect_provider
 messaging.guardian.action_title.forget_playbook
 messaging.guardian.action_title.hide_agent
+messaging.guardian.action_title.import_activities
 messaging.guardian.action_title.import_provider_thresholds
 messaging.guardian.action_title.install_agent_from_store
 messaging.guardian.action_title.name_place

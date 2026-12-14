@@ -3738,6 +3738,7 @@
         "disconnect_provider": "Déconnecter le service de fitness",
         "forget_playbook": "Oublier le playbook",
         "hide_agent": "Masquer l'agent",
+        "import_activities": "Importer les activités",
         "import_provider_thresholds": "Importer les seuils du service",
         "install_agent_from_store": "Installer l'agent depuis la boutique",
         "name_place": "Nommer un lieu",

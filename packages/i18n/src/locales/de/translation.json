@@ -3738,6 +3738,7 @@
         "disconnect_provider": "Fitness-Dienst trennen",
         "forget_playbook": "Playbook vergessen",
         "hide_agent": "Agent ausblenden",
+        "import_activities": "Aktivitäten importieren",
         "import_provider_thresholds": "Schwellenwerte des Dienstes importieren",
         "install_agent_from_store": "Agent aus dem Store installieren",
         "name_place": "Ort benennen",
