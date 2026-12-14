@@ -795,6 +795,8 @@
     "confirmRevokeAlwaysAllowedApp": "¿Revocar el acceso de «{{app}}»? La permite siempre, así que Dravr renovará su acceso en su próxima conexión. Deje de permitirla siempre para terminar también eso.",
     "signInExtensionStepBody": "No ha funcionado. La extensión de Dravr inicia tu sesión en la propia página de {{provider}}, en este navegador, y pasa la sesión a Dravr.",
     "installSigninExtensionFor": "Instalar la extensión de Dravr para {{browser}}",
+    "signInAppStepBody": "Si la app de Dravr está en este iPhone, inicia tu sesión en la propia página de {{provider}} y pasa la sesión a Dravr.",
+    "openInDravrApp": "Abrir en la app de Dravr",
     "signinExtensionInstalled": "Ya la he añadido",
     "signInProviderPageStepBody": "No ha funcionado. Inicia sesión en la propia página de {{provider}}, aquí mismo en la app."
   },
@@ -3022,6 +3024,8 @@
       "signInExpired": "Este inicio de sesión ya no está activo. Empieza de nuevo.",
       "tryAgain": "Reintentar",
       "extensionStepBody": "No ha funcionado. La extensión de Dravr inicia tu sesión en la propia página de {0}, en este navegador, y pasa la sesión a Dravr.",
+      "appStepBody": "Si la app de Dravr está en este iPhone, inicia tu sesión en la propia página de {0} y pasa la sesión a Dravr.",
+      "openInApp": "Abrir en la app de Dravr",
       "signInOnProviderPage": "Iniciar sesión en la página de {0}",
       "installExtensionFor": "Instalar la extensión de Dravr para {0}",
       "extensionInstalled": "Ya la he añadido",
