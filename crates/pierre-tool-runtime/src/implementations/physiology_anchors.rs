@@ -329,6 +329,9 @@ const fn unit_label(unit: AnchorUnit) -> &'static str {
         AnchorUnit::Watts => "W",
         AnchorUnit::MetresPerSecond => "m/s",
         AnchorUnit::BeatsPerMinute => "bpm",
+        AnchorUnit::Joules => "J",
+        AnchorUnit::Metres => "m",
+        AnchorUnit::MillilitresPerKgMin => "ml/kg/min",
     }
 }
 

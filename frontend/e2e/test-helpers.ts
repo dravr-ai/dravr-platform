@@ -125,8 +125,9 @@ export const PHYSIOLOGY_OFFERED = [
 
 /**
  * `GET /api/me/physiology` for an athlete who stated an FTP, measured a bike
- * MAP and holds an estimated run critical speed: a low-confidence point, a
- * measured value with its stated range, and a low-confidence range, worded in
+ * MAP and holds an estimated run critical speed: a value the athlete stated,
+ * which reads as their own number (carnet#2094), a measured value with its
+ * stated range, and a low-confidence range, worded in
  * `language` as the server words them — the estimate, range and source
  * phrases are the shared corpus's `messaging.envelope` strings (carnet#1516).
  * Read from disk rather than imported, as `mockStarters` reads it; a language
@@ -149,7 +150,7 @@ export function physiologyFixture(language = 'en') {
           {
             anchor: 'ftp', unit: 'watts', value: 285, low: null, high: null, origin: 'athlete',
             as_of: '2026-10-20', method: null, confidence: 'low',
-            value_text: phrase('anchor_estimate', '285 W'), range_text: null, source_text: own,
+            value_text: '285 W', range_text: null, source_text: own,
           },
           {
             anchor: 'map', unit: 'watts', value: 380, low: 365, high: 395, origin: 'lab',
@@ -159,7 +160,7 @@ export function physiologyFixture(language = 'en') {
           {
             anchor: 'max_heart_rate', unit: 'beats_per_minute', value: 188, low: null, high: null,
             origin: 'athlete', as_of: null, method: null, confidence: 'low',
-            value_text: phrase('anchor_estimate', '188 bpm'), range_text: null, source_text: own,
+            value_text: '188 bpm', range_text: null, source_text: own,
           },
         ],
       },

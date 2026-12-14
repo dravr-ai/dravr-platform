@@ -23,7 +23,7 @@ test.describe('Settings › Physiology', () => {
     const pane = page.getByTestId('physiology-settings');
     await expect(pane.getByRole('heading', { name: 'Cycling' })).toBeVisible();
     await expect(pane.getByRole('heading', { name: 'Running' })).toBeVisible();
-    await expect(page.getByTestId('physiology-ride-ftp-value')).toHaveText('about 285 W (estimate)');
+    await expect(page.getByTestId('physiology-ride-ftp-value')).toHaveText('285 W');
     await expect(page.getByTestId('physiology-ride-ftp-source')).toHaveText('your own value');
     await expect(page.getByTestId('physiology-ride-map-facts')).toHaveText(
       'As of Nov 2, 2026 · Range 365–395 W · High confidence',

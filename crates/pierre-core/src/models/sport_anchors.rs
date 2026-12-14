@@ -39,14 +39,20 @@ use dravr_cageux::periodization::{
 use dravr_tronc::dates::CivilDate;
 use serde::{Deserialize, Serialize};
 
+use super::anchor_names::AthleteAnchorName;
 use super::measurement::{
-    AnchorOrigin, MeasurementKind, MetricProvenance, ProvenancedValue, COACH_STATED_ORIGIN,
+    AnchorOrigin, AnchorStamp, MeasurementKind, MetricProvenance, ProvenancedValue,
+    COACH_STATED_ORIGIN,
 };
 use super::{SportType, UserPhysiologicalProfile};
 use crate::ai_policy::SourceClass;
 use crate::constants::units::METERS_PER_KM;
 
 /// The unit an anchor's value, low and high are in.
+///
+/// A sport family's anchors are in watts, metres per second or beats per
+/// minute; the athlete's own add joules (W′), metres (D′) and millilitres of
+/// oxygen per kilogram per minute (`VO2max`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AnchorUnit {
@@ -56,6 +62,12 @@ pub enum AnchorUnit {
     MetresPerSecond,
     /// Beats per minute.
     BeatsPerMinute,
+    /// Joules.
+    Joules,
+    /// Metres.
+    Metres,
+    /// Millilitres of oxygen per kilogram of body weight per minute.
+    MillilitresPerKgMin,
 }
 
 /// Which anchor of a sport family a stored row holds: a field of cageux's
@@ -158,6 +170,8 @@ impl SportAnchorName {
             AnchorUnit::Watts => !matches!(sport, SportFamily::Swim),
             AnchorUnit::MetresPerSecond => !matches!(sport, SportFamily::Ride),
             AnchorUnit::BeatsPerMinute => true,
+            // No sport family's anchor is in these: they are the athlete's own.
+            AnchorUnit::Joules | AnchorUnit::Metres | AnchorUnit::MillilitresPerKgMin => false,
         }
     }
 
@@ -474,6 +488,22 @@ pub fn athlete_stated(kind: Option<MeasurementKind>, point: &AnchorValue) -> boo
         && point.method.is_none()
 }
 
+/// A profile-row anchor whose origin the row stamps (the resting heart rate,
+/// `VO2max`): the stamp's origin and day, the athlete's own when none is
+/// recorded (the value predates origins).
+fn stamped_anchor(value: f64, stamp: Option<AnchorStamp>) -> AnchorValue {
+    row_anchor(
+        value,
+        Some(
+            stamp
+                .map_or(AnchorOrigin::Athlete, |stamp| stamp.origin)
+                .as_str()
+                .to_owned(),
+        ),
+        stamp.and_then(|stamp| stamp.as_of),
+    )
+}
+
 /// An anchor read off the profile row: a point with no stated range or
 /// method, at low confidence.
 fn row_anchor(value: f64, origin: Option<String>, as_of: Option<CivilDate>) -> AnchorValue {
@@ -556,6 +586,10 @@ pub struct HeldAnchors {
     values: AthleteAnchors,
     /// The kind of each anchor in `values` that records one.
     kinds: BTreeMap<(SportFamily, SportAnchorName), MeasurementKind>,
+    /// The athlete's own anchors, which no sport holds.
+    own: BTreeMap<AthleteAnchorName, AnchorValue>,
+    /// The kind of each of `own` that records one.
+    own_kinds: BTreeMap<AthleteAnchorName, MeasurementKind>,
 }
 
 impl HeldAnchors {
@@ -571,6 +605,21 @@ impl HeldAnchors {
     pub fn kind(&self, sport: SportFamily, name: SportAnchorName) -> Option<MeasurementKind> {
         self.kinds.get(&(sport, name)).copied()
     }
+
+    /// One of the athlete's own anchors; `None` when they hold none.
+    #[must_use]
+    pub fn own(&self, name: AthleteAnchorName) -> Option<&AnchorValue> {
+        self.own.get(&name)
+    }
+
+    /// Whether one of the athlete's own anchors was measured or estimated:
+    /// recorded for W′ and D′, which the profile stores with their kind;
+    /// `None` for the resting heart rate and `VO2max`, whose stamp records
+    /// who set them rather than how.
+    #[must_use]
+    pub fn own_kind(&self, name: AthleteAnchorName) -> Option<MeasurementKind> {
+        self.own_kinds.get(&name).copied()
+    }
 }
 
 /// [`athlete_anchors`], with the kind of each anchor that records one.
@@ -579,8 +628,13 @@ impl HeldAnchors {
 /// the value the slot ends up holding: a stored per-sport anchor's, which
 /// every stored anchor records, or the one the profile row records for its
 /// twin ([`ProfileTwin`]). A threshold the athlete stated on the row records
-/// none, and reads as the number they gave ([`athlete_stated`]); the resting
-/// heart rate is no sport's anchor.
+/// none, and reads as the number they gave ([`athlete_stated`]).
+///
+/// Beside them are the athlete's own anchors, which no sport holds
+/// ([`HeldAnchors::own`]): the resting heart rate (also on every family, for
+/// cageux) and `VO2max`, each with the origin and day the row stamps and
+/// `VO2max` with the method it was found by; W′ and D′ with the kind, origin
+/// and day the row stores beside them.
 #[must_use]
 pub fn held_anchors(profile: &UserPhysiologicalProfile, stored: &[SportAnchor]) -> HeldAnchors {
     let primary = SportFamily::of(&profile.primary_sport);
@@ -610,20 +664,42 @@ pub fn held_anchors(profile: &UserPhysiologicalProfile, stored: &[SportAnchor]) 
             kinds.insert((sport, name), kind);
         }
     }
+    let mut own = BTreeMap::new();
     if let Some(bpm) = profile.resting_hr {
-        let stamp = profile.anchor_provenance.resting_hr;
-        let resting = row_anchor(
-            f64::from(bpm),
-            Some(
-                stamp
-                    .map_or(AnchorOrigin::Athlete, |stamp| stamp.origin)
-                    .as_str()
-                    .to_owned(),
-            ),
-            stamp.and_then(|stamp| stamp.as_of),
-        );
+        let resting = stamped_anchor(f64::from(bpm), profile.anchor_provenance.resting_hr);
         for sport in SportFamily::ALL {
             family_mut(&mut anchors, *sport).resting_heart_rate = Some(resting.clone());
+        }
+        own.insert(AthleteAnchorName::RestingHeartRate, resting);
+    }
+    if let Some(vo2_max) = profile.vo2_max {
+        let mut stated = stamped_anchor(vo2_max, profile.anchor_provenance.vo2_max);
+        stated.method.clone_from(&profile.vo2_max_method);
+        own.insert(AthleteAnchorName::Vo2max, stated);
+    }
+    let mut own_kinds = BTreeMap::new();
+    for (name, stored) in [
+        (
+            AthleteAnchorName::WPrime,
+            profile
+                .w_prime_joules
+                .as_ref()
+                .map(|w| (f64::from(w.value), &w.provenance)),
+        ),
+        (
+            AthleteAnchorName::DPrime,
+            profile
+                .d_prime_meters
+                .as_ref()
+                .map(|d| (d.value, &d.provenance)),
+        ),
+    ] {
+        if let Some((value, provenance)) = stored {
+            own.insert(
+                name,
+                row_anchor(value, provenance.origin.clone(), provenance.as_of),
+            );
+            own_kinds.insert(name, provenance.kind);
         }
     }
     for anchor in stored {
@@ -635,6 +711,8 @@ pub fn held_anchors(profile: &UserPhysiologicalProfile, stored: &[SportAnchor]) 
     HeldAnchors {
         values: anchors,
         kinds,
+        own,
+        own_kinds,
     }
 }
 
@@ -1061,6 +1139,58 @@ mod tests {
         assert!(
             !athlete_stated(None, &legacy),
             "bug: an anchor stored before kinds were, with a range and method, reads as stated"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_athletes_own_anchors_carry_who_set_them_and_how() -> TestResult {
+        let mut profile = UserPhysiologicalProfile::new(Uuid::nil(), SportType::Ride);
+        profile.resting_hr = Some(46);
+        profile.vo2_max = Some(58.4);
+        profile.vo2_max_method = Some("cooper_test".to_owned());
+        profile.anchor_provenance.vo2_max = Some(AnchorStamp::athlete(day(2026, 10, 2)?));
+        profile.w_prime_joules = Some(ProvenancedValue::new(
+            18_500,
+            MetricProvenance {
+                kind: MeasurementKind::Estimated,
+                origin: Some("vekta".to_owned()),
+                as_of: Some(day(2026, 10, 1)?),
+            },
+        ));
+        let held = held_anchors(&profile, &[]);
+
+        let resting = held
+            .own(AthleteAnchorName::RestingHeartRate)
+            .ok_or("no resting HR")?;
+        assert!(
+            athlete_stated(held.own_kind(AthleteAnchorName::RestingHeartRate), resting),
+            "bug: a resting heart rate the athlete stated does not read as theirs"
+        );
+        assert_eq!(
+            held.values().run.resting_heart_rate.as_ref(),
+            Some(resting),
+            "bug: the families lost the resting heart rate cageux reads"
+        );
+
+        let vo2_max = held.own(AthleteAnchorName::Vo2max).ok_or("no VO2max")?;
+        assert_eq!(vo2_max.method.as_deref(), Some("cooper_test"));
+        assert_eq!(vo2_max.as_of, Some(day(2026, 10, 2)?));
+        assert!(
+            !athlete_stated(held.own_kind(AthleteAnchorName::Vo2max), vo2_max),
+            "bug: a VO2max found by an equation reads as a number the athlete stated"
+        );
+
+        let w_prime = held.own(AthleteAnchorName::WPrime).ok_or("no W′")?;
+        assert_eq!(w_prime.origin.as_deref(), Some("vekta"));
+        assert_eq!(
+            held.own_kind(AthleteAnchorName::WPrime),
+            Some(MeasurementKind::Estimated),
+            "bug: W′ lost the kind the profile stores beside it"
+        );
+        assert!(
+            held.own(AthleteAnchorName::DPrime).is_none(),
+            "bug: a D′ the profile does not hold was read"
         );
         Ok(())
     }

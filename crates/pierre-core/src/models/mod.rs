@@ -30,6 +30,9 @@
 
 // Domain modules
 pub mod a2a;
+/// The names of the anchors a sentence words: a sport family's, or one of the
+/// athlete's own no sport holds.
+pub mod anchor_names;
 mod athlete;
 /// A cached activity row's key, and its place as it is served: id, name, and
 /// whether the athlete gave the name.
@@ -182,6 +185,7 @@ pub use notification_door::{
 };
 
 // Physiology provenance domain
+pub use anchor_names::{AnchorName, AthleteAnchorName};
 pub use measurement::{
     AnchorOrigin, AnchorProvenance, AnchorStamp, MeasurementKind, MetricProvenance, ProfileVdot,
     ProvenancedValue, ThresholdProvenance, ThresholdStatedOn, ATHLETE_REPORTED_ORIGIN,

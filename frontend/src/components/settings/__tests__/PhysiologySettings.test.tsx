@@ -28,7 +28,7 @@ const FTP: PhysiologyAnchor = {
   as_of: '2026-10-20',
   method: null,
   confidence: 'low',
-  value_text: 'about 285 W (estimate)',
+  value_text: '285 W',
   range_text: null,
   source_text: 'your own value',
 };
@@ -126,7 +126,7 @@ describe('PhysiologySettings', () => {
     expect(within(ride).getByRole('heading', { name: 'Cycling' })).toBeInTheDocument();
     const ftp = within(ride).getByTestId('physiology-ride-ftp');
     expect(within(ftp).getByText('FTP')).toBeInTheDocument();
-    expect(within(ftp).getByTestId('physiology-ride-ftp-value')).toHaveTextContent('about 285 W (estimate)');
+    expect(within(ftp).getByTestId('physiology-ride-ftp-value')).toHaveTextContent('285 W');
     expect(within(ftp).getByTestId('physiology-ride-ftp-source')).toHaveTextContent('your own value');
     expect(within(ftp).getByTestId('physiology-ride-ftp-facts')).toHaveTextContent(
       'As of Oct 20, 2026 · Low confidence',
