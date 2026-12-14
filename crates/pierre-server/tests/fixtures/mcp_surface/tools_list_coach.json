@@ -189,7 +189,7 @@
                 ]
               },
               "ftp_watts": {
-                "description": "The FTP saved on the athlete's profile, which `intensity_factor` and\n`training_stress_score` read the power against, each unless the\nprovider recorded its own. Absent without power or without a saved\nFTP (`intelligence.ftp_unavailable` says so).",
+                "description": "The FTP saved on the athlete's profile, which `intensity_factor` and\n`training_stress_score` read the power against, even when the\nprovider recorded its own. Absent without power or without a saved\nFTP (`intelligence.ftp_unavailable` says so).",
                 "format": "uint32",
                 "minimum": 0,
                 "type": [
@@ -198,7 +198,7 @@
                 ]
               },
               "intensity_factor": {
-                "description": "Normalized power (average power without it) over `ftp_watts`, or the\nprovider's own intensity factor when it records one.",
+                "description": "Normalized power (average power without it) over `ftp_watts`. Without\na saved FTP, the provider's own when it records one.",
                 "format": "double",
                 "type": [
                   "number",
@@ -223,7 +223,7 @@
                 ]
               },
               "training_stress_score": {
-                "description": "Training stress score: the provider's when it records one, else the\npower against `ftp_watts` over the session's duration.",
+                "description": "Training stress score: the power against `ftp_watts` over the\nsession's duration. Without a saved FTP, the provider's own when it\nrecords one.",
                 "format": "double",
                 "type": [
                   "number",
@@ -591,7 +591,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:5fae5729b41f5e9eb386e896ea84d37e716fd75ade2fd43d137f716ea131c616"
+          "def_hash": "sha256:11e964357912e3fd11e3d3017544149ee1e126a3ab43adf695df21d69fb64073"
         }
       }
     },
@@ -10325,7 +10325,7 @@
                 ]
               },
               "ftp_watts": {
-                "description": "The FTP saved on the athlete's profile, which `intensity_factor` and\n`training_stress_score` read the power against, each unless the\nprovider recorded its own. Absent without power or without a saved\nFTP (`intelligence.ftp_unavailable` says so).",
+                "description": "The FTP saved on the athlete's profile, which `intensity_factor` and\n`training_stress_score` read the power against, even when the\nprovider recorded its own. Absent without power or without a saved\nFTP (`intelligence.ftp_unavailable` says so).",
                 "format": "uint32",
                 "minimum": 0,
                 "type": [
@@ -10334,7 +10334,7 @@
                 ]
               },
               "intensity_factor": {
-                "description": "Normalized power (average power without it) over `ftp_watts`, or the\nprovider's own intensity factor when it records one.",
+                "description": "Normalized power (average power without it) over `ftp_watts`. Without\na saved FTP, the provider's own when it records one.",
                 "format": "double",
                 "type": [
                   "number",
@@ -10359,7 +10359,7 @@
                 ]
               },
               "training_stress_score": {
-                "description": "Training stress score: the provider's when it records one, else the\npower against `ftp_watts` over the session's duration.",
+                "description": "Training stress score: the power against `ftp_watts` over the\nsession's duration. Without a saved FTP, the provider's own when it\nrecords one.",
                 "format": "double",
                 "type": [
                   "number",
@@ -10727,7 +10727,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:6d86ff8ed7100b043eaf53bba17f352e321094c18553dde7b2c8570b36981e09"
+          "def_hash": "sha256:952a6711c80b6fd6f897f3e742f0a4733d44fac8813f3a9fcd295d733464f9ed"
         }
       }
     },

@@ -6284,8 +6284,8 @@ fn get_activity_intelligence_declares_the_shape_it_now_enforces() {
                     .to_owned(),
             ),
             ftp_unavailable: Some(
-                "intensity factor and TSS need the athlete's FTP, which is not saved \
-                 (set_physiology); never assume one"
+                "the athlete's FTP is not saved (set_physiology), so no intensity factor or \
+                 TSS is read against it; any shown are the provider's own; never assume one"
                     .to_owned(),
             ),
         },

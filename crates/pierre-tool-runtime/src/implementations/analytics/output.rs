@@ -767,17 +767,18 @@ pub struct ActivityPerformanceMetrics {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normalized_power: Option<f64>,
     /// The FTP saved on the athlete's profile, which `intensity_factor` and
-    /// `training_stress_score` read the power against, each unless the
+    /// `training_stress_score` read the power against, even when the
     /// provider recorded its own. Absent without power or without a saved
     /// FTP (`intelligence.ftp_unavailable` says so).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ftp_watts: Option<u32>,
-    /// Normalized power (average power without it) over `ftp_watts`, or the
-    /// provider's own intensity factor when it records one.
+    /// Normalized power (average power without it) over `ftp_watts`. Without
+    /// a saved FTP, the provider's own when it records one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intensity_factor: Option<f64>,
-    /// Training stress score: the provider's when it records one, else the
-    /// power against `ftp_watts` over the session's duration.
+    /// Training stress score: the power against `ftp_watts` over the
+    /// session's duration. Without a saved FTP, the provider's own when it
+    /// records one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub training_stress_score: Option<f64>,
 }

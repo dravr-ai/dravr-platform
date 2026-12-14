@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use super::activity_power::{read_power, PowerReading};
 use crate::activity_fetch::StaleReason;
 use crate::implementations::analytics::output::{
     ActivityIntelligence, ActivityIntelligenceResult, ActivityPerformanceMetrics,
@@ -25,7 +26,6 @@ use crate::protocol::{
 use crate::protocols::ProtocolError;
 use dravr_cageux::config::intelligence::AlgorithmConfig;
 use dravr_cageux::key_session::HARD_INTENSITY_FACTOR;
-use dravr_cageux::metrics::{MetricsCalculator, TssMethod};
 use dravr_cageux::physiological_constants::business_thresholds::{
     ACHIEVEMENT_DISTANCE_THRESHOLD_KM, ACHIEVEMENT_ELEVATION_THRESHOLD_M,
 };
@@ -65,80 +65,10 @@ struct Grading {
 /// How many of the connection's recent workouts a missed activity id lists.
 const MISSED_ID_RECENT_LIMIT: usize = 5;
 
-/// Why a session's power is reported but not read against a threshold.
-const FTP_UNAVAILABLE: &str = "intensity factor and TSS need the athlete's FTP, which is not \
-                               saved (set_physiology); never assume one";
-
-/// A session's power, read by cageux against the athlete's saved FTP.
-#[derive(Debug, Default, Clone, Copy)]
-struct PowerReading {
-    /// Mean power in watts.
-    average_power: Option<u32>,
-    /// Normalized power in watts: the provider's, else from the power stream.
-    normalized_power: Option<f64>,
-    /// The saved FTP, which the intensity factor and TSS read the power
-    /// against unless the provider recorded its own.
-    ftp_watts: Option<u32>,
-    /// The intensity factor against `ftp_watts`, or the provider's own.
-    intensity_factor: Option<f64>,
-    /// The provider's TSS, else the power's against `ftp_watts`.
-    training_stress_score: Option<f64>,
-}
-
-impl PowerReading {
-    /// Whether the session recorded power at all.
-    const fn has_power(&self) -> bool {
-        self.average_power.is_some() || self.normalized_power.is_some()
-    }
-}
-
-/// Read `activity`'s power against `ftp_watts` through cageux's
-/// [`MetricsCalculator`]: normalized power, the intensity factor and TSS.
-///
-/// The FTP is only ever the athlete's saved one: without it the power is
-/// reported and nothing is read against a threshold, never one the provider
-/// recorded or a critical power, which are not the athlete's saved number.
-/// With it, cageux takes the provider's own intensity factor and TSS when the
-/// activity records them, and reads the power against the FTP otherwise. TSS
-/// is kept only when the provider recorded it or cageux scored it on the
-/// power: a session's heart rate or duration never stands in beside an
-/// intensity factor read from its power.
-fn read_power(
-    activity: &Activity,
-    ftp_watts: Option<u32>,
-    algorithms: &AlgorithmConfig,
-) -> PowerReading {
-    // A device reporting 0 W carried no power meter for the session (cageux).
-    let average_power = activity.average_power().filter(|watts| *watts > 0);
-    let ftp_watts = ftp_watts.filter(|watts| *watts > 0);
-    let calculator = MetricsCalculator::new()
-        .with_user_data(ftp_watts.map(f64::from), None, None, None, None)
-        .with_algorithm_config(algorithms.clone());
-    let metrics = calculator.calculate_metrics(activity).ok();
-    let normalized_power = metrics
-        .as_ref()
-        .and_then(|m| m.normalized_power)
-        .filter(|watts| *watts > 0.0);
-    let read = PowerReading {
-        average_power,
-        normalized_power,
-        ..PowerReading::default()
-    };
-    let Some(ftp) = ftp_watts.filter(|_| read.has_power()) else {
-        return read;
-    };
-    let training_stress_score = calculator
-        .score_tss(activity)
-        .ok()
-        .filter(|score| matches!(score.method, TssMethod::Provider | TssMethod::Power { .. }))
-        .map(|score| score.tss);
-    PowerReading {
-        ftp_watts: Some(ftp),
-        intensity_factor: metrics.and_then(|m| m.intensity_factor),
-        training_stress_score,
-        ..read
-    }
-}
+/// Why a session's power is not read against a threshold.
+const FTP_UNAVAILABLE: &str = "the athlete's FTP is not saved (set_physiology), so no intensity \
+                               factor or TSS is read against it; any shown are the provider's \
+                               own; never assume one";
 
 /// Generate insights and recommendations from activity data
 ///
@@ -190,21 +120,23 @@ fn generate_activity_insights(
     if let Some(watts) = power.normalized_power {
         insights.push(format!("Normalized power: {watts:.0} W"));
     }
-    if let (Some(factor), Some(ftp)) = (power.intensity_factor, power.ftp_watts) {
-        // cageux takes the provider's own intensity factor when it records one.
-        insights.push(if activity.intensity_factor().is_some() {
-            format!("Intensity factor: {factor:.2}, as the provider recorded it")
-        } else {
-            format!("Intensity factor: {factor:.2} against the saved FTP of {ftp} W")
-        });
+    // Against the saved FTP when there is one; the provider's own otherwise.
+    let read_against = power.ftp_watts.map_or_else(
+        || ", as the provider recorded it".to_owned(),
+        |ftp| format!(" against the saved FTP of {ftp} W"),
+    );
+    if let Some(factor) = power.intensity_factor {
+        insights.push(format!("Intensity factor: {factor:.2}{read_against}"));
     }
     if let Some(tss) = power.training_stress_score {
-        insights.push(format!("Training stress score: {tss:.0}"));
+        insights.push(format!("Training stress score: {tss:.0}{read_against}"));
     }
 
-    // Power read against the FTP grades the effort; heart rate otherwise.
+    // Power read against the saved FTP grades the effort; heart rate
+    // otherwise, never a provider's figure read against its own FTP.
     let hard = power
         .intensity_factor
+        .filter(|_| power.ftp_watts.is_some())
         .map_or(hard_by_heart_rate, |factor| factor >= HARD_INTENSITY_FACTOR);
     if hard {
         recommendations.push("High-intensity effort detected - monitor recovery");
@@ -779,8 +711,7 @@ mod tests {
     use async_trait::async_trait;
     use dravr_tronc::dates::{Elapsed, Timestamp};
     use pierre_core::errors::{AppError, AppResult};
-    use pierre_core::models::activity::ActivityBuilder;
-    use pierre_core::models::{Athlete, SportType};
+    use pierre_core::models::{ActivityBuilder, Athlete, SportType};
     use pierre_providers::core::{ActivityQueryParams, OAuth2Credentials, ProviderConfig};
     use pierre_providers::pagination::{CursorPage, PaginationParams};
     use pierre_providers::CoreFitnessProvider;
@@ -903,7 +834,7 @@ mod tests {
             "Average power: 210 W",
             "Normalized power: 231 W",
             "Intensity factor: 0.92 against the saved FTP of 250 W",
-            "Training stress score: 85",
+            "Training stress score: 85 against the saved FTP of 250 W",
         ] {
             assert!(
                 insights.iter().any(|insight| insight == line),
@@ -1023,30 +954,65 @@ mod tests {
         Ok(())
     }
 
+    /// An hour's ride at `normalized` W that its provider scored against its
+    /// own FTP of 330 W: an intensity factor of `factor` and a TSS of 49.
+    fn provider_scored_ride(normalized: u32, factor: f32) -> Activity {
+        ActivityBuilder::new("g", "Ride", SportType::Ride, Timestamp::now(), 3600, "g")
+            .normalized_power(normalized)
+            .ftp(330)
+            .intensity_factor(factor)
+            .training_stress_score(49.0)
+            .build()
+    }
+
     #[test]
-    fn a_providers_own_intensity_factor_is_named_as_the_providers() {
-        let activity =
-            ActivityBuilder::new("g", "Ride", SportType::Ride, Timestamp::now(), 3600, "t")
-                .normalized_power(231)
-                .intensity_factor(0.8)
-                .build();
-        let analysis = analyse(&activity, &grading(no_zones(), Some(250)));
-        let factor = analysis
-            .performance_metrics
-            .intensity_factor
-            .expect("an intensity factor");
-        assert!(
-            (factor - 0.8).abs() < 1e-6,
-            "cageux takes the provider's: {factor}"
+    fn the_insights_name_what_the_intensity_factor_and_tss_read_against() {
+        let ride = provider_scored_ride(231, 0.70);
+        let saved = analyse(&ride, &grading(no_zones(), Some(250))).intelligence;
+        let provider = analyse(&ride, &grading(no_zones(), None)).intelligence;
+        for (intelligence, lines) in [
+            (
+                &saved,
+                [
+                    "Intensity factor: 0.92 against the saved FTP of 250 W",
+                    "Training stress score: 85 against the saved FTP of 250 W",
+                ],
+            ),
+            (
+                &provider,
+                [
+                    "Intensity factor: 0.70, as the provider recorded it",
+                    "Training stress score: 49, as the provider recorded it",
+                ],
+            ),
+        ] {
+            for line in lines {
+                assert!(
+                    intelligence.insights.iter().any(|insight| insight == line),
+                    "bug: no {line:?} in {:?}",
+                    intelligence.insights
+                );
+            }
+        }
+        assert_eq!(
+            provider.ftp_unavailable.as_deref(),
+            Some(FTP_UNAVAILABLE),
+            "the reply must say the FTP is not saved rather than assume one"
         );
+
+        // The IF against the saved FTP grades the effort: 0.92 is hard. A
+        // provider's, read against its own FTP, never does, even at 0.91.
         assert!(
-            analysis
-                .intelligence
-                .insights
-                .iter()
-                .any(|line| line == "Intensity factor: 0.80, as the provider recorded it"),
-            "bug: the provider's figure read as Dravr's: {:?}",
-            analysis.intelligence.insights
+            saved.recommendations.iter().any(|r| r == HIGH_INTENSITY),
+            "bug: IF 0.92 against the saved FTP not graded hard: {:?}",
+            saved.recommendations
+        );
+        let hard_by_provider = provider_scored_ride(300, 0.91);
+        let provider = analyse(&hard_by_provider, &grading(no_zones(), None)).intelligence;
+        assert!(
+            !provider.recommendations.iter().any(|r| r == HIGH_INTENSITY),
+            "bug: graded on the provider's IF: {:?}",
+            provider.recommendations
         );
     }
 

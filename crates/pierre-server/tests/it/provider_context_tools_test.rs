@@ -133,6 +133,29 @@ fn ride(provider: &str) -> Activity {
     .build()
 }
 
+/// The id of the athlete's ride its provider scored against its own FTP.
+const SCORED_RIDE_ID: &str = "9003";
+
+/// The same hour's ride, with the intensity factor of 0.70 and the TSS of 49
+/// that `provider` scored against its own FTP of 330 W.
+fn scored_ride(provider: &str) -> Activity {
+    ActivityBuilder::new(
+        SCORED_RIDE_ID,
+        "Sweet spot",
+        SportType::Ride,
+        Timestamp::now() - Elapsed::days(1),
+        3_600,
+        provider,
+    )
+    .average_power(210)
+    .normalized_power(231)
+    .average_heart_rate(150)
+    .ftp(330)
+    .intensity_factor(0.70)
+    .training_stress_score(49.0)
+    .build()
+}
+
 #[async_trait]
 impl FitnessProvider for Strava {
     fn name(&self) -> &'static str {
@@ -179,6 +202,7 @@ impl FitnessProvider for Strava {
         match id {
             "9001" => Ok(run()),
             RIDE_ID => Ok(ride(self.name)),
+            SCORED_RIDE_ID => Ok(scored_ride(self.name)),
             _ => Err(AppError::not_found(id.to_owned())),
         }
     }
@@ -1000,6 +1024,58 @@ async fn an_analysed_ride_reads_its_power_against_the_saved_ftp() {
             "{tool}: bug: the insights do not read the IF: {insights}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_saved_ftp_wins_over_the_intensity_factor_and_tss_the_provider_recorded() {
+    let a = athlete(Mode::Reports).await;
+    let asked = json!({ "provider": "strava", "activity_id": SCORED_RIDE_ID });
+
+    // No FTP saved: the provider's own figures stand, named as its.
+    let body = payload(&call(&a, "get_activity_intelligence", asked.clone()).await);
+    let (intelligence, metrics) = analysis(&body);
+    assert!(
+        metrics.get("ftp_watts").is_none(),
+        "bug: an FTP no one saved: {body}"
+    );
+    let factor = metrics["intensity_factor"].as_f64().unwrap_or_default();
+    assert!(
+        (factor - 0.70).abs() < 1e-6,
+        "bug: the provider's IF 0.70 did not stand: {body}"
+    );
+    assert_eq!(
+        metrics["training_stress_score"], 49.0,
+        "bug: the provider's TSS did not stand: {body}"
+    );
+    let insights = intelligence["insights"].to_string();
+    assert!(
+        insights.contains("Intensity factor: 0.70, as the provider recorded it")
+            && insights.contains("Training stress score: 49, as the provider recorded it"),
+        "bug: the provider's figures not named as its: {insights}"
+    );
+
+    // The FTP set_physiology saved wins over the one the provider read them
+    // against, so the figures match the FTP shown beside them.
+    save_ftp(&a, 250, TransportPolicy::AnyTransport).await;
+    let body = payload(&call(&a, "get_activity_intelligence", asked).await);
+    let (intelligence, metrics) = analysis(&body);
+    assert_eq!(metrics["ftp_watts"], 250, "bug: the saved FTP: {body}");
+    let factor = metrics["intensity_factor"].as_f64().unwrap_or_default();
+    assert!(
+        (factor - 0.924).abs() < 1e-9,
+        "bug: 231 W over the saved 250 W read as IF {factor}: {body}"
+    );
+    assert_eq!(
+        metrics["training_stress_score"], 85.0,
+        "bug: one hour at IF 0.924 is 85 points, not the provider's 49: {body}"
+    );
+    let insights = intelligence["insights"].to_string();
+    assert!(
+        insights.contains("Intensity factor: 0.92 against the saved FTP of 250 W")
+            && insights.contains("Training stress score: 85 against the saved FTP of 250 W")
+            && !insights.contains("as the provider recorded it"),
+        "bug: the insights do not read the saved FTP: {insights}"
+    );
 }
 
 #[tokio::test]
