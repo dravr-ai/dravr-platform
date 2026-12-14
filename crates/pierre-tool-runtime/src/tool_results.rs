@@ -291,6 +291,10 @@ fn comment_lines(row: &Value) -> Vec<String> {
 /// seam would have made the agent able to discuss a ride and unable to analyse
 /// it.
 ///
+/// A row's figures — distance, duration, heart rate, average power and NP,
+/// elevation — ride on its `activity_list` line, so the projected row does not
+/// repeat them: the line is the one copy every read of the window carries.
+///
 /// Returns `None` when the payload is not a recognisable `get_activities`
 /// envelope, so an unexpected shape reaches the model intact: the reducer must
 /// never be the reason an agent ends up with no data.

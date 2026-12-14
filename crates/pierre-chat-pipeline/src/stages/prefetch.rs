@@ -532,10 +532,11 @@ pub fn should_refresh_activity_context(
 /// 30-activity window, roughly 3k tokens, on every grounded turn.
 ///
 /// `activity_list` alone carries what the agent cites: date, sport, name,
-/// distance, duration, elevation, temperature — one line each — and the
-/// formatter folds the fragment-dedup note into it, so the "count sessions, not
-/// rows" signal survives without the sidecar. The structured copy exists for
-/// tool consumers, and the prefetch is not one; the agent reads prose.
+/// distance, duration, heart rate, average power and NP, elevation,
+/// temperature — one line each — and the formatter folds the fragment-dedup
+/// note into it, so the "count sessions, not rows" signal survives without the
+/// sidecar. The structured copy exists for tool consumers, and the prefetch is
+/// not one; the agent reads prose.
 ///
 /// A window served without one of the athlete's connections says so in a
 /// sidecar beside the list, and its note follows the list here: kept to the
