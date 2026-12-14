@@ -8,6 +8,8 @@ use std::env;
 use std::sync::{LazyLock, OnceLock};
 
 use dashmap::DashMap;
+use dravr_tronc::dates::Timestamp;
+use pierre_core::models::{carried_cohort, UserCohort, UserCohortGrant};
 use sha2::{Digest, Sha256};
 use tracing::{debug, info, warn};
 
@@ -167,6 +169,69 @@ pub fn evict_user_email(user_id: &str) -> bool {
 #[must_use]
 pub fn resolve_user_email(user_id: &str) -> Option<String> {
     USER_EMAILS.get(user_id).map(|e| e.value().clone())
+}
+
+/// The cohort an analytics person carries, as the `PostHog` person
+/// properties `cohort`, `cohort_until` and `cohort_active` (carnet#2026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PersonCohort {
+    /// The cohort.
+    pub cohort: UserCohort,
+    /// The first instant the membership no longer holds, `None` for no end.
+    pub until_at: Option<Timestamp>,
+}
+
+impl PersonCohort {
+    /// Whether the membership holds at `now`: no end, or `now` before it.
+    #[must_use]
+    pub fn is_active_at(&self, now: Timestamp) -> bool {
+        self.until_at.is_none_or(|until| now < until)
+    }
+}
+
+/// Process-wide cache mapping a raw `user_id` to the cohort its analytics
+/// person carries.
+///
+/// Warmed where the account's memberships are read — the quota check every
+/// chat turn and `/mcp` call runs, a restored web session, and the admin
+/// cohort writes — so the `PostHog` sink reads it on the tracing thread
+/// without a database round-trip. An ended membership stays cached: `cohort` keeps naming the
+/// cohort and `cohort_active` turns false, so retention by cohort stays
+/// readable after the window closes.
+static USER_COHORTS: LazyLock<DashMap<String, PersonCohort>> = LazyLock::new(DashMap::new);
+
+/// Cache the cohort `user_id`'s analytics person carries, from every
+/// membership the account holds, ended ones included.
+///
+/// An account in several cohorts carries the first in [`UserCohort::ALL`]
+/// order, so an alpha tester who is also staff reads as alpha. An account in
+/// none has its entry dropped. No-op for an empty `user_id`.
+pub fn cache_user_cohorts(user_id: &str, memberships: &[UserCohortGrant]) {
+    if user_id.is_empty() {
+        return;
+    }
+    let carried = carried_cohort(memberships).map(|grant| PersonCohort {
+        cohort: grant.cohort,
+        until_at: grant.until_at,
+    });
+    let Some(person) = carried else {
+        USER_COHORTS.remove(user_id);
+        return;
+    };
+    USER_COHORTS.insert(user_id.to_owned(), person);
+}
+
+/// The cohort cached for `user_id`, or `None` when the account is in no
+/// cohort or has not been seen on this pod since its last cold start.
+#[must_use]
+pub fn resolve_user_cohort(user_id: &str) -> Option<PersonCohort> {
+    USER_COHORTS.get(user_id).map(|entry| *entry.value())
+}
+
+/// Forget the cached cohort of `user_id`: the deleted-account path's
+/// eviction. Returns whether an entry was there.
+pub fn evict_user_cohort(user_id: &str) -> bool {
+    USER_COHORTS.remove(user_id).is_some()
 }
 
 // =============================================================================

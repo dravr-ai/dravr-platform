@@ -1,5 +1,5 @@
 // ABOUTME: Signup codes — the shareable code an admin mints, and the one redemption an account holds
-// ABOUTME: A coach's code is a group invite with approves_signup set; a redemption names either source (carnet#1128)
+// ABOUTME: A coach's code is a group invite with approves_signup set; an admin's may also grant a cohort (carnet#1128, carnet#2026)
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -7,6 +7,18 @@
 use dravr_tronc::dates::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::models::UserCohort;
+
+/// The cohort an admin's code puts whoever redeems it in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignupCodeCohort {
+    /// The cohort
+    pub name: UserCohort,
+    /// The first instant the membership no longer holds, decided when the
+    /// code was minted; `None` for no end
+    pub until_at: Option<Timestamp>,
+}
 
 /// A code an admin minted so that whoever enters it is approved.
 ///
@@ -33,6 +45,8 @@ pub struct SignupCode {
     pub revoked_at: Option<Timestamp>,
     /// When it was minted
     pub created_at: Timestamp,
+    /// The cohort redeeming it puts the account in; `None` for none
+    pub cohort: Option<SignupCodeCohort>,
 }
 
 impl SignupCode {

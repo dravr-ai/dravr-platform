@@ -19,10 +19,12 @@ use uuid::Uuid;
 
 use pierre_core::admin::models::ValidatedAdminToken;
 use pierre_core::errors::{AppError, AppResult};
-use pierre_services::signup_codes::{self, CodeKind, MintRequest};
+use pierre_core::models::last_day_of;
+use pierre_services::signup_codes::{self, resolve_mint_cohort, CodeKind, MintRequest};
 
 use super::admin_scope::require_platform_reach;
 use super::api_keys::json_response;
+use super::strava_pool::deny_if_not_super_admin;
 use super::types::AdminResponse;
 use super::users::deny_without_manage_users;
 use crate::context::AdminApiContext;
@@ -42,6 +44,16 @@ pub struct MintSignupCodeRequest {
     /// Days until it stops working; absent never expires
     #[serde(default)]
     pub expires_in_days: Option<i64>,
+    /// The cohort redeeming it puts the account in, e.g. `alpha`
+    /// (carnet#2026); absent grants none. Super-admin only, as the cohort
+    /// routes are.
+    #[serde(default)]
+    pub cohort: Option<String>,
+    /// The last day that membership holds, `YYYY-MM-DD` read in Montreal, or
+    /// `none` for no end; absent takes the cohort's default end date, read
+    /// now. Only with `cohort`.
+    #[serde(default)]
+    pub until: Option<String>,
 }
 
 /// `GET /admin/signup-codes` — every admin code and every coach's code, with
@@ -73,7 +85,10 @@ pub(crate) async fn handle_list_signup_codes(
 
 /// `POST /admin/signup-codes` — mint an admin code. The code is in this
 /// response and nowhere else: only its hash is stored. A caller bound to
-/// one tenant mints none (403).
+/// one tenant mints none (403), and only a super-admin mints one that
+/// grants a cohort (403): a membership lifts reply caps, as the cohort
+/// routes' grant does. The membership's end is resolved now and stored with
+/// the code.
 pub(crate) async fn handle_mint_signup_code(
     State(context): State<Arc<AdminApiContext>>,
     Extension(admin_token): Extension<ValidatedAdminToken>,
@@ -82,7 +97,18 @@ pub(crate) async fn handle_mint_signup_code(
     if let Some(denied) = deny_without_manage_users(&admin_token) {
         return Ok(denied.into_response());
     }
+    if request.cohort.is_some() {
+        if let Some(denied) = deny_if_not_super_admin(&admin_token) {
+            return Ok(denied);
+        }
+    }
     require_platform_reach(&admin_token, "a sign-up code is", "mint one")?;
+    let cohort = resolve_mint_cohort(
+        context.admin_config.as_deref(),
+        request.cohort.as_deref(),
+        request.until.as_deref(),
+    )
+    .await?;
     let minted = signup_codes::mint(
         &context.repos,
         admin_token.operator_user_id,
@@ -91,15 +117,34 @@ pub(crate) async fn handle_mint_signup_code(
             prefix: request.prefix,
             max_uses: request.max_uses,
             expires_in_days: request.expires_in_days,
+            cohort,
         },
     )
     .await?;
-    info!(code_id = %minted.record.id, token_id = %admin_token.token_id, "Signup code minted by an admin");
+    info!(
+        code_id = %minted.record.id,
+        cohort = ?minted.record.cohort.map(|cohort| cohort.name.label()),
+        token_id = %admin_token.token_id,
+        "Signup code minted by an admin"
+    );
+    // The last day the membership holds, as an admin typed it: the stored
+    // end is the instant after it.
+    let cohort_last_day = minted
+        .record
+        .cohort
+        .and_then(|cohort| cohort.until_at)
+        .map(last_day_of)
+        .transpose()?;
     Ok(json_response(
         AdminResponse {
             success: true,
             message: "Signup code minted. Copy it now: it is not shown again.".to_owned(),
-            data: to_value(json!({ "code": minted.code, "record": minted.record })).ok(),
+            data: to_value(json!({
+                "code": minted.code,
+                "record": minted.record,
+                "cohort_last_day": cohort_last_day,
+            }))
+            .ok(),
         },
         StatusCode::CREATED,
     )

@@ -152,3 +152,18 @@ features:
     current: off — no deployment sets APNS_KEY_ID or APNS_PRIVATE_KEY, so ApnsKeySetup reads Off, no APNs client is attached to the notification service and no phone is pushed (carnet#1857). Live without the key - the iOS app's device registration and deletion (PUT and DELETE /api/notifications/devices/{installation_id}, refused to any other caller), the check-in notification's generic words, and the stale-tap refusals (409 stale_check_in on a check-in answer, 409 proposal_changed on a coach decision). The push path is complete and tested against tronc's FakeApns - the door and product-update gating, alerts_allowed, the send-time check that deactivates a device whose sign-in (session refresh family) ended, and the check_in and coach_decision categories with their routing fields, collapse id and expiry
     advance_when: Phil's team issues the dedicated APNs .p8 key for team RGDD7MLAK7 created for Sandbox and Production with the Push Notifications capability on ai.dravr.app, the key reaches Secret Manager and the Cloud Run env through dravr-chantier terraform, dravr-ios ships device registration, and a check-in answered from a lock-screen action on a signed device posts its card; then this entry is deleted
     review_by: 2027-01-31
+  - name: billing-launch-window-jan
+    surface: crates/pierre-services/src/admin_ops/cohorts.rs
+    current: a team reminder, not a disarmed feature (carnet#2026). The alpha cohort lifts reply and message caps under the fair-use ceiling until each member's until_at, by default the end of 2027-01-31 Montreal time (admin config cohort.alpha.default_until). The weekly review opens this issue on the first Monday of January so the team checks the cohort before it ends
+    advance_when: the launch-day backfill (pierre-cli user cohort backfill) has run on the deployed instance, the cohort list in the admin console names every alpha tester with the intended last day, the 14-day agent-thread reminders are going out, and the team has decided whether cohort.alpha.default_until stays 2027-01-31 or moves; then this entry is deleted
+    review_by: 2027-01-04
+  - name: billing-launch-window-feb
+    surface: crates/pierre-services/src/admin_ops/cohorts.rs
+    current: a team reminder, not a disarmed feature (carnet#2026). From 2027-02-01 the default alpha memberships have ended, so their members are back on their tier's caps and checkout applies the FOUNDING50 promotion (STRIPE_PROMOTION_FOUNDING50) to any account with an alpha row
+    advance_when: the ended memberships show active false in the admin console and in PostHog (cohort_active), a checkout by an alpha tester on the deployed instance carried the FOUNDING50 discount, the staff cohort still holds with no end date, and fair-use ceiling crossings in the logs are understood; then this entry is deleted
+    review_by: 2027-02-01
+  - name: billing-launch-window-mar
+    surface: crates/pierre-services/src/admin_ops/cohorts.rs
+    current: a team reminder, not a disarmed feature (carnet#2026). The launch window ends 2027-03-31 (admin config billing_launch.window_end), when the FOUNDING50 coupon expires in Stripe and the launch bonus of registre#1062 stops
+    advance_when: the window-end agent-thread reminder reached the alpha cohort 14 days ahead, the FOUNDING50 coupon expiry in Stripe (dravr-chantier) matches billing_launch.window_end, and the team has decided what follows the window; then this entry is deleted
+    review_by: 2027-03-01

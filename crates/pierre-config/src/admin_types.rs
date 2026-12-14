@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use crate::activity_retention::shape_error;
 use crate::admin_definitions::ParameterDefinition;
+use crate::cohorts;
 
 /// Data type for configuration parameters
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -387,7 +388,9 @@ pub fn validate_parameter_value(
             if !value.is_string() {
                 return Err(err("Expected a string".to_owned(), None));
             }
-            if let Some(message) = shape_error(&def.key, value) {
+            if let Some(message) =
+                shape_error(&def.key, value).or_else(|| cohorts::shape_error(&def.key, value))
+            {
                 return Err(err(message, None));
             }
         }

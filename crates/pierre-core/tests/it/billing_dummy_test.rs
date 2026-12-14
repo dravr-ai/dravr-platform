@@ -23,6 +23,7 @@ async fn checkout_returns_example_test_url() {
             success_url: "https://app.example/billing?ok".into(),
             cancel_url: "https://app.example/billing?cancel".into(),
             provider_customer_id: None,
+            promotion: None,
         })
         .await
         .unwrap();

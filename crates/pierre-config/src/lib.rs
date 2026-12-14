@@ -43,6 +43,8 @@ pub mod channels;
 pub mod chat_tools;
 /// When Coach Home's attention queue raises a reason (product thresholds)
 pub mod coach_home;
+/// The default end date of each user cohort (`cohort.<name>.default_until`) and its grammar (carnet#2026)
+pub mod cohorts;
 /// Application constants and runtime server config holder (`SERVER_CONFIG` `OnceLock`)
 pub mod constants;
 /// Database configuration (`DatabaseUrl`, pools, backups, `SQLx`)

@@ -20,21 +20,32 @@
 //! still matches. Entering one is claimed in a single conditional statement
 //! per kind, so the last use of a code cannot be taken twice. Nothing here
 //! logs a code.
+//!
+//! An admin's code may also put whoever redeems it in a user cohort
+//! (carnet#2026). The membership's end is decided when the code is minted
+//! ([`resolve_mint_cohort`]) and stored with it, so every account the code
+//! lets in ends on the same day, whenever it redeems.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fmt;
 
-use dravr_tronc::dates::{Elapsed, Timestamp};
+use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::groups::{GroupInvite, GroupInviteKind};
-use pierre_core::models::{SignupCode, SignupCodeSource};
+use pierre_core::models::{
+    last_day_of, SignupCode, SignupCodeCohort, SignupCodeSource, UserCohort,
+};
+use pierre_database::repositories::signup_codes::NewSignupCode;
 use pierre_database::RepositoryRegistry;
 use pierre_groups::unambiguous_code;
+use pierre_runtime_context::AdminConfigLookup;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 use uuid::Uuid;
+
+use crate::admin_ops::resolve_until;
 
 /// Random characters in an admin's code: 12 of a 32-symbol alphabet is 60
 /// bits, so guessing one is out of reach behind the per-address limiter.
@@ -109,6 +120,46 @@ pub struct MintRequest {
     pub max_uses: Option<i32>,
     /// Days until it stops working; `None` never expires
     pub expires_in_days: Option<i64>,
+    /// The cohort redeeming it puts the account in, its end already
+    /// resolved ([`resolve_mint_cohort`]); `None` for none
+    pub cohort: Option<SignupCodeCohort>,
+}
+
+/// The cohort a code being minted grants, from what the admin asked.
+///
+/// `cohort` is the cohort's name (`alpha`); `until` is the admin's end as
+/// [`resolve_until`] reads it: a `YYYY-MM-DD` date, `none` for no end, or
+/// nothing for the cohort's default end date in admin configuration. The end
+/// is resolved here, at mint time, so the code carries one instant.
+///
+/// # Errors
+///
+/// Returns an invalid-input error for an unknown cohort, a cohort no code may
+/// grant ([`UserCohort::granted_without_naming_account`]), an `until` given without a
+/// cohort, or an `until` that is neither a date nor `none`; and the
+/// configuration read's error when it fails.
+pub async fn resolve_mint_cohort(
+    config: Option<&dyn AdminConfigLookup>,
+    cohort: Option<&str>,
+    until: Option<&str>,
+) -> AppResult<Option<SignupCodeCohort>> {
+    let Some(name) = cohort.map(str::trim).filter(|name| !name.is_empty()) else {
+        if until.is_some() {
+            return Err(AppError::invalid_input(
+                "until names the end of a cohort membership: give the cohort too",
+            ));
+        }
+        return Ok(None);
+    };
+    let name = UserCohort::parse_label(name)?;
+    if !name.granted_without_naming_account() {
+        return Err(AppError::invalid_input(format!(
+            "a signup code cannot grant the {} cohort: an admin grants it to a named account",
+            name.label()
+        )));
+    }
+    let until_at = resolve_until(config, name, until).await?;
+    Ok(Some(SignupCodeCohort { name, until_at }))
 }
 
 /// Mint an admin's signup code.
@@ -172,18 +223,25 @@ pub async fn mint(
         .map(str::trim)
         .filter(|n| !n.is_empty());
 
+    let code_hash = hash_code(&normalized);
     let record = repos
         .signup_codes
-        .mint(
-            &hash_code(&normalized),
-            &hint,
+        .mint(&NewSignupCode {
+            code_hash: &code_hash,
+            code_hint: &hint,
             note,
             created_by,
             expires_at,
-            request.max_uses,
-        )
+            max_uses: request.max_uses,
+            cohort: request.cohort,
+        })
         .await?;
-    info!(code_id = %record.id, created_by = ?created_by, "Signup code minted");
+    info!(
+        code_id = %record.id,
+        created_by = ?created_by,
+        cohort = ?record.cohort.map(|cohort| cohort.name.label()),
+        "Signup code minted"
+    );
     Ok(MintedSignupCode { code, record })
 }
 
@@ -240,6 +298,9 @@ pub struct ClaimedCode {
     pub granted_by: Option<Uuid>,
     /// The coach's group invite, for a coach's code
     pub coach_invite: Option<GroupInvite>,
+    /// The cohort an admin's code puts the account in; `None` for none and
+    /// for every coach's code
+    pub cohort: Option<SignupCodeCohort>,
 }
 
 /// Claim one use of the code `raw` names: `None` when it is unknown,
@@ -263,6 +324,7 @@ pub async fn claim(repos: &RepositoryRegistry, raw: &str) -> AppResult<Option<Cl
             source: SignupCodeSource::AdminCode(code.id),
             granted_by: code.created_by,
             coach_invite: None,
+            cohort: code.cohort,
         }));
     }
     Ok(repos
@@ -273,6 +335,7 @@ pub async fn claim(repos: &RepositoryRegistry, raw: &str) -> AppResult<Option<Cl
             source: SignupCodeSource::CoachInvite(invite.id),
             granted_by: Some(invite.created_by),
             coach_invite: Some(invite),
+            cohort: None,
         }))
 }
 
@@ -323,6 +386,11 @@ pub struct CodeListing {
     pub code_hint: String,
     /// The admin's note; `None` for a coach's code
     pub note: Option<String>,
+    /// The cohort redeeming it grants; `None` for none and for a coach's code
+    pub cohort: Option<SignupCodeCohort>,
+    /// The last day that membership holds, in Montreal: the date an admin
+    /// typed. `None` for no cohort or no end
+    pub cohort_last_day: Option<CivilDate>,
     /// Who minted it
     pub created_by: Option<Uuid>,
     /// Their email, resolved for display
@@ -348,8 +416,10 @@ pub struct CodeListing {
 ///
 /// # Errors
 ///
-/// Returns the repository's error when a listing fails. A failed lookup of
-/// one minter or one redeemer degrades that field rather than failing it.
+/// Returns the repository's error when a listing fails, and the zone error
+/// of [`last_day_of`] when a cohort code's end cannot be read back as a date.
+/// A failed lookup of one minter or one redeemer degrades that field rather
+/// than failing it.
 pub async fn list(repos: &RepositoryRegistry) -> AppResult<Vec<CodeListing>> {
     let now = Timestamp::now();
     let mut redeemers: HashMap<SignupCodeSource, Vec<CodeRedeemer>> = HashMap::new();
@@ -383,6 +453,12 @@ pub async fn list(repos: &RepositoryRegistry) -> AppResult<Vec<CodeListing>> {
             live: code.is_live(now),
             code_hint: code.code_hint,
             note: code.note,
+            cohort: code.cohort,
+            cohort_last_day: code
+                .cohort
+                .and_then(|cohort| cohort.until_at)
+                .map(last_day_of)
+                .transpose()?,
             created_by: code.created_by,
             created_by_email,
             group_id: None,
@@ -404,6 +480,8 @@ pub async fn list(repos: &RepositoryRegistry) -> AppResult<Vec<CodeListing>> {
             live: coach_invite_live(&invite, now),
             code_hint: invite.code[hint_start..].to_owned(),
             note: None,
+            cohort: None,
+            cohort_last_day: None,
             created_by: Some(invite.created_by),
             created_by_email,
             group_id: Some(invite.group_id),
@@ -504,5 +582,18 @@ mod tests {
             .bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()));
         assert!(!code.contains(['0', 'O', '1', 'I']));
+    }
+
+    #[tokio::test]
+    async fn a_code_can_grant_alpha_but_never_staff() {
+        let alpha = resolve_mint_cohort(None, Some("alpha"), Some("2027-01-31"))
+            .await
+            .expect("an alpha code mints");
+        assert_eq!(alpha.map(|cohort| cohort.name), Some(UserCohort::Alpha));
+        let staff = resolve_mint_cohort(None, Some("staff"), None).await;
+        assert!(
+            staff.is_err(),
+            "a staff code would hand out uncapped replies to anyone holding it: {staff:?}"
+        );
     }
 }

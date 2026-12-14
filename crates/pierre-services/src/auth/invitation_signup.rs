@@ -1,5 +1,5 @@
 // ABOUTME: Invitation sign-up on AuthService: a redeemed link becomes an active, verified account
-// ABOUTME: The form's boxes (analytics, What's New, the legal acceptance) are recorded as a registration records them; coach seats settle in crate::invitation
+// ABOUTME: The form's boxes are recorded as a registration records them; coach seats settle in crate::invitation, alpha invitations grant the cohort
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -8,6 +8,9 @@
 //! once, its address verified by the link, its answers to the form's boxes
 //! recorded as a registration records them.
 
+use std::fmt;
+use std::sync::Arc;
+
 use dravr_tronc::dates::Timestamp;
 use pierre_auth::dto::auth::{RegisterResponse, RegistrationActivation};
 use pierre_core::constants::error_messages;
@@ -15,19 +18,47 @@ use pierre_core::error_helpers::{user_state_error, validation_error};
 use pierre_core::errors::AppResult;
 use pierre_core::models::{
     InvitationKind, LegalAcceptanceInput, LegalAcceptanceSource, LegalAcceptanceSurface,
-    ProductUpdateConsentSource, UserStatus,
+    ProductUpdateConsentSource, UserCohort, UserStatus,
 };
+use pierre_runtime_context::AdminConfigLookup;
 use secrecy::SecretString;
 use tracing::{error, info, warn};
+use uuid::Uuid;
 
 use pierre_database::repositories::user_invitations::invalid_invitation;
 
 use super::AuthService;
+use crate::admin_ops::{grant_on_sign_up, resolve_until};
 use crate::invitation::settle_coach_seat;
 use crate::legal_acceptance::{check_legal_acceptance, record_signup_legal_answer};
 use crate::link_token::split_link_token;
 
+/// The runtime admin configuration [`AuthService`] reads, printed by
+/// presence only: the lookup is a trait object with no `Debug` of its own.
+#[derive(Clone)]
+pub(super) struct AdminConfig(Arc<dyn AdminConfigLookup>);
+
+impl fmt::Debug for AdminConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("AdminConfigLookup")
+    }
+}
+
 impl AuthService {
+    /// Read runtime admin configuration through `config`: the default end
+    /// date an alpha invitation's cohort membership takes (carnet#2026).
+    /// Without one, the compiled default stands in.
+    #[must_use]
+    pub fn with_admin_config(mut self, config: Option<Arc<dyn AdminConfigLookup>>) -> Self {
+        self.admin_config = config.map(AdminConfig);
+        self
+    }
+
+    /// The runtime admin configuration this service reads, when one is wired.
+    fn admin_config(&self) -> Option<&dyn AdminConfigLookup> {
+        self.admin_config.as_ref().map(|config| config.0.as_ref())
+    }
+
     /// Create the account an invitation was mailed for, with the password the
     /// invitee chose.
     ///
@@ -56,8 +87,11 @@ impl AuthService {
     ///
     /// A coach-seat invitation also settles coach access and the coach role
     /// for the new account ([`crate::invitation::settle_coach_seat`]), with
-    /// the inviter as the admin of the grant. The answer carries the kind
-    /// redeemed, so the caller can attribute the sign-up.
+    /// the inviter as the admin of the grant. An alpha invitation puts the
+    /// new account in the alpha cohort through the cohort's default end date
+    /// in admin configuration (carnet#2026), granted by the inviter. The
+    /// answer carries the kind redeemed, so the caller can attribute the
+    /// sign-up.
     #[tracing::instrument(skip_all, fields(route = "accept_invitation"))]
     pub async fn accept_invitation(
         &self,
@@ -134,6 +168,14 @@ impl AuthService {
                 error!(user_id = %user_id, error = %e, "Coach-seat invitation redeemed but its seat and role not settled");
             }
         }
+        // Likewise: an alpha tester whose membership could not be written
+        // lands with their tier's caps, and an admin can still put them in
+        // the cohort with `pierre-cli user cohort set`.
+        if invitation.kind == InvitationKind::Alpha {
+            if let Err(e) = self.grant_alpha_invitation(user_id, approved_by).await {
+                error!(user_id = %user_id, error = %e, "Alpha invitation redeemed but its cohort membership not granted");
+            }
+        }
 
         info!(user_id = %user_id, invited_by = ?invitation.invited_by, kind = invitation.kind.label(), "Invited user created their account");
 
@@ -151,5 +193,26 @@ impl AuthService {
             },
             invitation.kind,
         ))
+    }
+
+    /// Put an account an alpha invitation created in the alpha cohort,
+    /// through the cohort's default end date in admin configuration and in
+    /// the inviter's name.
+    async fn grant_alpha_invitation(
+        &self,
+        user_id: Uuid,
+        invited_by: Option<Uuid>,
+    ) -> AppResult<bool> {
+        let cohort = UserCohort::Alpha;
+        let until_at = resolve_until(self.admin_config(), cohort, None).await?;
+        grant_on_sign_up(
+            self.data.repos(),
+            user_id,
+            cohort,
+            until_at,
+            invited_by,
+            "alpha invitation",
+        )
+        .await
     }
 }

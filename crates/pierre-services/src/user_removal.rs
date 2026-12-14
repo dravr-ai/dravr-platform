@@ -63,7 +63,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::admin_ops::{ActingOn, WithdrawnAdminCredentials};
-use crate::analytics::evict_user_email;
+use crate::analytics::{evict_user_cohort, evict_user_email};
 use crate::calendar_sources::{withdraw_all_grants, GOOGLE_REVOKE_ENDPOINT};
 use crate::firebase_identity_outbox;
 use crate::oauth_flow::OAuthService;
@@ -887,9 +887,11 @@ fn ledger_of(deletion: &AccountDeletion, not_deleted: Vec<String>) -> DeletionLe
 }
 
 /// Evict what this process caches about the deleted user, recording it on
-/// `ledger`: every response cached under their id, and their email.
+/// `ledger`: every response cached under their id, and their email. Their
+/// cohort, which an account reset keeps, goes here too.
 async fn evict_after_commit(cache: Option<&Cache>, user_id: Uuid, ledger: &mut DeletionLedger) {
     let (removed, evicted) = evict_user_caches(cache, user_id).await;
+    evict_user_cohort(&user_id.to_string());
     ledger.cache_entries_removed = removed;
     ledger.identity_cache_evicted = evicted;
 }

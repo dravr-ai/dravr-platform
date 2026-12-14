@@ -1,4 +1,4 @@
-// ABOUTME: The usage-cap policy — one ladder, one tier resolution, one bypass rule, for every surface
+// ABOUTME: The usage-cap policy — one ladder, one tier resolution, one cohort lift, for every surface
 // ABOUTME: Chat turns and direct /mcp tool calls differ only in which extra counters they add on top
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -18,9 +18,22 @@
 //! Both read the same account ladder — daily messages, weekly tokens, daily
 //! tokens — resolve the tier from the same `users` row, degrade to the same
 //! compiled-in [`pierre_core::models::TierQuotaConfig`] defaults when the admin
-//! config service is unavailable, and honour the same bypass allow-list. The
+//! config service is unavailable, and honour the same cohort lift. The
 //! surface decides only which *extra* counters it adds: per-conversation and
 //! per-agent caps for a chat turn, the tool-call ladder for an `/mcp` call.
+//!
+//! The cohort lift (carnet#2026) is the only exemption. An active `staff`
+//! membership skips every cap on every surface: it is the on-call exemption,
+//! granted per account by an admin. An active `alpha` membership whose own
+//! requests cost the platform less than the fair-use ceiling
+//! (`fair_use.monthly_cost_ceiling_usd`) this UTC month skips only the reply
+//! and message caps — `daily_messages`, `conversation_messages`,
+//! `daily_coach_messages`; the token caps and the tool-call ladder still apply
+//! to it. Memberships live in `user_cohorts`, so every exemption shows in the
+//! admin console, and no environment variable exempts anyone. The admin role
+//! exempts nothing on any surface: `/mcp` used to exempt admins and chat never
+//! did, which meant the same account refused at two different points
+//! depending on which door it knocked on.
 //!
 //! That is the whole point of the module. Messaging spent four months
 //! bypassing every message and token cap because enforcement lived in the web
@@ -35,31 +48,22 @@
 //! `pierre-chat-pipeline` is an optional dependency behind `client-chat`. A
 //! policy only half the surfaces can link to is not shared.
 
-use std::env;
 use std::fmt;
 
+use dravr_tronc::dates::Timestamp;
+use pierre_config::cohorts::{DEFAULT_FAIR_USE_CEILING_USD, FAIR_USE_CEILING_KEY};
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{TenantId, UserTier};
+use pierre_core::models::{TenantId, UserCohort, UserTier};
 use pierre_core::usage_log::{self, LimitHit};
+use pierre_database::repositories::analytics::current_utc_month_start;
 use pierre_database::RepositoryRegistry;
-use pierre_runtime_context::{default_admin_config, AdminConfigLookup};
-use tracing::{debug, info};
+use pierre_runtime_context::{default_admin_config, AdminConfigLookup, ConfigLookupScope};
+use serde_json::Value;
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::analytics;
 use crate::usage_counter::{LimitCheckResult, UsageCounterService};
-
-/// Env var holding a comma-separated list of user UUIDs that bypass
-/// quota enforcement. Reserved for emergency on-call overrides; the
-/// canonical bypass path is to elevate the user to `Enterprise` tier
-/// via `POST /api/admin/users/{id}/tier` (Enterprise caps are
-/// `i64::MAX` so quotas effectively never trip).
-///
-/// Deliberately the *only* bypass. The admin role does not bypass quotas on
-/// any surface: `/mcp` used to exempt admins and chat never did, which meant
-/// the same account refused at two different points depending on which door
-/// it knocked on.
-const QUOTA_BYPASS_USER_IDS_ENV: &str = "QUOTA_BYPASS_USER_IDS";
 
 /// Optional scope hint passed through so conversation- and agent-keyed caps
 /// fire in the same call as the global daily/weekly caps.
@@ -149,16 +153,118 @@ async fn resolve_quota_subject(repos: &RepositoryRegistry, user_id: Uuid) -> Quo
     }
 }
 
-/// Returns `true` when the user's UUID is listed in `QUOTA_BYPASS_USER_IDS`.
-fn is_quota_bypass_user(user_id: Uuid) -> bool {
-    let raw = env::var(QUOTA_BYPASS_USER_IDS_ENV).unwrap_or_default();
-    if raw.is_empty() {
-        return false;
+/// What a cohort membership lifts for this request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CohortLift {
+    /// No active membership lifts anything: the tier's caps apply.
+    Nothing,
+    /// An active alpha membership under the fair-use ceiling: the reply and
+    /// message caps are skipped; the token caps and tool-call ladder apply.
+    MessageCaps,
+    /// An active staff membership: no cap is checked at all.
+    Every,
+}
+
+/// What a cohort lifts for `user_id` at `now`.
+///
+/// Staff lifts every cap, with no ceiling. Alpha lifts the reply and message
+/// caps while what the account's own requests cost the platform since the
+/// start of the UTC month, whoever's seat pays, is under the fair-use ceiling; at or above it the tier caps apply
+/// again until the month turns. A membership or cost that cannot be read
+/// falls back to the tier caps: a failed lookup of an exemption never refuses
+/// a request.
+async fn cohort_lift(inputs: &QuotaPolicyInputs<'_>, user_id: Uuid, now: Timestamp) -> CohortLift {
+    let memberships = match inputs.repos.user_cohorts.list_for_user(user_id).await {
+        Ok(memberships) => {
+            // The read every turn already pays warms the analytics person's
+            // cohort, so PostHog events carry it without a read of their own.
+            analytics::cache_user_cohorts(&user_id.to_string(), &memberships);
+            memberships
+        }
+        Err(error) => {
+            warn!(
+                user_id = %user_id,
+                error = %error,
+                "cohort memberships could not be read; the tier's reply caps apply"
+            );
+            return CohortLift::Nothing;
+        }
+    };
+    let holds = |cohort: UserCohort| {
+        memberships
+            .iter()
+            .any(|grant| grant.cohort == cohort && grant.is_active_at(now))
+    };
+    if holds(UserCohort::Staff) {
+        return CohortLift::Every;
     }
-    let needle = user_id.to_string();
-    raw.split(',')
-        .map(str::trim)
-        .any(|candidate| candidate.eq_ignore_ascii_case(&needle))
+    if !holds(UserCohort::Alpha) {
+        return CohortLift::Nothing;
+    }
+
+    let ceiling_usd = fair_use_ceiling_usd(inputs.admin_config).await;
+    match inputs
+        .repos
+        .llm_usage
+        .sum_requested_cost_since(user_id, current_utc_month_start())
+        .await
+    {
+        Ok(month_to_date_usd) if month_to_date_usd < ceiling_usd => CohortLift::MessageCaps,
+        Ok(month_to_date_usd) => {
+            report_fair_use_ceiling(user_id, month_to_date_usd, ceiling_usd);
+            CohortLift::Nothing
+        }
+        Err(error) => {
+            warn!(
+                user_id = %user_id,
+                error = %error,
+                "an alpha account's month-to-date LLM cost could not be read; the tier's reply caps apply"
+            );
+            CohortLift::Nothing
+        }
+    }
+}
+
+/// The fair-use ceiling in US dollars, read system-wide; the compiled default
+/// when no configuration is wired, the key is unregistered, the value is not a
+/// number, or the read fails.
+async fn fair_use_ceiling_usd(config: Option<&dyn AdminConfigLookup>) -> f64 {
+    let Some(config) = config else {
+        return DEFAULT_FAIR_USE_CEILING_USD;
+    };
+    match config
+        .get_value(FAIR_USE_CEILING_KEY, ConfigLookupScope::global())
+        .await
+    {
+        Ok(value) => value
+            .as_ref()
+            .and_then(Value::as_f64)
+            .unwrap_or(DEFAULT_FAIR_USE_CEILING_USD),
+        Err(error) => {
+            warn!(
+                error = %error,
+                "the fair-use ceiling could not be read; the default applies"
+            );
+            DEFAULT_FAIR_USE_CEILING_USD
+        }
+    }
+}
+
+/// Record that an alpha account's requests reached the fair-use ceiling this
+/// month, so its tier's reply caps apply again.
+///
+/// A log line, not a notify event: contremaitre's `notify-events.yaml`
+/// catalogues no ceiling event, and an uncatalogued notify event fails the
+/// platform's coupling check. Logged on every checked request while
+/// the account stays over; a refusal that follows still reports
+/// `quota.limit_reached`.
+fn report_fair_use_ceiling(user_id: Uuid, month_to_date_usd: f64, ceiling_usd: f64) {
+    info!(
+        user_id = %user_id,
+        month_to_date_usd,
+        ceiling_usd,
+        "alpha account at its fair-use ceiling; the tier's reply caps apply"
+    );
 }
 
 /// The counter a request was refused on, and where it stood.
@@ -252,9 +358,14 @@ fn refuse_if_at_limit(
 /// a warning to the athlete read `burst_zone` / `warning` off the returned
 /// check to pick a severity.
 ///
+/// An active `staff` membership skips every cap and returns `Ok(None)`. An
+/// active `alpha` one under the fair-use ceiling skips the reply and message
+/// caps only (see the module docs); the token caps and the tool-call ladder
+/// still apply to it.
+///
 /// A refusal is also reported to admins as the `quota.limit_reached`
 /// notify event, whose Slack card carries the button that raises the athlete
-/// to Enterprise. A bypassed user and a counter that cannot be read report
+/// to Enterprise. A staff account and a counter that cannot be read report
 /// nothing.
 ///
 /// # Errors
@@ -267,13 +378,13 @@ pub async fn check_quotas(
     user_id: Uuid,
     surface: &QuotaSurface<'_>,
 ) -> AppResult<Option<LimitCheckResult>> {
-    if is_quota_bypass_user(user_id) {
-        debug!("Skipping quota check for user via QUOTA_BYPASS_USER_IDS allow-list");
+    let lift = cohort_lift(inputs, user_id, Timestamp::now()).await;
+    if lift == CohortLift::Every {
+        debug!(user_id = %user_id, "staff cohort: no quota is checked");
         return Ok(None);
     }
-
     let subject = resolve_quota_subject(inputs.repos, user_id).await;
-    match run_ladder(inputs, tenant_id, user_id, &subject.tier, surface).await {
+    match run_ladder(inputs, tenant_id, user_id, &subject.tier, lift, surface).await {
         Ok(warning) => Ok(warning.map(|(limit_type, check)| {
             report_warning(tenant_id, user_id, surface, limit_type, &check);
             check
@@ -322,12 +433,16 @@ fn report_limit_reached(
 }
 
 /// The account ladder plus the counters `surface` adds, stopping at the first
-/// cap that refuses.
+/// cap that refuses. With the message caps lifted, no reply or message
+/// counter is read: neither `daily_messages` nor a chat turn's
+/// per-conversation and per-agent caps, and none of them can supply the
+/// warning.
 async fn run_ladder(
     inputs: &QuotaPolicyInputs<'_>,
     tenant_id: TenantId,
     user_id: Uuid,
     tier: &UserTier,
+    lift: CohortLift,
     surface: &QuotaSurface<'_>,
 ) -> Result<Option<(&'static str, LimitCheckResult)>, LadderStop> {
     // Degrade to compile-time tier defaults (rather than skipping
@@ -339,11 +454,17 @@ async fn run_ladder(
     let tenant_str = tenant_id.to_string();
     let user_str = user_id.to_string();
 
-    // Daily message cap (allows 1.5x burst).
-    let daily_msg_check = usage_svc
-        .check_limit_for_tier(&tenant_str, &user_str, "daily_messages", tier)
-        .await?;
-    refuse_if_over_burst("daily_messages", &daily_msg_check)?;
+    // Daily message cap (allows 1.5x burst), unless a cohort lifts it.
+    let message_caps_lifted = lift != CohortLift::Nothing;
+    let daily_msg_check = if message_caps_lifted {
+        None
+    } else {
+        let check = usage_svc
+            .check_limit_for_tier(&tenant_str, &user_str, "daily_messages", tier)
+            .await?;
+        refuse_if_over_burst("daily_messages", &check)?;
+        Some(check)
+    };
 
     // Weekly token budget (hard cap, no burst allowed).
     let weekly_token_check = usage_svc
@@ -359,7 +480,9 @@ async fn run_ladder(
 
     match surface {
         QuotaSurface::ChatTurn(scope) => {
-            check_chat_turn_scope(&usage_svc, &tenant_str, &user_str, tier, scope).await?;
+            if !message_caps_lifted {
+                check_chat_turn_scope(&usage_svc, &tenant_str, &user_str, tier, scope).await?;
+            }
         }
         QuotaSurface::McpToolCall => {
             check_tool_call_ladder(&usage_svc, &tenant_str, &user_str, tier).await?;
@@ -367,7 +490,7 @@ async fn run_ladder(
     }
 
     Ok(select_usage_warning(
-        &daily_msg_check,
+        daily_msg_check.as_ref(),
         &daily_token_check,
         &weekly_token_check,
     ))
@@ -436,22 +559,28 @@ async fn check_tool_call_ladder(
 ///
 /// Priority: burst zone > approaching warning. Within each tier, weekly caps
 /// take precedence over daily since they represent a harder boundary.
+/// `daily_msg_check` is `None` when a cohort lifts the message caps and the
+/// counter was never read.
 fn select_usage_warning(
-    daily_msg_check: &LimitCheckResult,
+    daily_msg_check: Option<&LimitCheckResult>,
     daily_token_check: &LimitCheckResult,
     weekly_token_check: &LimitCheckResult,
 ) -> Option<(&'static str, LimitCheckResult)> {
-    let checks: [(&'static str, &LimitCheckResult); 3] = [
-        ("weekly_tokens", weekly_token_check),
-        ("daily_tokens", daily_token_check),
+    let checks: [(&'static str, Option<&LimitCheckResult>); 3] = [
+        ("weekly_tokens", Some(weekly_token_check)),
+        ("daily_tokens", Some(daily_token_check)),
         ("daily_messages", daily_msg_check),
     ];
+    let read = || {
+        checks
+            .iter()
+            .filter_map(|&(limit_type, check)| check.map(|c| (limit_type, c)))
+    };
 
-    checks
-        .iter()
+    read()
         .find(|(_, c)| c.burst_zone)
-        .or_else(|| checks.iter().find(|(_, c)| c.warning))
-        .map(|(limit_type, c)| (*limit_type, (*c).clone()))
+        .or_else(|| read().find(|(_, c)| c.warning))
+        .map(|(limit_type, c)| (limit_type, c.clone()))
 }
 
 /// Log that the athlete is near `limit_type`, the counter the warning they
@@ -741,19 +870,29 @@ mod tests {
         };
         let quiet = near(false, false);
         assert_eq!(
-            select_usage_warning(&quiet, &near(true, false), &quiet).map(|(name, _)| name),
+            select_usage_warning(Some(&quiet), &near(true, false), &quiet).map(|(name, _)| name),
             Some("daily_tokens"),
             "the daily token counter past its warning threshold"
         );
         assert_eq!(
-            select_usage_warning(&near(true, false), &near(true, false), &near(false, true))
-                .map(|(name, _)| name),
+            select_usage_warning(
+                Some(&near(true, false)),
+                &near(true, false),
+                &near(false, true)
+            )
+            .map(|(name, _)| name),
             Some("weekly_tokens"),
             "a burst outranks a warning, whatever the order"
         );
-        assert!(
-            select_usage_warning(&quiet, &quiet, &quiet).is_none(),
+        assert_eq!(
+            select_usage_warning(Some(&quiet), &quiet, &quiet).map(|(name, _)| name),
+            None,
             "no counter near its limit, no warning"
+        );
+        assert_eq!(
+            select_usage_warning(None, &near(true, false), &quiet).map(|(name, _)| name),
+            Some("daily_tokens"),
+            "with the message counter unread, a token warning still surfaces"
         );
     }
 

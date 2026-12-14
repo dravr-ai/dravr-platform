@@ -1,0 +1,582 @@
+// ABOUTME: Admin cohort membership: put an account in a cohort with an end date, take it out, list a cohort (carnet#2026)
+// ABOUTME: One resolver turns an admin's end date, "none" or nothing into the stored instant, for every designation path
+
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+//! Cohort membership as admins manage it.
+//!
+//! Shared by the admin routes (`/admin/users/{id}/cohorts/{cohort}`,
+//! `/admin/cohorts/{cohort}` and their console twins), so `pierre-cli user
+//! cohort` and the console write the same rows. A membership never touches
+//! `users.tier`: the quota check, checkout and analytics read it beside the
+//! tier.
+//!
+//! [`resolve_until`] is the one place an end date is decided. An admin who
+//! names a date gets that date; `none` gets no end; naming nothing takes the
+//! cohort's default from admin configuration (`cohort.<name>.default_until`,
+//! see `pierre_config::cohorts`). An alpha invitation calls it with nothing
+//! named when it is redeemed; a signup code calls it when it is minted, with
+//! the admin's `--until` or nothing. Both then write the membership through
+//! [`grant_on_sign_up`].
+//!
+//! [`backfill_cohort`] puts every account an admin's segment selects in a
+//! cohort at once, on launch day: active since a day, optionally created
+//! before another. "Active" is `users.last_active`, the stamp every login,
+//! session refresh, authenticated request (a session or connector JWT, or an
+//! API key) and messaging turn writes; the Strava seat reclaim measures idle
+//! time from the same column. Every write on the row stamps it too (a tier,
+//! display name or password change, a whole-row update), so an account an
+//! admin re-tiered after the day counts as active; an approval or a
+//! suspension does not stamp it.
+
+use std::collections::{HashMap, HashSet};
+
+use dravr_tronc::dates::{CivilDate, Timestamp};
+use pierre_config::cohorts::{
+    compiled_default_until, default_until_key, parse_until, parse_window_end,
+    BILLING_WINDOW_END_KEY, DEFAULT_BILLING_WINDOW_END,
+};
+use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::{
+    last_day_of, start_of_cohort_day, until_from_date, User, UserCohort, UserCohortGrant,
+    UserStatus,
+};
+use pierre_database::RepositoryRegistry;
+use pierre_middleware::mask_email;
+use pierre_runtime_context::{AdminConfigLookup, ConfigLookupScope};
+use serde::Serialize;
+use tracing::{info, warn};
+use uuid::Uuid;
+
+use crate::analytics::{cache_user_cohorts, evict_user_cohort};
+
+/// One account's membership of a cohort, as the admin surfaces show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CohortMember {
+    /// The member.
+    pub user_id: Uuid,
+    /// The member's address; `None` only when the account could not be read.
+    pub email: Option<String>,
+    /// The cohort.
+    pub cohort: UserCohort,
+    /// When the account first joined the cohort.
+    pub granted_at: Timestamp,
+    /// The first instant the membership no longer holds; `None` for no end.
+    pub until_at: Option<Timestamp>,
+    /// The last day the membership holds, in Montreal: the date an admin
+    /// typed. `None` for no end.
+    pub until: Option<CivilDate>,
+    /// Whether the membership holds now.
+    pub active: bool,
+    /// The admin who granted it, when attributable.
+    pub granted_by: Option<Uuid>,
+    /// Admin-facing note.
+    pub note: Option<String>,
+}
+
+impl CohortMember {
+    /// The member view of `grant` at `now`, with the account's address.
+    ///
+    /// # Errors
+    ///
+    /// Returns the zone error of [`last_day_of`] when the end cannot be read
+    /// back as a date.
+    pub fn from_grant(
+        grant: UserCohortGrant,
+        email: Option<String>,
+        now: Timestamp,
+    ) -> AppResult<Self> {
+        let active = grant.is_active_at(now);
+        let until = grant.until_at.map(last_day_of).transpose()?;
+        Ok(Self {
+            user_id: grant.user_id,
+            email,
+            cohort: grant.cohort,
+            granted_at: grant.granted_at,
+            until_at: grant.until_at,
+            until,
+            active,
+            granted_by: grant.granted_by,
+            note: grant.note,
+        })
+    }
+}
+
+/// The instant a membership of `cohort` ends, from what the admin asked.
+///
+/// `explicit` is the admin's own end: a `YYYY-MM-DD` date (the last day the
+/// membership holds, read in Montreal) or `none` for no end. `None` means the
+/// admin named nothing, and the cohort's default end date in admin
+/// configuration is taken, read system-wide; the compiled default stands in
+/// when no configuration is wired or the parameter is unregistered.
+///
+/// # Errors
+///
+/// Returns an invalid-input error for an `explicit` value that is neither a
+/// date nor `none`; an internal error when the stored default is not one
+/// (a row edited in the database never went through the catalog's check); and
+/// the configuration read's own error when it fails.
+pub async fn resolve_until(
+    config: Option<&dyn AdminConfigLookup>,
+    cohort: UserCohort,
+    explicit: Option<&str>,
+) -> AppResult<Option<Timestamp>> {
+    let last_day = match explicit {
+        Some(text) => parse_until(text).map_err(AppError::invalid_input)?,
+        None => configured_last_day(config, cohort).await?,
+    };
+    last_day.map(until_from_date).transpose()
+}
+
+/// The cohort's default last day from admin configuration, or the compiled
+/// default when none is wired.
+async fn configured_last_day(
+    config: Option<&dyn AdminConfigLookup>,
+    cohort: UserCohort,
+) -> AppResult<Option<CivilDate>> {
+    let compiled = || parse_until(compiled_default_until(cohort)).map_err(AppError::internal);
+    let Some(config) = config else {
+        return compiled();
+    };
+    let key = default_until_key(cohort);
+    let Some(value) = config.get_value(key, ConfigLookupScope::global()).await? else {
+        return compiled();
+    };
+    let text = value
+        .as_str()
+        .ok_or_else(|| AppError::internal(format!("{key} holds {value}, not a date or none")))?;
+    parse_until(text).map_err(|message| AppError::internal(format!("{key}: {message}")))
+}
+
+/// The last day of the billing launch window, `billing_launch.window_end`.
+///
+/// Read system-wide in admin configuration, as a day in Montreal: the day
+/// the founding offer for alpha testers ends. The compiled default stands in
+/// when no configuration is wired or the parameter is unregistered.
+///
+/// # Errors
+///
+/// Returns an internal error when the stored value is not a date (a row
+/// edited in the database never went through the catalog's check), and the
+/// configuration read's own error when it fails.
+pub async fn launch_window_end(config: Option<&dyn AdminConfigLookup>) -> AppResult<CivilDate> {
+    let compiled = || parse_window_end(DEFAULT_BILLING_WINDOW_END).map_err(AppError::internal);
+    let Some(config) = config else {
+        return compiled();
+    };
+    let Some(value) = config
+        .get_value(BILLING_WINDOW_END_KEY, ConfigLookupScope::global())
+        .await?
+    else {
+        return compiled();
+    };
+    let text = value.as_str().ok_or_else(|| {
+        AppError::internal(format!(
+            "{BILLING_WINDOW_END_KEY} holds {value}, not a date"
+        ))
+    })?;
+    parse_window_end(text)
+        .map_err(|message| AppError::internal(format!("{BILLING_WINDOW_END_KEY}: {message}")))
+}
+
+/// Put `user_id` in `cohort`, or move the end, granter and note of the
+/// membership the account already holds; the first grant's time is kept.
+///
+/// `until` is the admin's end as [`resolve_until`] reads it. Returns the
+/// membership as stored.
+///
+/// # Errors
+///
+/// Returns not-found for an account that does not exist, invalid-input for an
+/// end that is not a date or `none`, and the repository's error when the
+/// write fails.
+pub async fn set_cohort(
+    repos: &RepositoryRegistry,
+    config: Option<&dyn AdminConfigLookup>,
+    user_id: Uuid,
+    cohort: UserCohort,
+    until: Option<&str>,
+    note: Option<String>,
+    granted_by: Option<Uuid>,
+) -> AppResult<CohortMember> {
+    let user = account(repos, user_id).await?;
+    let until_at = resolve_until(config, cohort, until).await?;
+    let now = Timestamp::now();
+    repos
+        .user_cohorts
+        .upsert(&UserCohortGrant {
+            user_id,
+            cohort,
+            granted_at: now,
+            until_at,
+            granted_by,
+            note,
+        })
+        .await?;
+    let memberships = repos.user_cohorts.list_for_user(user_id).await?;
+    cache_user_cohorts(&user_id.to_string(), &memberships);
+    let stored = memberships
+        .into_iter()
+        .find(|grant| grant.cohort == cohort)
+        .ok_or_else(|| {
+            AppError::internal(format!(
+                "the {} membership just written is not there",
+                cohort.label()
+            ))
+        })?;
+    info!(
+        target_user_id = %user_id,
+        target_user_email = %mask_email(&user.email),
+        cohort = cohort.label(),
+        until_at = ?until_at,
+        granted_by = ?granted_by,
+        "Cohort membership set"
+    );
+    CohortMember::from_grant(stored, Some(user.email), now)
+}
+
+/// Put an account a sign-up path just let in into `cohort`: an alpha
+/// invitation redeemed, or a signup code minted with a cohort.
+///
+/// A membership the account already holds is left as it stands, so a
+/// sign-up path never moves an end an admin set. `until_at` is the end the
+/// path resolved; `via` names the path in the row's note. Returns whether a
+/// membership was written.
+///
+/// # Errors
+///
+/// Returns the repository's error when the write fails.
+pub async fn grant_on_sign_up(
+    repos: &RepositoryRegistry,
+    user_id: Uuid,
+    cohort: UserCohort,
+    until_at: Option<Timestamp>,
+    granted_by: Option<Uuid>,
+    via: &str,
+) -> AppResult<bool> {
+    let inserted = repos
+        .user_cohorts
+        .backfill(cohort, until_at, granted_by, Some(via), &[user_id])
+        .await?;
+    let granted = inserted > 0;
+    info!(
+        target_user_id = %user_id,
+        cohort = cohort.label(),
+        until_at = ?until_at,
+        granted_by = ?granted_by,
+        via = %via,
+        granted,
+        "Cohort membership granted on sign-up"
+    );
+    Ok(granted)
+}
+
+/// Take `user_id` out of `cohort`. Returns `true` when the account was in it.
+///
+/// # Errors
+///
+/// Returns the repository's error when the delete fails.
+pub async fn unset_cohort(
+    repos: &RepositoryRegistry,
+    user_id: Uuid,
+    cohort: UserCohort,
+) -> AppResult<bool> {
+    let removed = repos.user_cohorts.delete(user_id, cohort).await?;
+    // Re-read what the account still holds, so its analytics person stops
+    // carrying the cohort it left on this pod at once.
+    match repos.user_cohorts.list_for_user(user_id).await {
+        Ok(memberships) => cache_user_cohorts(&user_id.to_string(), &memberships),
+        Err(error) => {
+            evict_user_cohort(&user_id.to_string());
+            warn!(
+                target_user_id = %user_id,
+                error = %error,
+                "remaining cohorts could not be re-read; the analytics cohort cache entry was dropped"
+            );
+        }
+    }
+    info!(
+        target_user_id = %user_id,
+        cohort = cohort.label(),
+        removed,
+        "Cohort membership removed"
+    );
+    Ok(removed)
+}
+
+/// Every member of `cohort`, ended memberships included, earliest grant
+/// first, each with its address and whether it holds now.
+///
+/// # Errors
+///
+/// Returns the repository's error when a read fails.
+pub async fn list_cohort(
+    repos: &RepositoryRegistry,
+    cohort: UserCohort,
+) -> AppResult<Vec<CohortMember>> {
+    let grants = repos.user_cohorts.list_by_cohort(cohort).await?;
+    let ids: Vec<Uuid> = grants.iter().map(|grant| grant.user_id).collect();
+    let mut users: HashMap<Uuid, User> = repos.users.get_global_many(&ids).await?;
+    let now = Timestamp::now();
+    grants
+        .into_iter()
+        .map(|grant| {
+            let email = users.remove(&grant.user_id).map(|user| user.email);
+            CohortMember::from_grant(grant, email, now)
+        })
+        .collect()
+}
+
+/// The accounts a cohort backfill selects.
+///
+/// Days are read in Montreal, as a cohort's end date is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BackfillSegment {
+    /// Selects the accounts whose `users.last_active` is at or after the
+    /// start of this day.
+    pub active_since: CivilDate,
+    /// When set, keeps only the accounts created before the start of this
+    /// day: "before launch day".
+    pub created_before: Option<CivilDate>,
+}
+
+/// What a cohort backfill selected and wrote, or with `dry_run` would write.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CohortBackfill {
+    /// The cohort.
+    pub cohort: UserCohort,
+    /// The last day every new membership holds, in Montreal; `None` for no
+    /// end.
+    pub until: Option<CivilDate>,
+    /// The first instant every new membership no longer holds; `None` for no
+    /// end.
+    pub until_at: Option<Timestamp>,
+    /// The segment's "active since" day.
+    pub active_since: CivilDate,
+    /// The segment's "created before" day, when it has one.
+    pub created_before: Option<CivilDate>,
+    /// Whether nothing was written.
+    pub dry_run: bool,
+    /// How many accounts the segment selects.
+    pub eligible: usize,
+    /// How many of those already hold a row of the cohort, ended or not: a
+    /// backfill leaves each untouched.
+    pub already_members: usize,
+    /// How many memberships the backfill writes: `eligible` less
+    /// `already_members`.
+    pub would_grant: usize,
+    /// How many memberships were written; `None` on a dry run.
+    pub granted: Option<u64>,
+}
+
+/// Whether `user` falls in a segment active at or after `active_from` and,
+/// when `created_until` is set, created before it.
+///
+/// Only accounts in good standing are selected: an `Active` status and the
+/// account switch on. A pending account was never let in and a suspended one
+/// was put out, so neither is an alpha tester.
+fn in_segment(user: &User, active_from: Timestamp, created_until: Option<Timestamp>) -> bool {
+    user.user_status == UserStatus::Active
+        && user.is_active
+        && user.last_active >= active_from
+        && created_until.is_none_or(|until| user.created_at < until)
+}
+
+/// The note a backfilled membership carries: the segment that selected it.
+fn backfill_note(segment: BackfillSegment) -> String {
+    let since = segment.active_since;
+    segment.created_before.map_or_else(
+        || format!("backfill: active since {since}"),
+        |before| format!("backfill: active since {since}, created before {before}"),
+    )
+}
+
+/// Put every account `segment` selects in `cohort` with the end `until`, a
+/// `YYYY-MM-DD` last day or `none`, as [`resolve_until`] reads it.
+///
+/// A membership an account already holds, ended or not, is left as it stands,
+/// so a re-run writes nothing and never moves an end an admin set. With
+/// `dry_run`, nothing is written and the result says how many memberships a
+/// real run would write. The new rows carry `granted_by` and a note naming
+/// the segment.
+///
+/// The segment is read in Rust over every active account rather than in
+/// SQL: on `SQLite`, `users.last_active` holds two text shapes (RFC 3339 on
+/// insert, `CURRENT_TIMESTAMP`'s `YYYY-MM-DD HH:MM:SS` on update) that do not
+/// compare as text, while the `Timestamp` decoder reads both as instants.
+///
+/// # Errors
+///
+/// Returns invalid-input for a cohort only an admin naming the account grants
+/// ([`UserCohort::granted_without_naming_account`]) and for an end that is
+/// neither a date nor `none`, and the repository's error when a read or the
+/// write fails.
+pub async fn backfill_cohort(
+    repos: &RepositoryRegistry,
+    cohort: UserCohort,
+    until: &str,
+    segment: BackfillSegment,
+    dry_run: bool,
+    granted_by: Option<Uuid>,
+) -> AppResult<CohortBackfill> {
+    if !cohort.granted_without_naming_account() {
+        return Err(AppError::invalid_input(format!(
+            "a backfill cannot grant the {} cohort: an admin grants it to a named account",
+            cohort.label()
+        )));
+    }
+    let until_at = resolve_until(None, cohort, Some(until)).await?;
+    let until_day = until_at.map(last_day_of).transpose()?;
+    let active_from = start_of_cohort_day(segment.active_since)?;
+    let created_until = segment
+        .created_before
+        .map(start_of_cohort_day)
+        .transpose()?;
+
+    let eligible: Vec<Uuid> = repos
+        .users
+        .get_by_status("active", None)
+        .await?
+        .iter()
+        .filter(|user| in_segment(user, active_from, created_until))
+        .map(|user| user.id)
+        .collect();
+    let members: HashSet<Uuid> = repos
+        .user_cohorts
+        .list_by_cohort(cohort)
+        .await?
+        .into_iter()
+        .map(|grant| grant.user_id)
+        .collect();
+    let already_members = eligible.iter().filter(|id| members.contains(*id)).count();
+    let would_grant = eligible.len() - already_members;
+
+    let granted = if dry_run {
+        None
+    } else {
+        let note = backfill_note(segment);
+        Some(
+            repos
+                .user_cohorts
+                .backfill(cohort, until_at, granted_by, Some(note.as_str()), &eligible)
+                .await?,
+        )
+    };
+    info!(
+        cohort = cohort.label(),
+        until_at = ?until_at,
+        active_since = %segment.active_since,
+        created_before = ?segment.created_before,
+        dry_run,
+        eligible = eligible.len(),
+        already_members,
+        would_grant,
+        granted = ?granted,
+        granted_by = ?granted_by,
+        "Cohort backfill processed"
+    );
+    Ok(CohortBackfill {
+        cohort,
+        until: until_day,
+        until_at,
+        active_since: segment.active_since,
+        created_before: segment.created_before,
+        dry_run,
+        eligible: eligible.len(),
+        already_members,
+        would_grant,
+        granted,
+    })
+}
+
+/// The account `user_id` names.
+async fn account(repos: &RepositoryRegistry, user_id: Uuid) -> AppResult<User> {
+    repos
+        .users
+        .get_global(user_id)
+        .await?
+        .ok_or_else(|| AppError::not_found(format!("User {user_id}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(text: &str) -> Timestamp {
+        text.parse().unwrap()
+    }
+
+    fn day(year: i32, month: u32, day: u32) -> CivilDate {
+        CivilDate::from_ymd(year, month, day).unwrap()
+    }
+
+    /// An account in good standing created and last seen at the two instants.
+    fn account_at(created_at: &str, last_active: &str) -> User {
+        let mut user = User::new("segment@example.com".to_owned(), "hash".to_owned(), None);
+        user.created_at = at(created_at);
+        user.last_active = at(last_active);
+        user
+    }
+
+    #[test]
+    fn the_segment_starts_at_the_active_since_instant_inclusive() {
+        let from = at("2026-09-01T04:00:00Z");
+        assert!(in_segment(
+            &account_at("2026-01-01T00:00:00Z", "2026-09-01T04:00:00Z"),
+            from,
+            None
+        ));
+        assert!(!in_segment(
+            &account_at("2026-01-01T00:00:00Z", "2026-09-01T03:59:59Z"),
+            from,
+            None
+        ));
+    }
+
+    #[test]
+    fn created_before_keeps_only_older_accounts_exclusive() {
+        let from = at("2026-09-01T04:00:00Z");
+        let until = Some(at("2026-12-01T05:00:00Z"));
+        assert!(in_segment(
+            &account_at("2026-12-01T04:59:59Z", "2026-11-15T00:00:00Z"),
+            from,
+            until
+        ));
+        assert!(!in_segment(
+            &account_at("2026-12-01T05:00:00Z", "2026-12-02T00:00:00Z"),
+            from,
+            until
+        ));
+    }
+
+    #[test]
+    fn an_account_out_of_good_standing_is_never_selected() {
+        let from = at("2026-09-01T04:00:00Z");
+        let mut suspended = account_at("2026-01-01T00:00:00Z", "2026-10-01T00:00:00Z");
+        suspended.user_status = UserStatus::Suspended;
+        assert!(!in_segment(&suspended, from, None));
+        let mut switched_off = account_at("2026-01-01T00:00:00Z", "2026-10-01T00:00:00Z");
+        switched_off.is_active = false;
+        assert!(!in_segment(&switched_off, from, None));
+    }
+
+    #[test]
+    fn the_note_names_the_segment() {
+        let since = day(2026, 9, 1);
+        assert_eq!(
+            backfill_note(BackfillSegment {
+                active_since: since,
+                created_before: None
+            }),
+            "backfill: active since 2026-09-01"
+        );
+        assert_eq!(
+            backfill_note(BackfillSegment {
+                active_since: since,
+                created_before: Some(day(2026, 12, 1))
+            }),
+            "backfill: active since 2026-09-01, created before 2026-12-01"
+        );
+    }
+}

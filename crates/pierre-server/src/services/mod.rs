@@ -234,6 +234,11 @@ pub(crate) mod routine_gates;
 #[cfg(feature = "client-messaging")]
 pub(crate) mod silence_reminder;
 
+/// The alpha testers' reminders, 14 days before their access and the
+/// founding offer end (carnet#2026).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod cohort_reminder;
+
 /// What the light reaction to a landed workout reads, and whether it is a
 /// key session (carnet#2022).
 #[cfg(feature = "client-messaging")]

@@ -71,6 +71,7 @@ mod tool_selection_repository_test;
 mod unit_preferences_test;
 mod upload_name_lock_test;
 mod usage_repositories_test;
+mod user_cohorts_test;
 mod user_export_bundles_test;
 mod user_export_test;
 mod user_listing_tenant_scope_test;

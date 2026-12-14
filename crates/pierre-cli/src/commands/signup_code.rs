@@ -9,11 +9,16 @@
 //! An admin mints a code here and hands it out; whoever enters it at sign-up
 //! or on the waiting screen is approved. `list` shows every code, coaches'
 //! included, with the accounts that came in on each; `revoke` withdraws one.
+//!
+//! `mint --cohort alpha` also puts each account the code lets in into that
+//! cohort (carnet#2026), through `--until` or, without it, the cohort's
+//! default end date read when the code is minted.
 
 use std::io;
 
 use clap::{Subcommand, ValueEnum};
 use pierre_core::errors::AppResult;
+use pierre_core::models::UserCohort;
 use secrecy::SecretString;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -62,6 +67,13 @@ pub(crate) enum CodeCommand {
         /// Days until it stops working (default: never)
         #[arg(long)]
         expires_days: Option<i64>,
+        /// Cohort each account redeeming it joins, e.g. alpha (super-admin)
+        #[arg(long, value_parser = UserCohort::parse_label)]
+        cohort: Option<UserCohort>,
+        /// Last day that membership holds, YYYY-MM-DD read in Montreal, or
+        /// none for no end (default: the cohort's configured end date)
+        #[arg(long, requires = "cohort")]
+        until: Option<String>,
         /// Server base URL (defaults to the cached login)
         #[arg(long, env = "PIERRE_SERVER")]
         server: Option<String>,
@@ -109,11 +121,21 @@ pub(crate) async fn run(action: CodeCommand) -> AppResult<()> {
             prefix,
             max_uses,
             expires_days,
+            cohort,
+            until,
             server,
             token,
         } => {
             let client = admin_client(server, token)?;
-            mint(&client, note, prefix, max_uses, expires_days).await
+            let payload = json!({
+                "note": note,
+                "prefix": prefix,
+                "max_uses": max_uses,
+                "expires_in_days": expires_days,
+                "cohort": cohort.map(UserCohort::label),
+                "until": until,
+            });
+            mint(&client, &payload).await
         }
         CodeCommand::List {
             format,
@@ -139,20 +161,8 @@ pub(crate) async fn run(action: CodeCommand) -> AppResult<()> {
     }
 }
 
-async fn mint(
-    client: &RemoteClient,
-    note: Option<String>,
-    prefix: Option<String>,
-    max_uses: Option<i32>,
-    expires_days: Option<i64>,
-) -> AppResult<()> {
-    let payload = json!({
-        "note": note,
-        "prefix": prefix,
-        "max_uses": max_uses,
-        "expires_in_days": expires_days,
-    });
-    let body: Value = client.post_json(CODES_PATH, &payload).await?;
+async fn mint(client: &RemoteClient, payload: &Value) -> AppResult<()> {
+    let body: Value = client.post_json(CODES_PATH, payload).await?;
     let code = body
         .pointer("/data/code")
         .and_then(Value::as_str)
@@ -166,6 +176,15 @@ async fn mint(
         text(body.pointer("/data/record/max_uses"), "unlimited"),
         text(body.pointer("/data/record/expires_at"), "never"),
     );
+    if let Some(cohort) = body
+        .pointer("/data/record/cohort/name")
+        .and_then(Value::as_str)
+    {
+        println!(
+            "  cohort: {cohort}   through: {}",
+            text(body.pointer("/data/cohort_last_day"), "no end"),
+        );
+    }
     Ok(())
 }
 

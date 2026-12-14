@@ -29,6 +29,7 @@ pub(crate) const fn is_remote_user(action: &UserCommand) -> bool {
             | UserCommand::Disallow { .. }
             | UserCommand::ListAllowed { .. }
             | UserCommand::Code { .. }
+            | UserCommand::Cohort { .. }
             | UserCommand::Disconnect(_)
             | UserCommand::CloneProvider(_)
             | UserCommand::Delete(_)
@@ -120,6 +121,7 @@ pub(crate) async fn dispatch_remote_user(action: UserCommand) -> AppResult<()> {
             commands::user_admin::list_allowed(&client, format).await
         }
         UserCommand::Code { action } => commands::signup_code::run(action).await,
+        UserCommand::Cohort { action } => commands::user_cohort::run(action).await,
         UserCommand::Disconnect(args) => {
             let client = commands::auth::admin_client(args.server, args.token)?;
             let id = commands::user_admin::resolve_user_id(&client, &args.email).await?;

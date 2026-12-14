@@ -8,14 +8,15 @@
 #![allow(missing_docs, clippy::unwrap_used)]
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use dravr_stripe::StripeClient;
 use dravr_tronc::dates::Timestamp;
 use hmac::{Hmac, Mac};
 use pierre_core::billing::stripe::{StripePriceConfig, StripeProvider};
 use pierre_core::billing::{
-    BillingEvent, BillingProvider, CheckoutRequest, EventEnvelope, ExtraAthletesRequest,
-    WebhookPayload,
+    BillingEvent, BillingProvider, CheckoutPromotion, CheckoutRequest, EventEnvelope,
+    ExtraAthletesRequest, WebhookPayload,
 };
 use pierre_core::errors::ErrorCode;
 use serde_json::{json, Value};
@@ -23,6 +24,7 @@ use sha2::Sha256;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
+use tokio::time::timeout;
 
 /// One-shot stand-in for the Stripe API: accepts a single connection, answers
 /// it with `status` and `body`, and hands back the raw request it received so
@@ -103,6 +105,7 @@ fn provider(base_url: &str) -> StripeProvider {
             professional: "price_pro".to_owned(),
             enterprise: Some("price_ent".to_owned()),
             professional_extra_athlete: "price_athlete".to_owned(),
+            founding50_promotion: None,
         },
     )
 }
@@ -115,6 +118,7 @@ fn checkout(tier: &str) -> CheckoutRequest {
         success_url: "https://app.test/ok".to_owned(),
         cancel_url: "https://app.test/cancel".to_owned(),
         provider_customer_id: None,
+        promotion: None,
     }
 }
 
@@ -409,6 +413,117 @@ async fn checkout_reuses_the_customer_and_names_the_buyer() {
     );
 }
 
+/// `discounts[0][promotion_code]=<id>` as reqwest form-encodes it.
+fn posted_promotion(promotion_code: &str) -> String {
+    format!("discounts%5B0%5D%5Bpromotion_code%5D={promotion_code}")
+}
+
+/// A provider selling the founding offer under `promo_founding50`.
+fn founding_provider(base_url: &str) -> StripeProvider {
+    StripeProvider::new(
+        StripeClient::new("sk_test_stub", WEBHOOK_SECRET).with_base_url(base_url),
+        StripePriceConfig {
+            professional: "price_pro".to_owned(),
+            enterprise: None,
+            professional_extra_athlete: "price_athlete".to_owned(),
+            founding50_promotion: Some("promo_founding50".to_owned()),
+        },
+    )
+}
+
+/// A professional checkout carrying the founding offer.
+fn founding_checkout() -> CheckoutRequest {
+    let mut request = checkout("professional");
+    request.promotion = Some(CheckoutPromotion::Founding50);
+    request
+}
+
+#[tokio::test]
+async fn an_expired_founding_offer_checks_out_at_full_price() {
+    let (base_url, stub) = stub_stripe_replies(vec![
+        (
+            400,
+            r#"{"error":{"type":"invalid_request_error","message":"This promotion code has expired"}}"#,
+        ),
+        (200, SESSION_OK),
+    ])
+    .await;
+    let response = founding_provider(&base_url)
+        .start_checkout(&founding_checkout())
+        .await
+        .unwrap();
+    assert_eq!(response.checkout_url, "https://checkout.test/cs_1");
+    let requests = stub.await.unwrap();
+    assert_eq!(requests.len(), 2, "one refused session, one retry");
+    assert!(requests[0].contains(&posted_promotion("promo_founding50")));
+    assert!(
+        !requests[1].contains("discounts"),
+        "bug: the retry still named the refused promotion code: {}",
+        requests[1]
+    );
+}
+
+#[tokio::test]
+async fn a_refused_retry_still_fails_the_checkout() {
+    let refusal = r#"{"error":{"type":"invalid_request_error","message":"No such price"}}"#;
+    let (base_url, stub) = stub_stripe_replies(vec![(400, refusal), (400, refusal)]).await;
+    let err = founding_provider(&base_url)
+        .start_checkout(&founding_checkout())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::ExternalServiceError, "{err:?}");
+    // Bounded: a stub still waiting for a retry that never came would
+    // otherwise hang the test instead of failing it.
+    let finished = timeout(Duration::from_secs(5), stub).await;
+    assert!(
+        finished.is_ok(),
+        "bug: the refused promotion code was never retried without it"
+    );
+    let requests = finished.unwrap().unwrap();
+    assert_eq!(requests.len(), 2, "retried once, not more");
+}
+
+#[tokio::test]
+async fn founding_checkout_applies_the_configured_promotion_code() {
+    let (base_url, stub) = stub_stripe(200, SESSION_OK).await;
+    let provider = founding_provider(&base_url);
+    provider.start_checkout(&founding_checkout()).await.unwrap();
+    let posted = stub.await.unwrap();
+    assert!(
+        posted.contains(&posted_promotion("promo_founding50")),
+        "bug: the founding offer was not applied as the session's discount: {posted}"
+    );
+    // Stripe refuses a typed-code field beside an applied discount.
+    assert!(!posted.contains("allow_promotion_codes"), "{posted}");
+}
+
+#[tokio::test]
+async fn founding_checkout_goes_ahead_at_full_price_without_a_promotion_code() {
+    let (base_url, stub) = stub_stripe(200, SESSION_OK).await;
+    let response = provider(&base_url)
+        .start_checkout(&founding_checkout())
+        .await
+        .unwrap();
+    assert_eq!(response.checkout_url, "https://checkout.test/cs_1");
+    let posted = stub.await.unwrap();
+    assert!(!posted.contains("discounts"), "{posted}");
+}
+
+#[tokio::test]
+async fn a_checkout_with_no_offer_sends_no_discount() {
+    let (base_url, stub) = stub_stripe(200, SESSION_OK).await;
+    let provider = founding_provider(&base_url);
+    provider
+        .start_checkout(&checkout("professional"))
+        .await
+        .unwrap();
+    let posted = stub.await.unwrap();
+    assert!(
+        !posted.contains("discounts"),
+        "bug: a buyer outside the alpha cohort got the founding offer: {posted}"
+    );
+}
+
 #[tokio::test]
 async fn enterprise_checkout_is_refused_when_no_enterprise_price_is_sold() {
     let (base_url, _stub) = stub_stripe(200, SESSION_OK).await;
@@ -418,6 +533,7 @@ async fn enterprise_checkout_is_refused_when_no_enterprise_price_is_sold() {
             professional: "price_pro".to_owned(),
             enterprise: None,
             professional_extra_athlete: "price_athlete".to_owned(),
+            founding50_promotion: None,
         },
     );
     let err = provider

@@ -269,10 +269,11 @@ impl ServerContext {
     /// Collects every Arc handle the auth route group needs (auth manager, JWKS, CSRF, repos,
     /// config, data, optional Firebase / Resend, OAuth notification sender, tenant OAuth client,
     /// provider registry, optional sync orchestrator, cache, string catalogue, admin JWT secret,
-    /// the `OAuth2` rate limiter, the import sources offered here, and — under `provider-sciotte` —
-    /// the hosted-login rate limiter and nonce store).
+    /// the `OAuth2` rate limiter, the import sources offered here, the admin configuration, and —
+    /// under `provider-sciotte` — the hosted-login rate limiter and nonce store).
     #[must_use]
     pub fn auth_routes_context(&self) -> pierre_routes_auth::AuthRoutesContext {
+        use pierre_runtime_context::AgentsCtx;
         pierre_routes_auth::AuthRoutesContext {
             auth_manager: self.auth.auth_manager.clone(),
             jwks_manager: self.auth.jwks_manager.clone(),
@@ -354,6 +355,9 @@ impl ServerContext {
             ))),
             #[cfg(not(feature = "client-messaging"))]
             chat_return: None,
+            // An alpha invitation reads its cohort's default end date when it
+            // is redeemed (carnet#2026).
+            admin_config: AgentsCtx::admin_config(self),
         }
     }
 

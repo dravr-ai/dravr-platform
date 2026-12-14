@@ -16,6 +16,8 @@
 pub mod admin_rate_limit_override;
 /// Which tenants a console read covers, and the tenants an admin can pick
 pub mod admin_scope;
+/// Alpha invitations: the email-bound invite whose redemption puts the account in the alpha cohort (carnet#2026).
+pub(crate) mod alpha_invitations;
 /// Admin endpoints for listing, creating, and revoking tenant API keys.
 pub mod api_keys;
 /// The admin audit trail, read newest first (carnet#1391).
@@ -26,6 +28,8 @@ pub mod claim_verdicts;
 pub mod coach_access;
 /// Coach-seat invitations: issue, list and revoke the email-bound invite that carries coach access (carnet#1524).
 pub mod coach_seat_invitations;
+/// Cohort membership: put an account in a cohort with an end date, take it out, list a cohort (carnet#2026).
+pub(crate) mod cohorts;
 /// The per-provider connect order of every provider with an account sign-in: the sign-in extension, the account sign-in or the OAuth first.
 pub mod connect_order;
 pub mod contremaitre_admin;

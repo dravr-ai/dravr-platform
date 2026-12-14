@@ -14,6 +14,10 @@
 //! real acceptance handler and the real onboarding-status read over one
 //! in-memory database, with global auto-approval off, so every grant, role
 //! and step asserted here is the invitation's doing.
+//!
+//! The console's other kind-specific invitation, the alpha invitation
+//! (`/api/admin/alpha-invitations`, carnet#2026), runs on the same mailer and
+//! acceptance handler, so its tests share this harness.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
@@ -34,7 +38,7 @@ use pierre_config::mcp::AppBehaviorConfig;
 use pierre_contremaitre::cageux_config::CageuxConfigRegistry;
 use pierre_contremaitre::harness_config_registry::HarnessConfigRegistry;
 use pierre_contremaitre::persona_contracts::PersonaContractRegistry;
-use pierre_core::models::{InvitationKind, User, UserStatus};
+use pierre_core::models::{InvitationKind, User, UserCohort, UserStatus};
 use pierre_core::permissions::UserRole;
 use pierre_database::RepositoryRegistry;
 use pierre_mcp_server::constants::system_config::STARTER_MONTHLY_LIMIT;
@@ -234,6 +238,18 @@ impl Harness {
 
     async fn invite(&self, token: &str, email: &str) -> (u16, Value) {
         let response = AxumTestRequest::post("/api/admin/coach-seat-invitations")
+            .header("Authorization", &format!("Bearer {token}"))
+            .json(&json!({ "email": email }))
+            .send(self.admin.clone())
+            .await;
+        let status = response.status();
+        (status, response.json())
+    }
+
+    /// `POST /api/admin/alpha-invitations` (carnet#2026), the console's other
+    /// kind-specific invitation.
+    async fn invite_alpha(&self, token: &str, email: &str) -> (u16, Value) {
+        let response = AxumTestRequest::post("/api/admin/alpha-invitations")
             .header("Authorization", &format!("Bearer {token}"))
             .json(&json!({ "email": email }))
             .send(self.admin.clone())
@@ -675,5 +691,90 @@ async fn only_a_super_admin_reaches_coach_seat_invitations() -> Result<()> {
     let (status, body) = harness.revoke(&token, "nope@example.com").await;
     assert_eq!(status, 403, "{body}");
     assert!(harness.mailed().is_empty());
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// The alpha invitation (carnet#2026): the same console and mailer
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn an_alpha_invitation_is_mailed_as_an_account_link_and_redeems_into_the_cohort() -> Result<()>
+{
+    let harness = Harness::new().await?;
+    let token = harness.super_admin_token().await?;
+    let (status, body) = harness
+        .invite_alpha(&token, "Alpha.Tester@Example.com")
+        .await;
+    assert_eq!(status, 200, "the invite must be issued: {body}");
+    assert_eq!(body["data"]["outcome"], "invited", "{body}");
+
+    let mailed = harness.mailed();
+    assert_eq!(mailed.len(), 1, "one invitation is mailed: {mailed:?}");
+    assert_eq!(mailed[0].email, "alpha.tester@example.com");
+    assert_eq!(mailed[0].kind, InvitationKind::Alpha);
+    assert!(
+        !mailed[0].url.contains("kind="),
+        "an alpha link is an account's: the page asks nothing more: {}",
+        mailed[0].url
+    );
+
+    let (status, body) = harness.accept(&mailed[0].token).await;
+    assert_eq!(status, 201, "acceptance must create the account: {body}");
+    let tester = harness
+        .user("alpha.tester@example.com")
+        .await
+        .expect("the invited address has an account");
+    let grant = harness
+        .repos
+        .user_cohorts
+        .list_for_user(tester.id)
+        .await?
+        .into_iter()
+        .find(|grant| grant.cohort == UserCohort::Alpha)
+        .expect("bug: the alpha invitation granted no membership");
+    assert_eq!(grant.granted_by, Some(harness.admin_id));
+    assert!(grant.until_at.is_some(), "the cohort's default end applies");
+    assert!(
+        !tester.manages_roster,
+        "an alpha invitation grants no coach seat"
+    );
+    let (_, listed) = harness.list(&token).await;
+    assert!(
+        invitations(&listed).is_empty(),
+        "an alpha invitation is no coach seat: {listed}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_address_with_an_account_is_pointed_at_the_direct_cohort_grant() -> Result<()> {
+    let harness = Harness::new().await?;
+    let token = harness.super_admin_token().await?;
+    let existing = seed_user(&harness.repos, "alpha-here@example.com", UserRole::User).await?;
+
+    let (status, body) = harness.invite_alpha(&token, "Alpha-Here@example.com").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"]["outcome"], "account_exists", "{body}");
+    assert_eq!(body["data"]["user_id"], existing.to_string(), "{body}");
+    assert_eq!(body["data"]["in_alpha"], false, "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("alpha cohort directly")),
+        "the console is told to use the direct grant: {body}"
+    );
+    assert!(harness.mailed().is_empty(), "nothing is mailed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_super_admin_sends_an_alpha_invitation() -> Result<()> {
+    let harness = Harness::new().await?;
+    let token = harness.non_admin_token().await?;
+    let (status, body) = harness.invite_alpha(&token, "nope-alpha@example.com").await;
+    assert_eq!(status, 403, "{body}");
+    assert!(harness.mailed().is_empty());
+    assert!(harness.user("nope-alpha@example.com").await.is_none());
     Ok(())
 }

@@ -61,9 +61,13 @@ impl BillingProvider for DummyProvider {
             .provider_customer_id
             .as_deref()
             .map_or_else(String::new, |id| format!("&customer={id}"));
+        // So does the offer, so a test can see which one the platform chose.
+        let promotion = req.promotion.map_or_else(String::new, |offer| {
+            format!("&promotion={}", offer.as_str())
+        });
         Ok(CheckoutResponse {
             checkout_url: format!(
-                "https://example.test/checkout?tier={}&tenant={}&user={}{customer}",
+                "https://example.test/checkout?tier={}&tenant={}&user={}{customer}{promotion}",
                 req.tier, req.tenant_id, req.user_id
             ),
         })

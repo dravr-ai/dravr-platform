@@ -450,6 +450,7 @@ async fn an_impersonation_token_redeems_no_signup_code() {
             prefix: Some("beta".to_owned()),
             max_uses: None,
             expires_in_days: Some(7),
+            cohort: None,
         },
     )
     .await

@@ -19,7 +19,9 @@
 //!    code, and too many attempts from one address;
 //! 5. a coach's code is a group invite only a roster manager can mint, within
 //!    its caps, and it also joins the coach's group;
-//! 6. the admin routes mint, list and revoke codes, and reset the daily count.
+//! 6. the admin routes mint, list and revoke codes, and reset the daily count;
+//! 7. a code minted for a cohort puts each account it lets in in that cohort,
+//!    through the end fixed when it was minted (carnet#2026).
 
 use crate::common;
 use crate::helpers;
@@ -35,16 +37,19 @@ use axum::Router;
 use common::{
     acting_on, create_test_server_resources, create_test_user_with_plan, generate_test_token,
 };
-use dravr_tronc::dates::{Elapsed, Timestamp};
+use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
 use helpers::axum_test::AxumTestRequest;
 use helpers::notify_capture::{capture_logs_and_spans, capture_notify, named};
 use pierre_config::constants::oauth_rate_limiting::SIGNUP_CODE_ATTEMPTS;
 use pierre_core::admin::models::{AdminPermission, CreateAdminTokenRequest};
 use pierre_core::errors::ErrorCode;
 use pierre_core::models::agents::CreateAgentRequest;
-use pierre_core::models::{CreateGroupRequest, TenantId, User, UserStatus};
+use pierre_core::models::{
+    until_from_date, CreateGroupRequest, TenantId, User, UserCohort, UserCohortGrant, UserStatus,
+};
 use pierre_core::permissions::UserRole;
 use pierre_database::database::system_settings::SETTING_SIGNUP_DAILY_LIMIT_RESET_AT;
+use pierre_database::repositories::signup_codes::NewSignupCode;
 use pierre_groups::strategies::tier::EnterpriseTierStrategy;
 use pierre_mcp_server::constants::system_config::STARTER_MONTHLY_LIMIT;
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -139,6 +144,7 @@ async fn mint(resources: &ServerContext, by: Option<Uuid>, max_uses: Option<i32>
             prefix: Some("beta".to_owned()),
             max_uses,
             expires_in_days: Some(7),
+            cohort: None,
         },
     )
     .await
@@ -356,14 +362,15 @@ async fn a_used_up_revoked_or_expired_code_is_refused_like_an_unknown_one() {
     let expired = "EXPIREDCODE1";
     repos
         .signup_codes
-        .mint(
-            &hash_code(&normalize_code(expired)),
-            "ODE1",
-            None,
-            None,
-            Some(Timestamp::now() - Elapsed::minutes(1)),
-            None,
-        )
+        .mint(&NewSignupCode {
+            code_hash: &hash_code(&normalize_code(expired)),
+            code_hint: "ODE1",
+            note: None,
+            created_by: None,
+            expires_at: Some(Timestamp::now() - Elapsed::minutes(1)),
+            max_uses: None,
+            cohort: None,
+        })
         .await
         .unwrap();
     let (status, body) = register(
@@ -1344,4 +1351,213 @@ async fn a_code_at_a_deleted_accounts_address_waits_for_review_once_and_spends_n
         .find(|c| c.id == minted.record.id)
         .expect("the code is listed");
     assert_eq!(entry.use_count, 0, "a refused redemption spends no use");
+}
+
+// ---------------------------------------------------------------------------
+// 7. A code that grants a cohort (carnet#2026)
+// ---------------------------------------------------------------------------
+
+/// The account's alpha membership as stored, ended or not.
+async fn alpha_row(resources: &ServerContext, user_id: Uuid) -> Option<UserCohortGrant> {
+    resources
+        .common
+        .repos
+        .user_cohorts
+        .list_for_user(user_id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|grant| grant.cohort == UserCohort::Alpha)
+}
+
+/// The stored end of a membership whose last day is `year-month-day`.
+fn end_of(year: i32, month: u32, day: u32) -> Timestamp {
+    until_from_date(CivilDate::from_ymd(year, month, day).unwrap()).unwrap()
+}
+
+/// `POST /admin/signup-codes` with `body` as `bearer`; the status and body.
+async fn mint_through_admin(
+    resources: &Arc<ServerContext>,
+    bearer: &str,
+    body: Value,
+) -> (u16, Value) {
+    let response = AxumTestRequest::post("/admin/signup-codes")
+        .header("authorization", bearer)
+        .json(&body)
+        .send(admin_api(resources))
+        .await;
+    let status = response.status();
+    (
+        status,
+        serde_json::from_str(&response.body_text()).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn a_code_minted_for_the_alpha_cohort_puts_each_account_it_lets_in_in_the_cohort() {
+    let resources = create_test_server_resources().await.unwrap();
+    let bearer = platform_bearer(&resources).await;
+    let (status, minted) = mint_through_admin(
+        &resources,
+        &bearer,
+        json!({ "note": "alpha talk", "cohort": "alpha", "until": "2027-02-14", "max_uses": 5 }),
+    )
+    .await;
+    assert_eq!(status, 201, "{minted}");
+    assert_eq!(
+        minted["data"]["record"]["cohort"]["name"], "alpha",
+        "{minted}"
+    );
+    assert_eq!(minted["data"]["cohort_last_day"], "2027-02-14", "{minted}");
+    let code = minted["data"]["code"].as_str().unwrap().to_owned();
+
+    // The listing names the same last day, read back from the stored end in
+    // Montreal, so no reader of the list re-derives it.
+    let listed: Value = AxumTestRequest::get("/admin/signup-codes")
+        .header("authorization", &bearer)
+        .send(admin_api(&resources))
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    let entry = listed["data"]["codes"]
+        .as_array()
+        .expect("the listing carries its codes")
+        .iter()
+        .find(|entry| entry["cohort"]["name"] == "alpha")
+        .expect("the cohort code is listed");
+    assert_eq!(
+        entry["cohort_last_day"], "2027-02-14",
+        "bug: the listing does not name the day the admin typed: {entry}"
+    );
+
+    // Registration records the use and grants at once, before the address
+    // is proven: the membership waits on nothing the activation waits on.
+    let (status, body) = register(
+        auth_routes(&resources),
+        "alpha-coded@example.com",
+        Some(&code),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let user = account(&resources, "alpha-coded@example.com").await;
+    let grant = alpha_row(&resources, user.id)
+        .await
+        .expect("bug: a cohort code redeemed left the account out of the cohort");
+    assert_eq!(grant.until_at, Some(end_of(2027, 2, 14)));
+    assert_eq!(grant.note.as_deref(), Some("signup code"));
+    assert_eq!(
+        grant.granted_by, None,
+        "a service token's code grants unattributed"
+    );
+
+    // The waiting screen is the other door, and it reaches the same grant.
+    let (status, body) = register(auth_routes(&resources), "alpha-later@example.com", None).await;
+    assert_eq!(status, 201, "{body}");
+    let later = account(&resources, "alpha-later@example.com").await;
+    let (status, body) = redeem(auth_routes(&resources), &later, &resources, &code).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        alpha_row(&resources, later.id)
+            .await
+            .expect("the waiting screen's redemption grants the cohort")
+            .until_at,
+        Some(end_of(2027, 2, 14))
+    );
+
+    // A code minted without a cohort grants none.
+    let plain = mint(&resources, None, None).await;
+    let (status, body) = register(
+        auth_routes(&resources),
+        "plain-coded@example.com",
+        Some(&plain),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let plain_user = account(&resources, "plain-coded@example.com").await;
+    assert!(alpha_row(&resources, plain_user.id).await.is_none());
+}
+
+#[tokio::test]
+async fn a_cohort_code_takes_the_default_end_or_none_and_refuses_an_end_alone() {
+    let resources = create_test_server_resources().await.unwrap();
+    let bearer = platform_bearer(&resources).await;
+
+    let (status, minted) =
+        mint_through_admin(&resources, &bearer, json!({ "cohort": "alpha" })).await;
+    assert_eq!(status, 201, "{minted}");
+    assert_eq!(
+        minted["data"]["cohort_last_day"], "2027-01-31",
+        "no until: the cohort's default end, fixed now: {minted}"
+    );
+
+    let (status, minted) = mint_through_admin(
+        &resources,
+        &bearer,
+        json!({ "cohort": "alpha", "until": "none" }),
+    )
+    .await;
+    assert_eq!(status, 201, "{minted}");
+    assert_eq!(minted["data"]["cohort_last_day"], Value::Null, "{minted}");
+    let code = minted["data"]["code"].as_str().unwrap().to_owned();
+    let (status, body) = register(
+        auth_routes(&resources),
+        "alpha-forever@example.com",
+        Some(&code),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let user = account(&resources, "alpha-forever@example.com").await;
+    let grant = alpha_row(&resources, user.id).await.expect("granted");
+    assert_eq!(
+        grant.until_at, None,
+        "until none is a membership with no end"
+    );
+
+    for (body, why) in [
+        (json!({ "until": "2027-02-01" }), "an end with no cohort"),
+        (json!({ "cohort": "gamma" }), "an unknown cohort"),
+        (
+            json!({ "cohort": "alpha", "until": "31/01/2027" }),
+            "an end that is no date",
+        ),
+    ] {
+        let (status, answer) = mint_through_admin(&resources, &bearer, body).await;
+        assert_eq!(status, 400, "{why} must be refused: {answer}");
+    }
+    assert_eq!(
+        resources
+            .common
+            .repos
+            .signup_codes
+            .list()
+            .await
+            .unwrap()
+            .len(),
+        2,
+        "a refused mint stores no code"
+    );
+}
+
+#[tokio::test]
+async fn only_a_super_admin_mints_a_code_that_grants_a_cohort() {
+    let resources = create_test_server_resources().await.unwrap();
+    let manager = admin_bearer(&resources, vec![AdminPermission::ManageUsers]).await;
+    let (status, body) =
+        mint_through_admin(&resources, &manager, json!({ "cohort": "alpha" })).await;
+    assert_eq!(status, 403, "{body}");
+    assert!(
+        body.to_string().contains("super-admin privileges required"),
+        "the cohort guard refuses it: {body}"
+    );
+    assert!(
+        resources
+            .common
+            .repos
+            .signup_codes
+            .list()
+            .await
+            .unwrap()
+            .is_empty(),
+        "a refused mint stores no code"
+    );
 }

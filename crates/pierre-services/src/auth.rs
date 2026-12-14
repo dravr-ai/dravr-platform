@@ -99,6 +99,8 @@ pub struct AuthService {
     /// Emails the admins about an account left Pending; `None` sends
     /// the Slack ping alone. Set by the services that create accounts.
     pending_signup_mail: Option<PendingSignupMail>,
+    /// Where an alpha invitation reads its cohort's default end (carnet#2026).
+    admin_config: Option<invitation_signup::AdminConfig>,
 }
 
 impl AuthService {
@@ -126,6 +128,7 @@ impl AuthService {
             config,
             data,
             pending_signup_mail: None,
+            admin_config: None,
         }
     }
 

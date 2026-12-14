@@ -10,7 +10,8 @@ use pierre_core::models::usage::{
     CallOutcome, DelegatedRead, InsertLlmUsage, LlmUsageAggregateRow, LlmUsageDailyRow, OutsideRead,
 };
 use pierre_core::models::{
-    ConversationTurnId, LlmUsageRecord, TenantId, DIRECT_TOOL_CALL_TYPE, TURN_SUMMARY_CALL_TYPE,
+    ConversationTurnId, LlmUsageRecord, TenantId, UsageOrigin, DIRECT_TOOL_CALL_TYPE,
+    TURN_SUMMARY_CALL_TYPE,
 };
 use sqlx::postgres::PgRow;
 use sqlx::Row;
@@ -23,7 +24,8 @@ use crate::repositories::llm_usage::{
     prompt_band_from_row, recorded_at, since_bound, CACHED_CONVERSATION_CALLS_SQL,
     INSERT_DELEGATED_USAGE_SQL, INSERT_LLM_USAGE_SQL, LIST_OUTSIDE_READS_SQL,
     LLM_CALLS_BETWEEN_SQL, LLM_USAGE_AGGREGATES_BY_USER_SQL, LLM_USAGE_AGGREGATES_SQL,
-    LLM_USAGE_BY_TURN_SQL, LLM_USAGE_PROMPT_BANDS_SQL, RECENT_LLM_CALLS_SQL, TOOL_CALLS_SINCE_SQL,
+    LLM_USAGE_BY_TURN_SQL, LLM_USAGE_PROMPT_BANDS_SQL, RECENT_LLM_CALLS_SQL,
+    REQUESTED_COST_SINCE_SQL, TOOL_CALLS_SINCE_SQL,
 };
 use crate::repositories::uuid_columns::NativeUuid;
 use crate::repositories::{LlmUsagePromptBand, LlmUsageRepository, LlmUsageScope};

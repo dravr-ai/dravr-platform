@@ -38,6 +38,8 @@ export const QUERY_KEYS = {
     passkeys: () => ['user-passkeys'] as const,
     /** The units the athlete reads, and the Settings choice behind them. */
     units: () => ['user-units'] as const,
+    /** The cohort the athlete is in, for Home's alpha banner (carnet#2026). */
+    ownCohort: () => ['user-own-cohort'] as const,
     /** Whether Dravr credits itself in the names of the workouts it writes (carnet#2019). */
     workoutPreferences: () => ['user-workout-preferences'] as const,
     /** Which of the athlete's workouts the agent reacts to when one syncs (carnet#2022). */

@@ -26,6 +26,10 @@ use uuid::Uuid;
 mod caller;
 pub use caller::*;
 
+/// Cohort membership: set, unset and list, and the one end-date resolver (carnet#2026).
+mod cohorts;
+pub use cohorts::*;
+
 /// What an account held on its admin standing, withdrawn when it loses it.
 mod credentials;
 pub use credentials::*;

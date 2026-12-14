@@ -104,6 +104,7 @@ use crate::services::adapter_resolver::{config_adapter_resolver, AdapterResolver
 use crate::services::check_in_post::{run_check_in, CheckInRun, RoutinePoster};
 use crate::services::coach_digest::silence::keep_plans_at_default;
 use crate::services::coach_routine::run_coach_routine;
+use crate::services::cohort_reminder::remind_alpha_cohort;
 use crate::services::custom_routine::{run_custom_routine, CustomRun};
 use crate::services::morning_brief::{run_morning_brief, BriefRun};
 use crate::services::platform_post::{PlatformPost, PostSurface};
@@ -738,6 +739,9 @@ impl RoutineEngine {
             SystemJob::SessionSync => run_session_sync(&resources).await,
             SystemJob::CoachDefault => {
                 Box::pin(keep_plans_at_default(&resources, now)).await;
+            }
+            SystemJob::CohortReminder => {
+                Box::pin(remind_alpha_cohort(&resources, self.resolver.as_ref(), now)).await;
             }
         }
         let next = job.next_after(run.max(now - job.catch_up()));

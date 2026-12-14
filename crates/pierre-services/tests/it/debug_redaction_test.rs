@@ -70,6 +70,7 @@ fn a_minted_signup_code_never_prints_the_code() {
             use_count: 0,
             revoked_at: None,
             created_at: Timestamp::now(),
+            cohort: None,
         },
     };
     let printed = printed_without(&minted, &["SENTINEL-CODE-7F3A"]);

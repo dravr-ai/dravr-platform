@@ -39,12 +39,12 @@ use dravr_stripe::{
     StripeEventData, SubscriptionEvent,
 };
 use dravr_tronc::dates::Timestamp;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::billing::{
-    BillingEvent, BillingProvider, CheckoutRequest, CheckoutResponse, EventEnvelope,
-    ExtraAthletesRequest, Invoice, PortalRequest, PortalResponse, SubscriptionEventPayload,
-    WebhookPayload,
+    BillingEvent, BillingProvider, CheckoutPromotion, CheckoutRequest, CheckoutResponse,
+    EventEnvelope, ExtraAthletesRequest, Invoice, PortalRequest, PortalResponse,
+    SubscriptionEventPayload, WebhookPayload,
 };
 use crate::errors::{AppError, AppResult};
 
@@ -76,12 +76,16 @@ pub struct StripePriceConfig {
     /// recurring, per-unit price in the same currency and interval as
     /// `professional`, since it is a second line item on that subscription.
     pub professional_extra_athlete: String,
+    /// Stripe promotion code id (`promo_…`) of the founding offer alpha
+    /// testers get at checkout (carnet#2026), when one exists. Without it a
+    /// checkout proceeds at full price.
+    pub founding50_promotion: Option<String>,
 }
 
 impl StripePriceConfig {
     /// Read the price mapping from `STRIPE_PRICE_PROFESSIONAL`,
     /// `STRIPE_PRICE_PROFESSIONAL_EXTRA_ATHLETE` and, when set,
-    /// `STRIPE_PRICE_ENTERPRISE`.
+    /// `STRIPE_PRICE_ENTERPRISE` and `STRIPE_PROMOTION_FOUNDING50`.
     ///
     /// # Errors
     ///
@@ -91,7 +95,16 @@ impl StripePriceConfig {
             professional: required_env("STRIPE_PRICE_PROFESSIONAL")?,
             enterprise: optional_env("STRIPE_PRICE_ENTERPRISE"),
             professional_extra_athlete: required_env("STRIPE_PRICE_PROFESSIONAL_EXTRA_ATHLETE")?,
+            founding50_promotion: optional_env("STRIPE_PROMOTION_FOUNDING50"),
         })
+    }
+
+    /// The Stripe promotion code id an offer is sold under, or `None` when
+    /// none is configured for it.
+    fn promotion_code_for(&self, promotion: CheckoutPromotion) -> Option<&str> {
+        match promotion {
+            CheckoutPromotion::Founding50 => self.founding50_promotion.as_deref(),
+        }
     }
 
     /// Resolve a logical tier to its Stripe price id.
@@ -157,7 +170,7 @@ impl StripeProvider {
     /// Build a provider from environment configuration:
     /// `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PROFESSIONAL`,
     /// `STRIPE_PRICE_PROFESSIONAL_EXTRA_ATHLETE`, and optionally
-    /// `STRIPE_PRICE_ENTERPRISE`.
+    /// `STRIPE_PRICE_ENTERPRISE` and `STRIPE_PROMOTION_FOUNDING50`.
     ///
     /// # Errors
     ///
@@ -185,22 +198,51 @@ impl BillingProvider for StripeProvider {
         metadata.insert(META_TENANT_ID.to_owned(), req.tenant_id.clone());
         metadata.insert(META_USER_ID.to_owned(), req.user_id.clone());
         metadata.insert(META_PLAN_TIER.to_owned(), req.tier.clone());
+        let promotion_code = req.promotion.and_then(|offer| {
+            let code = self.prices.promotion_code_for(offer);
+            if code.is_none() {
+                // The buyer qualifies but no promotion exists at Stripe yet:
+                // the checkout goes ahead at full price rather than failing.
+                warn!(
+                    promotion = offer.as_str(),
+                    "no Stripe promotion code configured for the offer; checkout at full price"
+                );
+            }
+            code.map(str::to_owned)
+        });
 
-        let session = self
-            .client
-            .create_checkout_session(&CheckoutParams {
-                price_id: price_id.to_owned(),
-                success_url: req.success_url.clone(),
-                cancel_url: req.cancel_url.clone(),
-                // The user's existing Stripe customer, so a returning
-                // subscriber keeps one customer and one portal.
-                customer_id: req.provider_customer_id.clone(),
-                client_reference_id: Some(req.user_id.clone()),
-                metadata,
-                ..CheckoutParams::default()
-            })
-            .await
-            .map_err(map_stripe_err)?;
+        let mut params = CheckoutParams {
+            price_id: price_id.to_owned(),
+            success_url: req.success_url.clone(),
+            cancel_url: req.cancel_url.clone(),
+            // The user's existing Stripe customer, so a returning
+            // subscriber keeps one customer and one portal.
+            customer_id: req.provider_customer_id.clone(),
+            client_reference_id: Some(req.user_id.clone()),
+            metadata,
+            // Applied for the buyer, with no code to type: Stripe refuses
+            // `allow_promotion_codes` beside it, and the default leaves
+            // that off.
+            promotion_code,
+            ..CheckoutParams::default()
+        };
+
+        let first = self.client.create_checkout_session(&params).await;
+        let session = match first {
+            Err(err) if params.promotion_code.is_some() && is_invalid_request(&err) => {
+                // The offer ends by its own expiry at Stripe, which then
+                // refuses a session naming it: the buyer still checks out,
+                // at full price.
+                warn!(
+                    error = %err,
+                    "Stripe refused the checkout's promotion code; retrying at full price"
+                );
+                params.promotion_code = None;
+                self.client.create_checkout_session(&params).await
+            }
+            outcome => outcome,
+        }
+        .map_err(map_stripe_err)?;
 
         Ok(CheckoutResponse {
             checkout_url: session.url,
@@ -268,6 +310,15 @@ impl BillingProvider for StripeProvider {
         }
         Ok(())
     }
+}
+
+/// Whether Stripe refused a request as invalid (a 400 `invalid_request_error`),
+/// such as a session naming an expired or inactive promotion code.
+fn is_invalid_request(err: &StripeError) -> bool {
+    matches!(
+        err,
+        StripeError::Api { status: 400, error_type, .. } if error_type == "invalid_request_error"
+    )
 }
 
 /// Map a `dravr-stripe` error onto the platform's [`AppError`].

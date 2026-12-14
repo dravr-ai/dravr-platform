@@ -1,5 +1,5 @@
 // ABOUTME: Sliding drawer component that shows detailed user information
-// ABOUTME: Displays user profile, rate limits, activity, and admin actions (approve, suspend, impersonate, group coach grant, admin role)
+// ABOUTME: Displays user profile, rate limits, activity, and admin actions (approve, suspend, impersonate, group coach grant, cohorts, admin role)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -15,6 +15,7 @@ import PasswordResetModal from './PasswordResetModal';
 import { useAuth } from '../hooks/useAuth';
 import { QUERY_KEYS } from '@pierre/shared-constants';
 import FeatureFlagsPanel from './FeatureFlagsPanel';
+import UserCohortEditor from './UserCohortEditor';
 import { formatCost } from '../utils/formatCost';
 import { formatDateTime } from '@pierre/chat-utils';
 import { ADMIN_LOCALE, describeAdminError } from '../utils/adminLocale';
@@ -401,6 +402,9 @@ export default function UserDetailDrawer({
                 )}
               </div>
             )}
+
+            {/* Cohort membership (carnet#2026), beside the tier it never changes */}
+            <UserCohortEditor userId={user.id} />
           </Card>
 
           {/* Rate Limits Card */}

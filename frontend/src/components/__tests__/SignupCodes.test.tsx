@@ -1,5 +1,5 @@
 // ABOUTME: Tests the admin console's signup-code view: the listing, minting with its one-time reveal, revoking
-// ABOUTME: Asserts what the mint form sends, that the code is shown once with a copy button, and revoke's kind/id (carnet#1128)
+// ABOUTME: Asserts what the mint form sends (cohort and end included), the one-time reveal, a cohort code's last day, and revoke's kind/id (carnet#1128, carnet#2026)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -38,6 +38,8 @@ const ADMIN_CODE: SignupCodeListing = {
     { email: 'ana@example.com', status: 'active', redeemed_at: '2026-10-21T09:00:00Z', activated_at: '2026-10-21T09:00:00Z' },
     { email: 'ben@example.com', status: 'pending', redeemed_at: '2026-10-21T10:00:00Z', activated_at: null },
   ],
+  cohort: null,
+  cohort_last_day: null,
 }
 
 const COACH_CODE: SignupCodeListing = {
@@ -54,6 +56,20 @@ const COACH_CODE: SignupCodeListing = {
   live: false,
   created_at: '2026-10-19T12:00:00Z',
   redeemed_by: [],
+  cohort: null,
+  cohort_last_day: null,
+}
+
+// An alpha code minted through 2027-01-31: its stored end is the start of
+// 2027-02-01 in Montreal (05:00 UTC in winter), and the server names the day.
+const ALPHA_CODE: SignupCodeListing = {
+  ...ADMIN_CODE,
+  id: 'code-alpha-1',
+  code_hint: 'ALFA',
+  note: null,
+  redeemed_by: [],
+  cohort: { name: 'alpha', until_at: '2027-02-01T05:00:00Z' },
+  cohort_last_day: '2027-01-31',
 }
 
 function renderView() {
@@ -99,6 +115,7 @@ describe('SignupCodes', () => {
     vi.mocked(adminApi.mintSignupCode).mockResolvedValue({
       message: 'Signup code minted. Copy it now: it is not shown again.',
       code: 'BETA-ABCD-EFGH-JKLM',
+      cohortLastDay: null,
     })
     const user = userEvent.setup()
     const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
@@ -166,5 +183,68 @@ describe('SignupCodes', () => {
     expect(
       await screen.findByText('Signup code revoked. Accounts it already approved stay approved.'),
     ).toBeInTheDocument()
+  })
+
+  it("shows the cohort a code grants through the last day the server names", async () => {
+    vi.mocked(adminApi.getSignupCodes).mockResolvedValue([ALPHA_CODE, { ...ALPHA_CODE, id: 'code-alpha-2', code_hint: 'OPEN', cohort: { name: 'alpha', until_at: null }, cohort_last_day: null }])
+    renderView()
+
+    expect(await screen.findByTestId('signup-code-cohort-code-alpha-1')).toHaveTextContent(
+      'Grants the alpha cohort through 2027-01-31',
+    )
+    expect(screen.getByTestId('signup-code-cohort-code-alpha-2')).toHaveTextContent(
+      'Grants the alpha cohort with no end date',
+    )
+    expect(screen.queryByTestId('signup-code-cohort-code-admin-1')).not.toBeInTheDocument()
+  })
+
+  it('mints a cohort code with the last day chosen, and says how long the membership lasts', async () => {
+    vi.mocked(adminApi.mintSignupCode).mockResolvedValue({
+      message: 'Signup code minted. Copy it now: it is not shown again.',
+      code: 'ALFA-ABCD-EFGH-JKLM',
+      cohortLastDay: '2027-02-14',
+    })
+    renderView()
+    await screen.findByText('…JKLM')
+
+    // The end means nothing without a cohort, so it waits for one.
+    expect(screen.getByLabelText('Cohort ends')).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Cohort'), { target: { value: 'alpha' } })
+    expect(screen.getByLabelText('Cohort ends')).toBeEnabled()
+    fireEvent.change(screen.getByLabelText('Cohort ends'), { target: { value: 'date' } })
+    // No day yet: nothing to send.
+    expect(screen.getByRole('button', { name: 'Mint code' })).toBeDisabled()
+    fireEvent.change(screen.getByLabelText("Cohort's last day (Montreal)"), { target: { value: '2027-02-14' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Mint code' }))
+
+    await waitFor(() =>
+      expect(adminApi.mintSignupCode).toHaveBeenCalledWith({ cohort: 'alpha', until: '2027-02-14' }),
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Its cohort membership lasts through 2027-02-14.',
+    )
+  })
+
+  it("mints a cohort code with the cohort's default end or no end", async () => {
+    vi.mocked(adminApi.mintSignupCode).mockResolvedValue({
+      message: 'Signup code minted. Copy it now: it is not shown again.',
+      code: 'ALFA-ABCD-EFGH-JKLM',
+      cohortLastDay: '2027-01-31',
+    })
+    renderView()
+    await screen.findByText('…JKLM')
+
+    fireEvent.change(screen.getByLabelText('Cohort'), { target: { value: 'alpha' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Mint code' }))
+    await waitFor(() => expect(adminApi.mintSignupCode).toHaveBeenCalledWith({ cohort: 'alpha' }))
+
+    // The form resets after a mint.
+    await waitFor(() => expect(screen.getByLabelText('Cohort')).toHaveValue(''))
+    fireEvent.change(screen.getByLabelText('Cohort'), { target: { value: 'alpha' } })
+    fireEvent.change(screen.getByLabelText('Cohort ends'), { target: { value: 'none' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Mint code' }))
+    await waitFor(() =>
+      expect(adminApi.mintSignupCode).toHaveBeenLastCalledWith({ cohort: 'alpha', until: 'none' }),
+    )
   })
 })

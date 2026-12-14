@@ -130,8 +130,10 @@ fn invitation_url(frontend_url: &str, token: &str, kind: InvitationKind) -> Stri
         frontend_url.trim_end_matches('/'),
         urlencoding::encode(token)
     );
+    // An alpha invitation's form is an account's: its cohort is granted on
+    // redemption and changes nothing the page asks.
     match kind {
-        InvitationKind::Account => base,
+        InvitationKind::Account | InvitationKind::Alpha => base,
         InvitationKind::CoachSeat => format!("{base}&kind={}", kind.label()),
     }
 }
@@ -435,6 +437,37 @@ mod tests {
             issued.url("http://localhost:3000"),
             "http://localhost:3000/accept-invite#token=Sel1.Ver2"
         );
+    }
+
+    #[test]
+    fn an_alpha_link_is_an_account_link_with_no_kind_for_the_page() {
+        let issued = IssuedInvitation {
+            email: "tester@example.com".to_owned(),
+            token: "Sel1.Ver2".to_owned(),
+            expires_at: Timestamp::now(),
+            kind: InvitationKind::Alpha,
+        };
+        assert_eq!(
+            issued.url("https://app.dravr.ai"),
+            "https://app.dravr.ai/accept-invite#token=Sel1.Ver2"
+        );
+    }
+
+    #[test]
+    fn every_kind_reads_back_from_the_value_it_stores() {
+        for kind in [
+            InvitationKind::Account,
+            InvitationKind::CoachSeat,
+            InvitationKind::Alpha,
+        ] {
+            assert_eq!(
+                InvitationKind::from_stored(kind.stored()).unwrap(),
+                kind,
+                "bug: {} does not read back",
+                kind.label()
+            );
+        }
+        assert!(InvitationKind::from_stored(Some("beta")).is_err());
     }
 
     #[test]

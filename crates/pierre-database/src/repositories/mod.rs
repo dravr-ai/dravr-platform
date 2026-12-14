@@ -307,6 +307,8 @@ pub mod usage_counters;
 pub mod use_case_exposures;
 /// Repository traits for device refresh tokens and email pre-approvals.
 pub mod user_access;
+/// Repository trait, statements and shared body for per-user cohort membership (carnet#2026).
+pub mod user_cohorts;
 /// The tables an athlete's data export reads, and the ones it withholds with a reason each.
 pub mod user_export;
 /// `UserExportBundleRepository`: the durable state of each originals bundle an athlete asked for.
@@ -543,6 +545,7 @@ pub use uploaded_activity_files::{
 pub use usage::*;
 pub use use_case_exposures::{UseCaseExposure, UseCaseExposureRepository};
 pub use user_access::*;
+pub use user_cohorts::*;
 pub use user_export::{
     UserExportPage, UserExportRepository, UserExportTable, CREDENTIAL_MARKERS,
     NOT_CREDENTIAL_COLUMNS, USER_EXPORT_EXCLUDED_TABLES, USER_EXPORT_TABLES,

@@ -347,6 +347,7 @@ pub const RESET_KEEP: &[(&str, &str)] = &[
     ("users", "the account itself: id, email, role, tier, status and sign-in; approved_by and manages_roster_granted_by are admin attribution (a TrainingPeaks coach disconnect may revoke an earned manages_roster through the chokepoint)"),
     ("tenant_users", "tenant membership and role: the account stays in its tenants"),
     ("user_tier_overrides", "an admin's tier override on the account"),
+    ("user_cohorts", "an admin's cohort grant on the account"),
     ("user_rate_limit_overrides", "an admin's rate-limit override on the account"),
     ("user_feature_overrides", "an admin's feature flags on the account"),
     ("user_tool_overrides", "an admin's tool overrides on the account"),

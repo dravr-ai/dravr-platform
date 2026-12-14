@@ -973,7 +973,7 @@ fn note_label(entry: &Value) -> String {
 
 /// Quote a cell that would otherwise break the CSV. Notes are admin-supplied
 /// prose and do contain commas.
-fn csv_cell(value: &str) -> String {
+pub(crate) fn csv_cell(value: &str) -> String {
     if value.contains([',', '"', '\n']) {
         format!("\"{}\"", value.replace('"', "\"\""))
     } else {

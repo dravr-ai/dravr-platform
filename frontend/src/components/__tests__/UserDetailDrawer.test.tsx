@@ -1,11 +1,11 @@
-// ABOUTME: Tests for the UserDetailDrawer tier override, group coach grant, monthly rate-limit override, impersonation, suspend offers and admin role
+// ABOUTME: Tests for the UserDetailDrawer tier override, cohort editor, group coach grant, monthly rate-limit override, impersonation, suspend offers and admin role
 // ABOUTME: Mocks adminApi + useAuth; asserts setUserTier/clearUserTier, setUserManagesRoster, setUserRateLimitOverride args; an admin is never impersonated; Suspend is offered on every active or pending account but the viewer's own
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import UserDetailDrawer from '../UserDetailDrawer';
 import type { User } from '../../types/api';
@@ -21,6 +21,11 @@ const setUserManagesRoster = vi.fn();
 const setUserRateLimitOverride = vi.fn();
 const clearUserRateLimitOverride = vi.fn();
 const setUserAdminRole = vi.fn();
+// Every drawer reads each cohort's listing; an empty cohort by default.
+const emptyCohort = (cohort: string) => ({ cohort, members: [] as unknown[], total: 0, active: 0 });
+const listCohort = vi.fn((cohort: string) => Promise.resolve(emptyCohort(cohort)));
+const setUserCohort = vi.fn();
+const clearUserCohort = vi.fn();
 
 // Mock API service - factory must be self-contained (vi.mock is hoisted)
 vi.mock('../../services/api', () => ({
@@ -35,6 +40,16 @@ vi.mock('../../services/api', () => ({
     setUserRateLimitOverride: (...args: unknown[]) => setUserRateLimitOverride(...args),
     clearUserRateLimitOverride: (...args: unknown[]) => clearUserRateLimitOverride(...args),
     setUserAdminRole: (...args: unknown[]) => setUserAdminRole(...args),
+  },
+}));
+
+// The cohort editor's own client; its constants stay real.
+vi.mock('../../services/api/cohorts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/api/cohorts')>()),
+  cohortsApi: {
+    listCohort: (cohort: string) => listCohort(cohort),
+    setUserCohort: (...args: unknown[]) => setUserCohort(...args),
+    clearUserCohort: (...args: unknown[]) => clearUserCohort(...args),
   },
 }));
 
@@ -609,5 +624,110 @@ describe('UserDetailDrawer admin role', () => {
     await renderAndSettle({ ...targetUser, id: 'admin-1', role: 'admin', is_admin: true });
 
     expect(screen.queryByTestId('admin-role-change')).not.toBeInTheDocument();
+  });
+});
+
+describe('UserDetailDrawer cohort editor', () => {
+  const member = {
+    user_id: 'user-42',
+    email: 'athlete@example.com',
+    cohort: 'alpha',
+    granted_at: '2026-12-12T15:00:00Z',
+    until_at: '2027-02-01T05:00:00Z',
+    until: '2027-01-31',
+    active: true,
+    granted_by: 'admin-1',
+    note: 'beta list',
+  };
+
+  // The alpha listing holds the member; every other cohort is empty.
+  const alphaWithMember = (cohort: string) =>
+    Promise.resolve(
+      cohort === 'alpha' ? { ...emptyCohort(cohort), members: [member], total: 1, active: 1 } : emptyCohort(cohort),
+    );
+  const alphaRow = () => within(screen.getByTestId('user-cohort-alpha'));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    listCohort.mockImplementation((cohort: string) => Promise.resolve(emptyCohort(cohort)));
+    getUserRateLimit.mockResolvedValue({
+      user_id: 'user-42',
+      tier: 'starter',
+      rate_limits: { monthly: { limit: 3000, used: 0, remaining: 3000 } },
+      reset_times: { monthly_reset: '2026-08-01T00:00:00Z' },
+      override_active: false,
+      override_note: null,
+    });
+    getUserActivity.mockResolvedValue({ user_id: 'user-42', period_days: 30, total_requests: 0, top_tools: [] });
+    getUserUsage.mockResolvedValue({
+      user_id: 'user-42',
+      from: '2026-07-01T00:00:00Z',
+      by_model: [],
+      total_cost_usd: 0,
+      daily: [],
+    });
+    getUserAdminProfile.mockResolvedValue(null);
+    setUserCohort.mockResolvedValue({ message: 'ok', member });
+    clearUserCohort.mockResolvedValue({ message: 'ok', removed: true });
+  });
+
+  it('adds a non-member with the cohort default end: no until in the body', async () => {
+    await renderAndSettle();
+    const status = await screen.findByTestId('user-cohort-alpha-status');
+    await waitFor(() => expect(status).toHaveTextContent('Not a member'));
+
+    fireEvent.click(alphaRow().getByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(setUserCohort).toHaveBeenCalledWith('user-42', 'alpha', {});
+    });
+  });
+
+  it('shows the staff cohort beside alpha, read from its own listing', async () => {
+    await renderAndSettle();
+    const status = await screen.findByTestId('user-cohort-staff-status');
+    await waitFor(() => expect(status).toHaveTextContent('Not a member'));
+    expect(listCohort).toHaveBeenCalledWith('staff');
+    expect(listCohort).toHaveBeenCalledWith('alpha');
+  });
+
+  it("shows a member's last day and starts the editor from it", async () => {
+    listCohort.mockImplementation(alphaWithMember);
+    await renderAndSettle();
+    const status = await screen.findByTestId('user-cohort-alpha-status');
+    await waitFor(() => expect(status).toHaveTextContent('Member through 2027-01-31'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByLabelText('Alpha cohort last day')).toHaveValue('2027-01-31');
+
+    fireEvent.change(screen.getByLabelText('Alpha cohort end'), { target: { value: 'none' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(setUserCohort).toHaveBeenCalledWith('user-42', 'alpha', { until: 'none', note: 'beta list' });
+    });
+  });
+
+  it('takes a member out of the cohort', async () => {
+    listCohort.mockImplementation(alphaWithMember);
+    await renderAndSettle();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from cohort' }));
+
+    await waitFor(() => {
+      expect(clearUserCohort).toHaveBeenCalledWith('user-42', 'alpha');
+    });
+  });
+
+  it("shows the server's refusal to a token without super-admin rights", async () => {
+    setUserCohort.mockRejectedValue({
+      response: { status: 403, data: { message: 'Permission denied: super-admin privileges required' } },
+    });
+    await renderAndSettle();
+    fireEvent.click(await alphaRow().findByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Permission denied: super-admin privileges required');
   });
 });

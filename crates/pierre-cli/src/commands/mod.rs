@@ -40,6 +40,8 @@ pub(crate) mod token;
 pub(crate) mod tool;
 pub(crate) mod user;
 pub(crate) mod user_admin;
+/// `pierre-cli user cohort`: cohort membership over the admin API (carnet#2026).
+pub(crate) mod user_cohort;
 /// `pierre-cli user reset`: start a whole account over over the admin API.
 pub(crate) mod user_reset;
 pub(crate) mod zones;

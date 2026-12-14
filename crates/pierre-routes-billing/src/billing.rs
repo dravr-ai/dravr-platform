@@ -16,11 +16,13 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use dravr_tronc::dates::Timestamp;
 use pierre_core::billing::{
-    BillingEvent, CheckoutRequest, CheckoutResponse, Invoice, PortalRequest, PortalResponse,
-    SubscriptionEventPayload, WebhookPayload,
+    BillingEvent, CheckoutPromotion, CheckoutRequest, CheckoutResponse, Invoice, PortalRequest,
+    PortalResponse, SubscriptionEventPayload, WebhookPayload,
 };
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{Subscription, SubscriptionStatus, TenantId, TierQuotaConfig, UserTier};
+use pierre_core::models::{
+    Subscription, SubscriptionStatus, TenantId, TierQuotaConfig, UserCohort, UserTier,
+};
 use pierre_database::views::{AuthRepos, UsageRepos};
 use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_runtime_context::{resolve_tenant, BillingCtx, MiddlewareCtx, TenantMode};
@@ -289,6 +291,7 @@ async fn checkout<C: BillingCtx + MiddlewareCtx>(
     let provider_customer_id = existing
         .filter(|row| row.provider == provider_name)
         .map(|row| row.provider_customer_id);
+    let promotion = checkout_promotion(resources.as_ref(), auth.user_id).await?;
 
     let req = CheckoutRequest {
         tier: body.tier,
@@ -297,6 +300,7 @@ async fn checkout<C: BillingCtx + MiddlewareCtx>(
         success_url: body.success_url,
         cancel_url: body.cancel_url,
         provider_customer_id,
+        promotion,
     };
 
     // Record the requesting user/tenant/tier on the span so the NotifyLayer
@@ -315,6 +319,25 @@ async fn checkout<C: BillingCtx + MiddlewareCtx>(
         "checkout started"
     );
     Ok(Json(resp))
+}
+
+/// The offer a checkout applies for `user_id`, read from their cohorts.
+///
+/// Any account with an alpha cohort row gets the founding offer, past its
+/// end date included: the offer is what follows the uncapped alpha
+/// window, and its own expiry at the provider ends it (carnet#2026).
+async fn checkout_promotion<C: BillingCtx>(
+    resources: &C,
+    user_id: Uuid,
+) -> AppResult<Option<CheckoutPromotion>> {
+    let grants = BillingCtx::repos(resources)
+        .user_cohorts
+        .list_for_user(user_id)
+        .await?;
+    Ok(grants
+        .iter()
+        .any(|grant| grant.cohort == UserCohort::Alpha)
+        .then_some(CheckoutPromotion::Founding50))
 }
 
 /// Whether a subscription in `status` still exists at the provider, so a new

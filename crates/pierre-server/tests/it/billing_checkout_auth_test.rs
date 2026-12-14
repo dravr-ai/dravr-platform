@@ -23,7 +23,9 @@ use axum::http::StatusCode;
 use axum::Router;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::billing::dummy::DUMMY_PROVIDER_NAME;
-use pierre_core::models::{Subscription, SubscriptionStatus, TenantId, User, UserTier};
+use pierre_core::models::{
+    Subscription, SubscriptionStatus, TenantId, User, UserCohort, UserCohortGrant, UserTier,
+};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -122,6 +124,39 @@ impl Fixture {
             "seeded row round-trips"
         );
         customer_id
+    }
+
+    /// Put the fixture user in `cohort`, ending at `until_at`.
+    async fn join_cohort(&self, cohort: UserCohort, until_at: Option<Timestamp>) {
+        self.resources
+            .common
+            .repos
+            .user_cohorts
+            .upsert(&UserCohortGrant {
+                user_id: self.user_id,
+                cohort,
+                granted_at: Timestamp::now() - Elapsed::days(60),
+                until_at,
+                granted_by: None,
+                note: None,
+            })
+            .await
+            .unwrap();
+    }
+
+    /// The checkout URL the dummy provider answers for the fixture user.
+    async fn checkout_url(&self) -> String {
+        let resp = AxumTestRequest::post("/api/billing/checkout")
+            .header("Authorization", &self.bearer)
+            .json(&checkout_body())
+            .send(self.router())
+            .await;
+        assert_eq!(resp.status_code(), StatusCode::OK);
+        let body: Value = resp.json();
+        body["checkout_url"]
+            .as_str()
+            .expect("checkout_url is a string")
+            .to_owned()
     }
 }
 
@@ -244,6 +279,35 @@ async fn checkout_falls_back_to_the_users_first_tenant() {
     assert!(
         url.contains(&format!("user={}", fx.user_id)),
         "user must still be the token's subject: {url}"
+    );
+}
+
+#[tokio::test]
+async fn an_alpha_tester_checks_out_with_the_founding_offer() {
+    let fx = Fixture::new().await;
+    // Past the alpha window: the offer is what follows it.
+    fx.join_cohort(UserCohort::Alpha, Some(Timestamp::now() - Elapsed::days(1)))
+        .await;
+    let url = fx.checkout_url().await;
+    assert!(
+        url.contains("promotion=founding50"),
+        "bug: an alpha tester's checkout carried no founding offer: {url}"
+    );
+}
+
+#[tokio::test]
+async fn a_buyer_outside_the_alpha_cohort_pays_full_price() {
+    let fx = Fixture::new().await;
+    assert!(
+        !fx.checkout_url().await.contains("promotion="),
+        "bug: a buyer in no cohort got an offer"
+    );
+    // Staff are uncapped, not alpha testers: no founding offer.
+    fx.join_cohort(UserCohort::Staff, None).await;
+    let url = fx.checkout_url().await;
+    assert!(
+        !url.contains("promotion="),
+        "bug: a staff account got the alpha founding offer: {url}"
     );
 }
 

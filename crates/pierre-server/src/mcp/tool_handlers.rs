@@ -334,8 +334,8 @@ impl ToolHandlers {
     ///
     /// The decision belongs to [`pierre_services::quota_policy::check_quotas`]
     /// with [`QuotaSurface::McpToolCall`]: the same account ladder, tier
-    /// resolution, tier-default degradation and `QUOTA_BYPASS_USER_IDS`
-    /// allow-list a chat turn passes — plus the `daily_tool_calls` /
+    /// resolution, tier-default degradation and cohort lift a chat turn
+    /// passes — plus the `daily_tool_calls` /
     /// `weekly_tool_calls` ladder this path increments after a tool runs.
     /// A second local implementation once resolved thresholds itself and
     /// exempted the admin role, which chat never did — the same account was

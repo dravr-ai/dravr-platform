@@ -53,6 +53,29 @@ pub struct CheckoutRequest {
     /// `subscriptions` row for this provider. Passing it keeps one provider
     /// customer per user instead of a new one on every checkout.
     pub provider_customer_id: Option<String>,
+    /// The offer the checkout applies on the buyer's behalf, decided by the
+    /// platform from the buyer's own account, never typed by them. The
+    /// provider maps it to its own promotion id.
+    pub promotion: Option<CheckoutPromotion>,
+}
+
+/// An offer a checkout applies without the buyer typing a code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckoutPromotion {
+    /// The founding offer for alpha testers (carnet#2026): half off, ended by
+    /// the expiry set on the offer at the provider, not by the platform.
+    Founding50,
+}
+
+impl CheckoutPromotion {
+    /// The name the offer goes by in logs and provider-neutral URLs.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Founding50 => "founding50",
+        }
+    }
 }
 
 /// Output of [`BillingProvider::start_checkout`].

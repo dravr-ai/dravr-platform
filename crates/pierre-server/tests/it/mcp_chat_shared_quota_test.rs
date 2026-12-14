@@ -365,8 +365,8 @@ mod shared_quota_tests {
     }
 
     /// The admin role used to walk past the `/mcp` ladder and never past the
-    /// chat one. Sharing the policy removed that exemption: the only bypass is
-    /// `QUOTA_BYPASS_USER_IDS`, which both surfaces honour.
+    /// chat one. Sharing the policy removed that exemption: the only ones left
+    /// are the cohort lifts (staff, alpha), which both surfaces honour.
     #[tokio::test]
     async fn admin_role_does_not_bypass_the_mcp_ladder() -> Result<()> {
         let (resources, user_id, tenant_id) = setup().await?;

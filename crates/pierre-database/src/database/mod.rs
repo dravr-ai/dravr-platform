@@ -223,6 +223,8 @@ pub mod uploaded_activity_files;
 pub mod usage_counters;
 /// Use-case starters shown to and tapped by each athlete (`SQLite`)
 pub mod use_case_exposures;
+/// Per-user cohort membership (`SQLite`) backing `UserCohortRepository`.
+pub mod user_cohorts;
 /// An athlete's own data, one page at a time, for the portable export (`SQLite`)
 pub mod user_export;
 /// The SQLite originals-bundle state, emitted from the shared implementation.

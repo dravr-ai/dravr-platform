@@ -223,6 +223,8 @@ pub mod usage_counters;
 pub mod use_case_exposures;
 /// User and profile repository implementations
 pub mod user;
+/// Per-user cohort membership (`Postgres`) backing `UserCohortRepository`.
+pub mod user_cohorts;
 /// An athlete's own data, one page at a time, for the portable export (`Postgres`)
 pub mod user_export;
 /// The PostgreSQL originals-bundle state, emitted from the shared implementation.

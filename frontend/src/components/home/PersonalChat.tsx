@@ -27,6 +27,7 @@ import ConversationList from '../dashboard/ConversationList';
 import { NotificationBell } from '../notifications/NotificationBell';
 import { Sheet } from '../ui';
 import { WhatsNewAsk } from '../whats-new/WhatsNewAsk';
+import { AlphaCohortBanner } from './AlphaCohortBanner';
 import { openNewChat } from './openNewChat';
 import type { PersonalToday, TodayActions } from './personalToday';
 
@@ -291,7 +292,12 @@ export default function PersonalChat({
           thread={thread}
           conversationTitle={title}
           banner={<ThreadConnectBanner thread={thread} onNavigate={onNavigate} />}
-          aboveComposer={<WhatsNewAsk />}
+          aboveComposer={
+            <>
+              <AlphaCohortBanner />
+              <WhatsNewAsk />
+            </>
+          }
           followOnOpen
           focusComposerOnOpen={isDesktop}
           onTranscriptScroll={handleTranscriptScroll}

@@ -680,6 +680,10 @@ pub const USER_EXPORT_EXCLUDED_TABLES: &[(&str, &str)] = &[
         "a refused app request the athlete has not answered, not athlete data",
     ),
     (
+        "user_cohorts",
+        "admin configuration, not collected from the athlete",
+    ),
+    (
         "user_feature_overrides",
         "admin configuration, not collected from the athlete",
     ),

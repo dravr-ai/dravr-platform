@@ -26,6 +26,7 @@ const fn signup_source(kind: InvitationKind) -> &'static str {
     match kind {
         InvitationKind::Account => "invite",
         InvitationKind::CoachSeat => "coach_invite",
+        InvitationKind::Alpha => "alpha_invite",
     }
 }
 
@@ -37,7 +38,7 @@ const fn signup_source(kind: InvitationKind) -> &'static str {
 /// active with `approved_by` set to the inviting admin, and the response is
 /// the registration response, so the web app shows the same next step. A
 /// coach-seat invitation's account also holds coach access and the coach role
-/// (carnet#1524).
+/// (carnet#1524); an alpha invitation's is in the alpha cohort (carnet#2026).
 ///
 /// # Errors
 ///
@@ -53,12 +54,14 @@ pub(crate) async fn handle_accept_invitation(
     State(resources): State<AuthRoutesContext>,
     Json(request): Json<AcceptInvitationRequest>,
 ) -> Result<Response, AppError> {
+    // An alpha invitation reads its cohort's end date from admin config.
     let auth_service = AuthService::new(
         resources.auth_manager.clone(),
         resources.jwks_manager.clone(),
         resources.config.clone(),
         resources.data.clone(),
-    );
+    )
+    .with_admin_config(resources.admin_config.clone());
 
     match auth_service
         .accept_invitation(

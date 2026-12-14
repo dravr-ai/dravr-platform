@@ -27,19 +27,19 @@ fn cli_binary() -> String {
 }
 
 /// What the binary sent: the request line and the JSON body, if any.
-struct Sent {
-    request_line: String,
-    body: Option<Value>,
+pub(crate) struct Sent {
+    pub(crate) request_line: String,
+    pub(crate) body: Option<Value>,
 }
 
 /// A one-request stand-in for pierre-server answering `reply`.
-struct ServerStandIn {
+pub(crate) struct ServerStandIn {
     base_url: String,
     sent: JoinHandle<Sent>,
 }
 
 impl ServerStandIn {
-    fn serve(reply: Value) -> Self {
+    pub(crate) fn serve(reply: Value) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let sent = thread::spawn(move || {
@@ -90,7 +90,7 @@ impl ServerStandIn {
         }
     }
 
-    fn sent(self) -> Sent {
+    pub(crate) fn sent(self) -> Sent {
         self.sent.join().unwrap()
     }
 }
@@ -116,7 +116,7 @@ fn home_logged_into(server: &str) -> PathBuf {
     home
 }
 
-fn run(server: &ServerStandIn, args: &[&str]) -> Output {
+pub(crate) fn run(server: &ServerStandIn, args: &[&str]) -> Output {
     Command::new(cli_binary())
         .args(args)
         .env("HOME", home_logged_into(&server.base_url))
@@ -166,6 +166,85 @@ fn mint_sends_the_caps_and_prints_the_code_once() {
     assert_eq!(body["expires_in_days"], Value::Null, "no expiry asked for");
     assert_eq!(stdout.matches("BETA-ABCD-EFGH-JKLM").count(), 1, "{stdout}");
     assert!(stdout.contains("uses: 25   expires: never"), "{stdout}");
+}
+
+#[test]
+fn mint_without_a_cohort_sends_none() {
+    let server = ServerStandIn::serve(json!({
+        "success": true,
+        "message": "Signup code minted. Copy it now: it is not shown again.",
+        "data": { "code": "PLAIN-CODE", "record": { "max_uses": null, "expires_at": null } }
+    }));
+    let output = run(&server, &["user", "code", "mint"]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let body = server.sent().body.expect("mint sends a body");
+    assert_eq!(body["cohort"], Value::Null, "no cohort asked for");
+    assert_eq!(body["until"], Value::Null, "no end asked for");
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).contains("cohort:"),
+        "a plain code prints no cohort line"
+    );
+}
+
+#[test]
+fn mint_sends_the_cohort_and_its_end_and_prints_the_last_day() {
+    let server = ServerStandIn::serve(json!({
+        "success": true,
+        "message": "Signup code minted. Copy it now: it is not shown again.",
+        "data": {
+            "code": "ALPHA-ABCD-EFGH-JKLM",
+            "record": {
+                "max_uses": null,
+                "expires_at": null,
+                "cohort": { "name": "alpha", "until_at": "2027-02-15T05:00:00Z" }
+            },
+            "cohort_last_day": "2027-02-14"
+        }
+    }));
+    let output = run(
+        &server,
+        &[
+            "user",
+            "code",
+            "mint",
+            "--cohort",
+            "alpha",
+            "--until",
+            "2027-02-14",
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let body = server.sent().body.expect("mint sends a body");
+    assert_eq!(body["cohort"], "alpha");
+    assert_eq!(body["until"], "2027-02-14");
+    assert!(
+        stdout.contains("cohort: alpha   through: 2027-02-14"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn mint_refuses_an_unknown_cohort_or_an_end_without_one_before_any_request() {
+    for args in [
+        ["user", "code", "mint", "--cohort", "gamma"],
+        ["user", "code", "mint", "--until", "2027-02-14"],
+    ] {
+        let output = Command::new(cli_binary()).args(args).output().unwrap();
+        assert!(
+            !output.status.success(),
+            "{args:?} must be refused by the parser"
+        );
+        assert_eq!(output.status.code(), Some(2), "{args:?}: a usage error");
+    }
 }
 
 #[test]

@@ -38,6 +38,7 @@ fn provider() -> StripeProvider {
         professional: "price_pro".to_owned(),
         enterprise: Some("price_ent".to_owned()),
         professional_extra_athlete: "price_athlete".to_owned(),
+        founding50_promotion: None,
     };
     StripeProvider::new(client, prices)
 }

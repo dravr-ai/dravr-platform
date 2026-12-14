@@ -284,7 +284,7 @@ export const SCREEN_THEORY: Readonly<Record<string, ScreenTheory>> = {
       "Active, Suspended and All: the full user list, read 100 per page through the cursor and filtered by status in the browser. Search runs in the browser on email and name.",
       "Neither list filters by tenant: every admin with user-management rights sees every tenant's users.",
       "Approve sets the status, who approved and when, moves the user into the approver's active tenant when there is one, creates an MCP token, and sends the approval email and event. Suspend changes the status; for an admin it also withdraws their device logins and ends the impersonations they opened.",
-      "New users, Pre-approved, Signup codes and Coach access are separate lists on their own sub-tabs.",
+      "New users, Pre-approved, Signup codes, Alpha cohort and Coach access are separate lists on their own sub-tabs.",
     ],
     since: BEFORE_IMPORT,
     commits: [

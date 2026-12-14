@@ -451,9 +451,10 @@ async fn build_chat_provider_singleton(
 ///
 /// When `STRIPE_SECRET_KEY` or `STRIPE_WEBHOOK_SECRET` is present, wires the
 /// real `StripeProvider`, which also requires `STRIPE_PRICE_PROFESSIONAL` and
-/// `STRIPE_PRICE_PROFESSIONAL_EXTRA_ATHLETE` (`STRIPE_PRICE_ENTERPRISE` is
-/// optional). When the Stripe environment is absent, returns `None` so
-/// resources init falls back to the in-tree `DummyProvider` for local dev.
+/// `STRIPE_PRICE_PROFESSIONAL_EXTRA_ATHLETE` (`STRIPE_PRICE_ENTERPRISE` and
+/// `STRIPE_PROMOTION_FOUNDING50` are optional). When the Stripe environment
+/// is absent, returns `None` so resources init falls back to the in-tree
+/// `DummyProvider` for local dev.
 ///
 /// # Errors
 ///

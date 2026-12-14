@@ -7,13 +7,18 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use dravr_tronc::dates::Timestamp;
 use dravr_tronc::notify::{AnalyticsProvider, NotifyEnricher};
+use pierre_core::models::{UserCohort, UserCohortGrant};
 use pierre_mcp_server::analytics_sink::{
-    event_tier, PierreAnalyticsProvider, PierreNotifyEnricher,
+    event_tier, set_person_properties, PierreAnalyticsProvider, PierreNotifyEnricher,
 };
-use pierre_services::analytics::{cache_user_email, hash_id, EventTier};
-use serde_json::Value;
+use pierre_services::analytics::{
+    cache_user_cohorts, cache_user_email, hash_id, resolve_user_cohort, EventTier, PersonCohort,
+};
+use serde_json::{json, Map, Value};
 use std::collections::HashMap;
+use uuid::Uuid;
 
 fn fields(pairs: &[(&str, &str)]) -> HashMap<String, String> {
     pairs
@@ -391,4 +396,82 @@ fn request_correlation_ids_are_not_forwarded() {
     for key in ["http_request_id", "cloud_trace_id", "impersonator_id"] {
         assert!(!props.contains_key(key), "{key} must be stripped");
     }
+}
+
+fn at(text: &str) -> Timestamp {
+    text.parse().unwrap()
+}
+
+fn membership(cohort: UserCohort, until_at: Option<Timestamp>) -> UserCohortGrant {
+    UserCohortGrant {
+        user_id: Uuid::new_v4(),
+        cohort,
+        granted_at: at("2026-12-01T00:00:00Z"),
+        until_at,
+        granted_by: None,
+        note: None,
+    }
+}
+
+#[test]
+fn person_properties_merge_into_an_existing_set() {
+    let mut props = json!({ "tier": "product", "$set": { "email": "erin@acme.com" } });
+    let mut person = Map::new();
+    person.insert("cohort".to_owned(), Value::from("staff"));
+    set_person_properties(&mut props, person);
+    assert_eq!(props["$set"]["email"], "erin@acme.com");
+    assert_eq!(props["$set"]["cohort"], "staff");
+    assert_eq!(props["tier"], "product");
+
+    let mut bare = json!({ "tier": "product" });
+    set_person_properties(&mut bare, Map::new());
+    assert_eq!(bare, json!({ "tier": "product" }));
+}
+
+#[test]
+fn the_cohort_cache_prefers_alpha_and_drops_an_account_in_none() {
+    // Unique user id keeps the process-wide cohort cache test-isolated.
+    let user = format!("cohort-user-{}", Uuid::new_v4());
+    let until = at("2027-02-01T05:00:00Z");
+    cache_user_cohorts(
+        &user,
+        &[
+            membership(UserCohort::Staff, None),
+            membership(UserCohort::Alpha, Some(until)),
+        ],
+    );
+    assert_eq!(
+        resolve_user_cohort(&user),
+        Some(PersonCohort {
+            cohort: UserCohort::Alpha,
+            until_at: Some(until),
+        }),
+        "an alpha tester who is also staff reads as alpha"
+    );
+
+    cache_user_cohorts(&user, &[]);
+    assert_eq!(resolve_user_cohort(&user), None);
+}
+
+#[test]
+fn an_operational_event_never_carries_the_cohort() {
+    let user = format!("cohort-ops-{}", Uuid::new_v4());
+    cache_user_cohorts(&user, &[membership(UserCohort::Alpha, None)]);
+    let provider = PierreAnalyticsProvider;
+    let f = fields(&[("user_id", user.as_str()), ("tenant_id", "tenant-xyz")]);
+    let capture = provider
+        .capture_for("provider.fetch_started", &f)
+        .expect("operational event captures");
+    let props = capture.properties.as_object().expect("object properties");
+    assert!(!props.contains_key("$set"), "{props:?}");
+    assert!(!props.contains_key("cohort"), "{props:?}");
+}
+
+#[test]
+fn a_product_event_with_a_cohort_is_still_gated_by_consent() {
+    let user = format!("cohort-consent-{}", Uuid::new_v4());
+    cache_user_cohorts(&user, &[membership(UserCohort::Alpha, None)]);
+    let provider = PierreAnalyticsProvider;
+    let f = fields(&[("user_id", user.as_str()), ("tenant_id", "tenant-abc")]);
+    assert!(provider.capture_for("user.login", &f).is_none());
 }

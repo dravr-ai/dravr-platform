@@ -318,6 +318,25 @@ pub(crate) const LLM_USAGE_PROMPT_BANDS_SQL: &str = concat!(
       GROUP BY provider, model, call_type, long_prompt"
 );
 
+/// What the calls user `$1` asked for since `$2` cost the platform, in US
+/// dollars: the rows the user made whose origin is their own request (`$3`
+/// athlete, `$4` coach), whoever's seat pays for them, leaving out the calls
+/// that ran on the user's or tenant's own provider key (`byo_key` = `$5`,
+/// bound true), which the platform did not pay for. The platform's own posts
+/// and background work are not the user's asking, so they count for no one.
+/// Turn-summary and direct tool rows carry a zero cost, so they add nothing.
+///
+/// Scoped by the user, not by `tenant_id`: the alpha cohort is a property of
+/// the person in every tenant they belong to, so the fair-use ceiling it
+/// reads counts their requests across all of them. The sum only gates that
+/// user's own requests; the admin log line at the ceiling is its only
+/// other reader.
+pub(crate) const REQUESTED_COST_SINCE_SQL: &str =
+    "SELECT CAST(COALESCE(SUM(cost_usd), 0) AS DOUBLE PRECISION) AS cost_usd \
+     FROM llm_usage \
+     WHERE user_id = $1 AND created_at >= $2 AND origin IN ($3, $4) \
+       AND (byo_key IS NULL OR byo_key <> $5)";
+
 /// The error a column that will not decode surfaces as, named after the
 /// column so a corrupt row is locatable from the message.
 pub(crate) fn llm_usage_column_error(col: &str, e: impl Display) -> AppError {
@@ -838,6 +857,28 @@ macro_rules! impl_llm_usage_repository {
                     .iter()
                     .map(prompt_band_from_row)
                     .collect()
+            }
+
+            async fn sum_requested_cost_since(
+                &self,
+                user_id: Uuid,
+                since: Timestamp,
+            ) -> AppResult<f64> {
+                let row = sqlx::query(REQUESTED_COST_SINCE_SQL)
+                    .bind(user_id.to_string())
+                    .bind(since)
+                    .bind(UsageOrigin::Athlete.as_str())
+                    .bind(UsageOrigin::Coach.as_str())
+                    .bind(true)
+                    .fetch_one(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!(
+                            "Failed to sum a user's requested LLM cost: {e}"
+                        ))
+                    })?;
+                row.try_get("cost_usd")
+                    .map_err(|e| llm_usage_column_error("cost_usd", e))
             }
 
             async fn find_llm_usage_by_turn_id(

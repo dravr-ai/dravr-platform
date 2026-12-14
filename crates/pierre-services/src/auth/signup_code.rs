@@ -14,10 +14,14 @@
 //! and proving it activates the account through
 //! [`AuthService::code_awaiting_activation`]. A Google sign-in, or an address
 //! already confirmed, activates at once.
+//!
+//! An admin's code minted with a cohort also puts the account in that cohort
+//! the moment its use is recorded (carnet#2026), through the end the code
+//! carries; every redemption door reaches that one point.
 
 use dravr_tronc::dates::Timestamp;
 use secrecy::{ExposeSecret, SecretString};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use pierre_auth::dto::auth::{RegisterRequest, RegisterResponse, RegistrationActivation};
@@ -30,7 +34,7 @@ use pierre_core::models::{
 
 use super::AuthService;
 use crate::admin_ops::{
-    activate_pending_sign_up, create_default_mcp_token_for_user, AccountCaller,
+    activate_pending_sign_up, create_default_mcp_token_for_user, grant_on_sign_up, AccountCaller,
 };
 use crate::import_tombstones::email_held;
 use crate::signup_codes::{self, invalid_signup_code};
@@ -259,7 +263,10 @@ impl AuthService {
     }
 
     /// Claim one use of `code` and record it against `user_id`, releasing the
-    /// use again when the account already holds a redemption.
+    /// use again when the account already holds a redemption. A code minted
+    /// with a cohort then puts the account in it, best-effort: the use is
+    /// spent either way, and a membership that could not be written is
+    /// logged for an admin to set by hand.
     async fn claim_and_record(
         &self,
         user_id: Uuid,
@@ -285,6 +292,21 @@ impl AuthService {
             ));
         }
         info!(user_id = %user_id, source = ?claimed.source, "Signup code redeemed");
+        if let Some(cohort) = claimed.cohort {
+            let granted_by = self.existing_admin(claimed.granted_by).await;
+            if let Err(e) = grant_on_sign_up(
+                repos,
+                user_id,
+                cohort.name,
+                cohort.until_at,
+                granted_by,
+                "signup code",
+            )
+            .await
+            {
+                error!(user_id = %user_id, cohort = cohort.name.label(), error = %e, "Signup code redeemed but its cohort membership not granted");
+            }
+        }
         Ok(claimed)
     }
 

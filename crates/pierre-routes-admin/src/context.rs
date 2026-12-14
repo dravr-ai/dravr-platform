@@ -35,6 +35,7 @@ use pierre_database::repositories::ProviderPurge;
 use pierre_database::RepositoryRegistry;
 use pierre_email::ResendEmailService;
 use pierre_groups::GroupService;
+use pierre_runtime_context::AdminConfigLookup;
 use pierre_services::account_reset::AccountArchiveEraser;
 use pierre_services::coach_access::CoachAccessNotices;
 use pierre_services::live_activities::LiveActivityStore;
@@ -154,6 +155,11 @@ pub struct AdminApiContext {
     /// user's entries from (injected by the composition root; `None` leaves
     /// them to expire with their TTL, and the delete reports so).
     pub cache: Option<Arc<Cache>>,
+    /// The runtime admin configuration, which the cohort routes read a
+    /// cohort's default end date from (injected by the composition root;
+    /// `None` takes the compiled default, as a server without the service
+    /// does).
+    pub admin_config: Option<Arc<dyn AdminConfigLookup>>,
     /// Shared coaching harness config registry, mutated by the
     /// `PUT /admin/settings/harness` handler so subsequent chat turns
     /// pick up the new compaction / Tier 6 guardrail values without a
@@ -222,6 +228,7 @@ impl fmt::Debug for AdminApiContext {
             .field("firebase_identity", &self.firebase_identity)
             .field("product_update_contacts", &self.product_update_contacts)
             .field("cache", &self.cache)
+            .field("admin_config", &self.admin_config.is_some())
             .field("harness_config_registry", &self.harness_config_registry)
             .field("prompt_registry", &self.prompt_registry)
             .field("tool_description_registry", &self.tool_description_registry)
@@ -359,6 +366,7 @@ impl AdminApiContext {
             apple_identity: None,
             product_update_contacts: None,
             cache: None,
+            admin_config: None,
             harness_config_registry: init.harness_config_registry,
             guardian_config_registry: init.guardian_config_registry,
             prompt_registry: init.prompt_registry,

@@ -47,13 +47,13 @@ use crate::repositories::{
     StravaSeatReclaimWarningRepository, SubscriptionsRepository, SyncCursorRepository,
     SystemSettingsRepository, TenantRepository, ToolSelectionRepository, TrainingHistoryRepository,
     TrainingPlanRepository, UnitPreferencesRepository, UploadedActivityFileRepository,
-    UsageCounterRepository, UsageRepository, UseCaseExposureRepository, UserExportBundleRepository,
-    UserExportRepository, UserInvitationRepository, UserMcpTokenRepository,
-    UserOnboardingRepository, UserPasskeyRepository, UserPhysiologicalProfileRepository,
-    UserRateLimitOverrideRepository, UserRepository, UserTierOverrideRepository,
-    UserToolOverrideRepository, WeatherCacheRepository, WebsiteSignInTokenRepository,
-    WhatsNewPostsRepository, WorkerRunRepository, WorkoutPreferencesRepository,
-    WorkoutTemplateRepository,
+    UsageCounterRepository, UsageRepository, UseCaseExposureRepository, UserCohortRepository,
+    UserExportBundleRepository, UserExportRepository, UserInvitationRepository,
+    UserMcpTokenRepository, UserOnboardingRepository, UserPasskeyRepository,
+    UserPhysiologicalProfileRepository, UserRateLimitOverrideRepository, UserRepository,
+    UserTierOverrideRepository, UserToolOverrideRepository, WeatherCacheRepository,
+    WebsiteSignInTokenRepository, WhatsNewPostsRepository, WorkerRunRepository,
+    WorkoutPreferencesRepository, WorkoutTemplateRepository,
 };
 use dravr_riviere::TimeSeriesStore;
 
@@ -289,6 +289,10 @@ pub struct RepositoryRegistry {
     /// webhook skip `set_tier`/`set_plan` so a Stripe event cannot clobber a
     /// manual admin override.
     pub user_tier_overrides: Arc<dyn UserTierOverrideRepository>,
+    /// Per-user cohort membership with an optional end (carnet#2026). It
+    /// never touches `users.tier`: the quota check, checkout and analytics
+    /// read it beside the tier.
+    pub user_cohorts: Arc<dyn UserCohortRepository>,
     /// Per-user choices Home's layout honours on every device
     pub home_preferences: Arc<dyn HomePreferencesRepository>,
     /// Each person's What's New email choice and its consent receipts
@@ -502,6 +506,7 @@ impl RepositoryRegistry {
             delegated_connections: db.clone(),
             user_rate_limit_overrides: db.clone(),
             user_tier_overrides: db.clone(),
+            user_cohorts: db.clone(),
             home_preferences: db.clone(),
             product_updates: db.clone(),
             legal_acceptances: db.clone(),
@@ -645,6 +650,7 @@ impl RepositoryRegistry {
             delegated_connections: db.clone(),
             user_rate_limit_overrides: db.clone(),
             user_tier_overrides: db.clone(),
+            user_cohorts: db.clone(),
             home_preferences: db.clone(),
             product_updates: db.clone(),
             legal_acceptances: db.clone(),

@@ -23,6 +23,7 @@ use pierre_config::admin_types::{
     UpdateConfigRequest, UpdateConfigResponse, ValidateConfigRequest, ValidateConfigResponse,
 };
 use pierre_config::calendar_sources::register_calendar_sources;
+use pierre_config::cohorts::register_cohorts;
 use pierre_config::nutrition_params::register_nutrition;
 use pierre_config::sciotte_reads::register_sciotte_reads;
 use pierre_config::tid_cuts::register_tid_cuts;
@@ -273,6 +274,9 @@ impl AdminConfigService {
 
         // Per-athlete session-read caps, one per cap per tier — see pierre_config::sciotte_reads
         register_sciotte_reads(&mut defs);
+
+        // The default end date of each user cohort (carnet#2026) — see pierre_config::cohorts
+        register_cohorts(&mut defs);
 
         defs
     }

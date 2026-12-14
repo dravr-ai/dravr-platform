@@ -521,6 +521,8 @@ export const ENDPOINTS = {
     /** Home's Getting started list: connect, then the first-run flows, done or not (`GET`) */
     /** The athlete's units, metric unless they chose imperial (`GET`, `PUT`) */
     UNITS: '/api/me/units',
+    /** The cohort the athlete is in, its last day and whether it holds now, for Home's alpha banner (`GET`) */
+    COHORT: '/api/me/cohort',
     /** What the athlete chose about the workouts Dravr writes — whether Dravr credits itself in their names (`GET`, `PUT`) */
     WORKOUT_PREFERENCES: '/api/me/workout-preferences',
     /** Which of the athlete's workouts the agent reacts to — every activity, key sessions only (the default) or off (`GET`, `PUT`) */

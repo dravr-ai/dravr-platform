@@ -591,6 +591,12 @@ enum UserCommand {
         action: commands::signup_code::CodeCommand,
     },
 
+    /// Put an account in a cohort with an end date, take it out, or list a cohort
+    Cohort {
+        #[command(subcommand)]
+        action: commands::user_cohort::CohortCommand,
+    },
+
     /// List pre-approved emails and whether each has registered
     ListAllowed {
         /// Output format: table | json | csv
@@ -1001,6 +1007,7 @@ async fn main() -> Result<()> {
                 | UserCommand::Disallow { .. }
                 | UserCommand::ListAllowed { .. }
                 | UserCommand::Code { .. }
+                | UserCommand::Cohort { .. }
                 | UserCommand::Disconnect(_)
                 | UserCommand::CloneProvider(_)
                 | UserCommand::Delete(_)

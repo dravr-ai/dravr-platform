@@ -22,24 +22,36 @@ use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
-    GroupInviteFunnelRow, GroupInviteHold, SignupCode, SignupCodeRedemption, SignupCodeSource,
+    GroupInviteFunnelRow, GroupInviteHold, SignupCode, SignupCodeCohort, SignupCodeRedemption,
+    SignupCodeSource, UserCohort,
 };
 use uuid::Uuid;
+
+/// A freshly minted code as [`SignupCodeRepository::mint`] stores it.
+#[derive(Debug, Clone, Copy)]
+pub struct NewSignupCode<'a> {
+    /// SHA-256 hex of the normalized code: the only form stored
+    pub code_hash: &'a str,
+    /// The code's last four characters
+    pub code_hint: &'a str,
+    /// The cohort or reason the admin recorded
+    pub note: Option<&'a str>,
+    /// The admin who minted it, when attributable
+    pub created_by: Option<Uuid>,
+    /// When it stops working; `None` never expires
+    pub expires_at: Option<Timestamp>,
+    /// How many accounts it may approve; `None` is unlimited
+    pub max_uses: Option<i32>,
+    /// The cohort redeeming it puts the account in (carnet#2026)
+    pub cohort: Option<SignupCodeCohort>,
+}
 
 /// Admin signup codes and the accounts that redeemed one, and the group
 /// invite an account holds until it can join (carnet#1648).
 #[async_trait]
 pub trait SignupCodeRepository: Send + Sync {
     /// Store a freshly minted code by its hash.
-    async fn mint(
-        &self,
-        code_hash: &str,
-        code_hint: &str,
-        note: Option<&str>,
-        created_by: Option<Uuid>,
-        expires_at: Option<Timestamp>,
-        max_uses: Option<i32>,
-    ) -> AppResult<SignupCode>;
+    async fn mint(&self, code: &NewSignupCode<'_>) -> AppResult<SignupCode>;
     /// The live code with this hash at `now`, without claiming a use.
     async fn find_live(&self, code_hash: &str, now: Timestamp) -> AppResult<Option<SignupCode>>;
     /// Claim one use of the live code with this hash, atomically: `None` when
@@ -112,7 +124,8 @@ pub trait SignupCodeRepository: Send + Sync {
 /// The columns every code read decodes.
 macro_rules! signup_code_columns {
     () => {
-        "id, code_hint, note, created_by, expires_at, max_uses, use_count, revoked_at, created_at"
+        "id, code_hint, note, created_by, expires_at, max_uses, use_count, revoked_at, created_at, \
+         cohort, cohort_until"
     };
 }
 
@@ -126,8 +139,9 @@ macro_rules! redemption_columns {
 /// One code, unused from the start.
 pub(crate) const INSERT_SIGNUP_CODE_SQL: &str = r"
             INSERT INTO signup_codes
-                (id, code_hash, code_hint, note, created_by, expires_at, max_uses, use_count, created_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8)
+                (id, code_hash, code_hint, note, created_by, expires_at, max_uses, use_count, created_at,
+                 cohort, cohort_until)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $9, $10)
             ";
 
 /// The live code with a hash at `$2`, unclaimed.
@@ -265,6 +279,18 @@ where
     Timestamp: sqlx::Type<R::Database> + for<'a> sqlx::Decode<'a, R::Database>,
 {
     let column = |name: &str| AppError::database(format!("signup_codes {name}"));
+    let cohort: Option<String> = row.try_get("cohort").map_err(|_| column("cohort"))?;
+    let cohort_until: Option<Timestamp> = row
+        .try_get("cohort_until")
+        .map_err(|_| column("cohort_until"))?;
+    let cohort = cohort
+        .map(|raw| {
+            UserCohort::from_stored(&raw).map(|name| SignupCodeCohort {
+                name,
+                until_at: cohort_until,
+            })
+        })
+        .transpose()?;
     Ok(SignupCode {
         id: text_uuid_opt(row, "id")?.ok_or_else(|| column("id"))?,
         code_hint: row.try_get("code_hint").map_err(|_| column("code_hint"))?,
@@ -281,6 +307,7 @@ where
         created_at: row
             .try_get("created_at")
             .map_err(|_| column("created_at"))?,
+        cohort,
     })
 }
 
@@ -337,39 +364,34 @@ macro_rules! impl_signup_code_repository {
     ($ty:ty, $ids:ident) => {
         #[async_trait::async_trait]
         impl SignupCodeRepository for $ty {
-            async fn mint(
-                &self,
-                code_hash: &str,
-                code_hint: &str,
-                note: Option<&str>,
-                created_by: Option<Uuid>,
-                expires_at: Option<Timestamp>,
-                max_uses: Option<i32>,
-            ) -> AppResult<SignupCode> {
+            async fn mint(&self, code: &NewSignupCode<'_>) -> AppResult<SignupCode> {
                 let id = Uuid::new_v4();
                 let now = Timestamp::now();
                 sqlx::query(INSERT_SIGNUP_CODE_SQL)
                     .bind(id.to_string())
-                    .bind(code_hash)
-                    .bind(code_hint)
-                    .bind(note)
-                    .bind($ids::bind_opt(created_by))
-                    .bind(expires_at)
-                    .bind(max_uses)
+                    .bind(code.code_hash)
+                    .bind(code.code_hint)
+                    .bind(code.note)
+                    .bind($ids::bind_opt(code.created_by))
+                    .bind(code.expires_at)
+                    .bind(code.max_uses)
                     .bind(now)
+                    .bind(code.cohort.map(|cohort| cohort.name.stored()))
+                    .bind(code.cohort.and_then(|cohort| cohort.until_at))
                     .execute(self.pool())
                     .await
                     .map_err(|e| AppError::database(format!("Failed to mint signup code: {e}")))?;
                 Ok(SignupCode {
                     id,
-                    code_hint: code_hint.to_owned(),
-                    note: note.map(str::to_owned),
-                    created_by,
-                    expires_at,
-                    max_uses,
+                    code_hint: code.code_hint.to_owned(),
+                    note: code.note.map(str::to_owned),
+                    created_by: code.created_by,
+                    expires_at: code.expires_at,
+                    max_uses: code.max_uses,
                     use_count: 0,
                     revoked_at: None,
                     created_at: now,
+                    cohort: code.cohort,
                 })
             }
 

@@ -12,7 +12,10 @@ import {
   type MintSignupCodeRequest,
   type SignupCodeListing,
 } from '../services/api/admin';
-import { Button, Badge, Input, Section } from './ui';
+import type { CohortName } from '@pierre/shared-types';
+import { SIGN_UP_COHORTS, cohortQueryKey } from '../services/api/cohorts';
+import { Button, Badge, Input, Section, Select } from './ui';
+import { buildCohortRequest, type CohortEndMode } from '../utils/cohortMembership';
 import { QUERY_KEYS } from '@pierre/shared-constants';
 import { formatDate } from '@pierre/chat-utils';
 import { ADMIN_LOCALE } from '../utils/adminLocale';
@@ -34,7 +37,8 @@ function parseBounded(raw: string, max: number): number | undefined | null {
 /**
  * A signup code approves whoever enters it at sign-up, or on the waiting
  * screen of a pending account (carnet#1128). An admin mints one here for a
- * cohort; a coach's group invite with `approves_signup` is the other kind, and
+ * cohort, optionally putting each account it lets in in a user cohort
+ * (carnet#2026); a coach's group invite with `approves_signup` is the other kind, and
  * is listed and revocable here too. Revoking a code stops it working; the
  * accounts it already approved stay approved.
  */
@@ -44,6 +48,10 @@ export default function SignupCodes() {
   const [prefix, setPrefix] = useState('');
   const [maxUses, setMaxUses] = useState('');
   const [expiresInDays, setExpiresInDays] = useState('');
+  // The cohort a redemption puts the account in (carnet#2026); '' for none.
+  const [cohort, setCohort] = useState<CohortName | ''>('');
+  const [cohortEnd, setCohortEnd] = useState<CohortEndMode>('default');
+  const [cohortDate, setCohortDate] = useState('');
   const [result, setResult] = useState<{ message: string; ok: boolean } | null>(null);
   // The one copy of a freshly minted code. Kept in state, not in the
   // mutation, so a refetch or the next revoke does not take it away.
@@ -63,12 +71,19 @@ export default function SignupCodes() {
   const parsedMaxUses = parseBounded(maxUses, MAX_USES_LIMIT);
   const parsedExpiry = parseBounded(expiresInDays, MAX_EXPIRY_DAYS);
   const prefixInvalid = prefix.trim() !== '' && !PREFIX_PATTERN.test(prefix.trim());
-  const formInvalid = prefixInvalid || parsedMaxUses === null || parsedExpiry === null;
+  // The end only means something with a cohort: the server refuses an end alone.
+  const cohortRequest = cohort ? buildCohortRequest(cohortEnd, cohortDate, '') : {};
+  const formInvalid =
+    prefixInvalid || parsedMaxUses === null || parsedExpiry === null || cohortRequest === null;
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: SIGNUP_CODES_QUERY_KEY });
     // A redemption moves an account out of the pending queue.
     void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.adminUsers.pending() });
+    // A cohort code's redemptions join the cohort's listing.
+    for (const name of SIGN_UP_COHORTS) {
+      void queryClient.invalidateQueries({ queryKey: cohortQueryKey(name) });
+    }
   };
 
   const mintMutation = useMutation({
@@ -76,11 +91,19 @@ export default function SignupCodes() {
     onSuccess: (data) => {
       setMinted(data.code);
       setCopied(false);
-      setResult({ message: data.message, ok: true });
+      setResult({
+        message: data.cohortLastDay
+          ? `${data.message} Its cohort membership lasts through ${data.cohortLastDay}.`
+          : data.message,
+        ok: true,
+      });
       setNote('');
       setPrefix('');
       setMaxUses('');
       setExpiresInDays('');
+      setCohort('');
+      setCohortEnd('default');
+      setCohortDate('');
       invalidate();
     },
     onError: (err: unknown) => {
@@ -107,6 +130,10 @@ export default function SignupCodes() {
     if (prefix.trim()) request.prefix = prefix.trim();
     if (parsedMaxUses !== undefined) request.max_uses = parsedMaxUses;
     if (parsedExpiry !== undefined) request.expires_in_days = parsedExpiry;
+    if (cohort && cohortRequest) {
+      request.cohort = cohort;
+      if (cohortRequest.until !== undefined) request.until = cohortRequest.until;
+    }
     mintMutation.mutate(request);
   };
 
@@ -165,8 +192,40 @@ export default function SignupCodes() {
               onChange={(e) => setExpiresInDays(e.target.value)}
               error={parsedExpiry === null ? `A whole number from 1 to ${MAX_EXPIRY_DAYS}.` : undefined}
             />
+            <Select
+              label="Cohort"
+              value={cohort}
+              onChange={(e) => setCohort(e.target.value as CohortName | '')}
+              options={[
+                { value: '', label: 'None' },
+                ...SIGN_UP_COHORTS.map((name) => ({ value: name, label: name })),
+              ]}
+            />
+            <Select
+              label="Cohort ends"
+              value={cohortEnd}
+              disabled={!cohort}
+              onChange={(e) => setCohortEnd(e.target.value as CohortEndMode)}
+              options={[
+                { value: 'default', label: "The cohort's default end date" },
+                { value: 'date', label: 'On a date I choose' },
+                { value: 'none', label: 'No end date' },
+              ]}
+            />
+            {cohort && cohortEnd === 'date' && (
+              <Input
+                type="date"
+                label="Cohort's last day (Montreal)"
+                value={cohortDate}
+                onChange={(e) => setCohortDate(e.target.value)}
+                error={cohortRequest === null ? 'Choose the last day the membership holds.' : undefined}
+              />
+            )}
           </div>
-          <p className="text-xs text-on-surface-variant">Leave a field empty for no limit.</p>
+          <p className="text-xs text-on-surface-variant">
+            Leave a field empty for no limit. A cohort puts every account the code lets in into it, with the end
+            decided now.
+          </p>
           <div className="flex justify-end">
             <Button type="submit" disabled={formInvalid || mintMutation.isPending}>
               {mintMutation.isPending ? 'Minting…' : 'Mint code'}
@@ -255,6 +314,12 @@ export default function SignupCodes() {
                     </Badge>
                   </div>
                   {code.note && <p className="text-sm text-on-surface-variant mb-1">{code.note}</p>}
+                  {code.cohort && (
+                    <p className="text-sm text-on-surface-variant mb-1" data-testid={`signup-code-cohort-${code.id}`}>
+                      Grants the {code.cohort.name} cohort{' '}
+                      {code.cohort_last_day ? `through ${code.cohort_last_day}` : 'with no end date'}
+                    </p>
+                  )}
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-outline">
                     <span>
                       Uses: {code.use_count} / {code.max_uses ?? '∞'}

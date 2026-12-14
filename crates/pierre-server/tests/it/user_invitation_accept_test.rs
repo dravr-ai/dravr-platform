@@ -23,16 +23,22 @@ use crate::helpers;
 use crate::legal_acceptance_test::{current_box, current_receipt, receipts};
 use pierre_test_support::account::delete_account;
 
-use dravr_tronc::dates::{Elapsed, Timestamp};
+use std::collections::HashMap;
+
+use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
 use helpers::axum_test::AxumTestRequest;
 use helpers::first_party_sign_in::SignIn;
+use pierre_config::admin_types::{ConfigScope, UpdateConfigRequest};
+use pierre_config::cohorts::ALPHA_DEFAULT_UNTIL_KEY;
 use pierre_config::environment::{
     AppBehaviorConfig, BackupConfig, DatabaseConfig, DatabaseUrl, Environment, SecurityConfig,
     SecurityHeadersConfig, ServerConfig,
 };
 use pierre_core::models::{
-    InvitationKind, LegalAcceptanceSource, LegalAcceptanceSurface, UserStatus,
+    until_from_date, InvitationKind, LegalAcceptanceSource, LegalAcceptanceSurface, UserCohort,
+    UserCohortGrant, UserStatus,
 };
+use pierre_mcp_server::config::admin::UpdateConfigContext;
 use pierre_mcp_server::mcp::resources::{ServerContext, ServerContextOptions};
 use pierre_routes_auth::AuthRoutes;
 use pierre_services::admin_ops::AccountCaller;
@@ -42,6 +48,7 @@ use pierre_services::invitation::{
 use pierre_services::link_token::generate_link_token;
 use pierre_services::pre_approval;
 use serde_json::{json, Value};
+use serial_test::serial;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -128,7 +135,17 @@ async fn admin(resources: &Arc<ServerContext>, email: &str) -> Uuid {
 
 /// Issue an invitation through the service the admin route calls.
 async fn invite(resources: &Arc<ServerContext>, email: &str, by: Option<Uuid>) -> IssuedInvitation {
-    match invitation::issue(&resources.common.repos, email, by, InvitationKind::Account)
+    invite_of_kind(resources, email, by, InvitationKind::Account).await
+}
+
+/// Issue an invitation of `kind` through the service the admin routes call.
+async fn invite_of_kind(
+    resources: &Arc<ServerContext>,
+    email: &str,
+    by: Option<Uuid>,
+    kind: InvitationKind,
+) -> IssuedInvitation {
+    match invitation::issue(&resources.common.repos, email, by, kind)
         .await
         .expect("issuing must succeed")
     {
@@ -575,4 +592,128 @@ async fn an_address_is_sent_a_bounded_number_of_invitations_per_hour() {
     );
     // Another address is unaffected.
     invite(&resources, "someone-else@example.com", None).await;
+}
+
+// ---------------------------------------------------------------------------
+// The alpha invitation (carnet#2026)
+// ---------------------------------------------------------------------------
+
+/// The account's alpha membership as stored, ended or not.
+async fn alpha_row(resources: &Arc<ServerContext>, user_id: Uuid) -> Option<UserCohortGrant> {
+    resources
+        .common
+        .repos
+        .user_cohorts
+        .list_for_user(user_id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|grant| grant.cohort == UserCohort::Alpha)
+}
+
+/// The stored end of a membership whose last day is `year-month-day`.
+fn end_of(year: i32, month: u32, day: u32) -> Timestamp {
+    until_from_date(CivilDate::from_ymd(year, month, day).unwrap()).unwrap()
+}
+
+/// The account the accept answer created.
+fn created_id(body: &Value) -> Uuid {
+    Uuid::parse_str(body["user_id"].as_str().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn an_alpha_invitation_puts_the_new_account_in_the_alpha_cohort_and_a_plain_one_does_not() {
+    let resources = setup().await;
+    let admin_id = admin(&resources, "alpha-admin@example.com").await;
+
+    let alpha = invite_of_kind(
+        &resources,
+        "alpha-tester@example.com",
+        Some(admin_id),
+        InvitationKind::Alpha,
+    )
+    .await;
+    assert_eq!(alpha.kind, InvitationKind::Alpha);
+    let (status, body) = accept(&resources, &alpha.token, PASSWORD, None).await;
+    assert_eq!(
+        status, 201,
+        "an alpha invitation creates the account: {body}"
+    );
+    assert_eq!(body["user_status"].as_str(), Some("active"), "{body}");
+
+    let tester = created_id(&body);
+    let grant = alpha_row(&resources, tester)
+        .await
+        .expect("bug: an alpha invitation redeemed left the account out of the cohort");
+    assert_eq!(
+        grant.until_at,
+        Some(end_of(2027, 1, 31)),
+        "no configured default: the compiled one, 2027-01-31"
+    );
+    assert_eq!(
+        grant.granted_by,
+        Some(admin_id),
+        "the inviter grants the membership"
+    );
+    assert_eq!(grant.note.as_deref(), Some("alpha invitation"));
+
+    let plain = invite(&resources, "plain-invitee@example.com", Some(admin_id)).await;
+    let (status, body) = accept(&resources, &plain.token, PASSWORD, None).await;
+    assert_eq!(status, 201, "{body}");
+    assert!(
+        alpha_row(&resources, created_id(&body)).await.is_none(),
+        "a plain invitation grants no cohort"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn an_alpha_invitation_takes_the_end_date_an_admin_configured_when_it_is_redeemed() {
+    let resources = setup().await;
+    let admin_id = admin(&resources, "alpha-config-admin@example.com").await;
+    let issued = invite_of_kind(
+        &resources,
+        "alpha-late@example.com",
+        Some(admin_id),
+        InvitationKind::Alpha,
+    )
+    .await;
+
+    // The default moves after the invitation went out: redemption reads it.
+    let admin_key = admin_id.to_string();
+    let response = resources
+        .agent
+        .admin_config
+        .as_ref()
+        .expect("the test server wires admin config")
+        .update_config(
+            &UpdateConfigRequest {
+                parameters: HashMap::from([(
+                    ALPHA_DEFAULT_UNTIL_KEY.to_owned(),
+                    json!("2027-03-15"),
+                )]),
+                reason: Some("carnet#2026 test".to_owned()),
+            },
+            UpdateConfigContext {
+                admin_user_id: &admin_key,
+                admin_email: "alpha-config-admin@example.com",
+                scope: ConfigScope::Global,
+                ip_address: None,
+                user_agent: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(response.success, "{:?}", response.validation_errors);
+
+    let (status, body) = accept(&resources, &issued.token, PASSWORD, None).await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(
+        alpha_row(&resources, created_id(&body))
+            .await
+            .expect("the alpha membership is granted")
+            .until_at,
+        Some(end_of(2027, 3, 15)),
+        "bug: redemption ignored the end date in admin configuration"
+    );
 }

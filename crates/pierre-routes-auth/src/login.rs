@@ -39,7 +39,7 @@ use pierre_auth::dto::auth::{
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_email::ResendEmailService;
-use pierre_services::analytics::{analytics, cache_user_email, hash_id};
+use pierre_services::analytics::{analytics, cache_user_cohorts, cache_user_email, hash_id};
 use pierre_services::auth::AuthService;
 use pierre_services::link_token::{generate_link_token, split_link_token};
 use pierre_services::product_update_contacts::sync_reader_contact;
@@ -424,6 +424,16 @@ pub(crate) async fn handle_session(
     // Warm the identity cache from the same durable record so notify events
     // for this user carry their email (mirrors the consent-cache hydration).
     cache_user_email(&user_id.to_string(), &user.email);
+    // And the cohort their PostHog person carries, before the first chat
+    // turn's quota check would warm it.
+    match resources.repos.user_cohorts.list_for_user(user_id).await {
+        Ok(memberships) => cache_user_cohorts(&user_id.to_string(), &memberships),
+        Err(e) => warn!(
+            user_id = %user_id,
+            error = %e,
+            "Could not read cohort memberships; analytics events go out without the cohort"
+        ),
+    }
 
     // Keep the JWT's tenant only while the user still belongs to it, so a
     // restored session never re-mints a removed member's tenant.

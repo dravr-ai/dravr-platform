@@ -440,6 +440,7 @@ impl ProviderToolRouter {
 
         #[cfg(feature = "client-admin-api")]
         let app = {
+            use crate::config::admin::AdminConfigService;
             use crate::routes::admin::diagnostics::{
                 routes as diagnostics_routes, DiagnosticsContext,
             };
@@ -451,6 +452,7 @@ impl ProviderToolRouter {
             use crate::services::website_sign_in_link::CloudTasksSignInLinks;
             use dravr_barrage::record_log::RecordLog;
             use pierre_routes_admin::tool_selection::{ToolSelectionContext, ToolSelectionRoutes};
+            use pierre_runtime_context::AdminConfigLookup;
             let admin_api_key_limit = resources
                 .common
                 .config
@@ -548,6 +550,16 @@ impl ProviderToolRouter {
             admin_context.product_update_contacts =
                 ProductUpdateContacts::from_config(&resources.common.config).map(Arc::new);
             admin_context.cache = Some(resources.data().cache().clone());
+            // The cohort routes read a cohort's default end date from admin
+            // config (carnet#2026).
+            admin_context.admin_config =
+                resources
+                    .agent
+                    .admin_config
+                    .as_ref()
+                    .map(|config| -> Arc<dyn AdminConfigLookup> {
+                        Arc::<AdminConfigService>::clone(config)
+                    });
 
             // Tool-selection and diagnostic sub-routes use pierre-server-internal
             // types (`ToolSelectionService`, `ToolRuntime`) and so are

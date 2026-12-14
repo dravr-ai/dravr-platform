@@ -420,6 +420,71 @@ fn test_cli_user_disallow_and_list_allowed_help_offer_remote_arguments() {
     );
 }
 
+/// `user cohort set|unset|list` (carnet#2026) are remote like `user code`:
+/// each takes `--server` / `--token`, so an admin designates alpha testers on
+/// a deployed environment, and the listing takes `--format`.
+#[test]
+fn test_cli_user_cohort_verbs_offer_remote_arguments() {
+    for verb in ["set", "unset", "list", "backfill"] {
+        let (exit_code, stdout, _stderr) = run_cli(&["user", "cohort", verb, "--help"]);
+        assert_eq!(exit_code, 0, "user cohort {verb} help should exit with 0");
+        assert!(
+            stdout.contains("--server"),
+            "cohort {verb} must take --server, or it cannot reach a deployed environment"
+        );
+        assert!(
+            stdout.contains("--token"),
+            "cohort {verb} must take --token for a headless/CI admin"
+        );
+    }
+
+    let (_, stdout, _) = run_cli(&["user", "cohort", "set", "--help"]);
+    assert!(
+        stdout.contains("--until"),
+        "set must take --until: {stdout}"
+    );
+    assert!(stdout.contains("--note"), "set must take --note: {stdout}");
+
+    let (_, stdout, _) = run_cli(&["user", "cohort", "list", "--help"]);
+    assert!(
+        stdout.contains("--format"),
+        "list must take --format, like the other remote listings: {stdout}"
+    );
+
+    let (_, stdout, _) = run_cli(&["user", "cohort", "backfill", "--help"]);
+    for flag in [
+        "--cohort",
+        "--until",
+        "--active-since",
+        "--created-before",
+        "--dry-run",
+    ] {
+        assert!(stdout.contains(flag), "backfill must take {flag}: {stdout}");
+    }
+}
+
+/// A cohort no build knows is refused by the command line itself, naming the
+/// known ones, before any request is sent.
+#[test]
+fn test_cli_user_cohort_refuses_an_unknown_cohort() {
+    let (exit_code, _stdout, stderr) = run_cli(&[
+        "user",
+        "cohort",
+        "list",
+        "beta",
+        "--server",
+        "http://127.0.0.1:9",
+        "--token",
+        "unused",
+    ]);
+    assert_ne!(exit_code, 0, "an unknown cohort must be refused");
+    assert!(stderr.contains("invalid value"), "{stderr}");
+    assert!(
+        stderr.contains("alpha"),
+        "the refusal names the known cohorts: {stderr}"
+    );
+}
+
 /// `user set` grants the group coach permission (carnet#643) and sets the
 /// admin role (carnet#1575) beside the tier, and refuses to run with no field
 /// or with a value that is not a bool.

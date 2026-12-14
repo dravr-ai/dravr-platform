@@ -101,6 +101,8 @@
 //! - `GET`/`PUT /api/me/reactions` — which of the athlete's workouts the
 //!   agent reacts to when one syncs: every activity, key sessions only (the
 //!   default) or off, chosen in Settings (carnet#2022).
+//! - `GET /api/me/cohort` — the cohort the athlete is in, the last day it
+//!   holds and whether it holds now, for Home's alpha banner (see [`cohort`]).
 //! - `GET /api/me/physiology?locale=xx` — the athlete's own anchors per sport
 //!   family, each with its range, source and date, worded as the envelope
 //!   notice words an anchor.
@@ -112,6 +114,8 @@
 
 pub mod activity_view;
 pub mod calendar;
+/// The cohort the athlete is in, as Home's alpha banner reads it.
+pub mod cohort;
 /// The athlete's Home preferences: what Home offers or holds back.
 pub mod home_preferences;
 /// The athlete's own anchors per sport family, as Settings shows and sets
@@ -583,6 +587,7 @@ pub fn athlete_home_routes() -> Router<Arc<ServerContext>> {
             "/api/me/reactions",
             get(reactions::get_reactions).put(reactions::put_reactions),
         )
+        .route("/api/me/cohort", get(cohort::get_cohort))
         .route("/api/me/physiology", get(physiology::get_physiology));
     // The edit saves through the physiology writer, which `tools-config`
     // builds: without it the route does not exist and the read still serves.

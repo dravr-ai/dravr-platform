@@ -119,9 +119,11 @@ impl UserApprovalNotifier for ApprovalNotifier {
         };
         let accept_url = invitation.url(frontend_url);
         // A coach-seat invitation says the seat is ready; its link is the same
-        // single-use accept link, locked to the same address.
+        // single-use accept link, locked to the same address. An alpha
+        // invitation reads as an account's: its cohort is granted on
+        // redemption.
         let sent = match invitation.kind {
-            InvitationKind::Account => {
+            InvitationKind::Account | InvitationKind::Alpha => {
                 svc.send_invitation(&invitation.email, &accept_url, INVITATION_TTL_DAYS)
                     .await
             }

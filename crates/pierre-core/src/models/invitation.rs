@@ -1,5 +1,5 @@
 // ABOUTME: Pre-approved emails and mailed invitations — the two ways an admin lets an address in before it has an account
-// ABOUTME: InvitationKind says what redeeming an invitation gives besides the account (a coach seat, carnet#1524)
+// ABOUTME: InvitationKind says what redeeming an invitation gives besides the account (a coach seat, carnet#1524; the alpha cohort, carnet#2026)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -65,6 +65,9 @@ pub enum InvitationKind {
     /// admin decision ADR-018 asks for, taken before sign-up rather
     /// than after a request.
     CoachSeat,
+    /// An account in the alpha cohort (carnet#2026), through the cohort's
+    /// default end date from admin configuration, granted by the inviter.
+    Alpha,
 }
 
 impl InvitationKind {
@@ -74,6 +77,7 @@ impl InvitationKind {
         match self {
             Self::Account => None,
             Self::CoachSeat => Some("coach_seat"),
+            Self::Alpha => Some("alpha"),
         }
     }
 
@@ -86,6 +90,7 @@ impl InvitationKind {
         match raw {
             None => Ok(Self::Account),
             Some("coach_seat") => Ok(Self::CoachSeat),
+            Some("alpha") => Ok(Self::Alpha),
             Some(other) => Err(AppError::database(format!(
                 "user_invitations kind holds an unknown value: {other}"
             ))),
@@ -98,6 +103,7 @@ impl InvitationKind {
         match self {
             Self::Account => "account",
             Self::CoachSeat => "coach_seat",
+            Self::Alpha => "alpha",
         }
     }
 }

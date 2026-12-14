@@ -59,11 +59,19 @@ pub enum SystemJob {
     /// comes at a different hour in each athlete's zone, it keeps the coach's
     /// plan on the proposals their silence decided.
     CoachDefault,
+    /// The alpha testers' reminders, 14 days before their access and the
+    /// founding offer end (carnet#2026).
+    CohortReminder,
 }
 
 impl SystemJob {
     /// Every system job.
-    pub const ALL: [Self; 3] = [Self::PersonaDigest, Self::SessionSync, Self::CoachDefault];
+    pub const ALL: [Self; 4] = [
+        Self::PersonaDigest,
+        Self::SessionSync,
+        Self::CoachDefault,
+        Self::CohortReminder,
+    ];
 
     /// The job's name in task names and logs.
     #[must_use]
@@ -72,14 +80,19 @@ impl SystemJob {
             Self::PersonaDigest => "persona_digest",
             Self::SessionSync => "session_sync",
             Self::CoachDefault => "coach_default",
+            Self::CohortReminder => "cohort_reminder",
         }
     }
 
-    /// The UTC hour the job runs at, every day. 11:00 UTC is 06:00–07:00 in
-    /// Québec, so the pilot's athletes are never woken by it.
+    /// The UTC hour the job runs at, every day.
+    ///
+    /// 11:00 UTC is 06:00–07:00 in Québec, so the pilot's athletes are never
+    /// woken by the digest. The cohort reminder pushes a phone, so it waits
+    /// for 16:00 UTC: late morning in Québec, afternoon in Europe.
     const fn utc_hour(self) -> u32 {
         match self {
             Self::PersonaDigest => 11,
+            Self::CohortReminder => 16,
             // Hourly jobs run on the hour; see [`Self::is_hourly`].
             Self::SessionSync | Self::CoachDefault => 0,
         }
@@ -372,6 +385,28 @@ mod tests {
             at("2026-11-26T11:00:00Z")?,
             "bug: the run after today's is not tomorrow's"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_cohort_reminder_runs_once_a_day_at_sixteen_utc() -> TestResult {
+        let job = SystemJob::CohortReminder;
+        assert_eq!(
+            job.current_or_next(at("2026-11-25T09:00:00Z")?),
+            at("2026-11-25T16:00:00Z")?,
+            "bug: before 16:00 UTC the day's reminder run is not the next one"
+        );
+        assert_eq!(
+            job.next_after(at("2026-11-25T16:00:00Z")?),
+            at("2026-11-26T16:00:00Z")?,
+            "bug: the reminder run after today's is not tomorrow's"
+        );
+        assert_eq!(
+            job.catch_up(),
+            SystemJob::WINDOW,
+            "bug: a missed daily reminder run is not caught inside its window"
+        );
+        assert_eq!(job.as_str(), "cohort_reminder");
         Ok(())
     }
 

@@ -31,7 +31,7 @@ use pierre_core::models::{
     MonthlyLimitOverride, TenantId, User, WindowUsage, DIRECT_TOOL_CALL_TYPE,
     TURN_SUMMARY_CALL_TYPE,
 };
-use pierre_core::models::{TurnOrigin, UsageAttribution};
+use pierre_core::models::{TurnOrigin, UsageAttribution, UsageOrigin};
 use pierre_database::repositories::UserRateLimitOverride;
 use pierre_database::RepositoryRegistry;
 use pierre_test_support::db::{create_concurrent_test_db, create_test_db};
@@ -942,5 +942,78 @@ async fn concurrent_admits_under_one_grant_never_pass_its_limit() {
         recorded.count, LIMIT,
         "bug: the grant's window holds {} admitted rows under a limit of {LIMIT}",
         recorded.count
+    );
+}
+
+/// A user's month-to-date cost counts the calls they asked for, whoever's
+/// seat pays, from the instant given (carnet#2026): another user's calls,
+/// calls on the user's own key, the platform's own posts, background work and
+/// calls before the instant stay out.
+#[tokio::test]
+async fn a_users_requested_cost_counts_their_own_platform_paid_asks_since_the_instant() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let repo = &repos.llm_usage;
+    let tenant = TenantId::generate().to_string();
+    let athlete = Uuid::new_v4();
+    let coach = Uuid::new_v4();
+    let someone_else = Uuid::new_v4();
+    let before = Timestamp::now() - Elapsed::hours(1);
+
+    assert_eq!(
+        repo.sum_requested_cost_since(athlete, before)
+            .await
+            .unwrap(),
+        0.0,
+        "a user with no call has cost nothing"
+    );
+
+    let asked = |payer: Uuid, byo_key: bool| {
+        UsageAttribution::for_turn(TurnOrigin::Athlete, Some(payer), byo_key)
+    };
+    let of_origin = |origin: UsageOrigin| UsageAttribution {
+        origin,
+        purpose: None,
+        payer_user_id: Some(athlete),
+        byo_key: false,
+    };
+    for (cost_usd, made_by, attribution) in [
+        (1.25, athlete, asked(athlete, false)),
+        (0.5, athlete, asked(coach, false)),
+        (0.25, athlete, of_origin(UsageOrigin::Coach)),
+        (7.0, athlete, asked(athlete, true)),
+        (3.0, athlete, of_origin(UsageOrigin::Platform)),
+        (5.0, athlete, of_origin(UsageOrigin::Background)),
+        (11.0, someone_else, asked(athlete, false)),
+    ] {
+        let user = made_by.to_string();
+        repo.insert_llm_usage(&InsertLlmUsage {
+            cost_usd,
+            attribution,
+            ..llm_call(
+                &tenant,
+                &user,
+                ConversationTurnId::from_uuid(Uuid::new_v4()),
+                1,
+            )
+        })
+        .await
+        .unwrap();
+    }
+
+    let cost = repo
+        .sum_requested_cost_since(athlete, before)
+        .await
+        .unwrap();
+    assert!(
+        (cost - 2.0).abs() < 1e-9,
+        "bug: not exactly the athlete's three platform-paid asks, the one a coach's seat pays included: {cost}"
+    );
+    assert_eq!(
+        repo.sum_requested_cost_since(athlete, Timestamp::now() + Elapsed::hours(1))
+            .await
+            .unwrap(),
+        0.0,
+        "a call before the instant does not count"
     );
 }

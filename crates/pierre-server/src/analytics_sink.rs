@@ -8,9 +8,13 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use dravr_contremaitre::schemas::NOTIFY_EVENTS_YAML;
+use dravr_tronc::dates::Timestamp;
 use dravr_tronc::notify::{AnalyticsCapture, AnalyticsProvider, NotifyEnricher};
+use pierre_core::models::last_day_of;
 use pierre_services::admin_mail::console_users_url;
-use pierre_services::analytics::{hash_id, is_consented, resolve_user_email, EventTier};
+use pierre_services::analytics::{
+    hash_id, is_consented, resolve_user_cohort, resolve_user_email, EventTier, PersonCohort,
+};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use tracing::error;
@@ -138,14 +142,13 @@ impl AnalyticsProvider for PierreAnalyticsProvider {
 
         let mut properties = build_properties(fields, tier, raw_tenant);
 
-        // Attach the user's email as a PostHog person property ($set) — the
-        // idiomatic way to make a person profile identifiable — but only for
-        // consented product-tier events. Operational events key on the hashed
-        // tenant and are PII-free by design, so they never carry email.
+        // Attach the user's email and cohort as PostHog person properties
+        // ($set) — the idiomatic way to make a person profile identifiable
+        // and segmentable — but only for consented product-tier events.
+        // Operational events key on the hashed tenant and are PII-free by
+        // design, so they never carry either.
         if tier == EventTier::Product {
-            if let Some(email) = fields.get("user_email") {
-                set_person_email(&mut properties, email);
-            }
+            set_person_properties(&mut properties, person_properties(fields, Timestamp::now()));
         }
 
         Some(AnalyticsCapture {
@@ -155,20 +158,31 @@ impl AnalyticsProvider for PierreAnalyticsProvider {
     }
 }
 
-/// Set `email` as a `PostHog` person property under the reserved `$set` key,
-/// creating the `$set` object when absent. No-op if `properties` is not a JSON
-/// object (it always is, from [`build_properties`]).
+/// Merge `person` into the `PostHog` person properties under `$set`.
+///
+/// The reserved `$set` object is created when absent. No-op when `person` is
+/// empty, or if `properties` is not a JSON object (it always is, from
+/// [`build_properties`]).
 ///
 /// ```
-/// use pierre_mcp_server::analytics_sink::set_person_email;
-/// use serde_json::json;
+/// use pierre_mcp_server::analytics_sink::set_person_properties;
+/// use serde_json::{json, Map, Value};
 ///
 /// let mut props = json!({ "tier": "product" });
-/// set_person_email(&mut props, "jane@acme.com");
+/// let mut person = Map::new();
+/// person.insert("email".to_owned(), Value::from("jane@acme.com"));
+/// set_person_properties(&mut props, person);
 /// assert_eq!(props["$set"]["email"], "jane@acme.com");
 /// assert_eq!(props["tier"], "product"); // existing properties untouched
+///
+/// let mut bare = json!({ "tier": "product" });
+/// set_person_properties(&mut bare, Map::new());
+/// assert_eq!(bare, json!({ "tier": "product" })); // nothing to set, no `$set`
 /// ```
-pub fn set_person_email(properties: &mut Value, email: &str) {
+pub fn set_person_properties(properties: &mut Value, person: Map<String, Value>) {
+    if person.is_empty() {
+        return;
+    }
     let Value::Object(map) = properties else {
         return;
     };
@@ -176,8 +190,44 @@ pub fn set_person_email(properties: &mut Value, email: &str) {
         .entry("$set")
         .or_insert_with(|| Value::Object(Map::new()));
     if let Value::Object(set_map) = set {
-        set_map.insert("email".to_owned(), Value::String(email.to_owned()));
+        set_map.extend(person);
     }
+}
+
+/// The person properties a product event sets at `now`: the enricher's
+/// `user_email` as `email`, and the cohort cached for its `user_id`.
+fn person_properties(fields: &HashMap<String, String>, now: Timestamp) -> Map<String, Value> {
+    let mut person = Map::new();
+    if let Some(email) = fields.get("user_email") {
+        person.insert("email".to_owned(), Value::String(email.clone()));
+    }
+    if let Some(cohort) = fields.get("user_id").and_then(|id| resolve_user_cohort(id)) {
+        person.extend(cohort_person_properties(cohort, now));
+    }
+    person
+}
+
+/// The person properties a cohort membership sets at `now` (carnet#2026):
+/// `cohort` names it, `cohort_until` is the last day it holds in the
+/// cohort's own zone (`null` for no end), and `cohort_active` says whether it
+/// holds at `now`. An ended membership keeps its `cohort`, so retention by
+/// cohort stays readable after the window closes.
+fn cohort_person_properties(cohort: PersonCohort, now: Timestamp) -> Map<String, Value> {
+    let until = cohort
+        .until_at
+        .and_then(|until| last_day_of(until).ok())
+        .map_or(Value::Null, |day| Value::String(day.to_string()));
+    let mut person = Map::new();
+    person.insert(
+        "cohort".to_owned(),
+        Value::String(cohort.cohort.label().to_owned()),
+    );
+    person.insert("cohort_until".to_owned(), until);
+    person.insert(
+        "cohort_active".to_owned(),
+        Value::Bool(cohort.is_active_at(now)),
+    );
+    person
 }
 
 /// Build the `PostHog` property bag: every event field except identity, message,
@@ -329,5 +379,93 @@ fn event_emoji(event: &str) -> &'static str {
         "messaging" => "📨",
         "oauth" => "🔗",
         _ => "🔔",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pierre_core::models::{UserCohort, UserCohortGrant};
+    use pierre_services::analytics::cache_user_cohorts;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    use super::*;
+
+    fn at(text: &str) -> Timestamp {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn an_alpha_person_carries_its_cohort_last_day_and_activity() {
+        // Through 2027-01-31 in Montreal: stored as the start of 02-01 there.
+        let alpha = PersonCohort {
+            cohort: UserCohort::Alpha,
+            until_at: Some(at("2027-02-01T05:00:00Z")),
+        };
+        let during = cohort_person_properties(alpha, at("2027-01-31T23:00:00Z"));
+        assert_eq!(
+            Value::Object(during),
+            json!({ "cohort": "alpha", "cohort_until": "2027-01-31", "cohort_active": true })
+        );
+        // After the window, the person keeps the cohort and is no longer active.
+        let after = cohort_person_properties(alpha, at("2027-02-01T05:00:00Z"));
+        assert_eq!(
+            Value::Object(after),
+            json!({ "cohort": "alpha", "cohort_until": "2027-01-31", "cohort_active": false })
+        );
+    }
+
+    #[test]
+    fn a_staff_person_has_no_end_and_stays_active() {
+        let staff = PersonCohort {
+            cohort: UserCohort::Staff,
+            until_at: None,
+        };
+        let props = cohort_person_properties(staff, at("2030-01-01T00:00:00Z"));
+        assert_eq!(
+            Value::Object(props),
+            json!({ "cohort": "staff", "cohort_until": null, "cohort_active": true })
+        );
+    }
+
+    #[test]
+    fn a_product_event_sets_the_email_and_cached_cohort_on_the_person() {
+        let user = format!("person-{}", Uuid::new_v4());
+        cache_user_cohorts(
+            &user,
+            &[UserCohortGrant {
+                user_id: Uuid::new_v4(),
+                cohort: UserCohort::Alpha,
+                granted_at: at("2026-12-01T00:00:00Z"),
+                until_at: Some(at("2027-02-01T05:00:00Z")),
+                granted_by: None,
+                note: None,
+            }],
+        );
+        // The enricher has put the email on the event by the time it is captured.
+        let fields = HashMap::from([
+            ("user_id".to_owned(), user),
+            ("user_email".to_owned(), "frank@acme.com".to_owned()),
+        ]);
+        let person = person_properties(&fields, at("2027-01-15T12:00:00Z"));
+        assert_eq!(
+            Value::Object(person),
+            json!({
+                "email": "frank@acme.com",
+                "cohort": "alpha",
+                "cohort_until": "2027-01-31",
+                "cohort_active": true
+            })
+        );
+
+        // A user in no cohort sets only the email.
+        let other = HashMap::from([
+            ("user_id".to_owned(), format!("person-{}", Uuid::new_v4())),
+            ("user_email".to_owned(), "gina@acme.com".to_owned()),
+        ]);
+        assert_eq!(
+            Value::Object(person_properties(&other, at("2027-01-15T12:00:00Z"))),
+            json!({ "email": "gina@acme.com" })
+        );
     }
 }

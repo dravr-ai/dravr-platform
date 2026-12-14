@@ -67,7 +67,7 @@ use pierre_groups::GroupService;
 use pierre_middleware::provider_link_token::NonceStore;
 use pierre_middleware::McpAuthMiddleware;
 use pierre_providers::ProviderRegistry;
-use pierre_runtime_context::DataContext;
+use pierre_runtime_context::{AdminConfigLookup, DataContext};
 use pierre_services::originals_bundle::OriginalsBundleService;
 use pierre_services::passkey_enrolment::PasskeyEnrolment;
 #[cfg(feature = "health-sync")]
@@ -335,6 +335,11 @@ pub struct AuthRoutesContext {
     /// way back to the chat (carnet#2061). `None` where messaging is compiled
     /// out, and the page offers no button.
     pub chat_return: Option<Arc<dyn chat_return::ChatReturn>>,
+    /// The runtime admin configuration, which an alpha invitation reads its
+    /// cohort's default end date from when it is redeemed (carnet#2026);
+    /// `None` takes the compiled default, as a server without the service
+    /// does.
+    pub admin_config: Option<Arc<dyn AdminConfigLookup>>,
 }
 
 impl fmt::Debug for AuthRoutesContext {
@@ -371,6 +376,7 @@ impl fmt::Debug for AuthRoutesContext {
         debug.field("connect_follow_ups", &self.connect_follow_ups);
         debug.field("coach_access_probes", &self.coach_access_probes);
         debug.field("chat_return", &self.chat_return);
+        debug.field("admin_config", &self.admin_config.is_some());
         debug.finish_non_exhaustive()
     }
 }
@@ -396,6 +402,7 @@ impl AuthRoutesContext {
         .with_pending_signup_mail(self.email_service.as_ref().map(|email| {
             PendingSignupMail::new(Arc::clone(email), self.config.frontend_url.as_deref())
         }))
+        .with_admin_config(self.admin_config.clone())
     }
 }
 

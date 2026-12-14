@@ -10,6 +10,7 @@ import type {
   AdminTokensResponse,
   Agent,
   ClaimVerdict,
+  CohortName,
   CreateAdminTokenResponse,
   DispositionReason,
   KnownFeatureFlag,
@@ -116,6 +117,21 @@ export interface SignupCodeListing {
   live: boolean;
   created_at: string;
   redeemed_by: SignupCodeRedeemer[];
+  /// The cohort redeeming it puts the account in (carnet#2026); `null` for
+  /// none and for every coach's code
+  cohort: SignupCodeCohort | null;
+  /// The last day that membership holds, `YYYY-MM-DD` in Montreal, as the
+  /// server reads it back from the stored end; `null` for no cohort or no end
+  cohort_last_day: string | null;
+}
+
+/// The cohort an admin's code grants, its end decided when it was minted.
+export interface SignupCodeCohort {
+  name: CohortName;
+  /// The first instant the membership no longer holds (RFC 3339), the start
+  /// of the day after its last one in Montreal; `null` for no end. Show the
+  /// listing's `cohort_last_day`, never this instant formatted.
+  until_at: string | null;
 }
 
 /// What an admin asks for when minting a code; an absent field is unlimited or never.
@@ -127,6 +143,11 @@ export interface MintSignupCodeRequest {
   max_uses?: number;
   /// 1-365
   expires_in_days?: number;
+  /// The cohort redeeming it puts the account in; super-admin only
+  cohort?: CohortName;
+  /// The membership's last day, `YYYY-MM-DD` read in Montreal, or `none` for
+  /// no end; absent takes the cohort's default end. Only with `cohort`.
+  until?: string;
 }
 
 /// The React Query key for the signup-code listing. Web-only, like the
@@ -138,6 +159,9 @@ export const SIGNUP_CODES_QUERY_KEY = ['admin-signup-codes'] as const;
 export interface MintedSignupCode {
   message: string;
   code: string;
+  /// The last day the cohort it grants holds (`YYYY-MM-DD`); `null` when it
+  /// grants none or the membership has no end
+  cohortLastDay: string | null;
 }
 
 /// How many of the listed accounts reached each activation milestone.
@@ -499,7 +523,11 @@ export const adminApi = {
 
   async mintSignupCode(request: MintSignupCodeRequest): Promise<MintedSignupCode> {
     const response = await axios.post('/api/admin/signup-codes', request);
-    return { message: response.data.message, code: response.data.data?.code };
+    return {
+      message: response.data.message,
+      code: response.data.data?.code,
+      cohortLastDay: response.data.data?.cohort_last_day ?? null,
+    };
   },
 
   /** Withdraw a code; the accounts it already approved stay approved. */

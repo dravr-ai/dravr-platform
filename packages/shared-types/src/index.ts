@@ -559,6 +559,10 @@ export { parsePreferredCalendar } from './preferred-calendar.js';
 export type { UnitPreferences, UnitSystem } from './units.js';
 export { parseUnitPreferences } from './units.js';
 
+// The athlete's own cohort, as Home's alpha banner reads it (carnet#2026)
+export type { CohortName, OwnCohort } from './cohort.js';
+export { COHORT_NAMES, alphaBannerUntil, parseOwnCohort } from './cohort.js';
+
 // The athlete's workout preferences: whether Dravr credits itself in the workouts it writes, on unless turned off (carnet#2019)
 export type { WorkoutPreferences, WorkoutPreferencesUpdate } from './workout-preferences.js';
 export { DEFAULT_WORKOUT_PREFERENCES, parseWorkoutPreferences } from './workout-preferences.js';

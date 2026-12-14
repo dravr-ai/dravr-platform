@@ -730,6 +730,7 @@ export TOKIO_THREAD_NAME="pierre-worker"
 # the tier matrix in pierre-core (TierQuotaConfig); change a user's tier to
 # move them.
 
-# Full quota bypass for named users — emergency on-call hatch, not a tuning
-# knob. Comma-separated user UUIDs; listed users skip every quota check.
-# export QUOTA_BYPASS_USER_IDS=""
+# No environment variable exempts a user from the caps. The staff cohort
+# (pierre-cli user cohort set <user> staff) lifts every cap, on chat and /mcp.
+# An alpha membership lifts only the reply and message caps, under the
+# fair-use ceiling (admin config fair_use.monthly_cost_ceiling_usd).

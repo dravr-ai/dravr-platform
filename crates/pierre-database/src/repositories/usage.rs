@@ -291,6 +291,16 @@ pub trait LlmUsageRepository: Send + Sync {
         above_prompt_tokens: i64,
     ) -> AppResult<Vec<LlmUsagePromptBand>>;
 
+    /// What the calls `user_id` asked for at or after `since` cost the
+    /// platform, in US dollars (carnet#2026): the user's own rows of athlete
+    /// or coach origin, whoever's seat pays for them, leaving out calls that
+    /// ran on the user's or tenant's own provider key, which the platform did
+    /// not pay for, and the platform's own posts and background work. Zero
+    /// when there are none. The fair-use ceiling of the alpha cohort reads it
+    /// with `since` at the start of the UTC month, the month
+    /// `llm_usage_monthly_cost` groups by.
+    async fn sum_requested_cost_since(&self, user_id: Uuid, since: Timestamp) -> AppResult<f64>;
+
     /// Fetch every LLM usage record attributed to the given conversation
     /// turn, ordered by `created_at` ascending.
     ///

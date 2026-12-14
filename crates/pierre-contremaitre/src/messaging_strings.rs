@@ -1066,6 +1066,12 @@ pub const KEY_PLATFORM_POST_ANNOUNCEMENT_WORKOUT_CREDIT: &str =
 /// to their athletes' calendars (carnet#2019). No placeholders.
 pub const KEY_HUMAN_COACH_ANNOUNCEMENT_WORKOUT_CREDIT: &str =
     "humanCoach.announcement.workoutCredit";
+/// Key: the reminder, 14 days ahead, that an athlete's alpha access ends.
+/// `{0}`: its last day, written out (carnet#2026).
+pub const KEY_PLATFORM_POST_COHORT_ENDING: &str = "platform_post.cohort.ending";
+/// Key: the reminder, 14 days ahead, that the founding offer for alpha
+/// testers ends. `{0}`: its last day, written out (carnet#2026).
+pub const KEY_PLATFORM_POST_COHORT_WINDOW_ENDING: &str = "platform_post.cohort.window_ending";
 
 /// Key: the days phrase of a routine that fires every day. No placeholders.
 pub const KEY_ROUTINES_DAYS_EVERY_DAY: &str = "routines.days.every_day";

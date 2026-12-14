@@ -10,6 +10,7 @@ import {
   parseHomePreferences,
   parsePhysiologyResponse,
   parseUnitPreferences,
+  parseOwnCohort,
   parseWorkoutPreferences,
   parseReactionPreferences,
   parsePreferredCalendar,
@@ -36,6 +37,7 @@ import {
   type SportAnchorName,
   type SportFamily,
   type UnitPreferences,
+  type OwnCohort,
   type WorkoutPreferences,
   type WorkoutPreferencesUpdate,
   type ReactionChoice,
@@ -305,6 +307,16 @@ export function createAthleteApi(axios: AxiosInstance) {
     async updateUnitPreferences(units: UnitSystem): Promise<UnitPreferences> {
       const response = await axios.put<unknown>(ENDPOINTS.ATHLETE.UNITS, { units });
       return requireShape(parseUnitPreferences(response.data), ENDPOINTS.ATHLETE.UNITS);
+    },
+
+    /**
+     * The cohort the athlete is in, the last day it holds and whether it
+     * holds now: Home's alpha banner reads it. An account in no cohort reads
+     * `cohort: null`.
+     */
+    async getOwnCohort(): Promise<OwnCohort> {
+      const response = await axios.get<unknown>(ENDPOINTS.ATHLETE.COHORT);
+      return requireShape(parseOwnCohort(response.data), ENDPOINTS.ATHLETE.COHORT);
     },
 
     /**

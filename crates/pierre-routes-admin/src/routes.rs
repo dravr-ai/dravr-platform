@@ -27,11 +27,11 @@ use crate::auth::middleware::admin_auth_middleware;
 use crate::context::AdminApiContext;
 use crate::handlers::contremaitre_admin;
 use crate::handlers::{
-    admin_rate_limit_override, admin_scope, api_keys, audit_trail, barrage, claim_verdicts,
-    coach_access, coach_seat_invitations, connect_order, deletion_ledger, device_auth, device_web,
-    engagement, feature_flags, guardian_config, harness_config, health, memory_worker, new_users,
-    pre_approved_emails, provider_clone, provider_data, settings, signup_codes, strava_pool,
-    tokens, user_removal, user_role, users, website,
+    admin_rate_limit_override, admin_scope, alpha_invitations, api_keys, audit_trail, barrage,
+    claim_verdicts, coach_access, coach_seat_invitations, cohorts, connect_order, deletion_ledger,
+    device_auth, device_web, engagement, feature_flags, guardian_config, harness_config, health,
+    memory_worker, new_users, pre_approved_emails, provider_clone, provider_data, settings,
+    signup_codes, strava_pool, tokens, user_removal, user_role, users, website,
 };
 
 /// Admin routes implementation (Axum).
@@ -290,7 +290,7 @@ impl AdminRoutes {
     }
 
     /// User management `pierre-cli` drives with its admin token: the audit
-    /// trail, tier, roster and role, the standing pre-approval allow-list and
+    /// trail, tier, roster, cohorts and role, the standing pre-approval allow-list and
     /// sign-up codes. [`Self::console_user_routes`] mounts the shared handlers
     /// for the console; the paths are spelled out on both so every route stays
     /// a string literal the route scanners can read.
@@ -310,6 +310,19 @@ impl AdminRoutes {
             .route(
                 "/admin/users/{user_id}/manages-roster",
                 post(users::handle_set_user_manages_roster),
+            )
+            // Cohort membership (carnet#2026), for `pierre-cli user cohort`.
+            // Super-admin only inside each handler, whichever surface reaches it.
+            .route(
+                "/admin/users/{user_id}/cohorts/{cohort}",
+                post(cohorts::handle_set_user_cohort).delete(cohorts::handle_unset_user_cohort),
+            )
+            .route("/admin/cohorts/{cohort}", get(cohorts::handle_list_cohort))
+            // Launch-day backfill of a cohort by activity segment, for
+            // `pierre-cli user cohort backfill`. Super-admin only inside.
+            .route(
+                "/admin/cohorts/{cohort}/backfill",
+                post(cohorts::handle_backfill_cohort),
             )
             // Make an account an admin or a user again (carnet#1575): a
             // super-admin token that acts as an admin, inside the handler. The
@@ -402,6 +415,22 @@ impl AdminRoutes {
             .route(
                 "/api/admin/users/{user_id}/manages-roster",
                 post(users::handle_set_user_manages_roster),
+            )
+            // Cohort membership (carnet#2026). Super-admin only inside each
+            // handler, whichever surface reaches it.
+            .route(
+                "/api/admin/users/{user_id}/cohorts/{cohort}",
+                post(cohorts::handle_set_user_cohort).delete(cohorts::handle_unset_user_cohort),
+            )
+            .route(
+                "/api/admin/cohorts/{cohort}",
+                get(cohorts::handle_list_cohort),
+            )
+            // Alpha invitations (carnet#2026): the cohort granted before
+            // sign-up. Super-admin only inside the handler.
+            .route(
+                "/api/admin/alpha-invitations",
+                post(alpha_invitations::handle_issue_alpha_invitation),
             )
             // The coach-access queue (carnet#738). Super-admin only inside
             // each handler, whichever surface reaches it.

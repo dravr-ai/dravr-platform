@@ -1,0 +1,326 @@
+// ABOUTME: The default end date of each user cohort, the alpha fair-use ceiling and the launch window's end (carnet#2026)
+// ABOUTME: Registers the keys and owns their grammar — a YYYY-MM-DD date or "none" — so the write path and the resolver read one rule
+
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+//! The default end date of a cohort membership as admin configuration
+//! (carnet#2026).
+//!
+//! `cohort.alpha.default_until`: the last day an alpha membership holds when
+//! the admin who grants it names no end, read in Montreal (see
+//! `pierre_core::models::until_from_date`). Every designation path takes it
+//! from here: the admin API and `pierre-cli user cohort set`, an alpha
+//! invitation and a signup code minted for the cohort. Set with
+//! `pierre-cli config set`, read system-wide only: a tenant or user row is
+//! never read.
+//!
+//! The value is text: a `YYYY-MM-DD` date, or [`NO_END`] for a membership with
+//! no end. Default [`DEFAULT_ALPHA_UNTIL`], the end of the alpha window the
+//! 2026-12-06 price card settled. `cohort.staff.default_until` defaults to
+//! [`NO_END`]: a staff account stays staff until an admin removes it.
+//!
+//! [`FAIR_USE_CEILING_KEY`] (`fair_use.monthly_cost_ceiling_usd`): the
+//! month-to-date LLM cost, in US dollars, under which an active alpha
+//! membership lifts the reply caps. Above it the account's tier caps apply
+//! again. Default [`DEFAULT_FAIR_USE_CEILING_USD`], the "about US$30 a month"
+//! of the 2026-12-06 price card §7. Staff lifts every cap and reads no
+//! ceiling. Grouped under the cohort category, since only a cohort reads it.
+//!
+//! [`BILLING_WINDOW_END_KEY`] (`billing_launch.window_end`): the last day of
+//! the billing launch window, read in Montreal, the day the founding offer for
+//! alpha testers ends. Every alpha member is reminded in their agent thread 14
+//! days before it. Default [`DEFAULT_BILLING_WINDOW_END`]. A date only: the
+//! window always ends. Grouped under the cohort category, since only the
+//! alpha reminder reads it.
+
+use std::collections::HashMap;
+use std::hash::BuildHasher;
+
+use dravr_tronc::dates::CivilDate;
+use pierre_core::models::UserCohort;
+
+use crate::admin_definitions::ParameterDefinition;
+use crate::admin_types::{ConfigDataType, ParameterRange};
+
+/// Catalog category the parameters are grouped under.
+pub const CATEGORY: &str = "cohort";
+
+/// The alpha cohort's default end date.
+pub const ALPHA_DEFAULT_UNTIL_KEY: &str = "cohort.alpha.default_until";
+
+/// The alpha cohort's end date while the parameter is unset.
+pub const DEFAULT_ALPHA_UNTIL: &str = "2027-01-31";
+
+/// The staff cohort's default end date.
+pub const STAFF_DEFAULT_UNTIL_KEY: &str = "cohort.staff.default_until";
+
+/// The value that names a membership with no end date.
+pub const NO_END: &str = "none";
+
+/// The month-to-date LLM cost, in US dollars, under which an active alpha
+/// membership lifts the reply caps.
+pub const FAIR_USE_CEILING_KEY: &str = "fair_use.monthly_cost_ceiling_usd";
+
+/// The fair-use ceiling while the parameter is unset, in US dollars.
+pub const DEFAULT_FAIR_USE_CEILING_USD: f64 = 30.0;
+
+/// The largest ceiling an admin may set, in US dollars.
+const MAX_FAIR_USE_CEILING_USD: f64 = 10_000.0;
+
+/// The last day of the billing launch window, when the founding offer ends.
+pub const BILLING_WINDOW_END_KEY: &str = "billing_launch.window_end";
+
+/// The launch window's last day while the parameter is unset.
+pub const DEFAULT_BILLING_WINDOW_END: &str = "2027-03-31";
+
+/// The parameter holding `cohort`'s default end date.
+#[must_use]
+pub const fn default_until_key(cohort: UserCohort) -> &'static str {
+    match cohort {
+        UserCohort::Alpha => ALPHA_DEFAULT_UNTIL_KEY,
+        UserCohort::Staff => STAFF_DEFAULT_UNTIL_KEY,
+    }
+}
+
+/// `cohort`'s default end date while its parameter is unset, as the parameter
+/// would hold it.
+#[must_use]
+pub const fn compiled_default_until(cohort: UserCohort) -> &'static str {
+    match cohort {
+        UserCohort::Alpha => DEFAULT_ALPHA_UNTIL,
+        UserCohort::Staff => NO_END,
+    }
+}
+
+/// Read an end date as an admin writes one: [`NO_END`] (any case) for no end,
+/// otherwise a `YYYY-MM-DD` date, the last day the membership holds.
+///
+/// # Errors
+///
+/// Returns a sentence naming the two accepted forms when the text is neither.
+pub fn parse_until(text: &str) -> Result<Option<CivilDate>, String> {
+    let trimmed = text.trim();
+    if trimmed.eq_ignore_ascii_case(NO_END) {
+        return Ok(None);
+    }
+    trimmed.parse::<CivilDate>().map(Some).map_err(|e| {
+        format!("'{text}' is not an end date: write YYYY-MM-DD, or {NO_END} for no end ({e})")
+    })
+}
+
+/// Read the launch window's last day as an admin writes it: a `YYYY-MM-DD`
+/// date. Unlike a cohort's end, the window always ends, so `none` is refused.
+///
+/// # Errors
+///
+/// Returns a sentence naming the accepted form when the text is not a date.
+pub fn parse_window_end(text: &str) -> Result<CivilDate, String> {
+    text.trim().parse::<CivilDate>().map_err(|e| {
+        format!("'{text}' is not the launch window's last day: write YYYY-MM-DD ({e})")
+    })
+}
+
+/// Why `value` cannot be stored under `key` when `key` holds a cohort's end
+/// or the launch window's end; `None` otherwise.
+#[must_use]
+pub fn shape_error(key: &str, value: &serde_json::Value) -> Option<String> {
+    if key == BILLING_WINDOW_END_KEY {
+        return parse_window_end(value.as_str()?).err();
+    }
+    if !UserCohort::ALL
+        .into_iter()
+        .any(|cohort| default_until_key(cohort) == key)
+    {
+        return None;
+    }
+    let text = value.as_str()?;
+    parse_until(text).err()
+}
+
+/// Register one default end date per cohort, the alpha fair-use ceiling and
+/// the launch window's end.
+pub fn register_cohorts<S: BuildHasher>(defs: &mut HashMap<String, ParameterDefinition, S>) {
+    for cohort in UserCohort::ALL {
+        let key = default_until_key(cohort);
+        defs.insert(
+            key.to_owned(),
+            ParameterDefinition {
+                key: key.to_owned(),
+                display_name: format!("Default End of the {} Cohort", cohort.label()),
+                description: format!(
+                    "The last day a {label} membership holds when the admin who grants it names \
+                     no end: through the admin API, pierre-cli user cohort set, an invitation or a \
+                     signup code. YYYY-MM-DD, read in Montreal, or {NO_END} for no end. Changing it \
+                     moves no existing membership. Read system-wide only.",
+                    label = cohort.label()
+                ),
+                category: CATEGORY.to_owned(),
+                data_type: ConfigDataType::String,
+                default_value: serde_json::json!(compiled_default_until(cohort)),
+                valid_range: None,
+                enum_options: None,
+                units: None,
+                scientific_basis: None,
+                env: None,
+                is_runtime_configurable: true,
+                requires_restart: false,
+            },
+        );
+    }
+    defs.insert(
+        FAIR_USE_CEILING_KEY.to_owned(),
+        ParameterDefinition {
+            key: FAIR_USE_CEILING_KEY.to_owned(),
+            display_name: "Alpha Fair-Use Monthly Cost Ceiling".to_owned(),
+            description: "The month-to-date LLM cost, in US dollars, under which an active alpha \
+                          membership lifts the account's reply and message caps. Once what the \
+                          account's own requests cost this UTC month reaches it, whoever's seat \
+                          pays, the tier caps apply again until the month turns. Token and tool-call caps still apply to \
+                          alpha. Staff lifts every cap and reads no ceiling. Read system-wide \
+                          only."
+                .to_owned(),
+            category: CATEGORY.to_owned(),
+            data_type: ConfigDataType::Float,
+            default_value: serde_json::json!(DEFAULT_FAIR_USE_CEILING_USD),
+            valid_range: Some(ParameterRange {
+                min: serde_json::json!(0.0),
+                max: serde_json::json!(MAX_FAIR_USE_CEILING_USD),
+                step: Some(1.0),
+            }),
+            enum_options: None,
+            units: Some("USD/month".to_owned()),
+            scientific_basis: None,
+            env: None,
+            is_runtime_configurable: true,
+            requires_restart: false,
+        },
+    );
+    defs.insert(
+        BILLING_WINDOW_END_KEY.to_owned(),
+        ParameterDefinition {
+            key: BILLING_WINDOW_END_KEY.to_owned(),
+            display_name: "End of the Billing Launch Window".to_owned(),
+            description: "The last day of the billing launch window, YYYY-MM-DD read in \
+                          Montreal: the founding offer for alpha testers ends with it. Every \
+                          alpha member, ended memberships included, is reminded in their agent \
+                          thread 14 days before. Moving it owes each member a new reminder. \
+                          Read system-wide only."
+                .to_owned(),
+            category: CATEGORY.to_owned(),
+            data_type: ConfigDataType::String,
+            default_value: serde_json::json!(DEFAULT_BILLING_WINDOW_END),
+            valid_range: None,
+            enum_options: None,
+            units: None,
+            scientific_basis: None,
+            env: None,
+            is_runtime_configurable: true,
+            requires_restart: false,
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_date_or_none_is_an_end_and_anything_else_is_refused() {
+        assert_eq!(
+            parse_until("2027-01-31").unwrap(),
+            Some(CivilDate::from_ymd(2027, 1, 31).unwrap())
+        );
+        assert_eq!(parse_until("none").unwrap(), None);
+        assert_eq!(parse_until(" NONE ").unwrap(), None);
+        for text in ["", "never", "2027-02-30", "31/01/2027", "2027-01"] {
+            assert!(parse_until(text).is_err(), "{text:?} was accepted");
+        }
+    }
+
+    #[test]
+    fn only_a_cohort_default_has_this_shape_check() {
+        assert!(shape_error(ALPHA_DEFAULT_UNTIL_KEY, &serde_json::json!("2027-03-31")).is_none());
+        assert!(shape_error(ALPHA_DEFAULT_UNTIL_KEY, &serde_json::json!("none")).is_none());
+        assert!(shape_error(ALPHA_DEFAULT_UNTIL_KEY, &serde_json::json!("soon")).is_some());
+        assert!(shape_error("calendar.read_horizon_days", &serde_json::json!("soon")).is_none());
+    }
+
+    #[test]
+    fn the_window_end_is_a_date_and_never_none() {
+        assert_eq!(
+            parse_window_end("2027-03-31"),
+            Ok(CivilDate::from_ymd(2027, 3, 31).unwrap())
+        );
+        for text in ["none", "", "2027-02-30", "31/03/2027"] {
+            assert!(parse_window_end(text).is_err(), "{text:?} was accepted");
+        }
+        assert!(shape_error(BILLING_WINDOW_END_KEY, &serde_json::json!("2027-04-30")).is_none());
+        assert!(shape_error(BILLING_WINDOW_END_KEY, &serde_json::json!("none")).is_some());
+    }
+
+    // The compiled defaults themselves (2027-01-31, 2027-03-31, US$30) are
+    // pinned by behaviour where they act: admin_cohorts_test,
+    // cohort_reminder_test and alpha_quota_test.
+    #[test]
+    fn the_window_end_registers_its_default_under_the_cohort_category() {
+        let mut defs = HashMap::new();
+        register_cohorts(&mut defs);
+        let def = &defs[BILLING_WINDOW_END_KEY];
+        assert_eq!(
+            def.category, CATEGORY,
+            "bug: the window end is listed outside the cohort category"
+        );
+        assert_eq!(
+            def.data_type,
+            ConfigDataType::String,
+            "bug: the window end is not stored as text"
+        );
+        assert!(
+            parse_window_end(def.default_value.as_str().unwrap()).is_ok(),
+            "bug: the compiled window end is not a date"
+        );
+    }
+
+    #[test]
+    fn every_cohort_registers_a_default_that_parses() {
+        let mut defs = HashMap::new();
+        register_cohorts(&mut defs);
+        for cohort in UserCohort::ALL {
+            let def = &defs[default_until_key(cohort)];
+            let text = def.default_value.as_str().unwrap();
+            assert!(
+                parse_until(text).is_ok(),
+                "bug: {}'s compiled default is not an end date",
+                cohort.label()
+            );
+        }
+        assert_eq!(
+            parse_until(
+                defs[STAFF_DEFAULT_UNTIL_KEY]
+                    .default_value
+                    .as_str()
+                    .unwrap()
+            )
+            .unwrap(),
+            None,
+            "bug: a staff membership ends by default"
+        );
+    }
+
+    #[test]
+    fn the_fair_use_ceiling_registers_as_a_number_under_the_cohort_category() {
+        let mut defs = HashMap::new();
+        register_cohorts(&mut defs);
+        let def = &defs[FAIR_USE_CEILING_KEY];
+        assert_eq!(
+            def.category, CATEGORY,
+            "bug: the fair-use ceiling is listed outside the cohort category"
+        );
+        assert_eq!(
+            def.data_type,
+            ConfigDataType::Float,
+            "bug: the fair-use ceiling is not a number, so the quota check falls back to its default"
+        );
+    }
+}

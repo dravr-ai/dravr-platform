@@ -694,7 +694,7 @@ fn month_names(locale: &str) -> [&'static str; 12] {
 /// "18. November 2026", "18 de novembro de 2026". French for a locale the
 /// platform does not write, as the catalogue falls back.
 #[must_use]
-pub(crate) fn written_date(date: CivilDate, locale: &str) -> String {
+pub fn written_date(date: CivilDate, locale: &str) -> String {
     let month = month_names(locale)
         .get((date.month() - 1) as usize)
         .copied()

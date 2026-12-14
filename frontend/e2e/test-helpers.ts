@@ -226,6 +226,21 @@ export async function applyTestStubs(page: Page) {
       body: JSON.stringify({ rows: [], known: [] }),
     });
   });
+  // The user drawer reads each cohort's listing (carnet#2026). An empty
+  // cohort unless a spec says otherwise: unmocked, the dev server's 401 would
+  // sign the admin out mid-test.
+  await page.route('**/api/admin/cohorts/*', async (route) => {
+    const cohort = new URL(route.request().url()).pathname.split('/').pop() ?? 'alpha';
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true,
+        message: `0 member(s) of the ${cohort} cohort, 0 active`,
+        data: { cohort, members: [], total: 0, active: 0 },
+      }),
+    });
+  });
   // Every page load of an active account asks the server to join the group
   // invite it holds (carnet#1648). Nothing is held unless a spec says so: the
   // invite specs register their own answer after this one, which wins.
@@ -304,6 +319,16 @@ export async function applyTestStubs(page: Page) {
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify(GETTING_STARTED_DONE),
+    });
+  });
+  // The athlete's own cohort (carnet#2026): in none unless a spec says
+  // otherwise, so Home shows no alpha banner. Unmocked, the dev server's 401
+  // would sign the athlete out mid-test.
+  await page.route('**/api/me/cohort', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ cohort: null, until: null, active: false }),
     });
   });
   // The athlete's units (carnet#835, carnet#1044): metric until a PUT
