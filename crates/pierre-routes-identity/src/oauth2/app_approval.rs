@@ -55,7 +55,6 @@ use pierre_core::models::{
 use pierre_database::repositories::PendingStepUp;
 use pierre_middleware::extract_auth_from_headers;
 use pierre_runtime_context::{require_tenant, MiddlewareCtx};
-use pierre_services::legal_acceptance::legal_status;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::{error, info, warn};
@@ -226,9 +225,9 @@ fn refused(error: AppError) -> Response {
     no_store(error.into_response())
 }
 
-/// The `403` of an account that owes the legal acceptance: the account's
-/// state answers it, so it carries [`ACCOUNT_BLOCKED`].
-fn terms_outstanding() -> Response {
+/// The `403` of an account whose owed legal acceptance blocks it: the
+/// account's state answers it, so it carries [`ACCOUNT_BLOCKED`].
+fn terms_blocking() -> Response {
     let mut error = AppError::new(
         ErrorCode::PermissionDenied,
         "accept the Terms and the Privacy Policy in the Dravr app before approving an app's request",
@@ -818,7 +817,7 @@ async fn screen(
 }
 
 /// The account a session names, when it may approve: active, its email
-/// proven, the legal acceptance given.
+/// proven, no owed legal acceptance past its notice window.
 async fn account(context: &OAuth2Context, user_id: Uuid) -> Result<User, Box<Response>> {
     let user = context
         .users
@@ -840,11 +839,15 @@ async fn account(context: &OAuth2Context, user_id: Uuid) -> Result<User, Box<Res
     if context.accounts.awaits_email_proof(&user).await {
         return Err(refused(AppError::account_pending(AWAITS_EMAIL_PROOF)).into());
     }
-    let legal = legal_status(context.database.repositories(), user_id)
+    let legal = context
+        .database
+        .repositories()
+        .legal_acceptances
+        .legal_status(user_id)
         .await
         .map_err(refused)?;
-    if legal.outstanding {
-        return Err(terms_outstanding().into());
+    if legal.blocking {
+        return Err(terms_blocking().into());
     }
     Ok(user)
 }

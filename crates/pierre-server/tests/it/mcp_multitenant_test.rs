@@ -275,6 +275,7 @@ async fn test_authentication_middleware_integration() -> Result<()> {
         (*auth_manager).clone(),
         repos,
         jwks_manager.clone(),
+        "http://localhost:3000",
     ));
 
     // Create test user
@@ -759,6 +760,7 @@ async fn test_concurrent_authentication_operations() -> Result<()> {
         (*auth_manager).clone(),
         repos,
         jwks_manager.clone(),
+        "http://localhost:3000",
     ));
 
     // Create multiple users

@@ -26,6 +26,8 @@ import {
   PierreOAuthClientProvider,
   OAuthSessionConfig,
   PIERRE_OAUTH_SCOPE,
+  TERMS_NOT_ACCEPTED_MESSAGE,
+  TERMS_NOT_ACCEPTED_REASON,
 } from "./oauth-session-manager.js";
 import { openUrlInBrowserWithFocus } from "./browser-launcher.js";
 import { installBatchGuard, createBatchGuardMessageHandler } from "./batch-guard-transport.js";
@@ -404,6 +406,34 @@ export class PierreMcpClient {
               PierreErrorCode.AUTH_ERROR,
               "Dravr refused the configured API key - check that it is active and has not expired or been revoked",
             );
+          }
+          // Ask Dravr why, as the tool-call path does: a token that merely expired is
+          // renewed here, and an account that owes the Terms is told so rather than
+          // retried into "rejected 3 times".
+          const held = await provider.tokens();
+          if (held?.access_token) {
+            const verdict = await provider.validateAndRefreshToken(
+              held.access_token,
+              held.refresh_token,
+            );
+            if (verdict?.status === "refreshed" && attempt < maxAttempts) {
+              this.log("Stored session renewed - discovering again");
+              continue;
+            }
+            if (
+              verdict?.status === "invalid" &&
+              verdict.reason === TERMS_NOT_ACCEPTED_REASON
+            ) {
+              // Connecting again is the cure (Dravr's sign-in page asks), so the
+              // session is dropped, and the next tool call repeats why.
+              await provider.invalidateCredentials("all");
+              provider.keepRefusalNotice(TERMS_NOT_ACCEPTED_MESSAGE);
+              this.pierreClient = null;
+              throw new PierreError(
+                PierreErrorCode.AUTH_ERROR,
+                TERMS_NOT_ACCEPTED_MESSAGE,
+              );
+            }
           }
           if (attempt < maxAttempts) {
             this.log(
@@ -935,10 +965,18 @@ export class PierreMcpClient {
           // its reply names this tool, so a sign-in the budget did not outlive is
           // reported as what it is - still open, run this tool again - instead of
           // holding the call for five minutes the host stopped listening after.
+          // Why the last session was dropped, when the person must hear it: restoring
+          // or reconnecting dropped it where only the log was listening.
+          const notice = this.oauthProvider.takeRefusalNotice();
           try {
             const connectResult = await this.handleConnectToPierre(request, extra);
             if (connectResult.isError || !(await this.oauthProvider.tokens())) {
-              return connectResult;
+              return notice
+                ? {
+                    ...connectResult,
+                    content: [{ type: "text", text: notice }, ...(connectResult.content ?? [])],
+                  }
+                : connectResult;
             }
             // After successful OAuth, retry the original tool call
             this.log(`OAuth completed, retrying ${request.params.name}`);
@@ -1050,13 +1088,16 @@ export class PierreMcpClient {
               await this.oauthProvider.invalidateCredentials("all");
               this.pierreClient = null;
 
+              // An account that has not accepted Dravr's current Terms is told so:
+              // connecting again is still the cure (Dravr's sign-in page asks), but
+              // "your session has expired" would leave the person surprised by it.
+              const text =
+                validationResult.reason === TERMS_NOT_ACCEPTED_REASON
+                  ? TERMS_NOT_ACCEPTED_MESSAGE
+                  : `Your session has expired and could not be refreshed. Please use the "Connect to Dravr" tool to re-authenticate.`;
+
               return {
-                content: [
-                  {
-                    type: "text",
-                    text: `Your session has expired and could not be refreshed. Please use the "Connect to Dravr" tool to re-authenticate.`,
-                  },
-                ],
+                content: [{ type: "text", text }],
                 isError: true,
               };
             }

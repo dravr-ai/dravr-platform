@@ -11,6 +11,8 @@
     clippy::cast_possible_wrap
 )]
 
+use pierre_test_support::account::accept_current_terms;
+
 use crate::common;
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
@@ -48,6 +50,7 @@ async fn create_test_environment() -> (
         (*auth_manager).clone(),
         repos,
         jwks_manager,
+        "http://localhost:3000",
     ));
 
     // Create test user
@@ -57,6 +60,9 @@ async fn create_test_environment() -> (
         Some("Integration Test User".to_owned()),
     );
     database.repositories().users.create(&user).await.unwrap();
+    accept_current_terms(database.repositories(), user.id)
+        .await
+        .unwrap();
 
     // Generate JWT token for the user
     let jwks_manager = common::get_shared_test_jwks();

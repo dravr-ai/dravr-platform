@@ -24,6 +24,10 @@
 
 #[cfg(feature = "client-notifications")]
 mod strava_seat_reclaim_tests {
+
+    use pierre_test_support::account::accept_current_terms;
+
+    use pierre_middleware::auth::ScopedDoor;
     use secrecy::SecretString;
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
@@ -261,6 +265,7 @@ mod strava_seat_reclaim_tests {
         locale.clone_into(&mut user.locale);
         let user_id = user.id;
         repos.users.create(&user).await.unwrap();
+        accept_current_terms(repos, user.id).await.unwrap();
         let tenant_id = TenantId::generate();
         repos
             .tenants
@@ -364,6 +369,7 @@ mod strava_seat_reclaim_tests {
             None,
         );
         repos.users.create(&user).await.unwrap();
+        accept_current_terms(repos, user.id).await.unwrap();
         user.id.to_string()
     }
 
@@ -898,6 +904,7 @@ mod strava_seat_reclaim_tests {
             .authenticate_scoped_request(
                 Some(&format!("Bearer {access_token}")),
                 &resources.common.config.oauth2_server.mcp_resources(),
+                ScopedDoor::Mcp,
             )
             .await
             .unwrap();

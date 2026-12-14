@@ -610,6 +610,9 @@ pub enum AccessDeniedReason {
     AccountPending,
     /// The account is not permitted this grant.
     PermissionDenied,
+    /// The account owes the current Terms and Privacy Policy. The session is
+    /// kept, and the grant succeeds again once they are accepted.
+    LegalAcceptanceRequired,
 }
 
 /// OAuth authorization response for provider auth URLs

@@ -7,11 +7,13 @@
 use dravr_tronc::dates::Timestamp;
 use jsonwebtoken::dangerous::insecure_decode;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
+use pierre_core::models::{User, TERMS_NOT_ACCEPTED_REASON};
 use secrecy::{ExposeSecret, SecretString};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 use super::admin_grant::holds_admin;
+use super::grant_checks::{is_legal_read_failure, is_terms_not_accepted, legal_read_failed};
 use super::OAuth2AuthorizationServer;
 use crate::auth::{Claims, JwtValidationError, TokenLineage, OAUTH_ACCESS_TOKEN_LIFETIME_SECS};
 use crate::oauth2_server::authorization_details::is_agent_write_scope;
@@ -20,6 +22,7 @@ use crate::oauth2_server::models::{
     OAuth2Error, OAuth2RefreshToken, ValidateRefreshRequest, ValidateRefreshResponse,
     ValidationStatus,
 };
+use crate::user_status::Credential;
 
 impl OAuth2AuthorizationServer {
     /// Validate and optionally refresh an access token
@@ -50,38 +53,65 @@ impl OAuth2AuthorizationServer {
         }
     }
 
-    /// Handle valid token claims by checking user existence
+    /// Handle valid token claims by checking user existence, the consent the
+    /// token rides on, and the account's legal acceptance
     async fn handle_valid_token_claims(
         &self,
         claims: Claims,
     ) -> AppResult<ValidateRefreshResponse> {
-        match Uuid::parse_str(&claims.sub) {
-            // SECURITY: Global lookup — OAuth2 token validation, no tenant context
-            Ok(user_id) => match self.users.get_global(user_id).await {
-                Ok(Some(_user)) => match self.access_was_withdrawn(user_id, &claims).await {
-                    Ok(false) => Ok(ValidateRefreshResponse {
-                        status: ValidationStatus::Valid,
-                        expires_in: Some(claims.exp - Timestamp::now().epoch_seconds()),
-                        access_token: None,
-                        refresh_token: None,
-                        token_type: None,
-                        reason: None,
-                        requires_full_reauth: None,
-                        retry_after: None,
-                    }),
-                    Ok(true) => Ok(Self::create_invalid_response("grant_revoked")),
-                    Err(e) => {
-                        error!("Database error while validating token: {}", e);
-                        Ok(Self::create_invalid_response("database_error"))
-                    }
-                },
-                Ok(None) => Ok(Self::create_invalid_response("user_not_found")),
-                Err(e) => {
-                    error!("Database error while validating token: {}", e);
-                    Ok(Self::create_invalid_response("database_error"))
-                }
-            },
-            Err(_) => Ok(Self::create_invalid_response("invalid_user_id")),
+        let Ok(user_id) = Uuid::parse_str(&claims.sub) else {
+            return Ok(Self::create_invalid_response("invalid_user_id"));
+        };
+        // SECURITY: Global lookup — OAuth2 token validation, no tenant context
+        match self.users.get_global(user_id).await {
+            Ok(Some(user)) => Ok(self
+                .refusal_of_live_token(&user, &claims)
+                .await
+                .unwrap_or_else(|| ValidateRefreshResponse {
+                    status: ValidationStatus::Valid,
+                    expires_in: Some(claims.exp - Timestamp::now().epoch_seconds()),
+                    access_token: None,
+                    refresh_token: None,
+                    token_type: None,
+                    reason: None,
+                    requires_full_reauth: None,
+                    retry_after: None,
+                })),
+            Ok(None) => Ok(Self::create_invalid_response("user_not_found")),
+            Err(e) => {
+                error!("Database error while validating token: {}", e);
+                Ok(Self::create_invalid_response("database_error"))
+            }
+        }
+    }
+
+    /// The answer `/mcp`'s refusal of a live token of an existing user calls
+    /// for, `None` when it would serve it: the consent it rides on was
+    /// withdrawn (`grant_revoked`), or its account owes the legal acceptance
+    /// ([`TERMS_NOT_ACCEPTED_REASON`]).
+    ///
+    /// An acceptance that cannot be read decides nothing about the token: it
+    /// is `retry_later`, never a verdict that drops the client's tokens.
+    async fn refusal_of_live_token(
+        &self,
+        user: &User,
+        claims: &Claims,
+    ) -> Option<ValidateRefreshResponse> {
+        match self.access_was_withdrawn(user.id, claims).await {
+            Ok(true) => return Some(Self::create_invalid_response("grant_revoked")),
+            Ok(false) => {}
+            Err(e) => {
+                error!("Database error while validating token: {}", e);
+                return Some(Self::create_invalid_response("database_error"));
+            }
+        }
+        match self.owes_legal_acceptance(user, claims).await {
+            Ok(true) => Some(Self::create_invalid_response(TERMS_NOT_ACCEPTED_REASON)),
+            Ok(false) => None,
+            Err(e) => {
+                error!(user_id = %user.id, error = %e, "Could not read the legal acceptance a token validation needs");
+                Some(Self::create_retry_later_response(legal_read_failed()))
+            }
         }
     }
 
@@ -108,6 +138,26 @@ impl OAuth2AuthorizationServer {
         ))
     }
 
+    /// Whether a delegated token's account has no legal acceptance in force,
+    /// as `/mcp` would refuse it (carnet#1081). Answered here with its own
+    /// reason, [`TERMS_NOT_ACCEPTED_REASON`]: the SDK bridge asks this route
+    /// after a `/mcp` 401, and a token still valid would otherwise read
+    /// `valid` and leave the bridge failing every call until it expires.
+    ///
+    /// Read as a renewal of the token's resource ([`Self::refuses_renewal`]):
+    /// a pending or suspended account is not told to re-authorize, and a
+    /// token bound to the A2A resource is not declared dead (its agent is
+    /// told at `/a2a` where to accept), nor one bound to the agent-write
+    /// resource, whose door the gate does not cover. A session ([`Claims::is_session`]) is
+    /// Dravr's own app, which the gate passes ([`Credential::legal_gated`]).
+    async fn owes_legal_acceptance(&self, user: &User, claims: &Claims) -> AppResult<bool> {
+        if claims.is_session() {
+            return Ok(false);
+        }
+        self.refuses_renewal(user, Some(&claims.aud), Credential::McpGrant)
+            .await
+    }
+
     /// Create a successful refresh response
     fn create_refreshed_response(
         new_access_token: String,
@@ -125,8 +175,9 @@ impl OAuth2AuthorizationServer {
         }
     }
 
-    /// The answer to a refresh its user's window refused, or could not count.
-    /// It never reads as a dead token: nothing was rotated and the client keeps
+    /// The answer to a refresh its user's window refused, or could not count,
+    /// or to a token whose account or legal acceptance could not be read. It
+    /// never reads as a dead token: nothing was rotated and the client keeps
     /// what it holds.
     fn create_retry_later_response(refusal: OAuth2Error) -> ValidateRefreshResponse {
         ValidateRefreshResponse {
@@ -161,10 +212,21 @@ impl OAuth2AuthorizationServer {
         // and a grant whose tenant the user left is revoked.
         // `/oauth2/validate-and-refresh` answers no details: the SDK reads
         // the token and nothing beside it.
-        let (grant, _) = self
-            .check_refresh_grant(refresh_token_value, None)
-            .await
-            .map_err(refusal_error)?;
+        // A refresh refused for want of a legal acceptance keeps its own
+        // reason, so the bridge tells the athlete to accept rather than that
+        // the session expired; nothing was rotated.
+        let (grant, _) = match self.check_refresh_grant(refresh_token_value, None).await {
+            Ok(checked) => checked,
+            Err(refusal) if is_terms_not_accepted(&refusal) => {
+                return Ok(Self::create_invalid_response(TERMS_NOT_ACCEPTED_REASON));
+            }
+            // The account or its acceptance could not be read: nothing was
+            // decided or rotated, so the client keeps its tokens and retries.
+            Err(refusal) if is_legal_read_failure(&refusal) => {
+                return Ok(Self::create_retry_later_response(refusal));
+            }
+            Err(refusal) => return Err(refusal_error(refusal)),
+        };
         let audience = self
             .audience(None, refresh_token_data.resource.as_deref())
             .map_err(refusal_error)?;

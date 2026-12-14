@@ -8,7 +8,9 @@
 //!
 //! Signed in, and before the request is answered with a code or a consent
 //! screen, an account that owes an acceptance of the Terms of Service and
-//! the Privacy Policy ([`outstanding_legal`]) is shown this page instead,
+//! the Privacy Policy
+//! ([`pierre_database::repositories::LegalAcceptanceRepository::outstanding_legal`])
+//! is shown this page instead,
 //! whichever client asked: Dravr's own apps included. The iOS app and every
 //! MCP client sign in through here, so it is where an account they create
 //! (or one whose acceptance is out of date) accepts.
@@ -45,7 +47,7 @@ use pierre_core::html::{escape_html_attribute, with_hosted_page_css};
 use pierre_core::models::{
     LegalAcceptanceInput, LegalAcceptanceSource, LegalAcceptanceSurface, LegalStatus,
 };
-use pierre_services::legal_acceptance::{legal_status, record_legal_acceptance};
+use pierre_services::legal_acceptance::record_legal_acceptance;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
@@ -82,7 +84,7 @@ impl OAuth2Routes {
         headers: &HeaderMap,
     ) -> Option<Response> {
         let repos = context.database.repositories();
-        let status = match legal_status(repos, user_id).await {
+        let status = match repos.legal_acceptances.legal_status(user_id).await {
             Ok(status) if !status.outstanding => return None,
             Ok(status) => status,
             Err(e) => {
@@ -237,7 +239,13 @@ impl OAuth2Routes {
         headers: &HeaderMap,
         missing_tick: bool,
     ) -> Response {
-        match legal_status(context.database.repositories(), user_id).await {
+        match context
+            .database
+            .repositories()
+            .legal_acceptances
+            .legal_status(user_id)
+            .await
+        {
             Ok(status) => {
                 Self::render_legal_accept_page(
                     context,

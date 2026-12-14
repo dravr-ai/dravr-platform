@@ -28,6 +28,7 @@ use pierre_auth::auth::DelegatedGrant;
 use pierre_core::permissions::UserRole;
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_test_support::account::accept_current_terms;
 use serde_json::{json, Value};
 
 use crate::common;
@@ -56,6 +57,10 @@ impl Caller {
             instant("2026-08-02T10:00:00"),
         )
         .await;
+        // `/a2a` serves an account with a legal acceptance in force (carnet#1081).
+        accept_current_terms(&resources.common.repos, owner.user_id)
+            .await
+            .unwrap();
         let client_id = resources
             .a2a
             .a2a_client_manager

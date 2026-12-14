@@ -16,6 +16,7 @@
 
 use crate::common;
 use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
+use pierre_middleware::auth::ScopedDoor;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -30,7 +31,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use jsonwebtoken::dangerous::insecure_decode;
 use pierre_auth::auth::{Claims, DelegatedGrant};
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
-use pierre_auth::oauth2_server::endpoints::OAuth2AuthorizationServer;
+use pierre_auth::oauth2_server::endpoints::{OAuth2AuthorizationServer, OAuth2Repositories};
 use pierre_auth::oauth2_server::first_party::{MOBILE_CLIENT_ID, WEB_CLIENT_ID};
 use pierre_auth::oauth2_server::grant_standing::GrantStandings;
 use pierre_auth::oauth2_server::models::{
@@ -169,9 +170,7 @@ async fn connect(world: &World) -> Connection {
     let client = register(world).await;
     let server = OAuth2AuthorizationServer::from_config(
         &world.resources.common.config.oauth2_server,
-        world.resources.common.repos.oauth2_server.clone(),
-        world.resources.common.repos.tenants.clone(),
-        world.resources.common.repos.users.clone(),
+        OAuth2Repositories::from(&*world.resources.common.repos),
         world.resources.auth.auth_manager.clone(),
         world.resources.auth.jwks_manager.clone(),
         30,
@@ -380,9 +379,7 @@ async fn a_code_issued_before_its_grant_was_revoked_is_not_redeemed() {
     let client = &connection.client;
     let server = OAuth2AuthorizationServer::from_config(
         &world.resources.common.config.oauth2_server,
-        world.resources.common.repos.oauth2_server.clone(),
-        world.resources.common.repos.tenants.clone(),
-        world.resources.common.repos.users.clone(),
+        OAuth2Repositories::from(&*world.resources.common.repos),
         world.resources.auth.auth_manager.clone(),
         world.resources.auth.jwks_manager.clone(),
         30,
@@ -758,14 +755,14 @@ async fn the_scoped_entry_point_a2a_uses_refuses_a_revoked_token() {
     let bearer = format!("Bearer {}", connection.access_token);
     let middleware = &world.resources.auth.auth_middleware;
     middleware
-        .authenticate_scoped_request(Some(&bearer), &[])
+        .authenticate_scoped_request(Some(&bearer), &[], ScopedDoor::Mcp)
         .await
         .unwrap();
 
     revoke_in_connected_apps(&world, &connection.grant_id).await;
 
     let refused = middleware
-        .authenticate_scoped_request(Some(&bearer), &[])
+        .authenticate_scoped_request(Some(&bearer), &[], ScopedDoor::Mcp)
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::AuthInvalid, "{refused}");
@@ -1229,7 +1226,7 @@ async fn revoking_in_connected_apps_stops_a_token_holding_every_scope() {
         .resources
         .auth
         .auth_middleware
-        .authenticate_scoped_request(Some(&format!("Bearer {wide}")), &[])
+        .authenticate_scoped_request(Some(&format!("Bearer {wide}")), &[], ScopedDoor::Mcp)
         .await
         .unwrap_err();
     assert!(

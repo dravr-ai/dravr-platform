@@ -531,8 +531,8 @@ pub enum ValidationStatus {
     /// Token is invalid, requires full re-authentication
     Invalid,
     /// Nothing was decided about the token: its user's window is full, or could
-    /// not be counted. The tokens are still good, so the client keeps them and
-    /// retries.
+    /// not be counted, or its account's legal acceptance could not be read.
+    /// The tokens are still good, so the client keeps them and retries.
     #[serde(rename = "retry_later")]
     RetryLater,
 }

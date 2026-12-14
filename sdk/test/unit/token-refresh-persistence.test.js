@@ -327,3 +327,104 @@ describe('failures that are not a dead session', () => {
     expect(result.content[0].text).toContain('provider');
   });
 });
+
+describe('an account that has not accepted the current Terms', () => {
+  /**
+   * `/mcp` answers a 401 for a valid token whose account owes an acceptance,
+   * and validate-and-refresh names why. The bridge must say so, not that the
+   * session expired, and drop the session so connecting again reaches the
+   * accept page.
+   */
+  test('the tool call is answered with the accept-the-terms message', async () => {
+    const pierre = await startPierreStub({
+      '/oauth2/validate-and-refresh': (callNumber) =>
+        callNumber === 1
+          ? { body: { status: 'valid', expires_in: 3600 } }
+          : {
+              body: {
+                status: 'invalid',
+                reason: 'terms_not_accepted',
+                requires_full_reauth: true,
+              },
+            },
+    });
+
+    const provider = makeProvider({}, pierre.url);
+    const writes = [];
+    provider.secureStorage = recordingStorage(writes);
+    provider.allStoredTokens = storedSession();
+
+    const bridge = new PierreMcpClient({
+      mode: 'oauth',
+      pierreServerUrl: pierre.url,
+      oauthClientId: 'test-client',
+      oauthClientSecret: 'test-secret',
+    });
+    bridge.log = () => {};
+    await bridge.createMcpServer();
+    bridge.oauthProvider = provider;
+
+    let calls = 0;
+    bridge.pierreClient = {
+      callTool: async () => {
+        calls += 1;
+        throw new McpHttpError(401, 'Unauthorized', {
+          wwwAuthenticate:
+            'Bearer resource_metadata="http://dravr.test/.well-known/oauth-protected-resource", error="invalid_token", error_description="Accept the current Dravr Terms of Service and Privacy Policy, then authorize this connection again"',
+        });
+      },
+    };
+
+    try {
+      const handler = bridge.mcpServer._requestHandlers.get('tools/call');
+      const result = await handler(
+        { method: 'tools/call', params: { name: 'get_activities', arguments: {} } },
+        { signal: new AbortController().signal },
+      );
+
+      expect(calls).toBe(1);
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('Terms of Service and Privacy Policy');
+      expect(result.content[0].text).toContain('Connect to Dravr');
+      expect(result.content[0].text).not.toContain('expired');
+      // The session is dropped, so the next connect goes through sign-in and the accept page.
+      expect(provider.allStoredTokens.pierre).toBeUndefined();
+      expect(bridge.pierreClient).toBeNull();
+    } finally {
+      await bridge.mcpServer.close();
+      await closeServer(pierre.server);
+    }
+  });
+
+  /**
+   * Restoring the stored session happens inside some other call, so only the log
+   * hears that Dravr dropped it for the Terms. The reason is kept for the next tool
+   * call, and told once.
+   */
+  test('restoring a session refused for the Terms keeps why for the next tool call', async () => {
+    const pierre = await startPierreStub({
+      '/oauth2/validate-and-refresh': () => ({
+        body: { status: 'invalid', reason: 'terms_not_accepted', requires_full_reauth: true },
+      }),
+    });
+    const provider = makeProvider({}, pierre.url);
+    provider.secureStorage = recordingStorage([]);
+    provider.allStoredTokens = storedSession();
+    try {
+      expect(await provider.tokens()).toBeUndefined();
+      expect(provider.allStoredTokens.pierre).toBeUndefined();
+      expect(provider.takeRefusalNotice()).toContain('Terms of Service and Privacy Policy');
+      expect(provider.takeRefusalNotice()).toBeUndefined();
+    } finally {
+      await closeServer(pierre.server);
+    }
+  });
+
+  test('a new session clears a kept refusal', async () => {
+    const provider = makeProvider();
+    provider.secureStorage = recordingStorage([]);
+    provider.keepRefusalNotice('stale reason');
+    await provider.saveTokens({ access_token: 'fresh', token_type: 'Bearer' });
+    expect(provider.takeRefusalNotice()).toBeUndefined();
+  });
+});

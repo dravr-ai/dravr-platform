@@ -31,10 +31,12 @@ use crate::config::OAuth2ServerConfig;
 use crate::refresh_rotation::{
     admin_family_first_expiry, generate_refresh_token, refresh_token_lifetime,
 };
+use crate::user_status::LegalGate;
 use base64::{engine::general_purpose, Engine as _};
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use grant_checks::require_refresh_dpop_binding;
 use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::LegalRequirement;
 use pierre_core::permissions::scopes::{OAuthScope, OFFLINE_ACCESS};
 use pierre_core::redaction;
 use pierre_database::backends::{OAuth2ServerRepository, TenantRepository, UserRepository};
@@ -65,7 +67,10 @@ mod grant_checks;
 mod granted_scope;
 /// The resource servers this server mints for, and their builders
 mod resource_servers;
-pub use grant_checks::TokenGrant;
+pub use grant_checks::{TokenGrant, TERMS_NOT_ACCEPTED_DESCRIPTION};
+/// The stores the server reads, one required constructor argument
+mod repositories;
+pub use repositories::OAuth2Repositories;
 mod rotate_refresh;
 pub use first_party_code::RedeemedFirstPartyCode;
 mod validate_refresh;
@@ -118,6 +123,9 @@ pub struct OAuth2AuthorizationServer {
     tenants: Arc<dyn TenantRepository>,
     /// User repository for token validation user lookups
     users: Arc<dyn UserRepository>,
+    /// Refuses a refresh whose account has no legal acceptance in force
+    /// (carnet#1081)
+    legal_gate: LegalGate,
     /// How long each issued refresh token stays exchangeable
     refresh_token_lifetime: Elapsed,
     /// Identifiers of the MCP resource server this authorization server mints
@@ -179,16 +187,23 @@ impl OAuth2AuthorizationServer {
     /// `resources` are the MCP resource server's identifiers
     /// (`OAuth2ServerConfig::mcp_resources`): the resources a `resource`
     /// parameter may name, and the audiences of the tokens bound to them.
+    ///
+    /// `repos` carries the legal acceptances, never a builder: a server built
+    /// without them would refresh for an account the legal gate refuses.
     #[must_use]
     pub fn new(
-        oauth2_server: Arc<dyn OAuth2ServerRepository>,
-        tenants: Arc<dyn TenantRepository>,
-        users: Arc<dyn UserRepository>,
+        repos: OAuth2Repositories,
         auth_manager: Arc<AuthManager>,
         jwks_manager: Arc<JwksManager>,
         refresh_token_expiry_days: i64,
         resources: Vec<String>,
     ) -> Self {
+        let OAuth2Repositories {
+            oauth2_server,
+            tenants,
+            users,
+            legal_acceptances,
+        } = repos;
         let client_manager = ClientRegistrationManager::new(oauth2_server.clone()); // Safe: Arc clone for manager construction
 
         Self {
@@ -198,6 +213,7 @@ impl OAuth2AuthorizationServer {
             oauth2_server,
             tenants,
             users,
+            legal_gate: LegalGate::new(legal_acceptances),
             refresh_token_lifetime: refresh_token_lifetime(refresh_token_expiry_days),
             resources,
             a2a_resources: Vec::new(),
@@ -222,17 +238,13 @@ impl OAuth2AuthorizationServer {
     #[must_use]
     pub fn from_config(
         config: &OAuth2ServerConfig,
-        oauth2_server: Arc<dyn OAuth2ServerRepository>,
-        tenants: Arc<dyn TenantRepository>,
-        users: Arc<dyn UserRepository>,
+        repos: OAuth2Repositories,
         auth_manager: Arc<AuthManager>,
         jwks_manager: Arc<JwksManager>,
         refresh_token_expiry_days: i64,
     ) -> Self {
         Self::new(
-            oauth2_server,
-            tenants,
-            users,
+            repos,
             auth_manager,
             jwks_manager,
             refresh_token_expiry_days,
@@ -247,6 +259,14 @@ impl OAuth2AuthorizationServer {
         .with_satellite_resources(config.satellite_resources.clone())
         .with_first_party_redirects(config.first_party_redirects.clone())
         .with_max_pending_registrations(config.client_retention.max_pending_registrations)
+    }
+
+    /// Hold accounts to `required` instead of the current requirement: a
+    /// bump and its notice window, for a test that cannot wait for one.
+    #[must_use]
+    pub fn with_legal_requirement(mut self, required: LegalRequirement) -> Self {
+        self.legal_gate = self.legal_gate.with_requirement(required);
+        self
     }
 
     /// Cap the registrations no user has authorized yet, which a client

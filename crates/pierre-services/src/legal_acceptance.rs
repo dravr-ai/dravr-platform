@@ -6,9 +6,9 @@
 
 //! Terms and privacy acceptance with the 16+ confirmation (carnet#1081).
 //!
-//! [`outstanding_legal`] is the read every surface shares: an account with no
-//! acceptance, or one of other versions than the current ones, owes one.
-//! [`legal_status`] is the same read as the session payload carries it.
+//! The read every surface shares, whether an account owes an acceptance, is
+//! the repository's
+//! ([`pierre_database::repositories::LegalAcceptanceRepository::legal_status`]).
 //!
 //! [`record_legal_acceptance`] is the one write a person's acceptance goes
 //! through. It refuses before anything is stored when the versions sent are
@@ -26,40 +26,12 @@ use pierre_core::constants::legal::MIN_AGE;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
     supported_ui_locale, LegalAcceptance, LegalAcceptanceInput, LegalAcceptanceSource,
-    LegalAcceptanceSurface, LegalRequirement, LegalStatus, LEGAL_ACCEPTANCE_ACTION,
+    LegalAcceptanceSurface, LegalRequirement, LEGAL_ACCEPTANCE_ACTION,
 };
 use pierre_database::RepositoryRegistry;
 use serde_json::json;
 use tracing::{error, info};
 use uuid::Uuid;
-
-/// What `user_id` must still accept: the current requirement when the
-/// account never accepted or accepted other versions, `None` when it
-/// accepted the current ones.
-///
-/// # Errors
-/// Returns an error when the acceptance cannot be read.
-pub async fn outstanding_legal(
-    repos: &RepositoryRegistry,
-    user_id: Uuid,
-) -> AppResult<Option<LegalRequirement>> {
-    Ok(legal_status(repos, user_id)
-        .await?
-        .outstanding
-        .then_some(LegalRequirement::CURRENT))
-}
-
-/// `user_id`'s legal status, as the session and sign-in responses carry it.
-///
-/// # Errors
-/// Returns an error when the acceptance cannot be read.
-pub async fn legal_status(repos: &RepositoryRegistry, user_id: Uuid) -> AppResult<LegalStatus> {
-    let accepted = repos
-        .legal_acceptances
-        .get_legal_acceptance(user_id)
-        .await?;
-    Ok(LegalStatus::of(accepted.as_ref()))
-}
 
 /// Refuse an acceptance that cannot be recorded: versions other than the
 /// current ones, or an age not confirmed.
@@ -150,7 +122,12 @@ pub async fn record_signup_legal_answer(
 /// # Errors
 /// Returns the store's error.
 pub async fn seed_legal_acceptance(repos: &RepositoryRegistry, user_id: Uuid) -> AppResult<()> {
-    if outstanding_legal(repos, user_id).await?.is_none() {
+    if repos
+        .legal_acceptances
+        .outstanding_legal(user_id)
+        .await?
+        .is_none()
+    {
         return Ok(());
     }
     record_legal_acceptance(

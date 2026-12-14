@@ -10,13 +10,59 @@ use uuid::Uuid;
 
 use super::details::granted_details;
 use super::OAuth2AuthorizationServer;
+use crate::activity;
 use crate::dpop::{BEARER_SCHEME, DPOP_SCHEME};
 use crate::oauth2_server::authorization_details::{GrantDocument, AGENT_WRITE_SCOPE};
 use crate::oauth2_server::models::{OAuth2Error, OAuth2RefreshToken};
 use crate::oauth2_server::resource::{token_audience, ResourceServers};
 use crate::oauth2_server::step_up_echo::StepUpEcho;
 use crate::rate_limiting::OAuth2Endpoint;
-use pierre_core::errors::AppError;
+use crate::user_status::Credential;
+use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::User;
+
+/// The `error_description` of a refresh refused for want of a legal acceptance.
+///
+/// Its account has no acceptance of the Terms of Service and the Privacy
+/// Policy in force (carnet#1081): `invalid_grant`, so the client sends the
+/// athlete through authorization again, where the hosted accept page asks.
+pub const TERMS_NOT_ACCEPTED_DESCRIPTION: &str = "The athlete must accept Dravr's current Terms of Service and Privacy Policy; authorize this application again";
+
+/// The refusal of a refresh whose account has no legal acceptance in force.
+fn terms_not_accepted() -> OAuth2Error {
+    OAuth2Error::invalid_grant(TERMS_NOT_ACCEPTED_DESCRIPTION)
+}
+
+/// Whether `refusal` is a refresh refused for want of a legal acceptance.
+pub(super) fn is_terms_not_accepted(refusal: &OAuth2Error) -> bool {
+    refusal.error == "invalid_grant"
+        && refusal.error_description.as_deref() == Some(TERMS_NOT_ACCEPTED_DESCRIPTION)
+}
+
+/// The `error_description` of a refresh whose account or legal acceptance
+/// could not be read: a `temporarily_unavailable` that says nothing about the
+/// grant, so its client keeps the tokens it holds and retries.
+const LEGAL_READ_FAILED_DESCRIPTION: &str = "Failed to read the legal acceptance";
+
+/// The refusal of a renewal whose account or legal acceptance could not be
+/// read: `temporarily_unavailable` (503), as
+/// [`OAuth2AuthorizationServer::admit_grant_user`]
+/// answers a limiter it cannot count with.
+///
+/// Not `server_error`: the MCP TypeScript SDK treats a `server_error` on
+/// refresh as a dead refresh and starts a new authorization, which would
+/// send the athlete through consent again over an outage, while it re-throws
+/// `temporarily_unavailable` with the tokens kept.
+pub(super) fn legal_read_failed() -> OAuth2Error {
+    OAuth2Error::temporarily_unavailable(LEGAL_READ_FAILED_DESCRIPTION)
+}
+
+/// Whether `refusal` is a renewal whose account or legal acceptance could not
+/// be read ([`legal_read_failed`]).
+pub(super) fn is_legal_read_failure(refusal: &OAuth2Error) -> bool {
+    refusal.error == "temporarily_unavailable"
+        && refusal.error_description.as_deref() == Some(LEGAL_READ_FAILED_DESCRIPTION)
+}
 
 /// Whose consent, to which client and in which tenant, a token rides on.
 #[derive(Debug, Clone)]
@@ -194,9 +240,13 @@ impl OAuth2AuthorizationServer {
 
     /// Check a refresh before its token is rotated away: the requested
     /// resource must be the grant's resource server, the grant's tenant
-    /// must still be the user's, and the consent grant it names must still
-    /// stand ([`Self::require_live_client_grant`]). A tenant the user left
-    /// revokes the token's whole family, so the grant cannot be retried.
+    /// must still be the user's, the consent grant it names must still
+    /// stand ([`Self::require_live_client_grant`]), and an active account
+    /// renewing a grant its client re-authorizes for must have a legal
+    /// acceptance in force ([`Self::require_legal_acceptance`]).
+    /// A tenant the user left revokes the token's whole family, so the grant
+    /// cannot be retried; an acceptance owed revokes nothing, so the family
+    /// refreshes again once the athlete accepted.
     ///
     /// A token that is unknown, spent or expired passes here and is refused by
     /// the rotation, which reads it under the client's id. The grant it read
@@ -205,9 +255,12 @@ impl OAuth2AuthorizationServer {
     ///
     /// # Errors
     /// `invalid_target` for a resource outside the grant's resource server,
-    /// `invalid_grant` for a tenant the user left or a consent grant revoked
-    /// or expired, `server_error` when the token, the membership, the consent
-    /// grant or the revocation cannot be read or written.
+    /// `invalid_grant` for a tenant the user left, a consent grant revoked
+    /// or expired, or an acceptance owed ([`TERMS_NOT_ACCEPTED_DESCRIPTION`]);
+    /// `temporarily_unavailable` when the account or its acceptance cannot be
+    /// read ([`legal_read_failed`]); `server_error` when the token, the
+    /// membership, the consent grant or the revocation cannot be read or
+    /// written.
     pub(super) async fn check_refresh_grant(
         &self,
         presented: &str,
@@ -234,6 +287,8 @@ impl OAuth2AuthorizationServer {
                     grant.client_grant_id.as_deref(),
                 )
                 .await?;
+            self.require_legal_acceptance(grant.user_id, grant.resource.as_deref())
+                .await?;
             return Ok((Some(grant), details));
         }
         self.oauth2_server
@@ -244,6 +299,77 @@ impl OAuth2AuthorizationServer {
                 OAuth2Error::server_error("Failed to revoke the refresh token")
             })?;
         Err(left_tenant(grant.user_id))
+    }
+
+    /// Refuse a refresh of a grant bound to `resource` while `user_id` has no
+    /// legal acceptance in force ([`Self::refuses_renewal`]).
+    ///
+    /// The refusal is noted as activity, as the middleware's is: the client
+    /// keeps asking while the person is sent to accept.
+    ///
+    /// # Errors
+    /// `invalid_grant` naming [`TERMS_NOT_ACCEPTED_DESCRIPTION`]; nothing is
+    /// rotated or revoked. `temporarily_unavailable` when the account or the
+    /// acceptance cannot be read ([`legal_read_failed`]).
+    pub(super) async fn require_legal_acceptance(
+        &self,
+        user_id: Uuid,
+        resource: Option<&str>,
+    ) -> Result<(), OAuth2Error> {
+        let read_failed = |e: AppError| {
+            error!(%user_id, error = %e, "Could not read the legal acceptance a refresh needs");
+            legal_read_failed()
+        };
+        // SECURITY: Global lookup — a refresh carries no tenant context yet
+        let Some(user) = self.users.get_global(user_id).await.map_err(read_failed)? else {
+            // An account that is gone owes nothing; the tenant check, which
+            // finds no membership, refuses its grant.
+            return Ok(());
+        };
+        if self
+            .refuses_renewal(&user, resource, Credential::RefreshGrant)
+            .await
+            .map_err(read_failed)?
+        {
+            warn!(%user_id, "Refresh refused: the account has no legal acceptance in force; it must authorize again");
+            return Err(terms_not_accepted());
+        }
+        Ok(())
+    }
+
+    /// Whether the legal gate refuses to renew `user`'s grant bound to
+    /// `resource`, presented as `credential`.
+    ///
+    /// A refusal is noted as activity.
+    ///
+    /// Status first ([`LegalGate::refuses_account`](crate::user_status::LegalGate::refuses_account)):
+    /// a pending or suspended account is never sent to re-authorize, which
+    /// `/oauth2/authorize` refuses it (carnet#1884). A grant bound to the A2A
+    /// resource renews regardless: its agent cannot show the accept page, and
+    /// `/a2a` refuses its calls naming where to accept, so once the person
+    /// accepts on the web it works again without re-authorizing. So does one
+    /// bound to the agent-write resource, whose door the legal gate does not
+    /// cover ([`Credential::AgentWrite`]): refusing its renewal would strand a
+    /// grant nothing else refuses.
+    ///
+    /// # Errors
+    /// Returns an error when the acceptance cannot be read.
+    pub(super) async fn refuses_renewal(
+        &self,
+        user: &User,
+        resource: Option<&str>,
+        credential: Credential,
+    ) -> AppResult<bool> {
+        let a2a_bound =
+            resource.is_some_and(|resource| self.a2a_resources.iter().any(|a2a| a2a == resource));
+        if a2a_bound || self.is_agent_write_resource(resource) {
+            return Ok(false);
+        }
+        let refused = self.legal_gate.refuses_account(user, credential).await?;
+        if refused {
+            activity::note_activity(&*self.users, user).await;
+        }
+        Ok(refused)
     }
 
     /// Refuse to mint under a consent grant that no longer stands: revoked,

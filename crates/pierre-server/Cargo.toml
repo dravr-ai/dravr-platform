@@ -325,7 +325,7 @@ pierre-chat-pipeline = { version = "0.3.0", path = "../pierre-chat-pipeline", fe
 # Integration tests only — production code uses structured AppError (anyhow is banned in src/)
 anyhow = "1.0"
 # Test fixtures (create_test_db, user fixtures): a dev-dependency only, per ADR-027.
-pierre-test-support = { version = "0.3.0", path = "../pierre-test-support", features = ["providers", "sse", "groups", "dpop", "messaging-strings"] }
+pierre-test-support = { version = "0.3.0", path = "../pierre-test-support", features = ["providers", "sse", "groups", "dpop", "messaging-strings", "legal"] }
 # The Garmin API end-to-end suite connects through the dev fixture's Garmin
 # stand-in and receives its pushes, the same code the local stack runs.
 pierre-dev-fixture = { version = "0.3.0", path = "../pierre-dev-fixture" }
@@ -474,6 +474,7 @@ workspace = true
 [package.metadata.cargo-shear]
 ignored-paths = [
     "tests/helpers/injection_corpus.rs",
+    "tests/helpers/legal_gate.rs",
     "tests/helpers/live_incident_corpus.rs",
     "tests/helpers/messaging_fixtures.rs",
     "tests/helpers/recording_post.rs",

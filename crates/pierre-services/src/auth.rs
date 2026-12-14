@@ -39,7 +39,7 @@ use crate::admin_mail::PendingSignupMail;
 use crate::admin_settings::get_auto_approval_settings;
 use crate::analytics::{analytics, cache_user_email, hash_id};
 use crate::import_tombstones::{email_held, pending_email_tombstone};
-use crate::legal_acceptance::{check_legal_acceptance, legal_status, record_signup_legal_answer};
+use crate::legal_acceptance::{check_legal_acceptance, record_signup_legal_answer};
 use crate::product_update_contacts::sync_contact;
 use dravr_tronc::dates::Elapsed;
 
@@ -1125,7 +1125,13 @@ impl AuthService {
             analytics_consent_answered: user.analytics_consent_at.is_some(),
             // `.ok()` as `email_verified`: a failed read is "not resolved",
             // never a claim the account owes or settled an acceptance.
-            legal: legal_status(self.data.repos(), user.id).await.ok(),
+            legal: self
+                .data
+                .repos()
+                .legal_acceptances
+                .legal_status(user.id)
+                .await
+                .ok(),
         }
     }
 

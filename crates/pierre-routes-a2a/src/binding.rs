@@ -46,7 +46,7 @@ use pierre_a2a::{
     protocol_types::{
         error_info, retry_after_secs, A2ASpecError, StreamResponse, Task, ACCOUNT_PENDING_REASON,
         ACCOUNT_SUSPENDED_REASON, AUTHENTICATION_REQUIRED_REASON, DPOP_ERROR_METADATA,
-        RATE_LIMIT_EXCEEDED_REASON,
+        LEGAL_ACCEPTANCE_REQUIRED_REASON, RATE_LIMIT_EXCEEDED_REASON,
     },
     A2ARequest, A2AResponse, A2AServer, JsonRpcError, A2A_VERSION, A2A_VERSION_HEADER,
     INVALID_PARAMS, JSONRPC_VERSION, METHOD_NOT_FOUND, PARSE_ERROR, SERVER_ERROR_START,
@@ -168,11 +168,14 @@ fn with_retry_after(mut response: Response, retry_after: Option<u64>) -> Respons
     response
 }
 
-/// Whether the protocol layer refused a pending or suspended account.
+/// Whether the protocol layer refused a pending or suspended account, or one
+/// with no legal acceptance in force.
 ///
 /// A 403, since the credential authenticated.
 fn is_account_refusal(error: &JsonRpcError) -> bool {
-    has_reason(error, ACCOUNT_PENDING_REASON) || has_reason(error, ACCOUNT_SUSPENDED_REASON)
+    has_reason(error, ACCOUNT_PENDING_REASON)
+        || has_reason(error, ACCOUNT_SUSPENDED_REASON)
+        || has_reason(error, LEGAL_ACCEPTANCE_REQUIRED_REASON)
 }
 
 /// Whether a JSON-RPC error carries the given `ErrorInfo` reason.

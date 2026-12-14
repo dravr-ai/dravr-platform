@@ -30,10 +30,12 @@ use std::num::TryFromIntError;
 
 use serde::de::Error as SerdeDeError;
 use serde::{Deserialize, Serialize};
-use serde_json::{Error as JsonError, Map, Value};
+use serde_json::{json, Error as JsonError, Map, Value};
 use thiserror::Error as ThisError;
 use tracing::warn;
 use uuid::Error as UuidError;
+
+use crate::models::{LegalRequirement, LEGAL_ACCEPTANCE_ACTION};
 
 #[cfg(feature = "http-response")]
 use axum::response::{IntoResponse, Response};
@@ -92,6 +94,12 @@ pub enum ErrorCode {
     AccountPending,
     /// User account has been suspended
     AccountSuspended,
+    /// The account has no acceptance of the Terms of Service and the Privacy
+    /// Policy in force (carnet#1081); `details` carries `action`
+    /// ([`crate::models::LEGAL_ACCEPTANCE_ACTION`]), `required` and
+    /// `accept_url`. The credential authenticated, so it is a 403 that keeps
+    /// the session. Frozen on the wire as `"LegalAcceptanceRequired"`.
+    LegalAcceptanceRequired,
 
     // Rate Limiting
     /// Rate limit has been exceeded
@@ -172,6 +180,7 @@ impl ErrorCode {
             | Self::PermissionDenied
             | Self::AccountPending
             | Self::AccountSuspended
+            | Self::LegalAcceptanceRequired
             | Self::ProviderAuthRequired
             | Self::NoProviderConnected
             | Self::UnavailableOverTransport => FORBIDDEN,
@@ -236,6 +245,9 @@ impl ErrorCode {
             Self::ExternalRateLimited => "External service rate limit exceeded",
             Self::AccountPending => "Account is pending admin approval",
             Self::AccountSuspended => "Account has been suspended",
+            Self::LegalAcceptanceRequired => {
+                "Accept the current Terms of Service and Privacy Policy to continue"
+            }
             Self::ConfigError => "Configuration error encountered",
             Self::ConfigMissing => "Required configuration is missing",
             Self::ConfigInvalid => "Configuration is invalid",
@@ -273,6 +285,7 @@ impl<'de> Deserialize<'de> for ErrorCode {
             "PermissionDenied" => Ok(Self::PermissionDenied),
             "AccountPending" => Ok(Self::AccountPending),
             "AccountSuspended" => Ok(Self::AccountSuspended),
+            "LegalAcceptanceRequired" => Ok(Self::LegalAcceptanceRequired),
             "RateLimitExceeded" => Ok(Self::RateLimitExceeded),
             "QuotaExceeded" => Ok(Self::QuotaExceeded),
             "InvalidInput" => Ok(Self::InvalidInput),
@@ -373,6 +386,7 @@ impl AppError {
             | ErrorCode::QuotaExceeded
             | ErrorCode::ExternalRateLimited
             | ErrorCode::NoProviderConnected
+            | ErrorCode::LegalAcceptanceRequired
             | ErrorCode::PermissionDenied => self.message.clone(),
             // JWT validation errors: expose details to help with troubleshooting
             // (key mismatches, expiry, etc. don't contain sensitive data)
@@ -609,16 +623,21 @@ impl AppError {
     /// authenticating (any 5xx, such as a database error reading the user or
     /// the usage counter) is returned unchanged for the same reason: it says
     /// nothing about the credential. An account the status gate refused
-    /// ([`ErrorCode::AccountPending`], [`ErrorCode::AccountSuspended`]) keeps
-    /// its 403 and its code: the credential authenticated and the account is
-    /// not admitted, so a client shows that state instead of signing the
-    /// athlete out. Everything else is a refused credential and becomes
+    /// ([`ErrorCode::AccountPending`], [`ErrorCode::AccountSuspended`]), or
+    /// one with no legal acceptance in force
+    /// ([`ErrorCode::LegalAcceptanceRequired`]), keeps its 403 and its code:
+    /// the credential authenticated and the account is not admitted, so a
+    /// client shows that state instead of signing the athlete out.
+    /// Everything else is a refused credential and becomes
     /// [`ErrorCode::AuthInvalid`], prefixed with `context`.
     #[must_use]
     pub fn into_auth_refusal(self, context: &str) -> Self {
         if matches!(
             self.code,
-            ErrorCode::RateLimitExceeded | ErrorCode::AccountPending | ErrorCode::AccountSuspended
+            ErrorCode::RateLimitExceeded
+                | ErrorCode::AccountPending
+                | ErrorCode::AccountSuspended
+                | ErrorCode::LegalAcceptanceRequired
         ) || self.is_server_fault()
         {
             self
@@ -680,6 +699,26 @@ impl AppError {
     #[must_use]
     pub fn account_suspended(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::AccountSuspended, message)
+    }
+
+    /// An account with no acceptance of `required` in force, refused until it
+    /// accepts at `accept_url` (carnet#1081). `details` carries `action`
+    /// ([`crate::models::LEGAL_ACCEPTANCE_ACTION`]), `required` and
+    /// `accept_url`, the shape the clients match on.
+    #[must_use]
+    pub fn legal_acceptance_required(required: LegalRequirement, accept_url: &str) -> Self {
+        let mut refusal = Self::new(
+            ErrorCode::LegalAcceptanceRequired,
+            format!(
+                "Accept Dravr's current Terms of Service and Privacy Policy at {accept_url} to continue"
+            ),
+        );
+        refusal.details = Some(Box::new(json!({
+            "action": LEGAL_ACCEPTANCE_ACTION,
+            "required": required,
+            "accept_url": accept_url,
+        })));
+        refusal
     }
 
     /// Configuration error

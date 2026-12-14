@@ -20,6 +20,7 @@ use pierre_core::models::a2a::{user_task_key, A2AClient};
 use pierre_core::permissions::impersonation::{CallerCredential, CredentialKind};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_logging::record_identity;
+use pierre_middleware::auth::ScopedDoor;
 use pierre_middleware::dpop_request::{authorization_value, dialed_uri, dpop_context};
 use pierre_middleware::rate_limiting::{
     enforce_request_budget, log_budget_refusal, report_a2a_client_request, report_request_budget,
@@ -32,7 +33,7 @@ use uuid::Uuid;
 use super::{A2AResources, A2AServer, A2ATask};
 use crate::protocol_types::{
     error_info, rate_limit_details, A2ASpecError, Message, A2A_VERSION, ACCOUNT_PENDING_REASON,
-    ACCOUNT_SUSPENDED_REASON,
+    ACCOUNT_SUSPENDED_REASON, LEGAL_ACCEPTANCE_REQUIRED_REASON,
 };
 use crate::{A2ARequest, A2AResponse};
 
@@ -118,7 +119,8 @@ impl A2AServer {
     /// budget, the usage row the budget counts, and the report the
     /// `X-RateLimit-*` headers render. A client-credentials token spends its
     /// client's own budget instead (see
-    /// [`resolve_client_principal`](Self::resolve_client_principal)). Either
+    /// [`resolve_client_principal`](Self::resolve_client_principal)), after
+    /// the client's owner passes the same account-status and legal gates. Either
     /// way a spent budget is refused with the `RATE_LIMIT_EXCEEDED` reason and
     /// a retry window, which the bindings answer with 429 and `Retry-After`.
     ///
@@ -231,6 +233,7 @@ impl A2AServer {
                 .authenticate_scoped_request_naming_caller(
                     Some(&auth_header),
                     &a2a_resources,
+                    ScopedDoor::A2a,
                     Some(&dpop),
                 )
                 .await
@@ -283,6 +286,12 @@ impl A2AServer {
     /// client must exist and be active; the principal acts as the client's
     /// registering user with the client identity kept for task scoping.
     ///
+    /// That user is admitted as a delegated A2A grant's account is
+    /// ([`McpAuthMiddleware::admit_a2a_client_owner`](pierre_middleware::McpAuthMiddleware::admit_a2a_client_owner)):
+    /// a pending or suspended owner is refused for its status, an owner with
+    /// no legal acceptance in force with a 403 naming where to accept, and a
+    /// deleted owner as an unauthenticated call.
+    ///
     /// The call spends the client's own request budget, the shape an API key
     /// has: its row's `rate_limit_requests` over a sliding
     /// `rate_limit_window_seconds`, counted over the client's `a2a_usage`
@@ -323,6 +332,19 @@ impl A2AServer {
                 )),
             });
         }
+
+        // The client acts as its owner, so the owner is admitted as a
+        // delegated A2A grant's account is, before the client's budget is
+        // spent: status first, then the legal gate (carnet#1081). An owner
+        // whose account is gone is refused as a deleted account's grant is.
+        resources
+            .auth_middleware
+            .admit_a2a_client_owner(client.user_id)
+            .await
+            .map_err(|refusal| RefusedCall {
+                caller: Some(client.user_id),
+                response: Box::new(Self::auth_refusal(&refusal, request_id.clone())),
+            })?;
 
         Self::admit_client_call(&client, &scopes, method, resources, &request_id)
             .await
@@ -503,8 +525,9 @@ impl A2AServer {
     /// refused again. A server-side failure while authenticating says nothing
     /// about the credential either.
     ///
-    /// An account the status gate refused (pending approval, suspended)
-    /// authenticated, so its refusal names that state. Mirrors
+    /// An account the admission gate refused (pending approval, suspended,
+    /// no legal acceptance in force) authenticated, so its refusal names
+    /// that state. Mirrors
     /// `AppError::into_auth_refusal` on the REST routes.
     fn auth_refusal(error: &AppError, request_id: Value) -> A2AResponse {
         if error.code == ErrorCode::RateLimitExceeded {
@@ -517,6 +540,7 @@ impl A2AServer {
         let account_refusal = match error.code {
             ErrorCode::AccountPending => Some(ACCOUNT_PENDING_REASON),
             ErrorCode::AccountSuspended => Some(ACCOUNT_SUSPENDED_REASON),
+            ErrorCode::LegalAcceptanceRequired => Some(LEGAL_ACCEPTANCE_REQUIRED_REASON),
             _ => None,
         };
         if let Some(reason) = account_refusal {

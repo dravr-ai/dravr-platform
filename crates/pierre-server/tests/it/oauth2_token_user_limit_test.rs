@@ -13,6 +13,8 @@
 //! own. A refusal must leave the grant unspent: a refused rotation or code
 //! exchange that burned its token would lock out the client it refused.
 
+use pierre_test_support::account::accept_current_terms;
+
 use crate::common::{self, create_test_server_resources};
 use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use axum::extract::connect_info::MockConnectInfo;
@@ -23,7 +25,7 @@ use jsonwebtoken::dangerous::insecure_decode;
 use jsonwebtoken::{encode, Algorithm, Header};
 use pierre_auth::auth::Claims;
 use pierre_auth::config::RateLimitConfig;
-use pierre_auth::oauth2_server::endpoints::OAuth2AuthorizationServer;
+use pierre_auth::oauth2_server::endpoints::{OAuth2AuthorizationServer, OAuth2Repositories};
 use pierre_auth::oauth2_server::models::AuthorizeRequest;
 use pierre_auth::oauth2_server::rate_limiting::OAuth2RateLimiter;
 use pierre_cache::{Cache, CacheConfig};
@@ -106,6 +108,7 @@ async fn athlete(resources: &Arc<ServerContext>) -> User {
         Some("Athlete".to_owned()),
     );
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     repos
         .tenants
         .create(&Tenant {
@@ -128,9 +131,7 @@ async fn code_for(resources: &Arc<ServerContext>, client_id: &str, user: &User) 
     let repos = &resources.common.repos;
     OAuth2AuthorizationServer::from_config(
         &resources.common.config.oauth2_server,
-        repos.oauth2_server.clone(),
-        repos.tenants.clone(),
-        repos.users.clone(),
+        OAuth2Repositories::from(&**repos),
         resources.auth.auth_manager.clone(),
         resources.auth.jwks_manager.clone(),
         resources.common.config.auth.refresh_token_expiry_days,

@@ -19,6 +19,8 @@
 //! chokepoint every transport passes through — so it is levied once per real
 //! dispatch, and tools that are not ours never reach it.
 
+use pierre_test_support::account::accept_current_terms;
+
 use crate::common;
 use crate::helpers;
 
@@ -84,6 +86,9 @@ async fn one_dispatch_over_mcp_charges_exactly_once() {
     user.approved_at = Some(Timestamp::now());
     let user_id = user.id;
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
 
     let tenant = TenantId::generate();
     resources

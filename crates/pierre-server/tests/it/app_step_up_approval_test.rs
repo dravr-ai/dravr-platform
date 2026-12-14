@@ -43,9 +43,11 @@ use crate::oauth2_step_up_test::{
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_auth::passkeys::RequestChallengeResponse;
+use pierre_core::constants::legal::PRIVACY_ACCEPTANCE_VERSION;
 use pierre_core::models::{
-    GrantActor, GrantApproval, HostProfileClaim, OAuthClientGrant, PendingStepUpKind, UserStatus,
-    WriteChildGrant, AGENT_WRITE_SCOPE, PENDING_STEP_UP_TTL_SECS,
+    GrantActor, GrantApproval, HostProfileClaim, LegalAcceptanceSource, LegalAcceptanceSurface,
+    OAuthClientGrant, PendingStepUpKind, UserStatus, WriteChildGrant, AGENT_WRITE_SCOPE,
+    PENDING_STEP_UP_TTL_SECS,
 };
 use pierre_database::repositories::{NewPendingStepUp, PendingStepUp};
 use serde_json::{json, Value};
@@ -947,5 +949,47 @@ async fn a_suspended_account_cannot_approve() {
     assert!(
         children(&world).await.is_empty(),
         "bug: a suspended account stored a child"
+    );
+}
+
+/// An account the Terms block approves nothing: its standing acceptance is of
+/// other versions, so the approval is refused on the account's state and
+/// stores no child (carnet#1081).
+#[tokio::test]
+async fn an_account_the_terms_block_cannot_approve() {
+    let (world, _client, _parent, _token, ask) = refused_read().await;
+    let (_, body) = reviewed(&world, &ask.id).await;
+    let athlete = session(&world).await;
+    let _stale = world
+        .resources
+        .common
+        .repos
+        .legal_acceptances
+        .record_legal_acceptance(
+            world.user.id,
+            "2000-01-01",
+            PRIVACY_ACCEPTANCE_VERSION,
+            LegalAcceptanceSource::Gate,
+            LegalAcceptanceSurface::Web,
+            None,
+        )
+        .await
+        .unwrap();
+    let approved = approve(&world, &athlete, &ask.id, &body).await;
+    assert_eq!(
+        approved.status(),
+        403,
+        "bug: an account the Terms block approved: {}",
+        approved.body_text()
+    );
+    assert_eq!(
+        body_of(&approved)["details"]["reason"],
+        "account_blocked",
+        "bug: the refusal does not name the account's state: {}",
+        approved.body_text()
+    );
+    assert!(
+        children(&world).await.is_empty(),
+        "bug: an account the Terms block stored a child"
     );
 }

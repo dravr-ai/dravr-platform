@@ -367,12 +367,22 @@ impl ServerContext {
         // resource servers' middleware verify through the one instance.
         let dpop_proofs = Arc::new(DpopProofs::new(cache_arc.clone()));
 
-        // Create auth middleware after jwks_manager is initialized
+        // Create auth middleware after jwks_manager is initialized. A credential
+        // the legal gate refuses is told to accept in the web app, which shows
+        // its accept screen to a signed-in account that owes one (carnet#1081):
+        // the web origin, as the messaging replies link it, never the API's.
+        let legal_accept_url = config
+            .frontend_url
+            .as_deref()
+            .unwrap_or(&config.base_url)
+            .trim_end_matches('/')
+            .to_owned();
         let auth_middleware = Arc::new(
             McpAuthMiddleware::new(
                 (*auth_manager_arc).clone(),
                 repos.clone(),
                 jwks_manager_arc.clone(),
+                legal_accept_url,
             )
             .with_grant_standings(GrantStandings::new(
                 repos.oauth2_server.clone(),

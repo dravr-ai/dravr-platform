@@ -16,6 +16,8 @@
 //! `client_secret_post`. Each test below pins one of those behaviours, or one
 //! refusal that keeps the metadata fetch from reaching somewhere it should not.
 
+use pierre_test_support::account::accept_current_terms;
+
 use crate::common::{self, create_test_server_resources};
 use crate::helpers::axum_test::AxumTestRequest;
 use async_trait::async_trait;
@@ -27,7 +29,7 @@ use pierre_auth::auth::AuthManager;
 use pierre_auth::config::OAuth2ServerConfig;
 use pierre_auth::oauth2_server::cimd::{client_from_document, CimdError, MetadataFetcher};
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
-use pierre_auth::oauth2_server::endpoints::OAuth2AuthorizationServer;
+use pierre_auth::oauth2_server::endpoints::{OAuth2AuthorizationServer, OAuth2Repositories};
 use pierre_auth::oauth2_server::models::{
     AuthorizeRejection, AuthorizeRequest, ClientRegistrationRequest, OAuth2Client, TokenRequest,
 };
@@ -69,9 +71,7 @@ async fn env_with(fetcher: Arc<dyn MetadataFetcher>) -> Env {
     database.migrate().await.unwrap();
     let repos = database.repositories();
     let server = OAuth2AuthorizationServer::new(
-        repos.oauth2_server.clone(),
-        repos.tenants.clone(),
-        repos.users.clone(),
+        OAuth2Repositories::from(&**repos),
         Arc::new(AuthManager::new(24)),
         common::get_shared_test_jwks(),
         30,
@@ -94,6 +94,7 @@ async fn athlete(database: &Database, email: &str) -> User {
     let user = User::new(email.to_owned(), "hash".to_owned(), Some("Pub".to_owned()));
     let repos = database.repositories();
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     repos
         .tenants
         .create(&Tenant {
@@ -567,9 +568,7 @@ async fn the_pending_ceiling_stops_new_metadata_document_clients() {
     let env = env_with(Arc::new(StaticFetcher::serving(&document(&url, REDIRECT)))).await;
     let repos = env.database.repositories();
     let server = OAuth2AuthorizationServer::new(
-        repos.oauth2_server.clone(),
-        repos.tenants.clone(),
-        repos.users.clone(),
+        OAuth2Repositories::from(&**repos),
         Arc::new(AuthManager::new(24)),
         common::get_shared_test_jwks(),
         30,
@@ -602,9 +601,7 @@ async fn the_guarded_fetcher_refuses_every_url_that_could_reach_inside() {
     database.migrate().await.unwrap();
     let repos = database.repositories();
     let server = OAuth2AuthorizationServer::new(
-        repos.oauth2_server.clone(),
-        repos.tenants.clone(),
-        repos.users.clone(),
+        OAuth2Repositories::from(&**repos),
         Arc::new(AuthManager::new(24)),
         common::get_shared_test_jwks(),
         30,
@@ -1163,6 +1160,7 @@ async fn registered_over_http(
     let repos = &resources.common.repos;
     let user = User::new(email.to_owned(), "hash".to_owned(), Some("Http".to_owned()));
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     repos
         .tenants
         .create(&Tenant {
@@ -1179,9 +1177,7 @@ async fn registered_over_http(
         .unwrap();
     let server = OAuth2AuthorizationServer::from_config(
         &resources.common.config.oauth2_server,
-        repos.oauth2_server.clone(),
-        repos.tenants.clone(),
-        repos.users.clone(),
+        OAuth2Repositories::from(&**repos),
         resources.auth.auth_manager.clone(),
         resources.auth.jwks_manager.clone(),
         resources.common.config.auth.refresh_token_expiry_days,

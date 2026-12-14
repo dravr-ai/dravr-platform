@@ -16,6 +16,8 @@
 //! never delegated. Every test below asserts the granted scope itself: on the
 //! old code each one reads a wider grant than it pins.
 
+use pierre_test_support::account::accept_current_terms;
+
 use crate::common;
 use secrecy::{ExposeSecret, SecretString};
 
@@ -24,7 +26,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_auth::auth::AuthManager;
 use pierre_auth::config::OAuth2ServerConfig;
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
-use pierre_auth::oauth2_server::endpoints::OAuth2AuthorizationServer;
+use pierre_auth::oauth2_server::endpoints::{OAuth2AuthorizationServer, OAuth2Repositories};
 use pierre_auth::oauth2_server::models::{
     AuthorizeRequest, ClientRegistrationRequest, ClientRegistrationResponse, OAuth2Client,
     OAuth2RefreshToken, TokenRequest,
@@ -58,9 +60,7 @@ async fn env() -> Env {
     let auth_manager = Arc::new(AuthManager::new(24));
     let repos = database.repositories();
     let server = OAuth2AuthorizationServer::new(
-        repos.oauth2_server.clone(),
-        repos.tenants.clone(),
-        repos.users.clone(),
+        OAuth2Repositories::from(&**repos),
         auth_manager.clone(),
         common::get_shared_test_jwks(),
         30,
@@ -112,6 +112,7 @@ async fn athlete(env: &Env, email: &str) -> User {
     );
     let repos = env.database.repositories();
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     repos
         .tenants
         .create(&Tenant {

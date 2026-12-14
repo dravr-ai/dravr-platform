@@ -12,6 +12,7 @@ export const LEGAL_REQUIREMENT: LegalRequirement = {
   min_age: 16,
   terms_url: 'https://dravr.ai/terms',
   privacy_url: 'https://dravr.ai/privacy',
+  effective_at: '2026-12-08',
 };
 
 /** An open sign-up config, no bot check, carrying the legal requirement. */
@@ -34,6 +35,7 @@ export const NEVER_ACCEPTED: LegalStatus = {
   required: LEGAL_REQUIREMENT,
   accepted: null,
   outstanding: true,
+  blocking: true,
 };
 
 /** An account that accepted older versions. */
@@ -41,6 +43,7 @@ export const ACCEPTED_OLDER: LegalStatus = {
   required: LEGAL_REQUIREMENT,
   accepted: { terms_version: '2026-01-01', privacy_version: '2026-01-01', accepted_at: '2026-02-01T10:00:00+00:00' },
   outstanding: true,
+  blocking: true,
 };
 
 /** An account whose acceptance is current. */
@@ -52,4 +55,5 @@ export const ACCEPTED_CURRENT: LegalStatus = {
     accepted_at: '2026-12-07T10:00:00+00:00',
   },
   outstanding: false,
+  blocking: false,
 };

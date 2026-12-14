@@ -5139,6 +5139,7 @@ dependencies = [
  "pierre-database",
  "pierre-groups",
  "pierre-providers",
+ "pierre-services",
  "reqwest",
  "secrecy",
  "serde_json",

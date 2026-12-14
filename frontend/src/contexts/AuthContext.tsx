@@ -242,7 +242,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             // in on the cached user, now in that state, so the app shows the
             // pending or suspended screen instead of the login.
             const refusedStatus = accountStatusRefusal(err);
-            if (refusedStatus !== null && cachedUser) {
+            // An account owing an acceptance (403) authenticated too: it stays
+            // signed in on the cached user, whose status is untouched, and the
+            // accept screen answers it.
+            if (refusedStatus === 'legal' && cachedUser) {
+              return;
+            }
+            if (refusedStatus !== null && refusedStatus !== 'legal' && cachedUser) {
               const held: User = { ...cachedUser, user_status: refusedStatus };
               setUser(held);
               localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(held));

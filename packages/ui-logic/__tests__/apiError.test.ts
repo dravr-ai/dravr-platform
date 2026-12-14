@@ -312,11 +312,13 @@ describe('accountStatusRefusal', () => {
     const refused = (code: string) => ({ response: { status: 403, data: { code } } });
     expect(accountStatusRefusal(refused('AccountPending'))).toBe('pending');
     expect(accountStatusRefusal(refused('AccountSuspended'))).toBe('suspended');
+    expect(accountStatusRefusal(refused('LegalAcceptanceRequired'))).toBe('legal');
   });
 
   it('is null for any other refusal, and for the code under another status', () => {
     expect(accountStatusRefusal({ response: { status: 403, data: { code: 'PermissionDenied' } } })).toBeNull();
     expect(accountStatusRefusal({ response: { status: 401, data: { code: 'AccountPending' } } })).toBeNull();
+    expect(accountStatusRefusal({ response: { status: 401, data: { code: 'LegalAcceptanceRequired' } } })).toBeNull();
     expect(accountStatusRefusal(new Error('Network Error'))).toBeNull();
     expect(accountStatusRefusal(null)).toBeNull();
   });

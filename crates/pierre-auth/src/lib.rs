@@ -25,6 +25,9 @@ pub mod http;
 /// Admin authentication (JWKS manager)
 pub mod admin;
 
+/// Records that an account is using Dravr (`users.last_active`)
+pub mod activity;
+
 /// API key management for B2B authentication
 pub mod api_keys;
 

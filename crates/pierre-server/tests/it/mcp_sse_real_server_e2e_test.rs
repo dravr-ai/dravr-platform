@@ -7,6 +7,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use pierre_test_support::account::accept_current_terms;
+
 use crate::common;
 
 use anyhow::Result;
@@ -222,6 +224,7 @@ impl TestServer {
 
         let repos = self.database.repositories();
         repos.users.create(&user).await?;
+        accept_current_terms(repos, user.id).await?;
 
         // E3: the tronc-backed `PierreAuthHook` resolves a tenant context for
         // every MCP request and rejects a tenant-less caller with 403. Create the
