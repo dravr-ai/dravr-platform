@@ -6,6 +6,8 @@
 
 /// Activity intelligence analysis handler
 mod activity;
+/// Its power, read against the saved FTP, split out to keep that file within budget
+mod activity_power;
 /// Activity comparison handler
 mod compare;
 /// Fitness score calculation handler
