@@ -40,6 +40,7 @@ use std::mem;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use async_trait::async_trait;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -59,8 +60,10 @@ use pierre_providers::sciotte_provider::startup_reads;
 use pierre_services::training_history_read::{walk_across_pair, PairWalk};
 use pierre_tool_runtime::activity_backfill::history_walk::start_history_walk;
 use pierre_tool_runtime::activity_backfill_resume::resume_backfill_jobs;
-use pierre_tool_runtime::runtime::ToolRuntime;
-use pierre_tool_runtime::runtime::WalkTrigger;
+use pierre_tool_runtime::runtime::{
+    BackfillCompletion, BackfillNotifier, DetailWalkCompletion, HistoryWalkCompletion, ReauthRetry,
+    ToolRuntime, WalkTrigger,
+};
 use serde_json::{json, Value};
 use sqlx::Row;
 use tokio::net::TcpListener;
@@ -855,16 +858,125 @@ async fn a_depth_ask_never_rewalks_a_walked_source() {
     );
 }
 
+/// Every history walk end the runtime pushed, counted once the server's own
+/// notifier has handled it: a test waits on the count, then reads what that
+/// notifier sent.
+struct RecordingWalkEnds {
+    inner: Arc<dyn BackfillNotifier>,
+    ends: Mutex<usize>,
+}
+
+impl RecordingWalkEnds {
+    /// Wait until `count` walk ends were pushed and handled.
+    async fn walk_ends(&self, count: usize) {
+        let deadline = Instant::now() + WALK_DEADLINE;
+        while *self.ends.lock().unwrap() < count {
+            assert!(
+                Instant::now() < deadline,
+                "bug: {count} walk ends were not pushed within {WALK_DEADLINE:?}"
+            );
+            sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+#[async_trait]
+impl BackfillNotifier for RecordingWalkEnds {
+    async fn push_backfill_complete(&self, completion: BackfillCompletion<'_>) {
+        self.inner.push_backfill_complete(completion).await;
+    }
+
+    async fn push_history_walk_complete(&self, completion: HistoryWalkCompletion<'_>) {
+        self.inner.push_history_walk_complete(completion).await;
+        *self.ends.lock().unwrap() += 1;
+    }
+
+    async fn push_detail_walk_complete(&self, completion: DetailWalkCompletion<'_>) {
+        self.inner.push_detail_walk_complete(completion).await;
+    }
+
+    async fn push_provider_reauth(
+        &self,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        pierre_conversation_id: &str,
+        provider: &str,
+    ) {
+        self.inner
+            .push_provider_reauth(user_id, tenant_id, pierre_conversation_id, provider)
+            .await;
+    }
+
+    async fn push_reauth_to_chat(
+        &self,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        provider: &str,
+        retry: ReauthRetry,
+    ) -> usize {
+        self.inner
+            .push_reauth_to_chat(user_id, tenant_id, provider, retry)
+            .await
+    }
+}
+
+/// [`server`] whose walk ends go through the server's own notifier, each
+/// counted once it was handled.
+async fn server_recording_walk_ends(
+    api_base: &str,
+) -> (Arc<ServerContext>, Arc<RecordingWalkEnds>) {
+    let base = server(api_base, 400).await;
+    let pushed = Arc::new(RecordingWalkEnds {
+        inner: base
+            .mcp
+            .backfill_notifier
+            .clone()
+            .expect("the server builds its walk notifier"),
+        ends: Mutex::new(0),
+    });
+    let mut context = (*base).clone();
+    let notifier: Arc<dyn BackfillNotifier> = pushed.clone();
+    context.mcp.backfill_notifier = Some(notifier);
+    (Arc::new(context), pushed)
+}
+
 /// A walk an older capture read is walked once more after its provider's
 /// capture bump (carnet#2105): the pair reads as not walked, a depth ask walks
 /// the history again from the head, and the walk stamps the current capture
 /// as it ends, so the pair reads as walked again and no ask walks it a third
-/// time. Another provider's walk, read by its own current capture, stands.
+/// time. The first walk's end is told in the athlete's personal thread; the
+/// second reaches the same oldest activity, so it tells nothing. Another
+/// provider's walk, read by its own current capture, stands.
 #[tokio::test]
 async fn a_walk_an_older_capture_read_is_walked_once_more() {
     let (api_base, mock) = mock_strava().await;
-    let resources = server(&api_base, 400).await;
+    let (resources, pushed) = server_recording_walk_ends(&api_base).await;
     let (user_id, tenant) = strava_athlete(&resources).await;
+    let thread = resources
+        .common
+        .repos
+        .chat
+        .create_conversation(
+            &user_id.to_string(),
+            tenant,
+            "test",
+            "test-model",
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
+    let (chat, thread) = (&resources.common.repos.chat, &thread);
+    let told = || async move {
+        chat.get_messages(thread, &user_id.to_string(), tenant)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|message| message.role == "assistant")
+            .map(|message| message.content)
+            .collect::<Vec<_>>()
+    };
     let now = Timestamp::now().epoch_seconds();
     mock.serve(vec![now - 10 * DAY, now - 400 * DAY]);
     mock.created(now - 600 * DAY);
@@ -889,10 +1001,19 @@ async fn a_walk_an_older_capture_read_is_walked_once_more() {
 
     assert!(walk().await, "bug: a live grant is walked");
     walk_ended(&resources, user_id, tenant).await;
+    // The walk records its coverage and tells its end after it releases its
+    // row: its end is pushed once both are done.
+    pushed.walk_ends(1).await;
     assert_eq!(
         pair(strava).await,
         PairWalk::Walked,
         "the walk reached its end"
+    );
+    let first_told = told().await;
+    assert_eq!(
+        first_told.len(),
+        1,
+        "bug: a first walk's end is not told in the personal thread: {first_told:?}"
     );
     let walked = coverage().await;
     assert_eq!(
@@ -949,10 +1070,16 @@ async fn a_walk_an_older_capture_read_is_walked_once_more() {
         "bug: a depth ask does not walk again a history an older capture read"
     );
     walk_ended(&resources, user_id, tenant).await;
+    pushed.walk_ends(2).await;
     assert_eq!(
         walk_state(&resources, user_id, tenant, strava).await,
         Some(BackfillJobState::Walked),
         "bug: the second walk reaches the end of the history"
+    );
+    assert_eq!(
+        told().await,
+        first_told,
+        "bug: a walk again of a history already told tells the athlete again"
     );
     assert!(
         mock.listing_count() > listed,
