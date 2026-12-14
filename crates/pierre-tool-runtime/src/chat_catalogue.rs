@@ -543,17 +543,14 @@ pub fn offered_schemas(
     // where every room gate refuses a name, a plan tool's own `athlete`
     // included.
     let private = readers == TurnReaders::CallerAlone;
-    // A clean room's listing offers no read a name, on every transport.
-    let clean_room = matches!(listing.offer(), Offer::CleanRoom { .. });
     let names_athletes = private
-        && !clean_room
         && names_matched_for(NamingCall {
             transport,
             seat,
             chat_turn: true,
             writes_own_reply: false,
             support_session: listing.support_session(),
-            clean_room,
+            clean_room: matches!(listing.offer(), Offer::CleanRoom { .. }),
         })
         .is_some();
     let chat_callable = if names_athletes {

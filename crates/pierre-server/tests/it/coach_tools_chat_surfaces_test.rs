@@ -4029,16 +4029,17 @@ mod coach_tools_chat_surfaces_tests {
 
     /// carnet#1422, writes after a read, with carnet#2041's clean room: a
     /// turn that read another member holds a write that would land on the
-    /// caller's own account, and composes it in a clean room that never held
-    /// the member's data. The model reads Alex, then calls `set_physiology`
-    /// with Alex's FTP; the clean room it is composed in reads Alex again
-    /// (the scripted model asks for the same read), so its write is refused
-    /// by the same rule, and the coach's own physiology is unchanged. On the
-    /// follow-up, which replays the read, the write is listed, composed from
-    /// the coach's own words alone, and lands. Without a read the same write
-    /// lands on the coach.
+    /// caller's own account, and composes it in a clean room that never holds
+    /// the member's data. The model reads Alex by name over the coach's API
+    /// key, then calls `set_physiology`: the write is held and composed in a
+    /// clean room. There the scripted model asks for the same read by name,
+    /// which a clean room refuses on this transport too (carnet#2071), so
+    /// nothing of Alex's reaches it, and the write it composes lands on the
+    /// coach. On the follow-up, which replays the read, the write is listed,
+    /// composed from the coach's own words alone, and lands. Without a read
+    /// the same write lands on the coach.
     #[tokio::test]
-    async fn a_turn_that_read_a_member_writes_nothing_on_the_coachs_account() {
+    async fn a_coachs_own_write_after_a_read_of_alex_is_composed_without_her() {
         const WRITE: &str = "set_physiology";
         let squad = squad().await;
         upload_alex_ride(&squad).await;
@@ -4067,17 +4068,37 @@ mod coach_tools_chat_surfaces_tests {
         *squad.model.call.lock().unwrap() = read_naming_alex();
         *squad.model.then.lock().unwrap() = Some((WRITE.to_owned(), json!({ "ftp_watts": 310 })));
         squad.model.conversations.lock().unwrap().clear();
+        squad.model.requests.lock().unwrap().clear();
         let (status, body) = post_message(&app, &api_key, &own).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let conversation = squad.model.conversation();
         assert!(
-            conversation.contains(ALEX_UPLOAD) && conversation.contains(MEMBER_READ_REFUSED),
-            "the write after the read is refused: {conversation}"
+            conversation.contains(ALEX_UPLOAD),
+            "premise: the turn read Alex by name: {conversation}"
+        );
+        let clean_rooms = clean_room_requests(&squad);
+        assert_ne!(
+            clean_rooms.len(),
+            0,
+            "bug: the write after the read was not held for a clean room"
+        );
+        assert!(
+            clean_rooms
+                .iter()
+                .any(|request| request.contains(ATHLETE_ARGUMENT_REFUSED)),
+            "bug: the clean room's read naming Alex was not refused by name (carnet#2071): \
+             {clean_rooms:?}"
+        );
+        assert!(
+            clean_rooms
+                .iter()
+                .all(|request| !request.contains(ALEX_UPLOAD)),
+            "bug: the clean room read Alex by name over the API key (carnet#2071): {clean_rooms:?}"
         );
         assert_eq!(
             coach_ftp(&squad).await,
-            Some(250),
-            "Alex's FTP is not the coach's"
+            Some(310),
+            "the write the clean room composed, holding nothing of Alex's, lands on the coach"
         );
 
         *squad.model.call.lock().unwrap() = (WRITE.to_owned(), json!({ "ftp_watts": 320 }));

@@ -50,29 +50,29 @@ pub(crate) struct NamingCall {
 ///
 /// - Never in a coach's thread about one athlete: the thread names its
 ///   athlete, and a name for anyone else would be silently ignored
-///   (carnet#1387, carnet#1511 Q16).
+///   (carnet#1387, carnet#1511 Q16). Nor in a clean room, on any transport:
+///   it reads its person and its write's target alone (carnet#2041,
+///   carnet#2071).
 /// - Outside Dravr's own app, an outside assistant: an MCP client or an A2A
 ///   agent, or a chat turn served over an API key or the A2A text turn.
 /// - In the app, the coach on their own chat turn in a seat that is theirs:
 ///   Home, and their direct messages (carnet#2068). Not a turn the platform
 ///   composed, whose post would announce an athlete's consent change on the
 ///   platform's clock (carnet#1886); not an admin's support session, since
-///   the athlete shares with their coach and no one else; not a clean room,
-///   which reads its person and its write's target alone (carnet#2041).
+///   the athlete shares with their coach and no one else.
 ///
 /// Where it is `Some`, the room rule still refuses a name in a conversation
 /// the caller does not read alone.
 #[must_use]
 pub(crate) fn names_matched_for(call: NamingCall) -> Option<MatchAudience> {
-    if call.seat == TurnSeat::AthleteThread {
+    if call.seat == TurnSeat::AthleteThread || call.clean_room {
         return None;
     }
     match call.transport {
-        Some(Transport::WebApp | Transport::MobileApp | Transport::Messaging) => (call.chat_turn
-            && call.seat == TurnSeat::Subject
-            && !call.support_session
-            && !call.clean_room)
-            .then_some(MatchAudience::Coach),
+        Some(Transport::WebApp | Transport::MobileApp | Transport::Messaging) => {
+            (call.chat_turn && call.seat == TurnSeat::Subject && !call.support_session)
+                .then_some(MatchAudience::Coach)
+        }
         Some(first_party) if first_party.is_first_party() => None,
         _ => (call.chat_turn || call.writes_own_reply).then_some(MatchAudience::OutsideAssistant),
     }
@@ -296,6 +296,20 @@ mod tests {
                 NamingCall {
                     seat: TurnSeat::AthleteThread,
                     ..outside(Some(Transport::ApiKey), true, false)
+                },
+            ),
+            (
+                "a clean room over an API key",
+                NamingCall {
+                    clean_room: true,
+                    ..outside(Some(Transport::ApiKey), true, false)
+                },
+            ),
+            (
+                "a clean room over A2A",
+                NamingCall {
+                    clean_room: true,
+                    ..outside(Some(Transport::A2a), true, false)
                 },
             ),
             (
