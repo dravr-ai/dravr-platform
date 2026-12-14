@@ -126,7 +126,7 @@ impl<'a> SentenceRenderer<'a> {
     /// The live string catalogue it renders from, for the OKF bundle's other
     /// sections, which word the athlete's physiology anchors from it.
     #[must_use]
-    pub const fn strings(&self) -> &'a MessagingStringsRegistry {
+    pub(crate) const fn strings(&self) -> &'a MessagingStringsRegistry {
         self.strings
     }
 

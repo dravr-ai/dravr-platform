@@ -238,9 +238,9 @@ pub struct TargetAnchor {
     /// Measured by a named test, or estimated: an estimate reads as one
     /// whatever its confidence. Absent when the anchor records no kind (a
     /// threshold the athlete stated on the profile row) or was stored before
-    /// the field existed; neither reads as measured. The first reads as the
-    /// number the athlete gave ([`athlete_stated`]), the second as an
-    /// estimate.
+    /// the field existed; neither reads as measured. The first, and one of
+    /// the second in the same shape, reads as the number the athlete gave
+    /// ([`athlete_stated`]); any other as an estimate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<MeasurementKind>,
     /// Its value with range, origin, day, method and confidence.
@@ -462,8 +462,9 @@ fn provenanced_anchor<T>(value: f64, stored: &ProvenancedValue<T>) -> AnchorValu
 /// (carnet#2094). Its low confidence is the reader's mapping for a row value
 /// that names no test protocol, not a range anyone stated. An anchor
 /// recording an estimated kind still reads as an estimate whoever set it,
-/// and so does one recording no kind that is not in this shape: one stored
-/// before kinds were, an imported or promoted value (carnet#1562).
+/// and so does one recording no kind in any other shape: one stored before
+/// kinds were with a range or method, an imported or promoted value
+/// (carnet#1562).
 #[must_use]
 pub fn athlete_stated(kind: Option<MeasurementKind>, point: &AnchorValue) -> bool {
     kind.is_none()

@@ -69,10 +69,10 @@ impl ChatPipelineContext {
 ///
 /// Composes the dossier for the given (tenant, user) and renders its pillar
 /// context and the physiology anchors on the athlete's profile (FTP,
-/// threshold and max heart rate, threshold pace, CP and W′…), so the agent
-/// knows them without a tool call (carnet#2094). Errors and empty context both
-/// pass through silently — the bundle is a best-effort enhancement, not a hard
-/// dependency of the dispatch path.
+/// critical power and speed, threshold and max heart rate, threshold pace…),
+/// so the agent knows them without a tool call (carnet#2094). Errors and
+/// empty context both pass through silently — the bundle is a best-effort
+/// enhancement, not a hard dependency of the dispatch path.
 ///
 /// Only what the athlete's tier consent lets the agent read is rendered
 /// ([`MemoryReach`], carnet#1544): the medical facts under `sensitive_t2`,

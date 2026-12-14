@@ -19,8 +19,8 @@
 //! User-authored fact text is **untrusted** (prompt-injection surface), so each
 //! fact body is wrapped in a reserved `<user_fact>` fence and sanitized before
 //! assembly (StruQ-style structured separation). Each physiology anchor is
-//! fenced the same way: it is the athlete's data, and the origin and method
-//! beside a value are free text.
+//! fenced the same way: it is the athlete's data, and the origin beside a
+//! value is free text.
 
 use dravr_colleur::{USER_FACT_CLOSE, USER_FACT_OPEN};
 use dravr_tronc::dates::{CivilDate, Timestamp};
@@ -28,7 +28,7 @@ use pierre_memory::PredicateCode;
 use tracing::warn;
 
 use crate::memory_facts::SentenceRenderer;
-use pierre_contremaitre::anchor_strings::{anchor_sentence, AnchorReader, NamedAnchor};
+use pierre_contremaitre::anchor_strings::{self, AnchorReader, NamedAnchor};
 use pierre_contremaitre::messaging_strings::MessagingStringsRegistry;
 use pierre_core::models::periodization::SportFamily;
 use pierre_core::models::{
@@ -38,11 +38,11 @@ use pierre_core::models::{
 use pierre_core::tokens::estimate_context_tokens;
 use pierre_core::untrusted::{cap, flatten_line};
 
-/// The room the bundle gave North Star, medical and the pillars before the
-/// physiology anchors joined it: a little above the flat-recall budget,
-/// because it spans North Star + medical + up to six pillars. Short of a
-/// full fact window in this format (1,684–2,126 tokens in the carnet#2107
-/// study), which compaction and per-fact admission address there.
+/// The room the bundle gives North Star, medical and the pillars, the
+/// physiology anchors aside: a little above the flat-recall budget, because
+/// it spans North Star + medical + up to six pillars. Short of a full fact
+/// window in this format (1,684–2,126 tokens in the carnet#2107 study), which
+/// compaction and per-fact admission address there.
 const PILLAR_ROOM_TOKENS: u32 = 600;
 
 /// What a full physiology section costs: every threshold the profile row
@@ -208,12 +208,13 @@ fn render_anchor(sport: SportFamily, as_of: Option<CivilDate>, sentence: &str) -
 /// The anchors are the ones the one anchors reader joins from the profile row
 /// and the per-sport anchors stored beside it
 /// ([`sport_anchors::held_anchors`]), each family's in declared order, and
-/// each is worded by the sentence the envelope notice and the physiology
-/// screen word it with ([`anchor_sentence`]): its value, as an estimate
-/// unless measured or the athlete's own stated number, and who set it. The
-/// rest of the system prompt is English, so the words are the English
-/// catalogue's whatever the athlete's locale, read as a coach reads about an
-/// athlete, with a speed as pace per kilometre.
+/// each is worded by the sentence the envelope notice and the coach's editor
+/// name it with ([`anchor_strings::anchor_sentence`]), in the physiology
+/// screen's words: its value, as an estimate unless measured or the athlete's
+/// own stated number, and who set it. The rest of the system prompt is
+/// English, so the words are the English catalogue's whatever the athlete's
+/// locale, read as a coach reads about an athlete, with a speed as pace per
+/// kilometre.
 ///
 /// The profile as read carries no time it was last touched, so the
 /// frontmatter carries no `updated`; each anchor carries its own day.
@@ -224,7 +225,7 @@ fn render_physiology(
 ) -> Option<String> {
     let held = sport_anchors::held_anchors(profile, stored);
     let mut lines: Vec<String> = Vec::new();
-    for sport in SportFamily::ALL.iter().copied() {
+    for &sport in SportFamily::ALL {
         let family = held.values().for_family(sport);
         for name in SportAnchorName::ALL {
             let Some(point) = name.get(family) else {
@@ -236,10 +237,13 @@ fn render_physiology(
                 point,
                 kind: held.kind(sport, name),
             };
-            let reader = AnchorReader::Coach;
-            if let Some(sentence) =
-                anchor_sentence(strings, PROMPT_LOCALE, reader, UnitSystem::Metric, named)
-            {
+            if let Some(sentence) = anchor_strings::anchor_sentence(
+                strings,
+                PROMPT_LOCALE,
+                AnchorReader::Coach,
+                UnitSystem::Metric,
+                named,
+            ) {
                 lines.push(render_anchor(sport, point.as_of, &sentence));
             }
         }

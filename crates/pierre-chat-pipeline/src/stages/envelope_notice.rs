@@ -23,7 +23,7 @@
 //! own block where the surface has one and folds it into the prose otherwise.
 
 use dravr_tronc::dates::civil_clock::format_civil_day;
-use pierre_contremaitre::anchor_strings::AnchorReader;
+use pierre_contremaitre::anchor_strings::{self, AnchorReader, NamedAnchor};
 use pierre_contremaitre::messaging_strings::{
     envelope_purpose_key, filled, MessagingStringsRegistry, KEY_ENVELOPE_DAY, KEY_ENVELOPE_HEADING,
     KEY_ENVELOPE_RELABELLED,
@@ -32,7 +32,7 @@ use pierre_core::models::{UnitSystem, ENVELOPE_NOTICE_BLOCK_TYPE};
 use pierre_database::database::ConversationRecord;
 use pierre_memory::training_plans;
 use pierre_tool_runtime::envelope_notices::NoticeDay;
-use pierre_tool_runtime::envelope_words::{anchor_sentence, finding_sentence};
+use pierre_tool_runtime::envelope_words::finding_sentence;
 use serde_json::{json, Value};
 use tracing::warn;
 
@@ -151,11 +151,15 @@ fn day_line(
             sentences.push(sentence);
         }
     }
-    if let Some(sentence) = day
-        .anchor
-        .as_ref()
-        .and_then(|anchor| anchor_sentence(strings, locale, reader, units, anchor))
-    {
+    if let Some(sentence) = day.anchor.as_ref().and_then(|anchor| {
+        anchor_strings::anchor_sentence(
+            strings,
+            locale,
+            reader,
+            units,
+            NamedAnchor::from_target(anchor),
+        )
+    }) {
         sentences.push(sentence);
     }
     let date = training_plans::parse_plan_date(&day.date)

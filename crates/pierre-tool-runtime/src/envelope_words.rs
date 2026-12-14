@@ -1,4 +1,4 @@
-// ABOUTME: The words of one envelope finding and of the anchor a session's targets sit on, from the fixed messaging.envelope.* sentences
+// ABOUTME: The words of one envelope finding, from the fixed messaging.envelope.* sentences
 // ABOUTME: One renderer for the envelope notice under a reply and the coach's family editor, so both say a finding the same way
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -7,21 +7,20 @@
 //! Envelope sentences (carnet#1495, carnet#1515).
 //!
 //! The chat pipeline's envelope notice writes each finding of the warn-only
-//! envelope check, and the anchor a session's targets sit on, from the
-//! dravr-contremaitre `messaging.envelope.*` strings. The coach's "build from
-//! family" editor shows the same findings live, before the session is saved;
-//! both read their sentences here, so the editor's line and the notice the
-//! save would have earned are the same words. A low-confidence anchor is
-//! never shown as one precise number, save a threshold the athlete stated as
-//! their own on the profile row, and an estimate never as a measurement,
-//! whatever its confidence. No sentence frames load as risk.
+//! envelope check from the dravr-contremaitre `messaging.envelope.*`
+//! strings. The coach's "build from family" editor shows the same findings
+//! live, before the session is saved; both read their sentences here, so the
+//! editor's line and the notice the save would have earned are the same
+//! words. Both name the anchor a session's targets sit on with the one anchor
+//! sentence, [`anchor_strings::anchor_sentence`]. No sentence frames load as
+//! risk.
+//!
+//! [`anchor_strings::anchor_sentence`]: pierre_contremaitre::anchor_strings::anchor_sentence
 
-use pierre_contremaitre::anchor_strings::{self, AnchorReader, NamedAnchor};
 use pierre_contremaitre::messaging_strings::{
     envelope_finding_key, envelope_param_key, filled, MessagingStringsRegistry,
 };
-use pierre_core::models::periodization::{EnvelopeFinding, FindingCode, SportFamily};
-use pierre_core::models::{TargetAnchor, UnitSystem};
+use pierre_core::models::periodization::{EnvelopeFinding, FindingCode};
 use pierre_services::notification_text;
 use tracing::warn;
 
@@ -87,35 +86,4 @@ pub fn finding_sentence(
         );
     }
     rendered
-}
-
-/// The sentence naming the anchor a session's targets sit on.
-///
-/// It is the one every anchor is worded with,
-/// [`anchor_strings::anchor_sentence`]: its label, its value (a range or an
-/// estimate at low confidence, an estimate at any confidence unless measured
-/// or stated by the athlete on the profile row, a speed as pace in `units`),
-/// and who set it, named for `reader`.
-#[must_use]
-pub fn anchor_sentence(
-    strings: &MessagingStringsRegistry,
-    locale: &str,
-    reader: AnchorReader,
-    units: UnitSystem,
-    anchor: &TargetAnchor,
-) -> Option<String> {
-    anchor_strings::anchor_sentence(
-        strings,
-        locale,
-        reader,
-        units,
-        NamedAnchor {
-            // An anchor stored before it named its sport: a speed reads as
-            // run pace, the sport the profile row's speeds belong to.
-            sport: anchor.sport.unwrap_or(SportFamily::Run),
-            name: anchor.anchor,
-            point: &anchor.value,
-            kind: anchor.kind,
-        },
-    )
 }

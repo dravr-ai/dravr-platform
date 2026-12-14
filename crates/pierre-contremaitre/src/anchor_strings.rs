@@ -1,5 +1,5 @@
-// ABOUTME: How one of an athlete's anchors reads: its value (plain only when measured at medium or high confidence), its pace, who set it
-// ABOUTME: The envelope notice and the physiology screen print an anchor through these, so both read the same words
+// ABOUTME: How one of an athlete's anchors reads: its value (plain only when measured at medium or high confidence, or stated by the athlete), its pace, who set it
+// ABOUTME: The envelope notice, the coach's editor, the physiology screen and the prompt's athlete context word an anchor through these
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -34,16 +34,16 @@ use pierre_core::constants::time_constants::SECONDS_PER_MINUTE;
 use pierre_core::constants::units::METERS_PER_KM;
 use pierre_core::models::periodization::{AnchorConfidence, AnchorValue, SportFamily};
 use pierre_core::models::{
-    sport_anchors, AnchorOrigin, AnchorUnit, MeasurementKind, SportAnchorName, UnitSystem,
-    COACH_STATED_ORIGIN,
+    sport_anchors, AnchorOrigin, AnchorUnit, MeasurementKind, SportAnchorName, TargetAnchor,
+    UnitSystem, COACH_STATED_ORIGIN,
 };
 
 use crate::messaging_strings::{
-    envelope_anchor_label_key, filled, MessagingStringsRegistry, KEY_ENVELOPE_ANCHOR,
-    KEY_ENVELOPE_ANCHOR_ESTIMATE, KEY_ENVELOPE_ANCHOR_RANGE, KEY_ENVELOPE_SOURCE_ATHLETE,
-    KEY_ENVELOPE_SOURCE_ESTIMATED, KEY_ENVELOPE_SOURCE_FROM, KEY_ENVELOPE_SOURCE_IMPORTED,
-    KEY_ENVELOPE_SOURCE_OWN, KEY_ENVELOPE_SOURCE_PROMOTED,
-    KEY_HUMAN_COACH_ANCHOR_SOURCE_FOR_ATHLETE, KEY_HUMAN_COACH_ANCHOR_SOURCE_FOR_COACH,
+    self, MessagingStringsRegistry, KEY_ENVELOPE_ANCHOR, KEY_ENVELOPE_ANCHOR_ESTIMATE,
+    KEY_ENVELOPE_ANCHOR_RANGE, KEY_ENVELOPE_SOURCE_ATHLETE, KEY_ENVELOPE_SOURCE_ESTIMATED,
+    KEY_ENVELOPE_SOURCE_FROM, KEY_ENVELOPE_SOURCE_IMPORTED, KEY_ENVELOPE_SOURCE_OWN,
+    KEY_ENVELOPE_SOURCE_PROMOTED, KEY_HUMAN_COACH_ANCHOR_SOURCE_FOR_ATHLETE,
+    KEY_HUMAN_COACH_ANCHOR_SOURCE_FOR_COACH,
 };
 
 /// The distance a swim pace is written per, in metres, in either unit system.
@@ -117,16 +117,34 @@ pub fn anchor_value_text(
 
 /// One anchor an athlete holds, as a sentence names it.
 #[derive(Debug, Clone, Copy)]
-pub struct NamedAnchor<'a> {
+pub struct NamedAnchor<'point> {
     /// The sport family it is in: a speed reads as pace per kilometre or
     /// mile on land and per 100 m in the pool.
     pub sport: SportFamily,
     /// Which anchor it is.
     pub name: SportAnchorName,
     /// Its value with range, origin, day, method and confidence.
-    pub point: &'a AnchorValue,
+    pub point: &'point AnchorValue,
     /// Whether it was measured or estimated; `None` when it records no kind.
     pub kind: Option<MeasurementKind>,
+}
+
+impl<'point> NamedAnchor<'point> {
+    /// The anchor a session's targets sit on, as the session recorded it.
+    #[must_use]
+    pub const fn from_target(anchor: &'point TargetAnchor) -> Self {
+        Self {
+            // An anchor stored before it named its sport: a speed reads as
+            // run pace, the sport the profile row's speeds belong to.
+            sport: match anchor.sport {
+                Some(sport) => sport,
+                None => SportFamily::Run,
+            },
+            name: anchor.anchor,
+            point: &anchor.value,
+            kind: anchor.kind,
+        }
+    }
 }
 
 /// The sentence naming one anchor in `locale`.
@@ -149,7 +167,10 @@ pub fn anchor_sentence(
     units: UnitSystem,
     anchor: NamedAnchor<'_>,
 ) -> Option<String> {
-    let label = strings.get(&envelope_anchor_label_key(anchor.name.as_str()), locale);
+    let label = strings.get(
+        &messaging_strings::envelope_anchor_label_key(anchor.name.as_str()),
+        locale,
+    );
     if label.is_empty() {
         return None;
     }
@@ -163,7 +184,11 @@ pub fn anchor_sentence(
         anchor.kind,
     );
     let source = anchor_source_text(strings, locale, reader, anchor.point.origin.as_deref());
-    filled(strings.render(KEY_ENVELOPE_ANCHOR, locale, &[&label, &value, &source]))
+    messaging_strings::filled(strings.render(
+        KEY_ENVELOPE_ANCHOR,
+        locale,
+        &[&label, &value, &source],
+    ))
 }
 
 /// The range `point` states, as "365–395 W" or "4:05–4:15/km".
