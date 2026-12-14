@@ -25,7 +25,7 @@ use dravr_tronc::dates::civil_clock;
 use dravr_tronc::dates::{CivilDate, Timestamp, Zone};
 use pierre_config::coach_home::CoachHomeConfig;
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::TenantId;
+use pierre_core::models::{Activity, TenantId};
 use pierre_providers::ai_scope;
 use pierre_providers::deduplication::{self, DedupConfig};
 use pierre_services::break_baseline;
@@ -121,17 +121,8 @@ pub(crate) async fn read_held_activities(
     (first, last): (CivilDate, CivilDate),
     limit: i64,
 ) -> AppResult<HeldRead> {
-    let (start, end) = utc_window((first, last))?;
-    let rows = resources
-        .repos()
-        .activity_cache
-        .get_cached_activities(athlete, &tenant, None, start, end, limit)
-        .await?;
-    let read = rows.len();
-    let cut = i64::try_from(read).unwrap_or(i64::MAX) >= limit;
-    let terms = resources.provider_registry();
-    let kept = ai_scope::filter_activities(terms.as_ref(), rows);
-    let complete = !cut && kept.len() == read;
+    let (kept, complete) =
+        read_recordings(resources, (athlete, tenant), (first, last), limit).await?;
     let mut backend_of: HashMap<String, BTreeSet<String>> = HashMap::new();
     for row in &kept {
         backend_of
@@ -173,6 +164,34 @@ pub(crate) async fn read_held_activities(
         activities,
         complete,
     })
+}
+
+/// Every source's recordings of the athlete's activities over `[first,
+/// last]`, a day either side, unmerged, whatever the gates in force let
+/// through; and whether that is all of them: no gate held one back and the
+/// read did not stop at its `limit`.
+///
+/// # Errors
+///
+/// Returns the repository error from the activity read.
+pub(crate) async fn read_recordings(
+    resources: &Arc<dyn ToolRuntime>,
+    (athlete, tenant): (Uuid, TenantId),
+    (first, last): (CivilDate, CivilDate),
+    limit: i64,
+) -> AppResult<(Vec<Activity>, bool)> {
+    let (start, end) = utc_window((first, last))?;
+    let rows = resources
+        .repos()
+        .activity_cache
+        .get_cached_activities(athlete, &tenant, None, start, end, limit)
+        .await?;
+    let read = rows.len();
+    let cut = i64::try_from(read).unwrap_or(i64::MAX) >= limit;
+    let terms = resources.provider_registry();
+    let kept = ai_scope::filter_activities(terms.as_ref(), rows);
+    let complete = !cut && kept.len() == read;
+    Ok((kept, complete))
 }
 
 /// The athlete's current break scored against their own training days over

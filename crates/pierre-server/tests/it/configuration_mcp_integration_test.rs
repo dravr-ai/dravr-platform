@@ -292,9 +292,11 @@ async fn test_configuration_tools_count_in_total() {
     // 2026-12-09: answer_privately added (128→129, total 134→135) — a question
     // a room or a coach's thread cannot answer, asked again in the asker's
     // private place, carnet#2048.
+    // 2026-12-14: import_activities added (129→130, total 135→136) — the
+    // athlete's Strava recordings written onto their calendar, carnet#2104.
     assert_eq!(
-        fitness_tools, 129,
-        "Expected exactly 129 non-configuration tools"
+        fitness_tools, 130,
+        "Expected exactly 130 non-configuration tools"
     );
     // 2026-09-04: estimate_vo2max added (104→105, total 110→111) — the field-test
     // capture path for VO2max, closing carnet#265.
@@ -319,5 +321,6 @@ async fn test_configuration_tools_count_in_total() {
     // 2026-12-07: the owl landing merges propose_health_records (main's 127 lacked
     // it) beside record_session_done (127→128, total 133→134), carnet#1544.
     // 2026-12-09: answer_privately added (128→129, total 134→135), carnet#2048.
-    assert_eq!(tools.len(), 135, "Expected total of 135 tools"); // 129 non-configuration + 6 configuration
+    // 2026-12-14: import_activities added (129→130, total 135→136), carnet#2104.
+    assert_eq!(tools.len(), 136, "Expected total of 136 tools"); // 130 non-configuration + 6 configuration
 }

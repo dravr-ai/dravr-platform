@@ -830,6 +830,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "get_weather_forecast",
     "get_yoga_pose",
     "hide_agent",
+    "import_activities",
     "import_provider_thresholds",
     "install_agent_from_store",
     "list_agents",

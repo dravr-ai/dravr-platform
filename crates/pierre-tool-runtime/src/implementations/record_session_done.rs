@@ -22,7 +22,9 @@
 //! `get_planned_workouts`' `done_elsewhere` ([`crate::done_elsewhere`],
 //! carnet#2069), so it can offer the list and record each once the coach
 //! confirms. That is only the "done that day" signal: the record still
-//! carries no figure from the source that recorded it.
+//! carries no figure from the source that recorded it. A session Strava
+//! recorded can instead be imported with Strava's figures
+//! (`import_activities`, carnet#2104), which pairs the recording with it.
 //!
 //! The target is checked on the calendar before anything is written: a
 //! session planned on that day under that id, not already paired, not in the

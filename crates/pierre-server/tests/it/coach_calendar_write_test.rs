@@ -54,8 +54,9 @@ use pierre_core::models::groups::{
 };
 use pierre_core::models::periodization::PhaseKind;
 use pierre_core::models::{
-    ConnectionStatus, ConnectionType, ConversationSubject, DelegatedConnection, PrescribedWorkout,
-    RosterAthlete, Tenant, TenantId, UserId, UserOAuthToken, API_KEY_TOKEN_TYPE,
+    ActivityBuilder, ConnectionStatus, ConnectionType, ConversationSubject, DelegatedConnection,
+    PrescribedWorkout, RosterAthlete, SportType, Tenant, TenantId, UserId, UserOAuthToken,
+    API_KEY_TOKEN_TYPE,
 };
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::{Transport, TransportPolicy};
@@ -78,6 +79,7 @@ use pierre_tool_runtime::guardian::GuardianConfigDocument;
 use pierre_tool_runtime::implementations::endurance_workouts::{
     PrescribeWorkoutTool, WithdrawPrescribedWorkoutTool,
 };
+use pierre_tool_runtime::implementations::import_activities::ImportActivitiesTool;
 use pierre_tool_runtime::implementations::planned_workouts::GetPlannedWorkoutsTool;
 use pierre_tool_runtime::implementations::record_session_done::RecordSessionDoneTool;
 use pierre_tool_runtime::implementations::training_plan_drafts::PublishTrainingPlanTool;
@@ -286,7 +288,7 @@ async fn create_manual_activities(
             } else {
                 Value::Null
             };
-            json!({ "id": id, "paired_event_id": event })
+            json!({ "id": id, "paired_event_id": event, "external_id": item["external_id"] })
         })
         .collect();
     api.manual.lock().unwrap().extend(items);
@@ -3171,5 +3173,163 @@ async fn dravrs_record_of_another_session_that_day_leaves_this_one_free() {
         writes(&w.api).first().map(String::as_str),
         Some("POST /api/v1/athlete/i306/activities/manual/bulk"),
         "bug: the session was not recorded"
+    );
+}
+
+// ════════════════════════════════════════════════════════════════════════
+// import_activities (carnet#2104)
+// ════════════════════════════════════════════════════════════════════════
+
+/// `member`'s Strava recording `id` of `sport` at 12:00 UTC on `day`, an
+/// hour long with the summary figures Strava gives, in their activity cache
+/// as a sync lands it.
+async fn on_strava(w: &World, member: Person, id: &str, sport: SportType, day: CivilDate) {
+    let noon = day.at_midnight().and_utc().unwrap() + Elapsed::hours(12);
+    let recording = ActivityBuilder::new(
+        id.to_owned(),
+        format!("Strava {id}"),
+        sport,
+        noon,
+        3_720,
+        "strava".to_owned(),
+    )
+    .moving_time_seconds(3_600)
+    .distance_meters(31_400.0)
+    .average_heart_rate(142)
+    .average_power(198)
+    .build();
+    w.repos()
+        .activity_cache
+        .upsert_activities(member.id, &member.tenant, "strava", &[recording])
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_coach_is_listed_the_strava_recordings_the_calendar_lacks_and_nothing_is_written() {
+    let w = World::new().await;
+    let (alex, _) = w
+        .athlete("Alex Athlete", "i310", Some(json!("WRITE")), true)
+        .await;
+    let day = three_days_ago();
+    let before = day - Elapsed::days(1);
+    on_strava(&w, alex, "s-cf", SportType::Crossfit, before).await;
+    on_strava(&w, alex, "s-ride", SportType::Ride, day).await;
+    // The run reached the calendar from the athlete's own watch: it is
+    // there already.
+    on_strava(&w, alex, "s-run", SportType::Run, day - Elapsed::days(2)).await;
+    *w.api.pairing.lock().unwrap() = vec![calendar_activity(
+        "i777",
+        "Run",
+        day - Elapsed::days(2),
+        None,
+        None,
+    )];
+    *w.api.events.lock().unwrap() = vec![ride_on(day)];
+
+    let (listed, refused) = w
+        .in_dm(
+            &ImportActivitiesTool,
+            json!({ "athlete": "Alex", "from": (day - Elapsed::days(5)).to_string() }),
+        )
+        .await;
+    assert!(!refused, "{listed}");
+    assert_eq!(
+        listed["imported"],
+        json!(false),
+        "bug: a listing claims a write: {listed}"
+    );
+    let found: Vec<(&Value, &Value)> = listed["activities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| (&entry["activity_id"], &entry["pairs_with"]))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (&json!("s-cf"), &Value::Null),
+            (&json!("s-ride"), &json!("501")),
+        ],
+        "bug: the run the calendar holds was offered, or the ride does not pair its session: {listed}"
+    );
+    assert!(
+        writes(&w.api).is_empty(),
+        "bug: listing wrote to the calendar: {:?}",
+        w.api.hits()
+    );
+}
+
+#[tokio::test]
+async fn a_confirmed_import_writes_stravas_figures_paired_with_its_session() {
+    let w = World::new().await;
+    let (alex, _) = w
+        .athlete("Alex Athlete", "i311", Some(json!("WRITE")), true)
+        .await;
+    let day = three_days_ago();
+    on_strava(&w, alex, "16273849", SportType::Ride, day).await;
+    *w.api.events.lock().unwrap() = vec![ride_on(day)];
+
+    let (imported, refused) = w
+        .in_dm(
+            &ImportActivitiesTool,
+            json!({ "athlete": "Alex", "from": day.to_string(),
+                    "activity_ids": ["16273849", "not-a-strava-id"] }),
+        )
+        .await;
+    assert!(!refused, "{imported}");
+    assert_eq!(
+        (
+            &imported["imported"],
+            &imported["activities"][0]["calendar_activity_id"],
+            &imported["not_importable"],
+        ),
+        (&json!(true), &json!("i9001"), &json!(["not-a-strava-id"])),
+        "bug: the reply does not name what was written and what was not: {imported}"
+    );
+
+    let manual = w.api.manual.lock().unwrap().clone();
+    assert_eq!(manual.len(), 1, "bug: not one manual activity: {manual:?}");
+    let body = &manual[0];
+    assert_eq!(
+        (
+            &body["external_id"],
+            &body["paired_event_id"],
+            &body["start_date_local"],
+            &body["type"],
+        ),
+        (
+            &json!("dravr:import:strava:16273849"),
+            &json!(501),
+            &json!(format!("{day}T12:00:00")),
+            &json!("Ride"),
+        ),
+        "bug: the import is not Strava's recording paired with its session: {body}"
+    );
+    assert_eq!(
+        (
+            &body["elapsed_time"],
+            &body["moving_time"],
+            &body["distance"],
+            &body["average_heartrate"],
+            &body["icu_average_watts"],
+        ),
+        (
+            &json!(3_720),
+            &json!(3_600),
+            &json!(31_400.0),
+            &json!(142),
+            &json!(198)
+        ),
+        "bug: Strava's figures did not go across: {body}"
+    );
+    // The stand-in answers the create unpaired, so a second call pairs it.
+    assert_eq!(
+        writes(&w.api),
+        [
+            "POST /api/v1/athlete/i311/activities/manual/bulk",
+            "PUT /api/v1/activity/i9001",
+        ],
+        "bug: the import is not one create at the athlete's path and its pairing"
     );
 }

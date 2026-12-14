@@ -17,17 +17,23 @@
 //! is why prose is escaped rather than trusted.
 
 use dravr_cageux::models::sport_alias::resolve_sport_type;
-use dravr_tronc::dates::CivilDate;
+use dravr_tronc::date_pattern;
+use dravr_tronc::dates::{CivilDate, CivilDateTime, Pattern};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::errors::{AppError, AppResult};
-use crate::intervals_icu_provider::parse_local_dt;
+use crate::intervals_icu_provider::{parse_local_dt, QUERY_DATETIME_FORMAT};
 use crate::models::periodization::ThresholdBasis;
 use crate::models::{
-    CalendarEventRef, CompletedSession, PlannedSession, PlannedSessionKind, RelativeIntensity,
-    SportType, WorkoutStep,
+    CalendarEventRef, CompletedSession, ImportedActivity, PlannedSession, PlannedSessionKind,
+    RelativeIntensity, SportType, WorkoutStep,
 };
+
+/// The wall clock a manual activity starts at, as Intervals.icu reads
+/// `start_date_local`: [`QUERY_DATETIME_FORMAT`], no offset, whole seconds.
+const LOCAL_START_PATTERN: Pattern<CivilDateTime> =
+    date_pattern!(CivilDateTime, QUERY_DATETIME_FORMAT);
 
 /// Map a [`SportType`] to the Intervals.icu calendar event `type` string
 /// (Intervals.icu uses Strava's activity-type vocabulary). Anything without a
@@ -397,8 +403,70 @@ pub(crate) fn completed_activity_body(
     body
 }
 
+/// The manual-activity body that imports `activity`, a recording another
+/// of the athlete's services holds, with its figures (carnet#2104), paired
+/// with the planned event `event_id` when it completes one.
+///
+/// It starts at the wall clock the recording started at. `external_id`
+/// names the source and its id, so a second import of the recording updates
+/// the first through the bulk endpoint's upsert, and the activity, read back,
+/// keeps that source's terms. A figure the source did not measure is left
+/// out, never sent as zero.
+pub(crate) fn imported_activity_body(
+    activity: &ImportedActivity,
+    event_id: Option<i64>,
+) -> serde_json::Value {
+    let mut body = json!({
+        "start_date_local": activity.start_local.format_with(&LOCAL_START_PATTERN),
+        "type": intervals_event_type(&activity.sport),
+        "name": activity.name,
+        "elapsed_time": activity.elapsed_seconds,
+        "moving_time": activity.moving_seconds.unwrap_or(activity.elapsed_seconds),
+        "external_id": activity.record_key(),
+    });
+    let figures = [
+        ("distance", activity.distance_meters.map(|v| json!(v))),
+        (
+            "total_elevation_gain",
+            activity.elevation_gain_meters.map(|v| json!(v)),
+        ),
+        (
+            "average_heartrate",
+            activity.average_heart_rate.map(|v| json!(v)),
+        ),
+        ("max_heartrate", activity.max_heart_rate.map(|v| json!(v))),
+        (
+            "icu_average_watts",
+            activity.average_power.map(|v| json!(v)),
+        ),
+        (
+            "icu_weighted_avg_watts",
+            activity.normalized_power.map(|v| json!(v)),
+        ),
+        (
+            "average_cadence",
+            activity.average_cadence.map(|v| json!(v)),
+        ),
+        ("average_speed", activity.average_speed.map(|v| json!(v))),
+        ("max_speed", activity.max_speed.map(|v| json!(v))),
+        ("calories", activity.calories.map(|v| json!(v))),
+        ("trainer", activity.trainer.map(|v| json!(v))),
+        (
+            "device_name",
+            activity.device_name.as_ref().map(|v| json!(v)),
+        ),
+        ("paired_event_id", event_id.map(|v| json!(v))),
+    ];
+    for (key, value) in figures {
+        if let Some(value) = value {
+            body[key] = value;
+        }
+    }
+    body
+}
+
 /// The fields of an activity the manual-activity create returns that a
-/// record of a completed session reads back.
+/// record of a completed session or an import reads back.
 #[derive(Debug, Deserialize)]
 pub(crate) struct RecordedActivity {
     /// The activity's id (`i…`).
@@ -406,6 +474,9 @@ pub(crate) struct RecordedActivity {
     /// The planned event intervals.icu paired it with, when it did.
     #[serde(default)]
     pub paired_event_id: Option<i64>,
+    /// The key the create was given, which an import's answer is matched by.
+    #[serde(default)]
+    pub external_id: Option<String>,
 }
 
 /// An Intervals.icu event id as it appears in a URL path. Provider ids are the
@@ -479,6 +550,102 @@ impl IntervalsIcuEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn powerwatts() -> ImportedActivity {
+        ImportedActivity {
+            source: "strava".to_owned(),
+            source_activity_id: "16273849".to_owned(),
+            start_local: CivilDate::from_ymd(2026, 12, 3)
+                .and_then(|day| day.and_hms(18, 5, 0))
+                .unwrap_or_default(),
+            sport: SportType::VirtualRide,
+            name: "PowerWatts".to_owned(),
+            elapsed_seconds: 3_720,
+            moving_seconds: Some(3_600),
+            distance_meters: Some(31_400.0),
+            elevation_gain_meters: None,
+            average_heart_rate: Some(142),
+            max_heart_rate: Some(171),
+            average_power: Some(198),
+            normalized_power: Some(214),
+            average_cadence: Some(88),
+            average_speed: Some(8.7),
+            max_speed: None,
+            calories: Some(720),
+            trainer: Some(true),
+            device_name: Some("Garmin Edge 840".to_owned()),
+            planned_event_id: None,
+        }
+    }
+
+    #[test]
+    fn an_import_carries_the_recordings_figures_under_intervals_keys() {
+        let body = imported_activity_body(&powerwatts(), Some(501));
+        assert_eq!(
+            body["start_date_local"], "2026-12-03T18:05:00",
+            "bug: the start moved"
+        );
+        assert_eq!(
+            body["type"], "VirtualRide",
+            "bug: the sport went out as another type"
+        );
+        assert_eq!(body["name"], "PowerWatts", "bug: the title changed");
+        assert_eq!(body["elapsed_time"], 3_720, "bug: the elapsed time changed");
+        assert_eq!(body["moving_time"], 3_600, "bug: the moving time changed");
+        assert_eq!(body["distance"], 31_400.0, "bug: the distance changed");
+        assert_eq!(
+            body["average_heartrate"], 142,
+            "bug: the average heart rate changed"
+        );
+        assert_eq!(
+            body["max_heartrate"], 171,
+            "bug: the max heart rate changed"
+        );
+        assert_eq!(
+            body["icu_average_watts"], 198,
+            "average power goes under the key intervals reads"
+        );
+        assert_eq!(
+            body["icu_weighted_avg_watts"], 214,
+            "bug: normalized power did not go under the key intervals reads"
+        );
+        assert_eq!(body["average_cadence"], 88, "bug: the cadence changed");
+        assert_eq!(body["calories"], 720, "bug: the calories changed");
+        assert_eq!(body["trainer"], true, "bug: the trainer flag was lost");
+        assert_eq!(
+            body["device_name"], "Garmin Edge 840",
+            "bug: a Garmin recording lost the device that keeps it under Garmin's terms"
+        );
+        assert_eq!(
+            body["paired_event_id"], 501,
+            "bug: the import named another session"
+        );
+        assert_eq!(
+            body["external_id"], "dravr:import:strava:16273849",
+            "bug: the key does not name the source and its recording"
+        );
+        for unmeasured in ["total_elevation_gain", "max_speed"] {
+            assert!(
+                body.get(unmeasured).is_none(),
+                "bug: {unmeasured}, never measured, went out: {body}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unpaired_import_with_no_moving_time_moves_for_all_of_it() {
+        let mut ride = powerwatts();
+        ride.moving_seconds = None;
+        let body = imported_activity_body(&ride, None);
+        assert_eq!(
+            body["moving_time"], 3_720,
+            "bug: no moving time read as none moving"
+        );
+        assert!(
+            body.get("paired_event_id").is_none(),
+            "bug: an unpaired import named an event"
+        );
+    }
 
     #[test]
     fn a_new_basis_goes_out_only_in_a_form_the_dsl_resolves() {

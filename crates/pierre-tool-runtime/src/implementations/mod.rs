@@ -191,6 +191,11 @@ pub mod segments;
 /// (`tools-data` feature).
 #[cfg(feature = "tools-data")]
 pub mod endurance_workouts;
+/// `import_activities` — the athlete's Strava recordings the calendar does
+/// not hold, written there as new activities (`tools-data` feature,
+/// carnet#2104).
+#[cfg(feature = "tools-data")]
+pub mod import_activities;
 /// `get_planned_workouts` — the workouts the athlete's connected calendars
 /// plan, read through the `PLANNED_WORKOUTS` capability (`tools-data` feature).
 #[cfg(feature = "tools-data")]

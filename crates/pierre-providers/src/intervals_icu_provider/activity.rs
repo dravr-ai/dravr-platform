@@ -1,4 +1,4 @@
-// ABOUTME: Intervals.icu activity payload and its mapping onto the domain Activity — sensor fields, self-report, sport labels, Dravr's records of a session done
+// ABOUTME: Intervals.icu activity payload and its mapping onto the domain Activity — sensor fields, self-report, sport labels, Dravr's records and imports
 // ABOUTME: Also the one parser for the timestamps Intervals.icu answers with, shared by the calendar and self-report readers
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -109,7 +109,9 @@ pub(super) struct IntervalsIcuActivity {
     device_name: Option<String>,
     /// The key the client that wrote the activity gave it. Dravr's record of
     /// a planned session done carries one starting with
-    /// [`CalendarKey::DONE_PREFIX`]; read only through [`dravr_statement`].
+    /// [`CalendarKey::DONE_PREFIX`], read through [`dravr_statement`]; its
+    /// import of another service's recording one naming that service, read
+    /// through [`CalendarKey::imported_from`].
     #[serde(default)]
     external_id: Option<String>,
     /// The athlete the activity belongs to: what keeps a delegated detail
@@ -135,6 +137,12 @@ pub(super) struct IntervalsIcuActivity {
 /// lives; and its key stands as its `source`. `merge_duplicates` then reads it
 /// as a copy of the same day's recording of that sport, which stays the
 /// session.
+///
+/// An activity Dravr imported from another of the athlete's services
+/// ([`CalendarKey::imported_from`], carnet#2104) is that service's
+/// recording: the service its key names stands as its `source`, so the copy
+/// answers to that service's terms (Strava's first-party transport and AI
+/// consent) as the original does.
 pub(super) fn map_activity(
     raw: IntervalsIcuActivity,
     streams: Option<TimeSeriesData>,
@@ -152,6 +160,12 @@ pub(super) fn map_activity(
         .unwrap_or_else(|| format!("Intervals.icu {}", raw.id));
     let source = statement
         .map(str::to_owned)
+        .or_else(|| {
+            raw.external_id
+                .as_deref()
+                .and_then(CalendarKey::imported_from)
+                .map(str::to_owned)
+        })
         .or_else(|| upstream_source(raw.source.as_deref(), raw.device_name.as_deref()));
     let mut builder = ActivityBuilder::new(
         raw.id,
@@ -621,6 +635,27 @@ mod tests {
             activity.source(),
             None,
             "bug: an activity the athlete's client wrote has no upstream source"
+        );
+    }
+
+    /// A recording Dravr imported from Strava reads back as Strava's: its
+    /// source is the service its key names, at the instant it started, so
+    /// Strava's terms still hold over the copy (carnet#2104).
+    #[test]
+    fn a_recording_dravr_imported_reads_back_as_its_sources() {
+        let mut payload = dravr_record("America/Toronto", "2026-12-05T15:00:00Z");
+        payload["start_date_local"] = json!("2026-12-05T10:00:00");
+        payload["external_id"] = json!("dravr:import:strava:16273849");
+        let activity = mapped(payload);
+        assert_eq!(
+            activity.source(),
+            Some("strava"),
+            "bug: a Strava recording Dravr imported lost Strava's terms on the way back"
+        );
+        assert_eq!(
+            activity.start_date(),
+            Timestamp::parse_from_rfc3339("2026-12-05T15:00:00Z").unwrap(),
+            "bug: an import is a recording, at its instant, never a date-only statement"
         );
     }
 

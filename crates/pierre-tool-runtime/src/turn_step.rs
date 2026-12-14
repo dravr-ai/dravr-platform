@@ -230,6 +230,7 @@ pub const TOOL_STEPS: &[(&str, TurnStep)] = &[
     ("push_training_plan", TurnStep::UpdateCalendar),
     ("withdraw_prescribed_workout", TurnStep::UpdateCalendar),
     ("record_session_done", TurnStep::UpdateCalendar),
+    ("import_activities", TurnStep::UpdateCalendar),
     ("get_weather_forecast", TurnStep::CheckWeather),
     ("analyze_weather_impact", TurnStep::CheckWeather),
     ("discover_routes", TurnStep::FindRoutes),

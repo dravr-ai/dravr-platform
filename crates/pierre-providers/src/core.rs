@@ -127,9 +127,9 @@ use crate::models::provider_context::{
     ProviderGear, ProviderPersonalRecord, ProviderWeight,
 };
 use crate::models::{
-    Activity, Athlete, CalendarEventRef, CompletedSession, LibraryWorkoutRef, PlannedCalendar,
-    PlannedSession, PlannedWorkout, ProviderThresholds, SportType, TenantId, TimeSeriesData,
-    API_KEY_TOKEN_TYPE,
+    Activity, Athlete, CalendarEventRef, CompletedSession, ImportedActivity, LibraryWorkoutRef,
+    PlannedCalendar, PlannedSession, PlannedWorkout, ProviderThresholds, SportType, TenantId,
+    TimeSeriesData, API_KEY_TOKEN_TYPE,
 };
 use crate::pagination::{CursorPage, PaginationParams};
 use crate::provider_context::unsupported as context_unsupported;
@@ -818,6 +818,22 @@ pub trait FitnessProvider: Send + Sync {
         let _ = session;
         Err(AppError::invalid_input(format!(
             "{} does not record a planned session as done",
+            user_facing_name(self.name())
+        )))
+    }
+
+    /// Write `activities`, recordings another of the athlete's services
+    /// holds, onto this calendar as new activities, each paired with the
+    /// planned session it names. Returns the provider's id for each, in
+    /// order. The same recording imported again updates its activity
+    /// ([`ImportedActivity::record_key`]).
+    ///
+    /// A provider whose calendar takes manual activities (Intervals.icu)
+    /// overrides this. Every other provider inherits the refusal.
+    async fn import_activities(&self, activities: &[ImportedActivity]) -> AppResult<Vec<String>> {
+        let _ = activities;
+        Err(AppError::invalid_input(format!(
+            "{} does not take imported activities",
             user_facing_name(self.name())
         )))
     }

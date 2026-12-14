@@ -6,12 +6,12 @@
 
 use crate::transport::TransportPolicy;
 use dravr_cageux::periodization::{WorkoutStep, WorkoutTemplate};
-use dravr_tronc::dates::{CivilDate, Timestamp};
+use dravr_tronc::dates::{CivilDate, CivilDateTime, Timestamp};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{PlannedWorkout, SportType};
+use super::{Activity, PlannedWorkout, SportType};
 
 /// What kind of calendar entry a [`PlannedSession`] becomes on the provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +116,20 @@ impl CalendarKey {
     /// session as done ([`CompletedSession::record_key`]). It keys an
     /// activity, never a calendar entry.
     pub const DONE_PREFIX: &'static str = "dravr:done:";
+    /// Prefix of the key on an activity Dravr imported from another of the
+    /// athlete's services ([`ImportedActivity::record_key`]): the service's
+    /// name follows it, then that service's id for the recording.
+    pub const IMPORT_PREFIX: &'static str = "dravr:import:";
+
+    /// The service an activity Dravr imported came from, as its key names
+    /// it: `strava` for `dravr:import:strava:123`. `None` for any other key.
+    #[must_use]
+    pub fn imported_from(external_id: &str) -> Option<&str> {
+        let (source, id) = external_id
+            .strip_prefix(Self::IMPORT_PREFIX)?
+            .split_once(':')?;
+        (!source.is_empty() && !id.is_empty()).then_some(source)
+    }
 
     /// Whether `external_id` is one of Dravr's own keys: an entry Dravr
     /// pushed, as opposed to one the athlete, a human coach or another
@@ -247,6 +261,109 @@ impl CompletedSession {
             "{}{}",
             CalendarKey::DONE_PREFIX,
             self.planned_event_id.trim()
+        )
+    }
+}
+
+/// A recording from another of the athlete's services, written onto their
+/// calendar as a new activity (carnet#2104).
+///
+/// Unlike a [`CompletedSession`], it carries the source's own figures. Phil
+/// decided on 2026-12-14 that a coach may import an athlete's Strava
+/// recordings into intervals.icu with every summary figure Strava gave,
+/// knowing Strava API Policy §5.16 bars passing Strava data on to a third
+/// party. Its key names the source, so the calendar's copy, read back, still
+/// answers to that source's terms ([`CalendarKey::imported_from`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportedActivity {
+    /// The service the recording came from, as the provider registry names
+    /// it (`strava`).
+    pub source: String,
+    /// That service's id for the recording.
+    pub source_activity_id: String,
+    /// When it started, on the wall clock where it was recorded.
+    pub start_local: CivilDateTime,
+    /// Its sport.
+    pub sport: SportType,
+    /// Its title, as the athlete or the service named it.
+    pub name: String,
+    /// Seconds from start to finish.
+    pub elapsed_seconds: u64,
+    /// Seconds moving, when the service measured it.
+    pub moving_seconds: Option<u64>,
+    /// Metres covered.
+    pub distance_meters: Option<f64>,
+    /// Metres climbed.
+    pub elevation_gain_meters: Option<f64>,
+    /// Average heart rate, beats per minute.
+    pub average_heart_rate: Option<u32>,
+    /// Highest heart rate, beats per minute.
+    pub max_heart_rate: Option<u32>,
+    /// Average power, watts.
+    pub average_power: Option<u32>,
+    /// Normalized power, watts.
+    pub normalized_power: Option<u32>,
+    /// Average cadence, per minute.
+    pub average_cadence: Option<u32>,
+    /// Average speed, metres per second.
+    pub average_speed: Option<f64>,
+    /// Highest speed, metres per second.
+    pub max_speed: Option<f64>,
+    /// Energy spent, kilocalories.
+    pub calories: Option<u32>,
+    /// Recorded on an indoor trainer or treadmill.
+    pub trainer: Option<bool>,
+    /// The device that recorded it: a Garmin watch's recording answers to
+    /// Garmin's terms whichever service carries it.
+    pub device_name: Option<String>,
+    /// The calendar's planned session it completes, when one does.
+    pub planned_event_id: Option<String>,
+}
+
+impl ImportedActivity {
+    /// The import of `recording`, a row the service `source` holds, that
+    /// started at `start_local` on the wall clock where it was recorded and
+    /// completes the calendar's session `planned_event_id`, when one.
+    #[must_use]
+    pub fn of_recording(
+        source: &str,
+        recording: &Activity,
+        start_local: CivilDateTime,
+        planned_event_id: Option<String>,
+    ) -> Self {
+        Self {
+            source: source.to_owned(),
+            source_activity_id: recording.id().to_owned(),
+            start_local,
+            sport: recording.sport_type().clone(),
+            name: recording.name().to_owned(),
+            elapsed_seconds: recording.duration_seconds(),
+            moving_seconds: recording.moving_time_seconds(),
+            distance_meters: recording.distance_meters(),
+            elevation_gain_meters: recording.elevation_gain(),
+            average_heart_rate: recording.average_heart_rate(),
+            max_heart_rate: recording.max_heart_rate(),
+            average_power: recording.average_power(),
+            normalized_power: recording.normalized_power(),
+            average_cadence: recording.average_cadence(),
+            average_speed: recording.average_speed(),
+            max_speed: recording.max_speed(),
+            calories: recording.calories(),
+            trainer: recording.trainer(),
+            device_name: recording.device_name().map(str::to_owned),
+            planned_event_id,
+        }
+    }
+
+    /// The key Dravr writes on the imported activity: the same recording
+    /// imported again updates that activity instead of adding a second one.
+    #[must_use]
+    pub fn record_key(&self) -> String {
+        format!(
+            "{}{}:{}",
+            CalendarKey::IMPORT_PREFIX,
+            self.source.trim(),
+            self.source_activity_id.trim()
         )
     }
 }
@@ -385,8 +502,8 @@ impl PrescribedWorkout {
 
 #[cfg(test)]
 mod tests {
-    use super::{CalendarKey, PlannedSession, PlannedSessionKind};
-    use crate::models::SportType;
+    use super::{CalendarKey, ImportedActivity, PlannedSession, PlannedSessionKind};
+    use crate::models::{ActivityBuilder, SportType};
     use dravr_tronc::dates::{CivilDate, Timestamp};
     use uuid::Uuid;
 
@@ -443,6 +560,51 @@ mod tests {
         }
         for theirs in ["", "dravr", "DRAVR:plan:x", "tp:dravr:plan:x", "12345"] {
             assert!(!CalendarKey::is_dravr_key(theirs), "{theirs}");
+        }
+    }
+
+    #[test]
+    fn an_import_key_names_the_service_it_came_from() {
+        let recording = ActivityBuilder::new(
+            " 16273849 ".to_owned(),
+            "PowerWatts".to_owned(),
+            SportType::VirtualRide,
+            Timestamp::from_epoch_seconds(1_764_960_000).unwrap_or_default(),
+            3_600,
+            "strava".to_owned(),
+        )
+        .build();
+        let start = CivilDate::from_ymd(2026, 12, 3)
+            .unwrap_or_default()
+            .at_midnight();
+        let import = ImportedActivity::of_recording("strava", &recording, start, None);
+        let key = import.record_key();
+        assert_eq!(
+            key, "dravr:import:strava:16273849",
+            "bug: the key is not the recording's"
+        );
+        assert!(
+            CalendarKey::is_dravr_key(&key),
+            "an import's key is one of Dravr's"
+        );
+        assert_eq!(
+            CalendarKey::imported_from(&key),
+            Some("strava"),
+            "bug: an import's key does not name the service it came from"
+        );
+        for other in [
+            "dravr:done:501",
+            "dravr:import:",
+            "dravr:import:strava",
+            "dravr:import::1",
+            "dravr:import:strava:",
+            "strava:1",
+        ] {
+            assert_eq!(
+                CalendarKey::imported_from(other),
+                None,
+                "bug: {other} read as an import"
+            );
         }
     }
 }

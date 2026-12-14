@@ -4404,6 +4404,423 @@
     }
   },
   {
+    "name": "import_activities",
+    "description": "Import the athlete's Strava recordings the calendar lacks as new activities with Strava's figures, each paired with its planned session that day. Without activity_ids it lists them and writes nothing.",
+    "inputSchema": {
+      "properties": {
+        "activity_ids": {
+          "description": "The listed activity_id of each recording to import, once the coach confirmed; omit to list them.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        },
+        "from": {
+          "description": "First day to read, YYYY-MM-DD.",
+          "type": "string"
+        },
+        "provider": {
+          "description": "Calendar to write to (e.g. intervals_icu), this call only. Omitted: the one the athlete chose, else the one with Dravr's entries, else their only one; else asks.",
+          "type": "string"
+        },
+        "to": {
+          "description": "Last day to read, YYYY-MM-DD; today when omitted.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "ImportableActivity": {
+          "description": "One Strava recording the calendar does not hold.",
+          "properties": {
+            "activity_id": {
+              "description": "Strava's id for the recording: what `activity_ids` names.",
+              "type": "string"
+            },
+            "calendar_activity_id": {
+              "description": "The calendar's id for the activity written, once imported.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "date": {
+              "description": "The day it was recorded, YYYY-MM-DD.",
+              "type": "string"
+            },
+            "distance_km": {
+              "description": "How far it went, in kilometres, when measured.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "duration_minutes": {
+              "description": "How long it moved, in minutes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "description": "Its title.",
+              "type": "string"
+            },
+            "pairs_with": {
+              "description": "The calendar's planned session it completes, when one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sport": {
+              "$ref": "#/$defs/SportType",
+              "description": "Its sport."
+            },
+            "start_time": {
+              "description": "When it started, HH:MM on the clock where it was recorded.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "activity_id",
+            "date",
+            "start_time",
+            "sport",
+            "name",
+            "duration_minutes"
+          ],
+          "type": "object"
+        },
+        "SportType": {
+          "description": "Enumeration of supported sport/activity types\n\nThis enum covers the most common fitness activities across all providers.\nThe `Other` variant handles provider-specific activity types that don't\nmap to the standard categories.",
+          "oneOf": [
+            {
+              "const": "run",
+              "description": "Running activity",
+              "type": "string"
+            },
+            {
+              "const": "ride",
+              "description": "Cycling/biking activity",
+              "type": "string"
+            },
+            {
+              "const": "swim",
+              "description": "Swimming activity",
+              "type": "string"
+            },
+            {
+              "const": "walk",
+              "description": "Walking activity",
+              "type": "string"
+            },
+            {
+              "const": "hike",
+              "description": "Hiking activity",
+              "type": "string"
+            },
+            {
+              "const": "virtual_ride",
+              "description": "Indoor/trainer cycling activity",
+              "type": "string"
+            },
+            {
+              "const": "virtual_run",
+              "description": "Treadmill running activity",
+              "type": "string"
+            },
+            {
+              "const": "workout",
+              "description": "Generic workout/exercise activity",
+              "type": "string"
+            },
+            {
+              "const": "yoga",
+              "description": "Yoga practice",
+              "type": "string"
+            },
+            {
+              "const": "ebike_ride",
+              "description": "Electric bike ride",
+              "type": "string"
+            },
+            {
+              "const": "mountain_bike",
+              "description": "Mountain biking activity",
+              "type": "string"
+            },
+            {
+              "const": "gravel_ride",
+              "description": "Gravel cycling activity",
+              "type": "string"
+            },
+            {
+              "const": "cross_country_skiing",
+              "description": "Cross-country skiing",
+              "type": "string"
+            },
+            {
+              "const": "alpine_skiing",
+              "description": "Alpine/downhill skiing",
+              "type": "string"
+            },
+            {
+              "const": "snowboarding",
+              "description": "Snowboarding activity",
+              "type": "string"
+            },
+            {
+              "const": "snowshoe",
+              "description": "Snowshoeing activity",
+              "type": "string"
+            },
+            {
+              "const": "ice_skating",
+              "description": "Ice skating activity",
+              "type": "string"
+            },
+            {
+              "const": "backcountry_skiing",
+              "description": "Backcountry skiing",
+              "type": "string"
+            },
+            {
+              "const": "kayaking",
+              "description": "Kayaking activity",
+              "type": "string"
+            },
+            {
+              "const": "canoeing",
+              "description": "Canoeing activity",
+              "type": "string"
+            },
+            {
+              "const": "rowing",
+              "description": "Rowing activity",
+              "type": "string"
+            },
+            {
+              "const": "paddleboarding",
+              "description": "Stand-up paddleboarding",
+              "type": "string"
+            },
+            {
+              "const": "surfing",
+              "description": "Surfing activity",
+              "type": "string"
+            },
+            {
+              "const": "kitesurfing",
+              "description": "Kitesurfing activity",
+              "type": "string"
+            },
+            {
+              "const": "strength_training",
+              "description": "Weight/strength training",
+              "type": "string"
+            },
+            {
+              "const": "crossfit",
+              "description": "`CrossFit` workout",
+              "type": "string"
+            },
+            {
+              "const": "pilates",
+              "description": "Pilates session",
+              "type": "string"
+            },
+            {
+              "const": "rock_climbing",
+              "description": "Rock climbing activity",
+              "type": "string"
+            },
+            {
+              "const": "trail_running",
+              "description": "Trail running",
+              "type": "string"
+            },
+            {
+              "const": "soccer",
+              "description": "Soccer/football",
+              "type": "string"
+            },
+            {
+              "const": "basketball",
+              "description": "Basketball",
+              "type": "string"
+            },
+            {
+              "const": "tennis",
+              "description": "Tennis",
+              "type": "string"
+            },
+            {
+              "const": "golf",
+              "description": "Golf",
+              "type": "string"
+            },
+            {
+              "const": "skateboarding",
+              "description": "Skateboarding",
+              "type": "string"
+            },
+            {
+              "const": "inline_skating",
+              "description": "Inline skating",
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Other activity type not covered by standard categories",
+              "properties": {
+                "other": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "other"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "activities": {
+              "description": "The Strava recordings the calendar does not hold, oldest first; once\nimported, the ones written.",
+              "items": {
+                "$ref": "#/$defs/ImportableActivity"
+              },
+              "type": "array"
+            },
+            "complete": {
+              "description": "Every Strava recording of those days was read: no gate held one back\nand the read did not stop at its limit.",
+              "type": "boolean"
+            },
+            "from": {
+              "description": "The first day read, YYYY-MM-DD.",
+              "type": "string"
+            },
+            "imported": {
+              "description": "Recordings were written. `false` when the call named none, so it only\nlisted them, or none it named could be imported.",
+              "type": "boolean"
+            },
+            "not_importable": {
+              "description": "Ids the call named that are not among them: on the calendar already,\nnot Strava's, or outside the days read.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "provider": {
+              "description": "The calendar the recordings go to (`intervals_icu`).",
+              "type": "string"
+            },
+            "to": {
+              "description": "The last day read, YYYY-MM-DD.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "provider",
+            "from",
+            "to",
+            "imported",
+            "activities",
+            "complete"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "connect_url": {
+              "type": "string"
+            },
+            "connected": {
+              "const": false
+            },
+            "message": {
+              "type": "string"
+            },
+            "providers": {
+              "items": {
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "readable_here": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "status",
+                  "readable_here"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "connected",
+            "message",
+            "providers"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "What `import_activities` answers.",
+      "title": "ImportActivitiesResult",
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Import activities",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "securitySchemes": [
+      {
+        "type": "oauth2",
+        "scopes": [
+          "fitness:write"
+        ]
+      }
+    ],
+    "_meta": {
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "fitness:write"
+          ]
+        }
+      ],
+      "ai.dravr.vault/tool": {
+        "def_hash": "sha256:f07b2ff2000007ce5f96fd5af7acde63eebc2cf1bef26fb60164800e2505efda"
+      }
+    }
+  },
+  {
     "name": "install_agent_from_store",
     "description": "Install a published Agent Store agent into the athlete's team; it joins as itself, never as a copy. Call it only once the athlete has asked for that specific agent. After installing, `activate_agent` makes it the agent that answers.",
     "inputSchema": {

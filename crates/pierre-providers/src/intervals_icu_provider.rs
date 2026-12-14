@@ -108,8 +108,9 @@ use crate::intervals_icu_self_report::{
 use crate::intervals_icu_settings::thresholds_from_settings;
 use crate::intervals_icu_streams::{streams_to_time_series, IntervalsIcuStream};
 use crate::models::{
-    Activity, ActivityComment, Athlete, CalendarEventRef, CompletedSession, LibraryWorkoutRef,
-    PlannedCalendar, PlannedSession, PlannedWorkout, ProviderThresholds, SportType, TimeSeriesData,
+    Activity, ActivityComment, Athlete, CalendarEventRef, CompletedSession, ImportedActivity,
+    LibraryWorkoutRef, PlannedCalendar, PlannedSession, PlannedWorkout, ProviderThresholds,
+    SportType, TimeSeriesData,
 };
 use crate::pagination::{CursorPage, PaginationParams};
 use crate::request_budget;
@@ -163,7 +164,7 @@ const MAX_PAGE_LIMIT: usize = api_provider_limits::intervals_icu::MAX_ACTIVITIES
 /// /api/v1/athlete/{id}/activities` → 422). The same file already speaks this
 /// dialect everywhere else: `/wellness` and `/events` send `%Y-%m-%d`, and
 /// [`parse_local_dt`] reads responses back with this exact pattern.
-const QUERY_DATETIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
+pub(crate) const QUERY_DATETIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 
 /// [`QUERY_DATETIME_FORMAT`], checked when the crate is built, for writing.
 const QUERY_DATETIME_PATTERN: Pattern<Timestamp> = date_pattern!(Timestamp, QUERY_DATETIME_FORMAT);
@@ -1104,6 +1105,10 @@ impl FitnessProvider for IntervalsIcuProvider {
 
     async fn record_completed_session(&self, session: &CompletedSession) -> AppResult<String> {
         self.record_completed(session).await
+    }
+
+    async fn import_activities(&self, activities: &[ImportedActivity]) -> AppResult<Vec<String>> {
+        self.import_recorded(activities).await
     }
 
     async fn update_planned_session(

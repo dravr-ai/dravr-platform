@@ -17,8 +17,8 @@ use pierre_core::models::provider_context::{
     ProviderGear, ProviderPersonalRecord, ProviderWeight,
 };
 use pierre_core::models::{
-    Activity, Athlete, CalendarEventRef, CompletedSession, LibraryWorkoutRef, PlannedCalendar,
-    PlannedSession, PlannedWorkout, ProviderThresholds, SportType, TimeSeriesData,
+    Activity, Athlete, CalendarEventRef, CompletedSession, ImportedActivity, LibraryWorkoutRef,
+    PlannedCalendar, PlannedSession, PlannedWorkout, ProviderThresholds, SportType, TimeSeriesData,
 };
 use pierre_core::pagination::{CursorPage, PaginationParams};
 
@@ -270,6 +270,10 @@ impl FitnessProvider for AiGovernedProvider {
 
     async fn record_completed_session(&self, session: &CompletedSession) -> AppResult<String> {
         self.inner.record_completed_session(session).await
+    }
+
+    async fn import_activities(&self, activities: &[ImportedActivity]) -> AppResult<Vec<String>> {
+        self.inner.import_activities(activities).await
     }
 
     async fn update_planned_session(

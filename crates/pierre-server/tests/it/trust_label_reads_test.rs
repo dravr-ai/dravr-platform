@@ -150,6 +150,7 @@ fn probes(goal: &str) -> BTreeMap<&'static str, Probe> {
         "prescribe_workout",
         "withdraw_prescribed_workout",
         "record_session_done",
+        "import_activities",
         "set_preferred_calendar",
         "propose_athlete_link",
         "save_workout_to_library",

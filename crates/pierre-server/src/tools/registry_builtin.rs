@@ -832,12 +832,14 @@ fn register_endurance_export_tools(registry: &mut ToolRegistry) {
 }
 
 /// Register Endurance workout tools (`list_workout_templates`,
-/// `prescribe_workout`, `withdraw_prescribed_workout`) and
+/// `prescribe_workout`, `withdraw_prescribed_workout`),
 /// `record_session_done`, which records a planned session done on the same
-/// calendars (carnet#2013).
+/// calendars (carnet#2013), and `import_activities`, which writes the
+/// athlete's Strava recordings there (carnet#2104).
 #[cfg(feature = "tools-data")]
 fn register_endurance_workout_tools(registry: &mut ToolRegistry) {
     use pierre_tool_runtime::implementations::endurance_workouts::create_endurance_workout_tools;
+    use pierre_tool_runtime::implementations::import_activities::ImportActivitiesTool;
     use pierre_tool_runtime::implementations::record_session_done::RecordSessionDoneTool;
     use std::sync::Arc;
     use tracing::debug;
@@ -851,6 +853,7 @@ fn register_endurance_workout_tools(registry: &mut ToolRegistry) {
         registry.register_with_category(Arc::from(tool), "data");
     }
     registry.register_with_category(Arc::new(RecordSessionDoneTool), "data");
+    registry.register_with_category(Arc::new(ImportActivitiesTool), "data");
 
     info!(
         "Registered Endurance workout tools (registry now has {} tools)",

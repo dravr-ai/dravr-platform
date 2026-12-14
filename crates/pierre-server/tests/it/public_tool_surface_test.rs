@@ -49,8 +49,10 @@ use uuid::Uuid;
 /// Design §7's tools kept on Dravr's own surfaces, beyond the coach family:
 /// agent store and CRUD, memory and self-steering; and the Claude directory
 /// pre-submission set (carnet#1565): the agent reads, the playbook list, the
-/// configuration reads and the two prescriptive nutrition tools.
-pub(crate) const HIDDEN_TOOLS: [&str; 29] = [
+/// configuration reads and the two prescriptive nutrition tools; and the
+/// import of an athlete's Strava recordings onto their calendar, which
+/// copies Strava's data and so stays on Dravr's own surfaces (carnet#2104).
+pub(crate) const HIDDEN_TOOLS: [&str; 30] = [
     "create_agent",
     "update_agent",
     "activate_agent",
@@ -80,6 +82,7 @@ pub(crate) const HIDDEN_TOOLS: [&str; 29] = [
     "list_fitness_configs",
     "calculate_daily_nutrition",
     "get_nutrient_timing",
+    "import_activities",
 ];
 
 /// The refusals the external client read beside uploaded activities.

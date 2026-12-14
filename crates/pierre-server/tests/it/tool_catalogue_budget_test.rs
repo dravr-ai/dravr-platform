@@ -136,7 +136,14 @@ use crate::common;
 /// 2026-12-09: 100,300 → 100,800 for `answer_privately` (carnet#2048), the
 /// one tool that asks a question again in its asker's private place: one
 /// boolean and a two-sentence description, about 495 bytes on the wire.
-const CATALOGUE_BUDGET_BYTES: usize = 100_800;
+///
+/// 2026-12-14: 100,800 → 101,100 for `import_activities` (carnet#2104), an
+/// athlete's Strava recordings written onto their calendar: a two-sentence
+/// description, `from`, `to` and the confirmed `activity_ids`, and the
+/// calendar tools' shared `provider` and `athlete` text, 1,206 bytes on the
+/// wire. A pointer to it in `record_session_done`'s description was cut
+/// before measuring: production serves contremaitre's overlay there.
+const CATALOGUE_BUDGET_BYTES: usize = 101_100;
 
 /// Bytes the loaded core may take when the rest is deferred: what the model
 /// holds in context on a provider with tool search before it loads anything.

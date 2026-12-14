@@ -101,6 +101,10 @@ mod coach_plan_write_transport_tests {
                 vec![json!({ "athlete": ATHLETE, "event_id": "501", "date": "2030-01-07" })],
             ),
             (
+                "import_activities",
+                vec![json!({ "athlete": ATHLETE, "from": "2030-01-01" })],
+            ),
+            (
                 "set_preferred_calendar",
                 vec![json!({ "athlete": ATHLETE, "provider": "intervals_icu" })],
             ),
