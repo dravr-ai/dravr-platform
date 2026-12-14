@@ -78,16 +78,21 @@ make_repo() {
   cp "$SCRIPT_DIR/server-suites.sh" "$dir/scripts/ci/server-suites.sh"
   # Not a stub either: Tier 1f reads its probe crates from it, the list the cloud run checks.
   cp "$SCRIPT_DIR/remote-compile-gate.sh" "$dir/scripts/ci/remote-compile-gate.sh"
+  mkdir -p "$dir/.build/validation"
   # The branch CI proof answers from FIXTURE_PROVEN (the tiers a case declares proven)
   # rather than GitHub, and proves nothing by default, as a branch never pushed does.
-  # Single quotes on purpose: the stub expands its variables when it runs, not here.
+  # Tier 1f's unit check answers from it the same way, by crate name.
+  # Single quotes on purpose: the stubs expand their variables when they run, not here.
   # shellcheck disable=SC2016
   printf '#!/bin/sh\ncase " ${FIXTURE_PROVEN:-} " in *" $2 "*) echo "proven by branch CI: fixture"; exit 0 ;; esac\necho "no proof: fixture"\nexit 1\n' \
-    >"$dir/scripts/ci/branch-ci-proof.sh"
-  chmod +x "$dir/scripts/ci/branch-ci-proof.sh"
+    >"$dir/.build/validation/branch-ci-proof.sh"
+  chmod +x "$dir/.build/validation/branch-ci-proof.sh"
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\ncase " ${FIXTURE_PROVEN:-} " in *" $1 "*) echo "covered: fixture"; exit 0 ;; esac\necho "not covered: fixture"\nexit 1\n' \
+    >"$dir/scripts/ci/no-default-unit.sh"
+  chmod +x "$dir/scripts/ci/no-default-unit.sh"
   # Tier 1-shared runs the .build submodule's validate.sh on every push and
   # fails closed when it is missing, so the fixture carries a no-op in its place.
-  mkdir -p "$dir/.build/validation"
   printf '#!/bin/sh\nexit 0\n' >"$dir/.build/validation/validate.sh"
   chmod +x "$dir/.build/validation/validate.sh"
   # Tier 4 counts the shared-package suites first and fails when it finds none,
@@ -369,7 +374,7 @@ expect_exit "a remote session does not fail on the missing tool" 0
 #     CLEAN pinned to HEAD's tree, it skips the compile and passes.
 echo "  case 18: changed server test, with and without a cloud verdict"
 dir="$(make_repo)"
-cp "$SCRIPT_DIR/remote-clippy-verdict.sh" "$dir/scripts/ci/remote-clippy-verdict.sh"
+cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
 git -C "$dir" add -A
 git -C "$dir" commit -qm "verdict script"
 run_change "$dir" crates/pierre-server/tests/it/probe.rs "#[test] fn probe() {}"
@@ -380,14 +385,14 @@ expect_contains "no skill checked out compiles here, saying why" "compiles here:
 expect_absent "no verdict skips nothing" "skipped: cloud compile-gate CLEAN"
 expect_exit "the local compile's failure fails the push" 1
 dir="$(make_repo)"
-cp "$SCRIPT_DIR/remote-clippy-verdict.sh" "$dir/scripts/ci/remote-clippy-verdict.sh"
+cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
 require_fixture "$dir"
 mkdir -p "$dir/crates/pierre-server/tests/it"
 printf '#[test] fn probe() {}\n' >"$dir/crates/pierre-server/tests/it/probe.rs"
 git -C "$dir" add -A
 git -C "$dir" commit -qm "change server test"
-printf 'verdict=CLEAN\nscope=compile-gate\ntree=%s\n' "$(git -C "$dir" rev-parse 'HEAD^{tree}')" \
-  >"$(git -C "$dir" rev-parse --absolute-git-dir)/remote-clippy-verdict"
+printf 'verdict=CLEAN\nscope=compile-gate\nfeatures=--all-features\ntree=%s\n' "$(git -C "$dir" rev-parse 'HEAD^{tree}')" \
+  >"$(git -C "$dir" rev-parse --absolute-git-dir)/remote-verdict"
 code=0
 ( cd "$dir" && env -u CLAUDE_CODE_REMOTE -u CLAUDE_CODE_REMOTE_SESSION_ID \
     PATH="$dir/.stubbin:$PATH" "$UNDER_TEST" ) >"$OUT" 2>&1 || code=$?
@@ -398,19 +403,19 @@ expect_absent "a covered push gets no clippy advice" "NOT COVERED HERE — clipp
 expect_exit "a covered push passes" 0
 # No cloud verdict, but branch CI linted the workspace on this tree: the other proof.
 dir="$(make_repo)"
-cp "$SCRIPT_DIR/remote-clippy-verdict.sh" "$dir/scripts/ci/remote-clippy-verdict.sh"
+cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
 git -C "$dir" add -A
 git -C "$dir" commit -qm "verdict script"
 export FIXTURE_PROVEN="1e"
 run_change "$dir" crates/pierre-server/tests/it/probe.rs "#[test] fn probe() {}"
 unset FIXTURE_PROVEN
-expect_contains "the tier says why the cloud verdict did not cover it" "cloud clippy: no cloud clippy verdict recorded"
+expect_contains "the tier says why the cloud verdict did not cover it" "cloud clippy: no cloud verdict recorded"
 expect_contains "a branch CI proof skips the local compile" "skipped: branch CI linted the whole workspace on this tree"
 expect_absent "a proven push compiles nothing" "  cargo clippy -p pierre_mcp_server --test"
 expect_exit "a proven push passes" 0
 # With no verdict, the closing advice names the cloud run, never a local cargo clippy.
 dir="$(make_repo)"
-cp "$SCRIPT_DIR/remote-clippy-verdict.sh" "$dir/scripts/ci/remote-clippy-verdict.sh"
+cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
 git -C "$dir" add -A
 git -C "$dir" commit -qm "verdict script"
 run_change "$dir" crates/probe/src/lib.rs "pub fn probe() {}"
@@ -431,19 +436,19 @@ with_cloud_path() {
   chmod +x "$1/.claude/skills/remote-trigger/remote-trigger.sh"
 }
 dir="$(make_repo)"
-cp "$SCRIPT_DIR/remote-clippy-verdict.sh" "$dir/scripts/ci/remote-clippy-verdict.sh"
+cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
 with_cloud_path "$dir" 0
 git -C "$dir" add -A
 git -C "$dir" commit -qm "verdict script and a cloud path"
 run_change "$dir" crates/pierre-server/tests/it/probe.rs "#[test] fn probe() {}"
 expect_contains "the refusal names the tier" "FAIL: Tier 1e does not compile here (this machine is busy: stub load)"
 expect_contains "the refusal names the cloud run" ".claude/skills/remote-trigger/remote-trigger.sh prepare"
-expect_contains "the refusal names the record scope" "remote-clippy-verdict.sh record <PATCH_SHA> compile-gate"
+expect_contains "the refusal names the record scope" "remote-verdict.sh record <PATCH_SHA> compile-gate"
 expect_absent "a refused push compiles nothing" "  cargo clippy -p pierre_mcp_server --test"
 expect_exit "a refused push fails" 1
 # The escape hatch compiles here, and says why.
 dir="$(make_repo)"
-cp "$SCRIPT_DIR/remote-clippy-verdict.sh" "$dir/scripts/ci/remote-clippy-verdict.sh"
+cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
 with_cloud_path "$dir" 0
 git -C "$dir" add -A
 git -C "$dir" commit -qm "verdict script and a cloud path"
@@ -454,7 +459,7 @@ expect_contains "REMOTE_TRIGGER_LOCAL=1 compiles here" "compiles here: REMOTE_TR
 expect_absent "the escape hatch is not refused" "FAIL: Tier 1e does not compile here"
 # No cloud path (available exits 1) compiles here and names the reason.
 dir="$(make_repo)"
-cp "$SCRIPT_DIR/remote-clippy-verdict.sh" "$dir/scripts/ci/remote-clippy-verdict.sh"
+cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
 with_cloud_path "$dir" 1
 git -C "$dir" add -A
 git -C "$dir" commit -qm "verdict script and no cloud path"
@@ -463,7 +468,7 @@ expect_contains "no cloud path compiles here, saying why" "compiles here: no clo
 expect_absent "no cloud path is not refused" "FAIL: Tier 1e does not compile here"
 # An idle Mac compiles here: warm, that is seconds, against a cloud round trip of ~18 min.
 dir="$(make_repo)"
-cp "$SCRIPT_DIR/remote-clippy-verdict.sh" "$dir/scripts/ci/remote-clippy-verdict.sh"
+cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
 with_cloud_path "$dir" 0 1
 git -C "$dir" add -A
 git -C "$dir" commit -qm "verdict script and an idle Mac"
@@ -473,7 +478,7 @@ expect_absent "an idle Mac is not refused" "FAIL: Tier 1e does not compile here"
 # A busy Mac on a feature/* or claude/* branch defers to that branch's CI: nothing compiles,
 # nothing is refused, and the marker lets the branch push go out for CI to lint.
 dir="$(make_repo)"
-cp "$SCRIPT_DIR/remote-clippy-verdict.sh" "$dir/scripts/ci/remote-clippy-verdict.sh"
+cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
 with_cloud_path "$dir" 0
 git -C "$dir" add -A
 git -C "$dir" commit -qm "verdict script and a busy Mac"
@@ -488,25 +493,25 @@ expect_exit "a deferred push passes" 0
 #      fails fast, and a compile-gate CLEAN for HEAD's tree skips the probe.
 echo "  case 18c: Tier 1f refuses the local probe with a cloud path, and a compile-gate CLEAN skips it"
 dir="$(make_repo)"
-cp "$SCRIPT_DIR/remote-clippy-verdict.sh" "$dir/scripts/ci/remote-clippy-verdict.sh"
+cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
 with_cloud_path "$dir" 0
 git -C "$dir" add -A
 git -C "$dir" commit -qm "verdict script and a cloud path"
 run_change "$dir" crates/pierre-auth/src/lib.rs "pub fn probe() {}"
 expect_contains "the probe tier runs for a changed probe crate" "Tier 1f: --no-default-features probe"
-expect_contains "the probe tier says the cloud gate did not cover it" "cloud compile gate: no cloud clippy verdict recorded"
+expect_contains "the probe tier says the cloud gate did not cover it" "cloud compile gate: no cloud verdict recorded"
 expect_contains "the refusal names Tier 1f" "FAIL: Tier 1f does not compile here (this machine is busy: stub load)"
 expect_absent "a refused probe compiles nothing" "cargo check -p pierre-auth --no-default-features"
 expect_exit "a refused probe fails the push" 1
 dir="$(make_repo)"
-cp "$SCRIPT_DIR/remote-clippy-verdict.sh" "$dir/scripts/ci/remote-clippy-verdict.sh"
+cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
 with_cloud_path "$dir" 0
 mkdir -p "$dir/crates/pierre-auth/src"
 printf 'pub fn probe() {}\n' >"$dir/crates/pierre-auth/src/lib.rs"
 git -C "$dir" add -A
 git -C "$dir" commit -qm "change a probe crate"
-printf 'verdict=CLEAN\nscope=compile-gate\ntree=%s\n' "$(git -C "$dir" rev-parse 'HEAD^{tree}')" \
-  >"$(git -C "$dir" rev-parse --absolute-git-dir)/remote-clippy-verdict"
+printf 'verdict=CLEAN\nscope=compile-gate\nfeatures=--all-features\ntree=%s\n' "$(git -C "$dir" rev-parse 'HEAD^{tree}')" \
+  >"$(git -C "$dir" rev-parse --absolute-git-dir)/remote-verdict"
 code=0
 ( cd "$dir" && env -u CLAUDE_CODE_REMOTE -u CLAUDE_CODE_REMOTE_SESSION_ID \
     PATH="$dir/.stubbin:$PATH" "$UNDER_TEST" ) >"$OUT" 2>&1 || code=$?

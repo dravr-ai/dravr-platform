@@ -232,8 +232,8 @@ jobs:
     # runner and 44 to 45 on a slow one, and the 45-minute bound cancelled it
     # on slow runners, main included (2026-12-01 to 12-03). Playwright splits
     # the tests evenly (`fullyParallel`), so each shard runs a third of them.
-    # scripts/ci/branch-ci-proof.sh names every shard's job: change the count
-    # in both places (branch-ci-proof.test.sh case 10 fails when they differ).
+    # scripts/ci/branch-ci-proof.tiers names every shard's job: change the count
+    # in both places (.build/validation/branch-ci-proof-table.sh fails when they differ).
     name: Playwright E2E Tests (${{ matrix.name }})
     # Playwright ships no chromium for ubuntu-latest's 26.04 image
     # ("Playwright does not support chromium on ubuntu26.04-x64", 2026-11-10).

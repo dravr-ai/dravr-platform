@@ -1,0 +1,16 @@
+# The branch-CI proof table read by .build/validation/branch-ci-proof.sh: one requirement per line,
+# tab-separated "<tier> <workflow file> <job> <step>", names as the GitHub API reports them.
+# .build/validation/branch-ci-proof-table.sh checks every row against the workflows, in CI.
+1e	ci-backend.yml	Clippy Linting (full workspace)	Lint with Clippy (Zero Tolerance + Cognitive Complexity)
+1f	ci-backend.yml	Feature Profile Check (no-default-features)	Check no-default-features
+4	frontend-tests.yml	Shared Package Tests	Type check shared packages
+4	frontend-tests.yml	Shared Package Tests	Lint shared packages
+4	frontend-tests.yml	Shared Package Tests	Test shared packages
+5	frontend-tests.yml	Frontend Test Suite	Lint code
+5	frontend-tests.yml	Frontend Test Suite	Type check
+5	frontend-tests.yml	Frontend Test Suite	Run tests
+5	frontend-tests.yml	Playwright E2E Tests (1/3)	Run Playwright E2E tests
+5	frontend-tests.yml	Playwright E2E Tests (2/3)	Run Playwright E2E tests
+5	frontend-tests.yml	Playwright E2E Tests (3/3)	Run Playwright E2E tests
+6	server-e2e.yml	SDK Test Suite	Build SDK bridge
+6	server-e2e.yml	SDK Test Suite	Run SDK unit tests

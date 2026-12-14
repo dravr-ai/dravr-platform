@@ -49,10 +49,10 @@ export GATE_BASE_REF="$BASE_REF"
 
 CHANGED_FILES=$(git diff --name-only "$BASE_REF" HEAD 2>/dev/null || echo "")
 
-# Branch CI proof (scripts/ci/branch-ci-proof.sh, the one definition). A compile tier
-# whose work a CI job already did, green, on a push run of a commit holding HEAD's exact
-# tree skips here: the usual case is a squash of a branch that merged current main and went
-# green, which lands the branch's tree. Every tier it covers prints one line naming the
+# Branch CI proof (.build/validation/branch-ci-proof.sh, the one definition, reading this
+# repo's table scripts/ci/branch-ci-proof.tiers). A compile tier whose work a CI job already
+# did, green, on a push run of a commit holding HEAD's exact tree skips here: the usual case
+# is a squash of a branch that merged current main and went green, which lands the branch's tree. Every tier it covers prints one line naming the
 # proof (sha, run, job) or why there is none; any doubt runs the tier as before. The cache
 # holds the API answers and one shared lookup budget for this run only.
 BRANCH_CI_PROOF_CACHE="$(mktemp -d)"
@@ -60,7 +60,7 @@ export BRANCH_CI_PROOF_CACHE
 trap 'rm -rf "$BRANCH_CI_PROOF_CACHE"' EXIT
 branch_ci_proof() { # $1 = tier; prints the proof line, returns 0 only when proven
     local out code=0
-    out="$("$PROJECT_ROOT/scripts/ci/branch-ci-proof.sh" check "$1" 2>&1)" || code=$?
+    out="$("$PROJECT_ROOT/.build/validation/branch-ci-proof.sh" check "$1" 2>&1)" || code=$?
     echo "  branch CI (tier $1): $out"
     return "$code"
 }
@@ -516,7 +516,7 @@ require_build_warnings() {
 #                  cloud session, no environment for the account) or under REMOTE_TRIGGER_LOCAL=1;
 #   defers         to branch CI when the Mac is busy and HEAD is a feature/* or claude/* branch:
 #                  that push's CI lints the whole workspace, and the squash onto main needs its
-#                  green tree anyway (scripts/ci/branch-ci-proof.sh);
+#                  green tree anyway (.build/validation/branch-ci-proof.sh);
 #   fails fast     on any other branch while the Mac is busy, naming the cloud run that passes it.
 REMOTE_TRIGGER_SH="$PROJECT_ROOT/.claude/skills/remote-trigger/remote-trigger.sh"
 compile_here() { # prints why this machine compiles; returns 1, printing why not, when it should not
@@ -557,7 +557,7 @@ refuse_compile() { # $1 = tier, $2 = why not here; stops the gate with what pass
     echo "    1. the cloud compile gate on exactly this tree (~18 min; commit first, an edit after the run drops it):"
     echo "         .claude/skills/remote-trigger/remote-trigger.sh prepare"
     echo "       then RemoteTrigger create with the body it prints, and on VERDICT: CLEAN"
-    echo "         scripts/ci/remote-clippy-verdict.sh record <PATCH_SHA> compile-gate"
+    echo "         .build/validation/remote-verdict.sh record <PATCH_SHA> compile-gate"
     echo "    2. the same commit on a feature/* or claude/* branch: a busy Mac defers this tier to that"
     echo "       branch's CI, and the squash onto main lands its green tree"
     echo "    3. re-running the gate once the Mac is idle again"
@@ -603,7 +603,7 @@ if [[ "$HAS_RUST_SRC_CHANGES" == "true" || -n "$(git diff --name-only --diff-fil
         echo "Tier 1e: Changed server-test clippy"
         echo "------------------------------------"
     fi
-    if [[ -n "$CHANGED_SERVER_TESTS" ]] && COVERED="$("$PROJECT_ROOT/scripts/ci/remote-clippy-verdict.sh" check 2>&1)"; then
+    if [[ -n "$CHANGED_SERVER_TESTS" ]] && COVERED="$("$PROJECT_ROOT/.build/validation/remote-verdict.sh" check compile-gate 2>&1)"; then
         echo "  skipped: $COVERED"
         echo ""
     elif [[ -n "$CHANGED_SERVER_TESTS" ]] && { echo "  cloud clippy: $COVERED"; branch_ci_proof 1e; }; then
@@ -715,7 +715,7 @@ if [[ "$HAS_RUST_SRC_CHANGES" == "true" ]]; then
         TIER1F_PROVEN=false
         # The cloud compile gate checks every probe crate and pierre_mcp_server with features off,
         # so its CLEAN on HEAD's tree covers every crate this tier could pick.
-        if TIER1F_COVERED="$("$PROJECT_ROOT/scripts/ci/remote-clippy-verdict.sh" check 2>&1)"; then
+        if TIER1F_COVERED="$("$PROJECT_ROOT/.build/validation/remote-verdict.sh" check compile-gate 2>&1)"; then
             echo "  skipped: $TIER1F_COVERED"
             TIER1F_CRATES=""
         else
@@ -727,7 +727,7 @@ if [[ "$HAS_RUST_SRC_CHANGES" == "true" ]]; then
         TIER1F_LEFT=""
         for c in $TIER1F_CRATES; do
             if [[ "$TIER1F_PROVEN" == "true" ]] \
-                && UNIT="$("$PROJECT_ROOT/scripts/ci/branch-ci-proof.sh" no-default-unit "$c" 2>&1)"; then
+                && UNIT="$("$PROJECT_ROOT/scripts/ci/no-default-unit.sh" "$c" 2>&1)"; then
                 echo "  skipped $c: $UNIT"
                 continue
             fi
@@ -1407,8 +1407,8 @@ if [[ "$HAS_RUST_CHANGES" == "true" ]]; then
     # Clippy runs in a cloud session, not on this machine (the remote-trigger skill), so the
     # advice names that run, and stays quiet when a compile-gate CLEAN already covers HEAD's tree.
     if { [[ -n "$ADVISORY_CRATES" ]] || [[ -n "$ADVISORY_TARGETS" ]]; } \
-        && ! "$PROJECT_ROOT/scripts/ci/remote-clippy-verdict.sh" check >/dev/null 2>&1 \
-        && ! "$PROJECT_ROOT/scripts/ci/branch-ci-proof.sh" check 1e >/dev/null 2>&1; then
+        && ! "$PROJECT_ROOT/.build/validation/remote-verdict.sh" check compile-gate >/dev/null 2>&1 \
+        && ! "$PROJECT_ROOT/.build/validation/branch-ci-proof.sh" check 1e >/dev/null 2>&1; then
         echo "NOT COVERED HERE — clippy (deliberate: CPU). CI runs it; a cloud run catches it sooner:"
         echo "  .claude/skills/remote-trigger/remote-trigger.sh prepare   (workspace clippy + every --no-default-features probe)"
         echo "  this push reaches: $(echo "$ADVISORY_CRATES" $ADVISORY_TARGETS | tr '\n' ' ' | xargs)"

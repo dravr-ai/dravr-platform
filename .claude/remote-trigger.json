@@ -103,8 +103,8 @@
     "run_prefix": "CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_BUILD_WARNINGS=deny",
     "default_command": "scripts/ci/remote-compile-gate.sh",
     "default_label": "compile-gate",
-    "patch_command": "scripts/ci/remote-clippy-verdict.sh patch",
-    "sent_command": "scripts/ci/remote-clippy-verdict.sh sent",
+    "patch_command": ".build/validation/remote-verdict.sh patch",
+    "sent_command": ".build/validation/remote-verdict.sh sent",
     "fallback": "push a feature/* or claude/* branch and read CI (scripts/ci/ci-verdict.sh <sha>)",
     "clean_keep": "target"
   },
