@@ -45,19 +45,10 @@ async fn executor() -> Result<Arc<UniversalToolExecutor>> {
 
 async fn user_with_tenant(executor: &UniversalToolExecutor) -> Result<(Uuid, TenantId)> {
     let email = format!("strava_estimate_{}@example.com", Uuid::new_v4());
-    let (user_id, _user) =
-        common::create_test_user_with_email(executor.resources.database(), &email).await?;
-    let tenant = executor
-        .resources
-        .repos()
-        .tenants
-        .get_all()
-        .await?
-        .into_iter()
-        .find(|t| t.owner_user_id == user_id)
-        .ok_or_else(|| anyhow::anyhow!("user should have tenant"))?
-        .id;
-    Ok((user_id, TenantId::parse_str(&tenant.to_string())?))
+    let (user_id, _, tenant) =
+        common::create_test_user_with_plan(executor.resources.database(), &email, "starter")
+            .await?;
+    Ok((user_id, tenant))
 }
 
 fn request(tool: &str, user_id: Uuid, tenant: &TenantId) -> UniversalRequest {
@@ -209,7 +200,11 @@ async fn a_cached_strava_estimate_never_scores_training_load() -> Result<()> {
     assert!(saved.success, "set_physiology: {:?}", saved.error);
 
     let ctl_of = |response: UniversalResponse| -> f64 {
-        assert!(response.success, "{:?}", response.error);
+        assert!(
+            response.success,
+            "calculate_recovery_score: {:?}",
+            response.error
+        );
         response.result.unwrap()["training_load"]["ctl"]
             .as_f64()
             .expect("the recovery score carries the CTL behind it")

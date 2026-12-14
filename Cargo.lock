@@ -4511,6 +4511,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "dravr-arpenteur",
+ "dravr-cageux",
  "dravr-colleur",
  "dravr-riviere",
  "dravr-tronc",

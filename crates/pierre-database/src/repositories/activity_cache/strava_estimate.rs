@@ -41,6 +41,7 @@
 //! stored. Nothing stored changes here; the next read of the activity from
 //! Strava rewrites its row through the mapper, without the estimate.
 
+use dravr_cageux::models::sport_alias;
 use pierre_core::constants::oauth_providers::STRAVA;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{Activity, SportType};
@@ -81,9 +82,13 @@ pub(super) fn without_estimated_watts(activity: Activity) -> AppResult<Activity>
 }
 
 /// Whether `activity` is a Strava ride carrying watts that its summary does
-/// not show a power meter measured.
+/// not show a power meter measured. A ride is any sport of cageux's ride
+/// family, outdoors, indoors, on a mountain bike, gravel or an e-bike: the
+/// sports whose watts Strava estimates.
 fn holds_estimate(activity: &Activity) -> bool {
-    if activity.provider() != STRAVA || !is_ride(activity.sport_type()) {
+    if activity.provider() != STRAVA
+        || !sport_alias::sport_matches_family(activity.sport_type(), &SportType::Ride)
+    {
         return false;
     }
     if activity.normalized_power().is_some() || activity.max_power().is_some() {
@@ -96,19 +101,6 @@ fn holds_estimate(activity: &Activity) -> bool {
         || activity
             .segment_efforts()
             .is_some_and(|efforts| efforts.iter().any(|effort| effort.average_watts.is_some()))
-}
-
-/// The sports whose watts Strava estimates: every ride, outdoors, indoors,
-/// on a mountain bike, gravel or an e-bike (cageux's ride family).
-const fn is_ride(sport: &SportType) -> bool {
-    matches!(
-        sport,
-        SportType::Ride
-            | SportType::VirtualRide
-            | SportType::MountainBike
-            | SportType::GravelRide
-            | SportType::EbikeRide
-    )
 }
 
 /// Remove `field` from every object of the list `object` holds under `list`.
