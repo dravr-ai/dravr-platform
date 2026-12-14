@@ -45,6 +45,7 @@ use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::AppError;
 use pierre_providers::sciotte_error;
 use pierre_providers::sciotte_provider::SciotteTarget;
+use pierre_providers::token_writeback;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
@@ -183,6 +184,12 @@ pub(crate) async fn handle_browser_signin(
         user_id = %user_id,
         provider = target.provider_name(),
         cookies = session.cookies.len(),
+        cookie_census = token_writeback::cookie_census(
+            session
+                .cookies
+                .iter()
+                .map(|cookie| (cookie.name.as_str(), cookie.domain.as_str(), cookie.expires))
+        ),
         "Browser sign-in handed over a session; storing it"
     );
     let stored = store_sciotte_session(

@@ -57,6 +57,54 @@ pub fn session_id_of(json: &str) -> Option<String> {
         .map(|session| session.session_id)
 }
 
+/// A stored signed-in session's cookies, read back without their values.
+#[derive(Deserialize)]
+struct SessionCookies {
+    cookies: Vec<CookieShape>,
+}
+
+/// One cookie's name, domain and expiry: never its value.
+#[derive(Deserialize)]
+struct CookieShape {
+    name: String,
+    domain: String,
+    #[serde(default)]
+    expires: Option<f64>,
+}
+
+/// The cookies of a signed-in session for a log line, never their values.
+///
+/// One `name@domain=expiry` entry per cookie, sorted by name: `expiry` in
+/// seconds since the Unix epoch, or `session` for a cookie that has none.
+///
+/// Which cookies a provider keeps, and until when, is what tells a session
+/// the provider revoked from one whose cookies ran out, so the hand-over, a
+/// stored rotation and a refusal each log it.
+#[must_use]
+pub fn cookie_census<'a>(
+    cookies: impl IntoIterator<Item = (&'a str, &'a str, Option<f64>)>,
+) -> String {
+    let mut entries: Vec<String> = cookies
+        .into_iter()
+        .map(|(name, domain, expires)| {
+            let expiry = expires.map_or_else(|| "session".to_owned(), |at| format!("{at:.0}"));
+            format!("{name}@{domain}={expiry}")
+        })
+        .collect();
+    entries.sort_unstable();
+    entries.join(" ")
+}
+
+/// [`cookie_census`] of the signed-in session `json` serializes; `None` when
+/// `json` is not one.
+#[must_use]
+pub fn session_cookie_census(json: &str) -> Option<String> {
+    let session = serde_json::from_str::<SessionCookies>(json).ok()?;
+    Some(cookie_census(session.cookies.iter().map(|cookie| {
+        (cookie.name.as_str(), cookie.domain.as_str(), cookie.expires)
+    })))
+}
+
 impl StoredTokenRow {
     /// The row `row_id` names, stored for `user_id` under `provider` in
     /// `tenant_id`.
@@ -196,7 +244,16 @@ impl StoredTokenRow {
                 expires_at,
             )
             .await;
-        self.log_write(written);
+        if matches!(written, Ok(true)) {
+            info!(
+                user_id = %self.user_id,
+                provider = %self.provider,
+                cookie_census = session_cookie_census(session_json).unwrap_or_default(),
+                "Persisted a signed-in session the provider rotated"
+            );
+        } else {
+            self.log_write(written);
+        }
     }
 
     /// The row as stored now, while it still carries the `id` it was read
@@ -263,5 +320,42 @@ impl StoredTokenRow {
             let tokens = Arc::clone(&tokens);
             Box::pin(async move { row.write_back(&*tokens, &credentials).await })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cookie_census, session_cookie_census};
+
+    #[test]
+    fn the_census_names_each_cookie_and_its_expiry_never_its_value() {
+        let json = r#"{"session_id":"browser-1","created_at":"2026-12-14T00:00:00Z","cookies":[
+            {"name":"SESSIONID","value":"secret-one","domain":"connect.garmin.com","path":"/","secure":true,"http_only":true},
+            {"name":"CASMFA","value":"secret-two","domain":"sso.garmin.com","path":"/","secure":true,"http_only":true,"expires":1797300000.4}
+        ]}"#;
+        let census = session_cookie_census(json).expect("bug: a stored session read as none");
+        assert_eq!(
+            census, "CASMFA@sso.garmin.com=1797300000 SESSIONID@connect.garmin.com=session",
+            "bug: the census is not each cookie's name, domain and expiry, sorted by name"
+        );
+        assert!(
+            !census.contains("secret"),
+            "bug: a cookie value reached the census"
+        );
+    }
+
+    #[test]
+    fn anything_but_a_session_has_no_census() {
+        assert_eq!(
+            session_cookie_census("not json"),
+            None,
+            "bug: text that is not JSON read as a session"
+        );
+        assert_eq!(
+            session_cookie_census(r#"{"access_token":"x"}"#),
+            None,
+            "bug: an OAuth token read as a session"
+        );
+        assert_eq!(cookie_census([]), "", "bug: no cookies gave a census");
     }
 }

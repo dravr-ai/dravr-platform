@@ -39,6 +39,7 @@ use pierre_providers::backend_resolver::{pushed_backend_for, sync_backend};
 use pierre_providers::credential_kind;
 use pierre_providers::request_budget::{ProviderRateLimiter, RequestBudget};
 use pierre_providers::sciotte_provider::SciotteReads;
+use pierre_providers::token_writeback;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
@@ -966,6 +967,8 @@ impl CredentialStore for PierreSyncStorage {
                     user_id,
                     provider,
                     backend = %token.provider,
+                    cookie_census = token_writeback::session_cookie_census(token.access_token.expose_secret())
+                        .unwrap_or_default(),
                     "The signed-in session was refused; flagging it for a reconnect"
                 );
                 if let Some(refresher) = self.refresher.get() {
