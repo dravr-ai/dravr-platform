@@ -45,14 +45,13 @@ pub(super) async fn answer_coach_access_tap(
 ) -> AppResult<(StatusCode, Json<Value>)> {
     let decider = format!("@{}", action.slack_username);
 
-    let admin =
-        match authorize_admin(resources, &action.slack_user_id, AdminDecision::CoachAccess).await {
-            Ok(admin) => admin,
-            Err(refused) => {
-                keep_card_with_reason(resources, action, &refused.room_line(&decider));
-                return Err(refused.error);
-            }
-        };
+    let admin = match authorize_admin(resources, action, AdminDecision::CoachAccess).await {
+        Ok(admin) => admin,
+        Err(refused) => {
+            keep_card_with_reason(resources, action, &refused.room_line(&decider));
+            return Err(refused.error);
+        }
+    };
 
     match decide_coach_access(resources, decision, request_id, admin, &decider).await {
         Ok(outcome) => {

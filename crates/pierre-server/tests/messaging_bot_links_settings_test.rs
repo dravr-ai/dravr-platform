@@ -31,6 +31,7 @@ mod bot_links_settings {
     use dravr_tronc::dates::{Elapsed, Timestamp};
     use hmac::{Hmac, Mac};
     use pierre_config::environment::ChannelCredentials;
+    use pierre_core::constants::legal::{PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION};
     use pierre_core::models::{TenantId, UserStatus};
     use pierre_database::backends::{
         CreateChannelLinkParams, CreateLinkStateParams, MessagingRepository,
@@ -103,7 +104,13 @@ mod bot_links_settings {
             .json(&json!({
                 "email": email,
                 "password": "athletePassword439",
-                "display_name": "Bot Linked Athlete"
+                "display_name": "Bot Linked Athlete",
+                // The web form's legal box, ticked.
+                "legal_acceptance": {
+                    "terms_version": TERMS_ACCEPTANCE_VERSION,
+                    "privacy_version": PRIVACY_ACCEPTANCE_VERSION,
+                    "age_16_plus": true,
+                },
             }))
             .send(AuthRoutes::routes(resources.auth_routes_context()))
             .await;

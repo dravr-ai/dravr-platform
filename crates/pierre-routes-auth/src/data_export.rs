@@ -501,15 +501,15 @@ pub(crate) struct OwnSession {
     pub(crate) tenant_id: Option<TenantId>,
 }
 
-/// The signed-in athlete and their session's tenant, refusing every
-/// credential that is not their own first-party session.
+/// The signed-in athlete and their session's tenant, refusing every credential
+/// but their own first-party session, even one owing the Terms (carnet#1081).
 pub(crate) async fn own_session(
     resources: &AuthRoutesContext,
     headers: &HeaderMap,
 ) -> AppResult<OwnSession> {
     let auth = resources
         .auth_middleware
-        .authenticate_request_with_headers(headers)
+        .authenticate_request_owing_terms(headers)
         .await?;
     if !auth.is_own_first_party_session() {
         return Err(AppError::new(

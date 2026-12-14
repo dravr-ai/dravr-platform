@@ -386,6 +386,9 @@ pub(crate) async fn handle_logout(
 /// token. The JWT renews the web's httpOnly cookie, so a page refresh restores
 /// the session without a JWT in localStorage, and the mobile app stores it to
 /// slide its own session.
+///
+/// Reached by an account that owes the legal acceptance (carnet#1081): the
+/// session carries `legal`, which the web app's accept screen reads.
 #[tracing::instrument(
     skip(resources, headers),
     fields(route = "session", user_id = Empty, success = Empty)
@@ -397,7 +400,7 @@ pub(crate) async fn handle_session(
     // Authenticate using cookie or Authorization header
     let auth_result = resources
         .auth_middleware
-        .authenticate_request_with_headers(&headers)
+        .authenticate_request_owing_terms(&headers)
         .await?;
     // A session is restored from a session, never minted from an API key or
     // an impersonation token; an impersonation's attempt is audited.
@@ -910,15 +913,24 @@ pub(crate) async fn handle_user_stats(
 ///
 /// Updates the user's analytics consent preference and records the timestamp.
 /// Also updates the in-memory consent cache used by the analytics tracker.
+/// Withdrawing is reached by an account that owes the legal acceptance
+/// (carnet#1081): a consent is the athlete's to withdraw at any time. Giving
+/// one waits for the acceptance.
 pub(crate) async fn handle_analytics_consent(
     State(resources): State<AuthRoutesContext>,
     headers: HeaderMap,
     Json(request): Json<AnalyticsConsentRequest>,
 ) -> Result<Response, AppError> {
-    let auth = resources
-        .auth_middleware
-        .authenticate_request_with_headers(&headers)
-        .await?;
+    let middleware = &resources.auth_middleware;
+    let auth = if request.enabled {
+        middleware
+            .authenticate_request_with_headers(&headers)
+            .await?
+    } else {
+        middleware
+            .authenticate_request_owing_terms(&headers)
+            .await?
+    };
     // A consent is the athlete's to give; an admin's support session may
     // turn it off, never on (carnet#1634).
     if request.enabled {
@@ -959,6 +971,9 @@ pub(crate) async fn handle_analytics_consent(
 /// Persists the user's preferred locale on the `users` table. Validates
 /// the value against the compiled-in set so downstream registry lookups
 /// always match an actual translation.
+///
+/// Reached by an account that owes the legal acceptance (carnet#1081), so
+/// the accept screen can be read in the athlete's language.
 pub(crate) async fn handle_update_locale(
     State(resources): State<AuthRoutesContext>,
     headers: HeaderMap,
@@ -966,7 +981,7 @@ pub(crate) async fn handle_update_locale(
 ) -> Result<Response, AppError> {
     let auth = resources
         .auth_middleware
-        .authenticate_request_with_headers(&headers)
+        .authenticate_request_owing_terms(&headers)
         .await?;
     let user_id = auth.user_id;
 

@@ -16,6 +16,7 @@
 
 use crate::common;
 use crate::helpers;
+use pierre_test_support::account::accept_current_terms;
 use pierre_test_support::account::delete_account;
 
 use anyhow::Result;
@@ -102,6 +103,7 @@ async fn session(resources: &Arc<ServerContext>, email: &str, role: UserRole) ->
     user.user_status = UserStatus::Active;
     let user_id = user.id;
     resources.common.repos.users.create(&user).await?;
+    accept_current_terms(&resources.common.repos, user.id).await?;
 
     let tenant_id = TenantId::generate();
     resources

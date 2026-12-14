@@ -25,6 +25,8 @@
 
 use crate::common;
 use crate::helpers;
+use crate::legal_acceptance_test::current_box;
+use pierre_test_support::account::accept_current_terms;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -92,7 +94,12 @@ pub(crate) fn body_of(text: &str) -> Value {
 
 /// `POST /api/auth/register`, carrying the code a group link carried.
 async fn register(resources: &ServerContext, email: &str, link_code: Option<&str>) -> (u16, Value) {
-    let mut body = json!({ "email": email, "password": PASSWORD });
+    // The web form's sign-up, its legal box ticked.
+    let mut body = json!({
+        "email": email,
+        "password": PASSWORD,
+        "legal_acceptance": current_box(),
+    });
     if let Some(code) = link_code {
         body["group_invite_code"] = json!(code);
     }
@@ -309,6 +316,7 @@ impl Coach {
         user.manages_roster = true;
         let repos = &resources.common.repos;
         repos.users.create(&user).await.unwrap();
+        accept_current_terms(repos, user.id).await.unwrap();
         // Membership rows are written by the invitation flows in production;
         // the repository exposes no direct writer, so the fixture files the
         // row the way those flows do.

@@ -8,6 +8,7 @@
 import { useEffect, useRef } from 'react';
 import { useTranslation } from '@pierre/i18n';
 import {
+  accountStatusRefusal,
   classifyApiError,
   describeApiError,
   providerAuthRefusalKey,
@@ -65,6 +66,11 @@ export function useApiRefusalSurface(): void {
       // marks the rejection it hands on. Reading that mark means this surface
       // holds no second copy of the rule and cannot fall out of step with it.
       if (droveReauthentication(error)) {
+        return;
+      }
+      // An account owing the Terms and Privacy acceptance: the accept screen
+      // answers it (the transport raised it), never a toast behind it.
+      if (accountStatusRefusal(error) === 'legal') {
         return;
       }
       if (classifyApiError(error).kind !== 'forbidden') {

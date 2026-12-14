@@ -78,8 +78,8 @@ use crate::chat_return::{chat_return_signature, chat_url_for};
 use crate::connect_hosted_import::hosted_import_source;
 use crate::connect_hosted_templates;
 use crate::connect_session::{
-    open_connect_link, redirect_without_token, session_from_cookie, session_from_token,
-    with_session_cookie, ConnectSession, RefusedLink,
+    admit_claims_holder, admit_link_holder, open_connect_link, redirect_without_token,
+    session_from_cookie, session_from_token, with_session_cookie, ConnectSession, RefusedLink,
 };
 use crate::dead_grant::dead_grant_sign_in_url;
 use crate::hosted_page::{locale_for_claims, locale_for_reader, success_page_locale, PageStrings};
@@ -594,6 +594,11 @@ async fn render_picker(
     // names, on the channel it names — resolved, never read from the request.
     let locale = locale_for_reader(resources, user_id, tenant_id, &claims.channel).await;
     let strings = PageStrings::new(&resources.messaging_strings, locale);
+    // A session outlives a status change or a Terms bump: the picker is
+    // drawn only for an athlete who may still be served (carnet#1081).
+    if let Err(message_key) = admit_link_holder(resources, user_id).await {
+        return error_page(resources, strings.locale(), message_key);
+    }
     let cards = build_connect_providers(resources, &strings, user_id, tenant_id, session)
         .await
         .and_then(|cards| {
@@ -680,6 +685,7 @@ pub(crate) async fn handle_connect_oauth_init(
 /// authorizes the start: a cross-site form cannot hold it.
 pub(crate) async fn handle_connect_oauth_start(
     State(resources): State<AuthRoutesContext>,
+    headers: HeaderMap,
     Form(form): Form<ConnectOAuthStartForm>,
 ) -> Response {
     let token = form.token.as_ref().map_or("", ExposeSecret::expose_secret);
@@ -691,6 +697,13 @@ pub(crate) async fn handle_connect_oauth_start(
         }
     };
     let claims = &session.claims;
+    if let Err(message_key) = admit_claims_holder(&resources, claims).await {
+        let refused = RefusedLink {
+            message_key,
+            claims: Some(Box::new(claims.clone())),
+        };
+        return refused_link_page(&resources, &headers, refused).await;
+    }
     start_hosted_oauth(
         &resources,
         claims,

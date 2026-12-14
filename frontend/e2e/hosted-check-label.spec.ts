@@ -168,7 +168,7 @@ test.describe('hosted checkbox labels on a phone', () => {
         expect(gap, `oauth_legal_accept.html at ${viewport.width}px (${lang}): label to button`).toBeGreaterThanOrEqual(FIELD_GAP_PX);
       });
 
-      test(`the messaging register form keeps its gap at ${viewport.width}px in ${lang}`, async ({ page }) => {
+      test(`the messaging link form keeps its gap in both modes at ${viewport.width}px in ${lang}`, async ({ page }) => {
         await page.setViewportSize(viewport);
         const template = fs.readFileSync(
           path.join(CRATES, 'pierre-server/templates/messaging_link_login.html'),
@@ -179,11 +179,15 @@ test.describe('hosted checkbox labels on a phone', () => {
           .replace('{{LEGAL_LABEL}}', CONSENT_LINES[lang])
           .replace(PLACEHOLDER, '');
         await page.setContent(filled);
-        // The Terms box shows only once the form switches to registering.
+        // The Terms box shows when signing in too: an account that owes the
+        // acceptance ticks it there.
+        await expectNoSidewaysScroll(page, `messaging_link_login.html sign-in at ${viewport.width}px (${lang})`);
+        const signInGap = await labelToButtonGap(page, '#authForm .check', '#submitBtn');
+        expect(signInGap, `messaging_link_login.html sign-in at ${viewport.width}px (${lang}): label to button`).toBeGreaterThanOrEqual(FIELD_GAP_PX);
         await page.click('#toggleLink');
-        await expectNoSidewaysScroll(page, `messaging_link_login.html at ${viewport.width}px (${lang})`);
-        const gap = await labelToButtonGap(page, '#registerFields .check', '#submitBtn');
-        expect(gap, `messaging_link_login.html at ${viewport.width}px (${lang}): label to button`).toBeGreaterThanOrEqual(FIELD_GAP_PX);
+        await expectNoSidewaysScroll(page, `messaging_link_login.html register at ${viewport.width}px (${lang})`);
+        const registerGap = await labelToButtonGap(page, '#authForm .check', '#submitBtn');
+        expect(registerGap, `messaging_link_login.html register at ${viewport.width}px (${lang}): label to button`).toBeGreaterThanOrEqual(FIELD_GAP_PX);
       });
 
       test(`a label that forgot its wrapper still fits ${viewport.width}px in ${lang}`, async ({ page }) => {

@@ -46,6 +46,8 @@ pub mod harness_config_document;
 pub mod harness_config_registry;
 /// Catalogue keys of the server-rendered hosted connect pages
 pub mod hosted_strings;
+/// Keys of the Terms card in messaging and its hosted page's done state
+pub mod legal_strings;
 /// Manifest parsing and SHA-256 hash computation for change detection
 pub mod manifest;
 /// Hot-reloadable user-facing messaging strings (channel replies, errors)

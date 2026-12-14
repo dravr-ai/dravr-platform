@@ -9,6 +9,7 @@
 
 use crate::common;
 use crate::helpers;
+use pierre_test_support::account::accept_current_terms;
 use pierre_test_support::messaging_strings::shared_messaging_strings;
 
 use pierre_config::mcp::AppBehaviorConfig;
@@ -111,6 +112,7 @@ async fn seed_tenant_owner(repos: &RepositoryRegistry, tenant_id: TenantId) -> U
     user.approved_at = Some(now);
     let user_id = user.id;
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     let tenant = Tenant {
         id: tenant_id,
         name: format!("Tenant {tenant_id}"),
@@ -1453,6 +1455,9 @@ async fn bearer_for_role(resources: &Arc<ServerContext>, email: &str, role: User
     user.approved_at = Some(Timestamp::now());
     let user_id = user.id;
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
 
     let tenant_id = TenantId::generate();
     let tenant = Tenant {

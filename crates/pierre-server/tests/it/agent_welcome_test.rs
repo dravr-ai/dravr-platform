@@ -24,6 +24,7 @@
 
 use crate::common;
 use crate::helpers;
+use pierre_test_support::account::accept_current_terms;
 
 use pierre_core::transport::TransportPolicy;
 use std::collections::BTreeMap;
@@ -106,6 +107,7 @@ async fn athlete(resources: &Arc<ServerContext>, email: &str) -> Athlete {
     let user_id = user.id;
     let repos = &resources.common.repos;
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
 
     let tenant_id = TenantId::generate();
     repos

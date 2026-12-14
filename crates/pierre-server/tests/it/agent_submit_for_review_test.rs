@@ -9,6 +9,7 @@
 
 use crate::common;
 use crate::helpers;
+use pierre_test_support::account::accept_current_terms;
 
 use std::sync::Arc;
 
@@ -52,6 +53,7 @@ async fn member(
         user.role = UserRole::Admin;
     }
     resources.common.repos.users.create(&user).await?;
+    accept_current_terms(&resources.common.repos, user.id).await?;
     resources
         .common
         .repos
@@ -67,6 +69,7 @@ async fn tenant_owned_by(resources: &Arc<ServerContext>) -> Result<(TenantId, Us
     let mut owner = User::new(email, "hash".to_owned(), Some("Author".to_owned()));
     owner.user_status = UserStatus::Active;
     resources.common.repos.users.create(&owner).await?;
+    accept_current_terms(&resources.common.repos, owner.id).await?;
     let tenant_id = TenantId::generate();
     resources
         .common

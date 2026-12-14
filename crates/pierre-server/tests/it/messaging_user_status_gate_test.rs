@@ -32,6 +32,7 @@ mod messaging_user_status_gate_tests {
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
     use pierre_services::admin_ops;
     use pierre_services::user_status_gate::messaging_key_for_status;
+    use pierre_test_support::account::accept_current_terms;
     use pierre_test_support::log_capture::{capture_target, drain};
     use serde_json::json;
     use sha2::Sha256;
@@ -55,7 +56,8 @@ mod messaging_user_status_gate_tests {
         format!("sha256={}", hmac_sha256_hex(secret, body))
     }
 
-    /// Create a test user with the requested status and a tenant they own.
+    /// Create a test user with the requested status and a tenant they own,
+    /// with the current Terms accepted so the status is what gates the link.
     async fn create_user_with_status(
         resources: &ServerContext,
         email: &str,
@@ -81,6 +83,9 @@ mod messaging_user_status_gate_tests {
 
         let user_id = user.id;
         resources.common.repos.users.create(&user).await.unwrap();
+        accept_current_terms(&resources.common.repos, user_id)
+            .await
+            .unwrap();
 
         let tenant_id = TenantId::generate();
         let tenant = Tenant {

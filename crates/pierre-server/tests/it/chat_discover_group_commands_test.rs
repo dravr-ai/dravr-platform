@@ -9,6 +9,7 @@
 
 use crate::common;
 use crate::helpers;
+use pierre_test_support::account::accept_current_terms;
 
 use axum::http::StatusCode;
 use common::{create_test_server_resources, generate_test_token};
@@ -86,6 +87,9 @@ async fn seed_user_tenant(
     let user = active_user(email, false).await;
     let user_id = user.id;
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
 
     let tenant_id = TenantId::generate();
     let tenant = Tenant {
@@ -133,6 +137,9 @@ async fn seed_tenant_member(
     let user = active_user(email, manages_roster).await;
     let user_id = user.id;
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
 
     // Membership rows are written by the invitation flows in production; the
     // repository exposes no direct writer, so the fixture files the row the

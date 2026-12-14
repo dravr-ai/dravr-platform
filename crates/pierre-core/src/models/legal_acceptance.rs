@@ -53,6 +53,9 @@ pub enum LegalAcceptanceSource {
     HostedGate,
     /// An account the server seeded, which no person signed up for.
     Seed,
+    /// The hosted accept page a messaging chat's card links an owing
+    /// athlete to (carnet#1081).
+    MessagingPage,
 }
 
 impl LegalAcceptanceSource {
@@ -67,6 +70,7 @@ impl LegalAcceptanceSource {
             Self::Gate => "gate",
             Self::HostedGate => "hosted_gate",
             Self::Seed => "seed",
+            Self::MessagingPage => "messaging_page",
         }
     }
 }

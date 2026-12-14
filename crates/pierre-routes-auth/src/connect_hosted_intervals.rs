@@ -63,7 +63,7 @@ use uuid::Uuid;
 
 use crate::chat_return::chat_return_signature;
 use crate::connect_hosted_templates::{self, IntervalsIcuPage};
-use crate::connect_session::{session_from_cookie, session_from_token};
+use crate::connect_session::{admit_link_holder, session_from_cookie, session_from_token};
 use crate::hosted_page::{locale_for_reader, PageStrings};
 use crate::intervals_icu::{link_intervals_icu_account, IntervalsLinkError};
 use crate::oauth::authorizing_client_resolves;
@@ -218,7 +218,13 @@ pub(crate) async fn handle_intervals_icu_form_page(
         };
         return Html(link_error_page(&resources, &headers, message_key)).into_response();
     };
-    match identity_of(&session.claims) {
+    let admitted = match identity_of(&session.claims) {
+        Ok(identity) => admit_link_holder(&resources, identity.user_id)
+            .await
+            .map(|()| identity),
+        Err(message_key) => Err(message_key),
+    };
+    match admitted {
         Ok(identity) => {
             let locale = identity.locale(&resources).await;
             let offers_authorize = identity.offers_authorize(&resources).await;
@@ -261,7 +267,13 @@ pub(crate) async fn handle_intervals_icu_form_submit(
     headers: HeaderMap,
     Form(form): Form<IntervalsIcuConnectForm>,
 ) -> Response {
-    let identity = match connect_identity(&resources, &form.token) {
+    let admitted = match connect_identity(&resources, &form.token) {
+        Ok(identity) => admit_link_holder(&resources, identity.user_id)
+            .await
+            .map(|()| identity),
+        Err(message_key) => Err(message_key),
+    };
+    let identity = match admitted {
         Ok(identity) => identity,
         Err(message_key) => {
             return (

@@ -14,6 +14,7 @@
 
 use axum::Router;
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
+use pierre_test_support::account::accept_current_terms;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use uuid::Uuid;
@@ -113,6 +114,7 @@ async fn seed_athlete(repos: &RepositoryRegistry, label: &str) -> (User, TenantI
     );
     user.user_status = UserStatus::Active;
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     let tenant_id = TenantId::generate();
     repos
         .tenants
@@ -625,6 +627,7 @@ async fn an_account_in_no_tenant_still_exports_its_data() {
     );
     user.user_status = UserStatus::Active;
     registry.users.create(&user).await.unwrap();
+    accept_current_terms(&registry, user.id).await.unwrap();
     let response = setup.export(&user).await;
     assert_eq!(response.status(), 200, "{}", response.body_text());
     let doc: Value = serde_json::from_str(&response.body_text()).unwrap();

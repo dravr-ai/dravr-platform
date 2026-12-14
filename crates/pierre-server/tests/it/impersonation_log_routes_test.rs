@@ -9,6 +9,7 @@
 
 use crate::common;
 use crate::helpers;
+use pierre_test_support::account::accept_current_terms;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -31,6 +32,9 @@ async fn admin_session(resources: &Arc<ServerContext>) -> User {
     user.user_status = UserStatus::Active;
     user.role = UserRole::Admin;
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
     user
 }
 

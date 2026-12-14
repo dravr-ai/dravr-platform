@@ -4,6 +4,8 @@
 // ABOUTME: Reads the RFC 6750 WWW-Authenticate challenge so a refusal says whether re-auth would help
 // ABOUTME: The one parser — the interceptor and the turn transport both ask it, neither matches on prose
 
+import type { LegalRequirement } from '@pierre/shared-types';
+
 /**
  * What a refused request means for the session holding it.
  *
@@ -173,16 +175,59 @@ export function droveReauthentication(error: unknown): boolean {
 export async function recoverFromRefusal(
   recovery: {
     authStorage: { clear(): Promise<void> };
-    authFailure: { onAuthFailure(): void };
+    authFailure: {
+      onAuthFailure(): void;
+      onLegalAcceptanceRequired?(required: LegalRequirement | null): void;
+    };
   },
   status: number,
   headerValue: string | undefined,
   error: unknown
 ): Promise<void> {
+  // An account owing the Terms and Privacy acceptance authenticated: the
+  // session stays, and the app is told, with what the refusal names as owed,
+  // so it shows its accept screen.
+  const owed = legalRefusalOf(status, error);
+  if (owed) {
+    recovery.authFailure.onLegalAcceptanceRequired?.(owed.required);
+    return;
+  }
   if (refusalRecovery(status, headerValue) !== 'reauthenticate') return;
   markDroveReauthentication(error);
   await recovery.authStorage.clear();
   recovery.authFailure.onAuthFailure();
+}
+
+/** The code a refusal of an account owing the legal acceptance carries. */
+export const LEGAL_ACCEPTANCE_REQUIRED_CODE = 'LegalAcceptanceRequired';
+
+/**
+ * The refusal of an account owing the Terms and Privacy acceptance, with the
+ * requirement its `details.required` names (`null` when it names none), or
+ * `null` when the refusal is something else: a 403 whose body carries
+ * `LEGAL_ACCEPTANCE_REQUIRED_CODE`. Read from the body's stable code, which an
+ * `AxiosError` and a refused turn both carry as `response.data`.
+ */
+function legalRefusalOf(
+  status: number,
+  error: unknown
+): { required: LegalRequirement | null } | null {
+  if (status !== 403 || typeof error !== 'object' || error === null) return null;
+  const data = (error as { response?: { data?: unknown } }).response?.data;
+  if (typeof data !== 'object' || data === null) return null;
+  const body = data as { code?: unknown; details?: { required?: unknown } | null };
+  if (body.code !== LEGAL_ACCEPTANCE_REQUIRED_CODE) return null;
+  return { required: asLegalRequirement(body.details?.required) };
+}
+
+/** `value` when it has the shape of a `LegalRequirement`, else `null`. */
+function asLegalRequirement(value: unknown): LegalRequirement | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const candidate = value as Record<string, unknown>;
+  const strings = ['terms_version', 'privacy_version', 'terms_url', 'privacy_url', 'effective_at'];
+  const shaped =
+    strings.every((key) => typeof candidate[key] === 'string') && typeof candidate.min_age === 'number';
+  return shaped ? (value as LegalRequirement) : null;
 }
 
 /**

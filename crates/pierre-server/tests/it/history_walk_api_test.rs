@@ -609,11 +609,18 @@ async fn a_spent_budget_pauses_the_walk_and_the_next_window_resumes_it() {
     // Same window: the walk's share is spent, so the next step pauses.
     age_job_rows(&resources, user_id).await;
     let asked_from_ms = Timestamp::now().epoch_millis();
-    assert_eq!(
-        resume_backfill_jobs(Arc::clone(&runtime)).await.unwrap(),
-        1,
-        "bug: the sweep takes the walk's next step"
-    );
+    // The first step's run holds the pair's in-flight key a moment after its
+    // progress lands (its coverage write, then the key's release): a sweep in
+    // that moment claims the row and hands it back unrun, attempt included.
+    let deadline = Instant::now() + WALK_DEADLINE;
+    let resumed = loop {
+        let resumed = resume_backfill_jobs(Arc::clone(&runtime)).await.unwrap();
+        if resumed > 0 || Instant::now() >= deadline {
+            break resumed;
+        }
+        sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(resumed, 1, "bug: the sweep takes the walk's next step");
     let paused_at = mock.listings.lock().unwrap().len();
     let deadline = Instant::now() + WALK_DEADLINE;
     let paused = loop {

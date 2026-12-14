@@ -24,6 +24,7 @@ use pierre_core::models::{ArtefactKind, PackageArtefact, Tenant, TenantId, User,
 use pierre_core::permissions::UserRole;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_agents::build_agents_admin_router;
+use pierre_test_support::account::accept_current_terms;
 use pierre_tool_runtime::runtime::ToolRuntime;
 use serde_json::Value;
 use serial_test::serial;
@@ -56,6 +57,7 @@ async fn admin(resources: &Arc<ServerContext>) -> Result<(Uuid, TenantId, String
     user.approved_at = Some(Timestamp::now());
     let user_id = user.id;
     resources.common.repos.users.create(&user).await?;
+    accept_current_terms(&resources.common.repos, user.id).await?;
 
     let tenant_id = TenantId::generate();
     let tenant = Tenant {

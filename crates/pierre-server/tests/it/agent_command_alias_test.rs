@@ -32,6 +32,7 @@
 mod agent_alias {
     use dravr_tronc::dates::Timestamp;
     use pierre_core::transport::TransportPolicy;
+    use pierre_test_support::account::accept_current_terms;
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::atomic::Ordering;
     use std::sync::Arc;
@@ -311,6 +312,9 @@ mod agent_alias {
 
         let user_id = user.id;
         resources.common.repos.users.create(&user).await.unwrap();
+        accept_current_terms(&resources.common.repos, user.id)
+            .await
+            .unwrap();
 
         let tenant_id = TenantId::generate();
         let tenant = Tenant {

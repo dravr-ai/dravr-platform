@@ -7,7 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
-//! # The legal gate on validate-and-refresh (stage 1)
+//! # The legal gate on validate-and-refresh
 //!
 //! The SDK bridge asks this route whether its stored token is still good
 //! before it connects. A token `/mcp` would refuse for the Terms is called
@@ -17,7 +17,9 @@
 //! refresh family is not rotated by that refusal. Status comes first: a
 //! pending or suspended account is never told to re-authorize (carnet#1884);
 //! a token bound to the A2A resource is not declared dead either, nor one
-//! bound to the agent-write resource, which stage 1 does not gate.
+//! bound to the agent-write resource, which the legal gate does not cover.
+//! Nor is Dravr's own session: its REST calls are refused 403 with the session
+//! kept, and its app shows the accept screen.
 
 use crate::common;
 use crate::legal_gate::{
@@ -166,7 +168,7 @@ async fn an_acceptance_of_the_previous_versions_validates_until_the_notice_runs_
 }
 
 #[tokio::test]
-async fn a_first_party_session_is_not_gated_in_stage_one() {
+async fn a_first_party_session_is_never_told_to_reauthorize() {
     let resources = common::create_test_server_resources().await.unwrap();
     let athlete = owing_athlete(&resources, "validate-session").await;
     let session = common::generate_test_token(&resources, &athlete.user).await;
@@ -175,7 +177,7 @@ async fn a_first_party_session_is_not_gated_in_stage_one() {
     assert_ne!(
         answered.reason.as_deref(),
         Some(TERMS_NOT_ACCEPTED_REASON),
-        "bug: Dravr's own session is gated in stage 3, not before"
+        "bug: Dravr's own app keeps its session and shows its accept screen; never told to re-authorize"
     );
 }
 
@@ -266,7 +268,7 @@ async fn an_a2a_bound_token_is_not_declared_dead_for_the_terms() {
 
 #[tokio::test]
 async fn an_agent_write_bound_token_is_not_declared_dead_for_the_terms() {
-    // Stage 1 does not gate agent-write: its door and introspection let it
+    // The legal gate does not cover agent-write: its door and introspection let it
     // through, so this route must not tell its client to throw it away.
     let resources = common::create_test_server_resources().await.unwrap();
     let athlete = owing_athlete(&resources, "validate-agent-write").await;

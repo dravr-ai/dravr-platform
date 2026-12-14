@@ -20,6 +20,7 @@
 //! is a plain outbound row in the session ledger, readable without a mock of
 //! a channel API.
 
+use pierre_test_support::account::accept_current_terms;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -217,6 +218,9 @@ pub(crate) async fn create_active_user(resources: &ServerContext, email: &str) -
 
     let user_id = user.id;
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
 
     let tenant_id = TenantId::generate();
     let tenant = Tenant {

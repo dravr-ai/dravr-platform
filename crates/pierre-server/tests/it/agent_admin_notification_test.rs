@@ -28,6 +28,7 @@ use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_notifications::models::Notification;
 use pierre_notifications::TenantId as CommereTenantId;
 use pierre_routes_agents::build_agents_admin_router;
+use pierre_test_support::account::accept_current_terms;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
@@ -64,6 +65,9 @@ async fn administrator(resources: &Arc<ServerContext>) -> (Uuid, TenantId, Strin
     user.approved_by = Some(user.id);
     user.approved_at = Some(Timestamp::now());
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
 
     let tenant_id = TenantId::generate();
     resources
@@ -102,6 +106,9 @@ async fn athlete_in(resources: &Arc<ServerContext>, tenant_id: TenantId) -> Uuid
         Some("Assigned Athlete".to_owned()),
     );
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
     let now = Timestamp::now();
     match resources.agent.database.backend() {
         DatabaseBackend::SQLite(db) => {

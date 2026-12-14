@@ -46,6 +46,7 @@ mod intake_tests {
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
     use pierre_services::intake::{parse_persona, parse_yes_no, PersonaAnswer};
     use pierre_services::parq;
+    use pierre_test_support::account::accept_current_terms;
     use serde_json::json;
     use serial_test::serial;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -216,6 +217,9 @@ mod intake_tests {
         user.approved_at = Some(Timestamp::now());
         let user_id = user.id;
         resources.common.repos.users.create(&user).await.unwrap();
+        accept_current_terms(&resources.common.repos, user_id)
+            .await
+            .unwrap();
 
         let tenant_id = TenantId::generate();
         let tenant = Tenant {

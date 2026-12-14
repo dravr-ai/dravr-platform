@@ -9,6 +9,7 @@
 
 use crate::common;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use pierre_test_support::account::accept_current_terms;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 
@@ -167,6 +168,9 @@ async fn test_mcp_auth_middleware() {
 
     // Create the user in the database first (required for JWT rate limiting)
     database.repositories().users.create(&user).await.unwrap();
+    accept_current_terms(database.repositories(), user.id)
+        .await
+        .unwrap();
 
     let jwks_manager = common::get_shared_test_jwks();
     let repos = Arc::clone(database.repositories());
@@ -642,6 +646,9 @@ async fn test_mcp_auth_middleware_different_user_tiers() {
         let mut user = create_test_user_with_tier(tier.clone());
         user.email = format!("tier_test_{i}@example.com"); // Unique email for each user
         database.repositories().users.create(&user).await.unwrap();
+        accept_current_terms(database.repositories(), user.id)
+            .await
+            .unwrap();
 
         let repos = Arc::clone(database.repositories());
         let middleware = McpAuthMiddleware::new(

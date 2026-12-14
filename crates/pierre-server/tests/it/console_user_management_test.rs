@@ -23,6 +23,7 @@
 
 use crate::common;
 use crate::helpers;
+use pierre_test_support::account::accept_current_terms;
 use secrecy::ExposeSecret;
 
 use anyhow::Result;
@@ -112,6 +113,7 @@ async fn session_with_role(
 
     let user_id = user.id;
     resources.common.repos.users.create(&user).await?;
+    accept_current_terms(&resources.common.repos, user.id).await?;
 
     let tenant_id = TenantId::generate();
     let tenant = Tenant {
@@ -160,6 +162,7 @@ async fn seed_user(
     user.user_status = status;
     let user_id = user.id;
     resources.common.repos.users.create(&user).await?;
+    accept_current_terms(&resources.common.repos, user.id).await?;
     Ok(user_id)
 }
 
@@ -246,6 +249,7 @@ async fn allow_promotes_a_pending_account_from_the_console() -> Result<()> {
     pending.user_status = UserStatus::Pending;
     let pending_id = pending.id;
     resources.common.repos.users.create(&pending).await?;
+    accept_current_terms(&resources.common.repos, pending.id).await?;
 
     let response = AxumTestRequest::post("/api/admin/pre-approved-emails")
         .header("Authorization", &auth)

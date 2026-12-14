@@ -19,6 +19,7 @@
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
 use pierre_core::transport::TransportPolicy;
+use pierre_test_support::account::accept_current_terms;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -191,6 +192,9 @@ async fn create_athlete(resources: &Arc<ServerContext>, email: &str) -> (Uuid, T
     user.approved_at = Some(Timestamp::now());
     let user_id = user.id;
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
 
     let tenant_id = TenantId::generate();
     let tenant = Tenant {

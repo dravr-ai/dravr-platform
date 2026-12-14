@@ -40,6 +40,7 @@ mod discover_over_messaging {
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
     use pierre_runtime_context::CommandCtx;
+    use pierre_test_support::account::accept_current_terms;
     use pierre_tool_runtime::runtime::ToolRuntime;
     use serde_json::json;
     use std::path::PathBuf;
@@ -80,13 +81,15 @@ mod discover_over_messaging {
         user
     }
 
-    /// An active user owning a professional tenant, with a real provider
-    /// connection so the onboarding gate lets the dispatcher run.
+    /// An active user owning a professional tenant, the current Terms accepted
+    /// and a real provider connection so the onboarding gate lets the
+    /// dispatcher run.
     async fn seed_user_tenant(resources: &Arc<ServerContext>, email: &str) -> (Uuid, TenantId) {
         let user = active_user(email).await;
         let user_id = user.id;
         let repos = &resources.common.repos;
         repos.users.create(&user).await.unwrap();
+        accept_current_terms(repos, user_id).await.unwrap();
         let tenant_id = TenantId::generate();
         repos
             .tenants

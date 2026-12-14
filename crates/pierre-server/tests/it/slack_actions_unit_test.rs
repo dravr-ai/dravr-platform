@@ -137,17 +137,37 @@ fn a_body_without_a_payload_field_is_refused() {
 /// from Slack; it says nothing about whether that Slack identity may act as a
 /// Pierre user.
 mod command_postback_authorization {
-    use crate::common::create_test_server_resources;
+    use crate::common::{
+        create_test_server_resources, create_test_server_resources_with_config, test_server_config,
+    };
+    use crate::helpers::axum_test::AxumTestRequest;
+    use crate::helpers::offline_channel::OfflineSendAdapters;
+    use crate::legal_gate::owing_athlete;
+    use axum::http::StatusCode;
     use dravr_tronc::dates::{Elapsed, Timestamp};
-    use pierre_core::errors::ErrorCode;
+    use hmac::{Hmac, Mac};
+    use pierre_contremaitre::legal_strings::{KEY_LEGAL_CARD_GROUP, KEY_LEGAL_CARD_TITLE};
+    use pierre_core::errors::{AppError, ErrorCode};
+    use pierre_core::models::messaging::MessageContent;
+    use pierre_core::models::SUPPORTED_LOCALES;
     use pierre_core::models::{Tenant, TenantId, User, UserStatus};
-    use pierre_database::backends::{CreateChannelLinkParams, MessagingRepository};
+    use pierre_database::backends::{
+        CreateChannelLinkParams, MessagingRepository, UpsertChannelConfigParams,
+    };
     use pierre_database::repositories::{
         CreateSessionParams, PendingAgentDraft, AGENT_PROPOSAL_ACTION,
     };
     use pierre_mcp_server::mcp::resources::ServerContext;
-    use pierre_mcp_server::routes::messaging::slack_actions::execute_postback_command;
-    use serde_json::json;
+    use pierre_mcp_server::routes::messaging::slack_actions::{
+        execute_postback_command, legal_refusal_reply,
+    };
+    use pierre_mcp_server::routes::messaging::MessagingRoutes;
+    use pierre_services::channel_adapters::ChannelAdapterFactory;
+    use pierre_test_support::account::accept_current_terms;
+    use secrecy::SecretString;
+    use serde_json::{json, Value};
+    use sha2::Sha256;
+    use std::sync::Arc;
     use uuid::Uuid;
 
     /// Slack DM channel the card button lives in (`D` prefix = IM).
@@ -175,6 +195,9 @@ mod command_postback_authorization {
         }
         let user_id = user.id;
         resources.common.repos.users.create(&user).await.unwrap();
+        accept_current_terms(&resources.common.repos, user_id)
+            .await
+            .unwrap();
 
         let tenant_id = TenantId::generate();
         let tenant = Tenant {
@@ -495,6 +518,208 @@ mod command_postback_authorization {
         assert!(
             !analytics_consent(&resources, user_id).await,
             "a refused postback must not have run the command"
+        );
+    }
+
+    /// A clicker whose account owes the Terms runs no command, and the chat
+    /// the tap came from is answered as a typed message would be
+    /// (carnet#1081): a direct message gets the card linking to the hosted
+    /// accept page, a channel the line naming no link.
+    #[tokio::test]
+    async fn owing_account_postback_is_answered_with_the_terms() {
+        let resources = create_test_server_resources().await.unwrap();
+        let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
+        let athlete = owing_athlete(&resources, "slack-postback").await;
+        link_slack(db, athlete.tenant_id, athlete.user.id, "U0OWING01").await;
+
+        let refused =
+            execute_postback_command(&resources, "U0OWING01", CARD_CHANNEL, "/privacy on")
+                .await
+                .expect_err("an owing account must not execute commands from a card button");
+        assert_eq!(refused.code, ErrorCode::LegalAcceptanceRequired);
+        assert!(
+            !analytics_consent(&resources, athlete.user.id).await,
+            "a refused postback must not have run the command"
+        );
+
+        let (tenant, card) = legal_refusal_reply(&resources, "U0OWING01", CARD_CHANNEL, &refused)
+            .await
+            .expect("bug: an owing clicker in a DM is answered");
+        assert_eq!(
+            tenant, athlete.tenant_id,
+            "bug: sent through the link's tenant"
+        );
+        assert_eq!(
+            card.recipient_id, CARD_CHANNEL,
+            "bug: answered in the tapped chat"
+        );
+        let MessageContent::Card { title, actions, .. } = &card.content else {
+            panic!("bug: a DM gets the Terms card: {card:?}");
+        };
+        assert!(
+            in_some_locale(&resources, title, KEY_LEGAL_CARD_TITLE),
+            "bug: the card is the Terms card: {title}"
+        );
+        assert_eq!(
+            actions.len(),
+            1,
+            "bug: the card has one button: {actions:?}"
+        );
+        assert!(
+            actions[0].value.contains("/r/"),
+            "bug: the button opens the shortened accept link: {}",
+            actions[0].value
+        );
+
+        let (_, line) = legal_refusal_reply(&resources, "U0OWING01", "C0ROOMTEST", &refused)
+            .await
+            .expect("bug: an owing clicker in a channel is answered");
+        let MessageContent::Text { body } = &line.content else {
+            panic!("bug: a channel gets a plain line, never the card: {line:?}");
+        };
+        assert!(
+            in_some_locale(&resources, body, KEY_LEGAL_CARD_GROUP),
+            "bug: a channel gets the line naming no link: {body}"
+        );
+
+        // Any other refusal is answered as before, with no Terms reply.
+        let other = AppError::auth_invalid("not linked");
+        assert!(
+            legal_refusal_reply(&resources, "U0OWING01", CARD_CHANNEL, &other)
+                .await
+                .is_none(),
+            "bug: only a refusal for the Terms gets the Terms reply"
+        );
+    }
+
+    /// What signs the interactivity route's requests on [`postback_server`].
+    const SIGNING_SECRET: &str = "slack_postback_terms_secret_1081";
+
+    /// A server that verifies Slack's signature with [`SIGNING_SECRET`] and
+    /// holds the bot token a command postback redraws its card with.
+    async fn postback_server() -> Arc<ServerContext> {
+        let mut config = test_server_config();
+        config.webhooks.slack_signing_secret = Some(SecretString::from(SIGNING_SECRET));
+        config.webhooks.slack_bot_token = Some(SecretString::from("xoxb-postback-terms"));
+        create_test_server_resources_with_config(config)
+            .await
+            .unwrap()
+    }
+
+    /// The Slack config of `tenant_id`, the one a reply to a chat linked
+    /// there is sent through.
+    async fn configure_slack(db: &dyn MessagingRepository, tenant_id: TenantId) {
+        db.upsert_channel_config(&UpsertChannelConfigParams {
+            id: &Uuid::new_v4().to_string(),
+            tenant_id,
+            channel_type: "slack",
+            api_key: Some("xoxb-postback-tenant"),
+            api_secret: None,
+            webhook_secret: Some(SIGNING_SECRET),
+            verify_token: None,
+            account_id: None,
+            phone_number: None,
+            bot_token: None,
+            is_active: true,
+        })
+        .await
+        .unwrap();
+    }
+
+    /// The tap of the card button posting `/privacy on` back, by
+    /// `U0CLICKER` in [`CARD_CHANNEL`], through the interactivity route
+    /// signed under [`SIGNING_SECRET`], its sends captured by `adapters`.
+    async fn tap_privacy_on(
+        resources: &Arc<ServerContext>,
+        adapters: &Arc<OfflineSendAdapters>,
+    ) -> Value {
+        let body = String::from_utf8(super::interactive_body("/privacy on", "clicker")).unwrap();
+        let factory: Arc<dyn ChannelAdapterFactory> = Arc::<OfflineSendAdapters>::clone(adapters);
+        let router = MessagingRoutes::routes_with_adapters(Arc::clone(resources), factory);
+        let timestamp = Timestamp::now().epoch_seconds().to_string();
+        let mut mac = Hmac::<Sha256>::new_from_slice(SIGNING_SECRET.as_bytes()).unwrap();
+        mac.update(format!("v0:{timestamp}:{body}").as_bytes());
+        let signature = format!("v0={}", hex::encode(mac.finalize().into_bytes()));
+        let response = AxumTestRequest::post("/api/ops/slack/actions")
+            .header("x-slack-request-timestamp", &timestamp)
+            .header("x-slack-signature", &signature)
+            .text(&body)
+            .send(router)
+            .await;
+        assert_eq!(response.status_code(), StatusCode::OK);
+        response.json()
+    }
+
+    /// Whether `text` is the catalogue's `key` in some supported locale.
+    fn in_some_locale(resources: &ServerContext, text: &str, key: &str) -> bool {
+        SUPPORTED_LOCALES
+            .iter()
+            .any(|locale| resources.mcp.messaging_strings_registry.get(key, locale) == text)
+    }
+
+    /// The whole route a card tap takes: an owing clicker's tap runs no
+    /// command and the Terms card is sent into the DM the tap came from,
+    /// through the Slack config of the tenant its link lives in; an
+    /// accepted clicker's tap runs the command and is sent no Terms card
+    /// (carnet#1081).
+    #[tokio::test]
+    async fn an_owing_clickers_tap_sends_the_terms_card_into_the_tapped_chat() {
+        let resources = postback_server().await;
+        let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
+        let athlete = owing_athlete(&resources, "slack-postback-route").await;
+        configure_slack(db, athlete.tenant_id).await;
+        link_slack(db, athlete.tenant_id, athlete.user.id, "U0CLICKER").await;
+        let adapters = Arc::new(OfflineSendAdapters::default());
+
+        let answer = tap_privacy_on(&resources, &adapters).await;
+        assert_eq!(
+            answer,
+            json!({ "status": "legal_acceptance_required" }),
+            "bug: an owing clicker's tap is answered with the Terms"
+        );
+        assert!(
+            !analytics_consent(&resources, athlete.user.id).await,
+            "bug: an owing clicker's tap ran the command"
+        );
+        let sends = adapters.sends();
+        assert!(!sends.is_empty(), "bug: the Terms reply was sent nowhere");
+        assert!(
+            sends.iter().all(|sent| sent.recipient_id == CARD_CHANNEL),
+            "bug: the Terms reply goes to the tapped chat: {sends:?}"
+        );
+        assert!(
+            sends.iter().any(|sent| matches!(
+                &sent.content,
+                MessageContent::Card { title, .. }
+                    if in_some_locale(&resources, title, KEY_LEGAL_CARD_TITLE)
+            )),
+            "bug: a DM tap is sent the Terms card: {sends:?}"
+        );
+
+        // The same clicker, once accepted, is served: the command runs and
+        // no Terms card is sent.
+        accept_current_terms(&resources.common.repos, athlete.user.id)
+            .await
+            .unwrap();
+        let served = Arc::new(OfflineSendAdapters::default());
+        let answer = tap_privacy_on(&resources, &served).await;
+        assert_eq!(
+            answer,
+            json!({ "status": "ok" }),
+            "bug: an accepted clicker's tap runs"
+        );
+        assert!(
+            analytics_consent(&resources, athlete.user.id).await,
+            "bug: an accepted clicker's tap ran no command"
+        );
+        assert!(
+            !served.sends().iter().any(|sent| matches!(
+                &sent.content,
+                MessageContent::Card { title, .. }
+                    if in_some_locale(&resources, title, KEY_LEGAL_CARD_TITLE)
+            )),
+            "bug: an accepted clicker was sent the Terms card: {:?}",
+            served.sends()
         );
     }
 }

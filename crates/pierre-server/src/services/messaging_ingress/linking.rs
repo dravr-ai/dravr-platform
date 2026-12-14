@@ -233,6 +233,8 @@ async fn execute_link_code(
 /// reply, in the language of `user_id`, the account just linked:
 /// - `Ok(_)` → [`KEY_LINK_SUCCESS`].
 /// - `AccountPending` / `AccountSuspended` → translated denial copy.
+/// - `LegalAcceptanceRequired` → [`KEY_LINK_SUCCESS`]: the first turn gets
+///   the Terms card.
 /// - Any other auth error → falls back to [`KEY_LINK_SUCCESS`] (the link did
 ///   persist, the transient auth-side error doesn't justify scaring the user
 ///   off; the next inbound message will retry the gate).
@@ -263,6 +265,12 @@ pub(super) async fn link_time_reply(
         .await
     {
         Ok(_) => reg.get(KEY_LINK_SUCCESS, &locale),
+        // An account that owes the Terms is linked all the same: its first
+        // turn is answered with the card to the hosted accept page, which a
+        // linking reply cannot carry (carnet#1081).
+        Err(e) if e.code == ErrorCode::LegalAcceptanceRequired => {
+            reg.get(KEY_LINK_SUCCESS, &locale)
+        }
         Err(e) => {
             if let Some(key) = messaging_key_for_status(e.code) {
                 // Mirror `build_auth_denial_reply`: NoProviderConnected

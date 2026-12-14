@@ -953,8 +953,8 @@ async fn a_suspended_account_cannot_approve() {
 }
 
 /// An account the Terms block approves nothing: its standing acceptance is of
-/// other versions, so the approval is refused on the account's state and
-/// stores no child (carnet#1081).
+/// other versions, so its session is refused with where to accept before the
+/// approval runs, and no child is stored (carnet#1081).
 #[tokio::test]
 async fn an_account_the_terms_block_cannot_approve() {
     let (world, _client, _parent, _token, ask) = refused_read().await;
@@ -983,9 +983,15 @@ async fn an_account_the_terms_block_cannot_approve() {
         approved.body_text()
     );
     assert_eq!(
-        body_of(&approved)["details"]["reason"],
-        "account_blocked",
-        "bug: the refusal does not name the account's state: {}",
+        body_of(&approved)["code"],
+        "LegalAcceptanceRequired",
+        "bug: the refusal does not say the Terms are owed: {}",
+        approved.body_text()
+    );
+    assert_eq!(
+        body_of(&approved)["details"]["action"],
+        "accept_legal_terms",
+        "bug: the refusal does not name what to do: {}",
         approved.body_text()
     );
     assert!(

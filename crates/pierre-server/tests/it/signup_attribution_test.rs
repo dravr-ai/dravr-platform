@@ -20,6 +20,7 @@
 
 use crate::common;
 use crate::helpers;
+use pierre_test_support::account::accept_current_terms;
 
 use std::sync::Arc;
 
@@ -101,6 +102,9 @@ async fn admin_bearer(resources: &Arc<ServerContext>) -> String {
     admin.role = UserRole::Admin;
     admin.user_status = UserStatus::Active;
     resources.common.repos.users.create(&admin).await.unwrap();
+    accept_current_terms(&resources.common.repos, admin.id)
+        .await
+        .unwrap();
     format!(
         "Bearer {}",
         common::generate_test_token(resources, &admin).await

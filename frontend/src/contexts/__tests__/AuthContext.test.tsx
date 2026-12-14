@@ -6,7 +6,7 @@ import { StrictMode } from 'react'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import userEvent from '@testing-library/user-event'
-import { WEB_AUTH_FAILURE_EVENT } from '@pierre/api-client/adapters/web'
+import { LEGAL_ACCEPTANCE_REQUIRED_EVENT, WEB_AUTH_FAILURE_EVENT } from '@pierre/api-client/adapters/web'
 import { LANGUAGE_STORAGE_KEY } from '@pierre/i18n'
 import { AuthProvider } from '../AuthContext'
 import { useAuth } from '../../hooks/useAuth'
@@ -55,6 +55,7 @@ function TestComponent() {
       <div data-testid="loading">{loading ? 'Loading' : 'Not Loading'}</div>
       <div data-testid="authenticated">{isAuthenticated ? 'Authenticated' : 'Not Authenticated'}</div>
       {user && <div data-testid="user-email">{user.email}</div>}
+      {user?.legal && <div data-testid="user-legal">{JSON.stringify(user.legal)}</div>}
       {signInFailure && (
         <div data-testid="sign-in-failure">
           {signInFailure.kind === 'callback' ? signInFailure.error : 'exchange'}
@@ -221,6 +222,82 @@ describe('AuthContext', () => {
     expect(screen.getByTestId('authenticated')).toHaveTextContent('Authenticated')
     expect(JSON.parse(localStorage.getItem('pierre_user') ?? '{}').user_status).toBe('active')
     expect(mockAuthStorage.clear).not.toHaveBeenCalled()
+  })
+
+  describe('a 403 for the Terms on any request', () => {
+    const REQUIRED = {
+      terms_version: '2026-11-06',
+      privacy_version: '2026-11-23',
+      min_age: 16,
+      terms_url: 'https://dravr.ai/terms',
+      privacy_url: 'https://dravr.ai/privacy',
+      effective_at: '2026-12-08',
+    }
+    const OWED = { required: REQUIRED, accepted: null, outstanding: true, blocking: true }
+    const mockUser = { id: '1', email: 'test@example.com', display_name: 'Test User', user_status: 'active' }
+
+    /** Signed in, then a request is refused naming `required`. */
+    async function refusedNaming(required: unknown) {
+      localStorage.setItem('pierre_user', JSON.stringify(mockUser))
+      renderWithAuth()
+      await waitFor(() => expect(screen.getByTestId('authenticated')).toHaveTextContent('Authenticated'))
+      await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('Not Loading'))
+      act(() => {
+        window.dispatchEvent(new CustomEvent(LEGAL_ACCEPTANCE_REQUIRED_EVENT, { detail: { required } }))
+      })
+    }
+
+    function legalShown() {
+      return JSON.parse(screen.getByTestId('user-legal').textContent ?? 'null')
+    }
+
+    it('re-reads the session and takes the legal it carries', async () => {
+      const { authApi } = await import('../../services/api')
+      vi.mocked(authApi.getSession)
+        .mockResolvedValueOnce({ user: mockUser, access_token: 't', csrf_token: 'c' })
+        .mockResolvedValueOnce({ user: { ...mockUser, legal: OWED }, access_token: 't', csrf_token: 'c' })
+
+      await refusedNaming(REQUIRED)
+
+      await waitFor(() => expect(legalShown()).toEqual(OWED))
+      expect(mockAuthStorage.clear).not.toHaveBeenCalled()
+    })
+
+    it('brings the screen up from the refusal itself when the re-read fails', async () => {
+      const { authApi } = await import('../../services/api')
+      vi.mocked(authApi.getSession)
+        .mockResolvedValueOnce({ user: mockUser, access_token: 't', csrf_token: 'c' })
+        .mockRejectedValueOnce({ response: { status: 503 } })
+
+      await refusedNaming(REQUIRED)
+
+      await waitFor(() => expect(legalShown()).toEqual(OWED))
+      expect(screen.getByTestId('authenticated')).toHaveTextContent('Authenticated')
+    })
+
+    it('brings the screen up from the refusal itself when the re-read carries no legal', async () => {
+      const { authApi } = await import('../../services/api')
+      vi.mocked(authApi.getSession)
+        .mockResolvedValueOnce({ user: mockUser, access_token: 't', csrf_token: 'c' })
+        .mockResolvedValueOnce({ user: mockUser, access_token: 't', csrf_token: 'c' })
+
+      await refusedNaming(REQUIRED)
+
+      await waitFor(() => expect(legalShown()).toEqual(OWED))
+    })
+
+    it('changes nothing when neither the re-read nor the refusal names what is owed', async () => {
+      const { authApi } = await import('../../services/api')
+      vi.mocked(authApi.getSession)
+        .mockResolvedValueOnce({ user: mockUser, access_token: 't', csrf_token: 'c' })
+        .mockRejectedValueOnce({ response: { status: 503 } })
+
+      await refusedNaming(null)
+
+      await waitFor(() => expect(authApi.getSession).toHaveBeenCalledTimes(2))
+      expect(screen.queryByTestId('user-legal')).toBeNull()
+      expect(screen.getByTestId('authenticated')).toHaveTextContent('Authenticated')
+    })
   })
 
   it('still signs out when session restore is refused as unauthorized', async () => {

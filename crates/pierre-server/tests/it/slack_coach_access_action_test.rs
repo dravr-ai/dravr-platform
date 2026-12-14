@@ -33,6 +33,7 @@ mod slack_coach_access_action {
     use pierre_database::backends::{CreateChannelLinkParams, MessagingRepository};
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
+    use pierre_test_support::account::accept_current_terms;
     use secrecy::SecretString;
     use serde_json::{json, Value};
     use serial_test::serial;
@@ -80,6 +81,9 @@ mod slack_coach_access_action {
         user.user_status = status;
         let user_id = user.id;
         resources.common.repos.users.create(&user).await.unwrap();
+        accept_current_terms(&resources.common.repos, user_id)
+            .await
+            .unwrap();
 
         let tenant_id = TenantId::generate();
         resources

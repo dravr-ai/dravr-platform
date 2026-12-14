@@ -19,6 +19,7 @@ mod connect;
 pub(crate) mod consent_ask;
 /// Platform-asked intake: profile type then the PAR-Q+, verbatim and strictly parsed.
 mod intake;
+mod legal_card;
 /// Resolves a messaging channel's `SurfaceProfile` from the canot descriptor.
 pub mod surface;
 /// Per-channel fidelity negotiation: cards natively or as rich text, charts as media.
@@ -96,6 +97,7 @@ use text_only_reply::{send_text_only_reply, TextOnlyReply};
 /// prose past the channel's per-message ceiling.
 pub mod block_render;
 mod channel_auth_outcome;
+pub(crate) use channel_auth_outcome::{build_auth_denial_reply, AuthDenialReplyInputs};
 pub mod identity_leak_notify;
 pub(crate) mod scene_publisher;
 /// Per-conversation dispatch ordering + the pipeline panic boundary.

@@ -36,12 +36,14 @@ use pierre_auth::security::cookies::{
 };
 use pierre_contremaitre::hosted_strings::{
     KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_ERROR_LINK_ALREADY_OPENED,
+    KEY_HOSTED_ERROR_MALFORMED_LINK,
 };
 use pierre_core::errors::AppResult;
 use pierre_middleware::provider_link_token::{
     mint_connect_session_token, verify_connect_session_token, verify_link_token,
     ProviderLinkTokenClaims, CONNECT_PROVIDER,
 };
+use pierre_services::user_status_gate::admission_refusal_key;
 use secrecy::{ExposeSecret, SecretString};
 use tracing::{debug, warn};
 use uuid::Uuid;
@@ -158,11 +160,50 @@ pub(crate) fn session_from_cookie(
         .filter(|session| session.page_id() == page_id)
 }
 
-/// Open the connect link `token`: verify it, exchange it for a connect
-/// session, and burn it.
+/// Admit the athlete a hosted page's link or session names, `user_id`,
+/// through the gate their chat is held to
+/// ([`pierre_middleware::auth::McpAuthMiddleware::admit_link_token_holder`]):
+/// its status, then the Terms (carnet#1081).
+///
+/// # Errors
+/// The catalogue key of the page shown instead: the status or Terms refusal
+/// in the words the chat uses ([`admission_refusal_key`]), or an invalid link
+/// for an account that is gone or cannot be read.
+pub(crate) async fn admit_link_holder(
+    resources: &AuthRoutesContext,
+    user_id: Uuid,
+) -> Result<(), &'static str> {
+    resources
+        .auth_middleware
+        .admit_link_token_holder(user_id)
+        .await
+        .map(|_| ())
+        .map_err(|e| {
+            warn!(user_id = %user_id, error = %e, "Hosted page refused: the link's account is not admitted");
+            admission_refusal_key(e.code).unwrap_or(KEY_HOSTED_ERROR_INVALID_LINK)
+        })
+}
+
+/// [`admit_link_holder`] for the athlete `claims` names.
+///
+/// # Errors
+/// As [`admit_link_holder`], and a malformed link when `claims` names no
+/// account id.
+pub(crate) async fn admit_claims_holder(
+    resources: &AuthRoutesContext,
+    claims: &ProviderLinkTokenClaims,
+) -> Result<(), &'static str> {
+    let user_id = Uuid::parse_str(&claims.sub).map_err(|_| KEY_HOSTED_ERROR_MALFORMED_LINK)?;
+    admit_link_holder(resources, user_id).await
+}
+
+/// Open the connect link `token`: verify it, admit the athlete it names
+/// ([`admit_link_holder`]), exchange it for a connect session, and burn it.
 ///
 /// A link already burned resumes this browser's own session when the cookie
 /// names the same athlete, tenant and channel; anywhere else it is refused.
+/// A link whose athlete is refused is not spent: it opens once they may be
+/// served.
 pub(crate) async fn open_connect_link(
     resources: &AuthRoutesContext,
     headers: &HeaderMap,
@@ -176,6 +217,13 @@ pub(crate) async fn open_connect_link(
                 claims: None,
             }
         })?;
+
+    if let Err(message_key) = admit_claims_holder(resources, &claims).await {
+        return Err(RefusedLink {
+            message_key,
+            claims: Some(Box::new(claims)),
+        });
+    }
 
     // Minted before the burn, so a link that cannot be exchanged is not
     // spent by the failed open.

@@ -7,7 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
-//! # The legal gate on introspection (stage 1)
+//! # The legal gate on introspection
 //!
 //! A resource server that introspects a token must read it as `/mcp` would
 //! serve it: a delegated token whose active account has no legal acceptance

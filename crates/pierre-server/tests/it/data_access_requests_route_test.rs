@@ -12,6 +12,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use pierre_test_support::account::accept_current_terms;
 use std::sync::Arc;
 use std::time::Duration as Wait;
 
@@ -102,6 +103,7 @@ async fn athlete(repos: &RepositoryRegistry, label: &str, name: &str) -> (User, 
     );
     user.user_status = UserStatus::Active;
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     let tenant = tenant_owned_by(repos, &user, label).await;
     (user, tenant)
 }

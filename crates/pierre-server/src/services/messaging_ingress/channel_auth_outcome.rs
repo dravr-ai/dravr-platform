@@ -34,6 +34,7 @@ use pierre_services::user_status_gate::messaging_key_for_status;
 use tracing::{debug, error, warn};
 use uuid::Uuid;
 
+use super::legal_card::{legal_acceptance_reply, LegalCardTarget};
 use super::otp::apply_conversation_recipient;
 use super::{
     connect, extract_thread_id, send_channel_response, send_unlinked_user_prompt, ServerContext,
@@ -143,6 +144,7 @@ pub(super) async fn handle_channel_auth_outcome(
                     | ErrorCode::AccountSuspended
                     | ErrorCode::RateLimitExceeded
                     | ErrorCode::NoProviderConnected
+                    | ErrorCode::LegalAcceptanceRequired
             ) =>
         {
             let reply = build_auth_denial_reply(AuthDenialReplyInputs {
@@ -178,18 +180,18 @@ pub(super) async fn handle_channel_auth_outcome(
 }
 
 /// Inputs for [`build_auth_denial_reply`].
-pub(super) struct AuthDenialReplyInputs<'a> {
-    pub(super) resources: &'a ServerContext,
-    pub(super) tenant_id: TenantId,
-    pub(super) channel: &'a str,
-    pub(super) channel_type: ChannelType,
-    pub(super) sender_id: &'a str,
-    pub(super) conversation_id: Option<&'a str>,
-    pub(super) thread_id: Option<String>,
+pub(crate) struct AuthDenialReplyInputs<'a> {
+    pub(crate) resources: &'a ServerContext,
+    pub(crate) tenant_id: TenantId,
+    pub(crate) channel: &'a str,
+    pub(crate) channel_type: ChannelType,
+    pub(crate) sender_id: &'a str,
+    pub(crate) conversation_id: Option<&'a str>,
+    pub(crate) thread_id: Option<String>,
     /// Direct message vs group — gates the tokenized connect Card (a user-scoped
     /// connect link must never be posted into a shared room).
-    pub(super) is_direct_message: bool,
-    pub(super) err: &'a AppError,
+    pub(crate) is_direct_message: bool,
+    pub(crate) err: &'a AppError,
 }
 
 /// Resolve the user's account email for a `(channel, channel_user_id)`
@@ -227,8 +229,9 @@ pub(super) async fn resolve_channel_user_email(
 }
 
 /// Build a localized "denied" reply for the authentication outcomes that need
-/// to surface user-facing text (`Pending`, `Suspended`, `RateLimitExceeded`).
-pub(super) async fn build_auth_denial_reply(inputs: AuthDenialReplyInputs<'_>) -> OutgoingMessage {
+/// to surface user-facing text (`Pending`, `Suspended`, `RateLimitExceeded`,
+/// `NoProviderConnected`, `LegalAcceptanceRequired`).
+pub(crate) async fn build_auth_denial_reply(inputs: AuthDenialReplyInputs<'_>) -> OutgoingMessage {
     let locale = resolve_channel_locale(
         inputs.resources.common.repos.messaging.as_ref(),
         inputs.resources.common.repos.users.as_ref(),
@@ -238,6 +241,26 @@ pub(super) async fn build_auth_denial_reply(inputs: AuthDenialReplyInputs<'_>) -
         None,
     )
     .await;
+
+    // An account that owes the Terms gets the card to the hosted accept page
+    // in a direct message, a line naming no link in a group (carnet#1081).
+    if inputs.err.code == ErrorCode::LegalAcceptanceRequired {
+        let mut reply = legal_acceptance_reply(
+            inputs.resources,
+            LegalCardTarget {
+                tenant_id: inputs.tenant_id,
+                channel: inputs.channel,
+                channel_type: inputs.channel_type,
+                sender_id: inputs.sender_id,
+                thread_id: inputs.thread_id.clone(),
+                is_direct_message: inputs.is_direct_message,
+                locale: &locale,
+            },
+        )
+        .await;
+        apply_conversation_recipient(&mut reply, inputs.conversation_id);
+        return reply;
+    }
 
     // A direct-message user with no provider gets a tappable "Connect your
     // account" Card (in-process-minted link → hosted picker). Group contexts and

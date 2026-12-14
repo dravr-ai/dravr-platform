@@ -7,7 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
-//! # The legal gate on the refresh grant (stage 1)
+//! # The legal gate on the refresh grant
 //!
 //! `/mcp` answers a delegated grant of an owing account with a 401, which
 //! sends its client to refresh. The refresh must be refused too, or the
@@ -17,7 +17,8 @@
 //! token works again. Status first: a pending or suspended account keeps
 //! refreshing (carnet#1884). A family bound to the A2A resource refreshes
 //! too: its agent is told at `/a2a` where to accept. So does one bound to
-//! the agent-write resource, which stage 1 does not gate at its door.
+//! the agent-write resource, which the legal gate does not cover at its door.
+//! Dravr's own app renews its session: it shows its accept screen instead.
 
 use crate::common;
 use crate::legal_gate::{
@@ -155,7 +156,7 @@ async fn a_pending_account_is_not_sent_to_reauthorize_by_the_refresh() {
 }
 
 #[tokio::test]
-async fn the_first_party_session_refresh_is_not_gated_in_stage_one() {
+async fn the_first_party_session_refresh_keeps_the_session_and_carries_legal() {
     let resources = common::create_test_server_resources().await.unwrap();
     let athlete = owing_athlete(&resources, "refresh-first-party").await;
     let accounts = resources.account_service();
@@ -171,22 +172,21 @@ async fn the_first_party_session_refresh_is_not_gated_in_stage_one() {
     let session = accounts
         .refresh_session(&presented)
         .await
-        .expect("Dravr's own app keeps its session until stage 3");
+        .expect("Dravr's own app keeps its session: it answers what the account owes with its accept screen");
     assert_eq!(
         session.login.user.user_id,
         athlete.user.id.to_string(),
         "bug: the refreshed session is the owing athlete's"
     );
-    let legal = resources
-        .common
-        .repos
-        .legal_acceptances
-        .legal_status(athlete.user.id)
-        .await
-        .unwrap();
+    let legal = session
+        .login
+        .user
+        .legal
+        .as_ref()
+        .expect("bug: the renewed session carries what the account owes");
     assert!(
         legal.blocking,
-        "test setup: the account is held by the gate: {legal:?}"
+        "bug: the renewed session says the account is held, which the app's accept screen reads: {legal:?}"
     );
 }
 
@@ -246,7 +246,7 @@ async fn an_a2a_bound_family_refreshes_while_the_account_owes() {
 
 #[tokio::test]
 async fn an_agent_write_bound_family_refreshes_while_the_account_owes() {
-    // Stage 1 does not gate agent-write: its door and introspection let it
+    // The legal gate does not cover agent-write: its door and introspection let it
     // through, so refusing its renewal would strand a grant nothing else
     // refuses. The family is DPoP-bound (binding A): it rotates with its key.
     let resources = common::create_test_server_resources().await.unwrap();

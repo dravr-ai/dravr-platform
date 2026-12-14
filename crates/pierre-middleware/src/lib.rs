@@ -62,6 +62,8 @@ pub use csrf::csrf_protection_layer;
 pub use csrf::validate_csrf_token;
 /// Shared auth extraction from headers (for handlers that need custom post-processing)
 pub use extractors::extract_auth_from_headers;
+/// Shared auth extraction on a route an account owing the legal acceptance must still reach
+pub use extractors::extract_auth_owing_terms;
 /// Axum extractor for authenticated user context from JWT or cookie
 pub use extractors::AuthenticatedUser;
 /// A request's TCP peer, when the server was served with `ConnectInfo`

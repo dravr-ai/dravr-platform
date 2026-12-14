@@ -53,6 +53,7 @@ use uuid::Uuid;
 
 use crate::chat_return::{chat_return_signature, chat_url_for};
 use crate::connect_hosted::{oauth_fallback, start_hosted_oauth, HostedOAuthStart};
+use crate::connect_session::admit_claims_holder;
 use crate::hosted_page::{locale_for_claims, success_page_locale, PageStrings};
 use crate::oauth::compute_providers_status;
 use crate::sciotte_hosted_templates;
@@ -137,7 +138,8 @@ async fn claims_locale(
         .unwrap_or_else(|| preferred_locale(headers).to_owned())
 }
 
-/// Validate the link-token, exchange it for the page's sign-in session and
+/// Validate the link-token, admit the athlete it names
+/// ([`admit_claims_holder`]), exchange it for the page's sign-in session and
 /// burn its nonce, returning the verified claims and the session token.
 ///
 /// The session is minted before the burn, so a token that cannot be
@@ -159,6 +161,17 @@ async fn validate_and_burn_link_token(
                 KEY_HOSTED_ERROR_INVALID_LINK,
             ))
         })?;
+
+    // The page stands in for the athlete's chat: an account its channel link
+    // would refuse is refused here, its link left unspent (carnet#1081).
+    if let Err(message_key) = admit_claims_holder(resources, &claims).await {
+        let locale = claims_locale(resources, &claims, headers).await;
+        return Err(Box::new(render_error_response(
+            resources,
+            &locale,
+            message_key,
+        )));
+    }
 
     let session = match mint_signin_session_token(&claims, &resources.admin_jwt_secret) {
         Ok(session) => session,
@@ -356,6 +369,10 @@ pub(crate) async fn handle_signin_oauth_start(
                 return AppError::auth_invalid("This sign-in is no longer active").into_response();
             }
         };
+    if let Err(message_key) = admit_claims_holder(&resources, &claims).await {
+        let locale = claims_locale(&resources, &claims, &headers).await;
+        return render_error_response(&resources, &locale, message_key);
+    }
     let Some(provider) = oauth_provider_of(&claims.tgt) else {
         return AppError::invalid_input("This provider connects only by signing in")
             .into_response();

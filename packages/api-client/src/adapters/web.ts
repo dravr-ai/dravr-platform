@@ -4,6 +4,7 @@
 // ABOUTME: Web platform adapter using localStorage and window events
 // ABOUTME: Provides platform-specific implementation for browser environment
 
+import type { LegalRequirement } from '@pierre/shared-types';
 import type {
   PlatformAdapter,
   AuthStorage,
@@ -17,6 +18,21 @@ const STORAGE_KEYS = {
 } as const;
 
 const AUTH_FAILURE_EVENT = 'pierre:auth:failure';
+
+/**
+ * The window event a refusal of an account owing the Terms and Privacy
+ * acceptance raises (carnet#1081): the app re-reads its session, whose
+ * `legal` brings up the accept screen. Its `detail` is a
+ * `LegalAcceptanceRequiredDetail`, so the screen can come up from the
+ * refusal itself when that read fails.
+ */
+export const LEGAL_ACCEPTANCE_REQUIRED_EVENT = 'pierre:legal:required';
+
+/** The `detail` of a `LEGAL_ACCEPTANCE_REQUIRED_EVENT`. */
+export interface LegalAcceptanceRequiredDetail {
+  /** The requirement the refusal named, `null` when it named none. */
+  required: LegalRequirement | null;
+}
 
 /**
  * Creates an AuthStorage implementation for browser environment.
@@ -82,6 +98,11 @@ function createWebAuthFailureHandler(): AuthFailureHandler {
   return {
     onAuthFailure(): void {
       window.dispatchEvent(new CustomEvent(AUTH_FAILURE_EVENT));
+    },
+
+    onLegalAcceptanceRequired(required: LegalRequirement | null): void {
+      const detail: LegalAcceptanceRequiredDetail = { required };
+      window.dispatchEvent(new CustomEvent(LEGAL_ACCEPTANCE_REQUIRED_EVENT, { detail }));
     },
 
     subscribe(listener: () => void): () => void {

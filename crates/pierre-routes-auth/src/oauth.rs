@@ -1142,6 +1142,8 @@ pub(crate) async fn handle_oauth_authorize_redirect(
 ///
 /// Disconnects a fitness provider (e.g., Strava, WHOOP) by deleting the stored OAuth tokens.
 /// Requires valid JWT authentication via cookie or Authorization header.
+/// Reached by an account that owes the legal acceptance (carnet#1081):
+/// disconnecting stays open, connecting stays gated.
 #[tracing::instrument(
     skip(resources, headers),
     fields(
@@ -1159,7 +1161,7 @@ pub(crate) async fn handle_disconnect_provider_rest(
     // Authenticate using middleware (supports both cookies and Authorization header)
     let auth_result = resources
         .auth_middleware
-        .authenticate_request_with_headers(&headers)
+        .authenticate_request_owing_terms(&headers)
         .await?;
 
     let user_id = auth_result.user_id;

@@ -28,6 +28,7 @@ mod group_coach_seat_tests {
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::chat::ChatRoutes;
     use pierre_services::intake::{STATUS_NOT_APPLICABLE, STEP_PARQ};
+    use pierre_test_support::account::accept_current_terms;
     use serde_json::{json, Value};
     use serial_test::serial;
     use std::iter::once;
@@ -134,6 +135,7 @@ mod group_coach_seat_tests {
         user.approved_at = Some(Timestamp::now());
         let repos = &resources.common.repos;
         repos.users.create(&user).await.unwrap();
+        accept_current_terms(repos, user.id).await.unwrap();
 
         let tenant_id = TenantId::generate();
         repos

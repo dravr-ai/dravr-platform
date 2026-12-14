@@ -1,15 +1,15 @@
 // ABOUTME: Full-screen accept screen for a signed-in account that owes the Terms and Privacy acceptance with the 16+ confirmation
-// ABOUTME: Shown ahead of every other screen (Pending and admin included) while the session's legal.outstanding is true (carnet#1081)
+// ABOUTME: Shown ahead of every other screen (Pending and admin included) while legal.blocking; offers export and deletion too (carnet#1081)
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-import { useState } from 'react';
 import type { LegalStatus } from '@pierre/shared-types';
 import { useTranslation } from '@pierre/i18n';
 import { useAuth } from '../hooks/useAuth';
-import { authApi, userApi } from '../services/api';
-import { isLegalAcceptanceRefusal, legalAcceptanceOf } from '../utils/legalAcceptance';
+import { useLegalAcceptance } from '../hooks/useLegalAcceptance';
+import AccountDeletionSection from './AccountDeletionSection';
+import DataExportSection from './DataExportSection';
 import LegalAcceptanceBox from './LegalAcceptanceBox';
 import { DravrLogo } from './DravrLogo';
 import { Alert, Button } from './ui';
@@ -20,40 +20,16 @@ const REQUIRED_HINT_ID = 'legal-accept-required';
  * The accept screen. `status` is the session's `legal`: an account that never
  * accepted reads the first-time intro, one that accepted older versions the
  * "changed" intro. Agreeing records the acceptance and puts the status the
- * server answers into the session, which lifts the screen. Sign out is the
- * way out for a person who does not agree.
+ * server answers into the session, which lifts the screen. A person who does
+ * not agree can sign out, download their data or delete their account: the
+ * privacy pane's own export and deletion, both open to an owing account. A
+ * Pending account is refused both for its state, so it is offered sign-out
+ * alone.
  */
 export default function LegalAcceptanceGate({ status }: { status: LegalStatus }) {
-  const { t, language } = useTranslation();
-  const { updateUser, logout } = useAuth();
-  const [checked, setChecked] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  const handleAccept = async () => {
-    if (!checked || saving) return;
-    setSaving(true);
-    setFailed(false);
-    try {
-      const legal = await userApi.acceptLegal(legalAcceptanceOf(status.required, language), 'web');
-      updateUser({ legal });
-    } catch (err) {
-      setFailed(true);
-      // The versions moved while the screen was open: re-read the session so
-      // the box names the current ones, and ask again.
-      if (isLegalAcceptanceRefusal(err)) {
-        setChecked(false);
-        authApi
-          .getSession()
-          .then(({ user }) => {
-            if (user.legal) updateUser({ legal: user.legal });
-          })
-          .catch(() => {});
-      }
-    } finally {
-      setSaving(false);
-    }
-  };
+  const { t } = useTranslation();
+  const { logout, user } = useAuth();
+  const { checked, setChecked, saving, failed, accept } = useLegalAcceptance(status);
 
   return (
     <div
@@ -90,7 +66,7 @@ export default function LegalAcceptanceGate({ status }: { status: LegalStatus })
               <Button
                 size="lg"
                 variant="gradient"
-                onClick={handleAccept}
+                onClick={() => void accept()}
                 loading={saving}
                 disabled={!checked}
                 aria-describedby={checked ? undefined : REQUIRED_HINT_ID}
@@ -104,6 +80,15 @@ export default function LegalAcceptanceGate({ status }: { status: LegalStatus })
             </div>
           </div>
         </div>
+        {user?.user_status !== 'pending' && (
+          <div
+            className="mt-6 rounded-xl border ghost-border bg-surface-container-lowest px-8 py-6 space-y-6"
+            data-testid="legal-gate-way-out"
+          >
+            <DataExportSection />
+            <AccountDeletionSection />
+          </div>
+        )}
       </div>
     </div>
   );

@@ -24,6 +24,7 @@ mod messaging_quota_enforcement_tests {
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
     use pierre_services::usage_counter::increment_counter;
+    use pierre_test_support::account::accept_current_terms;
     use serde_json::json;
     use sha2::Sha256;
     use std::sync::Arc;
@@ -47,9 +48,9 @@ mod messaging_quota_enforcement_tests {
         format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
     }
 
-    /// An Active user with a tenant they own and a synthetic provider, so the
-    /// turn passes the status and onboarding gates and reaches the turn
-    /// service's pre-turn quota check.
+    /// An Active user who accepted the current Terms, with a tenant they own and
+    /// a synthetic provider, so the turn passes the status, legal and onboarding
+    /// gates and reaches the turn service's pre-turn quota check.
     async fn create_active_user(resources: &ServerContext, email: &str) -> (Uuid, TenantId) {
         let password_hash =
             spawn_blocking(|| bcrypt::hash("QuotaPin123!", bcrypt::DEFAULT_COST).unwrap())
@@ -67,6 +68,9 @@ mod messaging_quota_enforcement_tests {
 
         let user_id = user.id;
         resources.common.repos.users.create(&user).await.unwrap();
+        accept_current_terms(&resources.common.repos, user_id)
+            .await
+            .unwrap();
 
         let tenant_id = TenantId::generate();
         let tenant = Tenant {

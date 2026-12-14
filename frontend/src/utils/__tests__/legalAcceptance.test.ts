@@ -5,11 +5,18 @@
 // ABOUTME: Outstanding shows it for every status but suspended; absent, settled or an impersonation never does
 
 import { describe, it, expect } from 'vitest'
-import type { User } from '@pierre/shared-types'
-import { isLegalAcceptanceRefusal, legalAcceptanceOf, legalGateStatus } from '../legalAcceptance'
+import type { LegalStatus, User } from '@pierre/shared-types'
+import {
+  isLegalAcceptanceRefusal,
+  legalAcceptanceOf,
+  legalGateStatus,
+  legalNoticeStatus,
+  legalStatusFromRefusal,
+} from '../legalAcceptance'
 import {
   ACCEPTED_CURRENT,
   ACCEPTED_OLDER,
+  IN_NOTICE,
   LEGAL_ACCEPTANCE_EN,
   LEGAL_REQUIREMENT,
   NEVER_ACCEPTED,
@@ -53,6 +60,43 @@ describe('legalGateStatus', () => {
   it('stays away from a suspended account and an impersonation, which the endpoint refuses', () => {
     expect(legalGateStatus(account({ legal: NEVER_ACCEPTED, user_status: 'suspended' }), false)).toBeNull()
     expect(legalGateStatus(account({ legal: NEVER_ACCEPTED }), true)).toBeNull()
+  })
+})
+
+describe('the notice period: asked, not refused', () => {
+  it('shows the notice, not the screen, while the earlier acceptance is in force', () => {
+    expect(legalGateStatus(account({ legal: IN_NOTICE }), false)).toBeNull()
+    expect(legalNoticeStatus(account({ legal: IN_NOTICE }), false)).toBe(IN_NOTICE)
+  })
+
+  it('shows the screen, not the notice, once owing is refused', () => {
+    expect(legalNoticeStatus(account({ legal: ACCEPTED_OLDER }), false)).toBeNull()
+    expect(legalNoticeStatus(account({ legal: NEVER_ACCEPTED }), false)).toBeNull()
+  })
+
+  it('reads a status with no blocking, from a server before the notice period, as refused', () => {
+    const older: LegalStatus = { ...ACCEPTED_OLDER }
+    delete older.blocking
+    expect(legalGateStatus(account({ legal: older }), false)).toBe(older)
+    expect(legalNoticeStatus(account({ legal: older }), false)).toBeNull()
+  })
+
+  it('shows neither once accepted, nor to a suspended account or an impersonation', () => {
+    expect(legalNoticeStatus(account({ legal: ACCEPTED_CURRENT }), false)).toBeNull()
+    expect(legalNoticeStatus(account({ legal: IN_NOTICE, user_status: 'suspended' }), false)).toBeNull()
+    expect(legalNoticeStatus(account({ legal: IN_NOTICE }), true)).toBeNull()
+  })
+})
+
+describe('legalStatusFromRefusal', () => {
+  it('owes and refuses the refusal requirement, keeping the last acceptance', () => {
+    expect(legalStatusFromRefusal(LEGAL_REQUIREMENT, ACCEPTED_OLDER)).toEqual({
+      required: LEGAL_REQUIREMENT,
+      accepted: ACCEPTED_OLDER.accepted,
+      outstanding: true,
+      blocking: true,
+    })
+    expect(legalStatusFromRefusal(LEGAL_REQUIREMENT, undefined).accepted).toBeNull()
   })
 })
 

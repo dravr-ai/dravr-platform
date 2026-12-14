@@ -51,6 +51,7 @@ mod group_transcript_tests {
     use pierre_mcp_server::routes::chat::ChatRoutes;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
     use pierre_services::admin_ops;
+    use pierre_test_support::account::accept_current_terms;
     use pierre_tool_runtime::implementations::answer_privately::ANSWER_PRIVATELY_TOOL;
     use serde_json::{json, Value};
     use serial_test::serial;
@@ -344,6 +345,9 @@ mod group_transcript_tests {
         user.approved_at = Some(Timestamp::now());
         let user_id = user.id;
         resources.common.repos.users.create(&user).await.unwrap();
+        accept_current_terms(&resources.common.repos, user.id)
+            .await
+            .unwrap();
 
         let tenant_id = TenantId::generate();
         let tenant = Tenant {

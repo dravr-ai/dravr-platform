@@ -158,6 +158,7 @@ use pierre_core::models::{TenantId, User, UserOAuthToken, UserTier};
 use pierre_database::backends::factory::Database;
 use pierre_mcp_server::{constants::oauth_providers, mcp::multitenant::ProviderToolRouter};
 use pierre_middleware::McpAuthMiddleware;
+use pierre_test_support::account::accept_current_terms;
 use secrecy::ExposeSecret;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::RwLock;
@@ -200,6 +201,7 @@ async fn create_multiple_test_users(
         );
         let user_id = user.id;
         database.repositories().users.create(&user).await?;
+        accept_current_terms(database.repositories(), user.id).await?;
 
         // Generate JWT token for user
         let token = auth_manager.generate_token(&user, jwks_manager)?;
@@ -231,6 +233,7 @@ async fn test_multitenant_user_creation_and_isolation() -> Result<()> {
     let user1_id = user1.id;
     let repos = database.repositories();
     repos.users.create(&user1).await?;
+    accept_current_terms(repos, user1.id).await?;
 
     let user2 = User::new(
         "user2@test.com".to_owned(),
@@ -239,6 +242,7 @@ async fn test_multitenant_user_creation_and_isolation() -> Result<()> {
     );
     let user2_id = user2.id;
     repos.users.create(&user2).await?;
+    accept_current_terms(repos, user2.id).await?;
 
     // Verify users exist and are isolated
     let retrieved_user1 = repos.users.get_global(user1_id).await?.unwrap();
@@ -286,6 +290,7 @@ async fn test_authentication_middleware_integration() -> Result<()> {
     );
     let user_id = user.id;
     database.repositories().users.create(&user).await?;
+    accept_current_terms(database.repositories(), user.id).await?;
 
     let token = auth_manager.generate_token(&user, &jwks_manager)?;
 
@@ -445,6 +450,7 @@ async fn test_concurrent_user_operations() -> Result<()> {
 
             // Create user
             repos.users.create(&user).await?;
+            accept_current_terms(repos, user.id).await?;
 
             // Generate token
             let jwks_manager = get_shared_test_jwks();
@@ -511,6 +517,7 @@ async fn test_token_expiration_handling() -> Result<()> {
         Some("Expired Token User".to_owned()),
     );
     database.repositories().users.create(&user).await?;
+    accept_current_terms(database.repositories(), user.id).await?;
 
     // Create auth manager with very short expiry (fraction of a second)
     let short_expiry_auth_manager = Arc::new(AuthManager::new(0)); // 0 hours expiry
@@ -589,6 +596,7 @@ async fn test_user_tier_management() -> Result<()> {
     );
     starter_user.tier = UserTier::Starter;
     repos.users.create(&starter_user).await?;
+    accept_current_terms(repos, starter_user.id).await?;
 
     let mut pro_user = User::new(
         "pro@test.com".to_owned(),
@@ -597,6 +605,7 @@ async fn test_user_tier_management() -> Result<()> {
     );
     pro_user.tier = UserTier::Professional;
     repos.users.create(&pro_user).await?;
+    accept_current_terms(repos, pro_user.id).await?;
 
     let mut enterprise_user = User::new(
         "enterprise@test.com".to_owned(),
@@ -605,6 +614,7 @@ async fn test_user_tier_management() -> Result<()> {
     );
     enterprise_user.tier = UserTier::Enterprise;
     repos.users.create(&enterprise_user).await?;
+    accept_current_terms(repos, enterprise_user.id).await?;
 
     // Verify users have correct tiers
     let retrieved_starter = repos.users.get_global(starter_user.id).await?.unwrap();
@@ -731,6 +741,7 @@ async fn test_session_state_management() -> Result<()> {
     let user_id = user.id;
     let repos = database.repositories();
     repos.users.create(&user).await?;
+    accept_current_terms(repos, user.id).await?;
 
     // Update last active timestamp
     repos.users.update_last_active(user_id).await?;
@@ -838,6 +849,7 @@ async fn test_memory_safety_concurrent_access() -> Result<()> {
             let repos = db.repositories();
 
             repos.users.create(&user).await?;
+            accept_current_terms(repos, user.id).await?;
 
             // Generate and validate token
             let token = am.generate_token(&user, &jwks_mgr)?;

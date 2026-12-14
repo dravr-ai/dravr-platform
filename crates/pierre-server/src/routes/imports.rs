@@ -149,8 +149,9 @@ async fn session_scope(resources: &ServerContext, auth: &AuthenticatedUser) -> A
 /// The scope and source an import link-token names, for the hosted import
 /// page's routes.
 ///
-/// The token must be an import token for `source` itself, and the account it
-/// names must still belong to its tenant: an account removed from the tenant
+/// The token must be an import token for `source` itself, the account it
+/// names must be one its chat would serve (its status, then the Terms), and
+/// it must still belong to its tenant: an account removed from the tenant
 /// since the link was sent starts nothing there.
 async fn link_scope(
     resources: &ServerContext,
@@ -175,6 +176,13 @@ async fn link_scope(
             "Import link-token has malformed identity claims",
         ));
     };
+    // The page stands in for the athlete's chat: held to the gate their
+    // channel link is, status first, then the Terms (carnet#1081).
+    resources
+        .auth
+        .auth_middleware
+        .admit_link_token_holder(user_id)
+        .await?;
     let tenant_id = TenantId::from_uuid(tenant_id);
     if resources
         .common

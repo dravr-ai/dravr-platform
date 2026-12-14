@@ -618,13 +618,11 @@ code {
 }
 
 /* A box that ends a form's fields keeps the fields' 20px gap before the
-   button, as a .field does: the accept page and the messaging register form. */
-.check + .actions {
+   button, as a .field does: the accept page's actions row, and the messaging
+   link page's submit button in both its sign-in and register modes. */
+.check + .actions,
+.check + .btn {
   margin-top: 20px;
-}
-
-.register-fields > .check:last-child {
-  margin-bottom: 20px;
 }
 
 .check input[type="checkbox"] {

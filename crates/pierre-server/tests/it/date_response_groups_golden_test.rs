@@ -233,84 +233,100 @@ async fn an_agent_answers_its_instants_in_utc_with_an_offset() {
 
 #[tokio::test]
 async fn the_session_and_a_registered_a2a_client_answer_their_accounts_instants() {
-    let resources = common::create_test_server_resources().await.unwrap();
-    let app = ProviderToolRouter::build_http_app(&resources);
-    let account = seed_account(
-        &resources,
-        "golden-session",
-        UserRole::User,
-        instant("2026-08-02T10:00:00.250125"),
-        instant("2026-08-29T10:15:30"),
-    )
-    .await;
-
-    let (status, session) = send(app.clone(), get("/api/auth/session", &account.token)).await;
-    assert_eq!(status, StatusCode::OK, "{session}");
-    // The legal versions are named by the date of the page they version, and
-    // the notice ends on a civil date: identifiers, never instants, compared
-    // as the constants (carnet#1081).
-    assert_eq!(
-        dates_in(&session),
-        table(&[
-            ("/user/created_at", "2026-08-02T10:00:00.250125+00:00"),
-            ("/user/legal/required/effective_at", LEGAL_EFFECTIVE_AT),
-            (
-                "/user/legal/required/privacy_version",
-                PRIVACY_ACCEPTANCE_VERSION
-            ),
-            (
-                "/user/legal/required/terms_version",
-                TERMS_ACCEPTANCE_VERSION
-            ),
-        ]),
-        "{session}"
-    );
-
-    let client_id = resources
-        .a2a
-        .a2a_client_manager
-        .register_client(
-            ClientRegistrationRequest {
-                name: format!("golden-{}", account.user_id),
-                description: "date golden client".to_owned(),
-                capabilities: vec!["fitness-data-analysis".to_owned()],
-                redirect_uris: Vec::new(),
-                contact_email: "golden@example.com".to_owned(),
-            },
-            account.user_id,
-        )
-        .await
-        .unwrap()
-        .client_id;
-    for (sql, at) in [
-        (
-            "UPDATE a2a_clients SET created_at = $1 WHERE client_id = $2",
-            "2026-08-28T02:59:03.500250",
-        ),
-        (
-            "UPDATE a2a_clients SET updated_at = $1 WHERE client_id = $2",
-            "2026-08-29T10:15:30",
-        ),
-    ] {
-        restamp(
-            &resources.agent.database,
-            sql,
-            instant(at),
-            &client_id,
-            None,
+    on_the_clock(|| async {
+        let resources = common::create_test_server_resources().await.unwrap();
+        let app = ProviderToolRouter::build_http_app(&resources);
+        let account = seed_account(
+            &resources,
+            "golden-session",
+            UserRole::User,
+            instant("2026-08-02T10:00:00.250125"),
+            instant("2026-08-29T10:15:30"),
         )
         .await;
-    }
-    let (status, clients) = send(app, get("/a2a/clients", &account.token)).await;
-    assert_eq!(status, StatusCode::OK, "{clients}");
-    assert_eq!(
-        dates_in(&clients),
-        table(&[
-            ("/0/created_at", "2026-08-28T02:59:03.500250+00:00"),
-            ("/0/updated_at", "2026-08-29T10:15:30+00:00"),
-        ]),
-        "{clients}"
-    );
+
+        let (status, session) = send(app.clone(), get("/api/auth/session", &account.token)).await;
+        assert_eq!(status, StatusCode::OK, "{session}");
+        // The legal versions are named by the date of the page they version, and
+        // the notice ends on a civil date: identifiers, never instants, compared
+        // as the constants (carnet#1081). The acceptance the account recorded is
+        // an instant, stamped when the suite seeded it.
+        assert_eq!(
+            dates_in_stamped(&session, &["/user/legal/accepted/accepted_at"]),
+            table(&[
+                ("/user/created_at", "2026-08-02T10:00:00.250125+00:00"),
+                (
+                    "/user/legal/accepted/accepted_at",
+                    "dddd-dd-ddTdd:dd:dd.f+dd:dd"
+                ),
+                (
+                    "/user/legal/accepted/privacy_version",
+                    PRIVACY_ACCEPTANCE_VERSION
+                ),
+                (
+                    "/user/legal/accepted/terms_version",
+                    TERMS_ACCEPTANCE_VERSION
+                ),
+                ("/user/legal/required/effective_at", LEGAL_EFFECTIVE_AT),
+                (
+                    "/user/legal/required/privacy_version",
+                    PRIVACY_ACCEPTANCE_VERSION
+                ),
+                (
+                    "/user/legal/required/terms_version",
+                    TERMS_ACCEPTANCE_VERSION
+                ),
+            ]),
+            "{session}"
+        );
+
+        let client_id = resources
+            .a2a
+            .a2a_client_manager
+            .register_client(
+                ClientRegistrationRequest {
+                    name: format!("golden-{}", account.user_id),
+                    description: "date golden client".to_owned(),
+                    capabilities: vec!["fitness-data-analysis".to_owned()],
+                    redirect_uris: Vec::new(),
+                    contact_email: "golden@example.com".to_owned(),
+                },
+                account.user_id,
+            )
+            .await
+            .unwrap()
+            .client_id;
+        for (sql, at) in [
+            (
+                "UPDATE a2a_clients SET created_at = $1 WHERE client_id = $2",
+                "2026-08-28T02:59:03.500250",
+            ),
+            (
+                "UPDATE a2a_clients SET updated_at = $1 WHERE client_id = $2",
+                "2026-08-29T10:15:30",
+            ),
+        ] {
+            restamp(
+                &resources.agent.database,
+                sql,
+                instant(at),
+                &client_id,
+                None,
+            )
+            .await;
+        }
+        let (status, clients) = send(app, get("/a2a/clients", &account.token)).await;
+        assert_eq!(status, StatusCode::OK, "{clients}");
+        assert_eq!(
+            dates_in(&clients),
+            table(&[
+                ("/0/created_at", "2026-08-28T02:59:03.500250+00:00"),
+                ("/0/updated_at", "2026-08-29T10:15:30+00:00"),
+            ]),
+            "{clients}"
+        );
+    })
+    .await;
 }
 
 #[tokio::test]

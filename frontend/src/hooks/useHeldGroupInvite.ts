@@ -19,6 +19,7 @@ import {
   useInviteCardOpen,
 } from '../utils/groupInvite';
 import { useAuth } from './useAuth';
+import { legalGateStatus } from '../utils/legalAcceptance';
 
 /** The group room a join just opened, for the dashboard to show. */
 export interface JoinedGroupRoom {
@@ -124,11 +125,16 @@ export function useHeldGroupInvite(): HeldGroupInvite {
 
   const userId = user?.id;
   const status = user?.user_status;
+  // An account that owes the Terms is refused the hold and the join (403
+  // `LegalAcceptanceRequired`, carnet#1081): they wait for the accept screen,
+  // and a settled refusal would otherwise keep this page load from retrying.
+  const owesTerms = legalGateStatus(user, impersonation.isImpersonating) !== null;
   const ready =
     !isLoading &&
     isAuthenticated &&
     (status === 'pending' || status === 'active') &&
-    !impersonation.isImpersonating;
+    !impersonation.isImpersonating &&
+    !owesTerms;
 
   const progressFor = useCallback((id: string): SentForAccount => {
     if (sent.current?.userId !== id) {

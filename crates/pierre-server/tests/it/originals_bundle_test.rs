@@ -11,6 +11,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use pierre_test_support::account::accept_current_terms;
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 use std::sync::Arc;
@@ -170,6 +171,7 @@ async fn athlete(repos: &RepositoryRegistry, label: &str) -> (User, TenantId) {
     );
     user.user_status = UserStatus::Active;
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user.id).await.unwrap();
     let tenant_id = TenantId::generate();
     repos
         .tenants
@@ -696,6 +698,7 @@ async fn an_api_key_mcp_token_or_impersonation_cannot_request_or_download() {
         Some("admin".to_owned()),
     );
     repos.users.create(&admin).await.unwrap();
+    accept_current_terms(&repos, admin.id).await.unwrap();
     let view = setup.built(&ana, None).await;
     let (api_key, full_key) = ApiKeyManager::new()
         .create_api_key(

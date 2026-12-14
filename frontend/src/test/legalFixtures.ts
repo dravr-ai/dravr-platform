@@ -46,6 +46,9 @@ export const ACCEPTED_OLDER: LegalStatus = {
   blocking: true,
 };
 
+/** An account that accepted older versions still in force: a bump's notice runs. */
+export const IN_NOTICE: LegalStatus = { ...ACCEPTED_OLDER, blocking: false };
+
 /** An account whose acceptance is current. */
 export const ACCEPTED_CURRENT: LegalStatus = {
   required: LEGAL_REQUIREMENT,

@@ -34,6 +34,7 @@ use pierre_core::permissions::UserRole;
 use pierre_mcp_server::constants::system_config::STARTER_MONTHLY_LIMIT;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_admin::{AdminApiContext, AdminApiContextInit, AdminRoutes};
+use pierre_test_support::account::accept_current_terms;
 use serde_json::{json, Value};
 use serial_test::serial;
 use std::sync::Arc;
@@ -89,6 +90,7 @@ pub(crate) async fn session(
     user.approved_at = Some(Timestamp::now());
     let user_id = user.id;
     resources.common.repos.users.create(&user).await?;
+    accept_current_terms(&resources.common.repos, user.id).await?;
 
     let tenant_id = TenantId::generate();
     resources

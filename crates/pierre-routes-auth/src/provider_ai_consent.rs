@@ -138,6 +138,9 @@ async fn give_consent(
 }
 
 /// Withdraw the account's `kind` consent for `provider`.
+///
+/// Reached by an account that owes the legal acceptance (carnet#1081): a
+/// consent is the athlete's to withdraw at any time. Giving one stays gated.
 async fn take_back_consent(
     resources: &AuthRoutesContext,
     provider: &str,
@@ -146,7 +149,7 @@ async fn take_back_consent(
 ) -> Result<Response, AppError> {
     let auth = resources
         .auth_middleware
-        .authenticate_request_with_headers(headers)
+        .authenticate_request_owing_terms(headers)
         .await?;
     let key = resolved_key(provider, kind);
     let brand = brand(resources, &key);

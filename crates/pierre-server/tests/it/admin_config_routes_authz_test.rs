@@ -34,6 +34,7 @@ use pierre_database::backends::factory::DatabaseBackend;
 use pierre_mcp_server::config::routes::{admin_config_router, AdminConfigState};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_admin::auth::service::AdminAuthService;
+use pierre_test_support::account::accept_current_terms;
 use serde_json::{json, Value};
 use sqlx::Row;
 use std::net::SocketAddr;
@@ -86,6 +87,9 @@ async fn create_user_with_role(
 
     let user_id = user.id;
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
 
     let tenant_id = TenantId::generate();
     let tenant = Tenant {

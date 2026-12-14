@@ -29,6 +29,7 @@ use pierre_core::models::{
 use pierre_database::backends::factory::DatabaseBackend;
 use pierre_database::repositories::LegalAcceptanceRepository;
 use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_middleware::auth::McpAuthMiddleware;
 use pierre_test_support::account::accept_current_terms;
 use pierre_test_support::dpop::{Key, A};
 use secrecy::{ExposeSecret, SecretString};
@@ -134,6 +135,21 @@ pub(crate) fn accept_url(resources: &ServerContext) -> String {
         .unwrap_or(&config.base_url)
         .trim_end_matches('/')
         .to_owned()
+}
+
+/// The middleware the server builds, holding accounts to `required`: a
+/// bump and its notice window, for a suite that cannot wait for one.
+pub(crate) fn gate_under(
+    resources: &ServerContext,
+    required: LegalRequirement,
+) -> McpAuthMiddleware {
+    McpAuthMiddleware::new(
+        (*resources.auth.auth_manager).clone(),
+        Arc::clone(&resources.common.repos),
+        Arc::clone(&resources.auth.jwks_manager),
+        accept_url(resources),
+    )
+    .with_legal_requirement(required)
 }
 
 /// Move `user_id`'s `users.last_active` a month back, past the window inside

@@ -13,6 +13,8 @@
 mod config;
 /// Connecting a web coaching group to a group chat: status, connect code, disconnect (carnet#1683).
 mod group_connect;
+/// The hosted accept page the Terms card links to (carnet#1081).
+mod legal_accept;
 pub(crate) mod linking;
 /// Notification doors: each person's door per room, and the room's sheet (carnet#1860).
 mod notification_doors;
@@ -233,6 +235,14 @@ impl MessagingRoutes {
             // Webhook-initiated channel linking (HTML pages, public, no auth)
             .route("/messaging/link/{code}", get(linking::channel_link_page))
             .route("/messaging/link/auth", post(linking::channel_link_auth))
+            // The Terms card's hosted accept page (public; the link-token
+            // names the athlete, and only the post spends it). The path is
+            // `LEGAL_ACCEPT_PATH`, written out for the route scan; the
+            // suite reaches the page through the constant.
+            .route(
+                "/messaging/legal-accept",
+                get(legal_accept::legal_accept_page).post(legal_accept::legal_accept_submit),
+            )
             // Slack interactive actions: ops approve/reject, command postbacks,
             // and buttons standing for the athlete's own words
             .route("/api/ops/slack/actions", post(handle_slack_ops_action))

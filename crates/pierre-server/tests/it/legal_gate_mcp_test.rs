@@ -7,7 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
-//! # The legal gate on third-party credentials (stage 1)
+//! # The legal gate on third-party credentials
 //!
 //! An account with no acceptance of the Terms of Service and the Privacy
 //! Policy in force is refused on the credentials a third-party client holds:
@@ -19,13 +19,14 @@
 //!   API key: a 403 `LegalAcceptanceRequired` naming the web app, where the
 //!   person accepts.
 //!
-//! Dravr's own sessions are not gated in stage 1, and a refused request
-//! still counts as activity for the Strava seat reclaimer.
+//! Dravr's own sessions are gated too, with a 403 that keeps the session
+//! (`legal_gate_session_test`), and a refused request still counts as
+//! activity for the Strava seat reclaimer.
 
 use crate::common;
 use crate::legal_gate::{
-    accept_url, accepting_athlete, active_just_now, backdate_last_active, owing_athlete,
-    server_with_web_app, Athlete, NOTICE_OPEN, NOTICE_OVER, WEB_APP,
+    accept_url, accepting_athlete, active_just_now, backdate_last_active, gate_under,
+    owing_athlete, server_with_web_app, Athlete, NOTICE_OPEN, NOTICE_OVER, WEB_APP,
 };
 
 use std::sync::Arc;
@@ -37,7 +38,7 @@ use pierre_core::errors::ErrorCode;
 use pierre_core::models::{CreateUserMcpTokenRequest, LegalRequirement, UserStatus};
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
-use pierre_middleware::auth::{McpAuthMiddleware, ScopedDoor};
+use pierre_middleware::auth::ScopedDoor;
 use pierre_test_support::account::accept_current_terms;
 use secrecy::ExposeSecret;
 use serde_json::{json, Value};
@@ -251,7 +252,7 @@ async fn every_third_party_credential_passes_once_the_account_accepted() {
 }
 
 #[tokio::test]
-async fn dravr_own_session_is_not_gated_in_stage_one() {
+async fn dravr_own_session_is_refused_with_403_and_never_sent_to_reauthorize() {
     let resources = common::create_test_server_resources().await.unwrap();
     let athlete = owing_athlete(&resources, "mcp-boundary").await;
 
@@ -261,8 +262,23 @@ async fn dravr_own_session_is_not_gated_in_stage_one() {
     );
     let answer = get(&resources, "/api/chat/conversations", &session).await;
     assert_eq!(
-        answer.status, 200,
-        "bug: a first-party session is gated in stage 3, not before: {}",
+        answer.status, 403,
+        "bug: an owing account's own session is refused with 403, which keeps it: {}",
+        answer.body
+    );
+    assert!(
+        answer.challenge.is_none(),
+        "bug: the app keeps its session and shows its accept screen; no challenge sends it to re-authorize: {:?}",
+        answer.challenge
+    );
+    assert_eq!(
+        answer.body["code"], "LegalAcceptanceRequired",
+        "bug: the refusal names what the account owes: {}",
+        answer.body
+    );
+    assert!(
+        answer.body["details"].get("reauthorize").is_none(),
+        "bug: a session is never marked to re-authorize: {}",
         answer.body
     );
 }
@@ -509,17 +525,6 @@ async fn a_refused_request_still_counts_as_activity() {
             "bug: {credential} refused for the terms is a person in the accept loop, not an idle seat"
         );
     }
-}
-
-/// The middleware the server builds, holding accounts to `required`.
-fn gate_under(resources: &ServerContext, required: LegalRequirement) -> McpAuthMiddleware {
-    McpAuthMiddleware::new(
-        (*resources.auth.auth_manager).clone(),
-        Arc::clone(&resources.common.repos),
-        Arc::clone(&resources.auth.jwks_manager),
-        accept_url(resources),
-    )
-    .with_legal_requirement(required)
 }
 
 #[tokio::test]
