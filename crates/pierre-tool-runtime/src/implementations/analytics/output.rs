@@ -759,6 +759,27 @@ pub struct ActivityPerformanceMetrics {
     pub max_heart_rate: Option<u32>,
     /// Energy in kilocalories, as the provider estimated it.
     pub calories: Option<u32>,
+    /// Mean power in watts; absent without a power meter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub average_power: Option<u32>,
+    /// Normalized power in watts: the provider's figure, else computed from
+    /// the power stream; absent without power.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normalized_power: Option<f64>,
+    /// The FTP saved on the athlete's profile, which `intensity_factor` and
+    /// `training_stress_score` read the power against, each unless the
+    /// provider recorded its own. Absent without power or without a saved
+    /// FTP (`intelligence.ftp_unavailable` says so).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ftp_watts: Option<u32>,
+    /// Normalized power (average power without it) over `ftp_watts`, or the
+    /// provider's own intensity factor when it records one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intensity_factor: Option<f64>,
+    /// Training stress score: the provider's when it records one, else the
+    /// power against `ftp_watts` over the session's duration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub training_stress_score: Option<f64>,
 }
 
 /// The analysis itself — the part a language model may write.
@@ -783,6 +804,10 @@ pub struct ActivityIntelligence {
     /// heart-rate zones are unknown. Null when it was read against their
     /// zones (or the session carried no heart rate).
     pub hr_zones_unavailable: Option<String>,
+    /// Why the session's power was not read against a threshold: no FTP is
+    /// saved for the athlete. Null when it was read against their FTP (or
+    /// the session carried no power).
+    pub ftp_unavailable: Option<String>,
 }
 
 /// What `get_activity_intelligence` answers with.
