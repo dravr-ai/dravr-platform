@@ -4409,7 +4409,7 @@
     "inputSchema": {
       "properties": {
         "activity_ids": {
-          "description": "The listed activity_ids to import once the coach confirms; omit to list.",
+          "description": "The listed activity_ids to import, once confirmed; omit to list.",
           "items": {
             "type": "string"
           },
@@ -4816,7 +4816,7 @@
         }
       ],
       "ai.dravr.vault/tool": {
-        "def_hash": "sha256:ce6c9ddfffe04e5d93fc9888080215902e273958cee9ea70654248bb1dd1537a"
+        "def_hash": "sha256:8567590fe42446f930f44e3e935e15fd755625d35ff35436cce9530b359b86d0"
       }
     }
   },

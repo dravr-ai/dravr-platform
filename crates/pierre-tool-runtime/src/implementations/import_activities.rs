@@ -201,8 +201,7 @@ impl McpTool<dyn ToolRuntime> for ImportActivitiesTool {
             PropertySchema {
                 property_type: "array".to_owned(),
                 description: Some(
-                    "The listed activity_ids to import once the coach confirms; omit to list."
-                        .to_owned(),
+                    "The listed activity_ids to import, once confirmed; omit to list.".to_owned(),
                 ),
                 items: Some(Box::new(PropertySchema {
                     property_type: "string".to_owned(),
