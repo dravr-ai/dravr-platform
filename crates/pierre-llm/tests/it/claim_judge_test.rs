@@ -1,5 +1,5 @@
 // ABOUTME: Tests for RecordedJudge, the platform's judge model behind dravr-colleur's claim judge
-// ABOUTME: Pins the shipped prompt, the stage model, one usage record per claim, the re-ask split, and the text wire shapes
+// ABOUTME: Pins the shipped prompt, the stage model, the answer schema, one record per claim, the re-ask split, the text shapes
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -19,6 +19,7 @@ use dravr_colleur::{
     enforce_conformance, verify_peer_claims, ContractViolation, PersonaStyle, StyleContract,
     StyleEditor,
 };
+use embacle::types::ResponseFormat;
 use pierre_core::errors::AppError;
 use pierre_core::llm::{
     ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, MessageRole,
@@ -27,6 +28,7 @@ use pierre_llm::call_record::{LlmCallRecord, LlmCallRecorder};
 use pierre_llm::claim_judge::RecordedJudge;
 use pierre_llm::prompts::CLAIM_JUDGE_PROMPT;
 use pierre_llm::stage::COPILOT_SDK_BACKGROUND_MODEL;
+use serde_json::json;
 
 /// A provider answering from a script, remembering what each call asked.
 struct CannedJudge {
@@ -181,6 +183,35 @@ async fn the_call_carries_the_system_prompt_it_was_given() {
     );
 }
 
+/// The judge asks the provider for JSON of the verdict's shape, so a provider
+/// that constrains its output cannot return the truncated or unescaped answer
+/// carnet#2096 saw.
+#[tokio::test]
+async fn the_claim_judge_asks_for_the_verdict_schema() {
+    let provider = CannedJudge::answering(&[SUPPORTED]);
+    let model = RecordedJudge::new(&provider, None);
+    judge::judge_claim(shipped(&model), "Zone 2 is below LT1.", "")
+        .await
+        .unwrap();
+
+    let request = provider.last_request();
+    let Some(ResponseFormat::JsonSchema { name, schema }) = request.response_format else {
+        panic!("bug: the claim judge must ask for a JSON schema: {request:?}");
+    };
+    assert!(
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+        "bug: the schema name must be one every provider accepts: {name}"
+    );
+    assert_eq!(
+        schema["properties"]["verdict"]["enum"],
+        json!(["supported", "contradicted", "unverifiable"]),
+        "bug: the schema must carry colleur's verdict vocabulary: {schema}"
+    );
+}
+
 /// The judge asks for the model its stage runs on, and every claim it judges
 /// is handed to the recorder as a call of its own.
 #[tokio::test]
@@ -308,6 +339,10 @@ async fn the_peer_verifier_sends_one_user_message_on_the_turn_model() {
     assert_eq!(
         request.temperature, None,
         "bug: the verifier keeps the provider's own temperature"
+    );
+    assert!(
+        request.response_format.is_none(),
+        "bug: a text call asks for no answer schema: {request:?}"
     );
     assert_eq!(
         request.model.as_deref(),

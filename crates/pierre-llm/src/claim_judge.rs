@@ -12,6 +12,9 @@
 //! the request through [`call_record::complete_recorded`], so every judge call is counted
 //! in `llm_usage` under the caller's recorder, then extracts the JSON with
 //! [`judge::parse_json_response`], the same tolerance every other judge here gets.
+//! When colleur hands over the schema of the answer it reads, the request asks
+//! the provider for JSON of that shape; a provider that cannot constrain its
+//! output ignores the ask and the extraction still applies.
 //!
 //! A provider failure and an answer that holds no JSON come back apart,
 //! because colleur asks once more only for the second.
@@ -26,11 +29,16 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use dravr_colleur::{JudgeCallError, JudgeModel, JudgeRequest, TextModel, TextRequest};
+use embacle::types::ResponseFormat;
 use serde_json::Value;
 
 use crate::call_record::{self, LlmCallRecorder};
 use crate::judge;
 use crate::{ChatMessage, ChatRequest, LlmProvider};
+
+/// The name a judge answer's schema carries on the wire; providers that take
+/// a name (OpenAI-compatible ones) require `[a-zA-Z0-9_-]+`.
+const JUDGE_SCHEMA_NAME: &str = "judge_answer";
 
 /// A [`JudgeModel`] and [`TextModel`] over one platform provider, recording
 /// each call.
@@ -71,6 +79,12 @@ impl JudgeModel for RecordedJudge<'_> {
         );
         if let Some(model) = request.model {
             chat.model = Some(model.to_owned());
+        }
+        if let Some(schema) = request.schema {
+            chat = chat.with_response_format(ResponseFormat::JsonSchema {
+                name: JUDGE_SCHEMA_NAME.to_owned(),
+                schema: schema.clone(),
+            });
         }
         let response = call_record::complete_recorded(self.provider, &chat, self.recorder)
             .await
