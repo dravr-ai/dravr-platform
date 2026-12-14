@@ -1001,6 +1001,7 @@ mod store_translations_test;
 mod strava_access_token_validation_test;
 mod strava_app_switch_test;
 mod strava_archive_twin_test;
+mod strava_cached_estimate_test;
 mod strava_get_activities_roundtrip_test;
 mod strava_oauth_freshness_test;
 mod strava_pool_admin_test;

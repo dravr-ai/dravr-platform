@@ -184,6 +184,9 @@ async fn the_recovery_tools_score_sessions_against_the_saved_thresholds() -> Res
     )
     .distance_meters(36_000.0)
     .average_power(250)
+    // A power meter's ride: Strava sends a max power only for one, and a
+    // cached Strava ride without it reads as Strava's estimate (carnet#2105).
+    .max_power(640)
     .build();
     repos
         .activity_cache

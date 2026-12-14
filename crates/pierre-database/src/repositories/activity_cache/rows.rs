@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 
 use super::super::activity_route_tracks::joined_route_outcome;
 use super::place::row_place_from_row;
+use super::strava_estimate;
 use super::{
     ActivityFetchFailure, ActivityFetchFailureRecord, BackfillCoverage, CachedActivityRow,
     CaptureFreshness, StoredActivityRow,
@@ -75,7 +76,9 @@ where
 }
 
 /// Deserialize the stored `Activity` out of one row's `data_json`, with the
-/// fields its list copy lacks filled from the row's `detail_json`.
+/// fields its list copy lacks filled from the row's `detail_json`, and the
+/// watts Strava estimated withheld from a ride cached before carnet#2092
+/// (`strava_estimate`).
 ///
 /// # Errors
 /// Returns a database error when a column is missing, `data_json` does not
@@ -116,7 +119,7 @@ where
         let activity = serde_json::from_str::<Activity>(&data_json).map_err(|e| {
             AppError::database(format!("Failed to deserialize cached activity: {e}"))
         })?;
-        return Ok((activity, false));
+        return Ok((strava_estimate::without_estimated_watts(activity)?, false));
     };
     let mut activity = json_object(&data_json, "data_json")?;
     let detail = json_object(&detail_json, "detail_json")?;
@@ -124,12 +127,16 @@ where
     fill_missing(&mut activity, detail);
     let activity = serde_json::from_value::<Activity>(Value::Object(activity))
         .map_err(|e| AppError::database(format!("Failed to deserialize cached activity: {e}")))?;
-    Ok((activity, segment_read))
+    Ok((
+        strava_estimate::without_estimated_watts(activity)?,
+        segment_read,
+    ))
 }
 
 /// Read a [`StoredActivityRow`] out of one row of
 /// [`GET_STORED_ACTIVITY_ROWS_SQL`](super::sql::GET_STORED_ACTIVITY_ROWS_SQL):
-/// the list copy as stored, no detail filled in.
+/// the list copy as stored, no detail filled in and no estimated watts
+/// withheld, since a copy into the activity store keeps the row as written.
 ///
 /// # Errors
 /// Returns a database error when a column is missing or `data_json` does not
