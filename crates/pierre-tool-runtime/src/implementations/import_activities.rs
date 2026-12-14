@@ -191,21 +191,17 @@ pub struct ImportActivitiesTool;
 impl McpTool<dyn ToolRuntime> for ImportActivitiesTool {
     fn definition(&self) -> Tool {
         let mut properties = HashMap::new();
-        properties.insert(
-            "from".to_owned(),
-            text_property("First day to read, YYYY-MM-DD."),
-        );
+        properties.insert("from".to_owned(), text_property("First day, YYYY-MM-DD."));
         properties.insert(
             "to".to_owned(),
-            text_property("Last day to read, YYYY-MM-DD; today when omitted."),
+            text_property("Last day, YYYY-MM-DD; today if omitted."),
         );
         properties.insert(
             "activity_ids".to_owned(),
             PropertySchema {
                 property_type: "array".to_owned(),
                 description: Some(
-                    "The listed activity_id of each recording to import, once the coach \
-                     confirmed; omit to list them."
+                    "The listed activity_ids to import once the coach confirms; omit to list."
                         .to_owned(),
                 ),
                 items: Some(Box::new(PropertySchema {

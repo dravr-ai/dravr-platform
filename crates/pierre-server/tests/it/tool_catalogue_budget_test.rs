@@ -142,7 +142,10 @@ use crate::common;
 /// description, `from`, `to` and the confirmed `activity_ids`, and the
 /// calendar tools' shared `provider` and `athlete` text, 1,206 bytes on the
 /// wire. A pointer to it in `record_session_done`'s description was cut
-/// before measuring: production serves contremaitre's overlay there.
+/// before measuring: production serves contremaitre's overlay there. Landed
+/// beside `get_activity_intelligence`'s longer description (`eafb81e56`), the
+/// two measured 101,120; the import's three argument texts were cut by 42
+/// bytes to 101,078 rather than raise the budget again.
 const CATALOGUE_BUDGET_BYTES: usize = 101_100;
 
 /// Bytes the loaded core may take when the rest is deferred: what the model

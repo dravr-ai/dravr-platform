@@ -4409,7 +4409,7 @@
     "inputSchema": {
       "properties": {
         "activity_ids": {
-          "description": "The listed activity_id of each recording to import, once the coach confirmed; omit to list them.",
+          "description": "The listed activity_ids to import once the coach confirms; omit to list.",
           "items": {
             "type": "string"
           },
@@ -4418,7 +4418,7 @@
           "type": "array"
         },
         "from": {
-          "description": "First day to read, YYYY-MM-DD.",
+          "description": "First day, YYYY-MM-DD.",
           "type": "string"
         },
         "provider": {
@@ -4426,7 +4426,7 @@
           "type": "string"
         },
         "to": {
-          "description": "Last day to read, YYYY-MM-DD; today when omitted.",
+          "description": "Last day, YYYY-MM-DD; today if omitted.",
           "type": "string"
         }
       },
@@ -4816,7 +4816,7 @@
         }
       ],
       "ai.dravr.vault/tool": {
-        "def_hash": "sha256:f07b2ff2000007ce5f96fd5af7acde63eebc2cf1bef26fb60164800e2505efda"
+        "def_hash": "sha256:ce6c9ddfffe04e5d93fc9888080215902e273958cee9ea70654248bb1dd1537a"
       }
     }
   },
