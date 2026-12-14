@@ -13,7 +13,8 @@
 //!    ([`history_depth_covered`]);
 //! 2. [`SourceHistory::Walking`]: a walk of its history is owed, running or
 //!    waiting for the resume sweep ([`walk_across_pair`]), with its progress;
-//! 3. [`SourceHistory::Asked`]: none was ever asked, so one is asked now
+//! 3. [`SourceHistory::Asked`]: none was ever asked, or the one that ended
+//!    was read by a capture older than the current one, so one is asked now
 //!    ([`request_capture`]), when the caller may ask;
 //! 4. [`SourceHistory::Short`]: anything else. It was walked and did not
 //!    reach the floor, no live source can be walked, or no walk could start.

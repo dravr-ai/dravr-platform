@@ -176,8 +176,10 @@ const SECS_PER_MONTH: i64 = 2_629_746;
 /// source, or a walk of it is already owed, running, or reached the end of
 /// the history, under its key or any other of its provider's
 /// ([`walk_across_pair`]): a session's walk in its API phase is the grant's
-/// walk too. One that reached the end holds all there is, and a new source the
-/// athlete connects is a source of its own, walked on its first ask. The
+/// walk too. One that reached the end holds all there is, while the capture
+/// that read it is still current: after a capture bump the history is walked
+/// once more, from the head. A new source the athlete connects is a source of
+/// its own, walked on its first ask. The
 /// one exception is a session walked alone while no API grant stood beside
 /// it: once one does, the walk is reopened for the grant's phase below what
 /// the session reached ([`walk_hand_off`]). A walk that ended incomplete is

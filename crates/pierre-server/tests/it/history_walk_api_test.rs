@@ -31,6 +31,7 @@
 
 use crate::common;
 use crate::common::offline_provider_registry;
+use crate::helpers::history_walk_ledger::walked_history;
 use crate::helpers::strava_grant::hold_strava_grant;
 use crate::history_walk_test::{age_job_rows, paused_retries_due};
 
@@ -45,14 +46,17 @@ use axum::routing::get;
 use axum::{Json, Router};
 use dravr_tronc::dates::Timestamp;
 use pierre_core::constants::oauth::providers as oauth_providers;
+use pierre_core::constants::provider_capture::{current_capture_version, BASELINE_CAPTURE_VERSION};
 use pierre_core::models::TenantId;
 use pierre_database::backends::factory::DatabaseBackend;
 use pierre_database::repositories::{
-    BackfillJobClaim, BackfillJobKind, BackfillJobState, JobLeaseState, JobProgress,
+    BackfillCoverage, BackfillJobClaim, BackfillJobKind, BackfillJobState, JobLeaseState,
+    JobProgress,
 };
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_providers::request_budget::{ProviderRateLimiter, ONE_DAY};
 use pierre_providers::sciotte_provider::startup_reads;
+use pierre_services::training_history_read::{walk_across_pair, PairWalk};
 use pierre_tool_runtime::activity_backfill::history_walk::start_history_walk;
 use pierre_tool_runtime::activity_backfill_resume::resume_backfill_jobs;
 use pierre_tool_runtime::runtime::ToolRuntime;
@@ -848,6 +852,136 @@ async fn a_depth_ask_never_rewalks_a_walked_source() {
         mock.listings.lock().unwrap().len(),
         listed,
         "bug: a refused ask lists nothing"
+    );
+}
+
+/// A walk an older capture read is walked once more after its provider's
+/// capture bump (carnet#2105): the pair reads as not walked, a depth ask walks
+/// the history again from the head, and the walk stamps the current capture
+/// as it ends, so the pair reads as walked again and no ask walks it a third
+/// time. Another provider's walk, read by its own current capture, stands.
+#[tokio::test]
+async fn a_walk_an_older_capture_read_is_walked_once_more() {
+    let (api_base, mock) = mock_strava().await;
+    let resources = server(&api_base, 400).await;
+    let (user_id, tenant) = strava_athlete(&resources).await;
+    let now = Timestamp::now().epoch_seconds();
+    mock.serve(vec![now - 10 * DAY, now - 400 * DAY]);
+    mock.created(now - 600 * DAY);
+    open_window(&resources).await;
+    let runtime: Arc<dyn ToolRuntime> = resources.clone();
+    let repos = runtime.repos();
+    let strava = oauth_providers::STRAVA;
+    let walk = || start_history_walk(&runtime, user_id, tenant, strava, WalkTrigger::DepthMissing);
+    let pair = |backend: &'static str| async move {
+        walk_across_pair(repos, user_id, tenant, backend)
+            .await
+            .unwrap()
+    };
+    let coverage = || async move {
+        repos
+            .activity_cache
+            .get_backfill_coverage(user_id, &tenant, strava)
+            .await
+            .unwrap()
+            .expect("the walk records its coverage")
+    };
+
+    assert!(walk().await, "bug: a live grant is walked");
+    walk_ended(&resources, user_id, tenant).await;
+    assert_eq!(
+        pair(strava).await,
+        PairWalk::Walked,
+        "the walk reached its end"
+    );
+    let walked = coverage().await;
+    assert_eq!(
+        walked.capture_version,
+        current_capture_version(strava),
+        "bug: a walk stamps its key's current capture"
+    );
+
+    // The walk as a capture before Strava's bump left it, and a Wahoo walk
+    // whose capture never moved from the baseline.
+    repos
+        .activity_cache
+        .upsert_backfill_coverage(
+            user_id,
+            &tenant,
+            strava,
+            BackfillCoverage {
+                capture_version: BASELINE_CAPTURE_VERSION,
+                ..walked
+            },
+        )
+        .await
+        .unwrap();
+    let wahoo = oauth_providers::WAHOO;
+    walked_history(repos, user_id, tenant, wahoo).await;
+    repos
+        .activity_cache
+        .upsert_backfill_coverage(
+            user_id,
+            &tenant,
+            wahoo,
+            BackfillCoverage {
+                capture_version: current_capture_version(wahoo),
+                ..walked
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        pair(strava).await,
+        PairWalk::Open,
+        "bug: a walk an older capture read still reads as walked"
+    );
+    assert_eq!(
+        pair(wahoo).await,
+        PairWalk::Walked,
+        "bug: Strava's capture bump reopened another provider's walk"
+    );
+    let listed = mock.listing_count();
+    open_window(&resources).await;
+    assert!(
+        walk().await,
+        "bug: a depth ask does not walk again a history an older capture read"
+    );
+    walk_ended(&resources, user_id, tenant).await;
+    assert_eq!(
+        walk_state(&resources, user_id, tenant, strava).await,
+        Some(BackfillJobState::Walked),
+        "bug: the second walk reaches the end of the history"
+    );
+    assert!(
+        mock.listing_count() > listed,
+        "bug: the second walk read nothing from Strava"
+    );
+    assert_eq!(
+        coverage().await.capture_version,
+        current_capture_version(strava),
+        "bug: the second walk does not stamp the current capture"
+    );
+    assert_eq!(
+        pair(strava).await,
+        PairWalk::Walked,
+        "bug: a walk the current capture read does not read as walked"
+    );
+    let relisted = mock.listing_count();
+    assert!(
+        !walk().await,
+        "bug: a walk the current capture read is walked a third time"
+    );
+    assert_eq!(
+        mock.listing_count(),
+        relisted,
+        "bug: a refused ask lists nothing"
+    );
+    assert_eq!(
+        pair(wahoo).await,
+        PairWalk::Walked,
+        "bug: the second Strava walk touched another provider's walk"
     );
 }
 
