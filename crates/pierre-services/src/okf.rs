@@ -37,7 +37,8 @@ use pierre_core::tokens::estimate_context_tokens;
 use pierre_core::untrusted::{cap, flatten_line};
 
 /// Soft token budget for the rendered bundle. A little above the flat-recall
-/// budget because the bundle now spans North Star + up to six pillars + medical.
+/// budget because the bundle spans North Star + medical + the physiology
+/// anchors + up to six pillars.
 const DEFAULT_TOKEN_BUDGET: u32 = 600;
 
 /// Hard cap on a single fact's object text before fencing — bounds the
@@ -417,7 +418,7 @@ fn render_anchor(line: &AnchorLine) -> String {
 /// Render the physiology section (frontmatter + heading + one fenced line per
 /// anchor). Returns `None` when the profile holds none of the anchors.
 ///
-/// The profile records no single time it was last touched, so the
+/// The profile as read carries no time it was last touched, so the
 /// frontmatter carries no `updated`; each anchor carries its own day.
 fn render_physiology(profile: &UserPhysiologicalProfile) -> Option<String> {
     let lines = physiology_lines(profile);

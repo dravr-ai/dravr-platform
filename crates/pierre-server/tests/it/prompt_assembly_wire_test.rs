@@ -950,7 +950,7 @@ async fn a_saved_ftp_reaches_the_athlete_context_above_the_turns_task() {
     let task = sole_offset(&prompt, ORDINARY_MARKER, "the turn's task");
     assert!(
         section < ftp && ftp < task,
-        "the saved FTP must sit in the physiology section, above the turn's task that \
+        "bug: the saved FTP must sit in the physiology section, above the turn's task that \
          points the agent at it"
     );
 }

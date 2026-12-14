@@ -815,12 +815,12 @@ async fn a_text_turn_carries_the_saved_ftp_unless_the_profile_is_kept_first_part
         .await;
         assert_eq!(
             sent["result"]["task"]["status"]["state"], "TASK_STATE_COMPLETED",
-            "{sent}"
+            "bug: an A2A turn over a saved profile must still answer: {sent}"
         );
         assert_eq!(
             turn_calls(&fx, before, question).contains(&saved_ftp_line(watts)),
             served,
-            "an A2A turn must carry a saved FTP exactly when the profile's stamp lets an \
+            "bug: an A2A turn must carry a saved FTP exactly when the profile's stamp lets an \
              outside client read it (expected {served} for {watts} W)"
         );
     }
