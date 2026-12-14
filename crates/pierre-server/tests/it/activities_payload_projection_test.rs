@@ -15,6 +15,9 @@ use std::sync::Arc;
 use common::{create_test_server_resources, create_test_user};
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use embacle_tool_host::ToolSurface;
+use pierre_chat_pipeline::stages::prefetch::{
+    agentless_activity_window, inject_activity_refresh, prefetch_activity_context,
+};
 use pierre_core::models::{ActivityBuilder, ConnectionType, SportType, TenantId};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
@@ -363,7 +366,8 @@ fn the_text_loop_and_the_recovery_reask_share_the_same_projection() {
 ///
 /// Two rides sit in the durable cache under a Strava connection, and a Garmin
 /// connection with no session is elected primary: the tool cannot authenticate
-/// it and serves the window from the sibling's cache instead.
+/// it and serves the window from the sibling's cache instead. The tempo ride
+/// was recorded with a power meter ([`TEMPO_POWER_LINE`]).
 async fn athlete_with_cached_rides(resources: &Arc<ServerContext>) -> (Uuid, TenantId) {
     let (user_id, user) = create_test_user(&resources.agent.database)
         .await
@@ -392,6 +396,7 @@ async fn athlete_with_cached_rides(resources: &Arc<ServerContext>) -> (Uuid, Ten
     ]
     .into_iter()
     .map(|(id, name, days_ago)| {
+        let metered = name == "Tempo";
         ActivityBuilder::new(
             id.to_owned(),
             name.to_owned(),
@@ -401,6 +406,8 @@ async fn athlete_with_cached_rides(resources: &Arc<ServerContext>) -> (Uuid, Ten
             "strava".to_owned(),
         )
         .distance_meters(80_000.0)
+        .average_power_opt(metered.then_some(201))
+        .normalized_power_opt(metered.then_some(226))
         .build()
     })
     .collect();
@@ -422,6 +429,9 @@ async fn athlete_with_cached_rides(resources: &Arc<ServerContext>) -> (Uuid, Ten
 
     (user_id, tenant)
 }
+
+/// What the cached tempo ride's line says of its power.
+const TEMPO_POWER_LINE: &str = " - 201 W avg, NP 226 W";
 
 /// The executor a loopback turn dispatches through, as `turn_surface` builds it.
 fn loopback_executor(resources: &Arc<ServerContext>) -> Arc<UniversalToolExecutor> {
@@ -541,6 +551,29 @@ async fn the_loopback_seam_projects_the_activities_payload() {
         delivered["activity_list"].is_string(),
         "the prose the agent cites survives"
     );
+    // The rows keep only their addresses, so a ride's power reaches the agent
+    // on its line or not at all (carnet#2092).
+    let line = |name: &str| {
+        delivered["activity_list"]
+            .as_str()
+            .unwrap_or_default()
+            .lines()
+            .find(|line| line.contains(name))
+            .unwrap_or_else(|| panic!("bug: {name} has no line: {delivered}"))
+            .to_owned()
+    };
+    let tempo = line("] Tempo");
+    assert!(
+        tempo.contains(TEMPO_POWER_LINE),
+        "bug: the metered ride's power does not reach the agent: {tempo}"
+    );
+    let unmetered = line("] Sortie longue");
+    // The power markers, never a bare " W": a weekday on the line ("Wednesday")
+    // holds one.
+    assert!(
+        !unmetered.contains(" W avg") && !unmetered.contains("NP "),
+        "bug: a ride without power shows watts: {unmetered}"
+    );
     for dropped in ["activities_toon", "token_estimate", "retrieval_context"] {
         assert!(
             delivered.get(dropped).is_none(),
@@ -552,6 +585,61 @@ async fn the_loopback_seam_projects_the_activities_payload() {
         !outcome.text.contains("distance_meters"),
         "per-activity detail must not reach the agent in the text either: {}",
         outcome.text
+    );
+}
+
+/// The pre-loaded window keeps the prose alone, so the line is how a ride's
+/// power reaches a turn whose model never calls `get_activities` — here
+/// through the real read the prefetch dispatches (carnet#2092).
+#[tokio::test]
+async fn the_preloaded_window_carries_a_rides_power() {
+    let resources = create_test_server_resources().await.unwrap();
+    let (user_id, tenant) = athlete_with_cached_rides(&resources).await;
+
+    let window = prefetch_activity_context(
+        &loopback_executor(&resources),
+        &user_id.to_string(),
+        tenant,
+        &agentless_activity_window(),
+    )
+    .await
+    .expect("the prefetch dispatches");
+    assert!(
+        window.served,
+        "bug: the cached window is not served: {}",
+        window.content
+    );
+    assert!(
+        window.content.contains("\"normalized_power\":226"),
+        "bug: the read drops the ride's NP from its structured copy: {}",
+        window.content
+    );
+
+    let mut messages = vec![
+        ChatMessage::system("system prompt"),
+        ChatMessage::user("quel était mon NP sur le tempo ?"),
+    ];
+    assert!(
+        inject_activity_refresh(
+            &mut messages,
+            &window.content,
+            "A window, not the whole history."
+        ),
+        "bug: the served window was not injected: {}",
+        window.content
+    );
+    let injected = &messages[1].content;
+    let tempo = injected
+        .lines()
+        .find(|line| line.contains("] Tempo"))
+        .unwrap_or_else(|| panic!("bug: the tempo ride has no line: {injected}"));
+    assert!(
+        tempo.contains(TEMPO_POWER_LINE),
+        "bug: the pre-loaded window drops the ride's power: {tempo}"
+    );
+    assert!(
+        !injected.contains("normalized_power"),
+        "bug: the pre-loaded window injects the structured copy, not the line: {injected}"
     );
 }
 

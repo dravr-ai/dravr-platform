@@ -261,6 +261,13 @@ async fn strava_weighted_average_power_reaches_the_agent_as_normalized_power() {
         None,
         "a ride Strava reported no weighted average for gets no fabricated NP"
     );
+    // carnet#2092: `device_watts: false` marks Strava's own estimate, and the
+    // canonical model cannot mark a figure as estimated, so it is not mapped.
+    assert_eq!(
+        estimated.average_power(),
+        None,
+        "bug: Strava's estimated watts read as measured"
+    );
 
     // The agent reads ActivitySummary, not Activity: assert the field survives
     // that boundary too, and that it is omitted rather than nulled when absent.
@@ -282,5 +289,52 @@ async fn strava_weighted_average_power_reaches_the_agent_as_normalized_power() {
     assert!(
         estimated_summary.get("normalized_power").is_none(),
         "summaries for rides without NP omit the key instead of emitting null"
+    );
+}
+
+/// The prose line is the copy of a row every read of the window carries — the
+/// tool loop's projection, the pre-loaded window and the athlete's reply — so a
+/// metered ride's power has to be on it, and an estimated ride's must not be
+/// (carnet#2092).
+#[cfg(feature = "tools-data")]
+#[tokio::test]
+async fn strava_power_reaches_the_activity_line_only_when_measured() {
+    use pierre_tool_runtime::implementations::activity_list_render::format_activities_as_list;
+    use std::collections::HashMap;
+
+    ensure_http_clients_initialized();
+
+    let provider = provider_serving(power_activities_payload()).await;
+    let activities = provider
+        .get_activities(Some(10), None)
+        .await
+        .expect("get_activities succeeds");
+
+    let rendered = format_activities_as_list(
+        &activities,
+        &HashMap::<String, f32>::new(),
+        None,
+        "fr",
+        Some("America/Toronto"),
+        Timestamp::parse_from_rfc3339("2026-08-10T12:00:00Z").unwrap(),
+    );
+    let line = |name: &str| {
+        rendered
+            .lines()
+            .find(|line| line.contains(name))
+            .unwrap_or_else(|| panic!("bug: no line for {name}: {rendered}"))
+            .to_owned()
+    };
+    let metered = line("BGBR");
+    assert!(
+        metered.contains(" - 259 W avg, NP 271 W"),
+        "bug: the metered ride's power is not on its line: {metered}"
+    );
+    let estimated = line("Estimated-power spin");
+    // The power markers, never a bare " W": a weekday on the line ("Wednesday")
+    // holds one.
+    assert!(
+        !estimated.contains(" W avg") && !estimated.contains("NP "),
+        "bug: Strava's estimated watts reach the line as measured: {estimated}"
     );
 }

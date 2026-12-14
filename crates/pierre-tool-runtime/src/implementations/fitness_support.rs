@@ -269,8 +269,9 @@ impl ActivityRetrievalContext {
     ///
     /// `mode_used` lets the caller tell the LLM when the response is
     /// summary-mode (limit > threshold): the `advice` field is populated
-    /// with a one-line hint about what is still available (HR, elevation,
-    /// cadence, power, calories) and how to narrow for splits/laps.
+    /// with a one-line hint about what every row carries (HR, average power
+    /// and NP, elevation, cadence, calories) and how to read an older row's
+    /// splits/laps — never needed for its power.
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
     pub fn from_activities_with_dedup(
@@ -300,13 +301,14 @@ impl ActivityRetrievalContext {
         // the model what the summary rows omit and how to get it.
         let advice = (mode_used == "summary").then(|| {
             format!(
-                "Summary mode: activities from the last {DETAIL_WINDOW_DAYS} days carry full \
+                "Summary mode: every row carries its scalar fields (HR avg/max, average \
+                 power and NP, elevation, cadence, calories, suffer score, moving time); \
+                 activities from the last {DETAIL_WINDOW_DAYS} days also carry full \
                  detail (description, device, splits, laps; segment efforts where the \
-                 connection that read them returns any); older rows carry scalar fields \
-                 only (HR avg/max, elevation, cadence, power, calories, suffer score, \
-                 moving time). Pass mode=detailed to read the detail of older rows (up to \
-                 {EXPLICIT_DETAIL_CAP} per call). For one segment's efforts across \
-                 activities, call get_segment_history."
+                 connection that read them returns any). Pass mode=detailed to read the \
+                 detail of older rows (up to {EXPLICIT_DETAIL_CAP} per call); power and NP \
+                 never need it. For one segment's efforts across activities, call \
+                 get_segment_history."
             )
         });
 

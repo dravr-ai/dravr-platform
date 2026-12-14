@@ -138,6 +138,16 @@ fn retrieval_context_advice_present_iff_summary_mode() {
         advice.contains("splits, laps"),
         "bug: the advice names what the older rows omit"
     );
+    // carnet#2092: every summary row carries its average power and NP, so the
+    // advice never sends the model to a detailed read for them.
+    assert!(
+        advice.contains("every row carries its scalar fields (HR avg/max, average power and NP"),
+        "bug: the advice does not say every row carries its power: {advice}"
+    );
+    assert!(
+        advice.contains("power and NP never need it"),
+        "bug: the advice sends the model to mode=detailed for power: {advice}"
+    );
     // carnet#1483: a session's detail read carries no segment efforts, so the
     // window's detail does not promise them; one segment's history is its own
     // tool.

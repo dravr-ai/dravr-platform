@@ -18,6 +18,7 @@
 
 use dravr_tronc::dates::Timestamp;
 
+use super::power_source::WattsSource;
 use super::{f32_to_u32, StravaProvider};
 use crate::models::SegmentEffort;
 use crate::strava_types::StravaSegmentEffort;
@@ -28,9 +29,13 @@ impl StravaProvider {
     /// mapped (see the module doc).
     pub(super) fn convert_strava_segment_efforts(
         raw: Option<&[StravaSegmentEffort]>,
+        watts: WattsSource,
     ) -> Option<Vec<SegmentEffort>> {
         let raw = raw.unwrap_or_default();
-        let efforts: Vec<SegmentEffort> = raw.iter().filter_map(convert_segment_effort).collect();
+        let efforts: Vec<SegmentEffort> = raw
+            .iter()
+            .filter_map(|effort| convert_segment_effort(effort, watts))
+            .collect();
         (raw.is_empty() || !efforts.is_empty()).then_some(efforts)
     }
 }
@@ -43,8 +48,12 @@ impl StravaProvider {
 /// start or distance would rank it among the athlete's real efforts.
 ///
 /// The segment's elevation is the segment's, not what this effort climbed, so
-/// `elevation_gain` stays unset; a negative climb category is none.
-pub(super) fn convert_segment_effort(raw: &StravaSegmentEffort) -> Option<SegmentEffort> {
+/// `elevation_gain` stays unset; a negative climb category is none. The
+/// effort's watts map only when the activity's `watts` were measured.
+pub(super) fn convert_segment_effort(
+    raw: &StravaSegmentEffort,
+    watts: WattsSource,
+) -> Option<SegmentEffort> {
     let segment = raw.segment.as_ref();
     let named = |name: &Option<String>| name.clone().filter(|name| !name.trim().is_empty());
     let name = named(&raw.name).or_else(|| segment.and_then(|s| named(&s.name)))?;
@@ -64,7 +73,7 @@ pub(super) fn convert_segment_effort(raw: &StravaSegmentEffort) -> Option<Segmen
         average_heart_rate: raw.average_heartrate.map(f32_to_u32),
         max_heart_rate: raw.max_heartrate.map(f32_to_u32),
         average_cadence: raw.average_cadence.map(f32_to_u32),
-        average_watts: raw.average_watts.map(f32_to_u32),
+        average_watts: watts.whole(raw.average_watts),
         kom_rank: raw.kom_rank,
         pr_rank: raw.pr_rank,
         climb_category: segment
