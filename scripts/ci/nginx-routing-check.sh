@@ -117,7 +117,7 @@ echo "==== nginx routing check ===="
 # swap the public resolver for Docker's embedded DNS so container names resolve.
 sed -e 's|${BACKEND_URL}|http://'"$STUB"':80|g' \
     -e 's|${FIREBASE_PROJECT_ID}|routing-check|g' \
-    -e 's|resolver 8.8.8.8 ipv6=off valid=300s;|resolver 127.0.0.11 ipv6=off valid=10s;|g' \
+    -e 's|resolver 169.254.169.254 8.8.8.8 ipv6=off valid=300s;|resolver 127.0.0.11 ipv6=off valid=10s;|g' \
     "$NGINX_CONF" > "$WORK/nginx.conf"
 
 mkdir -p "$WORK/www"
