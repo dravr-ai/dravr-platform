@@ -19591,7 +19591,7 @@
             ]
           },
           "MeasurementKind": {
-            "description": "Whether a physiological value was measured or estimated.\n\nA measured critical power is the athlete's CP; an estimated one is its\nproducer's estimate of it (Vekta's), not a measurement. Where the value\ncame from is a separate axis ([`MetricProvenance::origin`]): a provider\ncan hand over either kind.",
+            "description": "Whether a physiological value was measured or estimated, or is a number\nthe athlete stated as their own.\n\nA measured critical power is the athlete's CP; an estimated one is its\nproducer's estimate of it (Vekta's), not a measurement. Where the value\ncame from is a separate axis ([`MetricProvenance::origin`]): a provider\ncan hand over either kind.",
             "oneOf": [
               {
                 "const": "measured",
@@ -19601,6 +19601,11 @@
               {
                 "const": "estimated",
                 "description": "Produced by a model from training data (a provider's or an app's), or\nstated by the athlete without naming the test behind it.",
+                "type": "string"
+              },
+              {
+                "const": "stated",
+                "description": "A threshold, resting heart rate or `VO2max` the athlete stated as\ntheir own number: it names no test and is no estimate, so it reads as\nthe number they gave.",
                 "type": "string"
               }
             ]
@@ -20631,7 +20636,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "Measured by a named test, or estimated: an estimate reads as one\nwhatever its confidence. Absent when the anchor records no kind (a\nthreshold the athlete stated on the profile row) or was stored before\nthe field existed; neither reads as measured."
+                "description": "Measured by a named test, or estimated: an estimate reads as one\nwhatever its confidence. Absent when the anchor is the athlete's own\nstated number (`stated`), or was stored before kinds were recorded,\nwhich reads as an estimate."
               },
               "low": {
                 "description": "Lower bound of the range the value stands for.",
@@ -20669,6 +20674,10 @@
                   }
                 ],
                 "description": "The sport family the session is in: a speed anchor reads as pace per\nkilometre on the run and per 100 m in the pool. Absent on an anchor\nstored before the field existed, which still has to decode: a plan\nweek is read whole."
+              },
+              "stated": {
+                "description": "Whether the anchor is a number the athlete stated as their own, which\nreads as that number.",
+                "type": "boolean"
               },
               "value": {
                 "description": "The value: watts, metres per second, or beats per minute.",
@@ -21466,7 +21475,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:03eed87cef111a6531e5be84d2fb2bb5b986d7f49f79bed1b22426a5ea1e7928"
+          "def_hash": "sha256:cf7a472524037c60cb81d26d4a2919a190cef01701e98ce976d2ab733e0e4d30"
         }
       }
     },
@@ -22418,7 +22427,7 @@
             ]
           },
           "MeasurementKind": {
-            "description": "Whether a physiological value was measured or estimated.\n\nA measured critical power is the athlete's CP; an estimated one is its\nproducer's estimate of it (Vekta's), not a measurement. Where the value\ncame from is a separate axis ([`MetricProvenance::origin`]): a provider\ncan hand over either kind.",
+            "description": "Whether a physiological value was measured or estimated, or is a number\nthe athlete stated as their own.\n\nA measured critical power is the athlete's CP; an estimated one is its\nproducer's estimate of it (Vekta's), not a measurement. Where the value\ncame from is a separate axis ([`MetricProvenance::origin`]): a provider\ncan hand over either kind.",
             "oneOf": [
               {
                 "const": "measured",
@@ -22428,6 +22437,11 @@
               {
                 "const": "estimated",
                 "description": "Produced by a model from training data (a provider's or an app's), or\nstated by the athlete without naming the test behind it.",
+                "type": "string"
+              },
+              {
+                "const": "stated",
+                "description": "A threshold, resting heart rate or `VO2max` the athlete stated as\ntheir own number: it names no test and is no estimate, so it reads as\nthe number they gave.",
                 "type": "string"
               }
             ]
@@ -23860,7 +23874,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:79771a8c24aa9168de0db31d31f1c61fe0792f223dd22cd85aa9422b0007777f"
+          "def_hash": "sha256:33f9e1d036bc150732f4e27e7b919e9cc81570c446bc400780b9f19dbe031a6f"
         }
       }
     },
@@ -28638,7 +28652,7 @@
             ]
           },
           "MeasurementKind": {
-            "description": "Whether a physiological value was measured or estimated.\n\nA measured critical power is the athlete's CP; an estimated one is its\nproducer's estimate of it (Vekta's), not a measurement. Where the value\ncame from is a separate axis ([`MetricProvenance::origin`]): a provider\ncan hand over either kind.",
+            "description": "Whether a physiological value was measured or estimated, or is a number\nthe athlete stated as their own.\n\nA measured critical power is the athlete's CP; an estimated one is its\nproducer's estimate of it (Vekta's), not a measurement. Where the value\ncame from is a separate axis ([`MetricProvenance::origin`]): a provider\ncan hand over either kind.",
             "oneOf": [
               {
                 "const": "measured",
@@ -28648,6 +28662,11 @@
               {
                 "const": "estimated",
                 "description": "Produced by a model from training data (a provider's or an app's), or\nstated by the athlete without naming the test behind it.",
+                "type": "string"
+              },
+              {
+                "const": "stated",
+                "description": "A threshold, resting heart rate or `VO2max` the athlete stated as\ntheir own number: it names no test and is no estimate, so it reads as\nthe number they gave.",
                 "type": "string"
               }
             ]
@@ -28946,7 +28965,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "Measured by a named test, or estimated: an estimate reads as one\nwhatever its confidence. Absent when the anchor records no kind (a\nthreshold the athlete stated on the profile row) or was stored before\nthe field existed; neither reads as measured."
+                "description": "Measured by a named test, or estimated: an estimate reads as one\nwhatever its confidence. Absent when the anchor is the athlete's own\nstated number (`stated`), or was stored before kinds were recorded,\nwhich reads as an estimate."
               },
               "low": {
                 "description": "Lower bound of the range the value stands for.",
@@ -28984,6 +29003,10 @@
                   }
                 ],
                 "description": "The sport family the session is in: a speed anchor reads as pace per\nkilometre on the run and per 100 m in the pool. Absent on an anchor\nstored before the field existed, which still has to decode: a plan\nweek is read whole."
+              },
+              "stated": {
+                "description": "Whether the anchor is a number the athlete stated as their own, which\nreads as that number.",
+                "type": "boolean"
               },
               "value": {
                 "description": "The value: watts, metres per second, or beats per minute.",
@@ -29274,7 +29297,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:32c73ce56e62c32ebb9b8e2a61abbe630a23b4195e1130fbedfbc22d1a2e74c4"
+          "def_hash": "sha256:a22b6b1e2980565228f1dbc6ffa13a120be5dcc94d8263a1f298d278e2ef58ac"
         }
       }
     },
@@ -33235,7 +33258,7 @@
             ]
           },
           "MeasurementKind": {
-            "description": "Whether a physiological value was measured or estimated.\n\nA measured critical power is the athlete's CP; an estimated one is its\nproducer's estimate of it (Vekta's), not a measurement. Where the value\ncame from is a separate axis ([`MetricProvenance::origin`]): a provider\ncan hand over either kind.",
+            "description": "Whether a physiological value was measured or estimated, or is a number\nthe athlete stated as their own.\n\nA measured critical power is the athlete's CP; an estimated one is its\nproducer's estimate of it (Vekta's), not a measurement. Where the value\ncame from is a separate axis ([`MetricProvenance::origin`]): a provider\ncan hand over either kind.",
             "oneOf": [
               {
                 "const": "measured",
@@ -33245,6 +33268,11 @@
               {
                 "const": "estimated",
                 "description": "Produced by a model from training data (a provider's or an app's), or\nstated by the athlete without naming the test behind it.",
+                "type": "string"
+              },
+              {
+                "const": "stated",
+                "description": "A threshold, resting heart rate or `VO2max` the athlete stated as\ntheir own number: it names no test and is no estimate, so it reads as\nthe number they gave.",
                 "type": "string"
               }
             ]
@@ -33530,7 +33558,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "Measured by a named test, or estimated: an estimate reads as one\nwhatever its confidence. Absent when the anchor records no kind (a\nthreshold the athlete stated on the profile row) or was stored before\nthe field existed; neither reads as measured."
+                "description": "Measured by a named test, or estimated: an estimate reads as one\nwhatever its confidence. Absent when the anchor is the athlete's own\nstated number (`stated`), or was stored before kinds were recorded,\nwhich reads as an estimate."
               },
               "low": {
                 "description": "Lower bound of the range the value stands for.",
@@ -33568,6 +33596,10 @@
                   }
                 ],
                 "description": "The sport family the session is in: a speed anchor reads as pace per\nkilometre on the run and per 100 m in the pool. Absent on an anchor\nstored before the field existed, which still has to decode: a plan\nweek is read whole."
+              },
+              "stated": {
+                "description": "Whether the anchor is a number the athlete stated as their own, which\nreads as that number.",
+                "type": "boolean"
               },
               "value": {
                 "description": "The value: watts, metres per second, or beats per minute.",
@@ -33847,7 +33879,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:a3aeb8a9057b41b3b1bc9b4a0c0750cdeb37ef0a3759a21f99819eb3f2720a28"
+          "def_hash": "sha256:d0b80c198e02f953e87f6dd4eb14ac9654aadf2c2ca2218c5d8f3c1ed5b3047f"
         }
       }
     },
@@ -35113,7 +35145,7 @@
             ]
           },
           "MeasurementKind": {
-            "description": "Whether a physiological value was measured or estimated.\n\nA measured critical power is the athlete's CP; an estimated one is its\nproducer's estimate of it (Vekta's), not a measurement. Where the value\ncame from is a separate axis ([`MetricProvenance::origin`]): a provider\ncan hand over either kind.",
+            "description": "Whether a physiological value was measured or estimated, or is a number\nthe athlete stated as their own.\n\nA measured critical power is the athlete's CP; an estimated one is its\nproducer's estimate of it (Vekta's), not a measurement. Where the value\ncame from is a separate axis ([`MetricProvenance::origin`]): a provider\ncan hand over either kind.",
             "oneOf": [
               {
                 "const": "measured",
@@ -35123,6 +35155,11 @@
               {
                 "const": "estimated",
                 "description": "Produced by a model from training data (a provider's or an app's), or\nstated by the athlete without naming the test behind it.",
+                "type": "string"
+              },
+              {
+                "const": "stated",
+                "description": "A threshold, resting heart rate or `VO2max` the athlete stated as\ntheir own number: it names no test and is no estimate, so it reads as\nthe number they gave.",
                 "type": "string"
               }
             ]
@@ -36086,7 +36123,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:828917304f22757c6c06261434055020fe5e0f80b9871f0b195d03c6a010bd30"
+          "def_hash": "sha256:9ebab7351809a74540b7dece3af630ff55fc5ba967fa9b098576fcfbf516e1ab"
         }
       }
     },

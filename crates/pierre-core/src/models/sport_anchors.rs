@@ -27,14 +27,13 @@
 //! Whether an anchor was measured or estimated is how it may be framed, and
 //! cageux's [`AnchorValue`] does not carry it: [`held_anchors`] returns the
 //! joined anchors with each one's [`MeasurementKind`] beside them
-//! ([`HeldAnchors`]), and [`target_anchor`] names it on the anchor a session
+//! ([`HeldAnchors`]), and `target_anchor` names it on the anchor a session
 //! sits on.
 
 use std::collections::BTreeMap;
 
 use dravr_cageux::periodization::{
-    AnchorConfidence, AnchorValue, AthleteAnchors, RelativeIntensity, SportAnchors, SportFamily,
-    ThresholdBasis, WorkoutStep,
+    AnchorConfidence, AnchorValue, AthleteAnchors, SportAnchors, SportFamily, ThresholdBasis,
 };
 use dravr_tronc::dates::CivilDate;
 use serde::{Deserialize, Serialize};
@@ -44,7 +43,7 @@ use super::measurement::{
     AnchorOrigin, AnchorStamp, MeasurementKind, MetricProvenance, ProvenancedValue,
     COACH_STATED_ORIGIN,
 };
-use super::{SportType, UserPhysiologicalProfile};
+use super::UserPhysiologicalProfile;
 use crate::ai_policy::SourceClass;
 use crate::constants::units::METERS_PER_KM;
 
@@ -221,7 +220,7 @@ impl SportAnchorName {
     /// The stored anchor a target's percent basis is a percentage of; `None`
     /// for heart-rate reserve and best power for a duration, which no single
     /// stored anchor holds.
-    const fn of_basis(basis: ThresholdBasis) -> Option<Self> {
+    pub(crate) const fn of_basis(basis: ThresholdBasis) -> Option<Self> {
         match basis {
             ThresholdBasis::Ftp => Some(Self::Ftp),
             ThresholdBasis::HeartRate => Some(Self::ThresholdHeartRate),
@@ -234,69 +233,6 @@ impl SportAnchorName {
             ThresholdBasis::HeartRateReserve | ThresholdBasis::Mmp { .. } => None,
         }
     }
-}
-
-/// The athlete's anchor a session's targets are written on, as it stood when
-/// the session was measured: what a notice about the session names ("FTP
-/// 285 W from intervals.icu"), with how far to trust it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct TargetAnchor {
-    /// The sport family the session is in: a speed anchor reads as pace per
-    /// kilometre on the run and per 100 m in the pool. Absent on an anchor
-    /// stored before the field existed, which still has to decode: a plan
-    /// week is read whole.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sport: Option<SportFamily>,
-    /// Which anchor the targets are a percentage of.
-    pub anchor: SportAnchorName,
-    /// Measured by a named test, or estimated: an estimate reads as one
-    /// whatever its confidence. Absent when the anchor records no kind (a
-    /// threshold the athlete stated on the profile row) or was stored before
-    /// the field existed; neither reads as measured. The first, and one of
-    /// the second in the same shape, reads as the number the athlete gave
-    /// ([`athlete_stated`]); any other as an estimate.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<MeasurementKind>,
-    /// Its value with range, origin, day, method and confidence.
-    #[serde(flatten)]
-    pub value: AnchorValue,
-    /// Whether the conversions between this sport's anchors (MAP to CP, CP
-    /// to FTP, `vVO2max` to CS) were the athlete's own rather than the
-    /// default ratios.
-    pub own_conversions: bool,
-}
-
-/// The anchor `steps` for `sport` are written on, with its kind.
-///
-/// It is the basis of the first step whose target is a percentage of an
-/// anchor, when the athlete holds that anchor in the sport's family. `None`
-/// for a sport no family covers, or targets that name no anchor the athlete
-/// holds.
-#[must_use]
-pub fn target_anchor(
-    steps: &[WorkoutStep],
-    sport: &SportType,
-    anchors: &HeldAnchors,
-) -> Option<TargetAnchor> {
-    let family = SportFamily::of(sport)?;
-    let held = anchors.values().for_family(family);
-    let name =
-        steps
-            .iter()
-            .find_map(|step| match RelativeIntensity::parse(&step.target_zone)? {
-                RelativeIntensity::Percent {
-                    threshold: Some(basis),
-                    ..
-                } => SportAnchorName::of_basis(basis),
-                _ => None,
-            })?;
-    Some(TargetAnchor {
-        sport: Some(family),
-        anchor: name,
-        kind: anchors.kind(family, name),
-        value: name.get(held)?.clone(),
-        own_conversions: !held.ratios().defaults_only,
-    })
 }
 
 /// A profile-row field that also stands for one sport family's anchor.
@@ -414,9 +350,11 @@ impl ProfileTwin {
     }
 
     /// The kind the profile row records for this field: an import's, or the
-    /// one critical power and speed are always stored with. `None` for a
-    /// threshold the athlete stated, which the row keeps with no provenance.
-    fn profile_kind(self, profile: &UserPhysiologicalProfile) -> Option<MeasurementKind> {
+    /// one critical power and speed are always stored with. A threshold the
+    /// row keeps with no provenance is one the athlete stated (what
+    /// `set_physiology` writes, and every value stored before provenance
+    /// was), so it reads as [`MeasurementKind::Stated`].
+    fn profile_kind(self, profile: &UserPhysiologicalProfile) -> MeasurementKind {
         let imported = &profile.threshold_provenance;
         let recorded = match self {
             Self::FtpWatts => imported.ftp_watts.as_ref(),
@@ -429,7 +367,7 @@ impl ProfileTwin {
             Self::MaxHr => imported.max_hr.as_ref(),
             Self::ThresholdHr => imported.threshold_hr.as_ref(),
         };
-        recorded.map(|provenance| provenance.kind)
+        recorded.map_or(MeasurementKind::Stated, |provenance| provenance.kind)
     }
 }
 
@@ -464,28 +402,11 @@ fn provenanced_anchor<T>(value: f64, stored: &ProvenancedValue<T>) -> AnchorValu
     )
 }
 
-/// Whether an anchor recording `kind` is a number the athlete stated as their
-/// own on the profile row (`set_physiology`).
-///
-/// It is, in exactly the shape [`held_anchors`] reads one off the row: no
-/// kind, since the row keeps a stated threshold with no provenance; the
-/// athlete's origin code; and a point with no stated range or method.
-///
-/// It names no test, so it is no measurement, and it is the number the
-/// athlete gave, so it is no estimate either: it reads as that number
-/// (carnet#2094). Its low confidence is the reader's mapping for a row value
-/// that names no test protocol, not a range anyone stated. An anchor
-/// recording an estimated kind still reads as an estimate whoever set it,
-/// and so does one recording no kind in any other shape: one stored before
-/// kinds were with a range or method, an imported or promoted value
-/// (carnet#1562).
-#[must_use]
-pub fn athlete_stated(kind: Option<MeasurementKind>, point: &AnchorValue) -> bool {
-    kind.is_none()
-        && point.origin.as_deref() == Some(AnchorOrigin::Athlete.as_str())
-        && point.low.is_none()
-        && point.high.is_none()
-        && point.method.is_none()
+/// Whether an anchor the row stamps (the resting heart rate, `VO2max`) is one
+/// the athlete stated: stamped as theirs, or stored before stamps were, which
+/// only the athlete's own configuration wrote.
+fn stated_by_athlete(stamp: Option<AnchorStamp>) -> bool {
+    stamp.is_none_or(|stamp| stamp.origin == AnchorOrigin::Athlete)
 }
 
 /// A profile-row anchor whose origin the row stamps (the resting heart rate,
@@ -599,8 +520,8 @@ impl HeldAnchors {
         &self.values
     }
 
-    /// Whether `name` in `sport` was measured or estimated; `None` when the
-    /// athlete holds no such anchor, or it records no kind.
+    /// Whether `name` in `sport` was measured, estimated or stated by the
+    /// athlete; `None` when the athlete holds no such anchor.
     #[must_use]
     pub fn kind(&self, sport: SportFamily, name: SportAnchorName) -> Option<MeasurementKind> {
         self.kinds.get(&(sport, name)).copied()
@@ -612,10 +533,11 @@ impl HeldAnchors {
         self.own.get(&name)
     }
 
-    /// Whether one of the athlete's own anchors was measured or estimated:
-    /// recorded for W′ and D′, which the profile stores with their kind;
-    /// `None` for the resting heart rate and `VO2max`, whose stamp records
-    /// who set them rather than how.
+    /// Whether one of the athlete's own anchors was measured, estimated or
+    /// stated by them: W′ and D′ carry the kind the profile stores beside
+    /// them; the resting heart rate and `VO2max` are
+    /// [`MeasurementKind::Stated`] when stamped as the athlete's (and, for
+    /// `VO2max`, found by no method), and record no kind otherwise.
     #[must_use]
     pub fn own_kind(&self, name: AthleteAnchorName) -> Option<MeasurementKind> {
         self.own_kinds.get(&name).copied()
@@ -627,8 +549,8 @@ impl HeldAnchors {
 /// Each kind is recorded as its value fills the slot, so it is the kind of
 /// the value the slot ends up holding: a stored per-sport anchor's, which
 /// every stored anchor records, or the one the profile row records for its
-/// twin ([`ProfileTwin`]). A threshold the athlete stated on the row records
-/// none, and reads as the number they gave ([`athlete_stated`]).
+/// twin ([`ProfileTwin`]). A threshold the row keeps with no import
+/// provenance is the athlete's own and records [`MeasurementKind::Stated`].
 ///
 /// Beside them are the athlete's own anchors, which no sport holds
 /// ([`HeldAnchors::own`]): the resting heart rate (also on every family, for
@@ -660,24 +582,31 @@ pub fn held_anchors(profile: &UserPhysiologicalProfile, stored: &[SportAnchor]) 
         }
         *name.get_mut(family_mut(&mut anchors, sport)) = Some(value);
         // Every twin fills its own slot, so no earlier kind is left behind.
-        if let Some(kind) = twin.profile_kind(profile) {
-            kinds.insert((sport, name), kind);
-        }
+        kinds.insert((sport, name), twin.profile_kind(profile));
     }
     let mut own = BTreeMap::new();
+    let mut own_kinds = BTreeMap::new();
+    let stamps = &profile.anchor_provenance;
     if let Some(bpm) = profile.resting_hr {
-        let resting = stamped_anchor(f64::from(bpm), profile.anchor_provenance.resting_hr);
+        let resting = stamped_anchor(f64::from(bpm), stamps.resting_hr);
         for sport in SportFamily::ALL {
             family_mut(&mut anchors, *sport).resting_heart_rate = Some(resting.clone());
         }
         own.insert(AthleteAnchorName::RestingHeartRate, resting);
+        if stated_by_athlete(stamps.resting_hr) {
+            own_kinds.insert(AthleteAnchorName::RestingHeartRate, MeasurementKind::Stated);
+        }
     }
     if let Some(vo2_max) = profile.vo2_max {
-        let mut stated = stamped_anchor(vo2_max, profile.anchor_provenance.vo2_max);
-        stated.method.clone_from(&profile.vo2_max_method);
-        own.insert(AthleteAnchorName::Vo2max, stated);
+        let mut value = stamped_anchor(vo2_max, stamps.vo2_max);
+        value.method.clone_from(&profile.vo2_max_method);
+        own.insert(AthleteAnchorName::Vo2max, value);
+        // One found by a method (an equation, a test) keeps the method as
+        // its account and records no kind: it is no number simply stated.
+        if stated_by_athlete(stamps.vo2_max) && profile.vo2_max_method.is_none() {
+            own_kinds.insert(AthleteAnchorName::Vo2max, MeasurementKind::Stated);
+        }
     }
-    let mut own_kinds = BTreeMap::new();
     for (name, stored) in [
         (
             AthleteAnchorName::WPrime,
@@ -922,76 +851,6 @@ mod tests {
         assert!(anchors.swim.max_heart_rate.is_none());
     }
 
-    fn step(target: &str) -> WorkoutStep {
-        WorkoutStep {
-            label: "Work".to_owned(),
-            duration_seconds: 30,
-            distance_meters: None,
-            target_zone: target.to_owned(),
-            repeat: 1,
-            repeat_group: None,
-            note: None,
-        }
-    }
-
-    #[test]
-    fn an_anchor_stored_before_it_named_its_sport_still_decodes() -> TestResult {
-        // The shape the per-sport anchors release stored in days_json: a plan
-        // week is decoded whole, so one undecodable day would cost the week.
-        let stored = serde_json::json!({
-            "anchor": "ftp", "value": 285.0, "origin": "athlete",
-            "confidence": "low", "own_conversions": false
-        });
-        let anchor: TargetAnchor = serde_json::from_value(stored)?;
-        assert_eq!(
-            anchor.sport, None,
-            "bug: a missing sport must read as unknown"
-        );
-        assert_eq!(anchor.anchor, SportAnchorName::Ftp);
-        Ok(())
-    }
-
-    #[test]
-    fn a_session_names_the_held_anchor_its_targets_are_written_on() -> TestResult {
-        let mut profile = UserPhysiologicalProfile::new(Uuid::nil(), SportType::Ride);
-        profile.ftp_watts = Some(285);
-        let row_only = held_anchors(&profile, &[]);
-        let steps = [step("Z2"), step("100-110% MAP"), step("50% FTP")];
-        assert_eq!(
-            target_anchor(&steps, &SportType::Ride, &row_only),
-            None,
-            "the first anchor named is MAP, which the athlete does not hold"
-        );
-
-        let held = held_anchors(
-            &profile,
-            &[stored(SportFamily::Ride, SportAnchorName::Map, 380.0)?],
-        );
-        let anchor = target_anchor(&steps, &SportType::GravelRide, &held).ok_or("MAP anchor")?;
-        assert_eq!(anchor.anchor, SportAnchorName::Map);
-        assert!((anchor.value.value - 380.0).abs() < f32::EPSILON);
-        assert_eq!(
-            anchor.kind,
-            Some(MeasurementKind::Measured),
-            "bug: the anchor a session sits on drops the stored anchor's kind"
-        );
-        assert!(
-            !anchor.own_conversions,
-            "MAP alone states one end of no ratio, so conversions stay the defaults"
-        );
-
-        let ftp_steps = [step("119% FTP")];
-        let ftp = target_anchor(&ftp_steps, &SportType::Ride, &row_only).ok_or("FTP anchor")?;
-        assert_eq!(ftp.anchor, SportAnchorName::Ftp);
-        assert_eq!(ftp.value.origin.as_deref(), Some("athlete"));
-        assert_eq!(
-            ftp.kind, None,
-            "bug: a threshold the athlete stated on the row records no kind, so none is invented"
-        );
-        assert_eq!(target_anchor(&ftp_steps, &SportType::Yoga, &row_only), None);
-        Ok(())
-    }
-
     #[test]
     fn each_held_anchor_carries_the_kind_its_store_records() -> TestResult {
         let mut profile = UserPhysiologicalProfile::new(Uuid::nil(), SportType::Ride);
@@ -1039,8 +898,8 @@ mod tests {
         );
         assert_eq!(
             held.kind(SportFamily::Ride, SportAnchorName::MaxHeartRate),
-            None,
-            "bug: a heart rate the athlete stated on the row records no kind"
+            Some(MeasurementKind::Stated),
+            "bug: a heart rate the athlete stated on the row is not read as stated"
         );
         assert_eq!(
             held.kind(SportFamily::Run, SportAnchorName::Map),
@@ -1082,7 +941,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_threshold_the_athlete_stated_on_the_row_reads_as_stated() -> TestResult {
+    fn only_a_threshold_the_row_keeps_as_the_athletes_reads_as_stated() -> TestResult {
         let mut profile = UserPhysiologicalProfile::new(Uuid::nil(), SportType::Ride);
         profile.ftp_watts = Some(250);
         profile.threshold_stated_on.ftp_watts = Some(day(2026, 11, 29)?);
@@ -1103,42 +962,27 @@ mod tests {
         profile.resting_hr = Some(46);
         profile.anchor_provenance.resting_hr = Some(AnchorStamp::promoted(day(2026, 12, 7)?));
         let held = held_anchors(&profile, &[]);
-        let ride = held.values().for_family(SportFamily::Ride);
-        let reads_stated = |name: SportAnchorName| {
-            name.get(ride)
-                .is_some_and(|point| athlete_stated(held.kind(SportFamily::Ride, name), point))
-        };
+        let ride = |name| held.kind(SportFamily::Ride, name);
 
-        assert!(
-            reads_stated(SportAnchorName::Ftp),
-            "bug: the FTP the athlete stated on the row does not read as theirs"
+        assert_eq!(
+            ride(SportAnchorName::Ftp),
+            Some(MeasurementKind::Stated),
+            "bug: the FTP the athlete stated on the row is not read as theirs"
         );
-        assert!(
-            !reads_stated(SportAnchorName::MaxHeartRate),
+        assert_eq!(
+            ride(SportAnchorName::MaxHeartRate),
+            Some(MeasurementKind::Estimated),
             "bug: a provider's imported max heart rate reads as the athlete's statement"
         );
-        assert!(
-            !reads_stated(SportAnchorName::CriticalPower),
-            "bug: a CP stated without a test (estimated, D3) reads as a plain number"
+        assert_eq!(
+            ride(SportAnchorName::CriticalPower),
+            Some(MeasurementKind::Estimated),
+            "bug: a CP stated without a test (estimated, D3) reads as stated"
         );
-        let resting = ride.resting_heart_rate.as_ref().ok_or("no resting HR")?;
-        assert!(
-            !athlete_stated(None, resting),
+        assert_eq!(
+            held.own_kind(AthleteAnchorName::RestingHeartRate),
+            None,
             "bug: a resting heart rate promoted from measurements reads as stated"
-        );
-
-        let stored_map = stored(SportFamily::Ride, SportAnchorName::Map, 380.0)?;
-        assert!(
-            !athlete_stated(Some(MeasurementKind::Estimated), &stored_map.value),
-            "bug: an anchor recording an estimated kind reads as stated"
-        );
-        let legacy = AnchorValue {
-            origin: Some(AnchorOrigin::Athlete.as_str().to_owned()),
-            ..stored_map.value
-        };
-        assert!(
-            !athlete_stated(None, &legacy),
-            "bug: an anchor stored before kinds were, with a range and method, reads as stated"
         );
         Ok(())
     }
@@ -1163,8 +1007,9 @@ mod tests {
         let resting = held
             .own(AthleteAnchorName::RestingHeartRate)
             .ok_or("no resting HR")?;
-        assert!(
-            athlete_stated(held.own_kind(AthleteAnchorName::RestingHeartRate), resting),
+        assert_eq!(
+            held.own_kind(AthleteAnchorName::RestingHeartRate),
+            Some(MeasurementKind::Stated),
             "bug: a resting heart rate the athlete stated does not read as theirs"
         );
         assert_eq!(
@@ -1176,8 +1021,9 @@ mod tests {
         let vo2_max = held.own(AthleteAnchorName::Vo2max).ok_or("no VO2max")?;
         assert_eq!(vo2_max.method.as_deref(), Some("cooper_test"));
         assert_eq!(vo2_max.as_of, Some(day(2026, 10, 2)?));
-        assert!(
-            !athlete_stated(held.own_kind(AthleteAnchorName::Vo2max), vo2_max),
+        assert_eq!(
+            held.own_kind(AthleteAnchorName::Vo2max),
+            None,
             "bug: a VO2max found by an equation reads as a number the athlete stated"
         );
 

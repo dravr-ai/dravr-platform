@@ -23,7 +23,7 @@ use pierre_core::models::periodization::{
     WorkoutFilter, WorkoutParams, WorkoutPurpose,
 };
 use pierre_core::models::{
-    sport_anchors, CalendarEventSource, CalendarKey, HeldAnchors, IntensityDistribution,
+    target_anchor, CalendarEventSource, CalendarKey, HeldAnchors, IntensityDistribution,
     PlannedSession, PrescribedWorkout, SportType, TenantId, WorkoutStep, WorkoutTargetZones,
     WorkoutTemplate,
 };
@@ -987,7 +987,7 @@ impl McpTool<dyn ToolRuntime> for PrescribeWorkoutTool {
                     .as_ref()
                     .zip(anchors.as_ref())
                     .and_then(|(report, held)| {
-                        sport_anchors::target_anchor(&template.structure, &report.sport, held)
+                        target_anchor::target_anchor(&template.structure, &report.sport, held)
                     });
                 ok_typed(
                     "prescribe_workout",

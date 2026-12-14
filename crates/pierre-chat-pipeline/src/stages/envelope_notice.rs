@@ -222,6 +222,7 @@ mod tests {
             sport: Some(SportFamily::Ride),
             anchor: SportAnchorName::Ftp,
             kind: Some(MeasurementKind::Measured),
+            stated: false,
             value: AnchorValue {
                 value: 285.0,
                 low: None,
@@ -279,6 +280,7 @@ mod tests {
             sport: None,
             anchor: SportAnchorName::ThresholdSpeed,
             kind: Some(MeasurementKind::Measured),
+            stated: false,
             value: AnchorValue {
                 value: 4.0,
                 low: None,
@@ -313,19 +315,21 @@ mod tests {
     #[test]
     fn a_threshold_the_athlete_stated_reads_as_their_number_never_an_estimate() -> TestResult {
         let strings = MessagingStringsRegistry::new();
-        // The FTP an athlete saved with `set_physiology`, as the one anchors
-        // reader maps it off the profile row and a measured day stores it.
-        let stated = |origin: &str| {
+        // The FTP an athlete saved with `set_physiology`, as a measured day
+        // stores it: the athlete's statement kept beside the kind, or, on a
+        // day stored before kinds were, no kind at all.
+        let anchored = |stated: bool| {
             let mut notice = day(vec![finding("cycle_mean_floor", Some(71.6), Some(80.0))?]);
             notice.anchor = Some(TargetAnchor {
                 sport: Some(SportFamily::Ride),
                 anchor: SportAnchorName::Ftp,
                 kind: None,
+                stated,
                 value: AnchorValue {
                     value: 250.0,
                     low: None,
                     high: None,
-                    origin: Some(origin.to_owned()),
+                    origin: Some("athlete".to_owned()),
                     as_of: None,
                     method: None,
                     confidence: AnchorConfidence::Low,
@@ -334,32 +338,27 @@ mod tests {
             });
             Ok::<_, Box<dyn Error>>(notice)
         };
-        let own = envelope_notice_block(
-            &strings,
-            "en",
-            AnchorReader::Athlete,
-            UnitSystem::Metric,
-            &[stated("athlete")?],
-        )
-        .ok_or("a notice")?;
-        let line = lines(&own).join("\n");
-        assert!(
-            line.contains("Anchor: FTP 250 W, your own value."),
-            "bug: the FTP the athlete stated reads as an estimate in the notice: {line}"
-        );
+        let block = |stated: bool| {
+            envelope_notice_block(
+                &strings,
+                "en",
+                AnchorReader::Athlete,
+                UnitSystem::Metric,
+                &[anchored(stated)?],
+            )
+            .map(|block| lines(&block).join("\n"))
+            .ok_or_else(|| Box::<dyn Error>::from("a notice"))
+        };
 
-        let unknown = envelope_notice_block(
-            &strings,
-            "en",
-            AnchorReader::Athlete,
-            UnitSystem::Metric,
-            &[stated("intervals.icu")?],
-        )
-        .ok_or("a notice")?;
-        let line = lines(&unknown).join("\n");
+        let own = block(true)?;
         assert!(
-            line.contains("Anchor: FTP about 250 W (estimate), from intervals.icu."),
-            "bug: an anchor stored before kinds were, from a provider, reads as a plain number: {line}"
+            own.contains("Anchor: FTP 250 W, your own value."),
+            "bug: the FTP the athlete stated reads as an estimate in the notice: {own}"
+        );
+        let legacy = block(false)?;
+        assert!(
+            legacy.contains("Anchor: FTP about 250 W (estimate), your own value."),
+            "bug: an anchor recording no kind reads as a plain number for its origin alone: {legacy}"
         );
         Ok(())
     }
@@ -372,6 +371,7 @@ mod tests {
             sport: Some(SportFamily::Run),
             anchor: SportAnchorName::CriticalSpeed,
             kind: Some(MeasurementKind::Measured),
+            stated: false,
             value: AnchorValue {
                 value: 4.0,
                 low: Some(3.92),
@@ -412,6 +412,7 @@ mod tests {
                 sport: Some(SportFamily::Ride),
                 anchor: SportAnchorName::Ftp,
                 kind: Some(kind),
+                stated: false,
                 value: AnchorValue {
                     value: 285.0,
                     low: Some(275.0),
@@ -670,6 +671,7 @@ mod tests {
             sport: Some(SportFamily::Run),
             anchor: SportAnchorName::ThresholdSpeed,
             kind: Some(MeasurementKind::Measured),
+            stated: false,
             value: AnchorValue {
                 value: 4.0,
                 low: None,
@@ -704,6 +706,7 @@ mod tests {
             sport: Some(SportFamily::Run),
             anchor: SportAnchorName::CriticalSpeed,
             kind: Some(MeasurementKind::Estimated),
+            stated: false,
             value: AnchorValue {
                 value: 4.0,
                 low: Some(3.92),

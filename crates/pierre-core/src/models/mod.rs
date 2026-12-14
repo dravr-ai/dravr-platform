@@ -89,6 +89,9 @@ mod sleep;
 pub mod sport_anchors;
 /// The coarse sport family a provider sport type belongs to.
 pub mod sport_family;
+/// The athlete's anchor a session's targets are written on, as a plan week
+/// stores it.
+pub mod target_anchor;
 mod tenant;
 mod tool_selection;
 /// Endurance daily training-state rollup (`DailyTrainingState`) backing
@@ -192,9 +195,8 @@ pub use measurement::{
     COACH_STATED_ORIGIN,
 };
 pub use provider_thresholds::{ProviderThreshold, ProviderThresholds};
-pub use sport_anchors::{
-    AnchorUnit, HeldAnchors, ProfileTwin, SportAnchor, SportAnchorName, TargetAnchor,
-};
+pub use sport_anchors::{AnchorUnit, HeldAnchors, ProfileTwin, SportAnchor, SportAnchorName};
+pub use target_anchor::TargetAnchor;
 
 // User domain
 pub use invitation::{InvitationKind, PreApprovedEmail, UserInvitation};
