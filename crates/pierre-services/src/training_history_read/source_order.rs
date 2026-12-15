@@ -29,6 +29,7 @@
 
 use std::iter;
 
+use pierre_core::constants::provider_capture::current_capture_version;
 use pierre_core::errors::AppResult;
 use pierre_core::models::{ConnectionStatus, ConnectionType, TenantId};
 use pierre_database::repositories::BackfillJobState;
@@ -213,13 +214,17 @@ pub enum PairWalk {
         /// The key the purged walk is filed under: its session.
         key: String,
     },
-    /// `backend`'s own walk reached the end of the history.
+    /// `backend`'s own walk reached the end of the history, read by the
+    /// current capture of every key it wrote (`walk_holds_current_capture`).
     Walked,
     /// A walk filed under another key paged `backend` to the end of the
-    /// history in its API phase.
+    /// history in its API phase, read by the current capture of every key it
+    /// wrote.
     WalkedThrough,
     /// No walk is owed, and none walked `backend` to the end: never asked,
-    /// or ended before what it was asked for landed.
+    /// ended before what it was asked for landed, or walked by a capture
+    /// older than the current one of a key it wrote, whose history the next
+    /// ask walks once more.
     Open,
 }
 
@@ -232,6 +237,11 @@ pub enum PairWalk {
 /// runs under the session's key. Any walk owed under any of the keys is that
 /// walk, and none other is started beside it; so is one a purge left owed a
 /// reopen, whose step may still be paging the grant.
+///
+/// A walk that reached the end counts only while the capture that read it is
+/// still each of its keys' current one (`walk_holds_current_capture`): a
+/// capture bump owes the history one walk more, which stamps the current
+/// capture as it ends, so the pair reads as walked again after it.
 ///
 /// # Errors
 ///
@@ -262,16 +272,67 @@ pub async fn walk_across_pair(
                     key: key.to_owned(),
                 })
             }
-            BackfillJobState::Walked if key == backend => walked = PairWalk::Walked,
-            BackfillJobState::Walked
-                if row.walk_backend.as_deref() == Some(backend) && walked == PairWalk::Open =>
-            {
-                walked = PairWalk::WalkedThrough;
+            BackfillJobState::Walked => {
+                let own = key == backend;
+                let through =
+                    row.walk_backend.as_deref() == Some(backend) && walked == PairWalk::Open;
+                if (own || through)
+                    && walk_holds_current_capture(
+                        repos,
+                        user_id,
+                        tenant_id,
+                        key,
+                        row.walk_backend.as_deref(),
+                    )
+                    .await
+                {
+                    walked = if own {
+                        PairWalk::Walked
+                    } else {
+                        PairWalk::WalkedThrough
+                    };
+                }
             }
-            BackfillJobState::Walked | BackfillJobState::Incomplete => {}
+            BackfillJobState::Incomplete => {}
         }
     }
     Ok(walked)
+}
+
+/// Whether the walk filed under `key`, and the API grant `walk_backend` its
+/// phase handed off to, were read by their keys' current capture: no key the
+/// walk wrote rows under holds a coverage record an older capture stamped
+/// (`pierre_core::constants::provider_capture`).
+///
+/// A walk stamps its key's current capture on the coverage it records as it
+/// goes and as it ends, so a record below the current version is a walk that
+/// ended before a capture fix: its rows lack what the fix reads, or hold what
+/// it leaves out. A key with no record (a retention expiry or a purge took
+/// it) says nothing against the walk, and neither does a record that cannot
+/// be read (logged): neither asks the history again.
+async fn walk_holds_current_capture(
+    repos: &RepositoryRegistry,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    key: &str,
+    walk_backend: Option<&str>,
+) -> bool {
+    for walked in iter::once(key).chain(walk_backend) {
+        match repos
+            .activity_cache
+            .get_backfill_coverage(user_id, &tenant_id, walked)
+            .await
+        {
+            Ok(Some(coverage)) if coverage.capture_version < current_capture_version(walked) => {
+                return false;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                warn!(user_id = %user_id, key = walked, error = %e, "History walk: the coverage record could not be read; the walk reads as read by the current capture");
+            }
+        }
+    }
+    true
 }
 
 /// Whether the user holds `backend` live in the tenant

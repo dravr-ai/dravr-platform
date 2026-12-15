@@ -52,6 +52,7 @@ use dravr_tronc::dates::Elapsed;
 use dravr_tronc::dates::{CivilDate, Timestamp};
 use pierre_config::environment::ProviderEndpointOverride;
 use pierre_core::constants::oauth::providers as oauth_providers;
+use pierre_core::constants::provider_capture::{current_capture_version, BASELINE_CAPTURE_VERSION};
 use pierre_core::errors::AppResult;
 use pierre_core::models::{
     Activity, ActivityBuilder, ActivityGearKey, AttributionSource, ConnectionType, DataSource,
@@ -59,13 +60,14 @@ use pierre_core::models::{
 };
 use pierre_database::backends::factory::DatabaseBackend;
 use pierre_database::repositories::{
-    ActivityStreamsWrite, BackfillJobClaim, BackfillJobKind, BackfillJobState, JobLeaseState,
-    JobProgress, PurgeReason, StreamOrigin, WellnessWriteMode,
+    ActivityStreamsWrite, BackfillCoverage, BackfillJobClaim, BackfillJobKind, BackfillJobState,
+    JobLeaseState, JobProgress, PurgeReason, StreamOrigin, WellnessWriteMode,
 };
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_services::live_activities::{LiveActivityStore, LiveIngest, WriteOrigin};
 use pierre_services::oauth_flow::OAuthService;
 use pierre_services::provider_revocation::DisconnectReason;
+use pierre_services::training_history_read::{walk_across_pair, PairWalk};
 use pierre_tool_runtime::activity_backfill::history_walk::start_history_walk;
 use pierre_tool_runtime::activity_backfill::{BACKFILL_JOB_LEASE, MAX_BACKFILL_ATTEMPTS};
 use pierre_tool_runtime::activity_backfill_resume::resume_backfill_jobs;
@@ -976,6 +978,146 @@ async fn a_reopened_walk_that_finds_nothing_older_tells_nothing() {
         told.len(),
         1,
         "bug: a reopened walk that brought nothing in tells the athlete again: {told:?}"
+    );
+}
+
+/// While renamed, every read of a coverage record fails (each names
+/// `capture_version`).
+const BREAK_COVERAGE_READS: &str = "ALTER TABLE activity_backfill_coverage \
+     RENAME COLUMN capture_version TO capture_version_unread";
+
+/// Undoes [`BREAK_COVERAGE_READS`].
+const MEND_COVERAGE_READS: &str = "ALTER TABLE activity_backfill_coverage \
+     RENAME COLUMN capture_version_unread TO capture_version";
+
+/// Wait until the athlete was told `count` walk ends: a walk records its
+/// coverage before it tells its end.
+async fn walks_told(fx: &Fixture, count: usize) {
+    let deadline = Instant::now() + WALK_DEADLINE;
+    while fx.told.walks.lock().unwrap().len() < count {
+        assert!(
+            Instant::now() < deadline,
+            "bug: {count} walk ends were not told within {WALK_DEADLINE:?}"
+        );
+        sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A walk whose API phase an older capture read is walked once more after
+/// Strava's capture bump (carnet#2105): the session first again, then on
+/// through the grant, whose phase stamps the grant's current capture as it
+/// ends, so the grant reads as walked through again and no ask walks it a
+/// third time. A coverage record that cannot be read says nothing against
+/// the walk: it reopens none, and a failing read never pages the grant again.
+#[tokio::test]
+async fn a_walk_whose_api_phase_an_older_capture_read_is_walked_once_more() {
+    let now = Timestamp::now().epoch_seconds();
+    let session_oldest = now - 2 * YEAR;
+    let fx = fixture(vec![now - 3 * DAY, session_oldest], 400, true).await;
+    fx.strava.serve(vec![session_oldest - YEAR / 2]);
+    fx.strava.created(now - 4 * YEAR);
+    let runtime = fx.runtime();
+    let repos = runtime.repos();
+    let (user_id, tenant) = (fx.user_id, fx.tenant);
+    let (session, grant) = (oauth_providers::SCIOTTE, oauth_providers::STRAVA);
+    let walk = || start_history_walk(&runtime, user_id, tenant, grant, WalkTrigger::DepthMissing);
+    let pair = |backend: &'static str| async move {
+        walk_across_pair(repos, user_id, tenant, backend)
+            .await
+            .unwrap()
+    };
+    let grant_coverage = || async move {
+        repos
+            .activity_cache
+            .get_backfill_coverage(user_id, &tenant, grant)
+            .await
+            .unwrap()
+            .expect("the API phase records the grant's coverage")
+    };
+
+    assert!(
+        walk().await,
+        "bug: a Strava athlete holding a session is walked"
+    );
+    fx.walk_to_the_end().await;
+    walks_told(&fx, 1).await;
+    assert_eq!(
+        pair(grant).await,
+        PairWalk::WalkedThrough,
+        "bug: a session walk the current capture read through the grant does not walk the grant"
+    );
+
+    fx.execute(BREAK_COVERAGE_READS).await;
+    let unread = pair(grant).await;
+    fx.execute(MEND_COVERAGE_READS).await;
+    assert_eq!(
+        unread,
+        PairWalk::WalkedThrough,
+        "bug: a coverage record that cannot be read reopens a walked grant"
+    );
+
+    repos
+        .activity_cache
+        .upsert_backfill_coverage(
+            user_id,
+            &tenant,
+            grant,
+            BackfillCoverage {
+                capture_version: BASELINE_CAPTURE_VERSION,
+                ..grant_coverage().await
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        pair(session).await,
+        PairWalk::Open,
+        "bug: a session walk whose API phase an older capture read still reads as walked"
+    );
+    assert_eq!(
+        pair(grant).await,
+        PairWalk::Open,
+        "bug: a grant an older capture read still reads as walked through"
+    );
+    let (reads, listed) = (fx.session.read_count(), fx.strava.listing_count());
+    assert!(
+        walk().await,
+        "bug: a depth ask does not walk again a grant an older capture read"
+    );
+    fx.walk_to_the_end().await;
+    walks_told(&fx, 2).await;
+    assert_eq!(
+        fx.state().await,
+        Some(BackfillJobState::Walked),
+        "bug: the second walk does not reach the end of the history"
+    );
+    assert!(
+        fx.session.read_count() > reads,
+        "bug: the second walk does not read the session first"
+    );
+    assert!(
+        fx.strava.listing_count() > listed,
+        "bug: the second walk's API phase pages nothing below the session"
+    );
+    assert_eq!(
+        grant_coverage().await.capture_version,
+        current_capture_version(grant),
+        "bug: the second walk's API phase does not stamp the grant's current capture"
+    );
+    assert_eq!(
+        pair(grant).await,
+        PairWalk::WalkedThrough,
+        "bug: a grant the current capture read does not read as walked through"
+    );
+    let relisted = fx.strava.listing_count();
+    assert!(
+        !walk().await,
+        "bug: a grant the current capture read is walked a third time"
+    );
+    assert_eq!(
+        fx.strava.listing_count(),
+        relisted,
+        "bug: a refused ask pages the grant"
     );
 }
 

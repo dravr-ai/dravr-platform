@@ -3197,6 +3197,9 @@ async fn on_strava(w: &World, member: Person, id: &str, sport: SportType, day: C
     .distance_meters(31_400.0)
     .average_heart_rate(142)
     .average_power(198)
+    // Strava sends max power only with a power meter; without it the cached
+    // ride's watts read as Strava's estimate and are withheld (carnet#2105).
+    .max_power(540)
     .build();
     w.repos()
         .activity_cache

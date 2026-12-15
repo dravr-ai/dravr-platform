@@ -218,6 +218,26 @@ fn run_without_overview(id: &str) -> Activity {
     .build()
 }
 
+/// [`run_without_overview`] recorded with a power meter, as Strava's list
+/// answers it: the summary's watts and the max power it sends only for a
+/// metered ride. A list copy without them reads its laps' watts as Strava's
+/// estimate (carnet#2105).
+fn metered_ride_without_overview(id: &str) -> Activity {
+    ActivityBuilder::new(
+        id,
+        "Long ride",
+        SportType::Ride,
+        Timestamp::now() - Elapsed::days(2),
+        9_000,
+        "strava",
+    )
+    .start_latitude(HOME.0)
+    .start_longitude(HOME.1)
+    .average_power(205)
+    .max_power(520)
+    .build()
+}
+
 /// A ride as a list that carries neither a start position nor a route
 /// overview caches it, whether or not the ride recorded GPS.
 fn ride_without_position(id: &str) -> Activity {
@@ -836,6 +856,12 @@ async fn without_an_overview_the_streams_draw_it_once_and_the_next_read_is_store
 /// for a recorded ride does.
 fn ride_detail_with_splits_and_laps() -> Value {
     let mut detail = ride_detail();
+    // A metered ride: Strava sends the summary's watts and its max power only
+    // with a power meter, and a lap's watts under a summary with neither read
+    // as Strava's estimate (carnet#2105).
+    detail["device_watts"] = json!(true);
+    detail["average_watts"] = json!(205.0);
+    detail["max_watts"] = json!(520);
     detail["splits_metric"] = json!([
         { "split": 1, "distance": 1_000.0, "elapsed_time": 262, "moving_time": 258,
           "elevation_difference": 4.5, "average_speed": 3.75 },
@@ -907,7 +933,7 @@ async fn the_splits_and_laps_a_route_read_carried_survive_the_next_list_sync() {
         .unwrap();
     let athlete = seed_athlete(&resources, "route-splits").await;
     link_strava(&resources, &athlete).await;
-    let listed = [run_without_overview("55001")];
+    let listed = [metered_ride_without_overview("55001")];
     cache(
         &resources,
         athlete.user_id,

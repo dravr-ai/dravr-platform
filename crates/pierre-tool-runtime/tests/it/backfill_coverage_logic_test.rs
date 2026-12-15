@@ -11,7 +11,7 @@ use dravr_tronc::dates::Timestamp;
 use pierre_core::constants::oauth_providers::{INTERVALS_ICU, SCIOTTE, SCIOTTE_GARMIN, STRAVA};
 use pierre_core::constants::provider_capture::{
     current_capture_version, BASELINE_CAPTURE_VERSION, INTERVALS_ICU_CAPTURE_VERSION,
-    SCIOTTE_STRAVA_CAPTURE_VERSION,
+    SCIOTTE_STRAVA_CAPTURE_VERSION, STRAVA_CAPTURE_VERSION,
 };
 use pierre_core::models::{Activity, ActivityBuilder, SportType};
 use pierre_database::repositories::{historical_depth_covered, BackfillCoverage};
@@ -199,6 +199,30 @@ fn feed_end_does_not_excuse_an_older_capture() {
 }
 
 #[test]
+fn strava_history_backfilled_before_carnet_2105_is_captured_again() {
+    // A Strava history backfilled at the baseline holds the watts Strava
+    // estimated as measured power, and metered rides cached before NP was
+    // read without it: however deep, it is re-captured rather than served.
+    let before = BackfillCoverage {
+        oldest_reached_ts: DEC_2021,
+        hit_feed_end: true,
+        capture_version: BASELINE_CAPTURE_VERSION,
+    };
+    assert!(
+        !historical_depth_covered(Some(before), JAN_2022, current_capture_version(STRAVA)),
+        "bug: a baseline Strava backfill still vouches for its rows"
+    );
+    let recaptured = BackfillCoverage {
+        capture_version: current_capture_version(STRAVA),
+        ..before
+    };
+    assert!(
+        historical_depth_covered(Some(recaptured), JAN_2022, current_capture_version(STRAVA)),
+        "bug: a Strava re-capture at the current version is not judged on its depth"
+    );
+}
+
+#[test]
 fn coverage_at_the_current_capture_is_judged_on_depth_alone() {
     let reached = BackfillCoverage {
         oldest_reached_ts: DEC_2021,
@@ -226,20 +250,31 @@ fn coverage_at_the_current_capture_is_judged_on_depth_alone() {
 
 #[test]
 fn only_corrected_captures_sit_above_the_baseline() {
-    // The version is per provider: bumping the Strava session capture must not
-    // send every OAuth athlete back through a backfill their rows never needed.
+    // The version is per provider: bumping one capture must not send every
+    // athlete of another back through a backfill their rows never needed.
     assert_eq!(
         current_capture_version(SCIOTTE),
         SCIOTTE_STRAVA_CAPTURE_VERSION
     );
     assert!(
-        current_capture_version(SCIOTTE) > current_capture_version(STRAVA),
-        "a corrected capture has to compare above the rows it supersedes"
+        current_capture_version(SCIOTTE) > BASELINE_CAPTURE_VERSION,
+        "bug: the session's corrected capture has to compare above the rows it supersedes"
     );
-    assert_eq!(current_capture_version(STRAVA), BASELINE_CAPTURE_VERSION);
     assert_eq!(
         current_capture_version(SCIOTTE_GARMIN),
         BASELINE_CAPTURE_VERSION
+    );
+    // Strava's API capture 1 leaves out the watts Strava estimated and keeps a
+    // metered ride's NP (carnet#2105): its rows replace every row a baseline
+    // capture backfilled.
+    assert_eq!(
+        current_capture_version(STRAVA),
+        STRAVA_CAPTURE_VERSION,
+        "bug: a Strava backfill must stamp the Strava capture version"
+    );
+    assert!(
+        current_capture_version(STRAVA) > BASELINE_CAPTURE_VERSION,
+        "bug: Strava's corrected capture has to compare above the rows it supersedes"
     );
     // Intervals.icu's capture 1 starts an activity at its UTC instant, not at
     // its wall clock read as UTC: its rows replace every row a baseline

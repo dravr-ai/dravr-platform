@@ -453,7 +453,7 @@ pub mod provider_seats {
 /// ask re-runs the backfill through the corrected capture and its upserts
 /// replace the old rows. Providers absent from this table sit at the baseline.
 pub mod provider_capture {
-    use super::oauth_providers::{INTERVALS_ICU, SCIOTTE};
+    use super::oauth_providers::{INTERVALS_ICU, SCIOTTE, STRAVA};
 
     /// The version every provider starts at.
     ///
@@ -472,6 +472,16 @@ pub mod provider_capture {
     /// backfilled before carry none of them.
     pub const SCIOTTE_STRAVA_CAPTURE_VERSION: u32 = 2;
 
+    /// Strava read through its API grant.
+    ///
+    /// 1: a ride's watts Strava estimated without a power meter
+    /// (`device_watts: false`) are left out (carnet#2092), and a metered
+    /// ride carries the NP Strava sends as `weighted_average_watts`, read
+    /// since 2026-08-25. Rows captured before carry the estimate as measured
+    /// power, or a metered ride without its NP (carnet#2105); reads withhold
+    /// the estimate until the rows are captured again.
+    pub const STRAVA_CAPTURE_VERSION: u32 = 1;
+
     /// Intervals.icu.
     ///
     /// 1: an activity starts at the API's `start_date` instant rather than at
@@ -485,6 +495,7 @@ pub mod provider_capture {
     pub fn current_capture_version(provider: &str) -> u32 {
         match provider {
             SCIOTTE => SCIOTTE_STRAVA_CAPTURE_VERSION,
+            STRAVA => STRAVA_CAPTURE_VERSION,
             INTERVALS_ICU => INTERVALS_ICU_CAPTURE_VERSION,
             _ => BASELINE_CAPTURE_VERSION,
         }

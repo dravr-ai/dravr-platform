@@ -375,13 +375,14 @@ fn settle(
 /// one history ladder ([`history_ladder`]) asked of Strava.
 ///
 /// A walk owed is reported with its progress. With none owed and none ever
-/// asked, the walk is asked as a read finding the depth missing asks it,
+/// asked, or the one that ended read by an older capture, the walk is asked
+/// as a read finding the depth missing asks it,
 /// and a started one is [`Pending::HistoryNotWalked`]: the window holds only
 /// what the store holds so far, however complete its segments read.
 /// Strava's alone: another provider's walk says nothing of a segment's
 /// window, and is never started for one. `None` too when no walk can be
-/// started: the athlete holds no live Strava source, or the walk reached the
-/// end of the history, which then holds all there is.
+/// started: the athlete holds no live Strava source, or the current capture
+/// walked it to the end of the history, which then holds all there is.
 async fn history_owed(
     runtime: &Arc<dyn ToolRuntime>,
     athlete: Athlete,

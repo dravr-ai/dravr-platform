@@ -22,6 +22,8 @@ pierre-core = { version = "0.3.0", path = "../pierre-core", features = ["http-re
 pierre-memory = { version = "0.3.0", path = "../pierre-memory" }
 # The home declaration the athlete_places repository stores and reads.
 dravr-arpenteur = { workspace = true }
+# The ride family a cached Strava ride's estimated watts are judged in.
+dravr-cageux = { workspace = true }
 
 # Time-series storage engine: the data_point_series backend implements
 # riviere's TimeSeriesStore trait over SQLite and PostgreSQL.

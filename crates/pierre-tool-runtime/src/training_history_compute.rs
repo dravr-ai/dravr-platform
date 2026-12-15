@@ -459,9 +459,10 @@ impl WalkAsk {
 /// history ladder ([`history_ladder`]) with the open floor: the compute is
 /// athlete-wide, so no depth stops its ask. A source already walking is
 /// reported, with its progress, as [`Pending::HistoryWalkRunning`], as is one
-/// a purge left owed the reopen of its API phase; one whose walk reached the
-/// end of the history is not walked again: it holds all there is. Any other,
-/// never walked, is asked for a walk, and a started one is
+/// a purge left owed the reopen of its API phase; one whose walk the current
+/// capture read to the end of the history is not walked again: it holds all
+/// there is. Any other, never walked or walked by an older capture, is asked
+/// for a walk, and a started one is
 /// [`Pending::HistoryNotWalked`] until it records a step. A connection with
 /// no source to walk (uploads, a push) owes nothing.
 async fn request_walks<'a>(
