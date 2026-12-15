@@ -1,5 +1,5 @@
 // ABOUTME: Throttled retry of a signed-in session flagged needs_reauth — one attempt per connection per interval
-// ABOUTME: OAuth connections are never retried; a served retry re-arms the connection through the live-read path
+// ABOUTME: A flagged OAuth grant is the scheduled health sync's to visit; a served retry re-arms through the live-read path
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -7,13 +7,18 @@
 //! Revisiting a flag one failed read set.
 //!
 //! A `needs_reauth` flag is a verdict one attempt reached. For an OAuth
-//! connection it is final: the provider refused the refresh token, and only a
-//! reconnect mints a new one. A signed-in session is different — its credential
-//! is a cookie jar the service holds, and one refusal can be the service
-//! rather than the session: on 2026-09-25 the capture sweep flagged a
-//! connection over a single `401` from a service instance that had not seen
-//! the session import, and the flag then stood while the session was fine,
-//! because every refresh path acts on `active` connections only.
+//! connection it is nearly always final: the provider refused the refresh
+//! token, and only a reconnect mints a new one, unless what it refused was our
+//! own client credentials. Nothing here retries one. The scheduled health sync
+//! visits it once a day, under the same per-connection claim
+//! (`pierre_services::health_sync`): the refresh that visit attempts sends the
+//! reminders that are due, or re-arms the connection when it lands. A signed-in
+//! session is different — its credential is a cookie jar the service holds, and
+//! one refusal can be the service rather than the session: on 2026-09-25 the
+//! capture sweep flagged a connection over a single `401` from a service
+//! instance that had not seen the session import, and the flag then stood while
+//! the session was fine, because every refresh path acts on `active`
+//! connections only.
 //!
 //! So the capture sweep and the athlete's Home page also attempt a flagged
 //! connection whose backend is a session-read mirror
@@ -117,8 +122,8 @@ pub async fn flagged_session(
 /// first day; the claim itself slows to one a day after that.
 pub const FLAGGED_SESSION_RETRY_INTERVAL_HOURS: i64 = 6;
 
-/// Whether a flagged connection on `provider` is one the platform retries at
-/// all: a signed-in session, never an OAuth grant.
+/// Whether a flagged connection on `provider` is one the capture sweep and
+/// Home retry: a signed-in session, never an OAuth grant.
 #[must_use]
 pub fn retries_flagged_session(provider: &str) -> bool {
     is_mirror_backend(provider)

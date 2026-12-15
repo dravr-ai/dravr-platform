@@ -21,9 +21,11 @@
 //! (`notice_due`), through the same claim: at most three notices a
 //! transition, at least two days apart. What observes a dead session then is
 //! the throttled retry of the capture sweep and Home
-//! ([`crate::reauth_retry`]); a refused retry changes no flag and sends
-//! nothing unless one of those is due. A claim whose notice reached nobody —
-//! no chat accepted or queued it — is given back, so the
+//! ([`crate::reauth_retry`]), and what observes a dead OAuth grant of an
+//! athlete who is away is the scheduled health sync's one visit a day
+//! (`pierre_services::health_sync`, carnet#2130); a refused retry changes no
+//! flag and sends nothing unless one of those is due. A claim whose notice
+//! reached nobody — no chat accepted or queued it — is given back, so the
 //! notice stays owed and the next observation sends it. The stored row of the
 //! unreached attempt stands: it is not stored twice, and the athlete reading
 //! it in the app settles the notice.

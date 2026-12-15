@@ -1,5 +1,5 @@
 // ABOUTME: A signed-in session flagged needs_reauth is retried by the capture sweep and Athlete Home, once per interval
-// ABOUTME: A served retry re-arms it, a refused one waits out the throttle, and a flagged OAuth grant is never retried
+// ABOUTME: A served retry re-arms it, a refused one waits out the throttle, and neither path retries a flagged OAuth grant
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -330,8 +330,8 @@ async fn the_sweep_retries_a_flagged_signed_in_session_once_per_interval() {
     );
 }
 
-/// A flagged OAuth grant is dead until the athlete reconnects: the sweep never
-/// walks it, however long it has been flagged.
+/// A flagged OAuth grant is not the sweep's to retry: it never walks one,
+/// however long it has been flagged.
 #[tokio::test]
 async fn the_sweep_never_retries_a_flagged_oauth_grant() {
     let f = fixture("sweep-oauth").await;

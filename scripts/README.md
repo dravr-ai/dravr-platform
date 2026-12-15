@@ -88,5 +88,5 @@ cargo test --test <test_file> <pattern>          # Targeted tests
 - **ci/architectural-validation.sh** depends on **ci/validation-patterns.toml** and **ci/parse-validation-patterns.py**
 - **ci/architectural-validation.sh** calls **ci/security-review.sh** and **ci/check-input-validation.sh** when `--apply-skills` is passed
 - **ci/lint-and-test.sh** orchestrates ci/ scripts plus **testing/run-bridge-tests.sh** and **testing/clean-test-databases.sh**
-- **ci/pre-push-validate.sh** calls **ci/architectural-validation.sh** and **ci/pre-push-frontend-tests.sh**
+- **ci/pre-push-validate.sh** calls **ci/architectural-validation.sh** and **ci/pre-push-frontend-tests.sh**. It never compiles Rust on a developer machine: see "Where the compile tiers run" in [ci/README.md](ci/README.md)
 - **release/prepare-release.sh** calls **release/validate-release.sh**

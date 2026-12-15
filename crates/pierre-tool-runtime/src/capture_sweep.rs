@@ -379,7 +379,7 @@ pub struct RefreshReport {
 /// connections needing re-auth, since a known-dead one has nothing to refresh.
 /// A flagged signed-in session is the exception, walked after the live ones by
 /// [`retry_flagged_sessions`] on its own throttle; a flagged OAuth connection
-/// is never re-attempted.
+/// is never attempted here.
 ///
 /// Never attempts a login. Each connection is fetched through the shared
 /// write-through path; an auth-shaped failure flags the connection with

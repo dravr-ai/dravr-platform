@@ -942,16 +942,17 @@ pub trait ProviderConnectionRepository: Send + Sync {
         tenant_id: TenantId,
         provider: &str,
     ) -> AppResult<()>;
-    /// Atomically claim one retry of a signed-in session flagged `needs_reauth`.
+    /// Atomically claim one retry of a connection flagged `needs_reauth`.
     ///
     /// Stamps the retry and returns `true` only when the connection is
     /// `needs_reauth` and both its flag and its previous retry are at or before
     /// `due_before` (the caller's `now` minus its retry interval): one retry per
     /// connection per interval, whichever caller or replica asks first. A flag
     /// older than a day is retried once a day whatever `due_before` says. Which
-    /// connections are worth retrying is the caller's decision — a signed-in
-    /// session can outlive the one failed read that flagged it, a dead OAuth
-    /// grant cannot — so this claims whatever it is asked about.
+    /// connections are worth retrying is the caller's decision, so this claims
+    /// whatever it is asked about: the capture sweep and Home retry a signed-in
+    /// session, which can outlive the one failed read that flagged it, and the
+    /// scheduled health sync visits a flagged OAuth grant or API key once a day.
     async fn claim_reauth_retry(
         &self,
         user_id: Uuid,

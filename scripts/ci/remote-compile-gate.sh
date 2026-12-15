@@ -5,10 +5,11 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
 #
-# pre-push-validate.sh sends Tiers 1e and 1f to a cloud run while the Mac is busy (carnet#2064). This
-# is what that run executes: remote.default_command in .claude/remote-trigger.json, so the default
-# `remote-trigger.sh prepare` sends it and its CLEAN, recorded by .build/validation/remote-verdict.sh with
-# the scope `compile-gate`, satisfies both compile tiers on exactly the tree it built.
+# pre-push-validate.sh never compiles Tiers 1e and 1f on a developer machine (carnet#2134). A cloud
+# run is one of the proofs it accepts for them, and this is what that run executes:
+# remote.default_command in .claude/remote-trigger.json, so the default `remote-trigger.sh prepare`
+# sends it and its CLEAN, recorded by .build/validation/remote-verdict.sh with the scope
+# `compile-gate`, satisfies both compile tiers on exactly the tree it built.
 #
 #   remote-compile-gate.sh                 run everything; exit non-zero if any part failed
 #   remote-compile-gate.sh probe-crates    print the Tier 1f probe crates, one per line

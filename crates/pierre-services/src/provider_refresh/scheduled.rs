@@ -46,7 +46,8 @@ use settle::Pass;
 /// Start the scheduled sync loop.
 ///
 /// Replaces enforme's built-in scheduler with a Pierre-aware version that:
-/// - Iterates all connected users/providers on a jittered interval
+/// - Iterates the connected users of every provider on a jittered interval,
+///   less those flagged for a reconnect and not due their visit of the day
 /// - Calls `SyncOrchestrator::sync_user` for the actual sync
 /// - Updates `user_oauth_tokens.last_sync` only after a sync that landed
 ///   every data type
@@ -55,7 +56,7 @@ use settle::Pass;
 /// - Tracks sync metrics (success/failure counts, latency)
 /// - Leaves each request to the signing app's budget, which the credentials
 ///   carry, and skips an athlete whose budget's background share is spent,
-///   paging that hold once (`budget_hold`, carnet#2112)
+///   paging a hold of an hour once (`budget_hold`, carnet#2112)
 /// - Then syncs the wellness of members read through a coach's link
 ///   ([`sync_delegated_members`]) from `storage`, the store the orchestrator
 ///   writes through: shared with the orchestrator and the server's context,

@@ -56,8 +56,8 @@ impl Pass<'_> {
     }
 
     /// A rate limit stopped the pass. Nothing landed and nothing is the
-    /// athlete's to act on: our own budget's refusal is paged once per hold by
-    /// the cycle, so it logs at debug; a provider's 429 logs one warn.
+    /// athlete's to act on: our own budget's refusal is reported by the cycle,
+    /// hold by hold, so it logs at debug; a provider's 429 logs one warn.
     pub(super) fn held(&self, budget_held: bool, records_errored: u32) {
         SYNC_FAILURES.fetch_add(1, Ordering::Relaxed);
         if budget_held {

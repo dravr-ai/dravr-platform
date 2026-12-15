@@ -27,6 +27,11 @@
 //! hold raises is claimed once per window bucket in the same table
 //! ([`ProviderRateLimiter::claim_hold_alert`]): a conditional increment that
 //! lands for one caller only, whichever instance it runs on.
+//!
+//! A window shorter than an hour raises no alert of its own. Each of its spent
+//! buckets is counted once into its UTC day, and the count that brings the
+//! day's to an hour raises one ([`ProviderRateLimiter::claim_short_holds_alert`],
+//! carnet#2131).
 
 use std::time::Duration;
 
@@ -34,8 +39,8 @@ use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::AppResult;
 
 use super::{
-    bucket_bounds, budget_period, Holder, ProviderRateLimiter, BACKGROUND_SHARE_PERCENT,
-    PLATFORM_SCOPE,
+    bucket_bounds, budget_period, window_ms, Holder, ProviderRateLimiter, BACKGROUND_SHARE_PERCENT,
+    ONE_DAY, ONE_HOUR, PLATFORM_SCOPE,
 };
 
 /// The `counter_key` of the marker that a hold of the windows counted under
@@ -43,6 +48,20 @@ use super::{
 #[must_use]
 fn hold_alert_counter_key(holder_key: &str) -> String {
     format!("{holder_key}:hold_alerted")
+}
+
+/// The `counter_key` of the day's count of spent `window` buckets under
+/// `holder_key`: one row per UTC day and window length, so each length adds up
+/// on its own.
+#[must_use]
+fn short_holds_counter_key(holder_key: &str, window: Duration) -> String {
+    format!("{holder_key}:short_holds:{}s", window.as_secs())
+}
+
+/// How many `window` buckets add up to an hour: 4 of 15 minutes, 12 of 5.
+fn buckets_in_an_hour(window: Duration) -> i64 {
+    let buckets = ONE_HOUR.as_millis().div_ceil(window.as_millis().max(1));
+    i64::try_from(buckets).unwrap_or(i64::MAX)
 }
 
 /// A window whose background share is spent: every background request
@@ -136,6 +155,41 @@ impl ProviderRateLimiter {
             )
             .await
     }
+
+    /// Count `hold`, of a window shorter than an hour, among the spent
+    /// buckets of that length in its UTC day: the day's count for the one
+    /// caller, on any instance, that brings it to an hour, `None` for every
+    /// other.
+    ///
+    /// The bucket's own marker ([`Self::claim_hold_alert`]) lets one caller
+    /// count it, and the increment answers the count it left, so no two
+    /// callers read the same one. The day is the one the bucket started in,
+    /// whenever it is reported.
+    ///
+    /// # Errors
+    /// A database error when the marker or the count cannot be written.
+    pub(super) async fn claim_short_holds_alert(
+        &self,
+        hold: &BudgetHold,
+    ) -> AppResult<Option<i64>> {
+        if !self.claim_hold_alert(hold).await? {
+            return Ok(None);
+        }
+        let started_ms = hold.resets_at.epoch_millis() - window_ms(hold.window);
+        let started = Timestamp::from_epoch_millis(started_ms).unwrap_or(hold.resets_at);
+        let counted = self
+            .counters
+            .increment_counter(
+                PLATFORM_SCOPE,
+                PLATFORM_SCOPE,
+                &short_holds_counter_key(&hold.key, hold.window),
+                &budget_period(started, ONE_DAY),
+                1,
+            )
+            .await?
+            .value;
+        Ok((counted == buckets_in_an_hour(hold.window)).then_some(counted))
+    }
 }
 
 #[cfg(test)]
@@ -149,7 +203,7 @@ mod tests {
 
     use super::super::{
         api_key_counter_key, budget_counter_key, in_background, RequestBudget, FIFTEEN_MINUTES,
-        ONE_DAY,
+        FIVE_MINUTES,
     };
     use super::*;
 
@@ -383,6 +437,92 @@ mod tests {
             spent(&repos, &hold_alert_counter_key(&key), ONE_DAY).await,
             1,
             "bug: the alert marker holds more than one"
+        );
+    }
+
+    /// The hold of the `index`th `window` bucket of the UTC day `day`,
+    /// counted from 1970-01-01: read at a fixed time, so no test spans two
+    /// days by the clock.
+    fn hold_of(key: &str, window: Duration, day: i64, index: i64) -> BudgetHold {
+        let started_ms = day * window_ms(ONE_DAY) + index * window_ms(window);
+        let at = |ms| {
+            Timestamp::from_epoch_millis(ms)
+                .unwrap_or_else(|e| panic!("test setup: no such instant: {e}"))
+        };
+        BudgetHold {
+            provider: "wahoo".to_owned(),
+            key: key.to_owned(),
+            window,
+            period: budget_period(at(started_ms), window),
+            resets_at: at(started_ms + window_ms(window)),
+        }
+    }
+
+    /// carnet#2131: a day's spent short windows alert once, when they add up
+    /// to an hour: the fourth of 15 minutes, the twelfth of 5. A bucket
+    /// another instance counted already adds nothing, and each day and each
+    /// window length starts from none.
+    #[tokio::test]
+    async fn a_days_short_holds_alert_once_when_they_add_up_to_an_hour() {
+        let (repos, limiter) = limiter().await;
+        let other_instance = Arc::new(ProviderRateLimiter::new(
+            Arc::clone(&repos.usage_counters),
+            Arc::clone(&repos.provider_connections),
+        ));
+        let here = RequestBudget::new(limiter, "short-app".to_owned(), None);
+        let there = RequestBudget::new(other_instance, "short-app".to_owned(), None);
+        let key = budget_counter_key("wahoo", "short-app");
+
+        for (window, hour) in [(FIFTEEN_MINUTES, 4), (FIVE_MINUTES, 12)] {
+            for day in [20_000, 20_001] {
+                for index in 0..hour + 2 {
+                    let hold = hold_of(&key, window, day, index);
+                    let alerted = here
+                        .claim_short_holds_alert(&hold)
+                        .await
+                        .unwrap_or_else(|e| panic!("bug: the hold was not counted: {e}"));
+                    let expected = (index + 1 == hour).then_some(hour);
+                    assert_eq!(
+                        alerted,
+                        expected,
+                        "bug: wrong alert at hold {} of {window:?} on day {day}",
+                        index + 1
+                    );
+                    assert_eq!(
+                        there.claim_short_holds_alert(&hold).await.ok(),
+                        Some(None),
+                        "bug: a second instance counted hold {} of {window:?} again",
+                        index + 1
+                    );
+                }
+            }
+        }
+    }
+
+    /// carnet#2129: WHOOP allows an app 10,000 requests a day, so its
+    /// scheduled syncs may spend 2,500 of them. The number is written out
+    /// because it is WHOOP's, not ours.
+    #[tokio::test]
+    async fn a_whoop_day_gives_the_background_2500_requests() {
+        let (repos, limiter) = limiter().await;
+        let budget = RequestBudget::new(limiter, "whoop-app".to_owned(), None);
+        let key = budget_counter_key("whoop", "whoop-app");
+
+        spend(&repos, &key, ONE_DAY, 2_499).await;
+        assert!(
+            in_background(budget.admit("whoop")).await.is_ok(),
+            "bug: the 2,500th background request of a WHOOP day was refused"
+        );
+        assert!(
+            matches!(budget.background_hold("whoop").await, Ok(Some(_))),
+            "bug: 2,500 requests did not spend the background share of a WHOOP day"
+        );
+        assert_eq!(
+            in_background(budget.admit("whoop"))
+                .await
+                .map_err(|e| e.code),
+            Err(ErrorCode::ExternalRateLimited),
+            "bug: a WHOOP day admitted a 2,501st background request"
         );
     }
 }

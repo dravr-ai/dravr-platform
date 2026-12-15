@@ -1011,15 +1011,17 @@ impl CredentialStore for PierreSyncStorage {
 
 #[async_trait]
 impl UserConnectionStore for PierreSyncStorage {
+    /// Read by the scheduled cycle alone: a listing can claim a flagged grant's one visit a day.
     async fn list_connected_users(&self, provider: &str) -> EnformeResult<Vec<ConnectedUser>> {
-        let rows = self
+        let mut rows = self
             .fitness
             .sync_cursors
             .list_connected_provider_users(&sync_backend(provider))
             .await
             .map_err(|e| EnformeError::store(format!("Failed to list connected users: {e}")))?;
         let pushed = self.pushed_holders(provider).await?;
-        let rows = self.without_flagged_sessions(provider, rows).await;
+        rows.retain(|r| !pushed.contains(&(r.user_id.to_string(), r.tenant_id)));
+        let rows = self.without_flagged_connections(provider, rows).await;
 
         // dravr-enforme's ConnectedUser.user_id is `String` (leaf-dep API).
         // ConnectedUserRow.user_id is the UserId newtype, so we render to the
@@ -1028,7 +1030,6 @@ impl UserConnectionStore for PierreSyncStorage {
         // served the user.
         let roster: Vec<ConnectedUser> = rows
             .into_iter()
-            .filter(|r| !pushed.contains(&(r.user_id.to_string(), r.tenant_id)))
             .map(|r| ConnectedUser {
                 user_id: r.user_id.to_string(),
                 provider: provider.to_owned(),

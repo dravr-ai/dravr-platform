@@ -53,7 +53,7 @@ CHANGED_FILES=$(git diff --name-only "$BASE_REF" HEAD 2>/dev/null || echo "")
 # repo's table scripts/ci/branch-ci-proof.tiers). A compile tier whose work a CI job already
 # did, green, on a push run of a commit holding HEAD's exact tree skips here: the usual case
 # is a squash of a branch that merged current main and went green, which lands the branch's tree. Every tier it covers prints one line naming the
-# proof (sha, run, job) or why there is none; any doubt runs the tier as before. The cache
+# proof (sha, run, job) or why there is none; any doubt proves nothing. The cache
 # holds the API answers and one shared lookup budget for this run only.
 BRANCH_CI_PROOF_CACHE="$(mktemp -d)"
 export BRANCH_CI_PROOF_CACHE
@@ -505,64 +505,56 @@ require_build_warnings() {
     fi
 }
 
-# Tiers 1e and 1f decide where their compile runs (carnet#2064). Their compiles are children of
-# this script, where the remote-trigger guard never looks, so the gate applies the policy itself:
-# those compiles made passing gates take a median of 5-6 min on 2Q84 in late November, nearly all
-# of it while several sessions built at once, and Tier 1e was the gate's most frequent failure.
-# With no proof for HEAD's tree, a tier
-#   compiles here  when this Mac is idle by the policy's pressure (remote-trigger.sh busy): warm,
-#                  that costs seconds to a few minutes, against a cloud round trip of ~18 min;
-#                  also when no cloud path exists (the skill not checked out, an off switch, a
-#                  cloud session, no environment for the account) or under REMOTE_TRIGGER_LOCAL=1;
-#   defers         to branch CI when the Mac is busy and HEAD is a feature/* or claude/* branch:
-#                  that push's CI lints the whole workspace, and the squash onto main needs its
-#                  green tree anyway (.build/validation/branch-ci-proof.sh);
-#   fails fast     on any other branch while the Mac is busy, naming the cloud run that passes it.
-REMOTE_TRIGGER_SH="$PROJECT_ROOT/.claude/skills/remote-trigger/remote-trigger.sh"
-compile_here() { # prints why this machine compiles; returns 1, printing why not, when it should not
-    local why
+# Tiers 1e and 1f compile, and Rust compiles never run on a developer machine, however idle it is
+# (ChefFamille, 2026-12-11; carnet#2134). Their compiles are children of this script, where the
+# remote-trigger guard never looks, so the gate applies the rule itself, in the order of
+# .build/validation/satellite-pre-push-validate.sh. With no proof for HEAD's tree, a tier
+#   compiles       under REMOTE_TRIGGER_LOCAL=1, only when ChefFamille asked for a local compile, or
+#                  in a cloud session, by the test the remote-trigger skill's policy.sh uses;
+#   defers         to branch CI when HEAD is on a feature/* or claude/* branch: that push's CI lints
+#                  the whole workspace and checks the no-default profile. The marker then ends in
+#                  "deferred", and .build/hooks/pre-push admits it only for a push whose every
+#                  destination is a feature/* or claude/* branch, so it never carries a push to main;
+#   refuses        anywhere else, naming what passes it.
+# A push that gives neither tier anything to compile reaches none of this, and its marker is plain.
+DEFERRED=""
+compile_here() { # returns 0, printing why, when this run may compile
     if [[ "${REMOTE_TRIGGER_LOCAL:-}" == "1" ]]; then
         echo "REMOTE_TRIGGER_LOCAL=1"
         return 0
     fi
-    if [[ ! -f "$REMOTE_TRIGGER_SH" ]]; then
-        echo "the remote-trigger skill is not checked out (bash .build/ci/savoir.sh sync)"
+    if [[ "${CLAUDE_CODE_REMOTE:-}" == "true" || -n "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" ]]; then
+        echo "this is a cloud session"
         return 0
     fi
-    if ! why="$(bash "$REMOTE_TRIGGER_SH" available 2>&1)"; then
-        echo "no cloud path: ${why:-remote-trigger.sh available failed}"
-        return 0
-    fi
-    if ! why="$(bash "$REMOTE_TRIGGER_SH" busy 2>&1)"; then
-        echo "this machine is idle by the remote-trigger pressure thresholds"
-        return 0
-    fi
-    echo "this machine is busy: $why"
     return 1
 }
-defer_to_branch_ci() { # returns 0, printing why, when a busy Mac leaves this tier to the branch's CI
+defer_to_branch_ci() { # returns 0, printing why, when HEAD's branch has a CI that does this tier's work
     local branch
-    branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+    branch="$(git symbolic-ref --short -q HEAD || true)"
     case "$branch" in
         feature/*|claude/*)
-            echo "$branch's CI lints the whole workspace on this push, and the squash onto main needs that green tree"
+            echo "$branch's CI lints the whole workspace and checks the no-default profile on this push"
             return 0 ;;
     esac
     return 1
 }
-refuse_compile() { # $1 = tier, $2 = why not here; stops the gate with what passes it
+refuse_compile() { # $1 = tier, $2 = crates branch CI does not check for it; stops the gate with what passes it
     echo ""
-    echo "FAIL: Tier $1 does not compile here ($2), and nothing proves HEAD's tree yet."
+    echo "FAIL: Tier $1 would compile here, and nothing proves HEAD's tree."
     echo "  Any of these passes it:"
-    echo "    1. the cloud compile gate on exactly this tree (~18 min; commit first, an edit after the run drops it):"
+    echo "    1. branch CI, which needs no cloud environment: put this commit on a feature/* or claude/*"
+    echo "       branch (git switch -c claude/<topic>), re-run this gate there (it defers the tier) and"
+    echo "       push the branch; once its CI is green, land the same tree on main"
+    if [[ -n "${2:-}" ]]; then
+        echo "       not enough for$2, which branch CI does not check with features off: use 2"
+    fi
+    echo "    2. the cloud compile gate on exactly this tree (~18 min; commit first, an edit after the run drops it):"
     echo "         .claude/skills/remote-trigger/remote-trigger.sh prepare"
     echo "       then RemoteTrigger create with the body it prints. The run follows main until it holds"
     echo "       still (carnet#2114); on VERDICT: CLEAN, rebase onto the FINAL_BASE it reports and"
     echo "         .build/validation/remote-verdict.sh record <PATCH_SHA> compile-gate --base <FINAL_BASE>"
-    echo "    2. the same commit on a feature/* or claude/* branch: a busy Mac defers this tier to that"
-    echo "       branch's CI, and the squash onto main lands its green tree"
-    echo "    3. re-running the gate once the Mac is idle again"
-    echo "  Only when ChefFamille asked for a local compile: REMOTE_TRIGGER_LOCAL=1 ./scripts/ci/pre-push-validate.sh"
+    echo "    3. only when ChefFamille asked for a local compile: REMOTE_TRIGGER_LOCAL=1 ./scripts/ci/pre-push-validate.sh"
     exit 1
 }
 
@@ -574,8 +566,9 @@ refuse_compile() { # $1 = tier, $2 = why not here; stops the gate with what pass
 # the server's test targets, so the lint fails 10+ minutes later in CI's
 # full-workspace job (recurrences b2bd18741 on 08-28, the large_futures case
 # on 08-30 — carnet#153). This stays inside the heavy-compilation-lives-in-CI
-# rule by compiling exactly the test targets this push touched and nothing
-# else: a push touching none pays zero. Most suites are modules of the one
+# rule by asking for exactly the test targets this push touched and nothing
+# else, and by compiling them only where compile_here allows it: a push
+# touching none pays zero. Most suites are modules of the one
 # `it` binary, so a change to any of them, or to common.rs or helpers/, lints
 # `--test it` once; a top-level suite (one that writes the environment) lints
 # its own binary.
@@ -595,9 +588,9 @@ if [[ "$HAS_RUST_SRC_CHANGES" == "true" || -n "$(git diff --name-only --diff-fil
     CHANGED_SERVER_TESTS="$(git diff --name-only --diff-filter=AMR "$BASE_REF"...HEAD -- 'crates/pierre-server/tests' 2>/dev/null \
         | "$PROJECT_ROOT/scripts/ci/server-suites.sh" changed-targets --edited-only)"
     # A cloud compile-gate run (the remote-trigger skill) that returned CLEAN for the whole workspace
-    # on exactly HEAD's tree has already linted every one of these targets, so the local
-    # compile would repeat it. Only an exact tree match counts; anything else still needs the
-    # compile, where compile_here and defer_to_branch_ci decide.
+    # on exactly HEAD's tree has already linted every one of these targets, so a compile
+    # would repeat it. Only an exact tree match counts; with no proof, compile_here,
+    # defer_to_branch_ci and refuse_compile decide.
     # A branch CI run whose full-workspace clippy step passed on HEAD's tree is the other
     # proof: it linted every target this would.
     if [[ -n "$CHANGED_SERVER_TESTS" ]]; then
@@ -612,10 +605,11 @@ if [[ "$HAS_RUST_SRC_CHANGES" == "true" || -n "$(git diff --name-only --diff-fil
         echo ""
     elif [[ -n "$CHANGED_SERVER_TESTS" ]] && ! WHY_HERE="$(compile_here)"; then
         if WHY_DEFER="$(defer_to_branch_ci)"; then
-            echo "  deferred ($WHY_HERE): $WHY_DEFER"
+            echo "  deferred: $WHY_DEFER"
             echo ""
+            DEFERRED=" deferred"
         else
-            refuse_compile 1e "$WHY_HERE"
+            refuse_compile 1e
         fi
     elif [[ -n "$CHANGED_SERVER_TESTS" ]]; then
         echo "  compiles here: $WHY_HERE"
@@ -702,7 +696,7 @@ if [[ "$HAS_RUST_SRC_CHANGES" == "true" ]]; then
     # realistic trigger case), 5.7s with nothing changed, and 1m57s when
     # pierre_mcp_server's zero-feature unit has to build from cold. The cold
     # cost is paid once per checkout and is shared with the leaf-crate probes
-    # above, so a checkout that has run Tier 1f at all pays seconds here.
+    # above. A push that only defers or refuses the tier pays none of it.
     if git diff "$BASE_REF" HEAD -- 'crates/*/src/lib.rs' 2>/dev/null \
         | grep -qE '^[+-][[:space:]]*#\[cfg\(feature'; then
         TIER1F_CRATES="$TIER1F_CRATES pierre_mcp_server"
@@ -723,8 +717,8 @@ if [[ "$HAS_RUST_SRC_CHANGES" == "true" ]]; then
             echo "  cloud compile gate: $TIER1F_COVERED"
             if branch_ci_proof 1f; then TIER1F_PROVEN=true; fi
         fi
-        # Every crate branch CI's no-default unit covers is skipped below; what is left goes where
-        # compile_here and defer_to_branch_ci decide.
+        # Every crate a green no-default job on this tree covers is skipped below; compile_here,
+        # defer_to_branch_ci and refuse_compile decide for what is left.
         TIER1F_LEFT=""
         for c in $TIER1F_CRATES; do
             if [[ "$TIER1F_PROVEN" == "true" ]] \
@@ -736,11 +730,23 @@ if [[ "$HAS_RUST_SRC_CHANGES" == "true" ]]; then
             TIER1F_LEFT="$TIER1F_LEFT $c"
         done
         if [[ -n "$TIER1F_LEFT" ]] && ! WHY_HERE="$(compile_here)"; then
+            # Branch CI settles a crate only when its no-default job compiles it. The rest can
+            # still go to a branch, but only the cloud compile gate proves them for main.
+            TIER1F_CLOUD_ONLY=""
+            for c in $TIER1F_LEFT; do
+                # pierre_mcp_server is the crate that job checks.
+                [[ "$c" == "pierre_mcp_server" ]] && continue
+                if ! UNIT="$("$PROJECT_ROOT/scripts/ci/no-default-unit.sh" "$c" 2>&1)"; then
+                    echo "  $c needs the cloud compile gate before main: $UNIT"
+                    TIER1F_CLOUD_ONLY="$TIER1F_CLOUD_ONLY $c"
+                fi
+            done
             if WHY_DEFER="$(defer_to_branch_ci)"; then
-                echo "  deferred ($WHY_HERE): $WHY_DEFER"
+                echo "  deferred: $WHY_DEFER"
+                DEFERRED=" deferred"
                 TIER1F_LEFT=""
             else
-                refuse_compile 1f "$WHY_HERE"
+                refuse_compile 1f "$TIER1F_CLOUD_ONLY"
             fi
         fi
         [[ -z "$TIER1F_LEFT" ]] || { echo "  compiles here: $WHY_HERE"; require_build_warnings; }
@@ -1358,7 +1364,9 @@ END_TIME=$(date +%s)
 DURATION=$((END_TIME - START_TIME))
 
 CURRENT_COMMIT=$(git rev-parse HEAD)
-echo "$END_TIME $CURRENT_COMMIT" > "$MARKER_FILE"
+# "<unix time> <HEAD sha>", plus " deferred" when Tier 1e or 1f was left to the branch's CI:
+# .build/hooks/pre-push reads the three words.
+echo "$END_TIME $CURRENT_COMMIT$DEFERRED" > "$MARKER_FILE"
 
 echo "==========================================="
 echo "Local pre-push validation passed"
@@ -1366,11 +1374,15 @@ echo "==========================================="
 echo ""
 echo "Duration: ${DURATION}s (~$((DURATION / 60))m $((DURATION % 60))s)"
 echo "Marker:   .git/validation-passed (valid for ${VALIDATION_TTL_MINUTES} minutes)"
+if [[ -n "$DEFERRED" ]]; then
+    echo "          deferred: it admits a push to feature/* or claude/* branches only, never main"
+fi
 echo ""
 echo "Local validation covers fmt + architecture + secrets + vendor-readonly. Its two"
-echo "compile tiers (1e changed server-test clippy, 1f --no-default-features probe) pass"
-echo "on a cloud compile-gate CLEAN or branch CI for this tree, and compile here only"
-echo "when no cloud path exists. The heavy gates run in CI on every push."
+echo "compile tiers (1e changed server-test clippy, 1f --no-default-features probe) never"
+echo "compile on a developer machine: a cloud compile-gate CLEAN or green branch CI for this"
+echo "tree passes them, and a feature/* or claude/* branch defers them to its CI. The heavy"
+echo "gates run in CI on every push."
 echo ""
 
 # ============================================================================
@@ -1420,8 +1432,13 @@ if [[ "$HAS_RUST_CHANGES" == "true" ]]; then
         echo ""
     fi
 fi
-echo "You can now push:"
-echo "  git push"
+if [[ -n "$DEFERRED" ]]; then
+    echo "You can now push this branch, and land its tree on main once its CI is green:"
+    echo "  git push origin $(git symbolic-ref --short HEAD)"
+else
+    echo "You can now push:"
+    echo "  git push"
+fi
 echo ""
 echo "AFTER PUSHING — REQUIRED:"
 echo "  Monitor CI until green. The Agent does NOT consider work complete until the"

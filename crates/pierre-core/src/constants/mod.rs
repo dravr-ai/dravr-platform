@@ -366,8 +366,12 @@ pub mod rate_limits {
     /// Activity files a Garmin Connect Developer Program client may fetch per
     /// minute at the Starter tier.
     pub const GARMIN_ACTIVITY_FILES_PER_MINUTE: u32 = 50;
-    /// WHOOP default daily rate limit
-    pub const WHOOP_DEFAULT_DAILY_RATE_LIMIT: u32 = 1000;
+    /// WHOOP's request budget per day, per client: "10,000 requests per day"
+    /// (developer.whoop.com/docs/developing/rate-limiting, read 2026-12-15).
+    ///
+    /// The same page allows "100 requests per minute", which is not counted
+    /// here: WHOOP's own 429 enforces it.
+    pub const WHOOP_DEFAULT_DAILY_RATE_LIMIT: u32 = 10_000;
     /// Terra default daily rate limit
     pub const TERRA_DEFAULT_DAILY_RATE_LIMIT: u32 = 1000;
     /// Wahoo's production budget per 5-minute window, per app (Wahoo Cloud

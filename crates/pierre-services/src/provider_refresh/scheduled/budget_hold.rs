@@ -1,4 +1,4 @@
-// ABOUTME: Stands a scheduled pass down while its budget's background share is spent, and pages that hold once
+// ABOUTME: Stands a scheduled pass down while its budget's background share is spent, and pages a hold of an hour once
 // ABOUTME: Decides what a pass amounted to: landed, held by a budget, failed in a data type, or ended on an error
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -31,8 +31,13 @@
 //! Each hold of a window an hour long or more pages once, whichever instance
 //! sees it first: one ERROR line ([`HOLD_ALERT`]), which the server's error
 //! notification layer posts to the errors channel, claimed with a marker in
-//! `usage_counters` ([`RequestBudget::claim_hold_alert`]). A shorter window
-//! lifts within a poll or two and is logged at info.
+//! `usage_counters` ([`RequestBudget::claim_hold_alert`]).
+//!
+//! A shorter window lifts within a poll or two, so one such hold is logged at
+//! info. A short window spent again and again starves wellness all the same,
+//! so each is counted once into its budget's UTC day, and the one that brings
+//! the day's to an hour pages, once that day
+//! ([`RequestBudget::claim_short_holds_alert`], carnet#2131).
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -46,12 +51,13 @@ use tracing::{error, info, warn};
 
 use crate::sync_failure_notice::sync_pass_landed;
 
-/// The stable start of the one ERROR line a spent hold raises: what an alert
-/// or a log query counts on.
+/// The stable start of every ERROR line a hold raises, of a long window or of
+/// a day's short ones: what an alert or a log query counts on.
 const HOLD_ALERT: &str = "Scheduled sync held";
 
-/// The shortest spent window a hold pages for: a shorter one lifts within a
-/// poll or two, before an athlete's wellness is noticeably late.
+/// The shortest spent window that pages on its own: a shorter one lifts within
+/// a poll or two, before an athlete's wellness is noticeably late, and pages
+/// only once its budget's short holds of the day add up to an hour.
 const PAGED_HOLD_MIN_WINDOW: Duration = ONE_HOUR;
 
 /// What one athlete's scheduled pass amounted to.
@@ -65,11 +71,10 @@ pub(super) enum PassOutcome {
     /// were, and a later pass reads from them.
     Held,
     /// A data type failed and the sync logged why: nothing is stamped, and
-    /// nobody is told. The result does not carry what failed, and much of
-    /// what the sync folds into it (expired credentials, a provider's rate
-    /// limit, a budget refusal) is never the athlete's to be told of
-    /// (`health_sync_failure_is_told`): a guess would tell them of the
-    /// platform's own quota. A session-read pass is the one
+    /// nobody is told. The result does not carry what failed, and what the
+    /// sync folds into it includes expired credentials, which are never this
+    /// notice's to tell (`health_sync_failure_is_told`): a guess could tell
+    /// the athlete twice of one disconnect. A session-read pass is the one
     /// exception to the stamp: its stamp paces its six-hourly visit, so a
     /// failing session is not read on every poll.
     Failed,
@@ -90,10 +95,10 @@ pub(super) fn may_be_held(synced: &EnformeResult<SyncResult>) -> bool {
 /// budget read as held once it ended.
 ///
 /// A result that did not land is a failure, whatever its status says: the
-/// sync reports a data type it could not read in `records_errored` and
-/// carries on with the next. dravr-enforme 0.25 returns a pass its budget
-/// refused as such a result; dravr-enforme 0.26 returns
-/// [`EnformeError::RateLimited`] instead, and both read as held.
+/// sync counts a data type it could not fetch or store in `records_errored`
+/// and carries on with the next. A refused request ends the pass on
+/// [`EnformeError::RateLimited`], which is held whether the budget or the
+/// provider refused it.
 pub(super) fn pass_outcome(synced: &EnformeResult<SyncResult>, budget_held: bool) -> PassOutcome {
     match synced {
         Ok(result) if sync_pass_landed(result) => PassOutcome::Landed,
@@ -155,9 +160,12 @@ impl HeldPasses {
         self.visited.extend(budget.cloned());
     }
 
-    /// Report every hold this cycle met for `provider`: the first sighting of
-    /// a spent window an hour long or more, across every instance, as the one
-    /// ERROR line that pages; every other at info.
+    /// Report every hold this cycle met for `provider`, as an ERROR line that
+    /// pages or at info.
+    ///
+    /// What pages, once across every instance: the first sighting of a spent
+    /// window an hour long or more, and the short window that brings its
+    /// budget's spent ones of the day to an hour.
     ///
     /// A hold counts every athlete it holds now, those whose pass ran before
     /// the window was spent included: each visited athlete's budget is read
@@ -182,8 +190,14 @@ impl HeldPasses {
     }
 }
 
-/// Report one hold: paged once per spent window, logged at info otherwise.
+/// Report one hold: one of an hour or more is paged once per spent window and
+/// logged at info otherwise, a shorter one is counted into its day
+/// ([`report_short_hold`]).
 async fn report_hold(provider: &str, held: Held) {
+    if held.hold.window < PAGED_HOLD_MIN_WINDOW {
+        report_short_hold(provider, &held).await;
+        return;
+    }
     let Held {
         hold,
         budget,
@@ -191,10 +205,6 @@ async fn report_hold(provider: &str, held: Held) {
     } = held;
     let key = hold.key.as_str();
     let until = hold.resets_at;
-    if hold.window < PAGED_HOLD_MIN_WINDOW {
-        info!(provider, budget = key, held_athletes = athletes, held_until = %until, "Scheduled sync held by a short window of its request budget; it lifts within a poll or two");
-        return;
-    }
     let first = budget.claim_hold_alert(&hold).await.unwrap_or_else(|e| {
         // Paging twice beats a hold nobody hears of.
         warn!(provider, budget = key, error = %e, "Could not record the request budget hold's alert; paging it anyway");
@@ -214,6 +224,37 @@ async fn report_hold(provider: &str, held: Held) {
         held_until = %until,
         window_secs = hold.window.as_secs(),
         "{HOLD_ALERT}: {provider} {key} until {until}: the background share ({BACKGROUND_SHARE_PERCENT}%) of the request budget is spent, so the scheduled wellness sync is held (athletes held: {athletes}); their sync cursors are kept, and the first pass after the reset catches up"
+    );
+}
+
+/// Report one hold of a window shorter than an hour: at info, or as the
+/// day's one ERROR line when it brings its budget's short holds to an hour.
+async fn report_short_hold(provider: &str, held: &Held) {
+    let Held {
+        hold,
+        budget,
+        athletes,
+    } = held;
+    let key = hold.key.as_str();
+    let until = hold.resets_at;
+    let hour_spent = budget.claim_short_holds_alert(hold).await.unwrap_or_else(|e| {
+        warn!(provider, budget = key, error = %e, "Could not count a short hold of the request budget; it adds nothing to the day's");
+        None
+    });
+    let Some(windows) = hour_spent else {
+        info!(provider, budget = key, held_athletes = athletes, held_until = %until, "Scheduled sync held by a short window of its request budget; it lifts within a poll or two");
+        return;
+    };
+    let minutes = hold.window.as_secs() / 60;
+    // The provider and the budget come first, as in `report_hold`.
+    error!(
+        provider,
+        budget = key,
+        held_athletes = athletes,
+        held_until = %until,
+        window_secs = hold.window.as_secs(),
+        spent_windows = windows,
+        "{HOLD_ALERT}: {provider} {key} until {until}: the background share ({BACKGROUND_SHARE_PERCENT}%) of {windows} of its {minutes}-minute windows was spent today (UTC), an hour in all, so the scheduled wellness sync keeps being held (athletes held: {athletes}); their sync cursors are kept, and the first pass after each reset catches up"
     );
 }
 
@@ -256,7 +297,8 @@ mod tests {
     };
     use pierre_database::RepositoryRegistry;
     use pierre_providers::request_budget::{
-        budget_counter_key, budget_period, ProviderRateLimiter, ONE_DAY, PLATFORM_SCOPE,
+        budget_counter_key, budget_period, ProviderRateLimiter, FIFTEEN_MINUTES, ONE_DAY,
+        PLATFORM_SCOPE,
     };
     use pierre_test_support::db::create_test_db;
     use pierre_test_support::log_capture::capture_events;
@@ -285,10 +327,10 @@ mod tests {
         }
     }
 
-    /// carnet#2112: dravr-enforme 0.25 ends a pass its budget refused as
-    /// `Ok` with a failed status. That pass used to read as landed, stamping
-    /// `last_sync` so the athlete's wellness read as fresh. It is held when
-    /// the budget reads as held, a failure otherwise, and never landed.
+    /// carnet#2112: a pass that ends `Ok` with a failed status or a data type
+    /// in error is held when the budget reads as held, a failure otherwise,
+    /// and never landed: landing it would stamp `last_sync`, and the
+    /// athlete's wellness would read as fresh.
     #[test]
     fn a_failed_result_never_lands() {
         let failed = Ok(sync_result(SyncStatus::Failed, 3));
@@ -321,8 +363,8 @@ mod tests {
         );
     }
 
-    /// A later dravr-enforme returns the budget's refusal as an error: held,
-    /// never reported to the athlete. Any other error is reported as before.
+    /// dravr-enforme returns a refused request as an error: held, never
+    /// reported to the athlete. Any other error is reported.
     #[test]
     fn a_rate_limited_error_is_held_and_any_other_is_reported() {
         let limited: EnformeResult<SyncResult> = Err(EnformeError::RateLimited {
@@ -516,6 +558,87 @@ mod tests {
         );
     }
 
+    /// Report the hold of the `index`th 15-minute bucket of one fixed UTC day
+    /// for `budget`, counted under `key`, as a cycle that met it does.
+    async fn report_quarter_hour(budget: &RequestBudget, key: &str, index: i64) {
+        const DAY_START_MS: i64 = 20_000 * 86_400_000;
+        let at = |quarter: i64| Timestamp::from_epoch_millis(DAY_START_MS + quarter * 900_000);
+        let hold = BudgetHold {
+            provider: "intervals_icu".to_owned(),
+            key: key.to_owned(),
+            window: FIFTEEN_MINUTES,
+            period: budget_period(at(index).unwrap(), FIFTEEN_MINUTES),
+            resets_at: at(index + 1).unwrap(),
+        };
+        let sighting = Held {
+            hold,
+            budget: budget.clone(),
+            athletes: 3,
+        };
+        report_hold("intervals_icu", sighting).await;
+    }
+
+    /// carnet#2131: a 15-minute window spent over and over held the sync all
+    /// day at info, so nobody was told. Three spent in a day page nothing,
+    /// however often and by whichever instance each is met; the fourth pages
+    /// once, saying how many and of what length, and no later one pages.
+    #[tokio::test]
+    async fn short_holds_page_once_when_the_day_adds_up_to_an_hour() {
+        let db = create_test_db().await.unwrap();
+        let repos = Arc::clone(db.repositories());
+        let instance = || {
+            let limiter = Arc::new(ProviderRateLimiter::new(
+                Arc::clone(&repos.usage_counters),
+                Arc::clone(&repos.provider_connections),
+            ));
+            RequestBudget::new(limiter, "271".to_owned(), None)
+        };
+        let (here, there) = (instance(), instance());
+        let key = budget_counter_key("intervals_icu", "271");
+
+        let (log, guard) = capture_events();
+        let pages = || -> Vec<String> {
+            log.events()
+                .iter()
+                .filter(|event| event.level == Level::ERROR)
+                .map(|event| event.message().unwrap_or_default().to_owned())
+                .collect()
+        };
+        for index in 0..3 {
+            report_quarter_hour(&here, &key, index).await;
+            report_quarter_hour(&here, &key, index).await;
+            report_quarter_hour(&there, &key, index).await;
+        }
+        assert_eq!(
+            pages(),
+            Vec::<String>::new(),
+            "bug: 45 minutes of short holds paged"
+        );
+        report_quarter_hour(&there, &key, 3).await;
+        report_quarter_hour(&here, &key, 3).await;
+        report_quarter_hour(&here, &key, 4).await;
+        drop(guard);
+
+        let pages = pages();
+        assert_eq!(
+            pages.len(),
+            1,
+            "bug: an hour of short holds must page exactly once: {pages:?}"
+        );
+        assert!(
+            pages[0].starts_with(&format!("{HOLD_ALERT}: intervals_icu {key} ")),
+            "bug: the page does not start with the provider and the budget: {}",
+            pages[0]
+        );
+        for fact in ["4 of its 15-minute windows", "today", "athletes held: 3"] {
+            assert!(
+                pages[0].contains(fact),
+                "bug: the page does not say {fact}: {}",
+                pages[0]
+            );
+        }
+    }
+
     /// The background share of a WHOOP app's day.
     fn whoop_background_day() -> i64 {
         i64::from(rate_limits::WHOOP_DEFAULT_DAILY_RATE_LIMIT * BACKGROUND_SHARE_PERCENT / 100)
@@ -620,11 +743,9 @@ mod tests {
         }
     }
 
-    /// carnet#2112, the regression itself: the day is spent during an
-    /// athlete's pass, so dravr-enforme 0.25 ends it `Ok` with a failed
-    /// status. The pass used to land, stamping `last_sync` so the athlete's
-    /// wellness read as fresh. It is held now: nothing stamped, and the hold
-    /// pages once, counting the athlete whose pass ran before it too.
+    /// carnet#2112: the day is spent during an athlete's pass, which the
+    /// refusal ends. The pass is held, not landed: nothing is stamped, and
+    /// the hold pages once, counting the athlete whose pass ran before it too.
     #[tokio::test]
     async fn a_pass_its_budget_refuses_mid_way_is_held_not_landed() {
         const APP: &str = "whoop-mid-pass-app";

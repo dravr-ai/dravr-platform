@@ -199,6 +199,18 @@ impl RequestBudget {
         self.limiter.claim_hold_alert(hold).await
     }
 
+    /// Count `hold`, of a window shorter than an hour, once among its UTC
+    /// day's, across every instance.
+    ///
+    /// Answers how many such windows were spent that day to the one caller
+    /// whose count brings them to an hour, and `None` to every other.
+    ///
+    /// # Errors
+    /// A database error when the hold cannot be counted.
+    pub async fn claim_short_holds_alert(&self, hold: &BudgetHold) -> AppResult<Option<i64>> {
+        self.limiter.claim_short_holds_alert(hold).await
+    }
+
     /// The calls a day one athlete's detail walk at `provider` may make
     /// under this budget's holder, as the limiter sizes the walk's window:
     /// [`DETAIL_WALK_DAILY_CALLS`](super::DETAIL_WALK_DAILY_CALLS), held to

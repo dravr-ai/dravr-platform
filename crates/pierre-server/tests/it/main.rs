@@ -492,6 +492,7 @@ mod headless_stream_canary_test;
 mod headless_tool_rounds_test;
 mod health_merge_integration_test;
 mod health_records_test;
+mod health_roster_flagged_test;
 mod health_soft_delete_test;
 mod health_sync_connected_users_test;
 mod health_sync_tools_integration_test;

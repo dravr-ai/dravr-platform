@@ -16,8 +16,8 @@
 # script that carries its own coverage; what is under test here is which tiers
 # the classification selects, not what those scripts do.
 set -euo pipefail
-# The compile tiers read these from the developer's shell; each case sets the one it tests.
-unset REMOTE_TRIGGER_LOCAL REMOTE_TRIGGER
+# The gate reads these from the caller's shell; each case sets the one it tests.
+unset REMOTE_TRIGGER_LOCAL REMOTE_TRIGGER CLAUDE_CODE_REMOTE CLAUDE_CODE_REMOTE_SESSION_ID
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UNDER_TEST="${UNDER_TEST:-$SCRIPT_DIR/pre-push-validate.sh}"
@@ -26,6 +26,8 @@ ROOT="$(mktemp -d)"
 trap 'rm -rf "$ROOT"' EXIT
 OUT="$ROOT/validator.out"
 LAST_EXIT=0
+# Every cargo command the gate runs, as the stub cargo logs it (see make_repo).
+export CARGO_LOG="$ROOT/cargo.log"
 
 failures=0
 pass() { echo "  ✅ $1"; }
@@ -63,8 +65,6 @@ make_repo() {
   git -C "$dir" init -q
   git -C "$dir" config user.email test@example.com
   git -C "$dir" config user.name test
-  # Tier 0 runs `cargo fmt --all -- --check` on any Rust diff, so the fixture is
-  # a well-formed one-crate package whose source is already rustfmt-clean.
   printf '[package]\nname = "probe"\nversion = "0.0.0"\nedition = "2021"\n' >"$dir/Cargo.toml"
   printf 'pub fn probe() {}\n' >"$dir/src/lib.rs"
   local stub
@@ -104,6 +104,12 @@ make_repo() {
   printf '{"scripts":{"typecheck:packages":"true","test:packages":"true"}}\n' >"$dir/package.json"
   printf '#!/bin/sh\nexit 0\n' >"$dir/.stubbin/bun"
   chmod +x "$dir/.stubbin/bun"
+  # No case compiles: cargo is a stub that logs its arguments outside the fixture and
+  # succeeds, so a compile is proven by its logged command and its absence by an empty log.
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cargo 1.97.0"; exit 0; }\necho "$*" >>"$CARGO_LOG"\n' \
+    >"$dir/.stubbin/cargo"
+  chmod +x "$dir/.stubbin/cargo"
   git -C "$dir" add -A
   git -C "$dir" commit -qm base
   printf '%s\n' "$dir"
@@ -112,16 +118,21 @@ make_repo() {
 # Applies one changed file as HEAD and runs the validator in that repo.
 # $1 = repo dir, $2 = path inside it, $3 = file contents.
 run_change() {
-  local dir="$1" path="$2" body="$3" code=0
+  local dir="$1" path="$2" body="$3"
   require_fixture "$dir"
   mkdir -p "$dir/$(dirname "$path")"
   printf '%s\n' "$body" >"$dir/$path"
   git -C "$dir" add -A
   git -C "$dir" commit -qm "change $path"
-  # A remote session's markers would turn Tier 1q into its deferral, so every
-  # case runs as a local one unless it sets them itself.
-  ( cd "$dir" && env -u CLAUDE_CODE_REMOTE -u CLAUDE_CODE_REMOTE_SESSION_ID \
-      PATH="$dir/.stubbin:$PATH" "$UNDER_TEST" ) >"$OUT" 2>&1 || code=$?
+  run_gate "$dir"
+}
+
+# Runs the validator on the repo's HEAD as it stands. $1 = repo dir.
+run_gate() {
+  local code=0
+  require_fixture "$1"
+  : >"$CARGO_LOG"
+  ( cd "$1" && PATH="$1/.stubbin:$PATH" "$UNDER_TEST" ) >"$OUT" 2>&1 || code=$?
   LAST_EXIT="$code"
 }
 
@@ -145,6 +156,49 @@ expect_exit() { # $1 = label, $2 = expected exit code
   if [ "$LAST_EXIT" = "$2" ]; then pass "$1"; else
     fail "$1 (exit $LAST_EXIT, expected $2)"
     dump
+  fi
+}
+
+expect_compiled() { # $1 = label, $2 = the cargo command the gate must have run
+  if grep -qF -- "$2" "$CARGO_LOG"; then pass "$1"; else
+    fail "$1 (cargo never ran: $2)"
+    dump
+  fi
+}
+
+expect_no_compile() { # $1 = label; only clippy and check compile, fmt does not
+  if grep -qE '^(clippy|check|build|test)( |$)' "$CARGO_LOG"; then
+    fail "$1 (cargo ran: $(cat "$CARGO_LOG"))"
+    dump
+  else pass "$1"; fi
+}
+
+expect_marker() { # $1 = label, $2 = repo dir, $3 = plain | deferred | none
+  local marker="$2/.git/validation-passed" line="" want
+  require_fixture "$2"
+  [ ! -f "$marker" ] || line="$(cat "$marker")"
+  want="^[0-9]+ $(git -C "$2" rev-parse HEAD)$"
+  case "$3" in
+    none) want='^$' ;;
+    deferred) want="${want%$} deferred$" ;;
+  esac
+  if [[ "$line" =~ $want ]]; then pass "$1"; else
+    fail "$1 (marker is '$line', expected $3)"
+    dump
+  fi
+}
+
+# What the push hook says of the marker the gate just wrote.
+# $1 = label, $2 = repo dir, $3 = destination ref, $4 = expected exit, $5 = literal it must print
+expect_hook() {
+  local sha code=0 said
+  require_fixture "$2"
+  sha="$(git -C "$2" rev-parse HEAD)"
+  said="$(cd "$2" && printf 'refs/heads/probe %s %s %040d\n' "$sha" "$3" 0 \
+    | PATH="$2/.stubbin:$PATH" bash "$SCRIPT_DIR/../../.build/hooks/pre-push" 2>&1)" || code=$?
+  if [ "$code" = "$4" ] && grep -qF -- "$5" <<<"$said"; then pass "$1"; else
+    fail "$1 (exit $code, expected $4 and: $5)"
+    sed 's/^/      /' <<<"$said"
   fi
 }
 
@@ -368,158 +422,176 @@ LAST_EXIT="$code"
 expect_contains "a remote session names the lane that checks instead" "runs this check on the push"
 expect_exit "a remote session does not fail on the missing tool" 0
 
-# 18. Tier 1e trusts a cloud clippy verdict only for HEAD's exact tree. With no
-#     record it compiles locally. The fixture has no pierre_mcp_server, so the
-#     local compile fails, and that failure is the proof it ran. With a workspace
-#     CLEAN pinned to HEAD's tree, it skips the compile and passes.
-echo "  case 18: changed server test, with and without a cloud verdict"
-dir="$(make_repo)"
-cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
-git -C "$dir" add -A
-git -C "$dir" commit -qm "verdict script"
-run_change "$dir" crates/pierre-server/tests/it/probe.rs "#[test] fn probe() {}"
-# The compile line prints only past the cargo-version check, which a fixture with
-# no rust-toolchain.toml may stop at. Either way the tier ran its local path.
-expect_contains "no verdict runs the tier" "Tier 1e: Changed server-test clippy"
-expect_contains "no skill checked out compiles here, saying why" "compiles here: the remote-trigger skill is not checked out"
-expect_absent "no verdict skips nothing" "skipped: cloud compile-gate CLEAN"
-expect_exit "the local compile's failure fails the push" 1
-dir="$(make_repo)"
-cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
-require_fixture "$dir"
-mkdir -p "$dir/crates/pierre-server/tests/it"
-printf '#[test] fn probe() {}\n' >"$dir/crates/pierre-server/tests/it/probe.rs"
-git -C "$dir" add -A
-git -C "$dir" commit -qm "change server test"
-printf 'verdict=CLEAN\nscope=compile-gate\nfeatures=--all-features\ntree=%s\n' "$(git -C "$dir" rev-parse 'HEAD^{tree}')" \
-  >"$(git -C "$dir" rev-parse --absolute-git-dir)/remote-verdict"
-code=0
-( cd "$dir" && env -u CLAUDE_CODE_REMOTE -u CLAUDE_CODE_REMOTE_SESSION_ID \
-    PATH="$dir/.stubbin:$PATH" "$UNDER_TEST" ) >"$OUT" 2>&1 || code=$?
-LAST_EXIT="$code"
-expect_contains "a CLEAN for HEAD's tree skips the local compile" "skipped: cloud compile-gate CLEAN covers HEAD's tree"
-expect_absent "a covered push compiles nothing" "  cargo clippy -p pierre_mcp_server --test"
+# A fixture whose compile tiers can be proven: the real verdict script, on branch $1. The
+# remote-trigger skill is there and answers that a cloud run can be sent and that the machine is
+# idle, so a gate that asks it anything compiles, and leaves a trace in $ROOT/skill.log.
+compile_repo() {
+  local dir
+  dir="$(make_repo)"
+  cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
+  mkdir -p "$dir/.claude/skills/remote-trigger"
+  printf '#!/bin/sh\necho "$1" >>"%s"\n[ "$1" = available ]\n' "$ROOT/skill.log" \
+    >"$dir/.claude/skills/remote-trigger/remote-trigger.sh"
+  # The push hook reads the marker only in a repo that carries the gate at this path.
+  printf '#!/bin/sh\nexit 0\n' >"$dir/scripts/ci/pre-push-validate.sh"
+  git -C "$dir" add -A
+  git -C "$dir" commit -qm "verdict script and the remote-trigger skill"
+  git -C "$dir" checkout -qB "$1"
+  printf '%s\n' "$dir"
+}
+record_clean() { # $1 = repo dir: a compile-gate CLEAN for HEAD's tree
+  require_fixture "$1"
+  printf 'verdict=CLEAN\nscope=compile-gate\nfeatures=--all-features\ntree=%s\n' \
+    "$(git -C "$1" rev-parse 'HEAD^{tree}')" >"$(git -C "$1" rev-parse --absolute-git-dir)/remote-verdict"
+}
+SERVER_TEST=crates/pierre-server/tests/it/probe.rs
+SERVER_CLIPPY="clippy -p pierre_mcp_server --test it --all-features"
+PROBE_SRC=crates/pierre-auth/src/lib.rs
+PROBE_CHECK="check -p pierre-auth --no-default-features"
+: >"$ROOT/skill.log"
+
+# 18. A proof for HEAD's exact tree skips Tier 1e, and its marker is plain.
+echo "  case 18: changed server test, proven"
+dir="$(compile_repo main)"
+run_change "$dir" "$SERVER_TEST" "#[test] fn probe() {}"
+record_clean "$dir"
+run_gate "$dir"
+expect_contains "a CLEAN for HEAD's tree skips the compile" "skipped: cloud compile-gate CLEAN covers HEAD's tree"
+expect_no_compile "a covered push compiles nothing"
 expect_absent "a covered push gets no clippy advice" "NOT COVERED HERE — clippy"
 expect_exit "a covered push passes" 0
+expect_marker "a covered push is not deferred" "$dir" plain
 # No cloud verdict, but branch CI linted the workspace on this tree: the other proof.
-dir="$(make_repo)"
-cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
-git -C "$dir" add -A
-git -C "$dir" commit -qm "verdict script"
+dir="$(compile_repo main)"
 export FIXTURE_PROVEN="1e"
-run_change "$dir" crates/pierre-server/tests/it/probe.rs "#[test] fn probe() {}"
+run_change "$dir" "$SERVER_TEST" "#[test] fn probe() {}"
 unset FIXTURE_PROVEN
 expect_contains "the tier says why the cloud verdict did not cover it" "cloud clippy: no cloud verdict recorded"
-expect_contains "a branch CI proof skips the local compile" "skipped: branch CI linted the whole workspace on this tree"
-expect_absent "a proven push compiles nothing" "  cargo clippy -p pierre_mcp_server --test"
+expect_contains "a branch CI proof skips the compile" "skipped: branch CI linted the whole workspace on this tree"
+expect_no_compile "a proven push compiles nothing"
 expect_exit "a proven push passes" 0
-# With no verdict, the closing advice names the cloud run, never a local cargo clippy.
-dir="$(make_repo)"
-cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
-git -C "$dir" add -A
-git -C "$dir" commit -qm "verdict script"
-run_change "$dir" crates/probe/src/lib.rs "pub fn probe() {}"
-expect_contains "uncovered clippy advice names the cloud run" ".claude/skills/remote-trigger/remote-trigger.sh prepare"
-expect_contains "the advice names the crate the push reaches" "this push reaches: probe"
-expect_absent "the advice prints no local clippy command" "cargo clippy -p probe"
+expect_marker "a proven push is not deferred" "$dir" plain
+# A crate neither tier compiles for: nothing to prove, so main and a branch both pass with a
+# plain marker, and the closing advice names the cloud run, never a local cargo clippy.
+for branch in main claude/probe; do
+  dir="$(compile_repo "$branch")"
+  run_change "$dir" crates/probe/src/lib.rs "pub fn probe() {}"
+  expect_contains "uncovered clippy advice names the cloud run ($branch)" ".claude/skills/remote-trigger/remote-trigger.sh prepare"
+  expect_contains "the advice names the crate the push reaches ($branch)" "this push reaches: probe"
+  expect_absent "the advice prints no local clippy command ($branch)" "cargo clippy -p probe"
+  expect_no_compile "a push neither tier reads compiles nothing ($branch)"
+  expect_exit "a push neither tier reads passes ($branch)" 0
+  expect_marker "a push neither tier reads is not deferred ($branch)" "$dir" plain
+done
+expect_hook "the hook admits its marker to main" "$dir" refs/heads/main 0 "Validation marker OK"
 
-# 18b. With a cloud path (remote-trigger.sh available exits 0) and no proof, Tier 1e
-#      compiles nothing: it fails fast naming the run that would pass it. The stub's
-#      `available` is the only question the gate asks the skill.
-echo "  case 18b: a cloud path, a busy Mac and no proof refuses the local compile"
-# $1 = repo dir, $2 = exit code of the stub's `available`, $3 = exit code of its `busy` (0 = busy,
-# the default). These two are the only questions the gate asks the skill.
-with_cloud_path() {
-  mkdir -p "$1/.claude/skills/remote-trigger"
-  printf '#!/bin/sh\n[ "$1" = available ] && { echo "stub says %s"; exit %s; }\n[ "$1" = busy ] && { [ %s = 0 ] && echo "stub load"; exit %s; }\nexit 2\n' \
-    "$2" "$2" "${3:-0}" "${3:-0}" >"$1/.claude/skills/remote-trigger/remote-trigger.sh"
-  chmod +x "$1/.claude/skills/remote-trigger/remote-trigger.sh"
-}
-dir="$(make_repo)"
-cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
-with_cloud_path "$dir" 0
-git -C "$dir" add -A
-git -C "$dir" commit -qm "verdict script and a cloud path"
-run_change "$dir" crates/pierre-server/tests/it/probe.rs "#[test] fn probe() {}"
-expect_contains "the refusal names the tier" "FAIL: Tier 1e does not compile here (this machine is busy: stub load)"
+# 18b. With no proof, Tier 1e compiles only under REMOTE_TRIGGER_LOCAL=1 or in a cloud session.
+echo "  case 18b: changed server test, no proof"
+dir="$(compile_repo main)"
+run_change "$dir" "$SERVER_TEST" "#[test] fn probe() {}"
+expect_contains "an idle Mac is refused" "FAIL: Tier 1e would compile here, and nothing proves HEAD's tree."
+expect_contains "the refusal names the branch route" "1. branch CI, which needs no cloud environment"
 expect_contains "the refusal names the cloud run" ".claude/skills/remote-trigger/remote-trigger.sh prepare"
 expect_contains "the refusal names the record scope" "remote-verdict.sh record <PATCH_SHA> compile-gate"
-expect_absent "a refused push compiles nothing" "  cargo clippy -p pierre_mcp_server --test"
+expect_no_compile "a refused push compiles nothing"
 expect_exit "a refused push fails" 1
-# The escape hatch compiles here, and says why.
-dir="$(make_repo)"
-cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
-with_cloud_path "$dir" 0
-git -C "$dir" add -A
-git -C "$dir" commit -qm "verdict script and a cloud path"
+expect_marker "a refused push leaves no marker" "$dir" none
+# Neither a missing skill nor the off switch opens a local compile.
+dir="$(compile_repo main)"
+rm -rf "$dir/.claude"
+run_change "$dir" "$SERVER_TEST" "#[test] fn probe() {}"
+expect_contains "a missing skill is refused" "FAIL: Tier 1e would compile here"
+expect_no_compile "a missing skill compiles nothing"
+dir="$(compile_repo main)"
+export REMOTE_TRIGGER=off
+run_change "$dir" "$SERVER_TEST" "#[test] fn probe() {}"
+unset REMOTE_TRIGGER
+expect_contains "the off switch is refused" "FAIL: Tier 1e would compile here"
+expect_no_compile "the off switch compiles nothing"
+# Only the branches whose CI runs on the push defer: a fix/* branch and a detached HEAD do not.
+dir="$(compile_repo fix/probe)"
+run_change "$dir" "$SERVER_TEST" "#[test] fn probe() {}"
+expect_contains "a fix branch is refused" "FAIL: Tier 1e would compile here"
+git -C "$dir" checkout -q --detach
+run_gate "$dir"
+expect_contains "a detached HEAD is refused" "FAIL: Tier 1e would compile here"
+# The escape hatch compiles and says why, even on a branch that would defer.
+dir="$(compile_repo claude/probe)"
 export REMOTE_TRIGGER_LOCAL=1
-run_change "$dir" crates/pierre-server/tests/it/probe.rs "#[test] fn probe() {}"
+run_change "$dir" "$SERVER_TEST" "#[test] fn probe() {}"
 unset REMOTE_TRIGGER_LOCAL
 expect_contains "REMOTE_TRIGGER_LOCAL=1 compiles here" "compiles here: REMOTE_TRIGGER_LOCAL=1"
-expect_absent "the escape hatch is not refused" "FAIL: Tier 1e does not compile here"
-# No cloud path (available exits 1) compiles here and names the reason.
-dir="$(make_repo)"
-cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
-with_cloud_path "$dir" 1
-git -C "$dir" add -A
-git -C "$dir" commit -qm "verdict script and no cloud path"
-run_change "$dir" crates/pierre-server/tests/it/probe.rs "#[test] fn probe() {}"
-expect_contains "no cloud path compiles here, saying why" "compiles here: no cloud path: stub says 1"
-expect_absent "no cloud path is not refused" "FAIL: Tier 1e does not compile here"
-# An idle Mac compiles here: warm, that is seconds, against a cloud round trip of ~18 min.
-dir="$(make_repo)"
-cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
-with_cloud_path "$dir" 0 1
-git -C "$dir" add -A
-git -C "$dir" commit -qm "verdict script and an idle Mac"
-run_change "$dir" crates/pierre-server/tests/it/probe.rs "#[test] fn probe() {}"
-expect_contains "an idle Mac compiles here, saying why" "compiles here: this machine is idle"
-expect_absent "an idle Mac is not refused" "FAIL: Tier 1e does not compile here"
-# A busy Mac on a feature/* or claude/* branch defers to that branch's CI: nothing compiles,
-# nothing is refused, and the marker lets the branch push go out for CI to lint.
-dir="$(make_repo)"
-cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
-with_cloud_path "$dir" 0
-git -C "$dir" add -A
-git -C "$dir" commit -qm "verdict script and a busy Mac"
-git -C "$dir" checkout -qb feature/probe
-run_change "$dir" crates/pierre-server/tests/it/probe.rs "#[test] fn probe() {}"
-expect_contains "a busy Mac on a feature branch defers to its CI" "deferred (this machine is busy: stub load): feature/probe's CI lints the whole workspace"
-expect_absent "a deferred tier compiles nothing" "  cargo clippy -p pierre_mcp_server --test"
-expect_absent "a deferred tier is not refused" "FAIL: Tier 1e does not compile here"
-expect_exit "a deferred push passes" 0
+expect_compiled "REMOTE_TRIGGER_LOCAL=1 runs clippy on the target" "$SERVER_CLIPPY"
+expect_marker "a compiled push is not deferred" "$dir" plain
+# A cloud session compiles, by either of the two variables that name one.
+for remote in CLAUDE_CODE_REMOTE=true CLAUDE_CODE_REMOTE_SESSION_ID=probe; do
+  dir="$(compile_repo claude/probe)"
+  export "${remote?}"
+  run_change "$dir" "$SERVER_TEST" "#[test] fn probe() {}"
+  unset "${remote%%=*}"
+  expect_contains "a cloud session compiles ($remote)" "compiles here: this is a cloud session"
+  expect_compiled "a cloud session runs clippy on the target ($remote)" "$SERVER_CLIPPY"
+  expect_exit "a cloud session passes ($remote)" 0
+  expect_marker "a cloud session's push is not deferred ($remote)" "$dir" plain
+done
+# A feature/* or claude/* branch defers to its CI. The marker says so, and the push hook admits
+# it to that branch and never to main.
+for branch in feature/probe claude/probe; do
+  dir="$(compile_repo "$branch")"
+  run_change "$dir" "$SERVER_TEST" "#[test] fn probe() {}"
+  expect_contains "$branch defers to its CI" "deferred: $branch's CI lints the whole workspace"
+  expect_contains "$branch's closing text says where the marker goes" "git push origin $branch"
+  expect_no_compile "$branch compiles nothing"
+  expect_exit "$branch passes" 0
+  expect_marker "$branch writes a deferred marker" "$dir" deferred
+  expect_hook "the hook admits the deferred marker to $branch" "$dir" "refs/heads/$branch" 0 "Validation marker OK"
+  expect_hook "the hook refuses the deferred marker to main" "$dir" refs/heads/main 1 "left clippy and the tests to branch CI"
+done
 
-# 18c. Tier 1f follows the same rule: a changed probe crate with a cloud path and no proof
-#      fails fast, and a compile-gate CLEAN for HEAD's tree skips the probe.
-echo "  case 18c: Tier 1f refuses the local probe with a cloud path, and a compile-gate CLEAN skips it"
-dir="$(make_repo)"
-cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
-with_cloud_path "$dir" 0
-git -C "$dir" add -A
-git -C "$dir" commit -qm "verdict script and a cloud path"
-run_change "$dir" crates/pierre-auth/src/lib.rs "pub fn probe() {}"
+# 18c. Tier 1f follows the same order. FIXTURE_PROVEN naming a crate makes branch CI's
+#      no-default job cover it; a crate it does not cover needs the cloud gate for main.
+echo "  case 18c: changed probe crate"
+dir="$(compile_repo main)"
+export FIXTURE_PROVEN="pierre-auth"
+run_change "$dir" "$PROBE_SRC" "pub fn probe() {}"
 expect_contains "the probe tier runs for a changed probe crate" "Tier 1f: --no-default-features probe"
 expect_contains "the probe tier says the cloud gate did not cover it" "cloud compile gate: no cloud verdict recorded"
-expect_contains "the refusal names Tier 1f" "FAIL: Tier 1f does not compile here (this machine is busy: stub load)"
-expect_absent "a refused probe compiles nothing" "cargo check -p pierre-auth --no-default-features"
+expect_contains "an idle Mac is refused the probe" "FAIL: Tier 1f would compile here"
+expect_absent "branch CI is enough for a crate it checks" "not enough for"
+expect_no_compile "a refused probe compiles nothing"
 expect_exit "a refused probe fails the push" 1
-dir="$(make_repo)"
-cp "$SCRIPT_DIR/../../.build/validation/remote-verdict.sh" "$dir/.build/validation/remote-verdict.sh"
-with_cloud_path "$dir" 0
-mkdir -p "$dir/crates/pierre-auth/src"
-printf 'pub fn probe() {}\n' >"$dir/crates/pierre-auth/src/lib.rs"
-git -C "$dir" add -A
-git -C "$dir" commit -qm "change a probe crate"
-printf 'verdict=CLEAN\nscope=compile-gate\nfeatures=--all-features\ntree=%s\n' "$(git -C "$dir" rev-parse 'HEAD^{tree}')" \
-  >"$(git -C "$dir" rev-parse --absolute-git-dir)/remote-verdict"
-code=0
-( cd "$dir" && env -u CLAUDE_CODE_REMOTE -u CLAUDE_CODE_REMOTE_SESSION_ID \
-    PATH="$dir/.stubbin:$PATH" "$UNDER_TEST" ) >"$OUT" 2>&1 || code=$?
-LAST_EXIT="$code"
+expect_marker "a refused probe leaves no marker" "$dir" none
+dir="$(compile_repo feature/probe)"
+run_change "$dir" "$PROBE_SRC" "pub fn probe() {}"
+unset FIXTURE_PROVEN
+expect_contains "a feature branch defers the probe" "deferred: feature/probe's CI"
+expect_no_compile "a deferred probe compiles nothing"
+expect_exit "a deferred probe passes" 0
+expect_marker "a deferred probe writes a deferred marker" "$dir" deferred
+dir="$(compile_repo main)"
+export FIXTURE_PROVEN="1f"
+run_change "$dir" "$PROBE_SRC" "pub fn probe() {}"
+unset FIXTURE_PROVEN
+expect_contains "green branch CI does not pass a crate it does not check" "FAIL: Tier 1f would compile here"
+expect_contains "the refusal says which crate needs the cloud" "not enough for pierre-auth, which branch CI does not check"
+dir="$(compile_repo main)"
+export CLAUDE_CODE_REMOTE=true
+run_change "$dir" "$PROBE_SRC" "pub fn probe() {}"
+unset CLAUDE_CODE_REMOTE
+expect_compiled "a cloud session runs the probe" "$PROBE_CHECK"
+expect_marker "a cloud session's probe is not deferred" "$dir" plain
+dir="$(compile_repo main)"
+run_change "$dir" "$PROBE_SRC" "pub fn probe() {}"
+record_clean "$dir"
+run_gate "$dir"
 expect_contains "a compile-gate CLEAN for HEAD's tree skips the probe" "skipped: cloud compile-gate CLEAN covers HEAD's tree"
-expect_absent "a covered probe is not refused" "FAIL: Tier 1f does not compile here"
-expect_absent "a covered probe compiles nothing" "cargo check -p pierre-auth --no-default-features"
+expect_no_compile "a covered probe compiles nothing"
 expect_exit "a covered probe passes" 0
+
+# No case above asked the skill whether the machine is busy or a cloud run can be sent.
+if [ ! -s "$ROOT/skill.log" ]; then pass "the gate never asks the remote-trigger skill"; else
+  fail "the gate asked the remote-trigger skill: $(sort -u "$ROOT/skill.log" | tr '\n' ' ')"
+fi
 
 # 19. A branch CI proof of HEAD's tree skips a compile tier, and only that tier. The
 #     frontend suite is stubbed to fail here, so a pass is the proof it was not run; with
