@@ -11,6 +11,8 @@ import {
   cardStatus,
   connectPlan,
   credentialFallbackOnRefusal,
+  dravrAppConnectLink,
+  dravrAppDevice,
   refusalReturnsToCard,
   type ConnectPlanCard,
   oauthFallbackTarget,
@@ -316,6 +318,33 @@ const UA = {
   safariIpad:
     'Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
 };
+
+describe('dravrAppDevice — where the Dravr app signs in on the provider\'s page (carnet#2065)', () => {
+  it('is an iPhone or an iPad, whatever its browser', () => {
+    for (const agent of [UA.chromeIos, UA.safariIpad]) {
+      expect(dravrAppDevice(agent)).toBe(true);
+    }
+  });
+
+  it('is an iPad whose Safari presents as a Mac, told apart by its touch screen', () => {
+    expect(dravrAppDevice(UA.safari, 5), 'bug: an iPad in desktop mode was read as a Mac').toBe(true);
+    expect(dravrAppDevice(UA.safari, 0), 'bug: a Mac was read as an iPad').toBe(false);
+    expect(dravrAppDevice(UA.chromeWindows, 10), 'bug: a Windows touch screen was read as an iPad').toBe(false);
+  });
+
+  it('is no desktop browser and no Android phone', () => {
+    for (const agent of [UA.chromeMac, UA.chromeWindows, UA.edge, UA.firefox, UA.safari, UA.chromeAndroid, UA.firefoxAndroid, '']) {
+      expect(dravrAppDevice(agent)).toBe(false);
+    }
+  });
+
+  it('links to the app\'s sign-in by the provider key the sign-in routes use', () => {
+    // A wire value another party parses: the iOS app's `ConnectLink` reads
+    // `dravr://connect/<provider>`, so the literal is pinned on purpose.
+    expect(dravrAppConnectLink('garmin')).toBe('dravr://connect/garmin');
+    expect(dravrAppConnectLink('trainingpeaks')).toBe('dravr://connect/trainingpeaks');
+  });
+});
 
 describe('signinExtensionBrowser — the desktop browsers the extension can be added to (carnet#1617)', () => {
   it('names desktop Chrome, Edge and Firefox', () => {

@@ -184,6 +184,8 @@
                 <div class="status-icon status-icon-error" aria-hidden="true">!</div>
                 <div><strong>{{t:hosted.picker.errorTitle}}</strong></div>
                 <p id="error-message"></p>
+                <p id="error-app-body" hidden></p>
+                <a class="btn btn-primary" id="error-app" hidden></a>
                 <button type="button" class="btn btn-primary" id="error-oauth" hidden></button>
                 <button type="button" class="btn btn-secondary" id="retry-btn">{{t:hosted.picker.backToProviders}}</button>
             </div>
@@ -243,6 +245,8 @@
             // Chrome, Edge or Firefox): its store, else null.
             const EXT = window.DravrSigninExtension;
             const extensionBrowser = EXT ? EXT.browserKind(navigator.userAgent) : null;
+            // An iPhone or iPad: the Dravr app signs in on the provider's page.
+            const appDevice = EXT ? EXT.appDevice(navigator.userAgent, navigator.maxTouchPoints) : false;
             // The extension ran and failed for the card picked: it is not
             // offered again, and the OAuth becomes the next step.
             let extensionTried = false;
@@ -685,20 +689,30 @@
                 const f = failure || {};
                 const text = failureText(f);
                 if (f.status === 401) {
-                    showErrorPhase(text, false);
+                    showErrorPhase(text, false, false);
                     return;
                 }
                 if (extensionBrowser && !extensionTried) {
                     openExtensionStep(text);
                     return;
                 }
-                showErrorPhase(text, Boolean(credFallback));
+                showErrorPhase(text, Boolean(credFallback), appDevice);
             }
-            function showErrorPhase(text, offerOAuth) {
+            // `offerApp`: on an iPhone or iPad, the Dravr app's own sign-in
+            // for the card leads, the OAuth beside it (carnet#2065).
+            function showErrorPhase(text, offerOAuth, offerApp) {
                 document.getElementById('error-message').textContent = text;
+                const app = document.getElementById('error-app');
+                const appBody = document.getElementById('error-app-body');
+                app.href = EXT ? EXT.appConnectLink(credTarget) : '#';
+                app.textContent = S.openInApp;
+                appBody.textContent = fmt(S.appStepBody, credLabel);
+                app.hidden = !offerApp;
+                appBody.hidden = !offerApp;
                 const oauth = document.getElementById('error-oauth');
                 oauth.textContent = fmt(S.continueWithProvider, credLabel);
                 oauth.hidden = !offerOAuth;
+                oauth.className = offerApp ? 'btn btn-secondary' : 'btn btn-primary';
                 showPhase('error');
             }
 

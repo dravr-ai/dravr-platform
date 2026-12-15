@@ -226,6 +226,29 @@ export function signinExtensionBrowser(userAgent: string): SigninExtensionBrowse
 }
 
 /**
+ * Whether `userAgent` is an iPhone or iPad, where the Dravr app signs in on a
+ * provider's own page: phones never get the extension, so after a failed
+ * sign-in the app is the way in from the athlete's own device (carnet#2065).
+ * iPadOS Safari presents as a Mac by default, so a "Macintosh" agent on a
+ * touch screen (`maxTouchPoints` over 1, which no Mac reports) is an iPad.
+ *
+ * The hosted pages repeat the rule (`appDevice` in
+ * `crates/pierre-routes-auth/templates/signin_extension.js`); keep the two
+ * alike.
+ */
+export function dravrAppDevice(userAgent: string, maxTouchPoints = 0): boolean {
+  return /iPhone|iPad|iPod/i.test(userAgent) || (/Macintosh/i.test(userAgent) && maxTouchPoints > 1);
+}
+
+/**
+ * The link that opens the Dravr app's own sign-in for `target`: the app's
+ * `ConnectLink` takes the provider key the sign-in routes use.
+ */
+export function dravrAppConnectLink(target: SciotteTarget): string {
+  return `dravr://connect/${target}`;
+}
+
+/**
  * The extension step a failed account sign-in offers, between the
  * credentials and the card's OAuth (JF 2026-12-03, carnet#1617):
  * - `run`: the extension is installed and not yet tried in this sign-in, so

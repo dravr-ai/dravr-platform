@@ -34,6 +34,22 @@
         return null;
     }
 
+    // Whether this is an iPhone or iPad, where the Dravr app signs in on the
+    // provider's own page: no extension runs on a phone (carnet#2065). The
+    // same rule as `dravrAppDevice` in
+    // packages/shared-constants/src/connect-plan.ts; keep the two alike.
+    // iPadOS Safari presents as a Mac: a Mac agent on a touch screen is an iPad.
+    function appDevice(userAgent, maxTouchPoints) {
+        const agent = userAgent || '';
+        return /iPhone|iPad|iPod/i.test(agent) || (/Macintosh/i.test(agent) && (maxTouchPoints || 0) > 1);
+    }
+
+    // The link that opens the Dravr app's own sign-in for `target`, the
+    // provider key the sign-in routes use (`dravrAppConnectLink`).
+    function appConnectLink(target) {
+        return 'dravr://connect/' + encodeURIComponent(target);
+    }
+
     // The brand a `browserKind` answer is shown as, never translated: the
     // install button names the browser the extension is added to. The same
     // names as `SIGNIN_EXTENSION_BROWSER_NAMES` in shared-constants' brands.ts, repeated
@@ -155,6 +171,8 @@
     }
 
     window.DravrSigninExtension = {
+        appConnectLink: appConnectLink,
+        appDevice: appDevice,
         browserKind: browserKind,
         browserName: browserName,
         detect: detect,

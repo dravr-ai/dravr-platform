@@ -14,6 +14,7 @@ import { ExtensionSignInError, signInWithExtension } from '../utils/signinExtens
 import { useSigninExtension } from '../hooks/useSigninExtension';
 import OAuthAppSetupModal from './OAuthAppSetupModal';
 import SigninExtensionStep from './SigninExtensionStep';
+import DravrAppSigninStep from './DravrAppSigninStep';
 import { useTranslation } from '@pierre/i18n';
 import { ProviderIcon } from './ProviderConnectionCards';
 import {
@@ -44,6 +45,8 @@ import {
   SCIOTTE_PHONE_PROMPT_OPTION,
   loginIdentifierField,
   providerGlyphInk,
+  dravrAppConnectLink,
+  dravrAppDevice,
   signInExtensionStep,
   signinExtensionBrowser,
 } from '@pierre/shared-constants';
@@ -206,6 +209,9 @@ export default function SciotteLoginModal({
   // can add it, the step links its store page. It is offered once per
   // opening: a failed or abandoned run is not offered again.
   const browser = useMemo(() => signinExtensionBrowser(navigator.userAgent), []);
+  // On an iPhone or iPad the Dravr app signs in on the provider's own page
+  // (carnet#2065): no extension runs there.
+  const appLink = useMemo(() => (dravrAppDevice(navigator.userAgent, navigator.maxTouchPoints) ? dravrAppConnectLink(target) : null), [target]);
   const [extensionTried, setExtensionTried] = useState(false);
   // The browser sign-in catalog (each provider's page, and the extension's
   // store pages), read once per opening when a failure needs it: `undefined`
@@ -1221,14 +1227,15 @@ export default function SciotteLoginModal({
                 </div>
                 <p className="text-error text-lg font-medium mb-2">{t('shell.sciotteLoginFailed')}</p>
                 <p className="text-on-surface/50 text-sm max-w-sm mb-4">{error}</p>
-                {/* Whatever failed, the next steps (JF 2026-12-03): the sign-in
+                {/* Whatever failed, the next steps (JF 2026-12-03): the Dravr
+                    app on an iPhone or iPad (carnet#2065), else the sign-in
                     extension's step, then the card's OAuth where it has one,
-                    then the retry. The OAuth stays beside the extension step,
-                    so a browser that cannot add the extension never dead-ends
-                    (carnet#1477), and leads once the extension was tried or
-                    cannot be. Each starts from the athlete's click, so the tab
+                    then the retry. The OAuth stays beside the app or the
+                    extension step, so a device without either never dead-ends
+                    (carnet#1477), and leads when neither is offered. Each starts from the athlete's click, so the tab
                     it opens is never a popup the browser blocks. */}
                 <div className="flex flex-col items-center gap-2">
+                  {appLink && !extensionStep && <DravrAppSigninStep link={appLink} providerLabel={providerLabel} />}
                   {extensionStep && (
                     <SigninExtensionStep
                       step={extensionStep}
@@ -1241,7 +1248,7 @@ export default function SciotteLoginModal({
                   )}
                   {fallBackToOAuth && (
                     <Button
-                      variant={extensionStep || extensionStepPending ? 'secondary' : 'primary'}
+                      variant={extensionStep || extensionStepPending || appLink ? 'secondary' : 'primary'}
                       onClick={fallBackToOAuth}
                       data-testid="sciotte-oauth-fallback"
                     >
