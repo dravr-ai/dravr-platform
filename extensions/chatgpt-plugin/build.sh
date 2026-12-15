@@ -79,10 +79,15 @@ check "($oa.review.test_cases.positive | length) == 5" 'review.test_cases.positi
 check "($oa.review.test_cases.negative | length) == 3" 'review.test_cases.negative must hold exactly 3 cases'
 check "all($oa.review.test_cases.positive[]; (.description | length) >= 1 and (.description | length) <= 4000 and (.prompt | length) >= 1 and (.tools_triggered | length) >= 1 and (.expected_behavior | length) >= 1)" 'every positive case needs description (<=4000), prompt, tools_triggered and expected_behavior'
 check "all($oa.review.test_cases.negative[]; (.description | length) >= 1 and (.prompt | length) >= 1)" 'every negative case needs description and prompt'
-# Fields the package must not carry: credentials stay in the portal; video and countries are pending decisions
+# Fields the package must not carry: credentials stay in the portal; the video is not recorded yet
 check "($oa | [paths | map(tostring) | last] | any(. == \"test_credentials\" or . == \"reviewer_instructions\")) | not" 'test_credentials and reviewer_instructions are rejected in the ZIP'
 check "$oa.review.demo_recording_url == null" 'demo_recording_url is set, but no walkthrough video exists yet'
-check "$oa.publication.countries == null" 'publication.countries is set, but country availability is still a pending decision'
+# Countries: OpenAI takes only individual uppercase country codes (no region such as EU), and [] would lift every restriction.
+# UK and EL are the EU's own labels for the United Kingdom and Greece; the ISO 3166-1 codes are GB and GR.
+check "($oa.publication.countries | type) == \"array\" and ($oa.publication.countries | length) >= 1" 'publication.countries must list at least one country ([] publishes everywhere)'
+check "all($oa.publication.countries[]; test(\"^[A-Z]{2}$\"))" 'publication.countries must hold two-letter uppercase country codes only'
+check "($oa.publication.countries | length) == ($oa.publication.countries | unique | length)" 'publication.countries lists a country twice'
+check "any($oa.publication.countries[]; IN(\"EU\", \"EZ\", \"UN\", \"UK\", \"EL\")) | not" 'publication.countries holds a code that is not an ISO 3166-1 country: list member countries for EU, EZ or UN, and write GB for UK, GR for EL'
 
 # Every positive case names only tools the MCP surface publishes to a non-coach, non-admin caller
 surface="$here/../../crates/pierre-server/tests/fixtures/mcp_surface/tools_list_public_names.json"
