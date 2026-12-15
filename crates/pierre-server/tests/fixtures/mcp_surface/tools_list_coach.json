@@ -11276,7 +11276,7 @@
     },
     {
       "name": "get_connection_status",
-      "description": "Check which fitness providers are connected: each one's state (connected, disconnected, needs_reauth, or why a provider linked through a human coach reads nothing), whether it must be authorized again, and which backend serves it.",
+      "description": "Check which providers are connected: each one's state (connected, disconnected, needs_reauth, or why one linked through a human coach reads nothing) and backend. `uploads` lists imported history, readable with no connection.",
       "inputSchema": {
         "properties": {
           "provider": {
@@ -11423,6 +11423,24 @@
               "backend"
             ],
             "type": "object"
+          },
+          "UploadedSource": {
+            "description": "A source the athlete brought in themselves, as `get_connection_status`\nreports it.",
+            "properties": {
+              "readable_here": {
+                "description": "Whether its data can be read over this interface.",
+                "type": "boolean"
+              },
+              "source": {
+                "description": "The source's name, as the read tools' `provider` takes it\n(`apple_health_archive`, `upload`, ...).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "readable_here"
+            ],
+            "type": "object"
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -11531,6 +11549,13 @@
                 },
                 "description": "Each provider's state.",
                 "type": "object"
+              },
+              "uploads": {
+                "description": "The history the athlete brought into Dravr themselves (an uploaded\nworkout file, an imported export), which needs no connection.\nAbsent when they brought none.",
+                "items": {
+                  "$ref": "#/$defs/UploadedSource"
+                },
+                "type": "array"
               }
             },
             "required": [
@@ -11568,7 +11593,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:072fcdcda5c358451ca13db2c9929112560854d6bacefd6ffcc39fbefa51a70b"
+          "def_hash": "sha256:20d720285c5803c69bdfaf274af968564ef6cfbe5e05619a38835935a5293836"
         }
       }
     },

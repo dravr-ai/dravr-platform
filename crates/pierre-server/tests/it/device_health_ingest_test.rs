@@ -847,6 +847,42 @@ fn everything() -> Value {
     }))
 }
 
+/// The sources `get_connection_status` names to an outside client.
+async fn named_uploads(resources: &Arc<ServerContext>, athlete: &Athlete) -> Value {
+    let response = UniversalToolExecutor::new(resources.clone())
+        .with_scopes(OAuthScope::self_grant())
+        .with_transport(Transport::McpHttp)
+        .execute_tool(UniversalRequest {
+            tool_name: "get_connection_status".to_owned(),
+            parameters: json!({}),
+            user_id: athlete.user_id.to_string(),
+            protocol: "mcp".to_owned(),
+            tenant_id: Some(athlete.tenant.to_string()),
+        })
+        .await
+        .expect("the tool dispatches");
+    response.result.expect("a payload")["uploads"].clone()
+}
+
+/// A sync records the phone's data source before it finds a glucose window
+/// empty, and files a mood (T3) under it: neither is readable outside.
+#[tokio::test]
+async fn the_connection_status_names_the_phone_only_once_it_holds_a_readable_day() {
+    let (resources, athlete) = athlete_world("dh-status").await;
+    let mood = mood("A2000000-0000-4000-8000-000000000001", 2);
+    let parts = json!({ "quantity_windows": [day_window(GLUCOSE, 2)], "states_of_mind": [mood] });
+    sync(&resources, &athlete, &samples(parts)).await;
+    let named = named_uploads(&resources, &athlete).await;
+    assert!(named.is_null(), "bug: nothing readable is named: {named}");
+
+    let parts = json!({ "days": [steps(2, 7_500)] });
+    sync(&resources, &athlete, &samples(parts)).await;
+    assert_eq!(
+        named_uploads(&resources, &athlete).await,
+        json!([{ "source": APPLE_HEALTH, "readable_here": true }])
+    );
+}
+
 /// Whether the athlete holds anything under the key.
 async fn holds_any(resources: &ServerContext, athlete: &Athlete) -> bool {
     cached(resources, athlete).await > 0

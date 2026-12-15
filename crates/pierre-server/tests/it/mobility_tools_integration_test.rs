@@ -24,7 +24,7 @@
 use anyhow::Result;
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_seeders::mobility;
-use pierre_tool_runtime::protocols::{UniversalRequest, UniversalToolExecutor};
+use pierre_tool_runtime::protocols::{ProtocolError, UniversalRequest, UniversalToolExecutor};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -889,61 +889,64 @@ async fn test_get_yoga_pose_missing_id() -> Result<()> {
 // suggest_yoga_sequence Tests
 // ============================================================================
 
+/// The purposes `suggest_yoga_sequence` offers a caller.
+const YOGA_PURPOSES: [&str; 5] = [
+    "post_cardio",
+    "rest_day",
+    "morning",
+    "evening",
+    "stress_relief",
+];
+
+/// A purpose no pose is catalogued under is refused with the ones offered, so
+/// a caller that says `recovery` learns to say `post_cardio`.
 #[tokio::test]
-async fn test_suggest_yoga_sequence_for_recovery() -> Result<()> {
-    let executor = create_mobility_test_executor().await?;
-    let user_id = Uuid::new_v4();
+async fn test_suggest_yoga_sequence_refuses_an_unknown_purpose_by_naming_the_known() -> Result<()> {
+    let executor = create_seeded_executor().await?;
 
-    let request = create_test_request(
-        "suggest_yoga_sequence",
-        json!({
-            "purpose": "recovery"
-        }),
-        user_id,
-    );
+    for purpose in ["recovery", "post_run"] {
+        let refusal = executor
+            .execute_tool(create_test_request(
+                "suggest_yoga_sequence",
+                json!({ "purpose": purpose, "duration_minutes": 20 }),
+                Uuid::new_v4(),
+            ))
+            .await
+            .expect_err("a purpose with no poses is refused");
 
-    let response = executor.execute_tool(request).await?;
-
-    assert!(
-        response.success,
-        "Tool should succeed: {:?}",
-        response.error
-    );
-    let result = response.result.unwrap();
-
-    // Should have sequence or poses
-    assert!(
-        result["sequence"].is_array() || result["poses"].is_array(),
-        "Should have sequence of poses"
-    );
+        let ProtocolError::InvalidParameters(said) = &refusal else {
+            panic!("{purpose}: expected InvalidParameters, got {refusal:?}");
+        };
+        assert!(
+            said.contains(purpose),
+            "the refusal names the value: {said}"
+        );
+        for known in YOGA_PURPOSES {
+            assert!(said.contains(known), "the refusal names {known}: {said}");
+        }
+    }
 
     Ok(())
 }
 
+/// Every purpose the refusal names, and the tool's description offers, has
+/// poses to answer with.
 #[tokio::test]
-async fn test_suggest_yoga_sequence_for_post_run() -> Result<()> {
-    let executor = create_mobility_test_executor().await?;
-    let user_id = Uuid::new_v4();
+async fn test_suggest_yoga_sequence_fills_every_purpose_it_names() -> Result<()> {
+    let executor = create_seeded_executor().await?;
 
-    let request = create_test_request(
-        "suggest_yoga_sequence",
-        json!({
-            "purpose": "post_run"
-        }),
-        user_id,
-    );
-
-    let response = executor.execute_tool(request).await?;
-
-    assert!(response.success);
-    let result = response.result.unwrap();
-
-    // Verify purpose is echoed back or sequence is present
-    assert!(
-        result["purpose"].as_str().is_some()
-            || result["sequence"].is_array()
-            || result["poses"].is_array()
-    );
+    for purpose in YOGA_PURPOSES {
+        let result = call_ok(
+            &executor,
+            "suggest_yoga_sequence",
+            json!({ "purpose": purpose, "duration_minutes": 20 }),
+        )
+        .await;
+        assert!(
+            !result["sequence"].as_array().unwrap().is_empty(),
+            "{purpose}: {result}"
+        );
+    }
 
     Ok(())
 }
@@ -956,7 +959,7 @@ async fn test_suggest_yoga_sequence_with_duration() -> Result<()> {
     let request = create_test_request(
         "suggest_yoga_sequence",
         json!({
-            "purpose": "recovery",
+            "purpose": "post_cardio",
             "duration_minutes": 15
         }),
         user_id,
@@ -985,7 +988,7 @@ async fn test_suggest_yoga_sequence_with_difficulty() -> Result<()> {
     let request = create_test_request(
         "suggest_yoga_sequence",
         json!({
-            "purpose": "recovery",
+            "purpose": "post_cardio",
             "difficulty": "beginner"
         }),
         user_id,

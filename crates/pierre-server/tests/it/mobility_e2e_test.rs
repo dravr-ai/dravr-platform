@@ -379,7 +379,7 @@ async fn test_e2e_suggest_yoga_sequence_for_recovery() -> Result<()> {
         .call_tool(
             SUGGEST_YOGA_SEQUENCE,
             json!({
-                "purpose": "recovery"
+                "purpose": "post_cardio"
             }),
         )
         .await?;
@@ -398,7 +398,7 @@ async fn test_e2e_suggest_yoga_sequence_with_duration() -> Result<()> {
         .call_tool(
             SUGGEST_YOGA_SEQUENCE,
             json!({
-                "purpose": "post_run",
+                "purpose": "post_cardio",
                 "duration_minutes": 20
             }),
         )
@@ -529,7 +529,7 @@ async fn test_e2e_mcp_protocol_compliance() -> Result<()> {
             json!({"activity_type": "running"}),
         ),
         (LIST_YOGA_POSES, json!({})),
-        (SUGGEST_YOGA_SEQUENCE, json!({"purpose": "recovery"})),
+        (SUGGEST_YOGA_SEQUENCE, json!({"purpose": "post_cardio"})),
     ];
 
     for (tool_name, args) in tools {

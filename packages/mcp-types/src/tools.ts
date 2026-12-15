@@ -614,7 +614,7 @@ export interface GetAthleteParams {
 
 
 /**
- * Check which fitness providers are connected: each one's state (connected, disconnected, needs_reauth, or why a provider linked through a human coach reads nothing), whether it must be authorized again, and which backend serves it.
+ * Check which providers are connected: each one's state (connected, disconnected, needs_reauth, or why one linked through a human coach reads nothing) and backend. `uploads` lists imported history, readable with no connection.
  */
 export interface GetConnectionStatusParams {
 

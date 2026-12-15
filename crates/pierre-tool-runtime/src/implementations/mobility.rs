@@ -998,9 +998,7 @@ impl McpTool<dyn ToolRuntime> for SuggestYogaSequenceTool {
             "purpose".to_owned(),
             PropertySchema {
                 property_type: "string".to_owned(),
-                description: Some(
-                    "post_cardio, rest_day, morning, evening or stress_relief".to_owned(),
-                ),
+                description: Some(yoga_sequence::purposes_offered()),
                 ..Default::default()
             },
         );
@@ -1077,10 +1075,14 @@ impl McpTool<dyn ToolRuntime> for SuggestYogaSequenceTool {
             // Every pose the purpose has, up to the listing bound, so the
             // difficulty and focus filters below choose from the whole set.
             let repo = context.resources.repos().mobility.as_ref();
-            let poses: Vec<YogaPose> = repo
+            let catalogued = repo
                 .get_poses_for_recovery(purpose, Some(MAX_RESULTS))
                 .await
-                .map_err(|e| AppError::internal(format!("Database error: {e}")))?
+                .map_err(|e| AppError::internal(format!("Database error: {e}")))?;
+            if catalogued.is_empty() && !yoga_sequence::PURPOSES.contains(&purpose) {
+                return Err(yoga_sequence::unknown_purpose(purpose));
+            }
+            let poses: Vec<YogaPose> = catalogued
                 .into_iter()
                 .filter(|pose| max_difficulty.is_none_or(|max| pose.difficulty <= max))
                 .filter(|pose| {

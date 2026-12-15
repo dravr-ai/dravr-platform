@@ -672,6 +672,13 @@ async fn an_export_only_athlete_reads_their_wellness_back_from_the_tools() {
     .await
     .expect("the origins read");
     assert!(holds, "bug: an export-only athlete holds recovery data");
+
+    let status = agent_tool(&resources, &athlete, "get_connection_status", json!({})).await;
+    assert_eq!(
+        status["uploads"],
+        json!([{ "source": GARMIN_ARCHIVE, "readable_here": true }]),
+        "an export holding no activity is named too: {status}"
+    );
 }
 
 fn activity_ids(payload: &Value) -> Vec<String> {

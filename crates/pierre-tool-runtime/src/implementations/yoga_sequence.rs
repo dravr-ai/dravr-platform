@@ -15,7 +15,35 @@
 //! sequence really runs and how to fill the rest, rather than calling a
 //! 5-minute sequence the 10 minutes asked.
 
+use pierre_core::errors::AppError;
 use pierre_core::models::mobility::{YogaPose, YogaPoseType};
+
+/// The purposes a caller is offered, as the tool's `purpose` argument takes
+/// them.
+pub(crate) const PURPOSES: [&str; 5] = [
+    "post_cardio",
+    "rest_day",
+    "morning",
+    "evening",
+    "stress_relief",
+];
+
+/// [`PURPOSES`] as a phrase: what the `purpose` argument's description and the
+/// refusal of an unknown one both say.
+pub(crate) fn purposes_offered() -> String {
+    let [rest @ .., last] = PURPOSES;
+    format!("{} or {last}", rest.join(", "))
+}
+
+/// The refusal of a `purpose` no pose is catalogued under, naming the ones
+/// offered: an empty sequence would read as "nothing fits the time asked"
+/// and leave the caller no way to ask again.
+pub(crate) fn unknown_purpose(purpose: &str) -> AppError {
+    AppError::invalid_input(format!(
+        "Unknown purpose '{purpose}'. Use {}.",
+        purposes_offered()
+    ))
+}
 
 /// The poses a sequence of `target_seconds` holds, in order: a closing
 /// relaxation pose (the last, when it is one) that fits has its hold kept

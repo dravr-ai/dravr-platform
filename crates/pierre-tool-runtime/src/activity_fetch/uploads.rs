@@ -57,6 +57,63 @@ pub async fn held_user_provided(context: &ToolExecutionContext) -> Vec<&'static 
         .collect()
 }
 
+/// Every user-provided key the athlete brought data in under, in the context's
+/// tenant and in [`USER_PROVIDED_PROVIDERS`] order.
+///
+/// Wider than [`held_user_provided`]: an export of days and nights that holds
+/// no activity is filed as a data source of its own key and counts too, once
+/// that source holds a night or a day. The source alone is no evidence: a
+/// phone's sync records it before it finds nothing to store, and one holding
+/// only sensitive records (a mood, a glucose reading) has nothing an outside
+/// client may read. A lookup that fails is logged and contributes nothing.
+pub async fn brought_in_sources(context: &ToolExecutionContext) -> Vec<&'static str> {
+    let Some(tenant) = context.tenant_id.map(TenantId::from_uuid) else {
+        return Vec::new();
+    };
+    let mut held = held_user_provided(context).await;
+    let data_sources = &context.resources.repos().data_sources;
+    let filed = data_sources
+        .list_data_sources(context.user_id, &tenant)
+        .await
+        .unwrap_or_else(|e| {
+            warn!(user_id = %context.user_id, error = %e, "data sources lookup failed");
+            Vec::new()
+        });
+    for source in &filed {
+        let Some(key) = USER_PROVIDED_PROVIDERS
+            .iter()
+            .copied()
+            .find(|key| *key == source.provider)
+        else {
+            continue;
+        };
+        let Some(marker) = source.source.as_deref() else {
+            continue;
+        };
+        if held.contains(&key) {
+            continue;
+        }
+        match data_sources
+            .earliest_source_day(context.user_id, &tenant, key, marker)
+            .await
+        {
+            Ok(Some(_)) => held.push(key),
+            Ok(None) => {}
+            Err(e) => warn!(
+                user_id = %context.user_id,
+                provider = key,
+                error = %e,
+                "a data source's days could not be read; it is not named"
+            ),
+        }
+    }
+    USER_PROVIDED_PROVIDERS
+        .iter()
+        .copied()
+        .filter(|key| held.contains(key))
+        .collect()
+}
+
 /// The athlete's activities under the user-provided `keys` inside `params`'
 /// window, newest first per key.
 ///

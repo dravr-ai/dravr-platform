@@ -119,7 +119,7 @@ use pierre_tool_runtime::implementations::configuration_output::{
 use pierre_tool_runtime::implementations::connection::{
     CalendarChoiceStatus, ConnectProviderResult, ConnectProviderTool, ConnectionStatusResult,
     DisconnectProviderResult, DisconnectProviderTool, GetConnectionStatusTool,
-    ProviderConnectionStatus,
+    ProviderConnectionStatus, UploadedSource,
 };
 use pierre_tool_runtime::implementations::continuous_series::{
     GetHeartRateSeriesTool, HeartRateSeriesResult, SeriesWindow,
@@ -1119,6 +1119,10 @@ fn get_connection_status_declares_one_schema_that_accepts_all_three_shapes() {
         (
             "all",
             ConnectionStatusResult::All {
+                uploads: vec![UploadedSource {
+                    source: "apple_health_archive".to_owned(),
+                    readable_here: true,
+                }],
                 calendar: Some(CalendarChoiceStatus {
                     chosen: Some("intervals_icu".to_owned()),
                     connected: vec!["intervals_icu".to_owned(), "garmin".to_owned()],

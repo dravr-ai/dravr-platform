@@ -68,19 +68,19 @@
         "test_cases": {
           "positive": [
             {
-              "description": "Connection status: the athlete asks which data sources are linked. Dravr reports each provider's state and whether its data is readable in ChatGPT.",
+              "description": "Connection status: the athlete asks which data sources are linked. Dravr reports each provider's state, and the history the athlete uploaded themselves.",
               "prompt": "Which fitness accounts do I have connected to Dravr?",
               "tools_triggered": "get_connection_status",
-              "expected_behavior": "Lists intervals.icu as connected and names the other supported providers with their state. Providers whose data is readable only in the Dravr app are described as such, not as available here."
+              "expected_behavior": "Says no provider is connected on this test account and names the supported ones, and says the account holds an imported Apple Health history that can be read here. It does not claim a connection that does not exist."
             },
             {
-              "description": "Most recent activity: the athlete asks for the distance and duration of their latest workout, read from the intervals.icu data on the test account. The stated numbers are checked against the record.",
+              "description": "Most recent activity: the athlete asks for the distance and duration of their latest workout, read from the Apple Health history imported into the test account. The stated numbers are checked against the record.",
               "prompt": "How far did I go in my most recent workout, and how long did it take?",
               "tools_triggered": "get_connection_status, get_activities, verify_claim",
-              "expected_behavior": "Names the most recent activity on the test account with its date, sport, distance and duration, matching the values shown in intervals.icu for that activity. No figures are invented for fields the activity does not record."
+              "expected_behavior": "Names the most recent activity on the test account with its date, sport, distance and duration, matching the activity shown in the Dravr app. No figures are invented for fields the activity does not record."
             },
             {
-              "description": "Training load: the athlete asks for their fitness, fatigue and form computed from their intervals.icu activities.",
+              "description": "Training load: the athlete asks for their fitness, fatigue and form computed from the activities in their imported history.",
               "prompt": "What are my current fitness, fatigue and form?",
               "tools_triggered": "get_connection_status, analyze_training_load",
               "expected_behavior": "Returns CTL (fitness), ATL (fatigue) and TSB (form) as numbers, with form described as a share of the athlete's own CTL and its band, plus recent weekly training stress totals. The reply does not describe the load as an injury risk."

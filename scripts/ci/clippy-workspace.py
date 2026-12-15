@@ -88,11 +88,12 @@ def cargo_metadata():
 
     Package ids are matched by string against the ids in the JSON diagnostic
     stream, so both must come from the same cargo — which they do, since this
-    process invokes both.
+    process invokes both. Its stderr reaches the log: a dependency that fails to
+    download fails here, before clippy runs, and says why only there.
     """
     out = subprocess.run(
         ["cargo", "metadata", "--format-version", "1"],
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
         check=True,
     )

@@ -72,11 +72,14 @@ host, not `mcp.dravr.ai`. **Re-run that curl before every upload** and update `m
 
 - **Reviewer test credentials**: a dedicated Dravr account (email + password, login URL
   `https://app.dravr.ai`) that signs in with no MFA, email or SMS code, magic link or private
-  network. It needs intervals.icu connected with at least six weeks of activities that were
-  recorded or uploaded **directly to intervals.icu**: an intervals.icu activity synced from Strava
-  or Garmin inherits that provider's first-party-only terms and is not returned over MCP, which
-  would make positive cases 2 and 3 come back empty (per `pierre_core::ai_policy::first_party_only`;
-  confirm on the test account). Keep the account and its data alive for later reviews.
+  network. JF, 2026-12-15: the account Anthropic's review used, `REVIEWER_TEST_EMAIL` /
+  `REVIEWER_TEST_PASSWORD` in `.envrc`. It has no provider connected; its data is a synthetic
+  12-week Apple Health export imported through the product, the athlete's own copy, so it is
+  readable over MCP. The history must end the day before submission: delete and re-import it that
+  day. CTL must still be above 20 on the day the reviewer runs case 3 (at or below that it reports
+  too little history to judge form), and it falls about 2.4 % a day once the history ends: 40 at
+  submission lasts about four weeks, 21 about two days. Re-import again if the review outlasts it.
+  Keep the account and its data alive for later reviews.
 - **The reviewer account is a plain athlete**: no group membership and no coach or admin role, and
   the same holds for the account that connects the server for the portal's MCP scan. The tool list
   widens by role (`get_group_member_*`, `get_roster_overview` for group members; coach tools

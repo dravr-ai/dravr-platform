@@ -511,6 +511,73 @@ async fn the_agent_reads_an_upload_with_no_provider_connected() {
     assert_eq!(named["activities"].as_array().unwrap().len(), 1, "{named}");
 }
 
+/// `get_connection_status` called with `parameters`, over `transport`.
+async fn connection_status(
+    resources: &Arc<ServerContext>,
+    athlete: &Athlete,
+    transport: Transport,
+    parameters: Value,
+) -> Value {
+    let response = UniversalToolExecutor::new(resources.clone())
+        .with_scopes(OAuthScope::self_grant())
+        .with_transport(transport)
+        .execute_tool(UniversalRequest {
+            tool_name: "get_connection_status".to_owned(),
+            parameters,
+            user_id: athlete.user_id.to_string(),
+            protocol: "mcp".to_owned(),
+            tenant_id: Some(athlete.tenant.to_string()),
+        })
+        .await
+        .expect("the tool dispatches");
+    assert!(response.success, "the status ran: {:?}", response.error);
+    response.result.expect("the tool returned a payload")
+}
+
+/// An outside assistant asks for the connections first: with none, it must
+/// still learn there is history to read, or it stops at "connect a provider".
+#[tokio::test]
+async fn the_connection_status_names_the_history_the_athlete_uploaded() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = seed_athlete(&resources, "upload-status").await;
+
+    let before = connection_status(&resources, &athlete, Transport::McpHttp, json!({})).await;
+    assert!(
+        before.get("uploads").is_none(),
+        "nothing uploaded: {before}"
+    );
+
+    uploaded_ride(&resources, &athlete).await;
+
+    let after = connection_status(&resources, &athlete, Transport::McpHttp, json!({})).await;
+    assert_eq!(
+        after["uploads"],
+        json!([{ "source": UPLOAD, "readable_here": true }]),
+        "{after}"
+    );
+    assert!(
+        after["providers"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|provider| provider["connected"] == false),
+        "an upload is no connection: {after}"
+    );
+
+    let named = connection_status(
+        &resources,
+        &athlete,
+        Transport::McpHttp,
+        json!({ "provider": UPLOAD }),
+    )
+    .await;
+    assert_eq!(named["connected"], false, "{named}");
+    assert!(
+        named["note"].as_str().unwrap().contains("`uploads`"),
+        "bug: an upload asked about by name reads as a provider to connect: {named}"
+    );
+}
+
 #[tokio::test]
 async fn an_athlete_with_neither_a_provider_nor_an_upload_is_still_told_to_connect() {
     let resources = common::create_test_server_resources().await.unwrap();

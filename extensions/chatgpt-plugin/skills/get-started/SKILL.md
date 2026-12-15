@@ -15,10 +15,11 @@ computed from it. It never reads another person's data.
 ## 1. Check connections first
 
 Before reading any athlete data, call `get_connection_status` to see which providers the athlete
-has connected.
+has connected and, under `uploads`, which history they imported themselves.
 
-- If none is connected, list the providers it returns and let the athlete choose. Never assume a
-  provider.
+- An upload whose `readable_here` is true needs no connection: read it with the same tools.
+- If no provider is connected and there is no readable upload, list the providers it returns and
+  let the athlete choose. Never assume a provider.
 - A provider whose `readable_here` is false keeps its data in the Dravr app: connecting it does not
   make that data appear here. Say so instead of retrying.
 - Use `connect_provider` with the provider the athlete names when it is offered; otherwise the

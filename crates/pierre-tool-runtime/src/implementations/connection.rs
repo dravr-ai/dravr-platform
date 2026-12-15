@@ -11,6 +11,7 @@
 //! - `GetConnectionStatusTool` - Check provider connection status
 //! - `DisconnectProviderTool` - Disconnect and revoke OAuth tokens
 
+use crate::activity_fetch::uploads::brought_in_sources;
 use crate::annotations::{annotations, Effect, Reach};
 use crate::tool_data::{ToolData, WriteKind};
 use std::collections::{BTreeMap, HashMap};
@@ -48,7 +49,7 @@ use pierre_auth::connect_order::{new_connection_through_oauth, order_and_seats};
 /// callers branch on it.
 pub use pierre_auth::garmin_seats::is_no_seat_refusal;
 use pierre_config::constants::oauth_config::AUTHORIZATION_EXPIRES_MINUTES;
-use pierre_core::constants::oauth::providers::SCIOTTE_GARMIN;
+use pierre_core::constants::oauth::providers::{is_user_provided, SCIOTTE_GARMIN};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::transport::Transport;
 use pierre_mcp_schema::PropertySchema;
@@ -343,11 +344,43 @@ pub enum ConnectionStatusResult {
     All {
         /// Each provider's state.
         providers: BTreeMap<String, ProviderConnectionStatus>,
+        /// The history the athlete brought into Dravr themselves (an uploaded
+        /// workout file, an imported export), which needs no connection.
+        /// Absent when they brought none.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        uploads: Vec<UploadedSource>,
         /// Which calendar Dravr's plan and workout pushes go to, present when
         /// the athlete holds several calendars or recorded one (carnet#1393).
         #[serde(skip_serializing_if = "Option::is_none")]
         calendar: Option<CalendarChoiceStatus>,
     },
+}
+
+/// A source the athlete brought in themselves, as `get_connection_status`
+/// reports it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct UploadedSource {
+    /// The source's name, as the read tools' `provider` takes it
+    /// (`apple_health_archive`, `upload`, ...).
+    pub source: String,
+    /// Whether its data can be read over this interface.
+    pub readable_here: bool,
+}
+
+/// The sources the athlete brought in, each with whether the transport the
+/// call arrived by may read it. A call that declared no transport is read as
+/// an external one.
+async fn uploaded_sources(ctx: &ToolExecutionContext) -> Vec<UploadedSource> {
+    let transport = ai_scope::declared_transport().unwrap_or(Transport::McpHttp);
+    let registry = ctx.resources.provider_registry();
+    brought_in_sources(ctx)
+        .await
+        .into_iter()
+        .map(|source| UploadedSource {
+            source: source.to_owned(),
+            readable_here: readable_over(registry.as_ref(), source, transport),
+        })
+        .collect()
 }
 
 /// The calendar Dravr's pushes go to, as `get_connection_status` reports it.
@@ -654,9 +687,9 @@ impl McpTool<dyn ToolRuntime> for GetConnectionStatusTool {
 
         answers_with::<ConnectionStatusResult>(tool_definition(
             "get_connection_status",
-            "Check which fitness providers are connected: each one's state (connected, \
-             disconnected, needs_reauth, or why a provider linked through a human coach reads \
-             nothing), whether it must be authorized again, and which backend serves it.",
+            "Check which providers are connected: each one's state (connected, disconnected, \
+             needs_reauth, or why one linked through a human coach reads nothing) and backend. \
+             `uploads` lists imported history, readable with no connection.",
             schema,
             annotations(
                 "Get provider connection status",
@@ -702,6 +735,27 @@ impl McpTool<dyn ToolRuntime> for GetConnectionStatusTool {
                             note: format!(
                                 "Unknown provider. The provider's name is '{}'.",
                                 backend_resolver::user_facing_name(specific_provider)
+                            ),
+                        },
+                    );
+                }
+
+                // `uploads` names these beside the providers, and none has a
+                // connection to report: a bare `disconnected` would read as
+                // history out of reach.
+                if is_user_provided(specific_provider) {
+                    return ok_typed(
+                        "get_connection_status",
+                        ConnectionStatusResult::Unknown {
+                            provider: specific_provider.to_owned(),
+                            status: "disconnected".to_owned(),
+                            connected: false,
+                            backend: "none".to_owned(),
+                            note: format!(
+                                "'{specific_provider}' is not a connection: it is data the \
+                                 athlete brings into Dravr themselves, readable with none. Call \
+                                 get_connection_status without a provider: `uploads` says \
+                                 whether they hold any."
                             ),
                         },
                     );
@@ -780,6 +834,7 @@ impl McpTool<dyn ToolRuntime> for GetConnectionStatusTool {
                     "get_connection_status",
                     ConnectionStatusResult::All {
                         providers: providers_status,
+                        uploads: uploaded_sources(&ctx).await,
                         calendar,
                     },
                 )
