@@ -933,7 +933,8 @@
     "acceptRequired": "Cochez la case pour continuer.",
     "acceptFailed": "Votre accord n'a pas pu être enregistré. Réessayez.",
     "loadFailed": "Les Conditions d'utilisation et la Politique de confidentialité n'ont pas pu être chargées : vous ne pouvez pas encore créer de compte. Réessayez.",
-    "acceptBy": "Les Conditions d'utilisation et la Politique de confidentialité mises à jour entrent en vigueur le {{date}}. Acceptez-les pour continuer à utiliser Dravr après cette date."
+    "acceptBy": "Les Conditions d'utilisation et la Politique de confidentialité mises à jour entrent en vigueur le {{date}}. Acceptez-les pour continuer à utiliser Dravr après cette date.",
+    "askIntro": "Prenez un moment pour lire les Conditions d'utilisation et la Politique de confidentialité de Dravr, puis acceptez-les."
   },
   "chat": {
     "aboutThisClaim": "À propos de cette affirmation",
@@ -1904,12 +1905,12 @@
       "start_failed": "Je n'ai pas pu lancer la marche de saison sur cette conversation. Réessaie dans un instant."
     },
     "status": {
-      "channel_label": "\nCanal : {0}",
+      "channel_label": "\n- Canal : {0}",
       "description": "Résumé de ton compte",
-      "groups_label": "\nGroupes : {0}",
+      "groups_label": "\n- Groupes : {0}",
       "header": "Ton statut Dravr :\n",
-      "providers_label": "\nFournisseurs : {0}",
-      "providers_none": "\nFournisseurs : aucun connecté"
+      "providers_label": "\n- Fournisseurs : {0}",
+      "providers_none": "\n- Fournisseurs : aucun connecté"
     },
     "timezone": {
       "description": "Régler ton fuseau horaire pour afficher tes activités à l'heure locale",
@@ -3090,7 +3091,8 @@
       "noticeRequired": "Pour connecter ce service, il faut d’abord accepter son avis. Reviens en arrière, coche l’avis et réessaie.",
       "oauthStartFailed": "Nous n’avons pas pu démarrer la connexion pour ce service. Reviens en arrière et réessaie.",
       "generic": "Un problème est survenu pendant la connexion de ton compte. Demande un nouveau lien dans ta conversation.",
-      "importTombstoned": "Ce compte appartenait à un compte Dravr supprimé. Repars de zéro avec lui depuis l’app Dravr avant de le connecter ici."
+      "importTombstoned": "Ce compte appartenait à un compte Dravr supprimé. Repars de zéro avec lui depuis l’app Dravr avant de le connecter ici.",
+      "legalRequired": "Avant de continuer, lis les Conditions d'utilisation et la Politique de confidentialité de Dravr et accepte-les. Envoie un message privé à Dravr : il te répondra avec le lien."
     },
     "import": {
       "detailsInApp": "Ouvrez Dravr pour voir quelles activités n'ont pas été importées, et pourquoi.",

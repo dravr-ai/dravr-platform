@@ -933,7 +933,8 @@
     "acceptRequired": "Tick the box to continue.",
     "acceptFailed": "Your agreement could not be saved. Try again.",
     "loadFailed": "The Terms and Privacy Policy couldn't be loaded, so you can't create an account yet. Try again.",
-    "acceptBy": "The updated Terms and Privacy Policy take effect on {{date}}. Accept them to keep using Dravr after that date."
+    "acceptBy": "The updated Terms and Privacy Policy take effect on {{date}}. Accept them to keep using Dravr after that date.",
+    "askIntro": "Take a moment to read Dravr's Terms and Privacy Policy and agree to them."
   },
   "chat": {
     "aboutThisClaim": "About this claim",
@@ -1904,12 +1905,12 @@
       "start_failed": "I couldn't start the season walk on this conversation. Try again in a moment."
     },
     "status": {
-      "channel_label": "\nChannel: {0}",
+      "channel_label": "\n- Channel: {0}",
       "description": "Account summary",
-      "groups_label": "\nGroups: {0}",
+      "groups_label": "\n- Groups: {0}",
       "header": "Your Dravr status:\n",
-      "providers_label": "\nProviders: {0}",
-      "providers_none": "\nProviders: none connected"
+      "providers_label": "\n- Providers: {0}",
+      "providers_none": "\n- Providers: none connected"
     },
     "timezone": {
       "description": "Set your timezone for local activity times",
@@ -3090,7 +3091,8 @@
       "noticeRequired": "Connecting this provider needs its notice accepted first. Please go back, tick the notice and try again.",
       "oauthStartFailed": "We couldn't start the connection for this provider. Please go back and try again.",
       "generic": "Something went wrong connecting your account. Please request a fresh link from your chat.",
-      "importTombstoned": "This account belonged to a Dravr account that was deleted. Start fresh with it from the Dravr app before connecting it here."
+      "importTombstoned": "This account belonged to a Dravr account that was deleted. Start fresh with it from the Dravr app before connecting it here.",
+      "legalRequired": "Before you continue, read Dravr's Terms and Privacy Policy and agree to them. Send Dravr a direct message and it will reply with the link."
     },
     "import": {
       "detailsInApp": "Open Dravr to see which activities were not imported, and why.",

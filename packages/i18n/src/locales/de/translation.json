@@ -933,7 +933,8 @@
     "acceptRequired": "Setze das Häkchen, um fortzufahren.",
     "acceptFailed": "Deine Zustimmung konnte nicht gespeichert werden. Versuche es erneut.",
     "loadFailed": "Die Nutzungsbedingungen und die Datenschutzerklärung konnten nicht geladen werden, deshalb kannst du noch kein Konto erstellen. Versuche es erneut.",
-    "acceptBy": "Die aktualisierten Nutzungsbedingungen und die Datenschutzerklärung gelten ab dem {{date}}. Akzeptiere sie, um Dravr danach weiter zu nutzen."
+    "acceptBy": "Die aktualisierten Nutzungsbedingungen und die Datenschutzerklärung gelten ab dem {{date}}. Akzeptiere sie, um Dravr danach weiter zu nutzen.",
+    "askIntro": "Nimm dir einen Moment Zeit, um die Nutzungsbedingungen und die Datenschutzerklärung von Dravr zu lesen und ihnen zuzustimmen."
   },
   "chat": {
     "aboutThisClaim": "Zu dieser Aussage",
@@ -1904,12 +1905,12 @@
       "start_failed": "Ich konnte den Saison-Durchgang in dieser Unterhaltung nicht starten. Versuch es gleich noch einmal."
     },
     "status": {
-      "channel_label": "\nKanal: {0}",
+      "channel_label": "\n- Kanal: {0}",
       "description": "Kontoübersicht",
-      "groups_label": "\nGruppen: {0}",
+      "groups_label": "\n- Gruppen: {0}",
       "header": "Dein Dravr-Status:\n",
-      "providers_label": "\nAnbieter: {0}",
-      "providers_none": "\nAnbieter: keine verbunden"
+      "providers_label": "\n- Anbieter: {0}",
+      "providers_none": "\n- Anbieter: keine verbunden"
     },
     "timezone": {
       "description": "Deine Zeitzone festlegen, damit Aktivitäten in Ortszeit erscheinen",
@@ -3090,7 +3091,8 @@
       "noticeRequired": "Um diesen Dienst zu verbinden, muss zuerst sein Hinweis akzeptiert werden. Geh zurück, setze das Häkchen und versuche es erneut.",
       "oauthStartFailed": "Wir konnten die Verbindung zu diesem Dienst nicht starten. Geh zurück und versuche es erneut.",
       "generic": "Beim Verbinden deines Kontos ist etwas schiefgelaufen. Fordere in deinem Chat einen neuen Link an.",
-      "importTombstoned": "Dieses Konto gehörte zu einem gelöschten Dravr-Konto. Fang in der Dravr-App damit neu an, bevor du es hier verbindest."
+      "importTombstoned": "Dieses Konto gehörte zu einem gelöschten Dravr-Konto. Fang in der Dravr-App damit neu an, bevor du es hier verbindest.",
+      "legalRequired": "Bevor du fortfährst, lies die Nutzungsbedingungen und die Datenschutzerklärung von Dravr und stimme ihnen zu. Schick Dravr eine Direktnachricht, dann bekommst du den Link."
     },
     "import": {
       "detailsInApp": "Öffne Dravr, um zu sehen, welche Aktivitäten nicht importiert wurden und warum.",

@@ -933,7 +933,8 @@
     "acceptRequired": "Marque a caixa para continuar.",
     "acceptFailed": "Não foi possível guardar a sua aceitação. Tente novamente.",
     "loadFailed": "Não foi possível carregar os Termos e a Política de Privacidade, por isso ainda não pode criar uma conta. Tente novamente.",
-    "acceptBy": "Os Termos e a Política de Privacidade atualizados entram em vigor a {{date}}. Aceite-os para continuar a usar o Dravr depois dessa data."
+    "acceptBy": "Os Termos e a Política de Privacidade atualizados entram em vigor a {{date}}. Aceite-os para continuar a usar o Dravr depois dessa data.",
+    "askIntro": "Reserve um momento para ler os Termos e a Política de Privacidade do Dravr e aceitá-los."
   },
   "chat": {
     "aboutThisClaim": "Sobre esta afirmação",
@@ -1904,12 +1905,12 @@
       "start_failed": "Não consegui iniciar o percurso da época nesta conversa. Tente de novo daqui a pouco."
     },
     "status": {
-      "channel_label": "\nCanal: {0}",
+      "channel_label": "\n- Canal: {0}",
       "description": "Resumo da tua conta",
-      "groups_label": "\nGrupos: {0}",
+      "groups_label": "\n- Grupos: {0}",
       "header": "O teu estado no Dravr:\n",
-      "providers_label": "\nFornecedores: {0}",
-      "providers_none": "\nFornecedores: nenhum ligado"
+      "providers_label": "\n- Fornecedores: {0}",
+      "providers_none": "\n- Fornecedores: nenhum ligado"
     },
     "timezone": {
       "description": "Definir o teu fuso horário para ver as atividades na hora local",
@@ -3090,7 +3091,8 @@
       "noticeRequired": "Para ligar este serviço, é preciso aceitar primeiro o seu aviso. Volta atrás, assinala o aviso e tenta de novo.",
       "oauthStartFailed": "Não conseguimos iniciar a ligação a este serviço. Volta atrás e tenta de novo.",
       "generic": "Algo correu mal ao ligar a tua conta. Pede um novo link na tua conversa.",
-      "importTombstoned": "Esta conta pertencia a uma conta Dravr eliminada. Recomeça com ela na app Dravr antes de a ligares aqui."
+      "importTombstoned": "Esta conta pertencia a uma conta Dravr eliminada. Recomeça com ela na app Dravr antes de a ligares aqui.",
+      "legalRequired": "Antes de continuares, lê os Termos e a Política de Privacidade do Dravr e aceita-os. Envia uma mensagem direta ao Dravr e ele responde-te com o link."
     },
     "import": {
       "detailsInApp": "Abra o Dravr para ver quais atividades não foram importadas e por quê.",

@@ -455,6 +455,7 @@ hosted.error.generic
 hosted.error.heading
 hosted.error.importTombstoned
 hosted.error.invalidLink
+hosted.error.legalRequired
 hosted.error.linkAlreadyOpened
 hosted.error.loadFailed
 hosted.error.malformedLink
