@@ -143,6 +143,18 @@ async fn an_existing_account_that_never_accepted_is_asked_and_served() {
         legal.get("origin").is_none(),
         "bug: the origin is server-side policy, never sent: {legal}"
     );
+    assert_eq!(
+        legal["ask_only"], true,
+        "bug: an existing account owing is asked with no deadline: {legal}"
+    );
+    assert!(
+        legal["required"]["effective_at"].is_null(),
+        "bug: no day changes anything for an existing account, so none is sent: {legal}"
+    );
+    assert!(
+        legal["required"]["terms_version"].is_string(),
+        "bug: the versions to accept are still named: {legal}"
+    );
 }
 
 #[tokio::test]

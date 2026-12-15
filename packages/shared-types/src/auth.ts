@@ -372,9 +372,10 @@ export interface LegalRequirement {
   /**
    * The day (`YYYY-MM-DD`, UTC) from which these versions block: until then
    * an acceptance of the versions they replaced stays in force (the notice a
-   * version bump gives).
+   * version bump gives). `null` on an ask-only status (`LegalStatus.ask_only`),
+   * which no day changes; a refusal and the sign-up config always name it.
    */
-  effective_at: string;
+  effective_at: string | null;
 }
 
 /** The versions an account accepted last, and when (RFC 3339). */
@@ -397,11 +398,18 @@ export interface LegalStatus {
   /**
    * True when the account's credentials are refused for it: it owes an
    * acceptance and none is in force (never accepted, or the notice of a
-   * version bump has run out). False while a bump's notice runs: the
-   * account is asked, not refused. Absent from a server that predates the
+   * version bump has run out), and it did not exist before the Terms gate.
+   * False while a bump's notice runs and for an `ask_only` account: those
+   * are asked, not refused. Absent from a server that predates the
    * notice, and then read as `outstanding`.
    */
   blocking?: boolean;
+  /**
+   * True when the account is asked with no deadline: it existed before the
+   * Terms gate, so owing them never refuses it, and `required.effective_at`
+   * is `null`. Absent from a server that predates it.
+   */
+  ask_only?: boolean;
 }
 
 /**

@@ -167,7 +167,7 @@ pub(crate) fn session_from_cookie(
 ///
 /// # Errors
 /// The catalogue key of the page shown instead: the status or Terms refusal
-/// in the words the chat uses ([`admission_refusal_key`]), or an invalid link
+/// in the words [`admission_refusal_key`] names, or an invalid link
 /// for an account that is gone or cannot be read.
 pub(crate) async fn admit_link_holder(
     resources: &AuthRoutesContext,

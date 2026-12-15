@@ -226,6 +226,8 @@ pub const KEY_HOSTED_ERROR_NOTICE_REQUIRED: &str = "hosted.error.noticeRequired"
 pub const KEY_HOSTED_ERROR_OAUTH_START_FAILED: &str = "hosted.error.oauthStartFailed";
 /// Key: "Something went wrong connecting your account. Please request a fresh link from your chat." No format placeholders.
 pub const KEY_HOSTED_ERROR_GENERIC: &str = "hosted.error.generic";
+/// Key: "Before you continue, read Dravr's Terms and Privacy Policy and agree to them. Send Dravr a direct message and it will reply with the link." No format placeholders.
+pub const KEY_HOSTED_ERROR_LEGAL_REQUIRED: &str = "hosted.error.legalRequired";
 
 // ── Intervals.icu strings the app dialog shares ──
 //
@@ -534,7 +536,7 @@ pub const IMPORT_GARMIN_FAILURES: [(&str, &str); 7] = [
 
 /// Every slot-less key above: the set a hosted template may name as
 /// `{{t:<key>}}` and a renderer substitutes.
-pub const TEMPLATE_KEYS: [&str; 106] = [
+pub const TEMPLATE_KEYS: [&str; 107] = [
     KEY_HOSTED_COMMON_SUBTITLE,
     KEY_HOSTED_COMMON_YOUR_CHAT_APP,
     KEY_HOSTED_COMMON_BACK,
@@ -601,6 +603,7 @@ pub const TEMPLATE_KEYS: [&str; 106] = [
     KEY_HOSTED_ERROR_NOTICE_REQUIRED,
     KEY_HOSTED_ERROR_OAUTH_START_FAILED,
     KEY_HOSTED_ERROR_GENERIC,
+    KEY_HOSTED_ERROR_LEGAL_REQUIRED,
     KEY_INTERVALS_ATHLETE_ID,
     KEY_INTERVALS_API_KEY_LABEL,
     KEY_INTERVALS_CONNECT_ACTION,

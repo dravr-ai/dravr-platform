@@ -1,5 +1,5 @@
-// ABOUTME: The dismissible notice of updated Terms and Privacy during a bump's notice period: asked, not refused (carnet#1081)
-// ABOUTME: Names the day they take effect, records the acceptance like the accept screen, and stays dismissed for the browser session
+// ABOUTME: The dismissible notice of Terms and Privacy an account owes but is not refused for: a bump's notice, or an existing account (carnet#1081)
+// ABOUTME: Names the day they take effect when there is one, records the acceptance like the accept screen, and stays dismissed for the browser session
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -14,11 +14,12 @@ import LegalAcceptanceBox from './LegalAcceptanceBox';
 import { Alert, Button } from './ui';
 
 /**
- * The notice an account sees while new Terms and Privacy versions are owed
- * but its earlier acceptance is still in force (`legal.outstanding` and not
- * `legal.blocking`). The app stays usable around it; past
- * `required.effective_at` the server refuses the session and the full-screen
- * accept screen takes over.
+ * The notice an account sees while it owes the Terms and Privacy but is not
+ * refused for them (`legal.outstanding` and not `legal.blocking`). The app
+ * stays usable around it. During a bump's notice it names
+ * `required.effective_at`, past which the server refuses the session and the
+ * full-screen accept screen takes over. An account that existed before the
+ * gate (`legal.ask_only`) is never refused, so it is asked with no day.
  */
 export default function LegalAcceptanceNotice({ status }: { status: LegalStatus }) {
   const { t, language } = useTranslation();
@@ -31,7 +32,11 @@ export default function LegalAcceptanceNotice({ status }: { status: LegalStatus 
     dismissLegalNotice(status.required);
     setDismissed(true);
   };
-  const date = formatCivilDate(status.required.effective_at, language, { dateStyle: 'long' });
+  const effectiveAt = status.ask_only ? null : status.required.effective_at;
+  const text =
+    effectiveAt === null
+      ? t('legal.askIntro')
+      : t('legal.acceptBy', { date: formatCivilDate(effectiveAt, language, { dateStyle: 'long' }) });
 
   return (
     <div
@@ -41,7 +46,7 @@ export default function LegalAcceptanceNotice({ status }: { status: LegalStatus 
       <div className="mx-auto flex max-w-3xl items-start gap-3">
         <div className="min-w-0 flex-1 space-y-3">
           <p className="text-sm font-medium text-on-surface" data-testid="legal-notice-text">
-            {t('legal.acceptBy', { date })}
+            {text}
           </p>
           <LegalAcceptanceBox
             id="legalNoticeAcceptance"

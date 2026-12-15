@@ -436,8 +436,9 @@ function AppContent() {
 
   // An account that owes the Terms and Privacy acceptance (carnet#1081) sees
   // the accept screen before anything else, Pending and admin accounts
-  // included (legalGateStatus says who). During a bump's notice it is asked,
-  // not refused: the app shell carries a dismissible notice instead.
+  // included (legalGateStatus says who). During a bump's notice, or for an
+  // account that existed before the gate (ask_only), it is asked, not
+  // refused: the app shell carries a dismissible notice instead.
   const owedLegal = legalGateStatus(user, impersonation.isImpersonating);
   if (owedLegal) {
     return (

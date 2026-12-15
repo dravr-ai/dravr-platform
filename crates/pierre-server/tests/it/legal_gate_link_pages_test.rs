@@ -12,7 +12,7 @@
 //! A chat hands its linked athlete links that act for them without a
 //! session: the connect picker, the hosted provider sign-in page and its
 //! calls, the hosted import page. Each is admitted as the athlete's channel link is: an
-//! account that owes the Terms is refused there, in the words its chat uses,
+//! account that owes the Terms is refused there, in words written for a page,
 //! and the connect link it opened is not spent, so it opens once the
 //! athlete has accepted.
 
@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum::Router;
-use pierre_contremaitre::legal_strings::KEY_LEGAL_CARD_GROUP;
+use pierre_contremaitre::hosted_strings::KEY_HOSTED_ERROR_LEGAL_REQUIRED;
 use pierre_core::constants::oauth_providers::STRAVA_ARCHIVE;
 use pierre_core::html::escape_html_attribute;
 use pierre_core::models::{LegalRequirement, TenantId, SUPPORTED_LOCALES};
@@ -67,13 +67,13 @@ fn import_link(resources: &ServerContext, user_id: Uuid, tenant: TenantId) -> St
 }
 
 /// Whether `html` tells the athlete, in some language, to message the bot
-/// for the Terms: the line a group gets.
+/// for the Terms: the page's own refusal line, not the chat's.
 fn shows_the_terms_line(resources: &ServerContext, html: &str) -> bool {
     SUPPORTED_LOCALES.iter().any(|locale| {
         let line = resources
             .mcp
             .messaging_strings_registry
-            .get(KEY_LEGAL_CARD_GROUP, locale);
+            .get(KEY_HOSTED_ERROR_LEGAL_REQUIRED, locale);
         html.contains(&escape_html_attribute(&line))
     })
 }

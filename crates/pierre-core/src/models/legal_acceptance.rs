@@ -286,6 +286,7 @@ pub struct LegalAcceptedVersions {
 /// so a client knows, without a second call, whether to show the accept
 /// screen and with which versions and links.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(into = "LegalStatusWire")]
 pub struct LegalStatus {
     /// What must be accepted.
     pub required: LegalRequirement,
@@ -300,11 +301,68 @@ pub struct LegalStatus {
     /// [`AccountOrigin::Existing`] one. Frozen on the wire as
     /// `legal.blocking`.
     pub blocking: bool,
+    /// Whether the account is asked with no deadline: it owes an
+    /// acceptance and is an [`AccountOrigin::Existing`] one, which is never
+    /// refused for it (`ChefFamille`, 2026-12-14). Its `required.effective_at`
+    /// is sent as null, since no day changes anything for it. Frozen on the
+    /// wire as `legal.ask_only`.
+    pub ask_only: bool,
     /// Whether the account existed before the gate. Server-side, never
     /// sent: an accept step that would otherwise hold a sign-in lets an
     /// [`AccountOrigin::Existing`] account through.
-    #[serde(skip)]
     pub origin: AccountOrigin,
+}
+
+/// [`LegalStatus`] as the clients read it.
+#[derive(Serialize)]
+struct LegalStatusWire {
+    required: LegalRequirementWire,
+    accepted: Option<LegalAcceptedVersions>,
+    outstanding: bool,
+    blocking: bool,
+    ask_only: bool,
+}
+
+/// [`LegalRequirement`] inside a [`LegalStatus`]: its `effective_at` is null
+/// when the status is ask-only.
+#[derive(Serialize)]
+struct LegalRequirementWire {
+    terms_version: &'static str,
+    privacy_version: &'static str,
+    min_age: u8,
+    terms_url: &'static str,
+    privacy_url: &'static str,
+    effective_at: Option<&'static str>,
+}
+
+impl From<LegalStatus> for LegalStatusWire {
+    fn from(status: LegalStatus) -> Self {
+        // Every field is named, so a field added to the requirement fails
+        // to compile here rather than going missing from the status.
+        let LegalRequirement {
+            terms_version,
+            privacy_version,
+            min_age,
+            terms_url,
+            privacy_url,
+            effective_at,
+            previous: _,
+        } = status.required;
+        Self {
+            required: LegalRequirementWire {
+                terms_version,
+                privacy_version,
+                min_age,
+                terms_url,
+                privacy_url,
+                effective_at: (!status.ask_only).then_some(effective_at),
+            },
+            accepted: status.accepted,
+            outstanding: status.outstanding,
+            blocking: status.blocking,
+            ask_only: status.ask_only,
+        }
+    }
 }
 
 impl LegalStatus {
@@ -329,6 +387,7 @@ impl LegalStatus {
             }),
             outstanding,
             blocking: outstanding && !in_force && origin == AccountOrigin::New,
+            ask_only: outstanding && origin == AccountOrigin::Existing,
             origin,
         }
     }
@@ -665,6 +724,79 @@ mod tests {
         assert!(
             status.get("origin").is_none(),
             "bug: the origin is server-side policy: {status}"
+        );
+    }
+
+    #[test]
+    fn an_existing_account_owing_is_asked_with_no_day_on_the_wire() {
+        let status = LegalStatus::under(
+            bumped("2099-02-01"),
+            None,
+            AccountOrigin::Existing,
+            at("2099-01-15"),
+        );
+        assert!(
+            status.ask_only,
+            "bug: an existing account owing is ask-only"
+        );
+        let wire = serde_json::to_value(status).expect("serializes");
+        assert_eq!(wire["ask_only"], true, "bug: the wire names it: {wire}");
+        assert!(
+            wire["required"]["effective_at"].is_null(),
+            "bug: no day changes anything for an existing account: {wire}"
+        );
+        assert_eq!(
+            wire["required"]["terms_version"], "2099-01-01",
+            "bug: the versions to accept are still named: {wire}"
+        );
+    }
+
+    #[test]
+    fn only_an_existing_account_owing_is_ask_only() {
+        let current = accepted(TERMS_ACCEPTANCE_VERSION, PRIVACY_ACCEPTANCE_VERSION);
+        for (origin, acceptance, ask_only) in [
+            (AccountOrigin::Existing, None, true),
+            (AccountOrigin::Existing, Some(&current), false),
+            (AccountOrigin::New, None, false),
+            (AccountOrigin::New, Some(&current), false),
+        ] {
+            let status = LegalStatus::under(
+                LegalRequirement::CURRENT,
+                acceptance,
+                origin,
+                Timestamp::now(),
+            );
+            assert_eq!(
+                status.ask_only, ask_only,
+                "bug: {origin:?} with {acceptance:?} has ask_only {}",
+                status.ask_only
+            );
+            let wire = serde_json::to_value(status).expect("serializes");
+            assert_eq!(
+                wire["required"]["effective_at"].is_null(),
+                ask_only,
+                "bug: effective_at is null exactly when ask-only: {wire}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_new_account_in_a_bump_notice_window_keeps_its_day() {
+        let previous = accepted(TERMS_ACCEPTANCE_VERSION, PRIVACY_ACCEPTANCE_VERSION);
+        let status = LegalStatus::under(
+            bumped("2099-02-01"),
+            Some(&previous),
+            AccountOrigin::New,
+            at("2099-01-15"),
+        );
+        assert!(
+            status.outstanding && !status.blocking && !status.ask_only,
+            "bug: a new account in the notice window is asked by a day: {status:?}"
+        );
+        let wire = serde_json::to_value(status).expect("serializes");
+        assert_eq!(
+            wire["required"]["effective_at"], "2099-02-01",
+            "bug: its day is still on the wire: {wire}"
         );
     }
 

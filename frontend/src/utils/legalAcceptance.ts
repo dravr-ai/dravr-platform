@@ -1,5 +1,5 @@
 // ABOUTME: What a ticked Terms and Privacy box sends: the versions the server gave, the age confirmed, the language read in
-// ABOUTME: And whether a signed-in account is shown the accept screen or, during a bump's notice, the dismissible notice (carnet#1081)
+// ABOUTME: And whether a signed-in account is shown the accept screen or, when owing is not refused, the dismissible notice (carnet#1081)
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -70,8 +70,9 @@ export function legalGateStatus(user: User | null, isImpersonating: boolean): Le
 
 /**
  * The legal status to show the dismissible notice for, or `null`: the account
- * owes the new versions while the acceptance it gave is still in force (a
- * bump's notice). It is asked, not refused, until `required.effective_at`.
+ * owes the versions but is not refused for them. During a bump's notice it is
+ * asked until `required.effective_at`; an account that existed before the gate
+ * (`ask_only`) is asked with no day.
  */
 export function legalNoticeStatus(user: User | null, isImpersonating: boolean): LegalStatus | null {
   const legal = owedLegal(user, isImpersonating);

@@ -1,4 +1,4 @@
-// ABOUTME: Maps account-status error codes to per-channel messaging-string keys
+// ABOUTME: Maps account-status and Terms refusals to the catalogue keys a chat or a hosted page shows
 // ABOUTME: The policy gate itself lives in pierre_auth::user_status::enforce_user_status
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -12,6 +12,9 @@
 //! to the contremaitre [`pierre_contremaitre::messaging_strings`] registry keys,
 //! so messaging-ingress callers (Telegram, WhatsApp, Discord, Slack, Messenger)
 //! can render a localized template instead of the bare HTTP error envelope.
+//! [`admission_refusal_key`] does the same for a hosted page a chat link
+//! opens, and names a [`pierre_contremaitre::hosted_strings`] key for an
+//! account that owes the Terms.
 //!
 //! Kept in `pierre-server` because the messaging-strings registry itself lives
 //! here. HTTP middleware never touches this mapper — it lets the [`AppError`]
@@ -19,7 +22,7 @@
 
 use pierre_core::errors::ErrorCode;
 
-use pierre_contremaitre::legal_strings::KEY_LEGAL_CARD_GROUP;
+use pierre_contremaitre::hosted_strings::KEY_HOSTED_ERROR_LEGAL_REQUIRED;
 use pierre_contremaitre::messaging_strings::{
     KEY_ACCOUNT_PENDING, KEY_ACCOUNT_SUSPENDED, KEY_NO_PROVIDER_CONNECTED, KEY_QUOTA_EXCEEDED,
     KEY_RATE_LIMITED,
@@ -50,8 +53,8 @@ pub const fn messaging_key_for_status(code: ErrorCode) -> Option<&'static str> {
 /// The refusal comes from the admission gate
 /// ([`pierre_auth::user_status::admit_account`]): a pending or suspended
 /// account reads the words its chat is refused with, and one that owes the
-/// Terms reads the words a group gets, which send the athlete to their
-/// direct message for the card (carnet#1081).
+/// Terms reads words written for a page, which send the athlete to a direct
+/// message for the card (carnet#1081).
 ///
 /// A hosted page reached from a chat link shows these instead of acting for
 /// the account. Returns `None` for any other error, which the page answers as
@@ -60,7 +63,7 @@ pub const fn messaging_key_for_status(code: ErrorCode) -> Option<&'static str> {
 pub const fn admission_refusal_key(code: ErrorCode) -> Option<&'static str> {
     match code {
         ErrorCode::AccountPending | ErrorCode::AccountSuspended => messaging_key_for_status(code),
-        ErrorCode::LegalAcceptanceRequired => Some(KEY_LEGAL_CARD_GROUP),
+        ErrorCode::LegalAcceptanceRequired => Some(KEY_HOSTED_ERROR_LEGAL_REQUIRED),
         _ => None,
     }
 }
