@@ -23,6 +23,7 @@ use crate::oauth2_grant_details_test::{
 };
 
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::constants::oauth_providers::WAHOO;
@@ -41,9 +42,13 @@ use serde_json::{json, Value};
 // Two athletes: the window's rows, and those rows after a long other history
 // ============================================================================
 
+/// The suite's clock, read once: both athletes' rows hang off it, because an
+/// answer prints a ride's time to the minute and two readings can straddle one.
+static NOW: LazyLock<Timestamp> = LazyLock::new(|| Timestamp::now().trunc_subsecs(0));
+
 /// The instant the test's window starts: a day before the suite's clock.
 fn since() -> Timestamp {
-    Timestamp::now() - Elapsed::days(1)
+    *NOW - Elapsed::days(1)
 }
 
 fn ride(id: &str, hours_ago: i64, km: f64) -> Activity {
@@ -51,7 +56,7 @@ fn ride(id: &str, hours_ago: i64, km: f64) -> Activity {
         id,
         format!("Ride {id}"),
         SportType::Ride,
-        Timestamp::now().trunc_subsecs(0) - Elapsed::hours(hours_ago),
+        *NOW - Elapsed::hours(hours_ago),
         3_600,
         WAHOO,
     )
@@ -152,13 +157,13 @@ async fn athlete(
         )
         .await
         .unwrap();
-    let today = Timestamp::now().utc_date();
+    let today = NOW.utc_date();
     let mut loads = Vec::new();
     for &back in days {
         let day = today.checked_sub_days(back).unwrap();
         // Inside the window the numbers are the same for both athletes.
         let value = if back == 0 { 1.0 } else { 2.0 + back as f64 };
-        let woke = Timestamp::now().trunc_subsecs(0) - Elapsed::days(back) - Elapsed::hours(1);
+        let woke = *NOW - Elapsed::days(back) - Elapsed::hours(1);
         let row = |extra: Value| {
             let mut row = json!({
                 "id": format!("row-{back}"),
@@ -297,20 +302,23 @@ async fn connect(world: &World, grant: &str, since: Option<Timestamp>) -> (Strin
     (token, grant_of(world, &client).await.id)
 }
 
-/// The rows and samples grant `grant_id` was served today, as its budget
-/// counts them.
+/// The rows and samples grant `grant_id` was served since [`NOW`], as its
+/// budget counts them: per UTC day, so a run that crosses midnight reads two.
 async fn counted(world: &World, grant_id: &str) -> (i64, i64) {
     let repo = world.resources.common.repos.usage_counters.as_ref();
-    let today = Timestamp::now().utc_date().to_string();
+    let days = BTreeSet::from([NOW.utc_date(), Timestamp::now().utc_date()]);
     let user = world.user.id.to_string();
     let mut counts = Vec::new();
     for kind in ["grant_rows", "grant_raw_rows"] {
         let counter = format!("{kind}:{grant_id}");
-        let value = repo
-            .get_counter(&world.tenant_id, &user, &counter, &today)
-            .await
-            .unwrap()
-            .value;
+        let mut value = 0;
+        for day in &days {
+            value += repo
+                .get_counter(&world.tenant_id, &user, &counter, &day.to_string())
+                .await
+                .unwrap()
+                .value;
+        }
         counts.push(value);
     }
     (counts[0], counts[1])
