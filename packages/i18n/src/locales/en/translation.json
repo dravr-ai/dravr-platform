@@ -795,7 +795,7 @@
     "confirmRevokeAlwaysAllowedApp": "Revoke access for “{{app}}”? You always allow it, so Dravr renews its access the next time it connects. Stop always allowing it to end that too.",
     "signInExtensionStepBody": "That didn't work. The Dravr extension signs you in on {{provider}}'s own page, in this browser, and hands the session to Dravr.",
     "installSigninExtensionFor": "Install the Dravr extension for {{browser}}",
-    "signInAppStepBody": "If the Dravr app is on this iPhone, it signs you in on {{provider}}'s own page and hands the session to Dravr.",
+    "signInAppStepBody": "If the Dravr app is on this iPhone or iPad, it signs you in on {{provider}}'s own page and hands the session to Dravr.",
     "openInDravrApp": "Open in the Dravr app",
     "signinExtensionInstalled": "I've added it",
     "signInProviderPageStepBody": "That didn't work. Sign in on {{provider}}'s own page instead, right here in the app."
@@ -3024,7 +3024,7 @@
       "signInExpired": "This sign-in is no longer active. Please start the sign-in again.",
       "tryAgain": "Try Again",
       "extensionStepBody": "That didn't work. The Dravr extension signs you in on {0}'s own page, in this browser, and hands the session to Dravr.",
-      "appStepBody": "If the Dravr app is on this iPhone, it signs you in on {0}'s own page and hands the session to Dravr.",
+      "appStepBody": "If the Dravr app is on this iPhone or iPad, it signs you in on {0}'s own page and hands the session to Dravr.",
       "openInApp": "Open in the Dravr app",
       "signInOnProviderPage": "Sign in on {0}'s page",
       "installExtensionFor": "Install the Dravr extension for {0}",
