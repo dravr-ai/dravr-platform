@@ -157,7 +157,7 @@ jobs:
       # info!, so INFO is sufficient. If a run is truncated anyway, drop this key
       # rather than lowering it further — a flooded run costs a night.
       TEST_LOG: "INFO"
-      # Dev's providers, in dev's order — the ones this lane provisions, not a
+      # Dev's providers, in any order — the ones this lane provisions, not a
       # variable the server reads. The step that reads the chain checks
       # PIERRE_LLM_CHAIN's providers against these, because each tier needs its
       # own runtime and token provisioned below.
@@ -283,7 +283,11 @@ jobs:
             fi
             PROVIDERS="${PROVIDERS:+${PROVIDERS},}${PROVIDER}"
           done
-          if [ -z "${CHAIN_INPUT}" ] && [ "${PROVIDERS}" != "${LANE_LLM_PROVIDERS}" ]; then
+          # Compared as sets: the order is dev's to choose and the run takes it from
+          # the chain itself. Only a provider this lane has no credential for, or one
+          # dev dropped, means the lane must move.
+          as_set() { tr ',' '\n' <<< "$1" | sort -u; }
+          if [ -z "${CHAIN_INPUT}" ] && [ "$(as_set "${PROVIDERS}")" != "$(as_set "${LANE_LLM_PROVIDERS}")" ]; then
             echo "::error::dev runs ${PROVIDERS} (${TF}) but this lane provisions ${LANE_LLM_PROVIDERS} — move the lane to dev's chain" >&2
             exit 1
           fi
