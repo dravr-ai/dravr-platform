@@ -9,15 +9,16 @@ Code `SessionStart` hooks echoed; the dynamic checks live in `.pi/extensions/dra
 
 ## Dev environment
 
-When testing is needed, run `./bin/setup-db-with-seeds-and-oauth-and-start-servers.sh`
-(debug build by default, `--release` for optimized). It resets the DB, seeds
-admin/coaches/demo/social/mobility/synthetic data, and starts Pierre (8081) and the Vite
-frontend (5173). NEVER start the server another way when login or user
-data is needed.
+Start the server with `./bin/start-server.sh` and the web app with `./bin/start-frontend.sh`.
+Neither starts the fixture API on 9555, which serves the seeded Strava activities and stands in
+for Garmin sign-in and pushes; only the setup script does.
 
-Seeded dev credentials: `admin@example.com` / `AdminPassword123`,
-`webtest@pierre.dev` / `WebTest123!`, `mobiletest@pierre.dev` / `MobileTest1234`,
-`alice@acme.com` / `DemoUser123!`. The admin token is written to `logs/admin-token.txt`.
+`./bin/setup-db-with-seeds-and-oauth-and-start-servers.sh` DELETES the dev database and stops
+running services before it seeds. Use it for a fresh checkout or when the seeded users are
+missing, never over a healthy stack.
+
+Admin login: `$ADMIN_EMAIL` from `.envrc`. Seeded users: `webtest@pierre.dev` / `WebTest123!`,
+`mobiletest@pierre.dev` / `MobileTest1234`, `alice@acme.com` / `DemoUser123!`. The admin token is written to `logs/admin-token.txt`.
 
 ## Design system
 

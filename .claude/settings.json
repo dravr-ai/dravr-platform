@@ -4,15 +4,6 @@
   "hooks": {
     "PostToolUse": [
       {
-        "matcher": "Write|Edit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "if echo \"$TOOL_INPUT\" | grep -q 'frontend/src/components'; then echo '💡 Frontend component modified - consider running /design-review'; fi"
-          }
-        ]
-      },
-      {
         "matcher": "Artifact",
         "hooks": [
           {
@@ -37,15 +28,11 @@
           },
           {
             "type": "command",
-            "command": "echo '✅ Pierre Design System ready - use /design-review for UI validation'"
-          },
-          {
-            "type": "command",
             "command": "echo 'PORT ALLOCATION: 8081=Pierre Server, 5173=web frontend (Vite).'"
           },
           {
             "type": "command",
-            "command": "echo 'DEV ENVIRONMENT: When testing is needed, run ./bin/setup-db-with-seeds-and-oauth-and-start-servers.sh (debug build by default, --release for optimized builds). This resets the DB, seeds admin/coaches/demo/social/mobility/synthetic data, and starts Pierre (8081) and the Vite frontend (5173). Admin login: resolve $ADMIN_EMAIL from .envrc (the admin@example.com default returns invalid_grant locally; see AGENTS.md). Seeded users: webtest@pierre.dev/WebTest123!, mobiletest@pierre.dev/MobileTest1234, alice@acme.com/DemoUser123!. Admin token saved to logs/admin-token.txt. NEVER start the server without this script when login or user data is needed.'"
+            "command": "echo 'DEV STACK: start the server with ./bin/start-server.sh and the web app with ./bin/start-frontend.sh. Neither starts the fixture API on 9555, which serves the seeded Strava activities and stands in for Garmin sign-in and pushes; only the setup script does. ./bin/setup-db-with-seeds-and-oauth-and-start-servers.sh DELETES the dev database and stops running services before it seeds: use it for a fresh checkout or when the seeded users are missing, never over a healthy stack (setup-server skill). Admin login: $ADMIN_EMAIL from .envrc. Seeded users: crates/pierre-seeders/src/demo_data.rs.'"
           },
           {
             "type": "command",
