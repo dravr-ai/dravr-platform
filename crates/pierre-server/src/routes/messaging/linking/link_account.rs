@@ -17,6 +17,7 @@ use pierre_core::models::{
 use pierre_database::backends::UserRepository;
 use pierre_routes_auth::meter_sign_up;
 use pierre_services::legal_acceptance::record_legal_acceptance;
+use pierre_services::product_update_contacts::sync_reader_contact;
 use pierre_services::signup_policy::{is_signup_paused, SIGNUP_PAUSED};
 use secrecy::SecretString;
 use tracing::{error, info, warn};
@@ -241,7 +242,8 @@ fn legal_box_ticked(form: &ChannelLinkAuthForm) -> bool {
 /// Terms, and the Terms card follows once it is served.
 ///
 /// The acceptance is recorded as a sign-up on this page records it: from
-/// `link_page`, in `messaging`.
+/// `link_page`, in `messaging`. The account's What's New contact is then
+/// synced, since the Terms held it (carnet#1081).
 pub(super) async fn accept_owed_terms(
     resources: &ServerContext,
     form: &ChannelLinkAuthForm,
@@ -283,6 +285,7 @@ pub(super) async fn accept_owed_terms(
         SIGN_IN_FAULT.to_owned()
     })?;
     info!(user_id = %user_id, "Legal acceptance recorded on the link page's sign-in");
+    sync_reader_contact(&resources.common.config, repos, user_id).await;
     Ok(())
 }
 

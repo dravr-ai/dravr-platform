@@ -47,6 +47,7 @@ use pierre_core::models::{
 };
 use pierre_middleware::provider_link_token::{verify_legal_accept_link_token, LEGAL_ACCEPT_PATH};
 use pierre_services::legal_acceptance::record_legal_acceptance;
+use pierre_services::product_update_contacts::sync_reader_contact;
 use pierre_services::user_status_gate::admission_refusal_key;
 use serde::Deserialize;
 use tracing::{error, info, warn};
@@ -207,7 +208,9 @@ async fn spend_and_record(
     record_from_page(resources, user_id, input).await
 }
 
-/// Record the acceptance from `messaging_page`, for a link already spent.
+/// Record the acceptance from `messaging_page`, for a link already spent,
+/// then sync the account's What's New contact, which the Terms held
+/// (carnet#1081).
 async fn record_from_page(
     resources: &ServerContext,
     user_id: Uuid,
@@ -224,6 +227,7 @@ async fn record_from_page(
     {
         Ok(_) => {
             info!(user_id = %user_id, "Legal acceptance recorded on the messaging page");
+            sync_reader_contact(&resources.common.config, &resources.common.repos, user_id).await;
             PageState::Done
         }
         Err(e) => {

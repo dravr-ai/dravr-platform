@@ -13,10 +13,11 @@ use pierre_contremaitre::evidence_strings::{self, KEY_PLAN_SESSION_NOTES};
 use pierre_contremaitre::messaging_strings::{
     MessagingStringsRegistry, KEY_PLAN_ATHLETE_AMBIGUOUS, KEY_PLAN_ATHLETE_EMPTY,
     KEY_PLAN_ATHLETE_HEADER, KEY_PLAN_ATHLETE_NOT_SHARING, KEY_PLAN_ATHLETE_NO_MATCH,
-    KEY_PLAN_ATHLETE_PLANS_DISABLED, KEY_PLAN_ATHLETE_SEVERAL_TENANTS, KEY_PLAN_DAY_LINE,
-    KEY_PLAN_EMPTY, KEY_PLAN_GOAL_LINE, KEY_PLAN_NO_COVERAGE, KEY_PLAN_NO_SESSION,
-    KEY_PLAN_PHASE_LINE, KEY_PLAN_REST, KEY_PLAN_RESUMES, KEY_PLAN_SHARED_HEADER,
-    KEY_PLAN_STALE_GOAL, KEY_PLAN_TODAY, KEY_PLAN_TOMORROW, KEY_PLAN_WEEK_HEADER,
+    KEY_PLAN_ATHLETE_OWES_TERMS, KEY_PLAN_ATHLETE_PLANS_DISABLED, KEY_PLAN_ATHLETE_SEVERAL_TENANTS,
+    KEY_PLAN_DAY_LINE, KEY_PLAN_EMPTY, KEY_PLAN_GOAL_LINE, KEY_PLAN_NO_COVERAGE,
+    KEY_PLAN_NO_SESSION, KEY_PLAN_PHASE_LINE, KEY_PLAN_REST, KEY_PLAN_RESUMES,
+    KEY_PLAN_SHARED_HEADER, KEY_PLAN_STALE_GOAL, KEY_PLAN_TODAY, KEY_PLAN_TOMORROW,
+    KEY_PLAN_WEEK_HEADER,
 };
 use pierre_core::errors::AppError;
 use pierre_core::models::{TenantId, User};
@@ -710,6 +711,12 @@ fn refusal_line(ctx: &PlatformCommandContext, refused: &CoachedPlanRefusal, type
             locale,
             &[&escape_markdown(athlete)],
         ),
+        CoachedPlanRefusal::Coaching(CoachedAthleteRefusal::AthleteOwesTerms { athlete }) => reg
+            .render(
+                KEY_PLAN_ATHLETE_OWES_TERMS,
+                locale,
+                &[&escape_markdown(athlete)],
+            ),
         // An athlete with no tenant has nowhere to keep a plan: they have none.
         CoachedPlanRefusal::Coaching(CoachedAthleteRefusal::NoTenant { athlete }) => {
             reg.render(KEY_PLAN_ATHLETE_EMPTY, locale, &[&escape_markdown(athlete)])

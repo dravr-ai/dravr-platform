@@ -398,6 +398,10 @@ pub fn attention_reasons(
             .into_iter()
             .collect();
     }
+    // Held for the Terms: nothing of theirs is read, so nothing is a reason.
+    if inputs.status == RosterAthleteStatus::TermsPending {
+        return Vec::new();
+    }
     let mut reasons: Vec<AttentionReason> = inputs
         .replies
         .iter()

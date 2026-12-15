@@ -103,8 +103,8 @@ async fn record_physiology_read(
 /// athlete's anchors, worded for the coach.
 ///
 /// A refusal carries `details.reason`: 403 `no_coach_access`, 403
-/// `not_group_coach`, 404 `not_a_member`, 403 `coach_sharing_revoked`, 409
-/// `several_tenants` or `no_tenant`.
+/// `not_group_coach`, 404 `not_a_member`, 403 `coach_sharing_revoked`, 403
+/// `athlete_owes_terms`, 409 `several_tenants` or `no_tenant`.
 pub(super) async fn get_athlete_physiology(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,

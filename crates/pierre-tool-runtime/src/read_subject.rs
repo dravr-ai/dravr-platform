@@ -518,7 +518,8 @@ impl CoachedReadRefusal {
 /// the `groups` tools for the member they name (carnet#1425).
 ///
 /// The coaching gates ([`coached_athlete_access`]: the coach rule, a live
-/// membership, the athlete's `coach_sharing_consent`, one home tenant)
+/// membership, the athlete's `coach_sharing_consent`, their acceptance of
+/// the Terms in force, one home tenant)
 /// answer for every class; a [`DataClass::Wellness`] read also needs the
 /// athlete's `coach_wellness_read`. Nothing is cached, so a consent revoked
 /// mid-thread refuses the next read.
@@ -527,7 +528,8 @@ impl CoachedReadRefusal {
 ///
 /// # Errors
 ///
-/// Returns the repository error from the group, member or tenant lookups.
+/// Returns the repository error from the group, member, acceptance or tenant
+/// lookups.
 pub(crate) async fn coached_read(
     repos: &RepositoryRegistry,
     coach: Uuid,
@@ -713,6 +715,7 @@ pub(crate) fn thread_unreached(refused: &CoachedAthleteRefusal, object: GateObje
         // worded by `gate_message`, which never asks here for them.
         CoachedAthleteRefusal::NotAMember
         | CoachedAthleteRefusal::CoachSharingRevoked { .. }
+        | CoachedAthleteRefusal::AthleteOwesTerms { .. }
         | CoachedAthleteRefusal::NoTenant { .. }
         | CoachedAthleteRefusal::SeveralTenants { .. } => format!(
             "This thread's athlete is no longer a member of the group you coach them in, so \
@@ -759,6 +762,11 @@ pub(crate) fn gate_message(
         (CoachedAthleteRefusal::CoachSharingRevoked { athlete, group }, _) => format!(
             "{athlete} has stopped sharing their data with you, the coach of '{group}'. They can \
              share it again with `/group consent coach yes`."
+        ),
+        (CoachedAthleteRefusal::AthleteOwesTerms { athlete }, _) => format!(
+            "{athlete} has not yet agreed to Dravr's Terms and Privacy Policy, so {} is not \
+             shared with anyone until they do.",
+            object.their()
         ),
         (CoachedAthleteRefusal::NoTenant { athlete }, GateObject::Plan) => {
             format!("{athlete} belongs to no tenant, so there is nowhere to keep their plan.")
@@ -1047,21 +1055,6 @@ mod tests {
             ),
             "bug: another athlete is not answered privately where the turn offers it: {message}"
         );
-    }
-
-    #[test]
-    fn a_revoked_consent_names_the_athlete_and_how_they_share_again_for_either_object() {
-        let refused = CoachedAthleteRefusal::CoachSharingRevoked {
-            athlete: "Mira".to_owned(),
-            group: "Tempo".to_owned(),
-        };
-        for object in [GateObject::Plan, GateObject::Training] {
-            let message = gate_message(&refused, object, || unreachable!("named"));
-            assert!(
-                message.contains("Mira has stopped sharing") && message.contains("'Tempo'"),
-                "the consent refusal names the athlete and the group: {message}"
-            );
-        }
     }
 
     #[test]

@@ -557,6 +557,7 @@ mod legal_gate_messaging_test;
 mod legal_gate_oauth_refresh_test;
 mod legal_gate_session_test;
 mod legal_gate_validate_refresh_test;
+mod legal_outbound_hold_test;
 mod link_token_consume_test;
 mod live_incident_eval_test;
 mod llm_chain_config_test;

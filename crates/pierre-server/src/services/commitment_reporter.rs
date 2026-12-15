@@ -51,10 +51,11 @@ use pierre_database::repositories::SessionChat;
 use pierre_memory::commitments::{Commitment, CommitmentOutcome};
 use pierre_providers::ai_scope::{self, Provenance};
 use pierre_services::commitment_sweep::CommitmentReporter;
+use pierre_services::legal_acceptance::send_held;
 use pierre_services::locale::resolve_channel_locale;
 use pierre_services::messaging_broadcast::{resolve_linked_targets, LinkedChannelTarget};
 use serde_json::Value;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
@@ -307,6 +308,12 @@ impl CommitmentReporter for ServerCommitmentReporter {
             user_id: Uuid::parse_str(&commitment.user_id).ok()?,
             tenant_id: TenantId::parse_str(&commitment.tenant_id).ok()?,
         };
+        // Held for the Terms (carnet#1081): no verdict goes out, the group's
+        // chat included, and the sweep holds it for a later pass.
+        if send_held(&self.resources.common.repos, athlete.user_id).await {
+            debug!(user_id = %athlete.user_id, "commitment verdict held: the account owes the Terms");
+            return None;
+        }
         let now = Timestamp::now();
         if let Some(group) = self.open_group_chat(commitment, athlete, now).await {
             return Some(self.say_in_group(commitment, athlete, group).await);

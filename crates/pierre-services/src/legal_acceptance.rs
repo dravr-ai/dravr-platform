@@ -21,7 +21,13 @@
 //! account without a screen (federated sign-in, in-chat sign-up, the CLI)
 //! records nothing, and the account is asked later. The one exception is
 //! [`seed_legal_acceptance`], for the accounts the server seeds itself.
+//!
+//! [`send_held`] is the one answer every proactive send asks before it goes
+//! to an account: held while the account is `blocking` (phase C). A send
+//! fails open, a read of the athlete's data by someone else fails closed
+//! ([`LegalGate::holds`] returns the error to it).
 
+use pierre_auth::user_status::LegalGate;
 use pierre_core::constants::legal::MIN_AGE;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
@@ -30,7 +36,7 @@ use pierre_core::models::{
 };
 use pierre_database::RepositoryRegistry;
 use serde_json::json;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use uuid::Uuid;
 
 /// Refuse an acceptance that cannot be recorded: versions other than the
@@ -139,6 +145,33 @@ pub async fn seed_legal_acceptance(repos: &RepositoryRegistry, user_id: Uuid) ->
     )
     .await
     .map(|_| ())
+}
+
+/// Whether a proactive send to `user_id` is held for the Terms.
+///
+/// A chat post, a notification's chat delivery, a phone push or a What's New
+/// contact is held while the account is refused for the Terms (`blocking`,
+/// carnet#1081). An account created before the gate is never held.
+///
+/// Fails open: when the acceptance cannot be read the send goes, and the
+/// error is logged. A database hiccup must never silence an account; a read
+/// of an athlete's data by someone else asks [`LegalGate::holds`] instead,
+/// which refuses on the error.
+pub async fn send_held(repos: &RepositoryRegistry, user_id: Uuid) -> bool {
+    match LegalGate::new(repos.legal_acceptances.clone())
+        .holds(user_id)
+        .await
+    {
+        Ok(held) => held,
+        Err(read_error) => {
+            warn!(
+                user_id = %user_id,
+                error = %read_error,
+                "Legal status unreadable before a proactive send; sending"
+            );
+            false
+        }
+    }
 }
 
 #[cfg(test)]

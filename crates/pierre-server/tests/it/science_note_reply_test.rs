@@ -44,6 +44,7 @@ use pierre_llm::{
 };
 use pierre_mcp_server::context::ServerContext;
 use pierre_providers::ai_scope::{self, Provenance};
+use pierre_test_support::account::accept_current_terms;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -218,6 +219,7 @@ async fn athlete(
     user.created_at = created_at;
     let user_id = user.id;
     repos.users.create(&user).await.unwrap();
+    accept_current_terms(repos, user_id).await.unwrap();
     let tenant = TenantId::generate();
     repos
         .tenants

@@ -1751,6 +1751,11 @@ pub const KEY_PLAN_ATHLETE_AMBIGUOUS: &str = "commands.plan.athlete_ambiguous";
 /// Key: `/plan <athlete>` when the athlete stopped sharing with their coach.
 /// `{0}` = the athlete's roster name.
 pub const KEY_PLAN_ATHLETE_NOT_SHARING: &str = "commands.plan.athlete_not_sharing";
+/// Key: `/plan <athlete>` when the athlete has not accepted the Terms.
+///
+/// No one else reads their data until they accept the Terms and Privacy
+/// Policy in force (carnet#1081). `{0}` = the athlete's roster name.
+pub const KEY_PLAN_ATHLETE_OWES_TERMS: &str = "commands.plan.athlete_owes_terms";
 /// Key: `/plan <athlete>` when the athlete belongs to several tenants, so their
 /// plan has no one home. `{0}` = the athlete's roster name.
 pub const KEY_PLAN_ATHLETE_SEVERAL_TENANTS: &str = "commands.plan.athlete_several_tenants";

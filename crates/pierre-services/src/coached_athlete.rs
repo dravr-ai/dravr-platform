@@ -1,4 +1,4 @@
-// ABOUTME: Whether a group's human coach may act for one athlete, by id: the coach rule for the group, live member, consent, one home tenant
+// ABOUTME: Whether a group's human coach may act for one athlete, by id: the coach rule for the group, live member, consent, Terms, one home tenant
 // ABOUTME: The one check the coach's athlete thread route and the plan tools' scope both run, with a typed refusal each words its own way
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -8,7 +8,7 @@
 //!
 //! A group's human coach — the Dravr user attached through a coach invite,
 //! `coaching_groups.coach_user_id` — may read and write a roster athlete's
-//! plan and calendar. Four gates decide it, all required, run here by id so
+//! plan and calendar. Five gates decide it, all required, run here by id so
 //! that every path that acts for an athlete asks them the same way: the plan
 //! tools after they resolve an `athlete=` name, the coach's thread bound to
 //! one athlete on every call made in it, and the route that opens that thread
@@ -28,7 +28,13 @@
 //! 3. **The athlete's consent.** The member's own `coach_sharing_consent`.
 //!    Joining grants it (ADR-002: membership is consent to share with the
 //!    coach) and `/group consent coach no` revokes it.
-//! 4. **One home tenant.** The athlete's plan lives under their own tenant.
+//! 4. **The athlete's Terms.** An athlete refused for want of an acceptance
+//!    of the Terms and Privacy Policy in force ([`LegalGate::holds`]) has
+//!    their data read by no one else until they accept (carnet#1081). An
+//!    account created before the gate is never held. The read fails closed:
+//!    when the acceptance cannot be read, the error is returned and nothing
+//!    is granted.
+//! 5. **One home tenant.** The athlete's plan lives under their own tenant.
 //!    An athlete who belongs to several would see a plan on one surface and
 //!    not another, so that case is refused rather than guessed.
 //!
@@ -39,6 +45,7 @@
 //! Beside the gates sits the one rule for a room shaped for a coach and a
 //! single athlete, [`solo_athlete`] (carnet#1249). It replaces none of them.
 
+use pierre_auth::user_status::LegalGate;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::groups::{CoachConsents, CoachingGroup};
 use pierre_core::models::TenantId;
@@ -89,6 +96,13 @@ pub enum CoachedAthleteRefusal {
         /// The group's name.
         group: String,
     },
+    /// The athlete has not accepted the Terms and Privacy Policy in force
+    /// and is refused for it, so no one else reads their data until they do
+    /// (carnet#1081).
+    AthleteOwesTerms {
+        /// The athlete's roster name.
+        athlete: String,
+    },
     /// The athlete belongs to no tenant, so their plan has nowhere to live.
     NoTenant {
         /// The athlete's roster name.
@@ -110,17 +124,20 @@ impl CoachedAthleteRefusal {
             Self::NotGroupCoach => "not_group_coach",
             Self::NotAMember => "not_a_member",
             Self::CoachSharingRevoked { .. } => "coach_sharing_revoked",
+            Self::AthleteOwesTerms { .. } => "athlete_owes_terms",
             Self::NoTenant { .. } => "no_tenant",
             Self::SeveralTenants { .. } => "several_tenants",
         }
     }
 
-    /// The refusal as an HTTP error: 403 for a caller whose coach access is
-    /// off, who does not coach the athlete in the group, or whose athlete
-    /// withdrew consent; 404 for a person who is not a live member of it; 409
-    /// for an athlete whose tenancy leaves no one place for their plan. The
-    /// message is English and addressed to an API caller; `details.reason` is
-    /// what a client words.
+    /// The refusal as an HTTP error.
+    ///
+    /// 403 for a caller whose coach access is off, who does not coach the
+    /// athlete in the group, or whose athlete withdrew consent or has not
+    /// accepted the Terms; 404 for a person who is not a live member of it;
+    /// 409 for an athlete whose tenancy leaves no one place for their plan.
+    /// The message is English and addressed to an API caller;
+    /// `details.reason` is what a client words.
     #[must_use]
     pub fn into_error(self) -> AppError {
         let reason = self.reason();
@@ -141,6 +158,13 @@ impl CoachedAthleteRefusal {
                 ErrorCode::PermissionDenied,
                 format!("{athlete} has stopped sharing their data with the coach of '{group}'"),
             ),
+            Self::AthleteOwesTerms { athlete } => AppError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "{athlete} has not yet agreed to Dravr's Terms and Privacy Policy, so their \
+                     data is not shared until they do"
+                ),
+            ),
             Self::NoTenant { athlete } => AppError::new(
                 ErrorCode::ResourceLocked,
                 format!("{athlete} belongs to no tenant, so there is nowhere to keep their plan"),
@@ -160,7 +184,7 @@ impl CoachedAthleteRefusal {
 
 /// Whether `coach` may act for `athlete` as the human coach of `group_id`.
 ///
-/// Runs the four gates in order (see the module docs) and answers with the
+/// Runs the five gates in order (see the module docs) and answers with the
 /// first that fails. Nothing is cached: a caller that acts on every turn asks
 /// again on every turn, so a consent revoked mid-thread refuses the next act.
 ///
@@ -168,8 +192,8 @@ impl CoachedAthleteRefusal {
 ///
 /// # Errors
 ///
-/// Returns the repository error from the user, group, member or tenant
-/// lookups.
+/// Returns the repository error from the user, group, member, acceptance or
+/// tenant lookups: an acceptance that cannot be read refuses the read.
 pub async fn coached_athlete_access(
     repos: &RepositoryRegistry,
     coach: Uuid,
@@ -207,6 +231,14 @@ pub async fn coached_athlete_access(
         return Ok(Err(CoachedAthleteRefusal::CoachSharingRevoked {
             athlete: display_name,
             group: group.name,
+        }));
+    }
+    if LegalGate::new(repos.legal_acceptances.clone())
+        .holds(athlete)
+        .await?
+    {
+        return Ok(Err(CoachedAthleteRefusal::AthleteOwesTerms {
+            athlete: display_name,
         }));
     }
 
@@ -293,8 +325,8 @@ pub async fn on_roster(
 ///
 /// # Errors
 ///
-/// Returns the repository error from the user, group, member or tenant
-/// lookups.
+/// Returns the repository error from the user, group, member, acceptance or
+/// tenant lookups: an acceptance that cannot be read refuses the read.
 pub async fn reach_athlete(
     repos: &RepositoryRegistry,
     coach: Uuid,
@@ -443,6 +475,13 @@ mod tests {
                 },
                 403,
                 "coach_sharing_revoked",
+            ),
+            (
+                CoachedAthleteRefusal::AthleteOwesTerms {
+                    athlete: athlete.clone(),
+                },
+                403,
+                "athlete_owes_terms",
             ),
             (
                 CoachedAthleteRefusal::NoTenant {

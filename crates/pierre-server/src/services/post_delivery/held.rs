@@ -19,7 +19,9 @@
 //! next read, unsent.
 //!
 //! A check-in does not follow: a DM written the same day is its answer
-//! already.
+//! already. Nothing follows an account refused for the Terms it owes
+//! (carnet#1081): its held posts are read again at delivery, and stay in the
+//! app.
 
 use std::fmt;
 use std::sync::Arc;
@@ -31,6 +33,7 @@ use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::PostPurpose;
 use pierre_database::repositories::UnpostedClaim;
 use pierre_services::athlete_clock::athlete_zone;
+use pierre_services::legal_acceptance::send_held;
 use tracing::{debug, warn};
 
 use super::PostAthlete;
@@ -237,7 +240,8 @@ impl HeldPost {
 ///
 /// A held post from an earlier day, one they read in the app, and a record
 /// that names no post are released here, unsent. An unreadable record or
-/// read marker skips the post this time (logged).
+/// read marker skips the post this time (logged). None follows an account
+/// that owes the Terms ([`send_held`]): the records stay, and expire.
 pub(crate) async fn held_and_unread(
     resources: &ServerContext,
     athlete: PostAthlete,
@@ -247,6 +251,10 @@ pub(crate) async fn held_and_unread(
         return Vec::new();
     };
     if claims.is_empty() {
+        return Vec::new();
+    }
+    if send_held(&resources.common.repos, athlete.user_id).await {
+        debug!(user_id = %athlete.user_id, "Held post: the account owes the Terms; nothing follows");
         return Vec::new();
     }
     let zone = athlete_zone(&resources.common.repos, athlete.user_id).await;

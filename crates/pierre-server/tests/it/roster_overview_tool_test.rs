@@ -45,6 +45,7 @@ mod roster_overview_tests {
     };
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_providers::ai_scope::{self, Provenance};
+    use pierre_test_support::account::accept_current_terms;
     use pierre_tool_runtime::context::{CONVERSATION_ID, TURN_DIRECT_MESSAGE};
     use pierre_tool_runtime::implementations::group_roster::GetRosterOverviewTool;
     use pierre_tool_runtime::runtime::ToolRuntime;
@@ -67,6 +68,9 @@ mod roster_overview_tests {
         user.user_status = UserStatus::Active;
         let user_id = user.id;
         resources.common.repos.users.create(&user).await.unwrap();
+        accept_current_terms(&resources.common.repos, user_id)
+            .await
+            .unwrap();
         user_id
     }
 

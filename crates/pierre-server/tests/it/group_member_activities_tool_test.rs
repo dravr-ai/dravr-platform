@@ -32,6 +32,7 @@ mod peer_fetch_tests {
     use pierre_core::transport::Transport;
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_providers::ai_scope;
+    use pierre_test_support::account::accept_current_terms;
     use pierre_test_support::delegation::grant_coach_access;
     use pierre_tool_runtime::context::{CONVERSATION_ID, TURN_DIRECT_MESSAGE};
     use pierre_tool_runtime::implementations::groups::GetGroupMemberActivitiesTool;
@@ -43,6 +44,15 @@ mod peer_fetch_tests {
     use uuid::Uuid;
 
     async fn seed_user(resources: &ServerContext, label: &str) -> Uuid {
+        let user_id = seed_user_owing_terms(resources, label).await;
+        accept_current_terms(&resources.common.repos, user_id)
+            .await
+            .unwrap();
+        user_id
+    }
+
+    /// A new account that never accepted the Terms (carnet#1081).
+    async fn seed_user_owing_terms(resources: &ServerContext, label: &str) -> Uuid {
         let password_hash =
             spawn_blocking(|| bcrypt::hash("Pass123!", bcrypt::DEFAULT_COST).unwrap())
                 .await
@@ -492,6 +502,56 @@ mod peer_fetch_tests {
             "error should explain consent is missing, got: {err}"
         );
         assert!(payload.get("activities").is_none(), "no data on refusal");
+    }
+
+    /// A consenting peer who owes the Terms (a new account that never
+    /// accepted them) is read by no fellow member, and is answered as no
+    /// match, never named (carnet#1081).
+    #[tokio::test]
+    async fn a_consenting_peer_who_owes_the_terms_reads_as_no_match() {
+        let resources = create_test_server_resources().await.unwrap();
+        let requester = seed_user(&resources, "philtool").await;
+        let host_tenant = create_tenant_owned_by(&resources, requester).await;
+        let agent = seed_agent(&resources, requester, host_tenant).await;
+
+        let peer = seed_user_owing_terms(&resources, "raphtool").await;
+        let peer_tenant = create_tenant_owned_by(&resources, peer).await;
+        resources
+            .common
+            .repos
+            .activity_cache
+            .upsert_activities(peer, &peer_tenant, "strava", &[recent_ride("peer-ride-1")])
+            .await
+            .unwrap();
+
+        let gid = create_group(&resources, host_tenant, agent, requester, true).await;
+        add_member(
+            &resources,
+            gid,
+            requester,
+            host_tenant,
+            GroupRole::Owner,
+            false,
+        )
+        .await;
+        add_member(&resources, gid, peer, peer_tenant, GroupRole::Member, true).await;
+
+        let runtime: Arc<dyn ToolRuntime> = resources.clone();
+        let ctx = tool_context(requester, host_tenant);
+        let response = InApp
+            .execute(&runtime, &ctx, json!({ "member": "raphtool" }))
+            .await;
+
+        let payload = structured(&response);
+        assert_eq!(
+            payload.get("reason").and_then(Value::as_str),
+            Some("no_match"),
+            "bug: a peer who owes the Terms is not answered as no match: {payload}"
+        );
+        assert!(
+            payload.get("activities").is_none(),
+            "bug: a peer who owes the Terms is read: {payload}"
+        );
     }
 
     /// The group-level kill switch (`peer_data_sharing = false`) refuses even a

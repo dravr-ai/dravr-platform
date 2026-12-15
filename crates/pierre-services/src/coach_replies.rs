@@ -51,7 +51,7 @@ use tracing::info;
 use uuid::Uuid;
 
 use crate::chat_verdicts::{verdict_row, ChatVerdictRow};
-use crate::coach_roster::{gather_members, RosterAthleteStatus};
+use crate::coach_roster::gather_members;
 use crate::member_reads;
 
 /// Replies on one page when the caller names no size.
@@ -463,7 +463,7 @@ async fn coached_roster(
         .map(|member| CoachedAthlete {
             user_id: member.user_id.to_string(),
             name: member.member_display_name,
-            shares_with_coach: member.status != RosterAthleteStatus::NoCoachConsent,
+            shares_with_coach: member.status.shares_with_coach(),
         })
         .collect();
     athletes.sort_by(|a, b| {

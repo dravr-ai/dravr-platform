@@ -27,7 +27,9 @@
 //!   govern it;
 //! - **any other member** reads a peer only when the target's
 //!   `peer_sharing_consent` is `true` AND the group's `peer_data_sharing`
-//!   kill-switch is `true` ([`member_reads::peer_read_allowed`]).
+//!   kill-switch is `true` ([`member_reads::peer_read_allowed`]), and the
+//!   target does not owe the Terms (carnet#1081): one who does reads as no
+//!   match ([`member_reads::peer_reads`]).
 //!
 //! Which groups the requester reads as their coach is the one coach rule's
 //! answer ([`roster_access`], carnet#1511), asked once for the scan; the
@@ -468,22 +470,42 @@ async fn authorize(
                 // read as no match.
                 Err(refused) => refused.tool_error(TOOL_NAME, |_| no_match_message(query, scope)),
             }
-        } else if member_reads::peer_read_allowed(row.group_allows_sharing, &row.member) {
-            return Ok(Ok(AuthorizedRead {
-                display_name: row.display_name.clone(),
-                group_id: row.group_id,
-                group_name: row.group_name.clone(),
-                as_coach: None,
-                membership: row.member.clone(),
-            }));
         } else {
-            ToolResult::error(peer_refusal(row))
+            match peer_read(data, row, query, scope).await? {
+                Ok(read) => return Ok(Ok(read)),
+                Err(refused) => refused,
+            }
         };
         first_refusal.get_or_insert(refused);
     }
     Ok(Err(first_refusal.unwrap_or_else(|| {
         ToolResult::error(no_match(query, scope))
     })))
+}
+
+/// A fellow member's read of `row`, by the peer rule. A member who owes the
+/// Terms reads as no match, never named (carnet#1081).
+///
+/// The outer `Err` is a repository failure; the inner `Err` the refusal.
+async fn peer_read(
+    data: &DataContext,
+    row: &MemberMatch,
+    query: &str,
+    scope: &ScanScope,
+) -> AppResult<Result<AuthorizedRead, ToolResult>> {
+    if !member_reads::peer_read_allowed(row.group_allows_sharing, &row.member) {
+        return Ok(Err(ToolResult::error(peer_refusal(row))));
+    }
+    if !member_reads::peer_reads(data.repos(), row.group_allows_sharing, Some(&row.member)).await? {
+        return Ok(Err(ToolResult::error(no_match(query, scope))));
+    }
+    Ok(Ok(AuthorizedRead {
+        display_name: row.display_name.clone(),
+        group_id: row.group_id,
+        group_name: row.group_name.clone(),
+        as_coach: None,
+        membership: row.member.clone(),
+    }))
 }
 
 /// Why a fellow member may not read `resolved`: the group's peer switch is

@@ -88,10 +88,10 @@ use pierre_core::models::groups::GroupMember;
 /// through goes on the member's record as a `group_room` read, once a day,
 /// before their snapshot is fetched under their home tenant (carnet#1445). A
 /// member it refuses gets no card and nothing of theirs is read. Any other
-/// sender's turn reads every member, as the group context's own visibility
-/// rule then filters (`GroupService::inject_group_context`); each member that
-/// rule shows them goes on the member's record as a peer's `group_room` read,
-/// once a day ([`record_peer_view`], carnet#1543).
+/// sender's turn reads every member but one owing the Terms (carnet#1081), as
+/// `GroupService::inject_group_context`'s visibility rule then filters; each
+/// member it shows them goes on the member's record as a peer's `group_room`
+/// read, once a day ([`record_peer_view`], carnet#1543).
 ///
 /// `room_reads_reply` is set when the whole room reads the reply as it is
 /// posted, a messaging group chat bound to the group: the coach's cards are
@@ -149,7 +149,8 @@ pub async fn resolve_group_context(
         .readable
     } else {
         // The cards this sender is shown are their peers' reads, each on the
-        // member's record once a day before anything is read (carnet#1543).
+        // member's record once a day before anything is read (carnet#1543),
+        // none of a member who owes the Terms (carnet#1081).
         record_peer_view(
             &ctx.repos,
             &group,
@@ -157,11 +158,10 @@ pub async fn resolve_group_context(
             viewer,
             CoachReadSurface::GroupRoom,
         )
-        .await?;
-        members
-            .iter()
-            .map(|m| (m.user_id, tool_tenant_id))
-            .collect()
+        .await?
+        .iter()
+        .map(|m| (m.user_id, tool_tenant_id))
+        .collect()
     };
     let readers: Vec<(Uuid, TenantId)> = readers
         .into_iter()

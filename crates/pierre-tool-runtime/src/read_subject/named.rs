@@ -134,11 +134,13 @@ pub(super) async fn named_subject(
             access,
             source,
         )))),
-        // Sharing turned off since the match: said to an outside assistant as
-        // no match, so the member is not named to it.
-        Err(CoachedReadRefusal::Coaching(CoachedAthleteRefusal::CoachSharingRevoked {
-            ..
-        })) if audience == MatchAudience::OutsideAssistant => {
+        // Sharing turned off since the match, or the athlete owes the Terms:
+        // said to an outside assistant as no match, so the member is not
+        // named to it.
+        Err(CoachedReadRefusal::Coaching(
+            CoachedAthleteRefusal::CoachSharingRevoked { .. }
+            | CoachedAthleteRefusal::AthleteOwesTerms { .. },
+        )) if audience == MatchAudience::OutsideAssistant => {
             Ok(Err(refusal("no_match", no_match())))
         }
         Err(refused) => Ok(Err(refused.response(request.tool_name, |_| no_match()))),

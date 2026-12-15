@@ -1,4 +1,4 @@
-// ABOUTME: What's New by email against a local Resend stand-in: contact sync, the publish's broadcasts, the Resend webhook
+// ABOUTME: What's New by email against a local Resend stand-in: contact sync and its Terms hold, the publish's broadcasts, the webhook
 // ABOUTME: Every Resend call the server makes is recorded and read back; the webhook is signed as Svix signs it (carnet#2017, #2042)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -14,6 +14,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::held_group_invite_test::{auth_routes, bearer};
+use crate::legal_acceptance_test::current_box;
+use crate::legal_gate::{accepting_athlete, existing_owing_athlete, owing_athlete, Athlete};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{Method, StatusCode, Uri};
@@ -32,9 +35,9 @@ use pierre_config::environment::{ProductUpdatesEmailConfig, ServerConfig};
 use pierre_core::admin::models::{AdminPermission, CreateAdminTokenRequest};
 use pierre_core::feature_flags::FeatureKey;
 use pierre_core::models::{
-    ProductUpdateConsentSource, ProductUpdateEmailFrequency, ProductUpdateSurface,
-    WhatsNewAudience, WhatsNewContent, WhatsNewEntry, WhatsNewLocaleContent, WhatsNewSurface,
-    WhatsNewWeight,
+    LegalAcceptanceInput, ProductUpdateConsentSource, ProductUpdateEmailFrequency,
+    ProductUpdateSurface, WhatsNewAudience, WhatsNewContent, WhatsNewEntry, WhatsNewLocaleContent,
+    WhatsNewSurface, WhatsNewWeight,
 };
 use pierre_database::backends::factory::DatabaseBackend;
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -553,7 +556,9 @@ async fn without_a_weekly_topic_no_contact_is_written_and_every_contact_still_go
 
 /// A ticked sign-up box makes the new account a subscribed contact in its
 /// language's segment, on the weekly topic; an unticked one calls Resend for
-/// nothing.
+/// nothing. The form's Terms box is ticked too, and recorded before the
+/// contact is written: a new account that owes the Terms is held from the
+/// broadcast (carnet#1081).
 #[tokio::test]
 async fn a_ticked_signup_box_makes_the_new_account_a_contact() {
     let resend = Resend::start().await;
@@ -567,7 +572,7 @@ async fn a_ticked_signup_box_makes_the_new_account_a_contact() {
         display_name: Some("Jeanne Mance".to_owned()),
         analytics_consent: None,
         product_updates_email: Some(ticked),
-        legal_acceptance: None,
+        legal_acceptance: Some(LegalAcceptanceInput::current(None)),
     };
 
     service
@@ -2181,4 +2186,115 @@ async fn an_account_that_appears_during_an_orphan_delete_keeps_its_contact() {
         last.method == "POST" && last.path == "/contacts",
         "bug: the new account's contact was left deleted: {calls:?}"
     );
+}
+
+// ============================================================================
+// The Terms hold (carnet#1081)
+// ============================================================================
+
+/// `athlete`'s weekly What's New choice, stored as the settings screen
+/// stores it: a blocking account's session is refused on that screen, so
+/// the choice is written beneath it.
+async fn weekly_in_store(resources: &ServerContext, athlete: &Athlete) {
+    let repos = &resources.common.repos;
+    repos
+        .feature_flags
+        .set_user_override(athlete.user.id, FeatureKey::WhatsNew, true, None)
+        .await
+        .unwrap();
+    repos
+        .product_updates
+        .set(
+            athlete.user.id,
+            athlete.tenant_id,
+            ProductUpdateEmailFrequency::parse("weekly").unwrap(),
+            ProductUpdateConsentSource::Settings,
+            ProductUpdateSurface::Web,
+            "fr",
+        )
+        .await
+        .unwrap();
+}
+
+/// A blocking account that chose the weekly email has no contact: the
+/// broadcast is a proactive send. Accepting the Terms on the accept screen
+/// writes its contact at once.
+#[tokio::test]
+async fn a_blocking_account_has_no_contact_until_it_accepts() {
+    let resend = Resend::start().await;
+    let resources = create_test_server_resources_with_config(email_config(&resend))
+        .await
+        .unwrap();
+    let held = owing_athlete(&resources, "contact-held").await;
+    weekly_in_store(&resources, &held).await;
+    let contacts = ProductUpdateContacts::from_config(&resources.common.config).unwrap();
+
+    resend.clear();
+    let synced = contacts
+        .sync(&resources.common.repos, held.user.id)
+        .await
+        .unwrap();
+    assert!(
+        matches!(synced, ContactSync::Removed | ContactSync::NotHeld),
+        "bug: a blocking account was synced as a reader: {synced:?}"
+    );
+    assert!(
+        resend.calls_to("POST", "/contacts").is_empty(),
+        "bug: a blocking account's contact was written: {:?}",
+        resend.calls()
+    );
+
+    resend.clear();
+    let mut accepted = current_box();
+    accepted["surface"] = json!("web");
+    let response = AxumTestRequest::post("/api/user/legal-acceptance")
+        .header("authorization", &bearer(&resources, &held.user).await)
+        .json(&accepted)
+        .send(auth_routes(&resources))
+        .await;
+    assert_eq!(response.status(), 200, "{}", response.body_text());
+    let created = resend.calls_to("POST", "/contacts");
+    assert_eq!(
+        created.len(),
+        1,
+        "bug: accepting the Terms did not write the contact: {:?}",
+        resend.calls()
+    );
+    assert_eq!(
+        created[0].body["email"],
+        json!(held.user.email),
+        "bug: another contact was written: {}",
+        created[0].body
+    );
+}
+
+/// An account created before the gate that owes the Terms, and a new one
+/// that accepted them, keep their contact.
+#[tokio::test]
+async fn an_existing_owing_account_and_an_accepting_one_keep_their_contact() {
+    let resend = Resend::start().await;
+    let resources = create_test_server_resources_with_config(email_config(&resend))
+        .await
+        .unwrap();
+    let contacts = ProductUpdateContacts::from_config(&resources.common.config).unwrap();
+    for (label, athlete) in [
+        (
+            "an existing account that owes the Terms",
+            existing_owing_athlete(&resources, "contact-existing").await,
+        ),
+        (
+            "a new account that accepted",
+            accepting_athlete(&resources, "contact-accepted").await,
+        ),
+    ] {
+        weekly_in_store(&resources, &athlete).await;
+        let synced = contacts
+            .sync(&resources.common.repos, athlete.user.id)
+            .await
+            .unwrap();
+        assert!(
+            matches!(synced, ContactSync::Subscribed { .. }),
+            "bug: {label} lost its contact: {synced:?}"
+        );
+    }
 }

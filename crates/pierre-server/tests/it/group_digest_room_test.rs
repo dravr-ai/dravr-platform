@@ -49,6 +49,7 @@ mod group_digest_room_tests {
     use pierre_services::group_chat_poster::GroupChatPoster;
     use pierre_services::notification_localizer::UserLocaleNotificationLocalizer;
     use pierre_services::notification_text::NotificationTextRenderer;
+    use pierre_test_support::account::accept_current_terms;
     use pierre_test_support::delegation::grant_coach_access;
     use pierre_test_support::numbers::mentions_number;
     use pierre_tool_runtime::runtime::ToolRuntime;
@@ -262,6 +263,24 @@ mod group_digest_room_tests {
 
         /// An active user with a display name, a locale and maybe a zone.
         async fn person(&self, name: &str, locale: &str, zone: Option<&str>) -> Uuid {
+            let id = self.person_owing_terms(name, locale).await;
+            accept_current_terms(&self.resources.common.repos, id)
+                .await
+                .unwrap();
+            if let Some(zone) = zone {
+                self.resources
+                    .common
+                    .repos
+                    .users
+                    .set_timezone(id, zone)
+                    .await
+                    .unwrap();
+            }
+            id
+        }
+
+        /// An active new user who never accepted the Terms (carnet#1081).
+        async fn person_owing_terms(&self, name: &str, locale: &str) -> Uuid {
             let email = format!("{}@digest.example.com", Uuid::new_v4());
             let mut user = User::new(email, "not-a-login".to_owned(), Some(name.to_owned()));
             user.user_status = UserStatus::Active;
@@ -269,9 +288,6 @@ mod group_digest_room_tests {
             let users = &self.resources.common.repos.users;
             users.create(&user).await.unwrap();
             users.update_locale(id, locale).await.unwrap();
-            if let Some(zone) = zone {
-                users.set_timezone(id, zone).await.unwrap();
-            }
             id
         }
 
@@ -531,6 +547,95 @@ mod group_digest_room_tests {
         assert_eq!(again.groups_reported, 0, "{again:?}");
         assert_eq!(h.poster.posts().len(), 1);
         assert_eq!(h.digest_rows(alice, tenant).await.len(), 1);
+    }
+
+    /// A member who shares with the room but owes the Terms is named in
+    /// neither the chat's copy nor a manager's (carnet#1081); the digest still
+    /// goes out over the others, and its scope line counts them in the group.
+    #[tokio::test]
+    async fn a_member_who_owes_the_terms_is_in_no_copy() {
+        let h = Harness::new().await;
+        let alice = h
+            .person("Alice Martin", "fr", Some("America/Toronto"))
+            .await;
+        let bruno = h.person("Bruno Roy", "fr", None).await;
+        let zoe = h.person_owing_terms("Zoé Tremblay", "fr").await;
+        let tenant = h.tenant(alice).await;
+        h.group(
+            tenant,
+            "Les Rouleurs",
+            GroupDigestMode::Chat,
+            Some(("telegram", "-1005284201189")),
+            &[
+                (alice, GroupRole::Owner, true),
+                (bruno, GroupRole::Admin, true),
+                (zoe, GroupRole::Member, true),
+            ],
+        )
+        .await;
+
+        let outcome = h.tick(monday_morning_montreal()).await;
+        assert_eq!(outcome.room_posts, 1, "{outcome:?}");
+        assert_eq!(outcome.errors, 0, "{outcome:?}");
+        let posts = h.poster.posts();
+        assert_eq!(posts.len(), 1, "one post into the group's chat");
+        let text = &posts[0].3;
+        assert!(text.contains("• Alice Martin : 0,0 km"), "{text}");
+        assert!(text.contains("• Bruno Roy : 0,0 km"), "{text}");
+        assert!(
+            !text.contains("Zoé"),
+            "bug: the chat copy names a member who owes the Terms: {text}"
+        );
+        assert!(
+            text.contains(&french_scope(2, 3)),
+            "bug: the chat copy's scope leaves the held member out of the group: {text}"
+        );
+        for manager in [alice, bruno] {
+            let rows = h.digest_rows(manager, tenant).await;
+            assert_eq!(rows.len(), 1, "one in-app digest per manager");
+            assert!(
+                !rows[0].contains("Zoé"),
+                "bug: a manager's copy names a member who owes the Terms: {}",
+                rows[0]
+            );
+            assert!(
+                rows[0].contains(&french_manager_scope(2, 3)),
+                "bug: a manager's scope leaves the held member out of the group: {}",
+                rows[0]
+            );
+        }
+    }
+
+    /// A group whose every member owes the Terms gets no digest, never one
+    /// with a title and no week (carnet#1081).
+    #[tokio::test]
+    async fn a_group_whose_members_all_owe_the_terms_gets_no_digest() {
+        let h = Harness::new().await;
+        let alice = h.person_owing_terms("Alice Martin", "fr").await;
+        let zoe = h.person_owing_terms("Zoé Tremblay", "fr").await;
+        let tenant = h.tenant(alice).await;
+        h.group(
+            tenant,
+            "Les Rouleurs",
+            GroupDigestMode::Chat,
+            Some(("telegram", "-1005284201190")),
+            &[
+                (alice, GroupRole::Owner, true),
+                (zoe, GroupRole::Member, true),
+            ],
+        )
+        .await;
+
+        let outcome = h.tick(monday_morning_montreal()).await;
+        assert_eq!(outcome.groups_reported, 0, "{outcome:?}");
+        assert_eq!(outcome.room_posts, 0, "{outcome:?}");
+        assert_eq!(outcome.dispatched, 0, "{outcome:?}");
+        assert_eq!(outcome.errors, 0, "{outcome:?}");
+        assert!(h.poster.posts().is_empty(), "bug: a blank digest is posted");
+        assert!(
+            h.digest_rows(alice, tenant).await.is_empty(),
+            "bug: a manager gets a blank digest"
+        );
     }
 
     /// A manager on imperial units reads their own copy in miles, while the

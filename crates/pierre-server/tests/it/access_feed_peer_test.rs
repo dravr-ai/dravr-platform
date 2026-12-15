@@ -35,6 +35,7 @@ use sqlx::Row;
 use crate::access_feed_test::{feed_of, feed_over_rest, oauth_credential, outside_call};
 use crate::coach_athlete_reads_test::{fixture, person, Fixture, Person};
 use crate::helpers::impersonation::support_grant;
+use crate::legal_gate::owing_athlete;
 
 /// The athlete's roster name, as a member names them.
 const MEMBER: &str = "Mira";
@@ -458,6 +459,59 @@ async fn the_digest_posted_into_the_chat_is_on_each_sharing_members_record_per_r
         vec![Some(peer.id.to_string())],
         "bug: each other member in the chat (the peer; the coach is no member here) reads \
          the athlete's week, once a day"
+    );
+}
+
+/// A sharing member who owes the Terms is in no chat copy, so nobody's read
+/// of them is recorded; they still read the post, so their read of the others
+/// is (carnet#1081).
+#[tokio::test]
+async fn a_member_who_owes_the_terms_reads_the_digest_and_is_not_read_in_it() {
+    let (f, peer) = peer_fixture().await;
+    let repos = f.repos();
+    let held = owing_athlete(&f.res, "digest-held").await;
+    add_group_member(repos, f.group, held.user.id, held.tenant_id)
+        .await
+        .unwrap();
+    assert!(
+        repos
+            .groups
+            .update_peer_sharing_consent(&f.group.to_string(), held.user.id, true)
+            .await
+            .unwrap(),
+        "test setup bug: the held member shares with their peers"
+    );
+    let group = repos
+        .groups
+        .get_group(&f.group.to_string(), f.coach.tenant)
+        .await
+        .unwrap()
+        .expect("the fixture's group");
+    let members = repos
+        .groups
+        .list_members(&f.group.to_string())
+        .await
+        .unwrap();
+    record_room_post(repos, &group, &members, CoachReadSurface::WeeklyDigest)
+        .await
+        .unwrap();
+
+    // Every row the athlete is in, as the one read or as the reader.
+    let mut reads: Vec<(String, Option<String>)> = peer_rows(&f)
+        .await
+        .into_iter()
+        .map(|(member, reader, _, _)| (member, reader))
+        .collect();
+    reads.sort();
+    let athlete = f.athlete.id.to_string();
+    let mut expected = vec![
+        (athlete.clone(), Some(peer.id.to_string())),
+        (athlete, Some(held.user.id.to_string())),
+    ];
+    expected.sort();
+    assert_eq!(
+        reads, expected,
+        "bug: the athlete is read by the peer and the held member, and reads no held member"
     );
 }
 

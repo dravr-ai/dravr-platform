@@ -1,4 +1,4 @@
-// ABOUTME: Shared test DB fixtures — factory-opened database + user/tenant seeding for FK-satisfying tests
+// ABOUTME: Shared test DB fixtures — factory-opened database + user/tenant seeding for FK-satisfying tests, the Terms accepted
 // ABOUTME: Included via `#[path] mod db_fixtures;` so the messaging/backfill/coverage tests reuse one copy
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -16,6 +16,7 @@
 use dravr_tronc::dates::Timestamp;
 use pierre_core::models::{Tenant, TenantId, User};
 use pierre_database::backends::factory::Database;
+use pierre_test_support::account::accept_current_terms;
 use pierre_test_support::db::create_test_db_with_key;
 use uuid::Uuid;
 
@@ -34,6 +35,10 @@ pub(crate) async fn create_test_db() -> Database {
 
 /// Seed a real user and tenant so FK constraints on `messaging_*` tables are
 /// satisfied. Returns `(user_uuid, tenant_id)`.
+///
+/// The user has accepted the current Terms and Privacy Policy: an account
+/// created now that never did is held from every proactive post and every
+/// coach read (carnet#1081), which the suites seeding here do not test.
 pub(crate) async fn seed_user(db: &Database) -> (Uuid, TenantId) {
     let email = format!("user-{}@test.local", Uuid::new_v4());
     let user = User::new(
@@ -57,6 +62,9 @@ pub(crate) async fn seed_user(db: &Database) -> (Uuid, TenantId) {
         updated_at: now,
     };
     db.repositories().tenants.create(&tenant).await.unwrap();
+    accept_current_terms(db.repositories(), user_id)
+        .await
+        .unwrap();
 
     (user_id, tenant_id)
 }

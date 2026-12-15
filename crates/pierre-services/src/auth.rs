@@ -40,7 +40,7 @@ use crate::admin_settings::get_auto_approval_settings;
 use crate::analytics::{analytics, cache_user_email, hash_id};
 use crate::import_tombstones::{email_held, pending_email_tombstone};
 use crate::legal_acceptance::{check_legal_acceptance, record_signup_legal_answer};
-use crate::product_update_contacts::sync_contact;
+use crate::product_update_contacts::{sync_contact, sync_reader_contact};
 use dravr_tronc::dates::Elapsed;
 
 /// Sign-in through an external identity (Firebase, Google) and the account rules both follow
@@ -256,20 +256,21 @@ impl AuthService {
                 request.analytics_consent,
             )
             .await?;
-        self.record_product_updates_answer(
-            user_id,
-            &user,
-            tenant_id,
-            request.product_updates_email,
-            ProductUpdateConsentSource::Signup,
-        )
-        .await;
+        // The Terms first: the What's New sync holds an account that owes them.
         record_signup_legal_answer(
             self.data.repos(),
             user_id,
             request.legal_acceptance.as_ref(),
             legal_source,
             legal_surface,
+        )
+        .await;
+        self.record_product_updates_answer(
+            user_id,
+            &user,
+            tenant_id,
+            request.product_updates_email,
+            ProductUpdateConsentSource::Signup,
         )
         .await;
 
@@ -409,6 +410,12 @@ impl AuthService {
         if answer == Some(true) {
             sync_contact(&self.config, self.data.repos(), user_id).await;
         }
+    }
+
+    /// Sync `user_id`'s What's New contact after their acceptance of the
+    /// Terms, which held it (carnet#1081).
+    pub async fn sync_contact_after_acceptance(&self, user_id: uuid::Uuid) {
+        sync_reader_contact(&self.config, self.data.repos(), user_id).await;
     }
 
     /// Handle user login with email/password credentials

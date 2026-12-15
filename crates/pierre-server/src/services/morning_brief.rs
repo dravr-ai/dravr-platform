@@ -187,8 +187,8 @@ impl BriefFindings {
 /// the sharers the coach-read gate `refused` and what the coach left out.
 ///
 /// Only an athlete who shares with the coach is listed, and so reaches the
-/// coach's model. One who doesn't share — never did, or stopped, though To
-/// handle shows the stop as an item — or whom the gate refused is counted as
+/// coach's model. One who doesn't share — never did, stopped (To handle shows
+/// it), or is held for the Terms (carnet#1081) — or whom the gate refused is counted as
 /// not sharing (Phil, 2026-11-25: the issue's "lists only consented
 /// athletes and names the rest"). A sharer with nothing listed and nothing
 /// of their training read is counted as unreadable. One who shares with no
@@ -206,7 +206,7 @@ pub(crate) fn brief_findings(
 ) -> BriefFindings {
     let mut found = BriefFindings::default();
     for row in rows.iter().filter(|row| settings.lists(row.user_id)) {
-        if row.status == RosterAthleteStatus::NoCoachConsent || refused.contains(&row.user_id) {
+        if !row.status.shares_with_coach() || refused.contains(&row.user_id) {
             found.not_sharing += 1;
             continue;
         }
@@ -475,9 +475,9 @@ fn report_acted(coach: Uuid, home: TenantId, action: ActedOn, reason: &str) {
     );
 }
 
-/// Fire `routine`, a coach's brief, at `now` on the coach's clock `zone`:
-/// read the roster, and when anyone needs listing claim the day, post, and
-/// mark the day posted.
+/// Fire `routine`, a coach's brief, at `now` on the coach's clock `zone`: no
+/// athlete is read for a coach who owes the Terms (carnet#1081); else read the
+/// roster, and when anyone needs listing claim the day, post and mark it.
 pub(crate) async fn run_morning_brief(
     resources: &Arc<ServerContext>,
     poster: RoutinePoster<'_>,
@@ -485,6 +485,14 @@ pub(crate) async fn run_morning_brief(
     zone: &Zone,
     now: Timestamp,
 ) -> BriefRun {
+    let recipient = PostAthlete {
+        user_id: routine.owner_user_id,
+        tenant_id: routine.tenant_id,
+    };
+    let destination = Destination::resolve(resources, recipient, now).await;
+    if destination.withheld() {
+        return BriefRun::Unattempted;
+    }
     let provenance = Provenance::new();
     let (findings, digest) = match read_findings(resources, routine, &provenance, now).await {
         Ok(read) => read,
@@ -513,7 +521,8 @@ pub(crate) async fn run_morning_brief(
         digest: &digest,
         provenance: &provenance,
     };
-    let Some((surface, end)) = post_brief(resources, poster, routine, read, now).await else {
+    let delivered = post_brief(resources, poster, recipient, destination, read).await;
+    let Some((surface, end)) = delivered else {
         day.release().await;
         return BriefRun::Unattempted;
     };
@@ -621,29 +630,25 @@ struct BriefRead<'r> {
     provenance: &'r Provenance,
 }
 
-/// Post the brief of `read` to `routine`'s owner.
+/// Post the brief of `read` to `recipient`, the routine's owner.
 ///
-/// It goes where [`Destination::resolve`] sends a routine's post: on the DM
-/// they last wrote from while its window is open and their door lets it
-/// onto a chat, else in the app. In the app, a brief with
-/// proposals waiting on the coach is pushed by [`push_digest`] once stored;
-/// any other is pushed as the agent's message.
+/// It goes to `destination`, where [`Destination::resolve`] sends a routine's
+/// post: the DM they last wrote from while its window is open and their door
+/// lets it onto a chat, else the app. In the app, a brief with proposals
+/// waiting on the coach is pushed by [`push_digest`] once stored; any other
+/// is pushed as the agent's message.
 async fn post_brief(
     resources: &Arc<ServerContext>,
     poster: RoutinePoster<'_>,
-    routine: &Routine,
+    recipient: PostAthlete,
+    destination: Destination,
     read: BriefRead<'_>,
-    now: Timestamp,
 ) -> Option<(PostSurface, PostEnd)> {
     let BriefRead {
         findings,
         digest,
         provenance,
     } = read;
-    let recipient = PostAthlete {
-        user_id: routine.owner_user_id,
-        tenant_id: routine.tenant_id,
-    };
     let lines = iter::once(findings_lines(findings))
         .chain(digest.model_lines())
         .filter(|line| !line.is_empty())
@@ -667,7 +672,6 @@ async fn post_brief(
         }
         lines.join("\n")
     };
-    let destination = Destination::resolve(resources, recipient, now).await;
     let intent = PostIntent {
         purpose: PostPurpose::Routine,
         access: PostAccess::SuggestOnly,

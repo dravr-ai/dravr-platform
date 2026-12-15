@@ -44,6 +44,7 @@ mod notification_apns_push_tests {
         TenantId,
     };
     use pierre_services::device_sign_ins::SessionFamilies;
+    use pierre_test_support::account::accept_current_terms;
     use pierre_test_support::db::create_test_db;
     use pierre_test_support::server::create_test_user;
     use ring::rand::SystemRandom;
@@ -817,6 +818,7 @@ mod notification_apns_push_tests {
         for (email, status, is_active, open) in cases {
             let user = account(email, status, is_active);
             repos.users.create(&user).await.unwrap();
+            accept_current_terms(&repos, user.id).await.unwrap();
             assert_eq!(
                 families.account_open(user.id).await.unwrap(),
                 open,
@@ -844,6 +846,7 @@ mod notification_apns_push_tests {
             ..create_test_user("suspended_push@example.com", None)
         };
         pushing.repos.users.create(&user).await.unwrap();
+        accept_current_terms(&pushing.repos, user.id).await.unwrap();
         let now = Timestamp::now();
         pushing
             .repos

@@ -6,8 +6,12 @@
 
 import type { FormBand } from './home';
 
-/** An athlete's place on the coach's roster. */
-export type CoachRosterStatus = 'shared' | 'no_coach_consent' | 'no_source';
+/**
+ * An athlete's place on the coach's roster. `terms_pending`: they share, but
+ * have not yet accepted Dravr's Terms and Privacy Policy, so nothing of theirs
+ * is shown until they do (carnet#1081).
+ */
+export type CoachRosterStatus = 'shared' | 'no_coach_consent' | 'no_source' | 'terms_pending';
 
 /** A group the coach holds, named on a row or covered by the read. */
 export interface CoachRosterGroupRef {

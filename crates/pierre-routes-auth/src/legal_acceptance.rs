@@ -9,8 +9,9 @@
 //! An account that owes an acceptance (its session payload's
 //! `legal.outstanding`) is shown the accept screen, which posts the versions
 //! it showed, the age confirmation and the client it runs in. The versions
-//! must be the current ones; the acceptance is recorded from `gate` and the
-//! account's legal status comes back.
+//! must be the current ones; the acceptance is recorded from `gate`, the
+//! account's What's New contact is synced (an account held for the Terms
+//! had none, carnet#1081), and the account's legal status comes back.
 //!
 //! The account may be Pending: an account accepts before an admin approves
 //! it, so the session is verified without the status gate
@@ -25,6 +26,7 @@ use pierre_core::models::{
     LegalAcceptanceInput, LegalAcceptanceSource, LegalAcceptanceSurface, LegalStatus,
 };
 use pierre_services::legal_acceptance::record_legal_acceptance;
+use pierre_services::product_update_contacts::sync_reader_contact;
 
 use crate::pending_session::session_account;
 use crate::AuthRoutesContext;
@@ -69,6 +71,7 @@ pub(crate) async fn handle_accept_legal(
         body.surface,
     )
     .await?;
+    sync_reader_contact(&resources.config, &resources.repos, user.id).await;
     Ok(Json(
         resources
             .repos

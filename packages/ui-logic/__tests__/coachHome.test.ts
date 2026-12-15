@@ -153,6 +153,12 @@ describe('buildQueue', () => {
     expect(queue.notSharing.map((a) => a.user_id)).toEqual(['hugo']);
     expect(queue.today.map((e) => e.athlete.user_id)).toEqual(['maude']);
   });
+
+  it('lists an athlete held for the Terms with the non-sharers, never as a calm sharer', () => {
+    const queue = buildQueue([athlete({ user_id: 'kevin' }), athlete({ user_id: 'theo', status: 'terms_pending' })]);
+    expect(queue.calm.map((a) => a.user_id)).toEqual(['kevin']);
+    expect(queue.notSharing.map((a) => a.user_id)).toEqual(['theo']);
+  });
 });
 
 describe('buildRosterTable', () => {
@@ -181,6 +187,13 @@ describe('buildRosterTable', () => {
       athlete({ user_id: 'm', name: 'Maude', status: 'no_coach_consent' }),
     ]);
     expect(table.nonSharers.map((a) => a.name)).toEqual(['Hugo', 'Maude']);
+    // An athlete held for the Terms carries no training: a non-sharer, by name.
+    const held = buildRosterTable([
+      sharer('a', 1, 'fresh', { name: 'Alice' }),
+      athlete({ user_id: 't', name: 'Theo', status: 'terms_pending' }),
+    ]);
+    expect(held.sharers.map((a) => a.name)).toEqual(['Alice']);
+    expect(held.nonSharers.map((a) => a.name)).toEqual(['Theo']);
     expect(buildRosterTable([sharer('a', 1, 'fresh', { name: 'Alice' }), athlete({ user_id: 'h', name: 'Hugo', status: 'no_coach_consent' })], 'hu')).toEqual({
       sharers: [],
       nonSharers: [expect.objectContaining({ name: 'Hugo' })],

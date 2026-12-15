@@ -219,11 +219,15 @@ pub(crate) async fn refuse_unserved_thread_by_id(
 }
 
 /// A coaching gate's refusal as the error `auth` is answered with. An outside
-/// client is never told that a member stopped sharing, nor their name: it is
-/// answered as for an athlete who is not a member (EFVP 9.4c).
+/// client is never told that a member stopped sharing or owes the Terms, nor
+/// their name: it is answered as for an athlete who is not a member (EFVP
+/// 9.4c).
 pub(super) fn coaching_refusal(auth: &AuthResult, refused: CoachedAthleteRefusal) -> AppError {
     match refused {
-        CoachedAthleteRefusal::CoachSharingRevoked { .. } if served_outside(auth) => {
+        CoachedAthleteRefusal::CoachSharingRevoked { .. }
+        | CoachedAthleteRefusal::AthleteOwesTerms { .. }
+            if served_outside(auth) =>
+        {
             CoachedAthleteRefusal::NotAMember.into_error()
         }
         refused => refused.into_error(),

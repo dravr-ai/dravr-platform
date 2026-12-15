@@ -127,9 +127,44 @@ mod tests {
     use pierre_services::coached_athlete::CoachedAthleteRefusal;
 
     use super::super::{
-        thread_unreached, wellness_class_refusal, CoachedReadRefusal, GateObject, WellnessWithheld,
+        gate_message, thread_unreached, wellness_class_refusal, CoachedReadRefusal, GateObject,
+        WellnessWithheld,
     };
     use super::*;
+
+    #[test]
+    fn a_revoked_consent_names_the_athlete_and_how_they_share_again_for_either_object() {
+        let refused = CoachedAthleteRefusal::CoachSharingRevoked {
+            athlete: "Mira".to_owned(),
+            group: "Tempo".to_owned(),
+        };
+        for object in [GateObject::Plan, GateObject::Training] {
+            let message = gate_message(&refused, object, || unreachable!("named"));
+            assert!(
+                message.contains("Mira has stopped sharing") && message.contains("'Tempo'"),
+                "the consent refusal names the athlete and the group: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_athlete_who_owes_the_terms_is_never_told_as_a_revoked_consent() {
+        let refused = CoachedAthleteRefusal::AthleteOwesTerms {
+            athlete: "Mira".to_owned(),
+        };
+        for object in [GateObject::Plan, GateObject::Training] {
+            let message = gate_message(&refused, object, || unreachable!("named"));
+            assert!(
+                message.contains("Mira has not yet agreed to Dravr's Terms")
+                    && message.contains(object.their()),
+                "bug: the Terms refusal does not name the athlete and what was asked: {message}"
+            );
+            assert!(
+                !message.contains("stopped sharing") && !message.contains("/group consent"),
+                "bug: a Terms hold reads as the athlete withdrawing consent: {message}"
+            );
+        }
+    }
 
     fn every_refusal() -> Vec<CoachedReadRefusal> {
         let athlete = "Ben Revoked".to_owned();
@@ -140,6 +175,9 @@ mod tests {
             CoachedReadRefusal::Coaching(CoachedAthleteRefusal::CoachSharingRevoked {
                 athlete: athlete.clone(),
                 group: "Tempo Squad".to_owned(),
+            }),
+            CoachedReadRefusal::Coaching(CoachedAthleteRefusal::AthleteOwesTerms {
+                athlete: athlete.clone(),
             }),
             CoachedReadRefusal::Coaching(CoachedAthleteRefusal::NoTenant {
                 athlete: athlete.clone(),

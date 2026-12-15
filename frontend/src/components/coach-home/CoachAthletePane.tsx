@@ -320,6 +320,7 @@ function AgentBlock({ athlete }: { athlete: CoachRosterAthlete }) {
  * decides, as it does on the team table's status line.
  */
 function hiddenNoteKey(athlete: CoachRosterAthlete): string {
+  if (athlete.status === 'terms_pending') return 'coachHome.detail.hiddenTermsPending';
   if (athlete.status === 'no_source') return 'coachHome.detail.hiddenNoSource';
   return athlete.sharing_stopped_at !== undefined ? 'coachHome.detail.hidden' : 'coachHome.detail.hiddenNever';
 }

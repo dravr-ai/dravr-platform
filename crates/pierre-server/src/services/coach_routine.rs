@@ -81,7 +81,7 @@ use pierre_services::missed_sessions::PlannedVsDone;
 use pierre_tool_runtime::coach_roster::RosterReading;
 use pierre_tool_runtime::read_subject::record_daily_coach_read;
 use serde_json::Value;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
@@ -225,13 +225,19 @@ impl Firing<'_> {
     ///
     /// The day is claimed first, whoever can be read, so a second firing that
     /// day ends the same for an athlete who could not be reached as for one
-    /// who was read ([`unread`]). Nothing is opened or sent to a model until
-    /// the coach is shown to reach the athlete now and the read is on the
-    /// athlete's record: an athlete who cannot be read costs no model call.
+    /// who was read ([`unread`]). A coach who owes the Terms reads nobody,
+    /// and the claim is given back ([`Self::destination`]). Nothing is opened
+    /// or sent to a model until the coach is shown to reach the athlete now
+    /// and the read is on the athlete's record: an athlete who cannot be read
+    /// costs no model call.
     async fn about(&self, athlete: Uuid) -> CustomRun {
         let claim = match self.claim().await {
             Ok(claim) => claim,
             Err(run) => return run,
+        };
+        let Some(destination) = self.destination().await else {
+            claim.release().await;
+            return CustomRun::Unattempted;
         };
         let access = match self.reach(athlete).await {
             Ok(access) => access,
@@ -244,7 +250,7 @@ impl Firing<'_> {
             claim.release().await;
             return CustomRun::Unattempted;
         };
-        let outcome = self.post_about(&access, &thread, None).await;
+        let outcome = self.post_about(&access, &thread, destination, None).await;
         let stored = outcome.is_some_and(|(_, end)| end.stored());
         self.leave_thread(&access, &thread, stored).await;
         as_the_coach_sees(settle(claim, outcome, self.now).await)
@@ -294,14 +300,33 @@ impl Firing<'_> {
         recorded.is_ok()
     }
 
+    /// Where the coach's post goes now ([`Destination::resolve`]); `None`
+    /// (logged) when it is withheld because the coach owes the Terms
+    /// (carnet#1081). Read before any athlete is, so a post that cannot go
+    /// out puts no read on anyone's record and costs no model call.
+    async fn destination(&self) -> Option<Destination> {
+        let destination = Destination::resolve(self.resources, self.coach(), self.now).await;
+        if destination.withheld() {
+            debug!(
+                routine_id = %self.routine.id,
+                user_id = %self.routine.owner_user_id,
+                purpose = PostPurpose::Routine.as_str(),
+                "Coach routine withheld: its owner owes the Terms; nothing read, no turn ran"
+            );
+            return None;
+        }
+        Some(destination)
+    }
+
     /// Run the routine's turn in `thread`, the coach's thread about the
     /// athlete `access` names, and send a stored reply on the coach's open
-    /// DM when [`Destination::resolve`] gives them one. `workout` is the
+    /// DM when `destination` ([`Self::destination`]) is one. `workout` is the
     /// athlete's activity that fired it, for a routine an activity fires.
     async fn post_about(
         &self,
         access: &CoachedAthleteAccess,
         thread: &Thread,
+        destination: Destination,
         workout: Option<&landed::Workout>,
     ) -> Option<(PostSurface, PostEnd)> {
         let coach = self.coach();
@@ -309,9 +334,7 @@ impl Firing<'_> {
         let prompt = |locale: &str| {
             athlete_prompt(strings, self.custom, &access.display_name, workout, locale)
         };
-        let also_on = Destination::resolve(self.resources, coach, self.now)
-            .await
-            .into_dm(coach.tenant_id, PostPurpose::Routine.as_str());
+        let also_on = destination.into_dm(coach.tenant_id, PostPurpose::Routine.as_str());
         post_in_thread(
             self.resources,
             (self.poster.post, self.poster.resolver),
@@ -529,6 +552,10 @@ impl Firing<'_> {
             Ok(claim) => claim,
             Err(run) => return CoachRun::plain(run),
         };
+        let Some(destination) = self.destination().await else {
+            claim.release().await;
+            return CoachRun::plain(CustomRun::Unattempted);
+        };
         let provenance = Provenance::new();
         let lines = match self.read_roster(&provenance).await {
             Ok(lines) => lines,
@@ -542,7 +569,6 @@ impl Firing<'_> {
         let prompt = |locale: &str| roster_prompt(strings, self.custom, &lines, locale);
         let appended = |locale: &str| lines.appendix(strings, locale);
         let coach = self.coach();
-        let destination = Destination::resolve(self.resources, coach, self.now).await;
         let findings = IntentFindings {
             appendix: &appended,
             provenance: &provenance,

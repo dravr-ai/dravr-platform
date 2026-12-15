@@ -827,7 +827,7 @@ export interface GetRecoveryMetricsParams {
 
 
 /**
- * Review the athletes you coach across your groups in one call: who trained this week, who has gone quiet, weekly volume, fitness and form, recent sessions and broken sources. Only athletes whose `status` is `shared` carry `training`; `no_coach_consent` means they stopped sharing with you (they can share again with `/group consent coach yes`) and carries no figures. In a group's room it covers that group only. Outside AI tools see opted-in members; `note` counts the rest. One athlete's full session history is not included; get_group_member_activities returns it.
+ * Review the athletes you coach across your groups in one call: who trained this week, who has gone quiet, weekly volume, fitness and form, recent sessions and broken sources. Only athletes whose `status` is `shared` carry `training`; `no_coach_consent` (they stopped sharing; `/group consent coach yes` shares again) and `terms_pending` (Dravr's Terms not yet accepted) carry no figures. In a group's room it covers that group only. Outside AI tools see opted-in members; `note` counts the rest. One athlete's full session history is not included; get_group_member_activities returns it.
  */
 export interface GetRosterOverviewParams {
 

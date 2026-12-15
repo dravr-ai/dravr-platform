@@ -219,10 +219,11 @@ export function historyLine(
 /**
  * Whether a coach can open `athlete`'s workspace: its plan is worked through
  * a group's coaching link, so an athlete in no group of the coach's has none,
- * and not at all once the athlete stopped sharing with the coach.
+ * and not at all once the athlete stopped sharing with the coach, nor while
+ * they have not yet accepted the Terms (the server refuses every read then).
  */
 export function canOpenWorkspace(athlete: Pick<CoachRosterAthlete, 'groups' | 'status'>): boolean {
-  return athlete.groups.length > 0 && athlete.status !== 'no_coach_consent';
+  return athlete.groups.length > 0 && athlete.status !== 'no_coach_consent' && athlete.status !== 'terms_pending';
 }
 
 /**

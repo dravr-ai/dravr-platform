@@ -519,16 +519,15 @@ pub async fn resolve_plan_scope(
         .await?
     {
         Ok(access) => acting_for(&request, writer, access).await,
-        // Sharing turned off since the match: an outside assistant is told
-        // no match, so the member is not named to it.
-        Err(CoachedAthleteRefusal::CoachSharingRevoked { .. })
-            if audience == MatchAudience::OutsideAssistant =>
-        {
-            Ok(Err(refusal(&MemberMiss::NoSharingMatch.message(
-                query,
-                "omit `athlete` to act on your own plan.",
-            ))))
-        }
+        // Sharing turned off since the match, or the athlete owes the Terms:
+        // an outside assistant is told no match, so the member is not named
+        // to it.
+        Err(
+            CoachedAthleteRefusal::CoachSharingRevoked { .. }
+            | CoachedAthleteRefusal::AthleteOwesTerms { .. },
+        ) if audience == MatchAudience::OutsideAssistant => Ok(Err(refusal(
+            &MemberMiss::NoSharingMatch.message(query, "omit `athlete` to act on your own plan."),
+        ))),
         Err(refused) => Ok(Err(gate_refusal(&refused, || {
             MemberMiss::NoMatch.message(query, "omit `athlete` to act on your own plan.")
         }))),

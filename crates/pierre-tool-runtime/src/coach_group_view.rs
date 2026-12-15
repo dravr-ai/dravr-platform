@@ -50,6 +50,7 @@ use pierre_database::RepositoryRegistry;
 use pierre_groups::GroupService;
 use pierre_services::coach_roster::ROSTER_LOOKUP_CONCURRENCY;
 use pierre_services::coached_athlete::CoachedAthleteAccess;
+use pierre_services::member_reads;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -112,11 +113,14 @@ pub async fn gate_group_view(
     viewer_tenant: TenantId,
     surface: CoachReadSurface,
 ) -> AppResult<GroupView> {
-    let candidates = in_view(group, members, viewer);
     if group.coach_user_id != Some(viewer) {
-        record_peer_view(repos, group, members, viewer, surface).await?;
-        return Ok(uncoached_view(&candidates, viewer_tenant));
+        let shown = record_peer_view(repos, group, members, viewer, surface).await?;
+        return Ok(uncoached_view(
+            &in_view(group, &shown, viewer),
+            viewer_tenant,
+        ));
     }
+    let candidates = in_view(group, members, viewer);
     let mut view = GroupView::default();
     for (member, read) in gate_members(repos, group, viewer, &candidates, surface).await {
         match read? {
@@ -200,33 +204,37 @@ fn uncoached_view(candidates: &[Uuid], viewer_tenant: TenantId) -> GroupView {
 }
 
 /// Put a non-coach viewer's read of each member they see on that member's
-/// record.
+/// record, and return the members the view may show.
+///
+/// That is every member but one who owes the Terms, whose data no peer is
+/// shown (carnet#1081).
 ///
 /// Once a day per view `surface` names: the record of a view built outside
 /// [`gate_group_view`] (the room's member cards, whose roster the turn's
 /// other checks read whole, and each manager's copy of the weekly digest).
 /// The group's human coach records nothing here: their view is
-/// [`gate_group_view`]'s.
+/// [`gate_group_view`]'s, and every member is returned to them.
 ///
 /// # Errors
 ///
-/// Returns the first record's error: the view is refused rather than read
-/// with a read left off a member's record.
+/// Returns an acceptance lookup's or the first record's error: the view is
+/// refused rather than read with a read left off a member's record.
 pub async fn record_peer_view(
     repos: &RepositoryRegistry,
     group: &CoachingGroup,
     members: &[GroupMember],
     viewer: Uuid,
     surface: CoachReadSurface,
-) -> AppResult<()> {
+) -> AppResult<Vec<GroupMember>> {
     if group.coach_user_id == Some(viewer) {
-        return Ok(());
+        return Ok(members.to_vec());
     }
-    let candidates = in_view(group, members, viewer);
-    for (_, recorded) in record_peer_views(repos, members, viewer, &candidates, surface).await {
+    let shown = member_reads::unheld(repos, members.to_vec()).await?;
+    let candidates = in_view(group, &shown, viewer);
+    for (_, recorded) in record_peer_views(repos, &shown, viewer, &candidates, surface).await {
         recorded?;
     }
-    Ok(())
+    Ok(shown)
 }
 
 /// Put the weekly digest posted into the group's chat on the record of each
@@ -235,12 +243,13 @@ pub async fn record_peer_view(
 /// The post is computed over the members who share with their peers and is
 /// read by every live member in the chat, so each sharing member gets one
 /// row per other member reading it (`surface` names the post), before it is
-/// sent.
+/// sent. A member who owes the Terms is in no post (carnet#1081), so no read
+/// of theirs is recorded; they still read it.
 ///
 /// # Errors
 ///
-/// Returns the first record's error: the post is not sent rather than sent
-/// with a read left off a member's record.
+/// Returns an acceptance lookup's or the first record's error: the post is
+/// not sent rather than sent with a read left off a member's record.
 pub async fn record_room_post(
     repos: &RepositoryRegistry,
     group: &CoachingGroup,
@@ -249,8 +258,11 @@ pub async fn record_room_post(
 ) -> AppResult<()> {
     let sharing = GroupService::peer_sharing_user_ids(group, members);
     let live = || members.iter().filter(|member| member.left_at.is_none());
-    let shown_members = live().filter(|shown| sharing.contains(&shown.user_id));
-    for shown in shown_members {
+    let sharing_members = live()
+        .filter(|shown| sharing.contains(&shown.user_id))
+        .cloned()
+        .collect();
+    for shown in &member_reads::unheld(repos, sharing_members).await? {
         let readers = live().filter(|reader| reader.user_id != shown.user_id);
         for reader in readers {
             read_subject::record_daily_peer_read(repos, shown, reader.user_id, surface.as_str())

@@ -93,4 +93,8 @@ describe('nonSharerStatusWords', () => {
     ).toContain('coachHome.roster.noShareRevoked');
     expect(nonSharerStatusWords(echo, 'en', athlete({ status: 'no_coach_consent' }))).toBe('coachHome.roster.noShareNever');
   });
+
+  it('says an athlete held for the Terms has not agreed yet, never that they stopped or never shared', () => {
+    expect(nonSharerStatusWords(echo, 'en', athlete({ status: 'terms_pending' }))).toBe('coachHome.roster.noShareTermsPending');
+  });
 });

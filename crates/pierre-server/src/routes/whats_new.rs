@@ -82,7 +82,7 @@ use pierre_services::whats_new_email::{OutgoingPost, PlannedBroadcast, WhatsNewM
 use pierre_services::whats_new_notice::{NoticeAudience, NoticeReach};
 use pierre_tool_runtime::tool_access::is_human_coach;
 use serde::{Deserialize, Serialize};
-use tracing::warn;
+use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
@@ -616,6 +616,9 @@ async fn publish_post(
         let planned = email.as_ref().map(|(_, plan)| EmailOutcome::planned(plan));
         return Ok(Json(PublishOutcome::new(None, would, planned)));
     }
+    if email.is_some() {
+        repair_contacts_before_broadcast(&resources).await?;
+    }
     let stored = posts
         .insert(&NewWhatsNewPost {
             slug: &request.slug,
@@ -675,6 +678,21 @@ async fn send_email(
             ))
         }
     }
+}
+
+/// Bring every contact in line before a broadcast reaches the segment.
+///
+/// An account can come to owe the Terms with no sync of its contact, when a
+/// requirement takes effect, and a held account is sent nothing (carnet#1081).
+/// A failed repair refuses the publish before the post is stored.
+async fn repair_contacts_before_broadcast(resources: &ServerContext) -> AppResult<()> {
+    let Some(contacts) = ProductUpdateContacts::from_config(&resources.common.config) else {
+        warn!("What's New contacts are not configured; the broadcast goes without a repair");
+        return Ok(());
+    };
+    let repair = contacts.repair(&resources.common.repos).await?;
+    info!(?repair, "What's New contacts repaired before the broadcast");
+    Ok(())
 }
 
 /// Whether this server can send the in-app notice.

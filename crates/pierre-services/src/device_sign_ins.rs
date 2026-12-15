@@ -16,6 +16,8 @@
 //! any of them. A device whose family is not live is deactivated by the push
 //! and never sent to. An account that is suspended or pending is not pushed
 //! at all, its devices kept, so lifting the suspension restores the push.
+//! So is an account refused for the Terms it owes ([`send_held`],
+//! carnet#1081): accepting them restores the push.
 
 use std::fmt;
 use std::sync::Arc;
@@ -27,6 +29,8 @@ use pierre_core::errors::AppResult;
 use pierre_database::RepositoryRegistry;
 use pierre_notifications::DeviceSignIns;
 use uuid::Uuid;
+
+use crate::legal_acceptance::send_held;
 
 /// [`DeviceSignIns`] over the first-party session refresh families.
 pub struct SessionFamilies {
@@ -60,15 +64,17 @@ impl DeviceSignIns for SessionFamilies {
 
     /// Open when the account exists, is active and passes the account-status
     /// gate every authenticated request passes: a suspended or pending
-    /// account is not pushed.
+    /// account is not pushed, nor one refused for the Terms it owes
+    /// ([`send_held`], which fails open as every proactive send does).
     async fn account_open(&self, user_id: Uuid) -> AppResult<bool> {
-        Ok(self
+        let active = self
             .repos
             .users
             .get_global(user_id)
             .await?
             .is_some_and(|user| {
                 user.is_active && user_status::enforce_user_status(user.user_status).is_ok()
-            }))
+            });
+        Ok(active && !send_held(&self.repos, user_id).await)
     }
 }

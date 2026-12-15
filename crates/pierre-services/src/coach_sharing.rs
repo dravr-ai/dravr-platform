@@ -34,6 +34,7 @@
 //! training. Unlike a notice, this answer gates a read, so it fails closed:
 //! a lookup that cannot be read is an error, never "nobody".
 
+use pierre_auth::user_status::LegalGate;
 use pierre_core::errors::AppResult;
 use pierre_core::models::groups::CoachingGroup;
 use pierre_core::models::User;
@@ -83,8 +84,13 @@ async fn shared_groups(repos: &RepositoryRegistry, athlete: Uuid) -> AppResult<V
 ///
 /// That is the coach of each active group they are a live, sharing member
 /// of, in whichever tenant the group lives, who coaches it by the one coach
-/// rule. A coach of two such groups is listed once for each.
+/// rule. A coach of two such groups is listed once for each. An athlete who
+/// owes the Terms shares with no coach, as the coaching gates refuse every
+/// read of them (carnet#1081); an unreadable acceptance lists no coach.
 pub async fn sharing_coaches(repos: &RepositoryRegistry, athlete: Uuid) -> Vec<SharingCoach> {
+    if owes_terms(repos, athlete).await {
+        return Vec::new();
+    }
     let groups = match repos.groups.list_groups_shared_with_coach(athlete).await {
         Ok(groups) => groups,
         Err(e) => {
@@ -97,6 +103,16 @@ pub async fn sharing_coaches(repos: &RepositoryRegistry, athlete: Uuid) -> Vec<S
         coaches.extend(sharing_coach(repos, group).await);
     }
     coaches
+}
+
+/// Whether `athlete` owes the Terms, or their acceptance cannot be read
+/// (logged): either way no coach is told of them.
+async fn owes_terms(repos: &RepositoryRegistry, athlete: Uuid) -> bool {
+    LegalGate::new(repos.legal_acceptances.clone())
+        .holds(athlete)
+        .await
+        .inspect_err(|e| warn!(error = %e, "Coach sharing: the athlete's acceptance of the Terms is unreadable"))
+        .unwrap_or(true)
 }
 
 /// The human coach of `group`, a group the athlete shares their training

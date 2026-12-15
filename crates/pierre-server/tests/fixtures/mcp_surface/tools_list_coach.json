@@ -15049,7 +15049,7 @@
     },
     {
       "name": "get_roster_overview",
-      "description": "Review the athletes you coach across your groups in one call: who trained this week, who has gone quiet, weekly volume, fitness and form, recent sessions and broken sources. Only athletes whose `status` is `shared` carry `training`; `no_coach_consent` means they stopped sharing with you (they can share again with `/group consent coach yes`) and carries no figures. In a group's room it covers that group only. Outside AI tools see opted-in members; `note` counts the rest. One athlete's full session history is not included; get_group_member_activities returns it.",
+      "description": "Review the athletes you coach across your groups in one call: who trained this week, who has gone quiet, weekly volume, fitness and form, recent sessions and broken sources. Only athletes whose `status` is `shared` carry `training`; `no_coach_consent` (they stopped sharing; `/group consent coach yes` shares again) and `terms_pending` (Dravr's Terms not yet accepted) carry no figures. In a group's room it covers that group only. Outside AI tools see opted-in members; `note` counts the rest. One athlete's full session history is not included; get_group_member_activities returns it.",
       "inputSchema": {
         "properties": {
           "group_id": {
@@ -15077,6 +15077,11 @@
               {
                 "const": "no_source",
                 "description": "They share, but no training source is connected.",
+                "type": "string"
+              },
+              {
+                "const": "terms_pending",
+                "description": "They have not agreed to the Terms in force; listed with no training.",
                 "type": "string"
               }
             ]
@@ -15363,7 +15368,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:d4dd8200335597e10a8811be2a7a6a46d03507f81aa58d62e416e9d4ebe84aa1"
+          "def_hash": "sha256:2a75846271369b224b7e0e41dfd0c33cdd9a7bcdee3a5fe80745def0e24f4efe"
         }
       }
     },

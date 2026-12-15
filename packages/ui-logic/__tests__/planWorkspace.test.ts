@@ -155,6 +155,10 @@ describe('canOpenWorkspace', () => {
     expect(canOpenWorkspace({ groups: [GROUP], status: 'no_coach_consent' })).toBe(false);
     expect(canOpenWorkspace({ groups: [], status: 'shared' })).toBe(false);
   });
+
+  it('never opens for an athlete who has not yet accepted the Terms: the server refuses every read of them', () => {
+    expect(canOpenWorkspace({ groups: [GROUP], status: 'terms_pending' })).toBe(false);
+  });
 });
 
 describe('shownPlan', () => {

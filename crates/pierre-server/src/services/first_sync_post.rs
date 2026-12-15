@@ -90,7 +90,7 @@ use pierre_services::provider_refresh::token_tenant;
 use pierre_tool_runtime::activity_backfill::history_walk::start_history_walk;
 use pierre_tool_runtime::activity_fetch::read_exact_backend;
 use pierre_tool_runtime::runtime::{ToolRuntime, WalkTrigger};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
@@ -169,12 +169,16 @@ impl FirstSyncPoster {
         };
         let prompt = |locale: &str| first_sync_prompt(&resources, locale, &display);
 
-        // Decided before any turn runs, as a routine's post: the athlete's
-        // door, then the DM they last wrote from when its window is open; a
-        // held DM gets no turn.
-        let dm = Destination::resolve(&resources, athlete, Timestamp::now())
-            .await
-            .into_dm(tenant_id, PostPurpose::FirstSync.as_str());
+        // Decided before any turn runs, as a routine's post: nowhere while the
+        // account owes the Terms, else the athlete's door, then the DM they
+        // last wrote from when its window is open; a held DM gets no turn.
+        let destination = Destination::resolve(&resources, athlete, Timestamp::now()).await;
+        if destination.withheld() {
+            debug!(user_id = %user_id, purpose = PostPurpose::FirstSync.as_str(), "First post withheld: the account owes the Terms; no turn ran");
+            release_first_post(&resources, user_id, tenant_id, &lease).await;
+            return;
+        }
+        let dm = destination.into_dm(tenant_id, PostPurpose::FirstSync.as_str());
         // A DM writing into the personal thread posts into the thread the app
         // shows, so the app gets no second post (carnet#840).
         let dm_is_the_thread = match &dm {

@@ -35,6 +35,7 @@ use pierre_mcp_server::services::routine_waker::Wake;
 use pierre_notifications::models::UpsertNotificationPreferenceParams;
 use pierre_notifications::TenantId as CommTenantId;
 use pierre_routes_groups::group_digest_slot::week_key;
+use pierre_test_support::account::accept_current_terms;
 use uuid::Uuid;
 
 use crate::check_in_post_test::{at, fixture, Fixture};
@@ -56,6 +57,9 @@ async fn person(fx: &Fixture, zone: Option<&str>) -> Uuid {
     user.user_status = UserStatus::Active;
     let users = &fx.resources.common.repos.users;
     users.create(&user).await.unwrap();
+    accept_current_terms(&fx.resources.common.repos, user.id)
+        .await
+        .unwrap();
     if let Some(zone) = zone {
         users.set_timezone(user.id, zone).await.unwrap();
     }

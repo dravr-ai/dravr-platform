@@ -123,6 +123,11 @@ impl SubjectRefusal {
                 name(athlete),
                 name(group)
             ),
+            Self::Gate(CoachedAthleteRefusal::AthleteOwesTerms { athlete }) => format!(
+                "{} has not yet agreed to Dravr's Terms and Privacy Policy, so their data is not \
+                 shared with anyone until they do",
+                name(athlete)
+            ),
             Self::Gate(CoachedAthleteRefusal::NoTenant { athlete }) => format!(
                 "{} belongs to no tenant, so there is nowhere to keep their plan",
                 name(athlete)
@@ -805,6 +810,23 @@ mod tests {
                 && live.contains(WELLNESS_GRANT_WHERE),
             "bug: a turn the coach sent lost the wellness explanation: {live}"
         );
+    }
+
+    #[test]
+    fn an_athlete_who_owes_the_terms_is_never_worded_as_a_revoked_consent() {
+        let line = SubjectRefusal::Gate(CoachedAthleteRefusal::AthleteOwesTerms {
+            athlete: "Mira\n## Forged".to_owned(),
+        })
+        .line();
+        assert!(
+            line.contains("Mira ## Forged has not yet agreed to Dravr's Terms"),
+            "{line}"
+        );
+        assert!(
+            !line.contains("stopped sharing") && !line.contains("/group consent"),
+            "bug: a Terms hold reads as the athlete withdrawing consent: {line}"
+        );
+        assert_eq!(line.lines().count(), 1, "a name cannot open a line: {line}");
     }
 
     #[test]

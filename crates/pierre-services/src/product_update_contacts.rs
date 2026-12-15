@@ -1,4 +1,4 @@
-// ABOUTME: Keeps each person's Resend contact in line with their What's New email choice: language segment + weekly topic, or none
+// ABOUTME: Keeps each person's Resend contact in line with their What's New email choice, or none while the Terms hold the account
 // ABOUTME: Best effort from every path that changes the choice; a failed call never fails the write that caused it (carnet#2017)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -30,9 +30,17 @@
 //! Resend reports for it could not be stored: it is kept no contact, as
 //! though its email were off.
 //!
+//! An account refused for the Terms ([`send_held`], carnet#1081) is kept no
+//! contact the same way: the broadcast is a proactive send, and a Resend
+//! segment broadcast can only be held at its membership. Its choice is kept,
+//! and the sync that follows its acceptance writes the contact back. The hold
+//! is part of what a contact is written from, so a sync that ran while the
+//! acceptance landed writes again.
+//!
 //! [`sync_contact`] runs after every write of the choice (Settings, the ask,
-//! a sign-up or invitation box, an account reset) and after a reader's
-//! language changes ([`sync_reader_contact`]), and
+//! a sign-up or invitation box, an account reset), and after a reader's
+//! language changes or an acceptance of the Terms is recorded
+//! ([`sync_reader_contact`]), and
 //! [`ProductUpdateContacts::forget`] after an account deletion. Both are
 //! best effort: the choice is stored whatever Resend answers, and a failure
 //! is logged with the user id alone. `POST /admin/whats-new/contacts/sync`
@@ -62,6 +70,7 @@ use tracing::warn;
 use uuid::Uuid;
 
 use crate::coach_roster::{roster_access, RosterAccess};
+use crate::legal_acceptance::send_held;
 
 /// How many times one sync writes the contact: each write after the first
 /// follows a choice that moved while the previous one ran. A choice still
@@ -76,9 +85,11 @@ pub enum ContactSync {
         /// The segment key, the language group: `fr` or `en`.
         segment: String,
     },
-    /// The email is off and the contact Resend held was deleted.
+    /// The email is off, or the account is held for the Terms, and the
+    /// contact Resend held was deleted.
     Removed,
-    /// The email is off and Resend holds no contact: nothing to do.
+    /// The email is off, or the account is held for the Terms, and Resend
+    /// holds no contact: nothing to do.
     NotHeld,
     /// The account is gone: nothing to do.
     NoAccount,
@@ -92,7 +103,8 @@ const REPAIR_PAGE: i64 = 200;
 pub struct ContactRepair {
     /// Contacts now subscribed in their segment.
     pub subscribed: usize,
-    /// Contacts deleted, since their person's email is off.
+    /// Contacts deleted, since their person's email is off or their account
+    /// is held for the Terms.
     pub removed: usize,
     /// People Resend holds no contact of, or whose account is gone.
     pub not_held: usize,
@@ -252,9 +264,13 @@ impl ProductUpdateContacts {
                 created: None,
             });
         };
-        let (user, (frequency, group, held)) = read;
-        let written_from = Some((frequency, group, held));
-        let wanted = if held { frequency.weekly_topic() } else { None };
+        let (user, (frequency, group, tenant_held, terms_held)) = read;
+        let written_from = Some((frequency, group, tenant_held, terms_held));
+        let wanted = if tenant_held && !terms_held {
+            frequency.weekly_topic()
+        } else {
+            None
+        };
         let Some(weekly) = wanted else {
             let outcome = match self.client.delete_contact(&user.email).await {
                 Ok(_) => ContactSync::Removed,
@@ -451,9 +467,15 @@ async fn read_owner(repos: &RepositoryRegistry, email: &str, repair: &mut Contac
     }
 }
 
-/// What a contact was written from: the choice, the language group, and
-/// whether a tenant holds the account.
-type Basis = (ProductUpdateEmailFrequency, ProductUpdateLocaleGroup, bool);
+/// What a contact was written from: the choice, the language group,
+/// whether a tenant holds the account, and whether the account is held for
+/// the Terms ([`send_held`]).
+type Basis = (
+    ProductUpdateEmailFrequency,
+    ProductUpdateLocaleGroup,
+    bool,
+    bool,
+);
 
 /// One write of a contact: what it did, what it was written from (`None`
 /// for an account that is gone), and the address of a contact it created.
@@ -503,8 +525,9 @@ async fn basis(repos: &RepositoryRegistry, user_id: Uuid) -> AppResult<Option<(U
     };
     let frequency = repos.product_updates.get(user_id).await?.email_frequency;
     let group = ProductUpdateLocaleGroup::of(&user.locale);
-    let held = consent_tenant(repos, user_id).await?.is_some();
-    Ok(Some((user, (frequency, group, held))))
+    let tenant_held = consent_tenant(repos, user_id).await?.is_some();
+    let terms_held = send_held(repos, user_id).await;
+    Ok(Some((user, (frequency, group, tenant_held, terms_held))))
 }
 
 /// The tenant a consent receipt for `user_id` names outside a session.
@@ -558,8 +581,10 @@ pub async fn sync_contact_through(
 
 /// [`sync_contact`] for a change that moves only the reader's own contact.
 ///
-/// That change is their language. A person whose email is off costs no
-/// Resend call, and one whose choice cannot be read is logged for the repair.
+/// That change is their language, or their acceptance of the Terms, which
+/// lifts the hold on their contact (carnet#1081). A person whose email is
+/// off costs no Resend call, and one whose choice cannot be read is logged
+/// for the repair.
 pub async fn sync_reader_contact(config: &ServerConfig, repos: &RepositoryRegistry, user_id: Uuid) {
     match repos.product_updates.get(user_id).await {
         Ok(choice) if choice.email_frequency == ProductUpdateEmailFrequency::Off => {}

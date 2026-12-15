@@ -1,5 +1,5 @@
-// ABOUTME: The one rule that decides where a routine's post goes: the door, the DM last written from, any open chat, the app
-// ABOUTME: Reads the person's linked DMs, each DM's window, and their notification door for their own room (carnet#1947)
+// ABOUTME: The one rule that decides where a routine's post goes: nowhere while the Terms hold it, else the door, a DM, the app
+// ABOUTME: Reads the account's Terms hold, the person's linked DMs, each DM's window, and their door for their own room (carnet#1947)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -9,6 +9,9 @@
 //! Every routine asks [`Destination::resolve`] before its turn runs, so one
 //! rule decides for all of them:
 //!
+//! 0. **The Terms.** An account refused for the Terms it owes (`blocking`,
+//!    carnet#1081) gets no post anywhere: [`Destination::Withheld`], and no
+//!    turn runs ([`send_held`], which fails open on an unreadable status).
 //! 1. **The door.** A person whose notification door for their own room is
 //!    the app gets routine posts in the app only. The door's chat half is the
 //!    same whatever the topic: a [`DoorTopic`] changes only its app half.
@@ -30,6 +33,7 @@ use std::sync::Arc;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{DoorTopic, NotificationRoom, TenantId};
+use pierre_services::legal_acceptance::send_held;
 use pierre_services::messaging_broadcast::{linked_dm_windows, LinkedDm};
 use pierre_services::notification_door::DoorResolver;
 use serde_json::Value;
@@ -77,6 +81,10 @@ pub(crate) enum Destination {
         /// there either.
         unwritten: Vec<ChannelType>,
     },
+    /// Nowhere: the account is refused for the Terms it owes (carnet#1081).
+    /// No turn runs and nothing is stored; a claim taken for the post is
+    /// given back as for a post that could be attempted nowhere.
+    Withheld,
 }
 
 impl Destination {
@@ -86,6 +94,10 @@ impl Destination {
         person: PostAthlete,
         now: Timestamp,
     ) -> Self {
+        if send_held(&resources.common.repos, person.user_id).await {
+            info!(user_id = %person.user_id, "Platform post: the account owes the Terms; withheld");
+            return Self::Withheld;
+        }
         let dms = linked_dms(resources, person, now).await;
         if dms.open.is_none() && dms.held.is_empty() && dms.unwritten.is_empty() {
             return Self::App {
@@ -111,8 +123,15 @@ impl Destination {
         }
     }
 
+    /// Whether the post goes nowhere: the account owes the Terms. Read
+    /// before anything else, since every other answer reads as the app.
+    pub(crate) const fn withheld(&self) -> bool {
+        matches!(self, Self::Withheld)
+    }
+
     /// The open DM the post is made on; `None` for the app, after reporting
-    /// each DM a closed window held the post off, for `purpose`.
+    /// each DM a closed window held the post off, for `purpose`, and for a
+    /// withheld post, which the caller has refused first ([`Self::withheld`]).
     pub(crate) fn into_dm(self, tenant_id: TenantId, purpose: &str) -> Option<OpenDm> {
         match self {
             Self::Dm(dm) => Some(dm),
@@ -122,6 +141,7 @@ impl Destination {
                 }
                 None
             }
+            Self::Withheld => None,
         }
     }
 
@@ -134,20 +154,21 @@ impl Destination {
     }
 
     /// Whether the person has a linked DM at all: open, held by its window, or
-    /// kept off by their door.
+    /// kept off by their door. A withheld post reads none: it goes nowhere.
     pub(crate) fn has_dm(&self) -> bool {
         match self {
             Self::Dm(_) => true,
             Self::App { held, kept_off, .. } => !held.is_empty() || !kept_off.is_empty(),
+            Self::Withheld => false,
         }
     }
 
     /// The Pierre conversation of the DM the post is made on; `None` for the
-    /// app.
+    /// app and for a withheld post.
     pub(crate) fn dm_conversation_id(&self) -> Option<&str> {
         match self {
             Self::Dm(dm) => Some(dm.conversation_id()),
-            Self::App { .. } => None,
+            Self::App { .. } | Self::Withheld => None,
         }
     }
 }

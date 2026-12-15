@@ -230,6 +230,25 @@ impl LegalGate {
         Ok(())
     }
 
+    /// Whether what Dravr does on its own initiative about `user_id` is held.
+    ///
+    /// Held for want of an acceptance in force: its proactive chat posts and
+    /// a coach's reads of its data (carnet#1081, phase C). The same
+    /// `blocking` the credential gate refuses on, so an account created
+    /// before the gate is never held.
+    ///
+    /// # Errors
+    /// Returns an error when the acceptance cannot be read: a send path lets
+    /// the send go (`pierre_services::legal_acceptance::send_held`), a read
+    /// path refuses.
+    pub async fn holds(&self, user_id: Uuid) -> AppResult<bool> {
+        Ok(self
+            .acceptances
+            .legal_status_under(user_id, self.required, Timestamp::now())
+            .await?
+            .blocking)
+    }
+
     /// Whether `credential`, acting for `user_id`, is refused for want of an
     /// acceptance in force. `false` without a read for a credential the gate
     /// does not cover.
@@ -240,11 +259,7 @@ impl LegalGate {
         if !credential.legal_gated() {
             return Ok(false);
         }
-        Ok(self
-            .acceptances
-            .legal_status_under(user_id, self.required, Timestamp::now())
-            .await?
-            .blocking)
+        self.holds(user_id).await
     }
 
     /// The refusal of `credential` for an account with no acceptance in
@@ -295,9 +310,131 @@ pub async fn admit_account(
 
 #[cfg(test)]
 mod tests {
+    use async_trait::async_trait;
+    use pierre_core::constants::legal::{
+        LegalVersions, PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION,
+    };
     use pierre_core::errors::ErrorCode;
+    use pierre_core::models::{
+        AccountOrigin, LegalAcceptance, LegalAcceptanceSource, LegalAcceptanceSurface,
+    };
+    use pierre_database::repositories::LegalStanding;
 
     use super::*;
+
+    /// An acceptance store answering one standing for every account, or
+    /// failing every read when it holds none: the database gone.
+    struct Standing(Option<LegalStanding>);
+
+    #[async_trait]
+    impl LegalAcceptanceRepository for Standing {
+        async fn get_legal_standing(&self, _user_id: Uuid) -> AppResult<LegalStanding> {
+            self.0
+                .clone()
+                .ok_or_else(|| AppError::database("legal_acceptances is unreachable"))
+        }
+
+        async fn record_legal_acceptance(
+            &self,
+            _user_id: Uuid,
+            _terms_version: &str,
+            _privacy_version: &str,
+            _source: LegalAcceptanceSource,
+            _surface: LegalAcceptanceSurface,
+            _locale: Option<&str>,
+        ) -> AppResult<LegalAcceptance> {
+            Err(AppError::database("the stand-in records nothing"))
+        }
+    }
+
+    /// The gate over an account of `origin` whose standing acceptance is the
+    /// current versions when `accepted`, none otherwise.
+    fn gate(origin: AccountOrigin, accepted: bool) -> LegalGate {
+        let accepted = accepted.then(|| LegalAcceptance {
+            terms_version: TERMS_ACCEPTANCE_VERSION.to_owned(),
+            privacy_version: PRIVACY_ACCEPTANCE_VERSION.to_owned(),
+            accepted_at: Timestamp::now(),
+        });
+        LegalGate::new(Arc::new(Standing(Some(LegalStanding { accepted, origin }))))
+    }
+
+    /// A requirement bumped past the current versions, which become the
+    /// previous pair, blocking from `effective_at`.
+    const fn bumped(effective_at: &'static str) -> LegalRequirement {
+        LegalRequirement {
+            terms_version: "2099-01-01",
+            privacy_version: "2099-01-02",
+            effective_at,
+            previous: Some(LegalVersions {
+                terms_version: TERMS_ACCEPTANCE_VERSION,
+                privacy_version: PRIVACY_ACCEPTANCE_VERSION,
+            }),
+            ..LegalRequirement::CURRENT
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_new_account_with_no_acceptance_in_force_is_held() {
+        let id = Uuid::new_v4();
+        assert_eq!(
+            gate(AccountOrigin::New, false).holds(id).await.ok(),
+            Some(true),
+            "bug: a new account that never accepted must be held"
+        );
+        assert_eq!(
+            gate(AccountOrigin::Existing, false).holds(id).await.ok(),
+            Some(false),
+            "bug: an account created before the gate is asked, never held"
+        );
+        assert_eq!(
+            gate(AccountOrigin::New, true).holds(id).await.ok(),
+            Some(false),
+            "bug: a new account that accepted the current versions must not be held"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bump_holds_a_new_account_only_once_its_notice_ran_out() {
+        let id = Uuid::new_v4();
+        assert_eq!(
+            gate(AccountOrigin::New, true)
+                .with_requirement(bumped("2999-01-01"))
+                .holds(id)
+                .await
+                .ok(),
+            Some(false),
+            "bug: the previous versions are in force while the notice runs"
+        );
+        assert_eq!(
+            gate(AccountOrigin::New, true)
+                .with_requirement(bumped("2000-01-01"))
+                .holds(id)
+                .await
+                .ok(),
+            Some(true),
+            "bug: once the notice ran out, only the new versions are in force"
+        );
+        assert_eq!(
+            gate(AccountOrigin::Existing, true)
+                .with_requirement(bumped("2000-01-01"))
+                .holds(id)
+                .await
+                .ok(),
+            Some(false),
+            "bug: an account created before the gate is never held, bump or not"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_acceptance_is_an_error_never_an_answer() {
+        let held = LegalGate::new(Arc::new(Standing(None)))
+            .holds(Uuid::new_v4())
+            .await;
+        assert!(
+            held.is_err(),
+            "bug: an unreadable acceptance must reach the caller, which decides: {held:?}"
+        );
+    }
 
     #[test]
     fn each_status_is_named_as_itself() {

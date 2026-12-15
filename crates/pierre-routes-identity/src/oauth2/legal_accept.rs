@@ -276,8 +276,9 @@ impl OAuth2Routes {
     }
 
     /// Record the ticked box (`input`, the versions the page showed) from
-    /// `hosted_gate` in the client `request` names, and send the browser back
-    /// to `/oauth2/authorize` with it.
+    /// `hosted_gate` in the client `request` names, sync the account's What's
+    /// New contact, which the Terms held (carnet#1081), and send the browser
+    /// back to `/oauth2/authorize` with it.
     async fn record_hosted_acceptance(
         context: &OAuth2Context,
         request: &AuthorizeRequest,
@@ -302,6 +303,10 @@ impl OAuth2Routes {
             );
         }
         info!(%user_id, surface = surface.as_str(), "Legal acceptance recorded on the hosted sign-in page");
+        context
+            .accounts
+            .sync_contact_after_acceptance(user_id)
+            .await;
         Redirect::to(&Self::authorize_params_url("/oauth2/authorize", request)).into_response()
     }
 }

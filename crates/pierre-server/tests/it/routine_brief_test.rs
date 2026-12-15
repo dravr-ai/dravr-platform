@@ -27,7 +27,7 @@ use pierre_contremaitre::messaging_strings::{
     KEY_PLATFORM_POST_MORNING_BRIEF_UNREADABLE,
 };
 use pierre_core::models::{LeftOut, RoutineKind, RunOutcome, SUPPORTED_LOCALES};
-use pierre_database::repositories::HeldAtListing;
+use pierre_database::repositories::{CoachReadSurface, HeldAtListing};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::coach_attention::CoachAttentionRoutes;
 use pierre_mcp_server::routes::coach_brief::CoachBriefRoutes;
@@ -39,12 +39,15 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::check_in_post_test::{asked_for, fixture, Fixture};
+use crate::common::generate_test_token;
 use crate::helpers::axum_test::AxumTestRequest;
 use crate::helpers::coach_roster_fixtures::{
     coach, coached_group, get, group_agent, join_at, person, plan_with_days, post, row,
     seed_activities, seed_ride, Person,
 };
+use crate::legal_gate::{accepting_athlete, existing_owing_athlete, owing_athlete};
 use crate::recording_post::RecordingPost;
+use crate::routine_engine_test::wrote;
 
 /// The brief's words, registered whatever the pinned catalogue carries.
 const BRIEF_STRINGS: [(&str, &str); 5] = [
@@ -75,6 +78,13 @@ struct Desk {
 }
 
 async fn desk(tag: &str) -> Desk {
+    let fx = brief_fixture().await;
+    let coach = coach(&fx.resources, &format!("casey@{tag}.test"), "Casey Coach").await;
+    desk_led_by(fx, coach).await
+}
+
+/// The engine's fixture, the brief's words registered.
+async fn brief_fixture() -> Fixture {
     let fx = fixture(RecordingPost::posting(true)).await;
     for locale in SUPPORTED_LOCALES {
         for (key, text) in BRIEF_STRINGS {
@@ -86,8 +96,12 @@ async fn desk(tag: &str) -> Desk {
             );
         }
     }
+    fx
+}
+
+/// A desk on `fx` whose one group `coach` coaches.
+async fn desk_led_by(fx: Fixture, coach: Person) -> Desk {
     let res = &fx.resources;
-    let coach = coach(res, &format!("casey@{tag}.test"), "Casey Coach").await;
     let agent = group_agent(res, &coach).await;
     let group = coached_group(res, coach.tenant, coach.id, &agent, "Squad").await;
     Desk { fx, coach, group }
@@ -722,6 +736,104 @@ mod push {
             "bug: the coach's push shows a line of the brief: {} / {}",
             pushed[0].title,
             pushed[0].body
+        );
+    }
+}
+
+/// Where a coach stands with the Terms (carnet#1081).
+#[derive(Clone, Copy)]
+enum Standing {
+    /// Created since the gate, never accepted: `blocking`.
+    New,
+    /// Created before the gate, owes the acceptance: asked, never refused.
+    Existing,
+    /// Created since the gate, accepted.
+    Accepted,
+}
+
+impl Standing {
+    const ALL: [Self; 3] = [Self::New, Self::Existing, Self::Accepted];
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::New => "a new coach who never accepted",
+            Self::Existing => "a coach created before the gate who owes the acceptance",
+            Self::Accepted => "a new coach who accepted",
+        }
+    }
+
+    const fn held(self) -> bool {
+        matches!(self, Self::New)
+    }
+
+    /// A coach of this standing on `fx`, holding coach access.
+    async fn coach(self, fx: &Fixture) -> Person {
+        let res = &fx.resources;
+        let account = match self {
+            Self::New => owing_athlete(res, "brief-new").await,
+            Self::Existing => existing_owing_athlete(res, "brief-existing").await,
+            Self::Accepted => accepting_athlete(res, "brief-accepted").await,
+        };
+        res.common
+            .repos
+            .users
+            .set_manages_roster(account.user.id, true)
+            .await
+            .unwrap();
+        Person {
+            id: account.user.id,
+            tenant: account.tenant_id,
+            auth: format!("Bearer {}", generate_test_token(res, &account.user).await),
+        }
+    }
+}
+
+/// carnet#1081: a coach refused for the Terms they owe gets no brief, and no
+/// athlete of theirs is read for one; a coach created before the gate who
+/// owes them, and a new one who accepted, get theirs.
+#[tokio::test]
+async fn a_coach_who_owes_the_terms_gets_no_brief_and_reads_no_athlete() {
+    for standing in Standing::ALL {
+        let (label, held) = (standing.label(), standing.held());
+        let fx = brief_fixture().await;
+        let coach = standing.coach(&fx).await;
+        // Every coach wrote yesterday: an account made before the gate is
+        // otherwise silent since it was made, and its brief paused for that.
+        wrote(
+            &fx,
+            coach.id,
+            coach.tenant,
+            Timestamp::now() - Elapsed::days(1),
+        )
+        .await;
+        let d = desk_led_by(fx, coach).await;
+        let ben = d.quiet("Ben").await;
+
+        let outcomes = d.next_morning().await;
+
+        let posted = outcomes.iter().any(|o| matches!(o, WakeOutcome::Posted(_)));
+        assert_eq!(
+            posted, !held,
+            "bug: the brief of {label} posted: {posted}: {outcomes:?}"
+        );
+        assert_eq!(
+            asked_for(&d.fx, d.coach.id).len(),
+            usize::from(!held),
+            "bug: the turns spent on the brief of {label}"
+        );
+        let read_for_the_brief = d
+            .res()
+            .common
+            .repos
+            .coach_data_reads
+            .list_coach_reads(ben.tenant, ben.id, d.group, 100)
+            .await
+            .unwrap()
+            .iter()
+            .any(|read| read.tool == CoachReadSurface::MorningBrief.as_str());
+        assert_eq!(
+            read_for_the_brief, !held,
+            "bug: the brief of {label} read their athlete: {read_for_the_brief}"
         );
     }
 }

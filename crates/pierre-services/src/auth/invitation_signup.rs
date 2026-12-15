@@ -136,20 +136,21 @@ impl AuthService {
                 analytics_consent,
             )
             .await?;
-        self.record_product_updates_answer(
-            user_id,
-            &user,
-            tenant_id,
-            product_updates_email,
-            ProductUpdateConsentSource::Invitation,
-        )
-        .await;
+        // The Terms first: the What's New sync holds an account that owes them.
         record_signup_legal_answer(
             self.data.repos(),
             user_id,
             legal_acceptance.as_ref(),
             LegalAcceptanceSource::Invitation,
             LegalAcceptanceSurface::Web,
+        )
+        .await;
+        self.record_product_updates_answer(
+            user_id,
+            &user,
+            tenant_id,
+            product_updates_email,
+            ProductUpdateConsentSource::Invitation,
         )
         .await;
 

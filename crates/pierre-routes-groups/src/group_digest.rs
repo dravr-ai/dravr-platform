@@ -121,6 +121,7 @@ use pierre_notifications::events::NotificationEvent;
 use pierre_runtime_context::{GroupsCtx, MiddlewareCtx};
 use pierre_services::group_chat_poster::{self, GroupChatPoster};
 use pierre_services::locale::user_locale;
+use pierre_services::member_reads;
 use pierre_services::notification_text::{
     NotificationTextRenderer, CONCERN_DEEP_FATIGUE, CONCERN_HEAVY_BLOCK, CONCERN_INACTIVE,
     CONCERN_OVERTRAINING_RISK, CONCERN_VOLUME_DROP, PARAM_GARMIN_CONTRIBUTION,
@@ -236,6 +237,9 @@ struct Sending<'a, C> {
 struct Audience {
     /// Live members, in join order.
     members: Vec<GroupMember>,
+    /// The members a copy may show the week of: every one but a member who
+    /// owes the Terms (carnet#1081), who still reads the chat copy.
+    shown: Vec<GroupMember>,
     /// User rows by id.
     users: HashMap<Uuid, User>,
 }
@@ -329,7 +333,8 @@ where
     // The group's own tenant, which also owns the channel config of its chat.
     let tenant_id = TenantId::parse_str(&group.tenant_id)?;
     let audience = load_audience(repos, group).await?;
-    if audience.members.is_empty() {
+    // With every member held for the Terms no copy has a week to show.
+    if audience.shown.is_empty() {
         return Ok(DigestRun::NoMembers);
     }
     let clock = digest_clock(audience.zone(group));
@@ -415,6 +420,7 @@ where
     let user_ids = digest_subjects(
         group,
         &audience.members,
+        &audience.shown,
         posts_to_room,
         notifies_managers,
         coach_view.as_ref(),
@@ -484,25 +490,29 @@ where
 /// join order: the sharers the chat copy is computed over when it posts into
 /// the group's chat, and the members each manager may see when the managers
 /// are notified ([`manager_covers`]). Nobody else's training is read.
+///
+/// `shown` is `members` without those who owe the Terms: none of them is a
+/// subject, but a manager among them still has a copy (carnet#1081).
 fn digest_subjects(
     group: &CoachingGroup,
     members: &[GroupMember],
+    shown: &[GroupMember],
     posts_to_room: bool,
     notifies_managers: bool,
     coach_view: Option<&GroupView>,
 ) -> Vec<Uuid> {
     let mut covered = if posts_to_room {
-        GroupService::peer_sharing_user_ids(group, members)
+        GroupService::peer_sharing_user_ids(group, shown)
     } else {
         HashSet::new()
     };
     if notifies_managers {
         let managers = members.iter().filter(|m| m.role.can_manage_members());
         for manager in managers {
-            covered.extend(manager_covers(group, members, manager.user_id, coach_view));
+            covered.extend(manager_covers(group, shown, manager.user_id, coach_view));
         }
     }
-    members
+    shown
         .iter()
         .map(|m| m.user_id)
         .filter(|id| covered.contains(id))
@@ -589,13 +599,18 @@ async fn close_week(
 /// from.
 async fn load_audience(repos: &RepositoryRegistry, group: &CoachingGroup) -> AppResult<Audience> {
     let members = repos.groups.list_members(&group.id.to_string()).await?;
+    let shown = member_reads::unheld(repos, members.clone()).await?;
     let mut ids: Vec<Uuid> = members.iter().map(|m| m.user_id).collect();
     ids.push(group.owner_id);
     ids.extend(group.coach_user_id);
     ids.sort_unstable();
     ids.dedup();
     let users = repos.users.get_global_many(&ids).await?;
-    Ok(Audience { members, users })
+    Ok(Audience {
+        members,
+        shown,
+        users,
+    })
 }
 
 /// Post the digest into the group's chat when its mode posts there and it has
@@ -1044,18 +1059,28 @@ mod tests {
     fn a_member_no_copy_covers_is_never_read() {
         let (group, members) = group_and_members();
         assert_eq!(
-            digest_subjects(&group, &members, false, true, None),
+            digest_subjects(&group, &members, &members, false, true, None),
             ids(&members, &[0, 1]),
             "the admin's copy: themself and the peer sharer"
         );
         assert_eq!(
-            digest_subjects(&group, &members, true, false, None),
+            digest_subjects(&group, &members, &members, true, false, None),
             ids(&members, &[1]),
             "the chat copy: the peer sharer alone"
         );
         assert!(
-            digest_subjects(&group, &members, false, false, None).is_empty(),
+            digest_subjects(&group, &members, &members, false, false, None).is_empty(),
             "no copy goes out, so nothing is read"
+        );
+    }
+
+    #[test]
+    fn a_manager_who_is_not_shown_still_has_the_others_read_for_their_copy() {
+        let (group, members) = group_and_members();
+        assert_eq!(
+            digest_subjects(&group, &members, &members[1..], false, true, None),
+            ids(&members, &[1]),
+            "the held admin's copy: the peer sharer, never the admin's own week"
         );
     }
 
@@ -1070,7 +1095,7 @@ mod tests {
             ..GroupView::default()
         };
         assert_eq!(
-            digest_subjects(&group, &members, false, true, Some(&view)),
+            digest_subjects(&group, &members, &members, false, true, Some(&view)),
             ids(&members, &[0, 2]),
             "the coach-admin, and the athlete sharing with the coach"
         );
@@ -1080,12 +1105,12 @@ mod tests {
             ..GroupView::default()
         };
         assert_eq!(
-            digest_subjects(&group, &members, false, true, Some(&refused)),
+            digest_subjects(&group, &members, &members, false, true, Some(&refused)),
             ids(&members, &[0]),
             "bug: a sharer the coach's gate refused is not read for the coach's copy"
         );
         assert!(
-            digest_subjects(&group, &members, false, true, None).is_empty(),
+            digest_subjects(&group, &members, &members, false, true, None).is_empty(),
             "bug: with no gated view the coach's copy covers nobody, never the ungated rule"
         );
     }

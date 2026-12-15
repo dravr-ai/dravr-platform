@@ -34,7 +34,10 @@
 //! 3. **Consent is the member's coach consent** (ADR-002, amendment
 //!    2026-10-23). Shared through any one group is shared. An athlete who
 //!    does not share is named with their status only: no number, nothing
-//!    inferred from one.
+//!    inferred from one. A sharer who has not accepted the Terms in force
+//!    and is refused for it ([`LegalGate::holds`], carnet#1081) is listed
+//!    the same way, as [`RosterAthleteStatus::TermsPending`]; the read fails
+//!    closed, so an unreadable acceptance fails the roster.
 //! 4. **Order.** Shared athletes with a source first, the longest without a
 //!    session at the top, ordered on the activity cache so a page can be cut
 //!    before any provider is read; then the athletes whose training is not
@@ -52,6 +55,7 @@ use futures_util::stream::{self, StreamExt, TryStreamExt};
 use serde::Serialize;
 use uuid::Uuid;
 
+use pierre_auth::user_status::LegalGate;
 use pierre_core::ai_policy::{first_party_only, ProviderTerms};
 use pierre_core::constants::oauth_providers::is_consent_class;
 use pierre_core::errors::{AppError, AppResult};
@@ -79,6 +83,8 @@ pub enum RosterAthleteStatus {
     NoCoachConsent,
     /// They share, but no training source is connected.
     NoSource,
+    /// They have not agreed to the Terms in force; listed with no training.
+    TermsPending,
 }
 
 impl RosterAthleteStatus {
@@ -90,6 +96,14 @@ impl RosterAthleteStatus {
         } else {
             Self::NoCoachConsent
         }
+    }
+
+    /// Whether the athlete lets the coach read them now: they share, with or
+    /// without a source connected. Neither a revoked consent nor a hold for
+    /// the Terms does.
+    #[must_use]
+    pub const fn shares_with_coach(self) -> bool {
+        matches!(self, Self::Shared | Self::NoSource)
     }
 }
 
@@ -346,10 +360,13 @@ impl GatheredRoster {
     /// without the athletes who share with the coach in none of the groups
     /// (EFVP 2026-11-17, decision 9.4c), and each group counting only the
     /// athletes left. Dravr's own surfaces read the whole roster.
+    ///
+    /// An athlete held for the Terms is left out the same way: their standing
+    /// is not the outside client's to read.
     #[must_use]
     pub fn served_to_outside_client(mut self) -> Self {
         self.members
-            .retain(|member| member.status != RosterAthleteStatus::NoCoachConsent);
+            .retain(|member| member.status.shares_with_coach());
         for group in &mut self.groups {
             group.athlete_count = self
                 .members
@@ -405,14 +422,18 @@ pub async fn gather_roster(
     Ok(roster)
 }
 
-/// Gather each live athlete of `groups` once with their coach consent
-/// (rules 2 and 3), reading memberships only — no connection, no training.
-/// The reply review's filters read this alone.
+/// Gather each live athlete of `groups` once with their coach consent.
+///
+/// Rules 2 and 3: reads memberships and each sharer's acceptance of the
+/// Terms only — no connection, no training. The reply review's filters read
+/// this alone.
 ///
 /// # Errors
 ///
-/// Returns the repository error from a member lookup, or a database error
-/// for a group row whose tenant does not parse.
+/// Returns the repository error from a member or acceptance lookup, or a
+/// database error for a group row whose tenant does not parse. An
+/// acceptance that cannot be read fails the roster rather than list a held
+/// athlete as a sharer.
 pub async fn gather_members(
     repos: &RepositoryRegistry,
     coach_id: Uuid,
@@ -493,11 +514,49 @@ pub async fn gather_members(
             athlete_count,
         });
     }
+    hold_for_terms(repos, &mut members).await?;
 
     Ok(GatheredRoster {
         groups: summaries,
         members,
     })
+}
+
+/// Mark each sharer who is held for the Terms ([`LegalGate::holds`])
+/// `terms_pending`, with nothing that would let the coach read them: no group
+/// they share through and no inclusion by the coach's assistant.
+///
+/// # Errors
+///
+/// Returns the repository error from an acceptance lookup: the read fails
+/// closed.
+async fn hold_for_terms(repos: &RepositoryRegistry, members: &mut [RosterMember]) -> AppResult<()> {
+    let sharers: Vec<usize> = members
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.status == RosterAthleteStatus::Shared)
+        .map(|(at, _)| at)
+        .collect();
+    let ids: Vec<Uuid> = sharers.iter().map(|&at| members[at].user_id).collect();
+    let gate = LegalGate::new(repos.legal_acceptances.clone());
+    let holds: Vec<bool> = stream::iter(ids)
+        .map(|user_id| {
+            let gate = gate.clone();
+            async move { gate.holds(user_id).await }
+        })
+        .buffered(ROSTER_LOOKUP_CONCURRENCY)
+        .try_collect()
+        .await?;
+    let answered = sharers.into_iter().zip(holds);
+    for (at, held) in answered {
+        if held {
+            let member = &mut members[at];
+            member.status = RosterAthleteStatus::TermsPending;
+            member.shared_via = None;
+            member.assistant_read = false;
+        }
+    }
+    Ok(())
 }
 
 /// Whether one membership lets the coach's AI assistant include the member in
@@ -933,6 +992,22 @@ mod tests {
     use pierre_core::transport::TransportPolicy;
 
     use super::*;
+
+    #[test]
+    fn an_athlete_held_for_the_terms_is_on_the_wire_and_read_by_no_one() {
+        use RosterAthleteStatus::{NoCoachConsent, NoSource, TermsPending};
+        // A wire value: the web and dravr-ios roster decoders parse it.
+        assert_eq!(
+            serde_json::to_string(&TermsPending).ok(),
+            Some("\"terms_pending\"".to_owned()),
+            "bug: the held status is not `terms_pending` on the wire"
+        );
+        let shares =
+            [TermsPending, NoCoachConsent, NoSource].map(RosterAthleteStatus::shares_with_coach);
+        assert_eq!(shares, [false, false, true], "bug: only a sharer is read");
+        let held = ordered("Held", TermsPending, Some(1_000));
+        assert!(!held.readable(), "bug: a held athlete's training is read");
+    }
 
     fn ordered(name: &str, status: RosterAthleteStatus, last: Option<i64>) -> OrderedMember {
         ordered_kept(name, status, last, false)

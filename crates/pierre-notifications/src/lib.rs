@@ -196,9 +196,10 @@ pub trait DeviceSignIns: Send + Sync {
     async fn sign_in_live(&self, user_id: Uuid, grant_id: &str) -> AppResult<bool>;
 
     /// Whether `user_id`'s account may be pushed now: `false` while it is
-    /// suspended, pending approval or deactivated, or when it no longer
-    /// exists. Read at every send, so lifting a suspension restores the push
-    /// with no new registration: the devices are skipped, never deactivated.
+    /// suspended, pending approval, deactivated or refused for the Terms it
+    /// owes, or when it no longer exists. Read at every send, so lifting a
+    /// suspension restores the push with no new registration: the devices
+    /// are skipped, never deactivated.
     ///
     /// # Errors
     ///

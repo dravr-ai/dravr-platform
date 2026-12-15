@@ -315,6 +315,12 @@ impl RoutineEngine {
             now,
         };
         let ground = LandingGround::read(&resources, athlete, now).await;
+        // An athlete who owes the Terms gets no post (carnet#1081): neither
+        // their routines nor the reaction claims or reads anything.
+        if ground.destination.withheld() {
+            debug!(user_id = %athlete.user_id, "Landing: the athlete owes the Terms; nothing posted");
+            return LandingReport::skipped(SkipReason::NothingAttempted);
+        }
         let built = self.fire_built_routines(&landing, athlete, &ground).await;
         let reaction = self
             .react(&landing, athlete, ground, built.replaces_reaction)
@@ -568,16 +574,22 @@ impl RoutineEngine {
         let Some(first) = due.first() else {
             return;
         };
-        let Some(access) = coach_reads(resources, coach.id, athlete, session).await else {
-            return;
-        };
-        let zone = resolve_zone(coach.timezone.as_deref());
         // Where the post could land: the coach's thread about the athlete,
-        // and the DM a stored reply is also sent on.
+        // and the DM a stored reply is also sent on. Nowhere while the coach
+        // owes the Terms (carnet#1081): then nothing of the athlete is read.
         let owner = PostAthlete {
             user_id: coach.id,
             tenant_id: first.tenant_id,
         };
+        let destination = Destination::resolve(resources, owner, landing.now).await;
+        if destination.withheld() {
+            debug!(user_id = %coach.id, "Landing: the coach owes the Terms; their routines are withheld");
+            return;
+        }
+        let Some(access) = coach_reads(resources, coach.id, athlete, session).await else {
+            return;
+        };
+        let zone = resolve_zone(coach.timezone.as_deref());
         let thread = repos
             .chat
             .subject_conversation(&coach.id.to_string(), owner.tenant_id, athlete.user_id)
@@ -588,7 +600,6 @@ impl RoutineEngine {
             .ok()
             .flatten()
             .map(|thread| thread.id);
-        let destination = Destination::resolve(resources, owner, landing.now).await;
         let mut destinations: Vec<&str> = thread.iter().map(String::as_str).collect();
         destinations.extend(destination.dm_conversation_id());
         let about = About {

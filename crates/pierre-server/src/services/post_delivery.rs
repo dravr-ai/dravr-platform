@@ -18,6 +18,9 @@
 //!   written to unprompted right now (Meta's 24-hour window on `WhatsApp` and
 //!   Messenger). A DM whose window is closed is *held*: no turn runs for it,
 //!   and the caller says so.
+//! - **Nowhere**: an account refused for the Terms it owes (carnet#1081). A
+//!   withheld destination runs no turn and stores nothing, and the caller
+//!   gives back its claim as for a post that could be attempted nowhere.
 //!
 //! A routine's post goes where [`Destination::resolve`] says, one rule for
 //! every routine (carnet#1947): the person's door, then the open DM they last
@@ -59,7 +62,7 @@ use pierre_services::locale::{resolve_channel_locale, resolve_user_locale};
 use pierre_services::personal_thread::{
     find_personal_thread, resolve_personal_thread, PersonalForge,
 };
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
@@ -660,7 +663,7 @@ async fn personal_thread(resources: &ServerContext, athlete: PostAthlete) -> Opt
 /// Post into `destination`, the one a post owed once gets
 /// ([`Destination::resolve`]): its open DM, otherwise the athlete's in-app
 /// thread. A DM whose window closed is reported held for `purpose` and gets
-/// no turn.
+/// no turn, and so does a withheld destination ([`Destination::Withheld`]).
 ///
 /// Answers the destination and how the post ended there, or `None` when
 /// nothing could be attempted anywhere.
@@ -673,6 +676,10 @@ pub(crate) async fn post_to_one(
     prompt: &(dyn Fn(&str) -> Option<String> + Sync),
     intent: PostIntent<'_>,
 ) -> Option<(PostSurface, PostEnd)> {
+    if destination.withheld() {
+        debug!(user_id = %athlete.user_id, purpose = intent.purpose.as_str(), "Platform post withheld: the account owes the Terms; no turn ran");
+        return None;
+    }
     let held_off = destination.held_off_a_dm();
     if let Some(dm) = destination.into_dm(athlete.tenant_id, intent.purpose.as_str()) {
         let surface = PostSurface::Channel(dm.channel_type);
@@ -710,8 +717,25 @@ pub(crate) struct Said<'a> {
 ///
 /// `text` gives the message for a locale, or `None` when the catalogue has
 /// no words for it there. Answers where the message was stored, or `None`
-/// when nothing could be said anywhere.
+/// when nothing could be said anywhere, a withheld destination included.
 pub(crate) async fn say_to_one(
+    resources: &ServerContext,
+    resolver: &dyn AdapterResolver,
+    athlete: PostAthlete,
+    destination: Destination,
+    text: &(dyn Fn(&str) -> Option<String> + Sync),
+    said: Said<'_>,
+) -> Option<PostSurface> {
+    if destination.withheld() {
+        debug!(user_id = %athlete.user_id, purpose = said.purpose.as_str(), "Platform message withheld: the account owes the Terms; nothing said");
+        return None;
+    }
+    say_where_reachable(resources, resolver, athlete, destination, text, said).await
+}
+
+/// [`say_to_one`] for a destination that is not withheld: its open DM, or
+/// the athlete's in-app thread.
+async fn say_where_reachable(
     resources: &ServerContext,
     resolver: &dyn AdapterResolver,
     athlete: PostAthlete,

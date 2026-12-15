@@ -12,12 +12,14 @@
 //! - **the group's human coach** (`coaching_groups.coach_user_id`) reads a
 //!   member only through the coaching gates,
 //!   [`coached_athlete_access`]: the coach rule (coach access and the
-//!   attachment), a live membership, the member's `coach_sharing_consent`
-//!   and one home tenant. Every coach read asks those gates, so no second
-//!   rule here can drift from them (carnet#1425).
+//!   attachment), a live membership, the member's `coach_sharing_consent`,
+//!   their acceptance of the Terms in force and one home tenant. Every coach
+//!   read asks those gates, so no second rule here can drift from them
+//!   (carnet#1425).
 //! - **any other member** reads a live peer whose `peer_sharing_consent` is
 //!   on, and only while the group's `peer_data_sharing` switch is on
-//!   ([`peer_read_allowed`]).
+//!   ([`peer_read_allowed`]), and who does not owe the Terms
+//!   ([`LegalGate::holds`], carnet#1081).
 //!
 //! ## A stored row's reads: the one rule
 //!
@@ -38,16 +40,19 @@
 //!   reader holds a place in the read's group — a live member, or its coach
 //!   now — and the member shares with that group now ([`peer_read_allowed`]).
 //!   A later joiner and a replacement coach read room history this way
-//!   (call 18).
+//!   (call 18). No one, coach or peer, reads a member who owes the Terms
+//!   this way ([`LegalGate::holds`], carnet#1081); the read fails closed on
+//!   an unreadable acceptance.
 //! - **Through a coach's view** ([`ReadWay::Coach`]): the reader is the coach
 //!   who read it, still passing [`coached_athlete_access`] for the member in
 //!   that group (coach access, the attachment, a live membership, coach
-//!   consent, one home tenant: design Z4), and the member's consent for what
-//!   was read: `wellness_read` for wellness; that and a standing
-//!   `sensitive_t2_read` and their AI consent to T2 records for T2; their AI
-//!   consent to T3 records for T3. A coach read stays the coach's unless the
-//!   member's peer sharing covers it (call 19), and a coach who left the seat
-//!   or lost access no longer reads through it (call 11).
+//!   consent, the member's acceptance of the Terms, one home tenant: design
+//!   Z4), and the member's consent for what was read: `wellness_read` for
+//!   wellness; that and a standing `sensitive_t2_read` and their AI consent
+//!   to T2 records for T2; their AI consent to T3 records for T3. A coach
+//!   read stays the coach's unless the member's peer sharing covers it (call
+//!   19), and a coach who left the seat or lost access no longer reads
+//!   through it (call 11).
 //!
 //! A row written before carried reads existed names one member in its
 //! `about_user_id`, read by the per-member rule ([`readable_members`]); nothing in it
@@ -60,6 +65,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use dravr_tronc::dates::Timestamp;
+use pierre_auth::user_status::LegalGate;
 use pierre_core::constants::oauth_providers::{SENSITIVE_T2, SENSITIVE_T3};
 use pierre_core::errors::AppResult;
 use pierre_core::models::carried_read::{
@@ -93,6 +99,54 @@ enum GroupReader {
 #[must_use]
 pub const fn peer_read_allowed(peer_data_sharing: bool, member: &GroupMember) -> bool {
     member.left_at.is_none() && peer_data_sharing && member.peer_sharing_consent
+}
+
+/// Whether a peer reads `membership`'s member now.
+///
+/// That is [`peer_read_allowed`], and the member does not owe the Terms
+/// (carnet#1081). An unreadable acceptance is an error, so the caller serves
+/// nothing.
+///
+/// # Errors
+///
+/// Returns the repository error from the acceptance lookup.
+pub async fn peer_reads(
+    repos: &RepositoryRegistry,
+    peer_data_sharing: bool,
+    membership: Option<&GroupMember>,
+) -> AppResult<bool> {
+    let Some(membership) = membership else {
+        return Ok(false);
+    };
+    if !peer_read_allowed(peer_data_sharing, membership) {
+        return Ok(false);
+    }
+    Ok(!LegalGate::new(repos.legal_acceptances.clone())
+        .holds(membership.user_id)
+        .await?)
+}
+
+/// Of `members`, those a peer may be shown the data of.
+///
+/// Every member but one who owes the Terms (carnet#1081). Their presence is
+/// not withheld, only their data, as from their coach. An unreadable
+/// acceptance is an error, so the caller shows no one.
+///
+/// # Errors
+///
+/// Returns the repository error from an acceptance lookup.
+pub async fn unheld(
+    repos: &RepositoryRegistry,
+    members: Vec<GroupMember>,
+) -> AppResult<Vec<GroupMember>> {
+    let gate = LegalGate::new(repos.legal_acceptances.clone());
+    let mut shown = Vec::with_capacity(members.len());
+    for member in members {
+        if !gate.holds(member.user_id).await? {
+            shown.push(member);
+        }
+    }
+    Ok(shown)
 }
 
 /// A group the reader reads members of, with their standing in it.
@@ -179,13 +233,13 @@ pub async fn readable_members(
                 GroupReader::Coach => coached_athlete_access(repos, reader, member, group.id)
                     .await?
                     .is_ok(),
-                GroupReader::Peer => repos
-                    .groups
-                    .get_member(&group.id.to_string(), member)
-                    .await?
-                    .is_some_and(|membership| {
-                        peer_read_allowed(group.peer_data_sharing, &membership)
-                    }),
+                GroupReader::Peer => {
+                    let membership = repos
+                        .groups
+                        .get_member(&group.id.to_string(), member)
+                        .await?;
+                    peer_reads(repos, group.peer_data_sharing, membership.as_ref()).await?
+                }
             };
             if readable_here {
                 readable.push(member);
@@ -229,12 +283,15 @@ pub async fn legacy_read(
                 .await?
                 .is_ok()
                 .then(|| CarriedRead::coach(member, group.id, reader)),
-            GroupReader::Peer => repos
-                .groups
-                .get_member(&group.id.to_string(), member)
-                .await?
-                .is_some_and(|membership| peer_read_allowed(group.peer_data_sharing, &membership))
-                .then(|| CarriedRead::peer(member, Some(group.id))),
+            GroupReader::Peer => {
+                let membership = repos
+                    .groups
+                    .get_member(&group.id.to_string(), member)
+                    .await?;
+                peer_reads(repos, group.peer_data_sharing, membership.as_ref())
+                    .await?
+                    .then(|| CarriedRead::peer(member, Some(group.id)))
+            }
         };
         if read.is_some() {
             return Ok(read);
@@ -348,6 +405,8 @@ struct KeyDecider<'repos> {
     /// Members' AI consents to sensitive records, by member, each read in
     /// their home tenant.
     withheld: HashMap<Uuid, BTreeSet<String>>,
+    /// Whether each member owes the Terms, by member ([`LegalGate::holds`]).
+    owes_terms: HashMap<Uuid, bool>,
 }
 
 impl<'repos> KeyDecider<'repos> {
@@ -359,6 +418,7 @@ impl<'repos> KeyDecider<'repos> {
             memberships: HashMap::new(),
             coached: HashMap::new(),
             withheld: HashMap::new(),
+            owes_terms: HashMap::new(),
         }
     }
 
@@ -454,7 +514,7 @@ impl<'repos> KeyDecider<'repos> {
     }
 
     /// Whether `member` shares with `group`'s room now: live, peer consent
-    /// on, the group's peer switch on.
+    /// on, the group's peer switch on, and not owing the Terms.
     async fn shares_with(&mut self, group: Uuid, member: Uuid) -> AppResult<bool> {
         let switch = match self.reader {
             Reader::Room {
@@ -478,10 +538,25 @@ impl<'repos> KeyDecider<'repos> {
         if !switch {
             return Ok(false);
         }
-        Ok(self
+        let shares = self
             .membership(group, member)
             .await?
-            .is_some_and(|membership| peer_read_allowed(true, &membership)))
+            .is_some_and(|membership| peer_read_allowed(true, &membership));
+        Ok(shares && !self.owes_terms(member).await?)
+    }
+
+    /// Whether `member` owes the Terms, so no one reads their data through
+    /// the room's peer view (carnet#1081). An unreadable acceptance is an
+    /// error, so the caller serves nothing.
+    async fn owes_terms(&mut self, member: Uuid) -> AppResult<bool> {
+        if let Some(&held) = self.owes_terms.get(&member) {
+            return Ok(held);
+        }
+        let held = LegalGate::new(self.repos.legal_acceptances.clone())
+            .holds(member)
+            .await?;
+        self.owes_terms.insert(member, held);
+        Ok(held)
     }
 
     async fn membership(&mut self, group: Uuid, member: Uuid) -> AppResult<Option<GroupMember>> {

@@ -76,13 +76,14 @@ use pierre_providers::backend_resolver;
 use pierre_providers::registry::global_registry;
 use pierre_services::athlete_clock::athlete_zone;
 use pierre_services::channel_adapters::ChannelAdapterFactory;
+use pierre_services::legal_acceptance::send_held;
 use pierre_services::locale::{resolve_channel_locale, resolve_user_locale};
 use pierre_services::personal_thread::athlete_last_wrote_in_app;
 use pierre_tool_runtime::runtime::{
     BackfillCompletion, BackfillNotifier, DetailWalkCompletion, HistoryWalkCompletion, ReauthRetry,
 };
 use serde_json::Value;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 #[cfg(feature = "client-notifications")]
@@ -588,6 +589,12 @@ impl BackfillNotifier for ServerBackfillNotifier {
             asked_message_id,
             provider_unavailable,
         } = completion;
+        // Nothing reaches an account refused for the Terms it owes
+        // (carnet#1081): no claim, no re-ask, no list.
+        if send_held(&self.repos, user_id).await {
+            debug!(user_id = %user_id, purpose = PURPOSE_BACKFILL_COMPLETE, "Backfill push withheld: the account owes the Terms");
+            return;
+        }
         let Some(destination) = self
             .resolve_destination(user_id, tenant_id, pierre_conversation_id)
             .await
@@ -808,10 +815,19 @@ impl BackfillNotifier for ServerBackfillNotifier {
     }
 
     async fn push_history_walk_complete(&self, completion: HistoryWalkCompletion<'_>) {
+        // An account refused for the Terms is posted nothing (carnet#1081).
+        if send_held(&self.repos, completion.user_id).await {
+            debug!(user_id = %completion.user_id, "History walk post withheld: the account owes the Terms");
+            return;
+        }
         self.post_history_walk_complete(completion).await;
     }
 
     async fn push_detail_walk_complete(&self, completion: DetailWalkCompletion<'_>) {
+        if send_held(&self.repos, completion.user_id).await {
+            debug!(user_id = %completion.user_id, "Detail walk post withheld: the account owes the Terms");
+            return;
+        }
         self.post_detail_walk_complete(completion).await;
     }
 
@@ -957,6 +973,12 @@ impl BackfillNotifier for ServerBackfillNotifier {
         provider: &str,
         retry: ReauthRetry,
     ) -> usize {
+        // An account refused for the Terms is told nothing in its chats
+        // (carnet#1081): the reconnect waits until it accepts.
+        if send_held(&self.repos, user_id).await {
+            debug!(user_id = %user_id, provider = %provider, "provider-reauth chat nudge held: the account owes the Terms");
+            return 0;
+        }
         // One chat, the one a notification's relay takes (carnet#1948): the
         // first open DM, the one the athlete last wrote from. A DM whose window
         // closed is held only when no chat is open, as a routine's post

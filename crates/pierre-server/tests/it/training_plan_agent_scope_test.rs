@@ -49,6 +49,7 @@ use pierre_database::repositories::{
 };
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_memory::training_plans::{GoalRace, RacePriority, TrainingPlan};
+use pierre_test_support::account::accept_current_terms;
 use pierre_test_support::delegation::grant_coach_access;
 use pierre_tool_runtime::context::{CONVERSATION_ID, TURN_DIRECT_MESSAGE};
 use pierre_tool_runtime::implementations::training_plan_drafts::PublishTrainingPlanTool;
@@ -79,6 +80,9 @@ async fn seed_user(resources: &ServerContext, label: &str, display_name: Option<
     user.user_status = UserStatus::Active;
     let user_id = user.id;
     resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user_id)
+        .await
+        .unwrap();
     user_id
 }
 

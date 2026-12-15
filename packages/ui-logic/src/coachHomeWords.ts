@@ -115,12 +115,13 @@ export function sourceChipWords(t: Translate, language: string, chip: SourceChip
 }
 
 /**
- * What a non-sharer's status line says: no source, stopped sharing on a date,
- * or never shared. Status only. The server raises no reason for an athlete who
- * never shared, and dates every revoke it raises, so the row's own
- * `sharing_stopped_at` decides.
+ * What a non-sharer's status line says: not yet agreed to the Terms, no
+ * source, stopped sharing on a date, or never shared. Status only. The server
+ * raises no reason for an athlete who never shared, and dates every revoke it
+ * raises, so the row's own `sharing_stopped_at` decides.
  */
 export function nonSharerStatusWords(t: Translate, language: string, athlete: CoachRosterAthlete): string {
+  if (athlete.status === 'terms_pending') return t('coachHome.roster.noShareTermsPending');
   if (athlete.status === 'no_source') return t('coachHome.roster.noShareNoSource');
   if (athlete.sharing_stopped_at !== undefined) {
     return t('coachHome.roster.noShareRevoked', { date: civilShortDate(athlete.sharing_stopped_at.slice(0, 10), language) });

@@ -24,8 +24,12 @@
 //! `pierre_notifications::NotificationService` consults, so a trigger that
 //! names its room — the check-in, the coach digest, the athlete notices that
 //! follow (carnet#1856, carnet#1858) — reaches the person's door without
-//! deciding it itself. When the native app registers its devices
-//! (carnet#1857), the app door is those devices: nothing here changes.
+//! deciding it itself. An account refused for the Terms it owes is not told
+//! in its linked chats (carnet#1081), and its phone is not pushed either
+//! (`SessionFamilies::account_open`); the row the app lists is still stored,
+//! so it is there once the Terms are accepted. When the native app registers
+//! its devices (carnet#1857), the app door is those devices: nothing here
+//! changes.
 
 use std::fmt;
 #[cfg(not(feature = "client-messaging"))]
@@ -43,10 +47,11 @@ use pierre_core::models::{
 };
 use pierre_database::RepositoryRegistry;
 use pierre_notifications::{DoorGate, TenantId as CommTenantId};
-use tracing::warn;
+use tracing::{debug, warn};
 use uuid::Uuid;
 
 use crate::athlete_clock;
+use crate::legal_acceptance::send_held;
 #[cfg(feature = "client-messaging")]
 use crate::messaging_broadcast;
 
@@ -362,6 +367,12 @@ impl DoorResolver {
 impl DoorGate for DoorResolver {
     /// An unreadable door answers both doors: a notification is never lost to
     /// a failed read, at worst it is heard twice.
+    ///
+    /// An account refused for the Terms it owes (carnet#1081) is not told in
+    /// its linked chats: the chat door is shut. Its phone is not pushed
+    /// either, by the push's own account check, so the app door stays what
+    /// the door decides. An unreadable acceptance shuts nothing
+    /// ([`send_held`] fails open).
     async fn reach(
         &self,
         user_id: Uuid,
@@ -370,7 +381,7 @@ impl DoorGate for DoorResolver {
         topic: DoorTopic,
     ) -> DoorReach {
         let tenant = TenantId::from_uuid(tenant_id.as_uuid());
-        match self
+        let reach = match self
             .reach_at(user_id, tenant, room, topic, Timestamp::now())
             .await
         {
@@ -382,7 +393,15 @@ impl DoorGate for DoorResolver {
                     chat: true,
                 }
             }
+        };
+        if reach.chat && send_held(&self.repos, user_id).await {
+            debug!(user_id = %user_id, room = %room.key(), "notification door: the account owes the Terms; its chats are not told");
+            return DoorReach {
+                app: reach.app,
+                chat: false,
+            };
         }
+        reach
     }
 }
 

@@ -22,6 +22,7 @@ use pierre_core::models::groups::{
 use pierre_core::models::{ArtefactKind, PackageArtefact, Tenant, TenantId, User, UserStatus};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_mcp_server::tools::registry_builtin::register_builtin_tools;
+use pierre_test_support::account::accept_current_terms;
 use pierre_test_support::delegation::grant_coach_access;
 use pierre_tool_runtime::protocols::{UniversalRequest, UniversalToolExecutor};
 use pierre_tool_runtime::registry::ToolRegistry;
@@ -800,6 +801,7 @@ async fn seed_named_user(
     user.user_status = UserStatus::Active;
     let user_id = user.id;
     repos.users.create(&user).await?;
+    accept_current_terms(repos, user_id).await?;
     let tenant_id = TenantId::generate();
     let now = Timestamp::now();
     repos

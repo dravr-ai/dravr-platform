@@ -106,11 +106,15 @@ async fn unattempted(landed: CoachLanding<'_>) -> CustomRun {
 impl Firing<'_> {
     /// Fire the routine about the athlete whose activity landed.
     ///
+    /// Nothing runs while the coach owes the Terms ([`Firing::destination`]).
     /// The coach's thread about them is found first, since it touches only
     /// what is the coach's. The read then goes on the athlete's record, and
     /// only a read that was recorded is made: so the record is written when
     /// a turn runs and at no other time.
     async fn about_landed(&self, landed: CoachLanding<'_>) -> CustomRun {
+        let Some(destination) = self.destination().await else {
+            return unattempted(landed).await;
+        };
         let access = landed.access;
         let Some(thread) = self.thread_about(access).await else {
             return unattempted(landed).await;
@@ -125,7 +129,9 @@ impl Firing<'_> {
                 .format_with(landed.session.start, &LOCAL_MINUTE),
             sport: landed.session.sport.display_name(),
         };
-        let outcome = self.post_about(access, &thread, Some(&workout)).await;
+        let outcome = self
+            .post_about(access, &thread, destination, Some(&workout))
+            .await;
         let stored = outcome.is_some_and(|(_, end)| end.stored());
         self.leave_thread(access, &thread, stored).await;
         if outcome.is_none() {
