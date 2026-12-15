@@ -1334,7 +1334,8 @@
       "replyWithheld": "Esta respuesta usa datos que solo las apps de Dravr pueden mostrar.",
       "hidden": "Mientras no se comparta, aquí no se muestra ni se deduce nada de su entrenamiento.",
       "hiddenNever": "Nunca ha compartido sus datos contigo: aquí no se muestra ni se deduce nada de su entrenamiento.",
-      "hiddenNoSource": "No ha conectado ninguna fuente de datos: no hay entrenamiento suyo que mostrar aquí."
+      "hiddenNoSource": "No ha conectado ninguna fuente de datos: no hay entrenamiento suyo que mostrar aquí.",
+      "hiddenTermsPending": "Todavía no ha aceptado los Términos y la Política de privacidad de Dravr: hasta que lo haga, aquí no se muestra ni se deduce nada de su entrenamiento."
     },
     "action": {
       "correctReply": "Corregir la respuesta",
@@ -1467,7 +1468,8 @@
       "noShareRevokedUnknown": "Dejó de compartir: no se muestra ni se deduce nada.",
       "noShareNever": "Todavía no ha aceptado compartir contigo.",
       "noShareNoSource": "No ha conectado ninguna fuente de datos.",
-      "footnote": "Cada forma se lee en la escala del atleta, de la fatiga profunda a muy fresco; no se calcula ningún promedio del equipo."
+      "footnote": "Cada forma se lee en la escala del atleta, de la fatiga profunda a muy fresco; no se calcula ningún promedio del equipo.",
+      "noShareTermsPending": "Todavía no ha aceptado los Términos de Dravr — no se muestra ni se deduce nada."
     },
     "season": {
       "a_race_ahead": "Carrera A por delante",
@@ -1863,7 +1865,8 @@
       "athlete_not_sharing": "{0} ha dejado de compartir sus datos contigo, así que su plan no se muestra. Puede volver a compartirlos con `/group consent coach yes`.",
       "athlete_several_tenants": "{0} pertenece a varios espacios de trabajo, así que su plan no se puede mostrar de forma fiable.",
       "athlete_plans_disabled": "Los planes de entrenamiento están desactivados en el espacio de trabajo de {0}.",
-      "session_notes": "{0} ({1})"
+      "session_notes": "{0} ({1})",
+      "athlete_owes_terms": "{0} todavía no ha aceptado los Términos y la Política de privacidad de Dravr, así que su plan no se muestra hasta que lo haga."
     },
     "plan-share": {
       "description": "Publicar tu plan de entrenamiento en la sala donde lo escribes — cuenta atrás hacia el objetivo más hoy y mañana, la semana completa, o solo hoy"

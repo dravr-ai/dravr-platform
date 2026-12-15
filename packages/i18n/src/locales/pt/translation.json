@@ -1334,7 +1334,8 @@
       "replyWithheld": "Esta resposta usa dados que só os apps da Dravr podem exibir.",
       "hidden": "Enquanto o compartilhamento estiver desligado, nada do treino é exibido nem deduzido aqui.",
       "hiddenNever": "Nunca compartilhou os dados com você: nada do treino é exibido nem deduzido aqui.",
-      "hiddenNoSource": "Não conectou nenhuma fonte de dados: não há treino para mostrar aqui."
+      "hiddenNoSource": "Não conectou nenhuma fonte de dados: não há treino para mostrar aqui.",
+      "hiddenTermsPending": "Ainda não aceitou os Termos e a Política de Privacidade do Dravr: até lá, nada do treino é exibido nem deduzido aqui."
     },
     "action": {
       "correctReply": "Corrigir a resposta",
@@ -1467,7 +1468,8 @@
       "noShareRevokedUnknown": "Parou de compartilhar — nada é exibido nem deduzido.",
       "noShareNever": "Ainda não aceitou compartilhar com você.",
       "noShareNoSource": "Não conectou nenhuma fonte de dados.",
-      "footnote": "Cada forma é lida na escala do atleta, da fadiga profunda a muito descansado; nenhuma média da equipe é calculada."
+      "footnote": "Cada forma é lida na escala do atleta, da fadiga profunda a muito descansado; nenhuma média da equipe é calculada.",
+      "noShareTermsPending": "Ainda não aceitou os Termos do Dravr — nada é exibido nem deduzido."
     },
     "season": {
       "a_race_ahead": "Prova A pela frente",
@@ -1863,7 +1865,8 @@
       "athlete_not_sharing": "{0} deixou de partilhar os dados contigo, por isso o plano não é mostrado. Pode voltar a partilhá-los com `/group consent coach yes`.",
       "athlete_several_tenants": "{0} pertence a vários espaços de trabalho, por isso o plano não pode ser mostrado de forma fiável.",
       "athlete_plans_disabled": "Os planos de treino estão desativados no espaço de trabalho de {0}.",
-      "session_notes": "{0} ({1})"
+      "session_notes": "{0} ({1})",
+      "athlete_owes_terms": "{0} ainda não aceitou os Termos e a Política de Privacidade do Dravr, por isso o plano não é mostrado até que o faça."
     },
     "plan-share": {
       "description": "Publicar o teu plano de treino na sala onde o escreves — contagem decrescente para o objetivo mais hoje e amanhã, a semana completa, ou só hoje"

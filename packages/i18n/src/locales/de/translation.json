@@ -1334,7 +1334,8 @@
       "replyWithheld": "Diese Antwort beruht auf Daten, die nur Dravrs eigene Apps anzeigen dürfen.",
       "hidden": "Solange die Freigabe aus ist, wird hier nichts aus dem Training angezeigt oder abgeleitet.",
       "hiddenNever": "Hat die Daten nie mit dir geteilt: Hier wird nichts aus dem Training angezeigt oder abgeleitet.",
-      "hiddenNoSource": "Hat keine Datenquelle verbunden: Hier gibt es kein Training zum Anzeigen."
+      "hiddenNoSource": "Hat keine Datenquelle verbunden: Hier gibt es kein Training zum Anzeigen.",
+      "hiddenTermsPending": "Hat den Nutzungsbedingungen und der Datenschutzerklärung von Dravr noch nicht zugestimmt: Bis dahin wird hier nichts aus dem Training angezeigt oder abgeleitet."
     },
     "action": {
       "correctReply": "Antwort korrigieren",
@@ -1467,7 +1468,8 @@
       "noShareRevokedUnknown": "Hat die Freigabe beendet – nichts wird angezeigt oder abgeleitet.",
       "noShareNever": "Hat das Teilen mit dir noch nicht akzeptiert.",
       "noShareNoSource": "Hat keine Datenquelle verbunden.",
-      "footnote": "Jede Form wird auf der Skala des Athleten gelesen, von tiefer Ermüdung bis sehr frisch; ein Teamdurchschnitt wird nicht berechnet."
+      "footnote": "Jede Form wird auf der Skala des Athleten gelesen, von tiefer Ermüdung bis sehr frisch; ein Teamdurchschnitt wird nicht berechnet.",
+      "noShareTermsPending": "Hat den Nutzungsbedingungen von Dravr noch nicht zugestimmt — nichts wird angezeigt oder abgeleitet."
     },
     "season": {
       "a_race_ahead": "A-Rennen steht an",
@@ -1863,7 +1865,8 @@
       "athlete_not_sharing": "{0} teilt keine Daten mehr mit dir, daher wird der Plan nicht angezeigt. Mit `/group consent coach yes` lässt sich das Teilen wieder einschalten.",
       "athlete_several_tenants": "{0} gehört zu mehreren Arbeitsbereichen, daher kann der Plan nicht zuverlässig angezeigt werden.",
       "athlete_plans_disabled": "Trainingspläne sind im Arbeitsbereich von {0} ausgeschaltet.",
-      "session_notes": "{0} ({1})"
+      "session_notes": "{0} ({1})",
+      "athlete_owes_terms": "{0} hat den Nutzungsbedingungen und der Datenschutzerklärung von Dravr noch nicht zugestimmt, daher wird der Plan erst danach angezeigt."
     },
     "plan-share": {
       "description": "Deinen Trainingsplan in den Raum posten, in dem du tippst — Countdown zum Ziel plus heute und morgen, die ganze Woche oder nur heute"

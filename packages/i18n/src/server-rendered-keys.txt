@@ -236,6 +236,7 @@ commands.plan.athlete_empty
 commands.plan.athlete_header
 commands.plan.athlete_no_match
 commands.plan.athlete_not_sharing
+commands.plan.athlete_owes_terms
 commands.plan.athlete_plans_disabled
 commands.plan.athlete_several_tenants
 commands.plan.day_line

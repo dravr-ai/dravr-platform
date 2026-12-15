@@ -1334,7 +1334,8 @@
       "replyWithheld": "This reply draws on data only Dravr’s own apps can show.",
       "hidden": "As long as sharing is off, nothing about their training is shown or inferred here.",
       "hiddenNever": "They have never shared their data with you: nothing about their training is shown or inferred here.",
-      "hiddenNoSource": "They haven’t connected any data source: there is no training of theirs to show here."
+      "hiddenNoSource": "They haven’t connected any data source: there is no training of theirs to show here.",
+      "hiddenTermsPending": "They haven’t agreed to Dravr’s Terms and Privacy Policy yet: nothing about their training is shown or inferred here until they do."
     },
     "action": {
       "correctReply": "Correct the reply",
@@ -1467,7 +1468,8 @@
       "noShareRevokedUnknown": "Stopped sharing — nothing is shown or inferred.",
       "noShareNever": "Hasn’t accepted sharing with you yet.",
       "noShareNoSource": "Hasn’t connected any data source.",
-      "footnote": "Each form is read on the athlete’s own scale, from deep fatigue to very fresh; no team average is computed."
+      "footnote": "Each form is read on the athlete’s own scale, from deep fatigue to very fresh; no team average is computed.",
+      "noShareTermsPending": "Hasn’t agreed to Dravr’s Terms yet — nothing is shown or inferred."
     },
     "season": {
       "a_race_ahead": "A race ahead",
@@ -1863,7 +1865,8 @@
       "athlete_not_sharing": "{0} stopped sharing their data with you, so their plan isn't shown. They can share it again with `/group consent coach yes`.",
       "athlete_several_tenants": "{0} belongs to several workspaces, so their plan can't be shown reliably.",
       "athlete_plans_disabled": "Training plans are turned off in {0}'s workspace.",
-      "session_notes": "{0} ({1})"
+      "session_notes": "{0} ({1})",
+      "athlete_owes_terms": "{0} hasn't agreed to Dravr's Terms and Privacy Policy yet, so their plan isn't shown until they do."
     },
     "plan-share": {
       "description": "Post your training plan into the room you type it in — goal countdown plus today and tomorrow, the full week, or today alone"
