@@ -103,6 +103,7 @@
     "run_prefix": "CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_BUILD_WARNINGS=deny",
     "default_command": "scripts/ci/remote-compile-gate.sh",
     "default_label": "compile-gate",
+    "follow_main": true,
     "patch_command": ".build/validation/remote-verdict.sh patch",
     "sent_command": ".build/validation/remote-verdict.sh sent",
     "fallback": "push a feature/* or claude/* branch and read CI (scripts/ci/ci-verdict.sh <sha>)",
