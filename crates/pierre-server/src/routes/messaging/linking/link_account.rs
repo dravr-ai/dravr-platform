@@ -12,7 +12,7 @@ use pierre_auth::password::verify_password;
 use pierre_core::constants::error_messages;
 use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::models::{
-    LegalAcceptanceInput, LegalAcceptanceSource, LegalAcceptanceSurface, UserStatus,
+    AccountOrigin, LegalAcceptanceInput, LegalAcceptanceSource, LegalAcceptanceSurface, UserStatus,
 };
 use pierre_database::backends::UserRepository;
 use pierre_routes_auth::meter_sign_up;
@@ -203,7 +203,7 @@ async fn register_user(
 /// when it cannot be recorded: the box left unticked, or a page that showed
 /// versions no longer current.
 fn ticked_legal_box(form: &ChannelLinkAuthForm) -> Result<LegalAcceptanceInput, String> {
-    if form.legal_accept.as_deref() != Some("yes") {
+    if !legal_box_ticked(form) {
         return Err(LEGAL_BOX_REQUIRED.to_owned());
     }
     // The versions the page showed, in its one language: a page rendered
@@ -220,17 +220,25 @@ fn ticked_legal_box(form: &ChannelLinkAuthForm) -> Result<LegalAcceptanceInput, 
     Ok(legal)
 }
 
+/// Whether the form's legal box was ticked.
+fn legal_box_ticked(form: &ChannelLinkAuthForm) -> bool {
+    form.legal_accept.as_deref() == Some("yes")
+}
+
 /// Record the acceptance a signed-in account owes from the link page's box,
 /// before its link is made (carnet#1081), or the words the page shows when it
 /// cannot.
 ///
-/// Asked only of an active account that owes one: a link made without it
-/// would carry a chat whose every turn is refused for the Terms. An account
-/// that owes nothing signs in as before, the box ticked or not, and nothing
-/// is recorded. A pending or suspended account is linked and told its status
-/// as before, never asked here: its chat answers its status first, as every
-/// admission reads it before the Terms, and the Terms card follows once it
-/// is served.
+/// Required only of an active account that owes one and was created since
+/// the gate: a link made without it would carry a chat whose every turn is
+/// refused for the Terms. An account that existed before the gate
+/// ([`AccountOrigin::Existing`]) is never refused, so the box only asks it:
+/// ticked, the acceptance is recorded; left unticked, it signs in and
+/// nothing is recorded. An account that owes nothing signs in as before, the
+/// box ticked or not, and nothing is recorded. A pending or suspended
+/// account is linked and told its status as before, never asked here: its
+/// chat answers its status first, as every admission reads it before the
+/// Terms, and the Terms card follows once it is served.
 ///
 /// The acceptance is recorded as a sign-up on this page records it: from
 /// `link_page`, in `messaging`.
@@ -253,6 +261,12 @@ pub(super) async fn accept_owed_terms(
             SIGN_IN_FAULT.to_owned()
         })?;
     if !owed.outstanding {
+        return Ok(());
+    }
+    // An account that existed before the gate is asked by the box, never
+    // held by it (ChefFamille, 2026-12-14): left unticked, it signs in and
+    // nothing is recorded.
+    if owed.origin == AccountOrigin::Existing && !legal_box_ticked(form) {
         return Ok(());
     }
     let legal = ticked_legal_box(form)?;

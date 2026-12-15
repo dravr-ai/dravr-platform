@@ -66,7 +66,7 @@ async fn seed_tenant_with_owner(resources: &ServerContext) -> (Uuid, TenantId) {
 }
 
 /// Create a webhook-initiated link state (no `user_id`) and return the code
-async fn create_channel_initiated_link_state(
+pub(crate) async fn create_channel_initiated_link_state(
     db: &dyn MessagingRepository,
     tenant_id: TenantId,
     channel_type: &str,

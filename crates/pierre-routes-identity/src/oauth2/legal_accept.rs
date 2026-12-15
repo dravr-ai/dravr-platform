@@ -1,4 +1,4 @@
-// ABOUTME: The hosted accept page of the OAuth sign-in: an account that owes the terms, privacy and 16+ acceptance meets it before any code
+// ABOUTME: The hosted accept page of the OAuth sign-in: an account created since the gate that owes the terms, privacy and 16+ acceptance meets it before any code
 // ABOUTME: Its own page and form, so the consent screen's text and version are untouched; the form proves its synchronizer token (carnet#1081)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -13,7 +13,10 @@
 //! is shown this page instead,
 //! whichever client asked: Dravr's own apps included. The iOS app and every
 //! MCP client sign in through here, so it is where an account they create
-//! (or one whose acceptance is out of date) accepts.
+//! (or one whose acceptance is out of date) accepts. An account that existed
+//! before the gate ([`AccountOrigin::Existing`]) is never held here: it goes
+//! on to the code or the consent screen while it owes (`ChefFamille`,
+//! 2026-12-14).
 //!
 //! The form posts to `/oauth2/legal-accept` with the authorization request's
 //! fields and a synchronizer token bound to the signed-in account, as the
@@ -45,7 +48,7 @@ use pierre_contremaitre::hosted_strings::{
 };
 use pierre_core::html::{escape_html_attribute, with_hosted_page_css};
 use pierre_core::models::{
-    LegalAcceptanceInput, LegalAcceptanceSource, LegalAcceptanceSurface, LegalStatus,
+    AccountOrigin, LegalAcceptanceInput, LegalAcceptanceSource, LegalAcceptanceSurface, LegalStatus,
 };
 use pierre_services::legal_acceptance::record_legal_acceptance;
 use tracing::{error, info, warn};
@@ -75,8 +78,10 @@ fn legal_surface(client_id: &str) -> LegalAcceptanceSurface {
 
 impl OAuth2Routes {
     /// The accept page, when `user_id` owes an acceptance; `None` when the
-    /// authorization may proceed. An acceptance that cannot be read refuses
-    /// the request rather than let a code out unchecked.
+    /// authorization may proceed. An account that existed before the gate
+    /// proceeds while it owes one: it is asked, never held (`ChefFamille`,
+    /// 2026-12-14). An acceptance that cannot be read refuses the request
+    /// rather than let a code out unchecked.
     pub(super) async fn legal_interstitial(
         context: &OAuth2Context,
         request: &AuthorizeRequest,
@@ -85,7 +90,9 @@ impl OAuth2Routes {
     ) -> Option<Response> {
         let repos = context.database.repositories();
         let status = match repos.legal_acceptances.legal_status(user_id).await {
-            Ok(status) if !status.outstanding => return None,
+            Ok(status) if !status.outstanding || status.origin == AccountOrigin::Existing => {
+                return None
+            }
             Ok(status) => status,
             Err(e) => {
                 error!(%user_id, "OAuth authorization could not read the legal acceptance: {e}");

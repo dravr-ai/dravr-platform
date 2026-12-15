@@ -12,8 +12,8 @@ use uuid::Uuid;
 use crate::database::Database;
 use crate::repositories::legal_acceptance::{
     acceptance_from_row, impl_legal_acceptance_repository, legal_acceptance_error,
-    LegalAcceptanceRepository, GET_LEGAL_ACCEPTANCE_SQL, INSERT_LEGAL_ACCEPTANCE_EVENT_SQL,
-    UPSERT_LEGAL_ACCEPTANCE_SQL,
+    standing_from_row, LegalAcceptanceRepository, LegalStanding, GET_LEGAL_ACCEPTANCE_SQL,
+    GET_LEGAL_STANDING_SQL, INSERT_LEGAL_ACCEPTANCE_EVENT_SQL, UPSERT_LEGAL_ACCEPTANCE_SQL,
 };
 use crate::repositories::uuid_columns::TextUuid;
 

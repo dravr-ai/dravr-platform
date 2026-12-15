@@ -102,6 +102,30 @@ pub(crate) async fn receipts(resources: &ServerContext, user_id: Uuid) -> Vec<Re
     }
 }
 
+const STANDING_ROWS_SQL: &str =
+    "SELECT COUNT(*) AS n FROM legal_acceptances WHERE CAST(user_id AS TEXT) = $1";
+
+/// How many standing rows `user_id` has, read straight from the table: a
+/// missing account reads as owing whatever the table still holds.
+async fn standing_rows(resources: &ServerContext, user_id: Uuid) -> i64 {
+    use sqlx::Row;
+    macro_rules! count {
+        ($pool:expr) => {
+            sqlx::query(STANDING_ROWS_SQL)
+                .bind(user_id.to_string())
+                .fetch_one($pool)
+                .await
+                .unwrap()
+                .get::<i64, _>("n")
+        };
+    }
+    match resources.agent.database.backend() {
+        DatabaseBackend::SQLite(db) => count!(db.pool()),
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(db) => count!(db.pool()),
+    }
+}
+
 /// A receipt of the current versions from `source` in `surface`.
 pub(crate) fn current_receipt(
     source: LegalAcceptanceSource,
@@ -229,9 +253,10 @@ async fn a_web_sign_up_records_the_standing_row_and_its_receipt() {
         .common
         .repos
         .legal_acceptances
-        .get_legal_acceptance(user.id)
+        .get_legal_standing(user.id)
         .await
         .unwrap()
+        .accepted
         .expect("bug: the sign-up's acceptance must be stored");
     assert!(
         LegalRequirement::CURRENT.is_met_by(&standing),
@@ -432,12 +457,12 @@ const STATE: &str = "legal-accept-state";
 const VERIFIER: &str = "legal-accept-pkce-verifier-0123456789-abcdefghijklmnopqrst";
 
 /// The server's own HTTP composition, CSRF layer included.
-fn app(resources: &Arc<ServerContext>) -> axum::Router {
+pub(crate) fn app(resources: &Arc<ServerContext>) -> axum::Router {
     ProviderToolRouter::build_http_app(resources)
         .layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40_647))))
 }
 
-async fn register_client(resources: &Arc<ServerContext>) -> String {
+pub(crate) async fn register_client(resources: &Arc<ServerContext>) -> String {
     ClientRegistrationManager::new(resources.common.repos.oauth2_server.clone())
         .register_client(
             ClientRegistrationRequest {
@@ -459,7 +484,7 @@ fn challenge() -> String {
     general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(VERIFIER.as_bytes()))
 }
 
-fn authorize_uri(client_id: &str) -> String {
+pub(crate) fn authorize_uri(client_id: &str) -> String {
     format!(
         "/oauth2/authorize?response_type=code&client_id={}&redirect_uri={}&state={STATE}&code_challenge={}&code_challenge_method=S256",
         urlencoding::encode(client_id),
@@ -703,13 +728,9 @@ async fn a_deleted_accounts_receipts_outlive_it_and_its_standing_row_goes() {
     };
 
     assert!(repos.users.get_global(user.id).await.unwrap().is_none());
-    assert!(
-        repos
-            .legal_acceptances
-            .get_legal_acceptance(user.id)
-            .await
-            .unwrap()
-            .is_none(),
+    assert_eq!(
+        standing_rows(&resources, user.id).await,
+        0,
         "bug: the standing row goes with the account"
     );
     assert_eq!(

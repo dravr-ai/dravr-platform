@@ -83,14 +83,16 @@ async fn accept_terms_records_the_current_acceptance_only_when_asked() {
     let person_id = repos.users.get_by_email(person).await.unwrap().unwrap().id;
     let fixture_acceptance = repos
         .legal_acceptances
-        .get_legal_acceptance(fixture_id)
+        .get_legal_standing(fixture_id)
         .await
-        .unwrap();
+        .unwrap()
+        .accepted;
     let person_acceptance = repos
         .legal_acceptances
-        .get_legal_acceptance(person_id)
+        .get_legal_standing(person_id)
         .await
-        .unwrap();
+        .unwrap()
+        .accepted;
     drop(database);
     // Best-effort cleanup of the temp file.
     drop(fs::remove_file(&path));

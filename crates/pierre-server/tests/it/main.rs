@@ -548,6 +548,7 @@ mod key_rotation_test;
 mod lab_document_test;
 mod lease_token_fence_test;
 mod legal_acceptance_test;
+mod legal_gate_existing_accounts_test;
 mod legal_gate_introspection_test;
 mod legal_gate_link_pages_test;
 mod legal_gate_mcp_test;

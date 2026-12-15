@@ -27,7 +27,7 @@ use pierre_core::models::{
     LegalRequirement, OAuthClientGrant, Tenant, TenantId, User, UserStatus, AGENT_WRITE_SCOPE,
 };
 use pierre_database::backends::factory::DatabaseBackend;
-use pierre_database::repositories::LegalAcceptanceRepository;
+use pierre_database::repositories::{LegalAcceptanceRepository, LegalStanding};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::auth::McpAuthMiddleware;
 use pierre_test_support::account::accept_current_terms;
@@ -46,13 +46,30 @@ pub(crate) struct Athlete {
     pub(crate) tenant_id: TenantId,
 }
 
-/// An active athlete owning a tenant who never accepted any legal version:
-/// what an account created before slice 1, or through a door with no box,
-/// looks like.
+/// An active athlete owning a tenant, created now, who never accepted any
+/// legal version: what an account made through a door with no box looks
+/// like. Created after the existing-account cutoff, so the gate refuses it.
 pub(crate) async fn owing_athlete(resources: &ServerContext, label: &str) -> Athlete {
+    owing_athlete_created_at(resources, label, Timestamp::now()).await
+}
+
+/// An active athlete owning a tenant, created on 2026-11-01, before the
+/// existing-account cutoff, who never accepted any legal version: asked for
+/// the acceptance, never refused for it (`ChefFamille`, 2026-12-14).
+pub(crate) async fn existing_owing_athlete(resources: &ServerContext, label: &str) -> Athlete {
+    let before_the_gate = Timestamp::parse_from_rfc3339("2026-11-01T12:00:00Z").unwrap();
+    owing_athlete_created_at(resources, label, before_the_gate).await
+}
+
+async fn owing_athlete_created_at(
+    resources: &ServerContext,
+    label: &str,
+    created_at: Timestamp,
+) -> Athlete {
     let email = format!("legal-gate-{label}-{}@example.com", Uuid::new_v4());
     let password_hash = bcrypt::hash("password123", TEST_BCRYPT_COST).unwrap();
     let mut user = User::new(email, password_hash, Some("Legal Gate".to_owned()));
+    user.created_at = created_at;
     user.user_status = UserStatus::Active;
     user.approved_by = Some(user.id);
     user.approved_at = Some(Timestamp::now());
@@ -218,7 +235,7 @@ struct UnreadableAcceptances;
 
 #[async_trait]
 impl LegalAcceptanceRepository for UnreadableAcceptances {
-    async fn get_legal_acceptance(&self, _user_id: Uuid) -> AppResult<Option<LegalAcceptance>> {
+    async fn get_legal_standing(&self, _user_id: Uuid) -> AppResult<LegalStanding> {
         Err(AppError::database("legal_acceptances is unreachable"))
     }
 

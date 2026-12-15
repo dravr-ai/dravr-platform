@@ -475,7 +475,7 @@ pub use import_tombstones::{
     athlete_marker, email_identity_hash, provider_identity_hash, subject_hash, ImportTombstone,
     ImportTombstoneRepository, TombstoneKind,
 };
-pub use legal_acceptance::LegalAcceptanceRepository;
+pub use legal_acceptance::{LegalAcceptanceRepository, LegalStanding};
 pub use mcp_tasks::*;
 pub use memory_extraction_jobs::*;
 pub use messaging::*;

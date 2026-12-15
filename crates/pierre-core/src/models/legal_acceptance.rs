@@ -13,15 +13,17 @@
 //!
 //! Owing is not yet blocking: an acceptance of the versions the current ones
 //! replaced stays in force until the requirement's `effective_at`, the notice
-//! a bump gives ([`crate::constants::legal`]). [`LegalStatus::blocking`] is
-//! what the gate refuses on.
+//! a bump gives ([`crate::constants::legal`]), and an account that existed
+//! before the gate ([`AccountOrigin::Existing`]) is asked but never refused.
+//! [`LegalStatus::blocking`] is what the gate refuses on.
 
 use dravr_tronc::dates::{CivilDate, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::constants::legal::{
-    LegalVersions, LEGAL_EFFECTIVE_AT, MIN_AGE, PREVIOUS_ACCEPTANCE_VERSIONS,
-    PRIVACY_ACCEPTANCE_VERSION, PRIVACY_URL, TERMS_ACCEPTANCE_VERSION, TERMS_URL,
+    LegalVersions, EXISTING_ACCOUNTS_CREATED_BEFORE, LEGAL_EFFECTIVE_AT, MIN_AGE,
+    PREVIOUS_ACCEPTANCE_VERSIONS, PRIVACY_ACCEPTANCE_VERSION, PRIVACY_URL,
+    TERMS_ACCEPTANCE_VERSION, TERMS_URL,
 };
 
 /// `details.action` on a refusal that an acceptance answers.
@@ -238,6 +240,37 @@ fn covers(accepted: &str, required: &str) -> bool {
     matches!((date(accepted), date(required)), (Ok(accepted), Ok(required)) if accepted > required)
 }
 
+/// Whether an account existed before the legal gate, which decides whether
+/// owing the acceptance can ever refuse it (`ChefFamille`, 2026-12-14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountOrigin {
+    /// Created before [`EXISTING_ACCOUNTS_CREATED_BEFORE`]: asked for the
+    /// acceptance, never refused for it.
+    Existing,
+    /// Created since, or not known to exist: refused while it has no
+    /// acceptance in force.
+    New,
+}
+
+impl AccountOrigin {
+    /// The origin of an account created at `created_at`.
+    ///
+    /// No creation date counts as existing: every path that creates an
+    /// account writes one, so only a row older than that rule lacks it. A
+    /// cutoff that is no RFC 3339 instant counts every account as new: the
+    /// gate fails closed.
+    #[must_use]
+    pub fn of(created_at: Option<Timestamp>) -> Self {
+        let Some(created_at) = created_at else {
+            return Self::Existing;
+        };
+        match Timestamp::parse_from_rfc3339(EXISTING_ACCOUNTS_CREATED_BEFORE) {
+            Ok(cutoff) if created_at < cutoff => Self::Existing,
+            _ => Self::New,
+        }
+    }
+}
+
 /// The versions an account accepted, as the clients read them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LegalAcceptedVersions {
@@ -263,18 +296,25 @@ pub struct LegalStatus {
     pub outstanding: bool,
     /// Whether the account's credentials are refused for it: it owes an
     /// acceptance and has none in force, the notice period of a bump being
-    /// over or the account never having accepted anything. Frozen on the
-    /// wire as `legal.blocking`.
+    /// over or the account never having accepted anything, and it is not an
+    /// [`AccountOrigin::Existing`] one. Frozen on the wire as
+    /// `legal.blocking`.
     pub blocking: bool,
+    /// Whether the account existed before the gate. Server-side, never
+    /// sent: an accept step that would otherwise hold a sign-in lets an
+    /// [`AccountOrigin::Existing`] account through.
+    #[serde(skip)]
+    pub origin: AccountOrigin,
 }
 
 impl LegalStatus {
-    /// The status at `now` of an account whose standing acceptance is
-    /// `accepted`, under `required`.
+    /// The status at `now`, under `required`, of an account of `origin`
+    /// whose standing acceptance is `accepted`.
     #[must_use]
     pub fn under(
         required: LegalRequirement,
         accepted: Option<&LegalAcceptance>,
+        origin: AccountOrigin,
         now: Timestamp,
     ) -> Self {
         let outstanding = !accepted.is_some_and(|acceptance| required.is_met_by(acceptance));
@@ -288,7 +328,8 @@ impl LegalStatus {
                 accepted_at: acceptance.accepted_at.to_rfc3339(),
             }),
             outstanding,
-            blocking: outstanding && !in_force,
+            blocking: outstanding && !in_force && origin == AccountOrigin::New,
+            origin,
         }
     }
 }
@@ -325,16 +366,26 @@ mod tests {
     }
 
     #[test]
-    fn an_account_that_never_accepted_owes_it() {
-        let status = LegalStatus::under(LegalRequirement::CURRENT, None, Timestamp::now());
+    fn a_new_account_that_never_accepted_owes_it() {
+        let status = LegalStatus::under(
+            LegalRequirement::CURRENT,
+            None,
+            AccountOrigin::New,
+            Timestamp::now(),
+        );
         assert!(status.outstanding, "bug: no acceptance must be outstanding");
         assert!(status.accepted.is_none(), "bug: nothing was accepted");
         assert!(status.blocking, "bug: no acceptance is in force");
     }
 
     #[test]
-    fn an_account_that_never_accepted_blocks_even_inside_a_notice_window() {
-        let status = LegalStatus::under(bumped("2099-02-01"), None, at("2099-01-15"));
+    fn a_new_account_that_never_accepted_blocks_even_inside_a_notice_window() {
+        let status = LegalStatus::under(
+            bumped("2099-02-01"),
+            None,
+            AccountOrigin::New,
+            at("2099-01-15"),
+        );
         assert!(status.outstanding, "bug: nothing was accepted");
         assert!(
             status.blocking,
@@ -346,14 +397,19 @@ mod tests {
     fn the_previous_versions_stay_in_force_until_effective_at() {
         let previous = accepted(TERMS_ACCEPTANCE_VERSION, PRIVACY_ACCEPTANCE_VERSION);
         let required = bumped("2099-02-01");
-        let before = LegalStatus::under(required, Some(&previous), at("2099-01-31"));
+        let before = LegalStatus::under(
+            required,
+            Some(&previous),
+            AccountOrigin::New,
+            at("2099-01-31"),
+        );
         assert!(before.outstanding, "bug: the new versions are owed");
         assert!(
             !before.blocking,
             "bug: the previous versions are in force before effective_at"
         );
         for day in ["2099-02-01", "2099-03-01"] {
-            let after = LegalStatus::under(required, Some(&previous), at(day));
+            let after = LegalStatus::under(required, Some(&previous), AccountOrigin::New, at(day));
             assert!(
                 after.blocking,
                 "bug: the previous versions lapse on effective_at: {day}"
@@ -364,7 +420,12 @@ mod tests {
     #[test]
     fn versions_older_than_the_previous_pair_block_inside_the_window() {
         let older = accepted("2000-01-01", "2000-01-01");
-        let status = LegalStatus::under(bumped("2099-02-01"), Some(&older), at("2099-01-15"));
+        let status = LegalStatus::under(
+            bumped("2099-02-01"),
+            Some(&older),
+            AccountOrigin::New,
+            at("2099-01-15"),
+        );
         assert!(
             status.blocking,
             "bug: only the previous pair is honoured during the notice"
@@ -374,7 +435,12 @@ mod tests {
     #[test]
     fn the_required_versions_never_block() {
         let current = accepted("2099-01-01", "2099-01-02");
-        let status = LegalStatus::under(bumped("2000-01-01"), Some(&current), at("2099-06-01"));
+        let status = LegalStatus::under(
+            bumped("2000-01-01"),
+            Some(&current),
+            AccountOrigin::New,
+            at("2099-06-01"),
+        );
         assert!(
             !status.outstanding,
             "bug: the required versions were accepted"
@@ -385,7 +451,12 @@ mod tests {
     #[test]
     fn an_unparseable_effective_at_honours_no_previous_acceptance() {
         let previous = accepted(TERMS_ACCEPTANCE_VERSION, PRIVACY_ACCEPTANCE_VERSION);
-        let status = LegalStatus::under(bumped("soon"), Some(&previous), at("2000-01-01"));
+        let status = LegalStatus::under(
+            bumped("soon"),
+            Some(&previous),
+            AccountOrigin::New,
+            at("2000-01-01"),
+        );
         assert!(
             status.blocking,
             "bug: a broken effective_at must fail closed"
@@ -397,7 +468,12 @@ mod tests {
         // A rollback, or an older replica mid-deploy, requires versions an
         // account has already moved past.
         let newer = accepted("2099-01-01", "2099-01-02");
-        let status = LegalStatus::under(LegalRequirement::CURRENT, Some(&newer), Timestamp::now());
+        let status = LegalStatus::under(
+            LegalRequirement::CURRENT,
+            Some(&newer),
+            AccountOrigin::New,
+            Timestamp::now(),
+        );
         assert!(
             !status.blocking,
             "bug: an acceptance of newer versions must stay in force after a rollback"
@@ -412,8 +488,12 @@ mod tests {
     fn a_newer_version_counts_only_with_its_pair_at_least_required() {
         for (terms, privacy) in [("2099-01-01", "2000-01-01"), ("2000-01-01", "2099-01-02")] {
             let mixed = accepted(terms, privacy);
-            let status =
-                LegalStatus::under(LegalRequirement::CURRENT, Some(&mixed), Timestamp::now());
+            let status = LegalStatus::under(
+                LegalRequirement::CURRENT,
+                Some(&mixed),
+                AccountOrigin::New,
+                Timestamp::now(),
+            );
             assert!(
                 status.blocking && status.outstanding,
                 "bug: each document is compared on its own; an older one still blocks: {terms} / {privacy}"
@@ -431,6 +511,7 @@ mod tests {
             let status = LegalStatus::under(
                 LegalRequirement::CURRENT,
                 Some(&malformed),
+                AccountOrigin::New,
                 Timestamp::now(),
             );
             assert!(
@@ -453,6 +534,7 @@ mod tests {
         let status = serde_json::to_value(LegalStatus::under(
             bumped("2099-02-01"),
             None,
+            AccountOrigin::New,
             at("2099-01-15"),
         ))
         .expect("serializes");
@@ -473,8 +555,12 @@ mod tests {
     #[test]
     fn the_current_versions_settle_it() {
         let current = accepted(TERMS_ACCEPTANCE_VERSION, PRIVACY_ACCEPTANCE_VERSION);
-        let status =
-            LegalStatus::under(LegalRequirement::CURRENT, Some(&current), Timestamp::now());
+        let status = LegalStatus::under(
+            LegalRequirement::CURRENT,
+            Some(&current),
+            AccountOrigin::New,
+            Timestamp::now(),
+        );
         assert!(
             !status.outstanding,
             "bug: the current versions were accepted"
@@ -493,8 +579,12 @@ mod tests {
             accepted("2000-01-01", PRIVACY_ACCEPTANCE_VERSION),
             accepted(TERMS_ACCEPTANCE_VERSION, "2000-01-01"),
         ] {
-            let status =
-                LegalStatus::under(LegalRequirement::CURRENT, Some(&stale), Timestamp::now());
+            let status = LegalStatus::under(
+                LegalRequirement::CURRENT,
+                Some(&stale),
+                AccountOrigin::New,
+                Timestamp::now(),
+            );
             assert!(
                 status.outstanding,
                 "bug: a stale version must be asked again: {stale:?}"
@@ -521,6 +611,104 @@ mod tests {
         assert!(
             !stale.names_current_versions(),
             "bug: a stale terms version passed"
+        );
+    }
+
+    fn created(instant: &str) -> AccountOrigin {
+        AccountOrigin::of(Some(
+            Timestamp::parse_from_rfc3339(instant).expect("a test instant"),
+        ))
+    }
+
+    #[test]
+    fn the_existing_account_cutoff_is_an_instant() {
+        assert!(
+            Timestamp::parse_from_rfc3339(EXISTING_ACCOUNTS_CREATED_BEFORE).is_ok(),
+            "bug: an unparseable cutoff counts every account as new"
+        );
+    }
+
+    #[test]
+    fn an_account_is_existing_only_when_created_before_the_cutoff() {
+        for (instant, origin) in [
+            ("2026-11-01T12:00:00Z", AccountOrigin::Existing),
+            ("2026-12-08T23:59:59Z", AccountOrigin::Existing),
+            ("2026-12-09T00:00:00Z", AccountOrigin::New),
+            ("2027-01-01T00:00:00Z", AccountOrigin::New),
+        ] {
+            assert_eq!(
+                created(instant),
+                origin,
+                "bug: an account created at {instant} is {origin:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_account_with_no_creation_date_is_existing() {
+        assert_eq!(
+            AccountOrigin::of(None),
+            AccountOrigin::Existing,
+            "bug: only a row older than the creation date's rule lacks one"
+        );
+    }
+
+    #[test]
+    fn the_wire_never_names_the_origin() {
+        let status = serde_json::to_value(LegalStatus::under(
+            LegalRequirement::CURRENT,
+            None,
+            AccountOrigin::Existing,
+            Timestamp::now(),
+        ))
+        .expect("serializes");
+        assert!(
+            status.get("origin").is_none(),
+            "bug: the origin is server-side policy: {status}"
+        );
+    }
+
+    #[test]
+    fn an_existing_account_that_never_accepted_is_asked_but_not_refused() {
+        let status = LegalStatus::under(
+            LegalRequirement::CURRENT,
+            None,
+            AccountOrigin::Existing,
+            Timestamp::now(),
+        );
+        assert!(
+            status.outstanding,
+            "bug: an existing account is still asked"
+        );
+        assert!(
+            !status.blocking,
+            "bug: an existing account is never refused for the Terms"
+        );
+    }
+
+    #[test]
+    fn an_existing_account_is_not_refused_after_a_bump_notice_runs_out() {
+        let previous = accepted(TERMS_ACCEPTANCE_VERSION, PRIVACY_ACCEPTANCE_VERSION);
+        let status = LegalStatus::under(
+            bumped("2099-02-01"),
+            Some(&previous),
+            AccountOrigin::Existing,
+            at("2099-06-01"),
+        );
+        assert!(status.outstanding, "bug: the bumped versions are asked");
+        assert!(
+            !status.blocking,
+            "bug: accepting once must not make an existing account refusable later"
+        );
+        let new = LegalStatus::under(
+            bumped("2099-02-01"),
+            Some(&previous),
+            AccountOrigin::New,
+            at("2099-06-01"),
+        );
+        assert!(
+            new.blocking,
+            "bug: a new account's lapsed acceptance blocks"
         );
     }
 }

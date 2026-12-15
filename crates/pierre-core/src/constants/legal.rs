@@ -20,8 +20,15 @@
 //! ([`PREVIOUS_ACCEPTANCE_VERSIONS`]) stays in force. A bump therefore moves
 //! three constants together: the two versions, the previous pair (set to the
 //! versions being replaced), and [`LEGAL_EFFECTIVE_AT`], at least 30 days
-//! after the bump ships (ChefFamille, carnet#1081). An account that never accepted
+//! after the bump ships (`ChefFamille`, carnet#1081). An account that never accepted
 //! any version has no acceptance in force and is refused from the start.
+//!
+//! **An account that existed before the gate is asked, never refused**
+//! (`ChefFamille`, 2026-12-14). One created before
+//! [`EXISTING_ACCOUNTS_CREATED_BEFORE`] owes the acceptance like any other
+//! and is asked for it, but no credential of it is ever refused
+//! for the Terms: not before it accepts, and not after a later bump's notice
+//! runs out.
 //!
 //! The values are persisted: every acceptance row and receipt carries the
 //! versions it was given under.
@@ -42,6 +49,17 @@ pub const PRIVACY_ACCEPTANCE_VERSION: &str = "2026-11-23";
 /// versions were first required (carnet#1081 slice 1), since no earlier
 /// versions were ever accepted.
 pub const LEGAL_EFFECTIVE_AT: &str = "2026-12-08";
+
+/// The instant, RFC 3339 in UTC, before which an account counts as existing:
+/// asked for the acceptance, never refused for it (`ChefFamille`, 2026-12-14).
+///
+/// Fixed for good, unlike [`LEGAL_EFFECTIVE_AT`], which moves with every
+/// bump. The start of the day after signup began recording the acceptance:
+/// that landed on main on 2026-12-08 at 06:35 UTC (carnet#1081 slice 1), so
+/// an account made earlier that day was never asked at signup. One made on
+/// that day after the deploy accepted at signup and also counts as existing:
+/// it is asked again on a later bump but never refused for it.
+pub const EXISTING_ACCOUNTS_CREATED_BEFORE: &str = "2026-12-09T00:00:00Z";
 
 /// A pair of legal versions an account may have accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -23,7 +23,10 @@
 //!
 //! [`LegalAcceptanceRepository::legal_status`] is the read every surface
 //! shares: the session payload, the accept screens and the gate that refuses
-//! a credential whose account has no acceptance in force.
+//! a credential whose account has no acceptance in force. It reads the
+//! account's creation date in the same statement, so an account that existed
+//! before the gate is asked but never refused wherever the status is read
+//! ([`AccountOrigin`]).
 
 use std::fmt::Display;
 
@@ -31,7 +34,8 @@ use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
-    LegalAcceptance, LegalAcceptanceSource, LegalAcceptanceSurface, LegalRequirement, LegalStatus,
+    AccountOrigin, LegalAcceptance, LegalAcceptanceSource, LegalAcceptanceSurface,
+    LegalRequirement, LegalStatus,
 };
 use sqlx::{ColumnIndex, Decode, Row, Type};
 use uuid::Uuid;
@@ -39,8 +43,12 @@ use uuid::Uuid;
 /// Read and record a person's acceptance of the legal documents.
 #[async_trait]
 pub trait LegalAcceptanceRepository: Send + Sync {
-    /// The person's standing acceptance, or `None` when they never accepted.
-    async fn get_legal_acceptance(&self, user_id: Uuid) -> AppResult<Option<LegalAcceptance>>;
+    /// What the legal status is decided from: the person's standing
+    /// acceptance and whether their account existed before the gate.
+    ///
+    /// # Errors
+    /// Returns an error when the acceptance or the account cannot be read.
+    async fn get_legal_standing(&self, user_id: Uuid) -> AppResult<LegalStanding>;
 
     /// The person's legal status now under the current requirement, as the
     /// session and sign-in responses carry it and the gate reads it.
@@ -62,8 +70,13 @@ pub trait LegalAcceptanceRepository: Send + Sync {
         required: LegalRequirement,
         now: Timestamp,
     ) -> AppResult<LegalStatus> {
-        let accepted = self.get_legal_acceptance(user_id).await?;
-        Ok(LegalStatus::under(required, accepted.as_ref(), now))
+        let standing = self.get_legal_standing(user_id).await?;
+        Ok(LegalStatus::under(
+            required,
+            standing.accepted.as_ref(),
+            standing.origin,
+            now,
+        ))
     }
 
     /// What the person must still accept: the current requirement when they
@@ -93,6 +106,27 @@ pub trait LegalAcceptanceRepository: Send + Sync {
         locale: Option<&str>,
     ) -> AppResult<LegalAcceptance>;
 }
+
+/// What [`LegalAcceptanceRepository::legal_status_under`] decides from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegalStanding {
+    /// The standing acceptance, `None` when the person never accepted.
+    pub accepted: Option<LegalAcceptance>,
+    /// Whether the account existed before the gate. An account with no users
+    /// row is [`AccountOrigin::New`]: nothing vouches that it predates it.
+    pub origin: AccountOrigin,
+}
+
+/// The account's creation date with its standing row, if any: `$1` user.
+/// The date is compared in Rust after decoding, since `SQLite` stores it as
+/// text and Postgres as a timestamp.
+pub(crate) const GET_LEGAL_STANDING_SQL: &str = r"
+            SELECT u.created_at AS account_created_at,
+                   la.terms_version, la.privacy_version, la.accepted_at
+            FROM users u
+            LEFT JOIN legal_acceptances la ON la.user_id = u.id
+            WHERE u.id = $1
+            ";
 
 /// The person's standing row. `$n` placeholders throughout: sqlx accepts them
 /// on `SQLite` as well as Postgres, so one statement serves both backends.
@@ -159,6 +193,59 @@ where
     }))
 }
 
+/// The standing a [`GET_LEGAL_STANDING_SQL`] row holds. No row means no
+/// account: [`AccountOrigin::New`], with nothing accepted.
+///
+/// # Errors
+/// A database error for a column that cannot be decoded, or an acceptance
+/// row missing one of its columns.
+pub(crate) fn standing_from_row<R>(row: Option<&R>) -> AppResult<LegalStanding>
+where
+    R: Row,
+    for<'c> &'c str: ColumnIndex<R>,
+    for<'r> Option<String>: Decode<'r, R::Database> + Type<R::Database>,
+    for<'r> Option<Timestamp>: Decode<'r, R::Database> + Type<R::Database>,
+{
+    let Some(row) = row else {
+        return Ok(LegalStanding {
+            accepted: None,
+            origin: AccountOrigin::New,
+        });
+    };
+    let column = |name: &str| -> AppResult<Option<String>> {
+        row.try_get(name)
+            .map_err(|e| legal_acceptance_error("decode", e))
+    };
+    let created_at: Option<Timestamp> = row
+        .try_get("account_created_at")
+        .map_err(|e| legal_acceptance_error("decode", e))?;
+    let accepted_at: Option<Timestamp> = row
+        .try_get("accepted_at")
+        .map_err(|e| legal_acceptance_error("decode", e))?;
+    let accepted = match (
+        column("terms_version")?,
+        column("privacy_version")?,
+        accepted_at,
+    ) {
+        (Some(terms_version), Some(privacy_version), Some(accepted_at)) => Some(LegalAcceptance {
+            terms_version,
+            privacy_version,
+            accepted_at,
+        }),
+        (None, None, None) => None,
+        _ => {
+            return Err(legal_acceptance_error(
+                "decode",
+                "an acceptance row is missing a column",
+            ))
+        }
+    };
+    Ok(LegalStanding {
+        accepted,
+        origin: AccountOrigin::of(created_at),
+    })
+}
+
 /// Emit the whole [`LegalAcceptanceRepository`] implementation for one
 /// backend type.
 ///
@@ -169,16 +256,13 @@ macro_rules! impl_legal_acceptance_repository {
     ($ty:ty, $ids:ident) => {
         #[async_trait::async_trait]
         impl LegalAcceptanceRepository for $ty {
-            async fn get_legal_acceptance(
-                &self,
-                user_id: Uuid,
-            ) -> AppResult<Option<LegalAcceptance>> {
-                let row = sqlx::query(GET_LEGAL_ACCEPTANCE_SQL)
+            async fn get_legal_standing(&self, user_id: Uuid) -> AppResult<LegalStanding> {
+                let row = sqlx::query(GET_LEGAL_STANDING_SQL)
                     .bind($ids::bind(user_id))
                     .fetch_optional(self.pool())
                     .await
                     .map_err(|e| legal_acceptance_error("read", e))?;
-                acceptance_from_row(row.as_ref())
+                standing_from_row(row.as_ref())
             }
 
             async fn record_legal_acceptance(
