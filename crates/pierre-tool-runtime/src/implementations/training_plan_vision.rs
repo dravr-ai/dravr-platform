@@ -17,7 +17,7 @@ use pierre_core::models::periodization::{
     envelope_check, EnvelopeInput, FlavourInputs, FlavourVerdict, Instance, InstanceRequest,
     PresetParams, PresetShape, Share, WorkoutTemplate,
 };
-use pierre_core::models::{sport_anchors, HeldAnchors, SportType, TenantId};
+use pierre_core::models::{target_anchor, HeldAnchors, SportType, TenantId};
 use pierre_database::RepositoryRegistry;
 use pierre_memory::training_plans::{
     session_positions, DayEnvelope, FlavourSelection, PlanPhase, PlannedDay, SelectedBy,
@@ -397,7 +397,7 @@ pub(super) fn instantiate_template_day(
             anchors: anchors.map(HeldAnchors::values),
         });
         let anchor =
-            anchors.and_then(|held| sport_anchors::target_anchor(&day.steps, &sport, held));
+            anchors.and_then(|held| target_anchor::target_anchor(&day.steps, &sport, held));
         day.envelope = Some(DayEnvelope::from_report(report, false, anchor));
         None
     };
@@ -468,7 +468,7 @@ fn generate_day(
         return None;
     }
     let anchor = anchors
-        .and_then(|held| sport_anchors::target_anchor(&instance.generated.steps, sport, held));
+        .and_then(|held| target_anchor::target_anchor(&instance.generated.steps, sport, held));
     // The day keeps its own copy of the steps and the report: the instance
     // goes back whole to the caller, whose family editor names the session
     // from its generated steps and shows the report's derived values.

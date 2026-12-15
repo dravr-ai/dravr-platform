@@ -109,11 +109,12 @@ pub async fn inject_subject_context(
     .await;
 
     // Stage 7e: Render the per-user OKF context bundle (North Star + pillar +
-    // medical facts) from the read-time Dossier into the prompt. Single
-    // fact->prompt surface; user-wide (agent-agnostic) facts. Scoped to the
-    // TOOL tenant — the athlete's own workspace, where every turn kind stamps
-    // their facts (`turn_extraction::ExtractionTenants`), so a room turn reads
-    // the goals the athlete gave in their walk or their DM.
+    // medical facts, and the physiology anchors saved on the profile) from the
+    // read-time Dossier into the prompt. Single fact->prompt surface;
+    // user-wide (agent-agnostic) facts. Scoped to the TOOL tenant — the
+    // athlete's own workspace, where every turn kind stamps their facts
+    // (`turn_extraction::ExtractionTenants`), so a room turn reads the goals
+    // the athlete gave in their walk or their DM.
     let base_prompt = inject_okf_bundle(
         ctx.repos.dossier.as_ref(),
         input.tool_tenant_id,

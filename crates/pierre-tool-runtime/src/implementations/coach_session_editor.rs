@@ -21,7 +21,8 @@
 //!   ([`instantiate_template_day`]) and projected through the plan card's
 //!   own day ([`plan_card::day_card`]), so the chip and warning the preview
 //!   shows are the ones the card shows once the day is saved; its findings
-//!   and anchor read in the envelope notice's sentences ([`envelope_words`]).
+//!   read in the envelope notice's sentences ([`envelope_words`]), and its
+//!   anchor in the one anchor sentence ([`anchor_sentence`]).
 //!   Nothing is written;
 //! - [`save_draft_day`] — the build saved as that date of the coach's draft,
 //!   opened from the live plan when the coach holds none. The day keeps no
@@ -64,6 +65,7 @@
 //! the athlete's own AI consents, never the coach's (carnet#1419).
 //!
 //! [`envelope_words`]: crate::envelope_words
+//! [`anchor_sentence`]: pierre_contremaitre::anchor_strings::anchor_sentence
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

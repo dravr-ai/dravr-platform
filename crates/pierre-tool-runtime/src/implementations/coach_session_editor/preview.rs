@@ -8,7 +8,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use dravr_tronc::dates::CivilDate;
-use pierre_contremaitre::anchor_strings::AnchorReader;
+use pierre_contremaitre::anchor_strings::{self, AnchorReader, NamedAnchor};
 use pierre_core::errors::AppResult;
 use pierre_core::models::periodization::{
     DerivedValues, EnvelopeFinding, FindingCode, SportFamily,
@@ -28,7 +28,7 @@ use uuid::Uuid;
 use super::{
     build_day, day_edits, writer_catalogue, BuiltDay, EditorThread, EditorWords, SessionBuild,
 };
-use crate::envelope_words::{anchor_sentence, finding_sentence, stated_param};
+use crate::envelope_words::{finding_sentence, stated_param};
 use crate::implementations::plan_scope::PlanWriter;
 use crate::runtime::ToolRuntime;
 
@@ -264,7 +264,15 @@ fn session_preview(
         .collect();
     let anchor = envelope
         .and_then(|envelope| envelope.anchor.as_ref())
-        .and_then(|anchor| anchor_sentence(words.strings, words.locale, reader, units, anchor));
+        .and_then(|anchor| {
+            anchor_strings::anchor_sentence(
+                words.strings,
+                words.locale,
+                reader,
+                units,
+                NamedAnchor::from_target(anchor),
+            )
+        });
     SessionPreview {
         family: built.day.template_slug.clone().unwrap_or_default(),
         preset: built.preset,

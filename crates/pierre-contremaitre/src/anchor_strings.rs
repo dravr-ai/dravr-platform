@@ -1,5 +1,5 @@
-// ABOUTME: How one of an athlete's anchors reads: its value (plain only when measured at medium or high confidence), its pace, who set it
-// ABOUTME: The envelope notice and the physiology screen print an anchor through these, so both read the same words
+// ABOUTME: How one of an athlete's anchors reads: its value (plain only when measured at medium or high confidence, or stated by the athlete), its pace, who set it
+// ABOUTME: The envelope notice, the coach's editor, the physiology screen and the prompt's athlete context word an anchor through these
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -16,28 +16,33 @@
 //! or as "from" whoever produced it; an origin stored as a code (imported,
 //! estimated, promoted) reads in words, never as the code (carnet#1563).
 //!
-//! Only a measured anchor is stated as a plain number. One estimated, or
-//! recording no kind, reads as an estimate at any confidence: the
+//! Only a measured anchor, or one the athlete stated as their own
+//! ([`MeasurementKind::Stated`]), is stated as a plain number. One estimated,
+//! or recording no kind, reads as an estimate at any confidence: the
 //! Methodology framing rule (an estimate is quoted with an estimate marker,
 //! never stated as a measurement) turns on how a value was produced, not on
-//! how far it is trusted.
+//! how far it is trusted. The number an athlete gave as theirs names no test
+//! and is no estimate, so it reads as they gave it (carnet#2094).
 //!
-//! The envelope notice names the anchor a session sits on with these, and
-//! the athlete's physiology screen lists every stored anchor with them, so
-//! the same anchor never reads two ways.
+//! The envelope notice names the anchor a session sits on with these, the
+//! athlete's physiology screen lists every stored anchor with them, and the
+//! athlete context in the agent's prompt names each anchor with
+//! [`anchor_sentence`], so the same anchor never reads two ways.
 
 use pierre_core::constants::time_constants::SECONDS_PER_MINUTE;
 use pierre_core::constants::units::METERS_PER_KM;
 use pierre_core::models::periodization::{AnchorConfidence, AnchorValue, SportFamily};
 use pierre_core::models::{
-    AnchorOrigin, AnchorUnit, MeasurementKind, UnitSystem, COACH_STATED_ORIGIN,
+    AnchorName, AnchorOrigin, AnchorUnit, MeasurementKind, TargetAnchor, UnitSystem,
+    COACH_STATED_ORIGIN,
 };
 
 use crate::messaging_strings::{
-    MessagingStringsRegistry, KEY_ENVELOPE_ANCHOR_ESTIMATE, KEY_ENVELOPE_ANCHOR_RANGE,
-    KEY_ENVELOPE_SOURCE_ATHLETE, KEY_ENVELOPE_SOURCE_ESTIMATED, KEY_ENVELOPE_SOURCE_FROM,
-    KEY_ENVELOPE_SOURCE_IMPORTED, KEY_ENVELOPE_SOURCE_OWN, KEY_ENVELOPE_SOURCE_PROMOTED,
-    KEY_HUMAN_COACH_ANCHOR_SOURCE_FOR_ATHLETE, KEY_HUMAN_COACH_ANCHOR_SOURCE_FOR_COACH,
+    self, MessagingStringsRegistry, KEY_ENVELOPE_ANCHOR, KEY_ENVELOPE_ANCHOR_ESTIMATE,
+    KEY_ENVELOPE_ANCHOR_RANGE, KEY_ENVELOPE_SOURCE_ATHLETE, KEY_ENVELOPE_SOURCE_ESTIMATED,
+    KEY_ENVELOPE_SOURCE_FROM, KEY_ENVELOPE_SOURCE_IMPORTED, KEY_ENVELOPE_SOURCE_OWN,
+    KEY_ENVELOPE_SOURCE_PROMOTED, KEY_HUMAN_COACH_ANCHOR_SOURCE_FOR_ATHLETE,
+    KEY_HUMAN_COACH_ANCHOR_SOURCE_FOR_COACH,
 };
 
 /// The distance a swim pace is written per, in metres, in either unit system.
@@ -53,13 +58,16 @@ pub enum AnchorReader {
 }
 
 /// `point`'s value as it reads in `locale`, `kind` saying whether it was
-/// measured or estimated.
+/// measured, estimated or stated by the athlete.
 ///
-/// At low confidence it is the range the anchor states ("about 245–265 W
-/// (estimate)"), or an estimate when it states none. At medium or high
-/// confidence a measured anchor reads as the value itself, and any other as
-/// an estimate of it ("about 280 W (estimate)"): an estimate is never stated
-/// as a measurement, and a kind that was never recorded is no measurement.
+/// One the athlete stated as their own ([`MeasurementKind::Stated`]) reads as
+/// the number they gave, whatever the low confidence the reader maps a row
+/// value at. Otherwise, at low confidence it is the range the anchor states
+/// ("about 245–265 W (estimate)"), or an estimate when it states none. At
+/// medium or high confidence a measured anchor reads as the value itself, and
+/// any other as an estimate of it ("about 280 W (estimate)"): an estimate is
+/// never stated as a measurement, and a kind that was never recorded is no
+/// measurement.
 /// A speed reads as a pace in `sport`, per 100 m in the pool and per
 /// kilometre or mile on land as `units` reads.
 ///
@@ -75,6 +83,9 @@ pub fn anchor_value_text(
     point: &AnchorValue,
     kind: Option<MeasurementKind>,
 ) -> String {
+    if kind == Some(MeasurementKind::Stated) {
+        return with_unit(unit, sport, units, point.value);
+    }
     if point.confidence != AnchorConfidence::Low {
         let value = with_unit(unit, sport, units, point.value);
         return if kind == Some(MeasurementKind::Measured) {
@@ -101,6 +112,85 @@ pub fn anchor_value_text(
             &[&with_unit(unit, sport, units, point.value)],
         ),
     }
+}
+
+/// One anchor an athlete holds, as a sentence names it.
+#[derive(Debug, Clone, Copy)]
+pub struct NamedAnchor<'point> {
+    /// Which anchor it is: one of a sport family's, where a speed reads as
+    /// pace per kilometre or mile on land and per 100 m in the pool, or one
+    /// of the athlete's own.
+    pub name: AnchorName,
+    /// Its value with range, origin, day, method and confidence.
+    pub point: &'point AnchorValue,
+    /// Whether it was measured, estimated or stated by the athlete; `None`
+    /// when it records no kind, which reads as an estimate.
+    pub kind: Option<MeasurementKind>,
+}
+
+impl<'point> NamedAnchor<'point> {
+    /// The anchor a session's targets sit on, as the session recorded it.
+    #[must_use]
+    pub const fn from_target(anchor: &'point TargetAnchor) -> Self {
+        // An anchor stored before it named its sport: a speed reads as run
+        // pace, the sport the profile row's speeds belong to.
+        let sport = match anchor.sport {
+            Some(sport) => sport,
+            None => SportFamily::Run,
+        };
+        Self {
+            name: AnchorName::Sport(sport, anchor.anchor),
+            point: &anchor.value,
+            kind: anchor.reading_kind(),
+        }
+    }
+}
+
+/// The sentence naming one anchor in `locale`.
+///
+/// It carries its label, its value as [`anchor_value_text`] reads it, and who
+/// set it as [`anchor_source_text`] names it for `reader` ("Anchor: FTP
+/// 285 W, from intervals.icu.").
+///
+/// The envelope notice and the coach's family editor name the anchor a
+/// session sits on with it, and the athlete context in the agent's prompt
+/// names each anchor the athlete holds with it.
+///
+/// `None` when the catalogue holds no label for the anchor, or the sentence
+/// would leave a slot unfilled.
+#[must_use]
+pub fn anchor_sentence(
+    strings: &MessagingStringsRegistry,
+    locale: &str,
+    reader: AnchorReader,
+    units: UnitSystem,
+    anchor: NamedAnchor<'_>,
+) -> Option<String> {
+    let label = strings.get(
+        &messaging_strings::envelope_anchor_label_key(anchor.name.code()),
+        locale,
+    );
+    if label.is_empty() {
+        return None;
+    }
+    // The family decides only how a speed reads, and none of the athlete's
+    // own anchors is a speed.
+    let sport = anchor.name.sport().unwrap_or(SportFamily::Run);
+    let value = anchor_value_text(
+        strings,
+        locale,
+        anchor.name.unit(),
+        sport,
+        units,
+        anchor.point,
+        anchor.kind,
+    );
+    let source = anchor_source_text(strings, locale, reader, anchor.point.origin.as_deref());
+    messaging_strings::filled(strings.render(
+        KEY_ENVELOPE_ANCHOR,
+        locale,
+        &[&label, &value, &source],
+    ))
 }
 
 /// The range `point` states, as "365–395 W" or "4:05–4:15/km".
@@ -192,13 +282,17 @@ fn ordered_for_display(unit: AnchorUnit, low: f32, high: f32) -> (f32, f32) {
     }
 }
 
-/// A value with its unit: watts, beats per minute, or a speed as a pace — per
-/// 100 m in the pool, per kilometre or mile on land as `units` reads.
+/// A value with its unit: watts, beats per minute, joules, metres, ml/kg/min,
+/// or a speed as a pace — per 100 m in the pool, per kilometre or mile on
+/// land as `units` reads.
 fn with_unit(unit: AnchorUnit, sport: SportFamily, units: UnitSystem, value: f32) -> String {
     let number = bare(unit, sport, units, value);
     match unit {
         AnchorUnit::Watts => format!("{number} W"),
         AnchorUnit::BeatsPerMinute => format!("{number} bpm"),
+        AnchorUnit::Joules => format!("{number} J"),
+        AnchorUnit::Metres => format!("{number} m"),
+        AnchorUnit::MillilitresPerKgMin => format!("{number} ml/kg/min"),
         AnchorUnit::MetresPerSecond if sport == SportFamily::Swim => format!("{number}/100 m"),
         AnchorUnit::MetresPerSecond => format!("{number}/{}", units.distance_symbol()),
     }
@@ -228,7 +322,11 @@ fn bare(unit: AnchorUnit, sport: SportFamily, units: UnitSystem, value: f32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pierre_core::models::{ATHLETE_REPORTED_ORIGIN, SUPPORTED_LOCALES};
+    use pierre_core::models::{
+        sport_anchors, AthleteAnchorName, MetricProvenance, ProvenancedValue, SportAnchorName,
+        SportType, UserPhysiologicalProfile, ATHLETE_REPORTED_ORIGIN, SUPPORTED_LOCALES,
+    };
+    use uuid::Uuid;
 
     /// Whether `text` carries `code` as a word of its own, the way an
     /// interpolated origin code would read ("from imported"): a word that
@@ -639,6 +737,207 @@ mod tests {
             anchor_source_text(&strings, "en", AnchorReader::Athlete, Some("Coach")),
             "set by your coach", // humanCoach.anchorSource.forAthlete
             "bug: the coach origin in another case reads raw as \"from Coach\""
+        );
+    }
+
+    /// The FTP an athlete saved with `set_physiology`, as the one anchors
+    /// reader maps it off the profile row: low confidence, their origin, and
+    /// the kind it reads it with.
+    fn row_ftp(watts: u32) -> Option<(AnchorValue, Option<MeasurementKind>)> {
+        let mut profile = UserPhysiologicalProfile::new(Uuid::nil(), SportType::Ride);
+        profile.ftp_watts = Some(watts);
+        let held = sport_anchors::held_anchors(&profile, &[]);
+        let kind = held.kind(SportFamily::Ride, SportAnchorName::Ftp);
+        held.values().ride.ftp.clone().map(|ftp| (ftp, kind))
+    }
+
+    #[test]
+    fn a_threshold_the_athlete_stated_reads_as_their_number_never_an_estimate() {
+        let strings = MessagingStringsRegistry::new();
+        let (ftp, kind) = row_ftp(250).expect("the row FTP maps onto the bike");
+        assert_eq!(
+            (ftp.confidence, kind),
+            (AnchorConfidence::Low, Some(MeasurementKind::Stated)),
+            "premise: the reader maps a row value the athlete stated at low confidence"
+        );
+        for (locale, read) in [("en", "250 W"), ("fr", "250 W")] {
+            assert_eq!(
+                anchor_value_text(
+                    &strings,
+                    locale,
+                    AnchorUnit::Watts,
+                    SportFamily::Ride,
+                    UnitSystem::Metric,
+                    &ftp,
+                    kind
+                ),
+                read,
+                "bug: the FTP the athlete stated reads as an estimate in {locale}"
+            );
+        }
+        // The athlete's origin alone is no statement: an anchor recording no
+        // kind, whoever set it, reads as an estimate (carnet#1562).
+        assert_eq!(
+            anchor_value_text(
+                &strings,
+                "en",
+                AnchorUnit::Watts,
+                SportFamily::Ride,
+                UnitSystem::Metric,
+                &ftp,
+                None
+            ),
+            "about 250 W (estimate)",
+            "bug: an anchor recording no kind reads as the athlete's own number"
+        );
+        let imported = AnchorValue {
+            origin: Some("intervals.icu".to_owned()),
+            ..ftp.clone()
+        };
+        assert_eq!(
+            anchor_value_text(
+                &strings,
+                "en",
+                AnchorUnit::Watts,
+                SportFamily::Ride,
+                UnitSystem::Metric,
+                &imported,
+                Some(MeasurementKind::Estimated)
+            ),
+            "about 250 W (estimate)",
+            "bug: a provider's FTP reads as the athlete's own number"
+        );
+        assert_eq!(
+            anchor_value_text(
+                &strings,
+                "en",
+                AnchorUnit::Watts,
+                SportFamily::Ride,
+                UnitSystem::Metric,
+                &ftp,
+                Some(MeasurementKind::Estimated)
+            ),
+            "about 250 W (estimate)",
+            "bug: an anchor recording an estimated kind reads as stated because its origin is the athlete's"
+        );
+    }
+
+    #[test]
+    fn the_sentence_names_the_anchor_its_value_and_who_set_it() {
+        let strings = MessagingStringsRegistry::new();
+        let (ftp, kind) = row_ftp(250).expect("the row FTP maps onto the bike");
+        let named = NamedAnchor {
+            name: AnchorName::Sport(SportFamily::Ride, SportAnchorName::Ftp),
+            point: &ftp,
+            kind,
+        };
+        assert_eq!(
+            anchor_sentence(
+                &strings,
+                "en",
+                AnchorReader::Coach,
+                UnitSystem::Metric,
+                named
+            )
+            .as_deref(),
+            Some("Anchor: FTP 250 W, the athlete's own value."),
+            "bug: a coach's reading of the athlete's stated FTP"
+        );
+        assert_eq!(
+            anchor_sentence(
+                &strings,
+                "en",
+                AnchorReader::Athlete,
+                UnitSystem::Metric,
+                named
+            )
+            .as_deref(),
+            Some("Anchor: FTP 250 W, your own value."),
+            "bug: the athlete's reading of their own stated FTP"
+        );
+    }
+
+    /// Every anchor a sentence can name, a sport family's or the athlete's
+    /// own, has its label in every locale the compiled catalogue carries:
+    /// an anchor with none is left out of the sentence, so a missing label
+    /// would drop the anchor from the notice, the screen and the prompt.
+    #[test]
+    fn every_anchor_has_its_label_in_every_compiled_locale() {
+        let strings = MessagingStringsRegistry::new();
+        let codes = SportAnchorName::ALL
+            .map(SportAnchorName::as_str)
+            .into_iter()
+            .chain(AthleteAnchorName::ALL.map(AthleteAnchorName::as_str));
+        for code in codes {
+            for locale in SUPPORTED_LOCALES {
+                let label =
+                    strings.get_exact(&messaging_strings::envelope_anchor_label_key(code), locale);
+                assert!(
+                    label.is_some_and(|label| !label.trim().is_empty()),
+                    "bug: the anchor '{code}' has no label in {locale}, so no sentence names it"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_athletes_own_anchors_read_with_their_unit_source_and_framing() {
+        let strings = MessagingStringsRegistry::new();
+        let mut profile = UserPhysiologicalProfile::new(Uuid::nil(), SportType::Ride);
+        profile.resting_hr = Some(46);
+        profile.vo2_max = Some(58.4);
+        profile.vo2_max_method = Some("cooper_test".to_owned());
+        profile.w_prime_joules = Some(ProvenancedValue::new(
+            18_500,
+            MetricProvenance {
+                kind: MeasurementKind::Estimated,
+                origin: Some("vekta".to_owned()),
+                as_of: None,
+            },
+        ));
+        profile.d_prime_meters = Some(ProvenancedValue::new(
+            180.0,
+            MetricProvenance {
+                kind: MeasurementKind::Measured,
+                origin: Some(ATHLETE_REPORTED_ORIGIN.to_owned()),
+                as_of: None,
+            },
+        ));
+        let held = sport_anchors::held_anchors(&profile, &[]);
+        let sentence = |name: AthleteAnchorName| {
+            let point = held.own(name).expect("the profile holds it");
+            anchor_sentence(
+                &strings,
+                "en",
+                AnchorReader::Coach,
+                UnitSystem::Metric,
+                NamedAnchor {
+                    name: AnchorName::Athlete(name),
+                    point,
+                    kind: held.own_kind(name),
+                },
+            )
+        };
+
+        assert_eq!(
+            sentence(AthleteAnchorName::RestingHeartRate).as_deref(),
+            Some("Anchor: resting heart rate 46 bpm, the athlete's own value."),
+            "bug: the resting heart rate the athlete stated reads as an estimate"
+        );
+        assert_eq!(
+            sentence(AthleteAnchorName::Vo2max).as_deref(),
+            Some("Anchor: VO2max about 58 ml/kg/min (estimate), the athlete's own value."),
+            "bug: a VO2max found by an equation reads as a plain number"
+        );
+        assert_eq!(
+            sentence(AthleteAnchorName::WPrime).as_deref(),
+            Some("Anchor: W′ about 18500 J (estimate), from vekta."),
+            "bug: W′ lost its estimate marker or its producer"
+        );
+        assert_eq!(
+            sentence(AthleteAnchorName::DPrime).as_deref(),
+            Some("Anchor: D′ about 180 m (estimate), the athlete's own value."),
+            "bug: a D′ read off the profile row at low confidence reads as one precise number"
         );
     }
 }

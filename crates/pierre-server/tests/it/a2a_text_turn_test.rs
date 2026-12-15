@@ -42,7 +42,9 @@ use pierre_core::llm::{
     ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, StreamChunk,
 };
 use pierre_core::models::a2a::user_task_key;
-use pierre_core::models::{AddMessageParams, ConversationTurnId};
+use pierre_core::models::{
+    AddMessageParams, ConversationTurnId, SportType, UserPhysiologicalProfile,
+};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::{Transport, TransportPolicy};
 use pierre_database::repositories::USER_EXPORT_TABLES;
@@ -751,6 +753,84 @@ async fn a_follow_up_replays_nothing_a_first_party_row_derived_from() {
     assert!(
         !sent.contains(stamped),
         "a first-party row replayed over A2A"
+    );
+}
+
+// ============================================================================
+// The saved physiology: training data, under the profile's stamp (carnet#2094)
+// ============================================================================
+
+/// The question of the outside turn serving the athlete whose profile any
+/// transport may carry.
+const OPEN_PROFILE_QUESTION: &str = "Based on the threshold work I have been doing on the bike \
+                                     lately, how hard should my intervals be in the next block?";
+/// The question of the outside turn serving the athlete whose profile is kept
+/// to Dravr's own surfaces.
+const KEPT_PROFILE_QUESTION: &str = "Looking at my power on the bike over the past few weeks, \
+                                     what targets should my threshold intervals use this month?";
+
+/// How the athlete context reads an FTP the athlete saved.
+fn saved_ftp_line(watts: u32) -> String {
+    format!("Anchor: FTP {watts} W, the athlete's own value.")
+}
+
+/// Save `watts` as `rider`'s FTP, the profile stamped `policy`.
+async fn save_ftp(resources: &ServerContext, rider: &Rider, watts: u32, policy: TransportPolicy) {
+    let mut profile = UserPhysiologicalProfile::new(rider.user_id, SportType::Ride);
+    profile.ftp_watts = Some(watts);
+    profile.transport_policy = policy;
+    resources
+        .common
+        .repos
+        .user_physiological_profile
+        .upsert_user_physiological_profile(rider.tenant, rider.user_id, &profile)
+        .await
+        .unwrap();
+}
+
+/// The saved physiology rides every turn's athlete context. It is training
+/// data, not the agent's memory, so an outside client's turn reads it as
+/// `export_dossier` serves it there — unless the profile was written from
+/// first-party-only data (carnet#769), which only Dravr's own surfaces read.
+/// The control turn proves the kept FTP was there to leak.
+#[tokio::test]
+async fn a_text_turn_carries_the_saved_ftp_unless_the_profile_is_kept_first_party() {
+    let fx = fixture().await;
+    let open = athlete_with_relay(&fx.resources).await;
+    save_ftp(&fx.resources, &open, 263, TransportPolicy::AnyTransport).await;
+    let kept = athlete_with_relay(&fx.resources).await;
+    save_ftp(&fx.resources, &kept, 287, TransportPolicy::FirstPartyOnly).await;
+
+    for (rider, question, watts, served) in [
+        (&open, OPEN_PROFILE_QUESTION, 263, true),
+        (&kept, KEPT_PROFILE_QUESTION, 287, false),
+    ] {
+        let before = fx.model.calls_so_far();
+        let sent = rpc(
+            &fx.app,
+            &grant(&fx.resources, rider, READ_ONLY),
+            "SendMessage",
+            text_message(question),
+        )
+        .await;
+        assert_eq!(
+            sent["result"]["task"]["status"]["state"], "TASK_STATE_COMPLETED",
+            "bug: an A2A turn over a saved profile must still answer: {sent}"
+        );
+        assert_eq!(
+            turn_calls(&fx, before, question).contains(&saved_ftp_line(watts)),
+            served,
+            "bug: an A2A turn must carry a saved FTP exactly when the profile's stamp lets an \
+             outside client read it (expected {served} for {watts} W)"
+        );
+    }
+
+    let before = fx.model.calls_so_far();
+    own_turn(&fx, &kept, OWN_QUESTION).await;
+    assert!(
+        turn_calls(&fx, before, OWN_QUESTION).contains(&saved_ftp_line(287)),
+        "control: Dravr's own surface reads the first-party-only profile, so its absence \
+         over A2A is the transport's doing"
     );
 }
 

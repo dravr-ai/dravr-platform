@@ -24,7 +24,8 @@ pub const ATHLETE_REPORTED_ORIGIN: &str = "athlete-reported";
 /// persisted value: stored on the anchor row, read back by every reader.
 pub const COACH_STATED_ORIGIN: &str = "coach";
 
-/// Whether a physiological value was measured or estimated.
+/// Whether a physiological value was measured or estimated, or is a number
+/// the athlete stated as their own.
 ///
 /// A measured critical power is the athlete's CP; an estimated one is its
 /// producer's estimate of it (Vekta's), not a measurement. Where the value
@@ -37,8 +38,21 @@ pub enum MeasurementKind {
     /// set of time trials fitted to the model, a track test.
     Measured,
     /// Produced by a model from training data (a provider's or an app's), or
-    /// stated by the athlete without naming the test behind it.
+    /// a critical power or speed, W′, D′ or per-sport anchor stated without
+    /// naming the test behind it.
     Estimated,
+    // carnet#2094. The profile row already records it, as a threshold with
+    // no import provenance (what `set_physiology` writes) or a resting heart
+    // rate or `VO2max` stamped as the athlete's, and the one anchors reader
+    // (`held_anchors`) gives it this kind; a stored session anchor records it
+    // beside its kind (`TargetAnchor::stated`). The critical-power family
+    // keeps the athlete-stated default (D3): a CP stated without a test is
+    // estimated.
+    /// A threshold on the athlete's profile (FTP, threshold pace, threshold
+    /// or maximum heart rate), resting heart rate or `VO2max` as the athlete
+    /// stated it, naming no test or method: no estimate, it reads as the
+    /// number they gave.
+    Stated,
 }
 
 impl MeasurementKind {
@@ -48,18 +62,19 @@ impl MeasurementKind {
         match self {
             Self::Measured => "measured",
             Self::Estimated => "estimated",
+            Self::Stated => "stated",
         }
     }
 
-    /// Parse the DB string form. Anything but `measured` reads as
-    /// [`Self::Estimated`]: a value whose kind cannot be read must never be
-    /// presented as a measurement.
+    /// Parse the DB string form. Anything but `measured` or `stated` reads
+    /// as [`Self::Estimated`]: a value whose kind cannot be read must never
+    /// be presented as a measurement, or as the athlete's own number.
     #[must_use]
     pub fn parse_lenient(s: &str) -> Self {
-        if s == "measured" {
-            Self::Measured
-        } else {
-            Self::Estimated
+        match s {
+            "measured" => Self::Measured,
+            "stated" => Self::Stated,
+            _ => Self::Estimated,
         }
     }
 }
@@ -477,8 +492,18 @@ mod tests {
             MeasurementKind::Estimated
         );
         assert_eq!(
+            MeasurementKind::parse_lenient("stated"),
+            MeasurementKind::Stated,
+            "bug: the stored form as_str writes for Stated does not read back"
+        );
+        assert_eq!(
             MeasurementKind::parse_lenient("provider"),
             MeasurementKind::Estimated
+        );
+        assert_eq!(
+            MeasurementKind::parse_lenient("Stated"),
+            MeasurementKind::Estimated,
+            "bug: a kind in another spelling reads as the athlete's own number"
         );
         assert_eq!(
             MeasurementKind::parse_lenient(""),

@@ -30,6 +30,9 @@
 
 // Domain modules
 pub mod a2a;
+/// The names of the anchors a sentence words: a sport family's, or one of the
+/// athlete's own no sport holds.
+mod anchor_names;
 mod athlete;
 /// A cached activity row's key, and its place as it is served: id, name, and
 /// whether the athlete gave the name.
@@ -86,6 +89,9 @@ mod sleep;
 pub mod sport_anchors;
 /// The coarse sport family a provider sport type belongs to.
 pub mod sport_family;
+/// The athlete's anchor a session's targets are written on, as a plan week
+/// stores it.
+pub mod target_anchor;
 mod tenant;
 mod tool_selection;
 /// Endurance daily training-state rollup (`DailyTrainingState`) backing
@@ -182,15 +188,15 @@ pub use notification_door::{
 };
 
 // Physiology provenance domain
+pub use anchor_names::{AnchorName, AthleteAnchorName};
 pub use measurement::{
     AnchorOrigin, AnchorProvenance, AnchorStamp, MeasurementKind, MetricProvenance, ProfileVdot,
     ProvenancedValue, ThresholdProvenance, ThresholdStatedOn, ATHLETE_REPORTED_ORIGIN,
     COACH_STATED_ORIGIN,
 };
 pub use provider_thresholds::{ProviderThreshold, ProviderThresholds};
-pub use sport_anchors::{
-    AnchorUnit, HeldAnchors, ProfileTwin, SportAnchor, SportAnchorName, TargetAnchor,
-};
+pub use sport_anchors::{AnchorUnit, HeldAnchors, ProfileTwin, SportAnchor, SportAnchorName};
+pub use target_anchor::TargetAnchor;
 
 // User domain
 pub use invitation::{InvitationKind, PreApprovedEmail, UserInvitation};

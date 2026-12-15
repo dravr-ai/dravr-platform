@@ -23,16 +23,16 @@
 //! own block where the surface has one and folds it into the prose otherwise.
 
 use dravr_tronc::dates::civil_clock::format_civil_day;
-use pierre_contremaitre::anchor_strings::AnchorReader;
+use pierre_contremaitre::anchor_strings::{self, AnchorReader, NamedAnchor};
 use pierre_contremaitre::messaging_strings::{
-    envelope_purpose_key, MessagingStringsRegistry, KEY_ENVELOPE_DAY, KEY_ENVELOPE_HEADING,
+    envelope_purpose_key, filled, MessagingStringsRegistry, KEY_ENVELOPE_DAY, KEY_ENVELOPE_HEADING,
     KEY_ENVELOPE_RELABELLED,
 };
 use pierre_core::models::{UnitSystem, ENVELOPE_NOTICE_BLOCK_TYPE};
 use pierre_database::database::ConversationRecord;
 use pierre_memory::training_plans;
 use pierre_tool_runtime::envelope_notices::NoticeDay;
-use pierre_tool_runtime::envelope_words::{anchor_sentence, filled, finding_sentence};
+use pierre_tool_runtime::envelope_words::finding_sentence;
 use serde_json::{json, Value};
 use tracing::warn;
 
@@ -151,11 +151,15 @@ fn day_line(
             sentences.push(sentence);
         }
     }
-    if let Some(sentence) = day
-        .anchor
-        .as_ref()
-        .and_then(|anchor| anchor_sentence(strings, locale, reader, units, anchor))
-    {
+    if let Some(sentence) = day.anchor.as_ref().and_then(|anchor| {
+        anchor_strings::anchor_sentence(
+            strings,
+            locale,
+            reader,
+            units,
+            NamedAnchor::from_target(anchor),
+        )
+    }) {
         sentences.push(sentence);
     }
     let date = training_plans::parse_plan_date(&day.date)
@@ -218,6 +222,7 @@ mod tests {
             sport: Some(SportFamily::Ride),
             anchor: SportAnchorName::Ftp,
             kind: Some(MeasurementKind::Measured),
+            stated: false,
             value: AnchorValue {
                 value: 285.0,
                 low: None,
@@ -275,6 +280,7 @@ mod tests {
             sport: None,
             anchor: SportAnchorName::ThresholdSpeed,
             kind: Some(MeasurementKind::Measured),
+            stated: false,
             value: AnchorValue {
                 value: 4.0,
                 low: None,
@@ -307,6 +313,57 @@ mod tests {
     }
 
     #[test]
+    fn a_threshold_the_athlete_stated_reads_as_their_number_never_an_estimate() -> TestResult {
+        let strings = MessagingStringsRegistry::new();
+        // The FTP an athlete saved with `set_physiology`, as a measured day
+        // stores it: the athlete's statement kept beside the kind, or, on a
+        // day stored before kinds were, no kind at all.
+        let anchored = |stated: bool| {
+            let mut notice = day(vec![finding("cycle_mean_floor", Some(71.6), Some(80.0))?]);
+            notice.anchor = Some(TargetAnchor {
+                sport: Some(SportFamily::Ride),
+                anchor: SportAnchorName::Ftp,
+                kind: None,
+                stated,
+                value: AnchorValue {
+                    value: 250.0,
+                    low: None,
+                    high: None,
+                    origin: Some("athlete".to_owned()),
+                    as_of: None,
+                    method: None,
+                    confidence: AnchorConfidence::Low,
+                },
+                own_conversions: false,
+            });
+            Ok::<_, Box<dyn Error>>(notice)
+        };
+        let block = |stated: bool| {
+            envelope_notice_block(
+                &strings,
+                "en",
+                AnchorReader::Athlete,
+                UnitSystem::Metric,
+                &[anchored(stated)?],
+            )
+            .map(|block| lines(&block).join("\n"))
+            .ok_or_else(|| Box::<dyn Error>::from("a notice"))
+        };
+
+        let own = block(true)?;
+        assert!(
+            own.contains("Anchor: FTP 250 W, your own value."),
+            "bug: the FTP the athlete stated reads as an estimate in the notice: {own}"
+        );
+        let legacy = block(false)?;
+        assert!(
+            legacy.contains("Anchor: FTP about 250 W (estimate), your own value."),
+            "bug: an anchor recording no kind reads as a plain number for its origin alone: {legacy}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_low_confidence_anchor_is_shown_as_a_range_never_a_point() -> TestResult {
         let strings = MessagingStringsRegistry::new();
         let mut notice = day(vec![finding("map_without_definition", None, None)?]);
@@ -314,6 +371,7 @@ mod tests {
             sport: Some(SportFamily::Run),
             anchor: SportAnchorName::CriticalSpeed,
             kind: Some(MeasurementKind::Measured),
+            stated: false,
             value: AnchorValue {
                 value: 4.0,
                 low: Some(3.92),
@@ -354,6 +412,7 @@ mod tests {
                 sport: Some(SportFamily::Ride),
                 anchor: SportAnchorName::Ftp,
                 kind: Some(kind),
+                stated: false,
                 value: AnchorValue {
                     value: 285.0,
                     low: Some(275.0),
@@ -612,6 +671,7 @@ mod tests {
             sport: Some(SportFamily::Run),
             anchor: SportAnchorName::ThresholdSpeed,
             kind: Some(MeasurementKind::Measured),
+            stated: false,
             value: AnchorValue {
                 value: 4.0,
                 low: None,
@@ -646,6 +706,7 @@ mod tests {
             sport: Some(SportFamily::Run),
             anchor: SportAnchorName::CriticalSpeed,
             kind: Some(MeasurementKind::Estimated),
+            stated: false,
             value: AnchorValue {
                 value: 4.0,
                 low: Some(3.92),

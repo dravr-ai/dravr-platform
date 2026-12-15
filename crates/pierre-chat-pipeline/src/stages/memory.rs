@@ -8,8 +8,10 @@
 //!
 //! Composes the read-time [`Dossier`](pierre_core::models::Dossier) for the
 //! current (tenant, user) and renders its North Star + pillar + medical facts
-//! as an OKF markdown bundle appended to the system prompt. This is the only
-//! place stored [`UserFact`](pierre_memory::UserFact)s become prompt text.
+//! and the physiology anchors saved on the athlete's profile as an OKF
+//! markdown bundle appended to the system prompt. This is the only place
+//! stored [`UserFact`](pierre_memory::UserFact)s and the saved physiology
+//! become prompt text.
 //!
 //! Complementary to [`pierre_services::memory_extraction`], which runs after
 //! the turn completes and distills new facts from the exchange.
@@ -66,19 +68,27 @@ impl ChatPipelineContext {
 /// Append the per-user OKF context bundle to the system prompt.
 ///
 /// Composes the dossier for the given (tenant, user) and renders its pillar
-/// context. Errors and empty context both pass through silently — the bundle
-/// is a best-effort enhancement, not a hard dependency of the dispatch path.
+/// context and the physiology anchors on the athlete's profile (FTP,
+/// critical power and speed, threshold pace, threshold, max and resting heart
+/// rate, `VO2max`, W′, D′), so the agent knows them without a tool call
+/// (carnet#2094). Errors and empty context both pass through silently — the
+/// bundle is a best-effort enhancement, not a hard dependency of the dispatch
+/// path.
 ///
 /// Only what the athlete's tier consent lets the agent read is rendered
 /// ([`MemoryReach`], carnet#1544): the medical facts under `sensitive_t2`,
 /// the North Star and pillar facts under `sensitive_t3`. In place of what it
 /// withholds the prompt says the athlete keeps it from AI, whether or not
 /// anything is stored, so the agent neither pretends to remember nor learns
-/// what is on file.
+/// what is on file. The physiology is training data, not the agent's memory,
+/// and stays.
 ///
 /// Its facts are the agent's memory, T3, so an outside client's turn (A2A, an
 /// API key) gets none of them, `sensitive_t3` given or not
-/// ([`ai_scope::admit_memory_by_stamp`], JF 2026-11-25, carnet#1966).
+/// ([`ai_scope::admit_memory_by_stamp`], JF 2026-11-25, carnet#1966). The
+/// physiology reaches an outside client's turn as `export_dossier` serves it
+/// there: through [`ai_scope::admit_derived`], which leaves out a profile
+/// written from first-party-only data (carnet#769).
 pub async fn inject_okf_bundle(
     dossier_repo: &dyn DossierRepository,
     tenant_id: TenantId,
