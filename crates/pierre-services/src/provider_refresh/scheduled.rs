@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use dravr_enforme::error::{EnformeError, EnformeResult};
 use dravr_enforme::models::connection::ConnectedUser;
 use dravr_enforme::SyncOrchestrator;
-use dravr_equilibre_sync::{SyncResult, SyncStatus};
+use dravr_equilibre_sync::SyncResult;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::models::{DelegatedConnection, SmartScheduleWeights, TenantId};
 use pierre_database::repositories::WorkerRunRepository;
@@ -26,24 +26,36 @@ use pierre_providers::request_budget::in_background;
 use tokio::task::AbortHandle;
 use tokio::time::timeout;
 use tracing::field::Empty;
-use tracing::{info, instrument, warn};
+use tracing::{debug, info, instrument, warn};
 use uuid::Uuid;
 
-use super::{compute_smart_interval, record_sync_latency, SYNC_FAILURES, SYNC_SUCCESSES};
+use super::{compute_smart_interval, SYNC_FAILURES};
 use crate::coach_platform::coach_platforms;
 use crate::health_sync::{delegated_sync_scope, sync_error_is_push_stand_down, PierreSyncStorage};
-use crate::sync_failure_notice::{health_sync_failure_is_told, SyncFailureNotices};
+use crate::sync_failure_notice::{
+    health_sync_failure_is_told, sync_pass_landed, SyncFailureNotices,
+};
+
+/// Budget holds of the scheduled pass, and what a pass amounted to
+mod budget_hold;
+use budget_hold::{may_be_held, pass_outcome, BudgetWatch, HeldPasses, PassOutcome};
+/// Acting on what a pass amounted to: stamp a landed one, count the rest
+mod settle;
+use settle::Pass;
 
 /// Start the scheduled sync loop.
 ///
 /// Replaces enforme's built-in scheduler with a Pierre-aware version that:
 /// - Iterates all connected users/providers on a jittered interval
 /// - Calls `SyncOrchestrator::sync_user` for the actual sync
-/// - Updates `user_oauth_tokens.last_sync` after successful syncs
+/// - Updates `user_oauth_tokens.last_sync` only after a sync that landed
+///   every data type
 /// - Tells the athlete once when a provider's sync fails, and re-arms that
 ///   notice when one lands ([`SyncFailureNotices`])
 /// - Tracks sync metrics (success/failure counts, latency)
-/// - Leaves each request to the signing app's budget, which the credentials carry
+/// - Leaves each request to the signing app's budget, which the credentials
+///   carry, and skips an athlete whose budget's background share is spent,
+///   paging that hold once (`budget_hold`, carnet#2112)
 /// - Then syncs the wellness of members read through a coach's link
 ///   ([`sync_delegated_members`]) from `storage`, the store the orchestrator
 ///   writes through: shared with the orchestrator and the server's context,
@@ -121,7 +133,7 @@ async fn run_scheduled_sync_cycle(
 
         sync_provider_users(
             orchestrator,
-            storage.registry(),
+            storage,
             notices,
             &users,
             provider_name,
@@ -274,7 +286,7 @@ async fn sync_delegated_member(
 /// Whether `link`'s delegated sync landed, logging what it did.
 fn delegated_sync_landed(link: &DelegatedConnection, synced: &EnformeResult<SyncResult>) -> bool {
     match synced {
-        Ok(result) if result.status == SyncStatus::Failed => {
+        Ok(result) if !sync_pass_landed(result) => {
             // The platform refused or failed a wellness read the credentials
             // were handed for: a coach key it no longer honours ends up here,
             // and is reported by this line alone (`crate::delegated_wellness`).
@@ -341,18 +353,31 @@ fn millis(duration: Duration) -> i64 {
 ///
 /// Each request a sync makes is admitted against the request budget of the
 /// user's token (the credentials carry its gate), so a spent window refuses
-/// only the users counted in it.
+/// only the users counted in it. An athlete whose budget's background share
+/// is spent is skipped whole, and each hold is reported once the cycle ends
+/// (`budget_hold`, carnet#2112).
 async fn sync_provider_users(
     orchestrator: &Arc<SyncOrchestrator>,
-    registry: &Arc<RepositoryRegistry>,
+    storage: &PierreSyncStorage,
     notices: &SyncFailureNotices,
     users: &[ConnectedUser],
     provider_name: &str,
     deadline: Duration,
 ) {
+    let registry = storage.registry();
     let repos = registry.auth_repos();
+    let backend = sync_backend(provider_name);
+    let mut held = HeldPasses::default();
     for user in users {
         if !user.is_active || session_sync_not_due(&repos, user, provider_name).await {
+            continue;
+        }
+        let budget = storage
+            .request_budget_of(&user.user_id, provider_name)
+            .await;
+        held.visited(budget.as_ref());
+        if held.check(budget.as_ref(), &backend).await {
+            debug!(user_id = user.user_id, provider = provider_name, "Scheduled sync skipped: the background share of the athlete's request budget is spent");
             continue;
         }
 
@@ -363,9 +388,11 @@ async fn sync_provider_users(
             user,
             provider_name,
             deadline,
+            BudgetWatch::new(budget.as_ref(), &mut held),
         )
         .await;
     }
+    held.report(provider_name).await;
 }
 
 /// Sync a single user for a given provider within `deadline`. A sync still
@@ -387,8 +414,9 @@ async fn sync_single_user_within(
     user: &ConnectedUser,
     provider_name: &str,
     deadline: Duration,
+    watch: BudgetWatch<'_>,
 ) {
-    let sync = sync_single_user(orchestrator, registry, notices, user, provider_name);
+    let sync = sync_single_user(orchestrator, registry, notices, user, provider_name, watch);
     if timeout(deadline, sync).await.is_err() {
         SYNC_FAILURES.fetch_add(1, Ordering::Relaxed);
         warn!(
@@ -406,6 +434,11 @@ async fn sync_single_user_within(
 /// on the enclosing span, so every line the sync logs names it; the same
 /// tenant is the one a landed sync stamps and a failed one reports on.
 ///
+/// Only a pass that synced every data type is stamped and re-arms the notice
+/// ([`pass_outcome`], carnet#2112); one `watch` then reads as held counts for
+/// the cycle's page. A failed session-read pass is still stamped, which paces
+/// its six-hourly visit ([`session_sync_not_due`]).
+///
 /// Nobody waits on a scheduled sync, so it runs [`in_background`]: each of its
 /// provider requests is admitted only inside the background share of the
 /// app's windows, leaving the rest to the reads an athlete is waiting on. On
@@ -418,6 +451,7 @@ async fn sync_single_user(
     notices: &SyncFailureNotices,
     user: &ConnectedUser,
     provider_name: &str,
+    watch: BudgetWatch<'_>,
 ) {
     let repos = &registry.auth_repos();
     let backend = sync_backend(provider_name);
@@ -427,41 +461,58 @@ async fn sync_single_user(
     log_smart_schedule_interval(user, provider_name);
 
     let start = Instant::now();
-    match in_background(orchestrator.sync_user(&user.user_id, provider_name)).await {
-        Ok(result) => {
-            let elapsed = start.elapsed();
-            SYNC_SUCCESSES.fetch_add(1, Ordering::Relaxed);
-            record_sync_latency(elapsed);
-
-            info!(
-                user_id = user.user_id,
-                provider = provider_name,
-                records_created = result.records_created,
-                elapsed_ms = elapsed.as_millis() as u64,
-                "Scheduled sync completed"
-            );
-
-            if let (Some(user_uuid), Some(tenant)) = (user_uuid, tenant) {
-                record_landed_sync(repos, notices, user_uuid, tenant, &backend).await;
+    let synced = in_background(orchestrator.sync_user(&user.user_id, provider_name)).await;
+    let budget_held = may_be_held(&synced) && watch.reads_held(&backend).await;
+    let pass = Pass {
+        repos,
+        notices,
+        user,
+        provider_name,
+        backend: &backend,
+        user_uuid,
+        tenant,
+    };
+    let records_errored = synced.as_ref().map_or(0, |result| result.records_errored);
+    match pass_outcome(&synced, budget_held) {
+        PassOutcome::Landed => {
+            let records_created = synced.as_ref().map_or(0, |result| result.records_created);
+            pass.landed(records_created, start.elapsed()).await;
+        }
+        PassOutcome::Held => pass.held(budget_held, records_errored),
+        PassOutcome::Failed => pass.failed(records_errored).await,
+        PassOutcome::Errored => {
+            if let Err(e) = &synced {
+                report_errored_sync(registry, notices, user, provider_name, e, tenant).await;
             }
         }
-        // A push grant stored while the sync ran: the roster's stand-down
-        // reached late (logged there), so nothing failed and nobody is told
-        // (carnet#1590).
-        Err(e)
-            if sync_error_is_push_stand_down(registry, &user.user_id, provider_name, &e).await => {}
-        Err(e) => {
-            SYNC_FAILURES.fetch_add(1, Ordering::Relaxed);
-            warn!(
-                user_id = user.user_id,
-                provider = provider_name,
-                backend = %backend,
-                error = %e,
-                "Scheduled sync failed"
-            );
-            report_failed_sync(notices, &e, user_uuid, tenant, &backend).await;
-        }
     }
+}
+
+/// Count, log and report a pass that ended on `e`, unless a push grant
+/// stored while it ran is why: the roster's stand-down then reached late
+/// (logged there), so nothing failed and nobody is told (carnet#1590).
+async fn report_errored_sync(
+    registry: &RepositoryRegistry,
+    notices: &SyncFailureNotices,
+    user: &ConnectedUser,
+    provider_name: &str,
+    e: &EnformeError,
+    tenant: Option<TenantId>,
+) {
+    if sync_error_is_push_stand_down(registry, &user.user_id, provider_name, e).await {
+        return;
+    }
+    let backend = sync_backend(provider_name);
+    SYNC_FAILURES.fetch_add(1, Ordering::Relaxed);
+    warn!(
+        user_id = user.user_id,
+        provider = provider_name,
+        backend = %backend,
+        error = %e,
+        "Scheduled sync failed"
+    );
+    let user_uuid = user.user_id.parse::<Uuid>().ok();
+    report_failed_sync(notices, e, user_uuid, tenant, &backend).await;
 }
 
 /// The tenant of the athlete's `backend` token row, read once per sync;
@@ -500,14 +551,19 @@ async fn record_landed_sync(
     tenant: TenantId,
     backend: &str,
 ) {
+    stamp_last_sync(repos, user_uuid, tenant, backend).await;
+    notices.sync_landed(user_uuid, tenant, backend).await;
+}
+
+/// Stamp `last_sync` on the `backend` token row of `tenant` now.
+async fn stamp_last_sync(repos: &AuthRepos, user_uuid: Uuid, tenant: TenantId, backend: &str) {
     if let Err(e) = repos
         .oauth_tokens
         .update_provider_last_sync(user_uuid, tenant, backend, Timestamp::now())
         .await
     {
-        warn!(%user_uuid, provider = %backend, error = %e, "could not stamp last_sync after a landed sync");
+        warn!(%user_uuid, provider = %backend, error = %e, "could not stamp last_sync after a sync");
     }
-    notices.sync_landed(user_uuid, tenant, backend).await;
 }
 
 /// Log the recommended smart-schedule interval for a user.
@@ -714,7 +770,7 @@ mod tests {
     }
 
     /// An orchestrator syncing WHOOP through `provider`, over `repos`.
-    fn whoop_orchestrator(
+    pub(super) fn whoop_orchestrator(
         repos: &Arc<RepositoryRegistry>,
         provider: impl SyncProvider + 'static,
     ) -> Arc<SyncOrchestrator> {
@@ -742,9 +798,9 @@ mod tests {
     /// A WHOOP stand-in that asks `budget` to admit each sleep read, as a
     /// real provider's HTTP client does before it sends, and records whether
     /// it was admitted.
-    struct AdmitsEachRead {
-        budget: RequestBudget,
-        admitted: Arc<Mutex<Vec<bool>>>,
+    pub(super) struct AdmitsEachRead {
+        pub(super) budget: RequestBudget,
+        pub(super) admitted: Arc<Mutex<Vec<bool>>>,
     }
 
     #[async_trait]
@@ -817,7 +873,7 @@ mod tests {
     }
 
     /// Seed an athlete with a WHOOP token in their own tenant.
-    async fn whoop_athlete(repos: &Arc<RepositoryRegistry>) -> (Uuid, TenantId) {
+    pub(super) async fn whoop_athlete(repos: &Arc<RepositoryRegistry>) -> (Uuid, TenantId) {
         let user = create_test_user(&format!("{}@example.com", Uuid::new_v4()), None);
         repos.users.create(&user).await.unwrap();
         let tenant_id = TenantId::generate();
@@ -894,7 +950,7 @@ mod tests {
             Duration::from_secs(30),
             sync_provider_users(
                 &orchestrator,
-                &repos,
+                &PierreSyncStorage::new(&repos),
                 &notices,
                 &athletes,
                 "whoop",
@@ -977,6 +1033,7 @@ mod tests {
             &user,
             "whoop",
             Duration::from_secs(30),
+            BudgetWatch::new(None, &mut HeldPasses::default()),
         )
         .with_subscriber(subscriber)
         .await;
@@ -1056,6 +1113,7 @@ mod tests {
             &user,
             "whoop",
             Duration::from_secs(30),
+            BudgetWatch::new(None, &mut HeldPasses::default()),
         )
         .await;
 
@@ -1102,6 +1160,7 @@ mod tests {
                 &user,
                 "garmin",
                 Duration::from_secs(30),
+                BudgetWatch::new(None, &mut HeldPasses::default()),
             )
             .await;
             let unclaimed = repos

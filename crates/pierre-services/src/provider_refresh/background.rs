@@ -6,9 +6,10 @@
 
 //! One provider sync a refresh spawned and nobody waits on.
 
+use std::fmt::Display;
 use std::sync::Arc;
 
-use dravr_enforme::error::{EnformeError, EnformeResult};
+use dravr_enforme::error::EnformeResult;
 use dravr_enforme::SyncOrchestrator;
 use dravr_equilibre_sync::SyncResult;
 use dravr_tronc::dates::Timestamp;
@@ -19,6 +20,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::health_sync::{sync_error_is_push_stand_down, wellness_pull_stands_down};
+use crate::sync_failure_notice::sync_pass_landed;
 
 /// A background sync of `provider` for `user_id` in `tenant_id`.
 pub(super) struct BackgroundSync {
@@ -54,12 +56,17 @@ impl BackgroundSync {
     ///
     /// A landed one stamps `last_sync`; a push grant stored mid-sync is the stand-down `run` checks for,
     /// reached late, and is reported as nothing (carnet#1590); any other failure is logged and
-    /// raised as `sync.failed`.
+    /// raised as `sync.failed`, a pass that ended without an error but did not land
+    /// ([`sync_pass_landed`]) included: it stamps nothing (carnet#2112).
     async fn settle(&self, outcome: &EnformeResult<SyncResult>) -> Settled {
         match outcome {
-            Ok(landed) => {
+            Ok(landed) if sync_pass_landed(landed) => {
                 self.landed(landed).await;
                 Settled::Landed
+            }
+            Ok(unlanded) => {
+                self.failed(&format!("{} data types failed", unlanded.records_errored));
+                Settled::Failed
             }
             Err(e)
                 if sync_error_is_push_stand_down(
@@ -112,8 +119,8 @@ impl BackgroundSync {
         }
     }
 
-    /// Log a failed sync and raise `sync.failed`.
-    fn failed(&self, error: &EnformeError) {
+    /// Log a failed sync and raise `sync.failed`, `error` saying why.
+    fn failed(&self, error: &dyn Display) {
         let (user_id, tenant_id, provider) = (self.user_id, self.tenant_id, &self.provider);
         warn!(provider = %provider, error = %error, "Background provider sync failed");
         info!(
@@ -142,7 +149,9 @@ enum Settled {
 
 #[cfg(test)]
 mod tests {
+    use dravr_enforme::error::EnformeError;
     use dravr_enforme::traits::cursor_store::SyncCursorStore;
+    use dravr_equilibre_sync::SyncStatus;
     use pierre_test_support::db::create_test_db;
     use pierre_test_support::garmin::{connect_garmin_session, create_athlete, grant_garmin_push};
 
@@ -193,6 +202,54 @@ mod tests {
             sync.settle(&Err(store_down)).await,
             Settled::Failed,
             "bug: a store failure is still a failure"
+        );
+    }
+
+    /// carnet#2112: a pass that ended without an error but could not sync a
+    /// data type did not land, so it settles as a failure and stamps nothing.
+    #[tokio::test]
+    async fn a_pass_that_did_not_land_is_a_failure_and_stamps_nothing() {
+        let db = create_test_db().await.unwrap();
+        let repos = Arc::clone(db.repositories());
+        let (user, tenant) = create_athlete(&repos).await.unwrap();
+        connect_garmin_session(&repos, user, tenant).await.unwrap();
+        let storage = Arc::new(PierreSyncStorage::new(&repos));
+        let sync = BackgroundSync {
+            orchestrator: storage
+                .build_orchestrator(None, WellnessOrigins::default(), None)
+                .unwrap(),
+            repos: repos.auth_repos(),
+            registry: Arc::clone(&repos),
+            user_id: user,
+            tenant_id: tenant,
+            provider: "garmin".to_owned(),
+        };
+        let unlanded = SyncResult {
+            status: SyncStatus::Failed,
+            provider: "garmin".to_owned(),
+            user_id: user.to_string(),
+            records_created: 0,
+            records_updated: 0,
+            records_skipped: 0,
+            records_errored: 2,
+            error_message: None,
+            started_at: Timestamp::now(),
+            completed_at: Some(Timestamp::now()),
+        };
+
+        assert_eq!(
+            sync.settle(&Ok(unlanded)).await,
+            Settled::Failed,
+            "bug: a pass that did not land settled as landed"
+        );
+        let stamped = repos
+            .oauth_tokens
+            .get_provider_last_sync(user, tenant, &sync_backend("garmin"))
+            .await
+            .unwrap();
+        assert!(
+            stamped.is_none(),
+            "bug: a pass that did not land stamped last_sync: {stamped:?}"
         );
     }
 }

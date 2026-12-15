@@ -1822,8 +1822,8 @@ source = "git+https://github.com/dravr-ai/dravr-contremaitre.git?rev=ee60d8c8c70
 
 [[package]]
 name = "dravr-enforme"
-version = "0.25.1"
-source = "git+https://github.com/dravr-ai/dravr-enforme.git?tag=v0.25.1#ebe20326d4f1e852fef7e64166f98cb90e6aa61f"
+version = "0.26.0"
+source = "git+https://github.com/dravr-ai/dravr-enforme.git?tag=v0.26.0#66eea5a3d7b4ffa1493f5700f9cdaeed7b90158e"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -5619,7 +5619,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash 2.1.3",
  "rustls",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -5657,7 +5657,7 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "tracing",
  "windows-sys 0.61.2",
 ]
@@ -6290,7 +6290,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b8050abb251097357e24aff63ba2c52a6309ecb7d23a5474023df960a02694d8"
 dependencies = [
  "annotate-snippets",
- "base64 0.21.7",
+ "base64 0.23.1",
  "encoding_rs_io",
  "granit-parser",
  "nohash-hasher",

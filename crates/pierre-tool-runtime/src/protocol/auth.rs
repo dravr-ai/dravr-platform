@@ -660,11 +660,11 @@ impl AuthService {
     /// The request budget the athlete's stored token for `provider_name`
     /// is admitted against, read without refreshing it: what sizes the calls
     /// a walk through that token may make, asked on a tool's read path,
-    /// where no refresh over the network belongs. `None` when no token is
-    /// stored, the store cannot be read (logged), or nothing counts its
-    /// calls.
-    #[cfg(feature = "tools-data")]
-    pub(crate) async fn stored_request_budget(
+    /// where no refresh over the network belongs, and by the scheduled health
+    /// sync before a pass, to stand it down while its budget's background
+    /// share is spent (carnet#2112). `None` when no token is stored, the store
+    /// cannot be read (logged), or nothing counts its calls.
+    pub async fn stored_request_budget(
         &self,
         provider_name: &str,
         user_id: Uuid,

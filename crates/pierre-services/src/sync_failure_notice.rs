@@ -25,6 +25,8 @@ use std::sync::Arc;
 
 #[cfg(feature = "health-sync")]
 use dravr_enforme::EnformeError;
+#[cfg(feature = "health-sync")]
+use dravr_equilibre_sync::{SyncResult, SyncStatus};
 use pierre_core::models::TenantId;
 use pierre_database::repositories::ProviderConnectionRepository;
 use pierre_notifications::triggers::trigger_sync_failure;
@@ -128,4 +130,19 @@ pub const fn health_sync_failure_is_told(error: &EnformeError) -> bool {
             | EnformeError::RateLimited { .. }
             | EnformeError::PushFed { .. }
     )
+}
+
+/// Whether `result`, a sync pass that ended without an error, synced every
+/// data type it read.
+///
+/// A pass counts a data type it could not fetch or store in `records_errored`
+/// (its status then `Failed`) and goes on with the next, so an `Ok` alone is
+/// not a landing: a caller that stamped `last_sync`, re-armed the failure
+/// notice or answered "synced" on it would show data as fresh that never
+/// arrived (carnet#2112). Every caller of `SyncOrchestrator::sync_user`
+/// decides with this.
+#[cfg(feature = "health-sync")]
+#[must_use]
+pub fn sync_pass_landed(result: &SyncResult) -> bool {
+    result.status != SyncStatus::Failed && result.records_errored == 0
 }

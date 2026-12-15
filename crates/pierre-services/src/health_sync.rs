@@ -51,6 +51,7 @@ use crate::delegated_wellness::{
 use crate::sciotte_health_reader::{self, RefusedSessionReader, SciotteServiceReader, SessionRows};
 use crate::wellness_store::{IntradaySeries, WellnessLanded, WellnessStore, WellnessWriteMode};
 
+mod budget;
 mod flagged;
 mod push_fed;
 mod wellness_origin;
@@ -177,6 +178,17 @@ pub trait SyncCredentialRefresher: Send + Sync {
     /// refresh grant, so this is what a refresh of it amounts to. Best-effort:
     /// a failure is logged.
     async fn session_refused(&self, token: &UserOAuthToken);
+
+    /// The request budget the stored `provider` token of `user_id` in
+    /// `tenant_id` is counted in, read without refreshing it: what a
+    /// scheduled pass peeks at before it runs (carnet#2112). `None` when no
+    /// token is stored or nothing counts its calls.
+    async fn request_budget(
+        &self,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        provider: &str,
+    ) -> Option<RequestBudget>;
 
     /// What `member`'s `provider` wellness syncs with through their human
     /// coach's confirmed link

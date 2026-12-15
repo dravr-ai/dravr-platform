@@ -25,6 +25,7 @@ use tokio::sync::RwLock;
 use tracing::error;
 use uuid::Uuid;
 
+use super::hold::BudgetHold;
 use super::session_read::{self, SESSION_READ_BACKENDS};
 use super::{
     budget_refusal, is_background, Holder, ProviderRateLimiter, RateLimitStatus, SESSION_BACKENDS,
@@ -176,6 +177,26 @@ impl RequestBudget {
                 Ok(())
             }
         }
+    }
+
+    /// The window that refuses this budget's next background request to
+    /// `provider`, read without taking one; `None` while every window has
+    /// room at the background share, and for a signed-in session's budgets,
+    /// which are one athlete's own (carnet#2112).
+    ///
+    /// # Errors
+    /// A database error when a window cannot be read.
+    pub async fn background_hold(&self, provider: &str) -> AppResult<Option<BudgetHold>> {
+        self.limiter.background_hold(provider, &self.holder).await
+    }
+
+    /// Claim the one alert `hold` raises, across every instance: `true` for
+    /// the first caller for its spent bucket only.
+    ///
+    /// # Errors
+    /// A database error when the marker cannot be written.
+    pub async fn claim_hold_alert(&self, hold: &BudgetHold) -> AppResult<bool> {
+        self.limiter.claim_hold_alert(hold).await
     }
 
     /// The calls a day one athlete's detail walk at `provider` may make

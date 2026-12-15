@@ -493,8 +493,8 @@ fn server_app(limiter: &Arc<ProviderRateLimiter>) -> RequestBudget {
 }
 
 /// An Intervals.icu OAuth app few athletes granted has the provider's
-/// minimum day, 5,000 requests (forum.intervals.icu/t/609), for one athlete
-/// as for all: with 4,999 counted the 5,000th is taken, the next refused with
+/// minimum day, 8,000 requests (the app's Rate Limits page), for one athlete
+/// as for all: with 7,999 counted the 8,000th is taken, the next refused with
 /// the wait until midnight UTC, giving back its 15-minute slot. The one
 /// athlete who granted the app may spend the whole day.
 #[tokio::test]
@@ -503,7 +503,7 @@ async fn an_intervals_app_few_athletes_granted_has_the_minimum_day() {
     grant_server_app(&repos, 1).await;
     let limiter = Arc::new(limiter_over(&repos));
     let app = budget_counter_key(INTERVALS, APP);
-    spend(&repos, &app, ONE_DAY, 4_999).await;
+    spend(&repos, &app, ONE_DAY, 7_999).await;
     let athlete = server_app(&limiter);
 
     athlete.admit(INTERVALS).await.unwrap();
@@ -514,7 +514,7 @@ async fn an_intervals_app_few_athletes_granted_has_the_minimum_day() {
         .retry_after_secs()
         .expect("the refusal names its wait");
     assert!(wait > 0 && wait <= ONE_DAY.as_secs(), "{wait}");
-    assert_eq!(spent(&repos, &app, ONE_DAY).await, 5_000);
+    assert_eq!(spent(&repos, &app, ONE_DAY).await, 8_000);
     assert_eq!(
         spent(&repos, &app, FIFTEEN_MINUTES).await,
         1,
@@ -522,20 +522,20 @@ async fn an_intervals_app_few_athletes_granted_has_the_minimum_day() {
     );
 }
 
-/// Past the 50 athletes the minimum covers, each athlete who granted the app
-/// adds 100 requests to its day: with 51 the day holds 5,100, the 5,100th
+/// Past the 80 athletes the minimum covers, each athlete who granted the app
+/// adds 100 requests to its day: with 81 the day holds 8,100, the 8,100th
 /// request is taken and the next refused.
 #[tokio::test]
-async fn each_athlete_past_the_fiftieth_adds_a_hundred_to_the_apps_day() {
+async fn each_athlete_past_the_eightieth_adds_a_hundred_to_the_apps_day() {
     let repos = database().await;
-    grant_server_app(&repos, 51).await;
+    grant_server_app(&repos, 81).await;
     let limiter = Arc::new(limiter_over(&repos));
-    spend(&repos, &budget_counter_key(INTERVALS, APP), ONE_DAY, 5_099).await;
+    spend(&repos, &budget_counter_key(INTERVALS, APP), ONE_DAY, 8_099).await;
 
     server_app(&limiter)
         .admit(INTERVALS)
         .await
-        .expect("the 5,100th request of the day is taken");
+        .expect("the 8,100th request of the day is taken");
     let refused = server_app(&limiter).admit(INTERVALS).await.unwrap_err();
     assert_eq!(refused.code, ErrorCode::ExternalRateLimited);
 }
@@ -578,11 +578,11 @@ async fn two_athletes_of_one_app_spend_one_pool() {
     let first = registry.request_budget(APP, None).expect("a counted app");
     let second = registry.request_budget(APP, None).expect("a counted app");
     let app = budget_counter_key(INTERVALS, APP);
-    spend(&repos, &app, ONE_DAY, 4_998).await;
+    spend(&repos, &app, ONE_DAY, 7_998).await;
 
     first.admit(INTERVALS).await.unwrap();
     second.admit(INTERVALS).await.unwrap();
-    assert_eq!(spent(&repos, &app, ONE_DAY).await, 5_000);
+    assert_eq!(spent(&repos, &app, ONE_DAY).await, 8_000);
     for athlete in [&first, &second] {
         let refused = athlete.admit(INTERVALS).await.unwrap_err();
         assert_eq!(refused.code, ErrorCode::ExternalRateLimited);
@@ -590,7 +590,7 @@ async fn two_athletes_of_one_app_spend_one_pool() {
 }
 
 /// A backfill runs in the background share, a quarter of the app's pool:
-/// with 1,249 of the day's 5,000 counted one more backfill request is taken
+/// with 1,999 of the day's 8,000 counted one more backfill request is taken
 /// and the next refused, while the reads athletes are waiting on keep the
 /// other three quarters.
 #[tokio::test]
@@ -598,7 +598,7 @@ async fn a_backfill_stops_at_a_quarter_of_the_pool_and_reads_keep_the_rest() {
     let repos = database().await;
     let limiter = Arc::new(limiter_over(&repos));
     let app = budget_counter_key(INTERVALS, APP);
-    spend(&repos, &app, ONE_DAY, 1_249).await;
+    spend(&repos, &app, ONE_DAY, 1_999).await;
     let budget = server_app(&limiter);
 
     in_background(budget.admit(INTERVALS)).await.unwrap();
@@ -609,7 +609,7 @@ async fn a_backfill_stops_at_a_quarter_of_the_pool_and_reads_keep_the_rest() {
         .admit(INTERVALS)
         .await
         .expect("a read an athlete is waiting on is past the background share");
-    assert_eq!(spent(&repos, &app, ONE_DAY).await, 1_251);
+    assert_eq!(spent(&repos, &app, ONE_DAY).await, 2_001);
 }
 
 /// A tenant's own Intervals.icu app carries the daily budget its admin
@@ -635,17 +635,17 @@ async fn a_tenant_apps_registered_day_replaces_the_pool() {
 }
 
 /// The grant count is read once and kept, not read on every request: an
-/// instance that sized the pool before 51 athletes granted the app keeps the
-/// minimum day and refuses the 5,001st request, while an instance that reads
-/// the count afresh sizes the pool at 5,100 and takes it.
+/// instance that sized the pool before 81 athletes granted the app keeps the
+/// minimum day and refuses the 8,001st request, while an instance that reads
+/// the count afresh sizes the pool at 8,100 and takes it.
 #[tokio::test]
 async fn the_grant_count_is_kept_between_requests_not_read_for_each() {
     let repos = database().await;
     let counted_early = Arc::new(limiter_over(&repos));
     server_app(&counted_early).admit(INTERVALS).await.unwrap();
 
-    grant_server_app(&repos, 51).await;
-    spend(&repos, &budget_counter_key(INTERVALS, APP), ONE_DAY, 4_999).await;
+    grant_server_app(&repos, 81).await;
+    spend(&repos, &budget_counter_key(INTERVALS, APP), ONE_DAY, 7_999).await;
 
     let refused = server_app(&counted_early)
         .admit(INTERVALS)
@@ -656,18 +656,18 @@ async fn the_grant_count_is_kept_between_requests_not_read_for_each() {
     server_app(&counted_now)
         .admit(INTERVALS)
         .await
-        .expect("a fresh count of 51 athletes sizes the day at 5,100");
+        .expect("a fresh count of 81 athletes sizes the day at 8,100");
 }
 
-/// Only an OAuth grant sizes the pool: an API-key link is no grant, so 51
+/// Only an OAuth grant sizes the pool: an API-key link is no grant, so 81
 /// athletes who pasted a key leave the server's app at the minimum day, and
-/// its 5,001st request is refused.
+/// its 8,001st request is refused.
 #[tokio::test]
 async fn an_api_key_link_is_no_grant_of_the_apps_pool() {
     let repos = database().await;
-    link_athletes(&repos, 51, API_KEY_TOKEN_TYPE).await;
+    link_athletes(&repos, 81, API_KEY_TOKEN_TYPE).await;
     let limiter = Arc::new(limiter_over(&repos));
-    spend(&repos, &budget_counter_key(INTERVALS, APP), ONE_DAY, 5_000).await;
+    spend(&repos, &budget_counter_key(INTERVALS, APP), ONE_DAY, 8_000).await;
 
     let refused = server_app(&limiter).admit(INTERVALS).await.unwrap_err();
     assert_eq!(refused.code, ErrorCode::ExternalRateLimited);
@@ -730,7 +730,7 @@ async fn an_api_key_is_held_to_no_app_window() {
     let repos = database().await;
     let limiter = Arc::new(limiter_over(&repos));
     let app = budget_counter_key(INTERVALS, APP);
-    spend(&repos, &app, ONE_DAY, 5_000).await;
+    spend(&repos, &app, ONE_DAY, 8_000).await;
     let budget = RequestBudget::for_api_key(Arc::clone(&limiter), ATHLETE.to_owned());
 
     for request in 0..101 {
@@ -743,7 +743,7 @@ async fn an_api_key_is_held_to_no_app_window() {
         spent(&repos, &api_key_counter_key(INTERVALS, ATHLETE), ONE_DAY).await,
         101
     );
-    assert_eq!(spent(&repos, &app, ONE_DAY).await, 5_000);
+    assert_eq!(spent(&repos, &app, ONE_DAY).await, 8_000);
 }
 
 /// A key whose account is unknown is counted nowhere rather than under an

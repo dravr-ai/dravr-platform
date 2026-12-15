@@ -13,7 +13,7 @@ use pierre_providers::connect_prefetch::{ConnectPrefetches, PrefetchKey, Prefetc
 use pierre_providers::request_budget::in_background;
 use pierre_services::health_sync::{sync_error_is_push_stand_down, wellness_pull_stands_down};
 use pierre_services::provider_refresh::token_tenant;
-use pierre_services::sync_failure_notice::SyncFailureNotices;
+use pierre_services::sync_failure_notice::{sync_pass_landed, SyncFailureNotices};
 use tracing::{error, info};
 use uuid::Uuid;
 
@@ -30,7 +30,10 @@ use crate::first_sync::{backfill_verdict, BackfillVerdict, FirstSyncSlot};
 /// name the sync knows it under; a provider the sync does not manage
 /// (Strava's activities, read on demand) has nothing to backfill, and
 /// nothing runs. A backfill that fails tells the athlete once, through the
-/// sync-failure notices; one that lands re-arms them.
+/// sync-failure notices; one that lands re-arms them. One that ended without
+/// an error but could not sync a data type did not land ([`sync_pass_landed`]):
+/// it is told as a failure, and neither re-arms nor reports a landing
+/// (carnet#2112).
 ///
 /// A sign-in connect queues its follow-up only once the activity pre-fetch it
 /// started on the same session has finished, so the backfill never reads the
@@ -114,6 +117,21 @@ impl HealthBackfill {
         // The session is free before the report: the history walk it starts
         // reads the session next.
         drop(session);
+        if let Some(unlanded) = outcome
+            .as_ref()
+            .ok()
+            .filter(|result| !sync_pass_landed(result))
+        {
+            error!(
+                user_id = %self.user_id,
+                provider = %self.provider,
+                records_created = unlanded.records_created,
+                data_types_failed = unlanded.records_errored,
+                "Initial health data backfill did not land: a data type failed"
+            );
+            self.settle(BackfillVerdict::Failed).await;
+            return;
+        }
         self.report(outcome.as_ref().map(|landed| {
             landed
                 .records_created
@@ -162,6 +180,13 @@ impl HealthBackfill {
                 }
             },
         };
+        self.settle(verdict).await;
+    }
+
+    /// Act on a backfill's `verdict`: a told failure notifies once, a landing
+    /// re-arms the notice and reaches the [`crate::FirstSyncHook`].
+    async fn settle(&self, verdict: BackfillVerdict) {
+        let (user_id, provider) = (&self.user_id, &self.provider);
         // A failure the athlete is not told about (a dead credential, the
         // shared quota) neither notifies nor re-arms.
         if verdict == BackfillVerdict::FailedUntold {
@@ -282,6 +307,42 @@ mod tests {
                 "bug: a grant landing mid-backfill is never told, a store failure always is"
             );
         }
+    }
+
+    /// carnet#2112: a backfill that ended without an error but could not sync
+    /// a data type did not land. It settles as a told failure: the athlete's
+    /// sync-failure notice is claimed, so the next told failure stays quiet,
+    /// and nothing re-arms it as a landing would.
+    #[tokio::test]
+    async fn an_unlanded_backfill_is_told_as_a_failure() {
+        let db = create_test_db().await.unwrap();
+        let repos = Arc::clone(db.repositories());
+        let (athlete, tenant) = create_athlete(&repos).await.unwrap();
+        connect_garmin_session(&repos, athlete, tenant)
+            .await
+            .unwrap();
+        let backfill = HealthBackfill {
+            orchestrator: Arc::new(PierreSyncStorage::new(&repos))
+                .build_orchestrator(None, WellnessOrigins::default(), None)
+                .unwrap(),
+            repos: Arc::clone(&repos),
+            notices: SyncFailureNotices::new(Arc::clone(&repos.provider_connections), None),
+            first_sync: FirstSyncSlot::default(),
+            user_id: athlete.to_string(),
+            provider: "garmin".to_owned(),
+        };
+
+        backfill.settle(BackfillVerdict::Failed).await;
+
+        let unclaimed = repos
+            .provider_connections
+            .claim_sync_failure_notification(athlete, tenant, SESSION_BACKEND)
+            .await
+            .unwrap();
+        assert!(
+            !unclaimed,
+            "bug: a backfill that did not land must tell the athlete, claiming the notice"
+        );
     }
 
     /// The push-fed error stands down only when the push does serve the

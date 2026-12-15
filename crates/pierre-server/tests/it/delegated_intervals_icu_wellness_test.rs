@@ -73,7 +73,7 @@ use pierre_services::coach_consents::{set_coach_consents, ConsentChange};
 use pierre_services::coach_platform::coach_platform;
 use pierre_services::delegated_connections::{coach_roster, DelegationServices};
 use pierre_services::delegated_wellness::delegated_wellness_credentials;
-use pierre_services::health_sync::PierreSyncStorage;
+use pierre_services::health_sync::{PierreSyncStorage, WellnessOrigins};
 use pierre_services::provider_refresh::sync_delegated_members;
 use pierre_tool_runtime::implementations::sync::RefreshProviderDataTool;
 use pierre_tool_runtime::runtime::ToolRuntime;
@@ -670,7 +670,11 @@ async fn a_granted_link_syncs_through_the_coach_key_every_three_hours() {
 
     w.pass(t0).await;
     assert_eq!(w.api.roster_reads(), 1);
-    assert_eq!(w.api.wellness_reads(), vec![wellness_path("i201"); 3]);
+    assert_eq!(
+        w.api.wellness_reads(),
+        vec![wellness_path("i201")],
+        "bug: a pass reads the wellness more than once (carnet#2112)"
+    );
     assert_eq!(w.rows(&member, member.tenant).await, ONE_DAY);
     assert_eq!(w.rows(&member, w.coach.tenant).await, NO_ROWS);
 
@@ -678,8 +682,29 @@ async fn a_granted_link_syncs_through_the_coach_key_every_three_hours() {
     w.pass(t0 + HOUR_MS).await;
     assert!(w.api.hits.lock().unwrap().is_empty(), "not due within 3 h");
 
-    w.pass(t0 + 3 * HOUR_MS + 1).await;
-    assert_eq!(w.api.wellness_reads(), vec![wellness_path("i201"); 3]);
+    // Three hours on, another instance asks: its provider remembers no read,
+    // as this one's would not after five minutes, so the due pass reads.
+    let other_instance = w
+        .storage
+        .build_orchestrator(
+            None,
+            WellnessOrigins::named_by(&w.res.fitness.provider_registry),
+            None,
+        )
+        .unwrap();
+    sync_delegated_members(
+        &w.storage,
+        &other_instance,
+        INTERVALS_ICU,
+        t0 + 3 * HOUR_MS + 1,
+        PASS_DEADLINE,
+    )
+    .await;
+    assert_eq!(
+        w.api.wellness_reads(),
+        vec![wellness_path("i201")],
+        "bug: a link due again three hours on reads its wellness once (carnet#2112)"
+    );
     assert_eq!(w.rows(&member, member.tenant).await, ONE_DAY);
 }
 
@@ -760,7 +785,11 @@ async fn a_link_without_the_wellness_consent_spends_nothing() {
         .unwrap()
         .expect("the member's membership");
     w.pass(t0).await;
-    assert_eq!(w.api.wellness_reads().len(), 3);
+    assert_eq!(
+        w.api.wellness_reads().len(),
+        1,
+        "bug: a pass reads the wellness more than once (carnet#2112)"
+    );
     assert_eq!(w.rows(&member, member.tenant).await, ONE_DAY);
 }
 
@@ -775,9 +804,11 @@ async fn two_members_of_one_coach_share_one_roster_read() {
     assert_eq!(w.api.roster_reads(), 1);
     let mut reads = w.api.wellness_reads();
     reads.sort();
-    let mut expected = vec![wellness_path("i201"); 3];
-    expected.extend(vec![wellness_path("i202"); 3]);
-    assert_eq!(reads, expected);
+    let expected = vec![wellness_path("i201"), wellness_path("i202")];
+    assert_eq!(
+        reads, expected,
+        "bug: a pass reads a member's wellness more than once (carnet#2112)"
+    );
     assert_eq!(w.rows(&m1, m1.tenant).await, ONE_DAY);
     assert_eq!(w.rows(&m2, m2.tenant).await, ONE_DAY);
 }
@@ -923,7 +954,11 @@ async fn a_roster_that_leaves_the_private_fields_unknown_syncs_nothing() {
 
     w.pass(Timestamp::now().epoch_millis()).await;
     assert_eq!(w.api.roster_reads(), 1);
-    assert_eq!(w.api.wellness_reads(), vec![wellness_path("i204"); 3]);
+    assert_eq!(
+        w.api.wellness_reads(),
+        vec![wellness_path("i204")],
+        "bug: a pass reads the wellness more than once (carnet#2112)"
+    );
     assert_eq!(w.rows(&open, open.tenant).await, ONE_DAY);
     for member in &silent {
         assert_eq!(w.rows(member, member.tenant).await, NO_ROWS);
@@ -998,7 +1033,11 @@ async fn a_row_left_empty_by_the_private_fields_is_not_filed() {
     let t0 = Timestamp::now().epoch_millis();
 
     w.pass(t0).await;
-    assert_eq!(w.api.wellness_reads(), vec![wellness_path("i201"); 3]);
+    assert_eq!(
+        w.api.wellness_reads(),
+        vec![wellness_path("i201")],
+        "bug: a pass reads the wellness more than once (carnet#2112)"
+    );
     assert_eq!(w.rows(&member, member.tenant).await, NO_ROWS);
 
     // The sync landed, so the link is not due again inside its period.
@@ -1100,7 +1139,11 @@ async fn a_link_that_serves_no_read_syncs_nothing() {
     w.pass(t0 + HOUR_MS).await;
     assert!(w.api.hits.lock().unwrap().is_empty(), "held a full period");
     w.pass(t0 + 3 * HOUR_MS + 1).await;
-    assert_eq!(w.api.wellness_reads(), vec![wellness_path("i202"); 3]);
+    assert_eq!(
+        w.api.wellness_reads(),
+        vec![wellness_path("i202")],
+        "bug: a pass reads the wellness more than once (carnet#2112)"
+    );
     assert_eq!(w.rows(&unbound, unbound.tenant).await, NO_ROWS);
 }
 

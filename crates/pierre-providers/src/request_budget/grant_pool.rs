@@ -79,15 +79,15 @@ mod tests {
     use super::*;
 
     /// Intervals.icu's daily pool is 100 requests for each athlete who
-    /// granted the app, held to at least 5,000 and at most 50,000: the 50th
-    /// athlete still leaves it at the minimum and the 51st widens it, the
+    /// granted the app, held to at least 8,000 and at most 50,000: the 80th
+    /// athlete still leaves it at the minimum and the 81st widens it, the
     /// 500th fills it and the 501st adds nothing.
     #[test]
     fn the_intervals_pool_grows_by_a_hundred_an_athlete_between_its_clamps() {
         let pool = GrantPool::intervals_icu();
-        assert_eq!(pool.daily(0), 5_000);
-        assert_eq!(pool.daily(50), 5_000);
-        assert_eq!(pool.daily(51), 5_100);
+        assert_eq!(pool.daily(0), 8_000);
+        assert_eq!(pool.daily(80), 8_000);
+        assert_eq!(pool.daily(81), 8_100);
         assert_eq!(pool.daily(499), 49_900);
         assert_eq!(pool.daily(500), 50_000);
         assert_eq!(pool.daily(501), 50_000);
@@ -108,7 +108,7 @@ mod tests {
             assert_eq!(windows[0].window, FIFTEEN_MINUTES);
             windows[0].max_calls
         };
-        assert_eq!(short(5_000), 1_250);
+        assert_eq!(short(8_000), 1_250);
         assert_eq!(short(20_000), 1_250);
         assert_eq!(short(24_000), 1_500);
         assert_eq!(short(50_000), 3_125);

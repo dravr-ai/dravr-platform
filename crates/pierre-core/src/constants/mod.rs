@@ -381,15 +381,20 @@ pub mod rate_limits {
     /// adds to that app's daily pool.
     ///
     /// Intervals.icu's default daily limit for an OAuth app is "100/user per
-    /// day up to 500 users (max 50000 requests), with a minimum of 5000"
-    /// (forum.intervals.icu/t/609, post 1, as rewritten 2026-06-24): one
+    /// day up to 500 users (max 50000 requests), with a minimum of 8000"
+    /// (the app's own Rate Limits page in intervals.icu settings, read
+    /// 2026-12-14; forum.intervals.icu/t/609 said 5000 on 2026-06-24): one
     /// pool for the whole app, 100 for each athlete who granted it, never
     /// below [`INTERVALS_ICU_OAUTH_DAILY_MIN`] nor above
     /// [`INTERVALS_ICU_OAUTH_DAILY_MAX`], which any of its athletes may spend.
     pub const INTERVALS_ICU_OAUTH_DAILY_PER_ATHLETE: u32 = 100;
     /// The smallest daily pool of an Intervals.icu OAuth app, however few
-    /// athletes granted it: the "minimum of 5000" of that same limit.
-    pub const INTERVALS_ICU_OAUTH_DAILY_MIN: u32 = 5_000;
+    /// athletes granted it: the "minimum of 8000" of that same limit.
+    ///
+    /// Held at 5000 until 2026-12-14, the background share (a quarter of it)
+    /// ran out by mid-morning every day while the app used 16% of what
+    /// Intervals.icu allows (carnet#2112).
+    pub const INTERVALS_ICU_OAUTH_DAILY_MIN: u32 = 8_000;
     /// The largest daily pool of an Intervals.icu OAuth app, however many
     /// athletes granted it: the "max 50000 requests" of that same limit. An
     /// app past 500 athletes asks support@intervals.icu for more.

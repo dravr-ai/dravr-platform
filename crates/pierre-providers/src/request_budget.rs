@@ -17,7 +17,7 @@
 //!
 //! Intervals.icu sizes an OAuth app's windows by the athletes who granted
 //! it: one daily pool for the whole app, 100 requests for each of them,
-//! never below 5,000 nor above 50,000, which any of its athletes may spend,
+//! never below 8,000 nor above 50,000, which any of its athletes may spend,
 //! and a rolling 15-minute window of an eighth of the day, never below 2,500,
 //! of which each fixed 15-minute bucket here holds half, so the two buckets
 //! a rolling window can overlap never pass it together. The athletes are
@@ -83,6 +83,10 @@
 //! of a session, walk and context reads included, is also counted in the
 //! athlete's own session-read windows at that backend, by tier
 //! ([`session_read`], carnet#1661).
+//!
+//! Whether a holder's background share is spent can be read without taking
+//! a request ([`RequestBudget::background_hold`]), so a scheduled pass stands
+//! down before it asks for anything (carnet#2112, [`hold`]).
 
 use std::fmt;
 use std::future::Future;
@@ -841,6 +845,7 @@ mod detail_walk;
 mod grant_pool;
 pub use context_read::{context_read_counter_key, CONTEXT_READ_BURST_CALLS};
 mod handle;
+mod hold;
 mod session_read;
 use grant_pool::GrantPool;
 #[cfg(any(
@@ -855,6 +860,7 @@ use grant_pool::GrantPool;
 ))]
 pub(crate) use handle::carried_by;
 pub use handle::{admit, RequestBudget};
+pub use hold::BudgetHold;
 use session_read::SessionReadState;
 pub use session_read::{
     in_wellness_first_fill, keep_scope, minutes_until, session_read_cap, session_read_counter_key,

@@ -35,7 +35,7 @@ use pierre_services::oauth_flow::OAuthService;
 use pierre_services::owed_deletion;
 use pierre_services::personal_bests::is_measured_sport;
 use pierre_services::provider_revocation::DisconnectReason;
-use pierre_services::sync_failure_notice::health_sync_failure_is_told;
+use pierre_services::sync_failure_notice::{health_sync_failure_is_told, sync_pass_landed};
 use pierre_services::user_removal::ProviderDisconnector;
 use pierre_services::webhook_owner::{resolve_webhook_owner, WebhookOwner, WebhookTarget};
 use pierre_tool_runtime::activity_fetch::read_exact_backend;
@@ -850,9 +850,12 @@ async fn scan_new_runs(
 ///
 /// The orchestrator syncs every data type the WHOOP provider supplies from
 /// the user's cursors, so one call picks up whatever the event announced.
-/// New records are landed by [`land_whoop_records`]; a sync that found none
-/// or failed leaves `last_sync` and the SSE stream alone. Either outcome is
-/// reported to the sync-failure notices.
+/// New records are landed by [`land_whoop_records`]; a sync that found none,
+/// failed, or could not sync a data type ([`sync_pass_landed`]) leaves
+/// `last_sync` and the SSE stream alone. A sync that found none re-arms the
+/// sync-failure notices; one that could not sync a data type is told to them
+/// as a failure (carnet#2112), and one that failed as
+/// [`report_whoop_sync_error`] says.
 async fn sync_whoop_owner(
     resources: &Arc<ServerContext>,
     orchestrator: &SyncOrchestrator,
@@ -866,6 +869,17 @@ async fn sync_whoop_owner(
     };
 
     match orchestrator.sync_user(&user_id.to_string(), "whoop").await {
+        // A data type it could not sync: the records it did store stay, but
+        // nothing is stamped or re-armed, as the scheduled pass does (carnet#2112).
+        Ok(result) if !sync_pass_landed(&result) => {
+            log_unlanded_whoop_sync(
+                user_id,
+                provider_user_id,
+                result.records_created,
+                result.records_errored,
+            );
+            report_sync(resources, user_id, &tenant_id, "whoop", false).await;
+        }
         Ok(result) if result.records_created > 0 => {
             land_whoop_records(
                 resources,
@@ -876,26 +890,55 @@ async fn sync_whoop_owner(
             )
             .await;
         }
-        Ok(result) => {
+        Ok(_) => {
             info!(
                 user_id = %user_id,
                 whoop_user_id = %provider_user_id,
-                errors = result.records_errored,
                 "WHOOP webhook-triggered sync found no new records"
             );
             report_sync(resources, user_id, &tenant_id, "whoop", true).await;
         }
         Err(e) => {
-            warn!(
-                user_id = %user_id,
-                whoop_user_id = %provider_user_id,
-                error = %e,
-                "WHOOP webhook-triggered sync failed"
-            );
-            if health_sync_failure_is_told(&e) {
-                report_sync(resources, user_id, &tenant_id, "whoop", false).await;
-            }
+            report_whoop_sync_error(resources, user_id, &tenant_id, provider_user_id, &e).await;
         }
+    }
+}
+
+/// Log a WHOOP webhook sync that ended without an error but could not sync
+/// `data_types_failed` data types: it did not land, so `last_sync` is kept
+/// and the athlete is told it failed.
+fn log_unlanded_whoop_sync(
+    user_id: Uuid,
+    provider_user_id: &str,
+    records_created: u32,
+    data_types_failed: u32,
+) {
+    warn!(
+        user_id = %user_id,
+        whoop_user_id = %provider_user_id,
+        records_created,
+        data_types_failed,
+        "WHOOP webhook-triggered sync did not land; last_sync is kept"
+    );
+}
+
+/// Log a WHOOP webhook sync that ended on `error`, and tell the athlete when
+/// it is a failure they are told of ([`health_sync_failure_is_told`]).
+async fn report_whoop_sync_error(
+    resources: &ServerContext,
+    user_id: Uuid,
+    tenant_id: &str,
+    provider_user_id: &str,
+    error: &EnformeError,
+) {
+    warn!(
+        user_id = %user_id,
+        whoop_user_id = %provider_user_id,
+        error = %error,
+        "WHOOP webhook-triggered sync failed"
+    );
+    if health_sync_failure_is_told(error) {
+        report_sync(resources, user_id, tenant_id, "whoop", false).await;
     }
 }
 

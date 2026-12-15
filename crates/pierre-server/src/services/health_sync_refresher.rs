@@ -11,6 +11,7 @@ use dravr_enforme::error::{EnformeError, EnformeResult};
 use dravr_enforme::models::connection::ProviderCredentials;
 use dravr_enforme::RequestGateHandle;
 use pierre_core::models::{TenantId, UserOAuthToken};
+use pierre_providers::request_budget::RequestBudget;
 use pierre_services::delegated_connections::DelegationServices;
 use pierre_services::delegated_wellness::{delegated_wellness_credentials, DelegatedWellness};
 use pierre_services::health_sync::{request_gate, SyncCredentialRefresher};
@@ -172,6 +173,17 @@ impl SyncCredentialRefresher for AuthServiceCredentialRefresher {
         };
         let runtime: Arc<dyn ToolRuntime> = ctx;
         notify_needs_reauth(&runtime, token.user_id, tenant, &token.provider).await;
+    }
+
+    async fn request_budget(
+        &self,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        provider: &str,
+    ) -> Option<RequestBudget> {
+        let auth = self.auth_service().ok()?;
+        auth.stored_request_budget(provider, user_id, tenant_id)
+            .await
     }
 
     async fn delegated_credentials(

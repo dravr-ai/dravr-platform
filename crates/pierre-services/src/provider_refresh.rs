@@ -41,6 +41,8 @@ use crate::coach_platform::coach_platform;
 use crate::delegated_read::{holds_own_session, OwnLogins};
 #[cfg(feature = "health-sync")]
 use crate::health_sync::{sync_error_is_push_stand_down, wellness_pull_stands_down};
+#[cfg(feature = "health-sync")]
+use crate::sync_failure_notice::sync_pass_landed;
 
 /// How the agent treats a provider whose newest data it may not have.
 ///
@@ -641,6 +643,17 @@ impl RefreshService {
         }
 
         match orchestrator.sync_user(&user_id_str, provider).await {
+            // A pass that could not sync a data type did not land:
+            // nothing is stamped, and the athlete hears it failed (carnet#2112).
+            Ok(sync_result) if !sync_pass_landed(&sync_result) => RefreshResult {
+                provider: provider.to_owned(),
+                success: false,
+                message: format!(
+                    "Sync failed: {} data types could not be synced",
+                    sync_result.records_errored
+                ),
+                records_synced: 0,
+            },
             Ok(sync_result) => {
                 // Update last_sync on the token row the sync read
                 if let Err(e) = self

@@ -36,6 +36,7 @@ use dravr_tronc::dates::Elapsed;
 use dravr_tronc::dates::Timestamp;
 use helpers::axum_test::AxumTestRequest;
 use pierre_config::environment::{OAuthProviderConfig, ProviderEndpointOverride, ServerConfig};
+use pierre_core::constants::rate_limits;
 use pierre_core::errors::ErrorCode;
 use pierre_core::models::{
     ConnectionType, OAuthClientState, TenantId, UserOAuthToken, API_KEY_TOKEN_TYPE,
@@ -616,7 +617,7 @@ async fn spent(resources: &ServerContext, key: &str, window: Duration) -> i64 {
 /// athlete it signs for shares: with the day's last request taken by one
 /// athlete's read, the other athlete's next read is refused before anything
 /// is sent. Few athletes granted the app here, so its day is the provider's
-/// minimum, 5,000.
+/// minimum, [`rate_limits::INTERVALS_ICU_OAUTH_DAILY_MIN`].
 #[tokio::test]
 async fn two_oauth_athletes_reads_spend_one_pool_of_the_servers_app() {
     let (base, mock) = mock_intervals().await;
@@ -640,7 +641,8 @@ async fn two_oauth_athletes_reads_spend_one_pool_of_the_servers_app() {
     let counted = spent(&resources, &app, ONE_DAY).await;
     assert!(counted >= 1, "the read is counted in the app's pool");
 
-    spend(&resources, &app, ONE_DAY, 4_999 - counted).await;
+    let day = i64::from(rate_limits::INTERVALS_ICU_OAUTH_DAILY_MIN);
+    spend(&resources, &app, ONE_DAY, day - 1 - counted).await;
     second
         .get_athlete()
         .await
