@@ -23,6 +23,7 @@ use crate::oauth2_grant_details_test::{
 };
 
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::constants::oauth_providers::WAHOO;
@@ -46,12 +47,17 @@ fn since() -> Timestamp {
     Timestamp::now() - Elapsed::days(1)
 }
 
+/// The instant every ride and daily row here is dated back from. One for the
+/// whole suite: the two athletes are compared answer for answer, and a ride
+/// reads as its minute, so two built either side of one would differ by it.
+static BUILT_AT: LazyLock<Timestamp> = LazyLock::new(|| Timestamp::now().trunc_subsecs(0));
+
 fn ride(id: &str, hours_ago: i64, km: f64) -> Activity {
     ActivityBuilder::new(
         id,
         format!("Ride {id}"),
         SportType::Ride,
-        Timestamp::now().trunc_subsecs(0) - Elapsed::hours(hours_ago),
+        *BUILT_AT - Elapsed::hours(hours_ago),
         3_600,
         WAHOO,
     )
@@ -152,13 +158,13 @@ async fn athlete(
         )
         .await
         .unwrap();
-    let today = Timestamp::now().utc_date();
+    let today = BUILT_AT.utc_date();
     let mut loads = Vec::new();
     for &back in days {
         let day = today.checked_sub_days(back).unwrap();
         // Inside the window the numbers are the same for both athletes.
         let value = if back == 0 { 1.0 } else { 2.0 + back as f64 };
-        let woke = Timestamp::now().trunc_subsecs(0) - Elapsed::days(back) - Elapsed::hours(1);
+        let woke = *BUILT_AT - Elapsed::days(back) - Elapsed::hours(1);
         let row = |extra: Value| {
             let mut row = json!({
                 "id": format!("row-{back}"),

@@ -9,7 +9,7 @@
 //! The caller submits Yes/No answers to the seven standard questions, and every
 //! "Yes" is persisted as a [`pierre_memory::FactKind::Medical`] fact so the
 //! agent sees a redacted flag (raw answer withheld from the prompt — see
-//! `okf::render_fact`). Flags carry a 12-month `valid_until` so stale health
+//! `okf::render_medical`). Flags carry a 12-month `valid_until` so stale health
 //! data prompts a re-screen.
 //!
 //! A re-screen is answered the same way, and a "No" to a question the athlete

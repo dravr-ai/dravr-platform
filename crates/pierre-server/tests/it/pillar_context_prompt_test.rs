@@ -19,6 +19,7 @@ fn fact(object: &str, stale: bool) -> DossierFact {
         object: object.to_owned(),
         confidence: 0.9,
         source: "onboarding".to_owned(),
+        created_at: Timestamp::now(),
         updated_at: Timestamp::now(),
         valid_until: None,
         stale,

@@ -12,8 +12,36 @@ use pierre_memory::{FactKind, UserFact};
 
 /// Upper bound on facts pulled for the per-user context bundle. Higher than the
 /// flat-recall limit because facts now fan across six pillars + North Star +
-/// medical; the renderer's token budget is the real gate downstream.
+/// medical. The renderer's token budget holds a window this size, so past it
+/// this bound is what keeps a fact out of the prompt, unless it is one of
+/// [`GUARANTEED_KINDS`] or an answer to a guided interview, which are read on
+/// their own, each read under this bound too.
 pub(crate) const FACT_BUNDLE_LIMIT: i64 = 40;
+
+/// The kinds read on their own beside the recency window, so that newer facts
+/// of another kind never keep one out of the dossier: who the athlete is and
+/// what is unsafe for them (North Star, medical), then what the agent must not
+/// plan without (what hurts, what they train for, when they can train). The
+/// prompt admits the last three ahead of every other kind.
+pub(crate) const GUARANTEED_KINDS: [FactKind; 5] = [
+    FactKind::Medical,
+    FactKind::NorthStar,
+    FactKind::Injury,
+    FactKind::Goal,
+    FactKind::Schedule,
+];
+
+/// Whether a fact read for its kind ([`GUARANTEED_KINDS`]) is worth bringing
+/// back from outside the recency window.
+///
+/// An injury, a goal or a training day past its horizon is not: the athlete has
+/// replaced it, by answering the interview again or setting a new goal. A
+/// medical flag is, marked stale, because it stays true until they say
+/// otherwise; so is the North Star.
+pub(crate) fn guaranteed_by_kind(fact: &UserFact, now: Timestamp) -> bool {
+    matches!(fact.kind, FactKind::Medical | FactKind::NorthStar)
+        || fact.valid_until.is_none_or(|until| until >= now)
+}
 
 /// The Dossier's pillar-context buckets, grouped from a flat fact list.
 pub(crate) struct DossierFactBuckets {
@@ -41,6 +69,7 @@ fn project(fact: &UserFact, now: Timestamp) -> DossierFact {
         object: fact.object.clone(),
         confidence: fact.confidence,
         source: fact.source.as_str().to_owned(),
+        created_at: fact.created_at,
         updated_at: fact.updated_at,
         valid_until: fact.valid_until,
         stale: fact.valid_until.is_some_and(|vu| vu < now),

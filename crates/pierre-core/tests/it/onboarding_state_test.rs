@@ -27,6 +27,7 @@ fn covered_fact() -> DossierFact {
         object: "x".to_owned(),
         confidence: 0.9,
         source: "onboarding".to_owned(),
+        created_at: Timestamp::default(),
         updated_at: Timestamp::from_epoch_seconds(0).ok().unwrap_or_default(),
         valid_until: None,
         stale: false,

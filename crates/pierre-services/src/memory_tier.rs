@@ -294,6 +294,7 @@ mod tests {
             object: object.to_owned(),
             confidence: 1.0,
             source: "conversation".to_owned(),
+            created_at: Timestamp::now(),
             updated_at: Timestamp::now(),
             valid_until: None,
             stale: false,
