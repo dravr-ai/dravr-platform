@@ -944,7 +944,7 @@ async fn a_saved_ftp_reaches_the_athlete_context_above_the_turns_task() {
     let section = sole_offset(&prompt, "## Physiology anchors", "the physiology section");
     let ftp = sole_offset(
         &prompt,
-        "sport=\"ride\" as_of=\"2026-11-29\">Anchor: FTP 250 W, the athlete's own value.</user_fact>",
+        ">Anchor: FTP 250 W, the athlete's own value. (ride, as of 2026-11-29)</user_fact>",
         "the saved FTP, fenced with its family and day, worded by the shared anchor sentence",
     );
     let task = sole_offset(&prompt, ORDINARY_MARKER, "the turn's task");

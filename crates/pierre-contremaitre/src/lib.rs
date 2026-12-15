@@ -20,6 +20,8 @@
 //! Compiled-in `include_str!()` constants in `pierre-llm` serve as the
 //! ultimate fallback when the store is unreachable.
 
+/// Whether an athlete's own words only say one anchor's value
+pub mod anchor_restatement;
 /// How an athlete's anchor reads: its value, range or estimate, its pace and who set it
 pub mod anchor_strings;
 /// Hot-reloadable `IntelligenceConfig` snapshot registry — populated by the sync engine.

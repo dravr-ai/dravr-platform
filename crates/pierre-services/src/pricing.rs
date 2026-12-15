@@ -325,15 +325,15 @@ mod tests {
     fn a_pooled_anthropic_account_prices_as_anthropic() {
         let registry = PricingRegistry::new();
         let counts = TokenCounts::new(10_000, 2_000).with_cache(4_000, 1_000);
-        let first = registry.calculate_cost(None, "anthropic", "claude-sonnet-5-5", &counts);
-        let second = registry.calculate_cost(None, "anthropic#2", "claude-sonnet-5-5", &counts);
-        assert!(first > 0.0, "Sonnet 5.5 is per-token metered");
+        let first = registry.calculate_cost(None, "anthropic", "claude-opus-5-5", &counts);
+        let second = registry.calculate_cost(None, "anthropic#2", "claude-opus-5-5", &counts);
+        assert!(first > 0.0, "Opus 5.5 is per-token metered");
         assert!(close(first, second), "{first} vs {second}");
-        // 5K fresh at $2/M, 4K read at 0.10x, 1K written at 1.25x, 2K out at $10/M.
-        let fresh = 5_000.0 * 2.0;
+        // 5K fresh at $4/M, 4K read at 0.05x, 1K written at 1.25x, 2K out at $20/M.
+        let fresh = 5_000.0 * 4.0;
         let read = 4_000.0 * 0.2;
-        let written = 1_000.0 * 2.5;
-        let output = 2_000.0 * 10.0;
+        let written = 1_000.0 * 5.0;
+        let output = 2_000.0 * 20.0;
         let expected = (fresh + read + written + output) / 1e6;
         assert!(close(first, expected), "{first} vs {expected}");
     }

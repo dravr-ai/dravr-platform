@@ -58,7 +58,7 @@ impl Pillar {
         Self::RecoveryOptimisation,
     ];
 
-    /// Short stable string identifier used in DB serialization and OKF frontmatter.
+    /// Short stable string identifier used in DB serialization.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {

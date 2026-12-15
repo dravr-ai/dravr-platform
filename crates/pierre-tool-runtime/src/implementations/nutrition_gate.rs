@@ -7,7 +7,7 @@
 //! # Nutrition figures gate
 //!
 //! The agent prompt tells the model to withhold nutrition amounts when the
-//! dossier carries a medical flag (`okf::render_fact` injects the redacted
+//! dossier carries a medical flag (`okf::render_medical` injects the redacted
 //! flag). That covers one path. A direct MCP client, an A2A caller and any
 //! agent built without that prompt call the same tools and used to get the
 //! same grams, so the gate lives here, in code, where every transport passes.

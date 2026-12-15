@@ -11,11 +11,11 @@ use pierre_core::models::{
     Dossier, SportAnchor, SportAnchorName, TenantId, UserId, UserPhysiologicalProfile,
 };
 use pierre_core::transport::TransportPolicy;
-use pierre_memory::{FactKind, FactSource};
+use pierre_memory::FactSource;
 use uuid::Uuid;
 
 use crate::database::Database;
-use crate::dossier_facts::{group_facts, FACT_BUNDLE_LIMIT};
+use crate::dossier_facts::{group_facts, guaranteed_by_kind, FACT_BUNDLE_LIMIT, GUARANTEED_KINDS};
 use crate::repositories::user_physiological_profiles::{
     impl_user_physiological_profile_repository, profile_binds, profile_from_row, DossierRepository,
     UserPhysiologicalProfileRepository, GET_PHYSIOLOGICAL_PROFILE_SQL, LIST_PROFILE_USER_IDS_SQL,

@@ -70,6 +70,12 @@ pub fn inject_turn_clock(llm_messages: &mut Vec<ChatMessage>, clock: &str) {
 /// the caller skips the first turn outright: there the message before the
 /// latest one can be the startup grounding Stage 10 inserted, which no later
 /// turn replays.
+///
+/// The entry lives five minutes, not the hour the head of the prompt does. An
+/// hour, which the system tail ahead of it would need as well, would serve only
+/// the turns that come 5 to 60 minutes after the last one, 9% of them, and bill
+/// every write of the two at 2x input instead of 1.25x: 30% more for chat input
+/// over the 30 days to 2026-12-15 (carnet#2111).
 pub fn mark_history_cache_breakpoint(llm_messages: &mut [ChatMessage]) {
     let Some(end) = llm_messages.len().checked_sub(2).filter(|&end| end >= 1) else {
         return;

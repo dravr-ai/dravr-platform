@@ -34,6 +34,11 @@ pub struct DossierFact {
     pub confidence: f32,
     /// `FactSource` slug (onboarding / conversation / device / agent).
     pub source: String,
+    /// When the fact was first recorded. A restatement leaves it alone, so the
+    /// OKF bundle orders facts by it. Not serialized: `export_dossier` answers
+    /// with when a fact was last touched.
+    #[serde(skip)]
+    pub created_at: Timestamp,
     /// When the fact was last touched.
     pub updated_at: Timestamp,
     /// Freshness horizon, if any.

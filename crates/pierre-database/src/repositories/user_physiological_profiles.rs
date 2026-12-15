@@ -1104,7 +1104,7 @@ macro_rules! impl_user_physiological_profile_repository {
                 // alongside it so the facts that matter most cannot be evicted from
                 // that window — group_facts dedupes the overlap.
                 //
-                // By kind: Medical and NorthStar, whichever source wrote them (a
+                // By kind ([`GUARANTEED_KINDS`]), whichever source wrote them (an
                 // agent-authored medical flag is not `source=onboarding`).
                 //
                 // By source: everything a guided interview captured. Kind cannot
@@ -1130,7 +1130,8 @@ macro_rules! impl_user_physiological_profile_repository {
                         Vec::new()
                     }
                 };
-                for kind in [FactKind::Medical, FactKind::NorthStar] {
+                let now = Timestamp::now();
+                for kind in GUARANTEED_KINDS {
                     match self
                         .list_user_facts(
                             tenant_id,
@@ -1142,7 +1143,11 @@ macro_rules! impl_user_physiological_profile_repository {
                         )
                         .await
                     {
-                        Ok(guaranteed) => facts.extend(guaranteed),
+                        Ok(guaranteed) => facts.extend(
+                            guaranteed
+                                .into_iter()
+                                .filter(|fact| guaranteed_by_kind(fact, now)),
+                        ),
                         Err(e) => {
                             tracing::warn!(error = %e, user_id = %user_id, fact_kind = kind.as_str(), "guaranteed by-kind fact read failed; dossier degrades without this kind");
                         }
@@ -1164,7 +1169,7 @@ macro_rules! impl_user_physiological_profile_repository {
                     }
                 }
                 facts.retain(|fact| admit(fact.transport_policy, &fact.ai_consent_sources));
-                let buckets = group_facts(&facts, Timestamp::now());
+                let buckets = group_facts(&facts, now);
 
                 Ok(Dossier {
                     user_id,

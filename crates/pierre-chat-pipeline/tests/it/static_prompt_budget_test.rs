@@ -1,23 +1,29 @@
-// ABOUTME: Puts a ceiling on the static half of the system prompt, which we pay for every turn
-// ABOUTME: Growth here is billed at the provider's cache-WRITE premium and never served back
+// ABOUTME: Puts a ceiling on the static half of the system prompt, which we pay for on most turns
+// ABOUTME: Growth here is billed at the provider's cache-WRITE premium whenever the cache is cold
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
 //! Why a budget, and why on the static half specifically.
 //!
-//! Measured 2026-08-30 against Copilot CLI 1.0.81: the provider's prefix cache
-//! serves a FIXED number of tokens regardless of what we send. Prefixes of 32,
-//! 10k, 20k and 40k tokens were each served exactly 13,964 cached tokens, and
-//! production agrees — six `llm_usage` rows with prompts spanning 44,080 to
-//! 47,964 tokens all read exactly 12,709. The cached region is the vendor's own
-//! preamble; our bytes are never in it.
+//! The Anthropic tier serves production chat and bills cached text at two
+//! rates: a premium to write it, a fraction of the input price to read it back.
+//! The head of the prompt (the contract, the persona, the tool index) lives an
+//! hour and everything after it, the tool-discipline blocks included, five
+//! minutes. Most turns come further apart than either: over the 30 days to
+//! 2026-12-15, 571 of 1,108 turns opened on a call that read nothing back, and
+//! 31% came within five minutes of the last one (carnet#2111). So a static byte
+//! is written, at the premium, on about every other turn in the head and on
+//! more than two turns in three after it.
 //!
-//! Meanwhile the cache WRITE tracks our prompt size almost exactly. So every
-//! byte of static prompt is paid for on every turn, at a premium rate, and none
-//! of it is served back. That is the whole economic argument for a ceiling, and
-//! it is also why reordering blocks is not a lever: an audit finding proposing
-//! exactly that was retired on this evidence.
+//! Where a block stands matters there. A block that changes from turn to turn
+//! rewrites all that follows it, the conversation included, so it costs least
+//! at the end.
+//!
+//! The Copilot CLI tier caches only its vendor's own preamble: measured
+//! 2026-08-30, prefixes of 32 to 40k tokens were each served the same 13,964
+//! cached tokens. There every static byte is written on every turn, wherever
+//! it stands.
 //!
 //! The ceilings are deliberately loose. This is a ratchet against unnoticed
 //! drift — the failure mode where a block grows a few hundred bytes at a time
@@ -126,7 +132,7 @@ fn always_on(
     ]
 }
 
-/// The static prompt has a ceiling, and every byte under it is billed per turn.
+/// The static prompt has a ceiling, and every byte under it is sent on every turn.
 #[test]
 fn the_always_on_prompt_stays_within_budget() {
     let registry = PromptRegistry::new();
@@ -146,8 +152,8 @@ fn the_always_on_prompt_stays_within_budget() {
         total <= ALWAYS_ON_CEILING,
         "always-on prompt is {total} B, over the {ALWAYS_ON_CEILING} B ceiling.\n\
          Breakdown: {parts:?}\n\
-         Every byte here is re-sent and re-billed on EVERY turn, at the cache-write \
-         premium, and the provider serves none of it back. Raise the ceiling in the \
+         Every byte here is re-sent on EVERY turn, and billed at the cache-write \
+         premium on each one that finds the cache cold. Raise the ceiling in the \
          same commit if the growth is warranted, and say what it buys."
     );
 }
