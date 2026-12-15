@@ -3623,12 +3623,16 @@
       "anchor_label": {
         "critical_power": "potencia crítica",
         "critical_speed": "velocidad crítica",
+        "d_prime": "D′",
         "ftp": "FTP",
         "map": "PAM",
         "max_heart_rate": "FC máxima",
+        "resting_heart_rate": "FC en reposo",
         "threshold_heart_rate": "FC de umbral",
         "threshold_speed": "ritmo de umbral",
-        "vvo2max": "vVO2máx"
+        "vo2max": "VO2máx",
+        "vvo2max": "vVO2máx",
+        "w_prime": "W′"
       },
       "anchor_range": "unos {0}–{1} (estimación)",
       "day": "{0}: {1}",

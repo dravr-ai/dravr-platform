@@ -3623,12 +3623,16 @@
       "anchor_label": {
         "critical_power": "puissance critique",
         "critical_speed": "vitesse critique",
+        "d_prime": "D′",
         "ftp": "FTP",
         "map": "PMA",
         "max_heart_rate": "FC max",
+        "resting_heart_rate": "FC de repos",
         "threshold_heart_rate": "FC au seuil",
         "threshold_speed": "allure seuil",
-        "vvo2max": "VMA"
+        "vo2max": "VO2max",
+        "vvo2max": "VMA",
+        "w_prime": "W′"
       },
       "anchor_range": "environ {0}–{1} (estimation)",
       "day": "{0} : {1}",

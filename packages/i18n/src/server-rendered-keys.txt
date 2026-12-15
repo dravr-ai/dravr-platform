@@ -622,12 +622,16 @@ messaging.envelope.anchor
 messaging.envelope.anchor_estimate
 messaging.envelope.anchor_label.critical_power
 messaging.envelope.anchor_label.critical_speed
+messaging.envelope.anchor_label.d_prime
 messaging.envelope.anchor_label.ftp
 messaging.envelope.anchor_label.map
 messaging.envelope.anchor_label.max_heart_rate
+messaging.envelope.anchor_label.resting_heart_rate
 messaging.envelope.anchor_label.threshold_heart_rate
 messaging.envelope.anchor_label.threshold_speed
+messaging.envelope.anchor_label.vo2max
 messaging.envelope.anchor_label.vvo2max
+messaging.envelope.anchor_label.w_prime
 messaging.envelope.anchor_range
 messaging.envelope.day
 messaging.envelope.finding.cycle_mean_floor
