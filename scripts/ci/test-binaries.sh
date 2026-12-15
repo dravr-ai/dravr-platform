@@ -349,14 +349,14 @@ report_stopped() {
 # default; libtest prints a line per completed test, and the slowest suite's
 # test takes about 120 s) hung, and is stopped. TEST_BINARY_DEADLINE_SECS
 # (1500 s by default) is the backstop under the 30-minute step that runs a
-# PostgreSQL shard. At six shards its `it` binary takes about 700 s on a fast
-# runner and about 1280 s on a slow one, projected from the five-shard runs of
-# carnet#1925 (the same pierre-database suite runs 32 s on one and 62 s on the
-# other), so a deadline near 1300 s stops binaries still completing tests. When
-# the slow figure comes within a tenth of the deadline, add a shard
-# (PG_SHARDS in ci-postgres.yml), not seconds. Either way the run fails, and the error says which bound
-# stopped it and names every test libtest flagged as running for over 60
-# seconds that never reported a result: the hung ones.
+# PostgreSQL shard. At seven shards its `it` binary takes about 710 s on a fast
+# runner and about 1340 s on a slow one, projected from the six-shard runs of
+# carnet#2116 (about 830 s on a fast runner; on the slowest, stopped at 1500 s
+# with up to 115 tests left, about 1560 s had it finished). When the slow figure
+# comes within a tenth of the deadline, add a shard (PG_SHARDS in
+# ci-postgres.yml), not seconds. Either way the run fails, and the error says
+# which bound stopped it and names every test libtest flagged as running for
+# over 60 seconds that never reported a result: the hung ones.
 run() {
     local map="$1" package_dir="$2" target="$3"
     shift 3

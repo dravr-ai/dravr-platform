@@ -109,7 +109,7 @@ env:
   # step of build-tests turns it into outputs: the matrix, and the shard job
   # names main's skip and scope lookups ask for. The packing and the shards read
   # it here. scripts/ci/pg-shard-names.test.sh fails when any of them disagree.
-  PG_SHARDS: "6"
+  PG_SHARDS: "7"
 
 jobs:
   # One job compiles every test binary the lane runs, and the shards
@@ -518,8 +518,8 @@ jobs:
     needs: build-tests
     if: needs.build-tests.outputs.skip != 'true'
     # A backstop, not a performance budget. A shard compiles nothing and runs
-    # its tests in about 12 min on a fast runner and 21 on a slow one (projected
-    # from the five-shard runs of carnet#1925); this only ever fires on a job
+    # its tests in about 12 min on a fast runner and 23 on a slow one (projected
+    # from the six-shard runs of carnet#2116); this only ever fires on a job
     # that has stopped making progress.
     #
     # It exists because on main nothing ever displaces a hung job: each commit
