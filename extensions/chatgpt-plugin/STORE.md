@@ -18,7 +18,7 @@ read, or to the OAuth endpoints.
 
 | Path | Ships | What it is |
 |---|---|---|
-| `plugin.json` | yes, ZIP root | Package identity and `extensions["com.openai"]`: listing (`interface`) and `review.test_cases` (5 positive, 3 negative) |
+| `plugin.json` | yes, ZIP root | Package identity and `extensions["com.openai"]`: listing (`interface`), `review.test_cases` (5 positive, 3 negative) and `review.demo_recording_url` |
 | `mcp.json` | yes | The one remote server `dravr`, `https://mcp.dravr.ai/mcp`, OAuth with `client.mode: "cimd"` |
 | `skills/get-started/SKILL.md` | yes | Onboarding guide for the host model, worded as the server's own MCP instructions (dravr-contremaitre `prompts/system/mcp_server_instructions.md`) |
 | `assets/` | yes | `logo.png` (`frontend/public/pwa-512.png`), `composerIcon.png` (`brand/mark-ink-512.png`), dark variants from `brand/mark-mint-512.png`, the pairing `DravrLogo.tsx` uses |
@@ -36,10 +36,11 @@ displayName/shortDescription ≤ 30, longDescription ≤ 4000, ≤ 25 keywords, 
 ≤ 120, ≤ 3 prompts of ≤ 128, HTTPS listing URLs, `#RRGGBB` colours, square 48–4096 px icons ≤ 5 MiB),
 requires exactly 5 positive and 3 negative cases, checks every `tools_triggered` name against the
 public MCP surface fixture (`crates/pierre-server/tests/fixtures/mcp_surface/tools_list_public_names.json`),
-rejects `test_credentials`, `reviewer_instructions`, server `headers` and `demo_recording_url`,
-requires `publication.countries` to list individual ISO 3166-1 two-letter country codes (no `[]`, no
-duplicates, no region code such as `EU`, `GB` rather than `UK`, `GR` rather than `EL`), then writes
-`dravr-chatgpt-plugin-<version>.zip` with `plugin.json` at its root. Bump `version` for every new upload.
+rejects `test_credentials`, `reviewer_instructions` and server `headers`, requires an HTTPS
+`review.demo_recording_url`, requires `publication.countries` to list individual ISO 3166-1 two-letter
+country codes (no `[]`, no duplicates, no region code such as `EU`, `GB` rather than `UK`, `GR` rather
+than `EL`), then writes `dravr-chatgpt-plugin-<version>.zip` with `plugin.json` at its
+root. Bump `version` for every new upload.
 
 ## Listing decisions
 
@@ -90,24 +91,40 @@ host, not `mcp.dravr.ai`. **Re-run that curl before every upload** and update `m
 - **Verified developer identity**: the listing's directory name comes from the verified identity
   selected in the dashboard, not from `developerName`.
 - **Policy attestations**: confirmed in the Submit for review dialog.
-- **Demo video URL** (once recorded) can go in `review.demo_recording_url` or the portal. `build.sh`
-  refuses `demo_recording_url` until the video exists: remove that guard in the commit that sets it.
+
+## Test cases and demo video
+
+`review.demo_recording_url` shows all eight cases, each in a new ChatGPT chat on the web with the
+plugin and the reviewer account. The file is `public/video-files/chatgpt-plugin-demo.mp4`
+in dravr-website: replace it there, under the same name, when the replies or the plugin change.
+`build.sh` checks only the form of the URL: before every upload, run
+`curl -fsSI https://dravr.ai/videos/chatgpt-plugin-demo.mp4` and expect 200 with
+`content-type: video/mp4`.
+
+OpenAI requires every case to be run on the reviewer account before submitting: all eight were run on
+2026-12-16. Run a case again when a server change touches its tools. In case 2 the server's
+instructions ask for `verify_claim`, but ChatGPT decides whether to call it.
+
+To run or record them: chatgpt.com/plugins → custom MCP server → **Create as a plugin** → install →
+`@Dravr` in a new chat. A Free account can do this on the web, although OpenAI's help center names
+only Business and Enterprise/Edu. What cost time on 2026-12-15 and 16:
+
+- After a server deploy, wait until Cloud Run sends 100 % of traffic to the new revision, then press
+  **Refresh tools** on the plugin page: ChatGPT keeps the old tool list until then.
+- A rule ChatGPT must follow goes in the first 512 characters of the server instructions, where
+  OpenAI's plugin docs ask for the most important details: placed later, it was not followed.
+- ChatGPT on the web was not seen reading the skill, so a rule that must hold belongs in the server
+  instructions or in the tool result.
+- Turn ChatGPT memory off while recording, or a value given in one case reaches the next. That also
+  turns **Library search** off: turn both back on.
+- A Free account ran out of plugin chats after about ten and was refused for five hours.
 
 ## Blockers before submitting
 
-1. **Demo video**: required for MCP review; none recorded. It must show the test cases and the main
-   tools, at a URL the reviewer can open (no host is prescribed). Record it in ChatGPT on the web:
-   chatgpt.com/plugins → custom MCP server → **Create as a plugin** → install → `@Dravr` in a new chat.
-   OpenAI's help center names Business and Enterprise/Edu (admins and owners) as the plans that can
-   add a custom MCP server, on the web only.
-2. **Organization / developer identity verification** in the OpenAI dashboard.
-3. **Tool subset decision**: the server publishes every athlete tool, writes included
+1. **Organization / developer identity verification** in the OpenAI dashboard.
+2. **Tool subset decision**: the server publishes every athlete tool, writes included
    (`set_physiology`, `save_training_plan`, `push_training_plan`, `disconnect_provider`, deletes).
    Decide whether ChatGPT sees all of them or a read-mostly subset before review scans the tools.
-4. **Domain challenge not deployed**: `/.well-known/openai-apps-challenge` answers 404 on
-   `mcp.dravr.ai` until the build serving the route is deployed and `OPENAI_APPS_CHALLENGE_TOKEN`
-   is set to the token the portal issues.
-5. **Test cases not yet run**: OpenAI requires each case to be run on the reviewer account before
-   submitting. None has been run in ChatGPT yet; run all eight and adjust the package to what the
-   live server returns. `verify_claim` in case 2 is the name most likely to differ: the server's
-   instructions ask the host to call it, but the host decides.
+3. **Domain challenge token not set**: the route is deployed, but `/.well-known/openai-apps-challenge`
+   answers 404 on `mcp.dravr.ai` until `OPENAI_APPS_CHALLENGE_TOKEN` is set, in the deploy, to the
+   token the portal issues.

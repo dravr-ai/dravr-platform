@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dravr",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "Read and analyze an athlete's own training data from Dravr: activities, training load, zones, recovery, nutrition lookups and mobility routines.",
   "author": {
     "name": "Dravr",
@@ -65,6 +65,7 @@
         "logoDark": "./assets/logo-dark.png"
       },
       "review": {
+        "demo_recording_url": "https://dravr.ai/videos/chatgpt-plugin-demo.mp4",
         "test_cases": {
           "positive": [
             {
