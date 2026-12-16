@@ -44,7 +44,9 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NGINX_CONF="$REPO_ROOT/docker/images/frontend/nginx.conf"
 HEADERS_CONF="$REPO_ROOT/docker/images/frontend/security-headers.conf"
-IMAGE="nginx:alpine"
+# Docker's own copy of the image on Amazon's public registry: Docker Hub
+# refuses the runners' shared addresses at times.
+IMAGE="public.ecr.aws/docker/library/nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8"
 NET="nginx-routing-check-net"
 STUB="nginx-routing-check-stub"
 DEAD_STUB="nginx-routing-check-dead-stub"

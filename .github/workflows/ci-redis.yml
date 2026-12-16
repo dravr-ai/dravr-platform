@@ -61,7 +61,9 @@ jobs:
 
     services:
       redis:
-        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        # Docker's own copy on Amazon's public registry, under the same digest:
+        # Docker Hub refuses the runners' shared addresses at times.
+        image: public.ecr.aws/docker/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 10s
