@@ -481,6 +481,8 @@ hosted.intervals.saveFailed
 hosted.intervals.storageNote
 hosted.intervals.tombstoned
 hosted.intervals.unavailable
+hosted.legalAccept.askIntro
+hosted.legalAccept.askTitle
 hosted.legalAccept.doneBody
 hosted.legalAccept.doneTitle
 hosted.legalAccept.intro
@@ -776,6 +778,8 @@ messaging.intake.parq.medication
 messaging.intake.parq.supervised_only
 messaging.intake.retry
 messaging.intake.yesno_hint
+messaging.legal.askPrompt
+messaging.legal.askTitle
 messaging.legal.button
 messaging.legal.group
 messaging.legal.prompt
@@ -1165,6 +1169,8 @@ persona.summary.casual
 persona.summary.enthusiast
 persona.summary.power_athlete
 platform_post.activity_landed.light_prompt
+platform_post.announcement.legal_terms
+platform_post.announcement.legal_terms_chat
 platform_post.announcement.workout_credit
 platform_post.baseline_nudge.close
 platform_post.baseline_nudge.days

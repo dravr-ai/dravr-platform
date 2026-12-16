@@ -3118,7 +3118,9 @@
       "submit": "Aceitar e continuar",
       "required": "Marque a caixa para continuar.",
       "doneTitle": "Tudo pronto",
-      "doneBody": "Obrigado. Volta ao teu chat e envia a tua mensagem de novo."
+      "doneBody": "Obrigado. Podes voltar ao teu chat. Se a tua última mensagem ficou sem resposta, envia-a de novo.",
+      "askTitle": "Termos e privacidade do Dravr",
+      "askIntro": "Reserve um momento para ler os Termos e a Política de Privacidade do Dravr e aceitá-los."
     }
   },
   "humanCoach": {
@@ -3920,7 +3922,9 @@
       "title": "Aceita os Termos do Dravr",
       "prompt": "Antes de continuarmos, lê os Termos e a Política de Privacidade do Dravr e aceita-os. Demora só um instante: toca no botão abaixo.",
       "button": "Ler e aceitar",
-      "group": "Antes de eu te poder responder, lê os Termos e a Política de Privacidade do Dravr e aceita-os. Envia-me uma mensagem direta e eu dou-te o link."
+      "group": "Antes de eu te poder responder, lê os Termos e a Política de Privacidade do Dravr e aceita-os. Envia-me uma mensagem direta e eu dou-te o link.",
+      "askTitle": "Termos e privacidade do Dravr",
+      "askPrompt": "Quando tiveres um momento, lê os Termos e a Política de Privacidade do Dravr e aceita-os com o botão abaixo. Entretanto, podes continuar a conversar."
     }
   },
   "msgChan": {
@@ -5038,7 +5042,9 @@
       "lead_in": "Hoje, mais cedo, no app:"
     },
     "announcement": {
-      "workout_credit": "Novidade: os treinos que ponho no teu calendário do intervals.icu têm agora um título curto que termina em «· Dravr», como «Resistência 2h Z2 · Dravr». Quando fazes um no Zwift, é esse o título que o Strava mostra. Todos os detalhes da sessão ficam na descrição do treino. Se preferires não mencionar a Dravr, desativa «Mencionar a Dravr nos meus treinos» em Definições, em Fontes de dados."
+      "workout_credit": "Novidade: os treinos que ponho no teu calendário do intervals.icu têm agora um título curto que termina em «· Dravr», como «Resistência 2h Z2 · Dravr». Quando fazes um no Zwift, é esse o título que o Strava mostra. Todos os detalhes da sessão ficam na descrição do treino. Se preferires não mencionar a Dravr, desativa «Mencionar a Dravr nos meus treinos» em Definições, em Fontes de dados.",
+      "legal_terms": "O Dravr pede agora a toda a gente que aceite os seus Termos e a sua Política de Privacidade. O pedido aparece na aplicação: reserva um momento para os ler e aceitar. Se o fechaste, volta a aparecer da próxima vez que abrires o Dravr. Entretanto, podes continuar a usar o Dravr.",
+      "legal_terms_chat": "O Dravr pede agora a toda a gente que aceite os seus Termos e a sua Política de Privacidade. Escreve-me aqui quando quiseres: depois da minha resposta, envio-te a ligação para os leres e aceitares. Entretanto, podes continuar a usar o Dravr."
     },
     "cohort": {
       "ending": "Um lembrete: o teu acesso à alfa do Dravr termina a {0}. Até lá, as minhas respostas não têm limite mensal, dentro de uma utilização razoável. Depois disso aplicam-se os limites habituais do teu plano e, se subscreveres, a oferta fundadora para quem testa a alfa é aplicada no pagamento, sem código para introduzir.",

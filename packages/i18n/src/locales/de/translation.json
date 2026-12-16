@@ -3118,7 +3118,9 @@
       "submit": "Zustimmen und fortfahren",
       "required": "Setze das Häkchen, um fortzufahren.",
       "doneTitle": "Alles erledigt",
-      "doneBody": "Danke. Geh zurück in deinen Chat und sende deine Nachricht noch einmal."
+      "doneBody": "Danke. Du kannst zurück in deinen Chat gehen. Wenn deine letzte Nachricht keine Antwort bekommen hat, sende sie noch einmal.",
+      "askTitle": "Nutzungsbedingungen und Datenschutz",
+      "askIntro": "Nimm dir einen Moment Zeit, um die Nutzungsbedingungen und die Datenschutzerklärung von Dravr zu lesen und ihnen zuzustimmen."
     }
   },
   "humanCoach": {
@@ -3920,7 +3922,9 @@
       "title": "Dravrs Nutzungsbedingungen akzeptieren",
       "prompt": "Bevor wir weiterschreiben, lies die Nutzungsbedingungen und die Datenschutzerklärung von Dravr und stimme ihnen zu. Das dauert nur einen Moment: Tippe unten auf den Button.",
       "button": "Lesen und zustimmen",
-      "group": "Bevor ich dir antworten kann, lies die Nutzungsbedingungen und die Datenschutzerklärung von Dravr und stimme ihnen zu. Schick mir eine Direktnachricht, dann bekommst du den Link."
+      "group": "Bevor ich dir antworten kann, lies die Nutzungsbedingungen und die Datenschutzerklärung von Dravr und stimme ihnen zu. Schick mir eine Direktnachricht, dann bekommst du den Link.",
+      "askTitle": "Nutzungsbedingungen und Datenschutz",
+      "askPrompt": "Wenn du einen Moment Zeit hast, lies die Nutzungsbedingungen und die Datenschutzerklärung von Dravr und stimme ihnen über den Button unten zu. Du kannst in der Zwischenzeit weiterschreiben."
     }
   },
   "msgChan": {
@@ -5038,7 +5042,9 @@
       "lead_in": "Vorhin in der App:"
     },
     "announcement": {
-      "workout_credit": "Neu: Workouts, die ich in deinen intervals.icu-Kalender eintrage, haben jetzt einen kurzen Titel, der auf „· Dravr“ endet, etwa „Grundlage 2h Z2 · Dravr“. Wenn du eines auf Zwift fährst, zeigt Strava genau diesen Titel. Alle Details der Einheit bleiben in der Beschreibung des Workouts. Wenn du Dravr lieber nicht nennen willst, schalte „Dravr in meinen Workouts nennen“ in den Einstellungen unter Datenquellen aus."
+      "workout_credit": "Neu: Workouts, die ich in deinen intervals.icu-Kalender eintrage, haben jetzt einen kurzen Titel, der auf „· Dravr“ endet, etwa „Grundlage 2h Z2 · Dravr“. Wenn du eines auf Zwift fährst, zeigt Strava genau diesen Titel. Alle Details der Einheit bleiben in der Beschreibung des Workouts. Wenn du Dravr lieber nicht nennen willst, schalte „Dravr in meinen Workouts nennen“ in den Einstellungen unter Datenquellen aus.",
+      "legal_terms": "Dravr bittet jetzt alle, den Nutzungsbedingungen und der Datenschutzerklärung zuzustimmen. Die Anfrage erscheint in der App: Nimm dir einen Moment Zeit, um beides zu lesen und zuzustimmen. Wenn du sie geschlossen hast, erscheint sie beim nächsten Öffnen von Dravr wieder. Du kannst Dravr in der Zwischenzeit weiter nutzen.",
+      "legal_terms_chat": "Dravr bittet jetzt alle, den Nutzungsbedingungen und der Datenschutzerklärung zuzustimmen. Schreib mir hier, wann es dir passt: Nach meiner Antwort schicke ich dir den Link, um beides zu lesen und zuzustimmen. Du kannst Dravr in der Zwischenzeit weiter nutzen."
     },
     "cohort": {
       "ending": "Zur Erinnerung: Dein Zugang zur Dravr-Alpha endet am {0}. Bis dahin haben meine Antworten keine monatliche Obergrenze, im Rahmen einer fairen Nutzung. Danach gelten die üblichen Grenzen deines Tarifs, und wenn du ein Abo abschließt, wird das Gründerangebot für Alpha-Tester beim Bezahlen angewendet, ohne Code.",

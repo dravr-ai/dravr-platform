@@ -3118,7 +3118,9 @@
       "submit": "Accepter et continuer",
       "required": "Cochez la case pour continuer.",
       "doneTitle": "C'est fait",
-      "doneBody": "Merci. Retournez à votre conversation et renvoyez votre message."
+      "doneBody": "Merci. Vous pouvez retourner à votre conversation. Si votre dernier message est resté sans réponse, renvoyez-le.",
+      "askTitle": "Conditions et confidentialité de Dravr",
+      "askIntro": "Prenez un moment pour lire les Conditions d'utilisation et la Politique de confidentialité de Dravr, puis acceptez-les."
     }
   },
   "humanCoach": {
@@ -3920,7 +3922,9 @@
       "title": "Acceptez les Conditions de Dravr",
       "prompt": "Avant de poursuivre, lisez les Conditions et la Politique de confidentialité de Dravr et acceptez-les. Cela ne prend qu'un instant : touchez le bouton ci-dessous.",
       "button": "Lire et accepter",
-      "group": "Avant que je puisse vous répondre, lisez les Conditions et la Politique de confidentialité de Dravr et acceptez-les. Envoyez-moi un message privé et je vous donnerai le lien."
+      "group": "Avant que je puisse vous répondre, lisez les Conditions et la Politique de confidentialité de Dravr et acceptez-les. Envoyez-moi un message privé et je vous donnerai le lien.",
+      "askTitle": "Conditions et confidentialité",
+      "askPrompt": "Quand vous aurez un moment, lisez les Conditions et la Politique de confidentialité de Dravr, puis acceptez-les avec le bouton ci-dessous. Vous pouvez continuer à discuter d'ici là."
     }
   },
   "msgChan": {
@@ -5038,7 +5042,9 @@
       "lead_in": "Plus tôt aujourd’hui, dans l’app :"
     },
     "announcement": {
-      "workout_credit": "Du nouveau : les séances que je mets sur ton calendrier intervals.icu ont maintenant un titre court qui se termine par « · Dravr », comme « Endurance 2h Z2 · Dravr ». Quand tu en fais une sur Zwift, c’est ce titre que Strava affiche. Tous les détails de la séance restent dans sa description. Si tu préfères ne pas créditer Dravr, désactive « Créditer Dravr sur mes séances » dans Réglages, sous Sources de données."
+      "workout_credit": "Du nouveau : les séances que je mets sur ton calendrier intervals.icu ont maintenant un titre court qui se termine par « · Dravr », comme « Endurance 2h Z2 · Dravr ». Quand tu en fais une sur Zwift, c’est ce titre que Strava affiche. Tous les détails de la séance restent dans sa description. Si tu préfères ne pas créditer Dravr, désactive « Créditer Dravr sur mes séances » dans Réglages, sous Sources de données.",
+      "legal_terms": "Dravr demande maintenant à tout le monde d’accepter ses Conditions d’utilisation et sa Politique de confidentialité. La demande s’affiche dans l’application : prends un moment pour les lire et les accepter. Si tu l’as fermée, elle revient à la prochaine ouverture de Dravr. Tu peux continuer à utiliser Dravr d’ici là.",
+      "legal_terms_chat": "Dravr demande maintenant à tout le monde d’accepter ses Conditions d’utilisation et sa Politique de confidentialité. Écris-moi ici quand tu veux : après ma réponse, je t’enverrai le lien pour les lire et les accepter. Tu peux continuer à utiliser Dravr d’ici là."
     },
     "cohort": {
       "ending": "Petit rappel : ton accès à l’alpha Dravr se termine le {0}. D’ici là, mes réponses n’ont pas de plafond mensuel, dans les limites d’un usage raisonnable. Ensuite, les limites habituelles de ton forfait s’appliquent et, si tu t’abonnes, l’offre fondatrice des testeurs alpha s’applique au paiement, sans code à saisir.",

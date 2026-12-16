@@ -3118,7 +3118,9 @@
       "submit": "Agree and continue",
       "required": "Tick the box to continue.",
       "doneTitle": "You're all set",
-      "doneBody": "Thanks. Go back to your chat and send your message again."
+      "doneBody": "Thanks. You can go back to your chat. If your last message got no answer, send it again.",
+      "askTitle": "Dravr's Terms and Privacy Policy",
+      "askIntro": "Take a moment to read Dravr's Terms and Privacy Policy and agree to them."
     }
   },
   "humanCoach": {
@@ -3920,7 +3922,9 @@
       "title": "Accept Dravr's Terms",
       "prompt": "Before we keep chatting, read Dravr's Terms and Privacy Policy and agree to them. It only takes a moment: tap the button below.",
       "button": "Review and agree",
-      "group": "Before I can answer you, read Dravr's Terms and Privacy Policy and agree to them. Send me a direct message and I'll give you the link."
+      "group": "Before I can answer you, read Dravr's Terms and Privacy Policy and agree to them. Send me a direct message and I'll give you the link.",
+      "askTitle": "Dravr's Terms and Privacy",
+      "askPrompt": "When you have a moment, read Dravr's Terms and Privacy Policy and agree to them with the button below. You can keep chatting in the meantime."
     }
   },
   "msgChan": {
@@ -5038,7 +5042,9 @@
       "lead_in": "Earlier today, in the app:"
     },
     "announcement": {
-      "workout_credit": "Something new: workouts I put on your intervals.icu calendar now get a short title ending in “· Dravr”, such as “Endurance 2h Z2 · Dravr”. When you ride one on Zwift, that is the title Strava shows. All the session details stay in the workout description. If you would rather not credit Dravr, turn off “Credit Dravr on my workouts” in Settings, under Data providers."
+      "workout_credit": "Something new: workouts I put on your intervals.icu calendar now get a short title ending in “· Dravr”, such as “Endurance 2h Z2 · Dravr”. When you ride one on Zwift, that is the title Strava shows. All the session details stay in the workout description. If you would rather not credit Dravr, turn off “Credit Dravr on my workouts” in Settings, under Data providers.",
+      "legal_terms": "Dravr now asks everyone to agree to its Terms and Privacy Policy. Dravr shows you the request in the app: take a moment to read them and agree. If you closed it, it comes back the next time you open Dravr. You can keep using Dravr in the meantime.",
+      "legal_terms_chat": "Dravr now asks everyone to agree to its Terms and Privacy Policy. Write to me here whenever it suits you: after my answer, I'll send you the link to read them and agree. You can keep using Dravr in the meantime."
     },
     "cohort": {
       "ending": "A reminder: your Dravr alpha access ends on {0}. Until then my replies have no monthly cap, under fair use. After that your plan's usual limits apply, and if you subscribe, the founding offer for alpha testers is applied at checkout, with no code to type.",
