@@ -114,7 +114,7 @@ expect "an empty scan fails" "$(run_check)" 1
 expect_out "the refusal says nothing was verified" "verified nothing"
 
 fixture
-sed -i.bak 's/^FROM --platform=linux\/amd64 debian:trixie-slim$/FROM --platform=linux\/amd64 debian:bookworm-slim/' "$WORK/tree/$DOCKERFILE"
+sed -i.bak 's/^\(FROM .*\/library\/debian\):trixie-slim$/\1:bookworm-slim/' "$WORK/tree/$DOCKERFILE"
 if grep -q 'debian:bookworm-slim' "$WORK/tree/$DOCKERFILE"; then
   expect "a non-trixie runtime stage fails" "$(run_check)" 1
   expect_out "the refusal quotes the FROM line" "debian:bookworm-slim"

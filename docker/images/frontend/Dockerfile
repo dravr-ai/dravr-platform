@@ -60,7 +60,10 @@ FROM ${DIST_SOURCE} AS dist
 # `apk upgrade` cannot move it because alpine main is a different repo source.
 # Alpine 3.23 main ships the patched nginx (>= 1.28.3-r2), so installing from
 # there fixes the CVE at the source instead of allowlisting it.
-FROM alpine:3.23
+#
+# Docker's own copy on Amazon's public registry: Docker Hub refuses the runners'
+# shared addresses at times, and a refused base image is a failed deploy.
+FROM public.ecr.aws/docker/library/alpine:3.23
 
 # Cache-bust token for the apk layer below. buildx reuses the `apk upgrade` layer
 # verbatim across builds even after Alpine ships a security update, leaving patched

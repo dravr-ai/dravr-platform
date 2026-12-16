@@ -58,7 +58,7 @@ FEATURES="$(awk '
 # The runtime stage is the last FROM.
 RUNTIME_FROM="$(awk '/^[ \t]*FROM[ \t]/ { last = $0 } END { print last }' "$ROOT/$DOCKERFILE")"
 [[ -n "$RUNTIME_FROM" ]] || fail "no FROM line in $DOCKERFILE; the check verified nothing"
-if ! [[ "$RUNTIME_FROM" =~ [[:space:]]debian:trixie(-slim)?([[:space:]]|$) ]]; then
+if ! [[ "$RUNTIME_FROM" =~ ([[:space:]]|/library/)debian:trixie(-slim)?([[:space:]]|$) ]]; then
     fail "the server image's runtime stage is no longer debian trixie:" \
         "$RUNTIME_FROM" \
         "trixie's OpenSSL 3.5 is what offers X25519MLKEM768. Confirm the new base ships OpenSSL >= 3.5," \
@@ -103,4 +103,4 @@ elif [[ "$code" -ne 1 ]]; then
     fail "scanning crates/*/src for backend overrides failed:" "$OVERRIDES"
 fi
 
-echo "✅ check-server-tls-backend: reqwest 0.12 runs on native-tls (OpenSSL) in the server build, on $(awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^debian:/) print $i }' <<< "$RUNTIME_FROM")"
+echo "✅ check-server-tls-backend: reqwest 0.12 runs on native-tls (OpenSSL) in the server build, on $(awk '{ for (i = 1; i <= NF; i++) if ($i ~ /(^|\/)debian:/) print $i }' <<< "$RUNTIME_FROM")"
