@@ -565,8 +565,7 @@ pub mod quota_policy;
 
 /// Provider data refresh service: freshness checks, on-chat triggers, manual sync.
 ///
-/// Owns `RefreshService`, `start_scheduled_sync`,
-/// `compute_smart_interval`, and `SyncMetrics`.
+/// Owns `RefreshService`, `start_scheduled_sync` and `SyncMetrics`.
 pub mod provider_refresh;
 
 /// The one sync-failure notice each failing provider owes an athlete,

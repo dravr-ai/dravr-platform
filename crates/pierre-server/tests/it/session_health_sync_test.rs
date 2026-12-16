@@ -47,7 +47,7 @@ use pierre_providers::sciotte_names::{SessionReadError, SessionReadResult, SERVI
 use pierre_services::health_sync::{
     history_walk_scope, sync_error_is_push_stand_down, wellness_pull_stands_down, PierreSyncStorage,
 };
-use pierre_services::provider_refresh::{session_sync_not_due, RefreshService};
+use pierre_services::provider_refresh::{sync_not_due, RefreshService};
 use pierre_services::sciotte_health_reader::{SciotteServiceReader, SessionRows};
 use pierre_test_support::db::create_test_db_with_key;
 use pierre_test_support::garmin::{connect_garmin_session, grant_garmin_push};
@@ -547,7 +547,7 @@ async fn no_row_is_written_under_another_providers_tenant() {
 }
 
 #[tokio::test]
-async fn a_session_sync_waits_six_hours_and_an_api_sync_never_waits() {
+async fn a_session_sync_waits_six_hours_and_an_api_sync_waits_an_hour() {
     let db = create_test_db().await;
     let (user_id, tenant) = seed_user(&db).await;
     let repos = Arc::clone(db.repositories());
@@ -558,14 +558,20 @@ async fn a_session_sync_waits_six_hours_and_an_api_sync_never_waits() {
     let whoop = ConnectedUser::new(user_id.to_string(), "whoop");
 
     // Never synced: due.
-    assert!(!session_sync_not_due(&auth, &coros, "coros").await);
+    assert!(
+        !sync_not_due(&auth, &coros, "coros").await,
+        "bug: a never-synced session read was held back"
+    );
 
     repos
         .oauth_tokens
         .update_provider_last_sync(user_id, tenant, "sciotte_coros", Timestamp::now())
         .await
         .unwrap();
-    assert!(session_sync_not_due(&auth, &coros, "coros").await);
+    assert!(
+        sync_not_due(&auth, &coros, "coros").await,
+        "bug: a session read synced just now was due again"
+    );
 
     repos
         .oauth_tokens
@@ -577,15 +583,40 @@ async fn a_session_sync_waits_six_hours_and_an_api_sync_never_waits() {
         )
         .await
         .unwrap();
-    assert!(!session_sync_not_due(&auth, &coros, "coros").await);
+    assert!(
+        !sync_not_due(&auth, &coros, "coros").await,
+        "bug: a session read synced seven hours ago was held back"
+    );
 
-    // An API provider is polled every cycle, whatever its last sync.
+    // An API provider is due when never synced, waits an hour after a
+    // landed sync on any instance (carnet#2139), and is due again after it.
+    assert!(
+        !sync_not_due(&auth, &whoop, "whoop").await,
+        "bug: a never-synced API provider was held back"
+    );
     repos
         .oauth_tokens
         .update_provider_last_sync(user_id, tenant, "whoop", Timestamp::now())
         .await
         .unwrap();
-    assert!(!session_sync_not_due(&auth, &whoop, "whoop").await);
+    assert!(
+        sync_not_due(&auth, &whoop, "whoop").await,
+        "bug: an API provider synced just now was due again (carnet#2139)"
+    );
+    repos
+        .oauth_tokens
+        .update_provider_last_sync(
+            user_id,
+            tenant,
+            "whoop",
+            Timestamp::now() - Elapsed::minutes(61),
+        )
+        .await
+        .unwrap();
+    assert!(
+        !sync_not_due(&auth, &whoop, "whoop").await,
+        "bug: an API provider synced 61 minutes ago was held back"
+    );
 }
 
 #[tokio::test]

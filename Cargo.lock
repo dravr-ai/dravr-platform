@@ -1758,8 +1758,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-canot"
-version = "0.16.0"
-source = "git+https://github.com/dravr-ai/dravr-canot.git?tag=v0.16.0#4c3da3a51fcc511367e53e3b87b40df4785499a0"
+version = "0.16.1"
+source = "git+https://github.com/dravr-ai/dravr-canot.git?tag=v0.16.1#68a416f953e1f7839ff7d2876893070e767457e8"
 dependencies = [
  "async-trait",
  "dravr-tronc",

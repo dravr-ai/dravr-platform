@@ -1,5 +1,5 @@
 // ABOUTME: The scheduled health-sync cycle: every connected athlete, every provider, on a jittered poll
-// ABOUTME: Session-backed providers wait six hours; coach-linked wellness syncs per link every three hours
+// ABOUTME: Session-backed providers wait six hours, API providers one; coach-linked wellness syncs every three hours
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -16,7 +16,7 @@ use dravr_enforme::models::connection::ConnectedUser;
 use dravr_enforme::SyncOrchestrator;
 use dravr_equilibre_sync::SyncResult;
 use dravr_tronc::dates::Timestamp;
-use pierre_core::models::{DelegatedConnection, SmartScheduleWeights, TenantId};
+use pierre_core::models::{DelegatedConnection, TenantId};
 use pierre_database::repositories::WorkerRunRepository;
 use pierre_database::{AuthRepos, RepositoryRegistry};
 use pierre_logging::record_identity;
@@ -29,7 +29,7 @@ use tracing::field::Empty;
 use tracing::{debug, info, instrument, warn};
 use uuid::Uuid;
 
-use super::{compute_smart_interval, SYNC_FAILURES};
+use super::SYNC_FAILURES;
 use crate::coach_platform::coach_platforms;
 use crate::health_sync::{delegated_sync_scope, sync_error_is_push_stand_down, PierreSyncStorage};
 use crate::sync_failure_notice::{
@@ -47,7 +47,9 @@ use settle::Pass;
 ///
 /// Replaces enforme's built-in scheduler with a Pierre-aware version that:
 /// - Iterates the connected users of every provider on a jittered interval,
-///   less those flagged for a reconnect and not due their visit of the day
+///   less those flagged for a reconnect and not due their visit of the day,
+///   and less those synced within their provider's least interval
+///   ([`sync_not_due`])
 /// - Calls `SyncOrchestrator::sync_user` for the actual sync
 /// - Updates `user_oauth_tokens.last_sync` only after a sync that landed
 ///   every data type
@@ -370,7 +372,7 @@ async fn sync_provider_users(
     let backend = sync_backend(provider_name);
     let mut held = HeldPasses::default();
     for user in users {
-        if !user.is_active || session_sync_not_due(&repos, user, provider_name).await {
+        if !user.is_active || sync_not_due(&repos, user, provider_name).await {
             continue;
         }
         let budget = storage
@@ -438,7 +440,7 @@ async fn sync_single_user_within(
 /// Only a pass that synced every data type is stamped and re-arms the notice
 /// ([`pass_outcome`], carnet#2112); one `watch` then reads as held counts for
 /// the cycle's page. A failed session-read pass is still stamped, which paces
-/// its six-hourly visit ([`session_sync_not_due`]).
+/// its next visit ([`sync_not_due`]).
 ///
 /// Nobody waits on a scheduled sync, so it runs [`in_background`]: each of its
 /// provider requests is admitted only inside the background share of the
@@ -459,7 +461,6 @@ async fn sync_single_user(
     let user_uuid = user.user_id.parse::<Uuid>().ok();
     let tenant = sync_tenant(repos, user_uuid, &backend).await;
     record_identity(&user.user_id, tenant);
-    log_smart_schedule_interval(user, provider_name);
 
     let start = Instant::now();
     let synced = in_background(orchestrator.sync_user(&user.user_id, provider_name)).await;
@@ -567,24 +568,6 @@ async fn stamp_last_sync(repos: &AuthRepos, user_uuid: Uuid, tenant: TenantId, b
     }
 }
 
-/// Log the recommended smart-schedule interval for a user.
-///
-/// Activity count is not yet available from the database; uses 0 as baseline.
-/// When a recent-activity-count query is added to the repository layer,
-/// wire it here to enable true per-user adaptive scheduling.
-fn log_smart_schedule_interval(user: &ConnectedUser, provider_name: &str) {
-    let weights = SmartScheduleWeights::default();
-    let activity_count: u32 = 0;
-    let recommended_interval = compute_smart_interval(activity_count, &weights);
-    info!(
-        user_id = user.user_id,
-        provider = provider_name,
-        activity_count_7d = activity_count,
-        recommended_interval_secs = recommended_interval.as_secs(),
-        "Smart schedule: computed per-user refresh interval"
-    );
-}
-
 /// The tenant of the athlete's `backend` token row — the row a sync of it
 /// reads, whose `last_sync` it stamps and whose connection it reports on.
 pub async fn token_tenant(repos: &AuthRepos, user_uuid: Uuid, backend: &str) -> Option<TenantId> {
@@ -600,28 +583,45 @@ pub async fn token_tenant(repos: &AuthRepos, user_uuid: Uuid, backend: &str) -> 
 ///
 /// A session-read sync loads one browser page per day it reads, on the
 /// dedicated session-read service. What it reads — the night's sleep, resting heart
-/// rate, overnight HRV, body metrics — changes once a day, so the 15-minute
-/// poll that suits an API provider would load several hundred pages per
+/// rate, overnight HRV, body metrics — changes once a day, so a visit on
+/// every 15-minute cycle would load several hundred pages per
 /// athlete per day across the server's instances for nothing new, and would
 /// show the provider an automated login every few minutes. Four reads a day
 /// keep a morning's night current by midday; connecting, and an athlete's own
 /// refresh request, sync at once.
-pub const SESSION_SYNC_MIN_INTERVAL: Duration = Duration::from_hours(6);
+const SESSION_SYNC_MIN_INTERVAL: Duration = Duration::from_hours(6);
+
+/// Least time between two scheduled syncs of an API provider for one athlete.
+///
+/// Every instance runs the cycle every 15 minutes, so an unpaced athlete was
+/// synced on each instance's cycle: 83 Intervals.icu passes an athlete on
+/// 2026-12-15, whose wellness changes about once a day. Those passes spent
+/// the background share of the app's daily pool by 22:43 UTC and held every
+/// athlete's sync until the reset (carnet#2139); WHOOP ran 69 passes for one
+/// athlete the same day. An hourly pass keeps a morning's recovery current
+/// within the hour at a quarter of that, and a chat turn on data older than
+/// the on-chat age still refreshes it at once.
+const API_SYNC_MIN_INTERVAL: Duration = Duration::from_hours(1);
+
+/// Least time between two scheduled syncs of `backend` for one athlete:
+/// [`SESSION_SYNC_MIN_INTERVAL`] for a session-read backend,
+/// [`API_SYNC_MIN_INTERVAL`] for an API one.
+fn min_sync_interval(backend: &str) -> Duration {
+    if is_mirror_backend(backend) {
+        SESSION_SYNC_MIN_INTERVAL
+    } else {
+        API_SYNC_MIN_INTERVAL
+    }
+}
 
 /// Whether the scheduled cycle should skip `provider_name` for this athlete.
 ///
-/// True when its sync reads a signed-in session and the token row it reads was synced
-/// less than [`SESSION_SYNC_MIN_INTERVAL`] ago. The stamp is shared by every
-/// server instance, so the instances' cycles do not each read the athlete's session.
-pub async fn session_sync_not_due(
-    repos: &AuthRepos,
-    user: &ConnectedUser,
-    provider_name: &str,
-) -> bool {
+/// True when the token row its sync reads was synced less than its
+/// [`min_sync_interval`] ago. The stamp is shared by every server instance,
+/// so the instances' cycles do not each sync the athlete. An API pass that
+/// held or failed is not stamped, so it is tried again on the next cycle.
+pub async fn sync_not_due(repos: &AuthRepos, user: &ConnectedUser, provider_name: &str) -> bool {
     let backend = sync_backend(provider_name);
-    if !is_mirror_backend(&backend) {
-        return false;
-    }
     let Ok(user_uuid) = user.user_id.parse::<Uuid>() else {
         return false;
     };
@@ -638,7 +638,7 @@ pub async fn session_sync_not_due(
     Timestamp::now()
         .signed_duration_since(last_sync)
         .to_std()
-        .is_ok_and(|age| age < SESSION_SYNC_MIN_INTERVAL)
+        .is_ok_and(|age| age < min_sync_interval(&backend))
 }
 
 #[cfg(test)]

@@ -342,7 +342,7 @@ mod telegram {
     }
 
     #[test]
-    fn test_reply_to_adds_reply_to_message_id() {
+    fn test_reply_to_threads_and_survives_a_deleted_message() {
         let msg = OutgoingMessage {
             channel_type: ChannelType::Telegram,
             recipient_id: "12345".to_owned(),
@@ -354,14 +354,22 @@ mod telegram {
             thread_id: None,
         };
         let payload = renderer().render(&msg).unwrap();
-        assert_eq!(payload["reply_to_message_id"], 42);
+        // A reply whose message was deleted is still sent (carnet#2081).
+        assert_eq!(
+            payload["reply_parameters"],
+            serde_json::json!({ "message_id": 42, "allow_sending_without_reply": true }),
+            "bug: a Telegram reply must survive its quoted message's deletion (carnet#2081)"
+        );
     }
 
     #[test]
-    fn test_reply_to_none_omits_reply_to_message_id() {
+    fn test_reply_to_none_omits_reply_parameters() {
         let msg = text_message(ChannelType::Telegram, "No reply context");
         let payload = renderer().render(&msg).unwrap();
-        assert!(payload.get("reply_to_message_id").is_none());
+        assert!(
+            payload.get("reply_parameters").is_none(),
+            "bug: a message with no reply context carried reply_parameters"
+        );
     }
 }
 

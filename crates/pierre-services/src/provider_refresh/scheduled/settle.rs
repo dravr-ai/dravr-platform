@@ -79,7 +79,7 @@ impl Pass<'_> {
     }
 
     /// A data type failed for another reason. A session-read pass is still
-    /// stamped, which paces its six-hourly visit (`session_sync_not_due`);
+    /// stamped, which paces its six-hourly visit (`sync_not_due`);
     /// any other pass is not, so its freshness shows the gap.
     pub(super) async fn failed(&self, records_errored: u32) {
         SYNC_FAILURES.fetch_add(1, Ordering::Relaxed);

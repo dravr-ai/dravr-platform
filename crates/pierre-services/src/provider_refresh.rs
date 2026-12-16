@@ -14,7 +14,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 #[cfg(feature = "health-sync")]
 use futures_util::future::join_all;
 use pierre_core::models::{
-    DataFreshness, ProviderFreshness, RefreshConfig, RefreshStatus, SmartScheduleWeights, TenantId,
+    DataFreshness, ProviderFreshness, RefreshConfig, RefreshStatus, TenantId,
 };
 #[cfg(feature = "health-sync")]
 use pierre_core::models::{DelegatedConnection, DelegationStatus};
@@ -890,29 +890,6 @@ fn format_age(duration: Elapsed) -> String {
 }
 
 // ============================================================================
-// Smart scheduling: per-user refresh interval based on activity patterns
-// ============================================================================
-
-/// Compute the poll interval for a user based on their recent activity count.
-///
-/// Daily trainers (high activity) get more frequent polls to ensure their data
-/// stays current. Casual users (zero recent activities) get less frequent
-/// polls to conserve provider API quota. Users in between get the default.
-#[must_use]
-pub fn compute_smart_interval(
-    recent_activity_count: u32,
-    weights: &SmartScheduleWeights,
-) -> Duration {
-    if recent_activity_count >= weights.daily_trainer_threshold {
-        Duration::from_secs(weights.daily_trainer_interval_secs)
-    } else if recent_activity_count == 0 {
-        Duration::from_secs(weights.casual_interval_secs)
-    } else {
-        Duration::from_secs(weights.default_interval_secs)
-    }
-}
-
-// ============================================================================
 // Scheduled sync with post-sync notifications
 // ============================================================================
 
@@ -932,9 +909,7 @@ pub use dead::{dead_connection_hint, dead_connections, DeadConnection};
 #[cfg(feature = "health-sync")]
 pub use scheduled::token_tenant;
 #[cfg(feature = "health-sync")]
-pub use scheduled::{
-    session_sync_not_due, start_scheduled_sync, sync_delegated_members, SESSION_SYNC_MIN_INTERVAL,
-};
+pub use scheduled::{start_scheduled_sync, sync_delegated_members, sync_not_due};
 
 // ============================================================================
 // Observability: sync metrics

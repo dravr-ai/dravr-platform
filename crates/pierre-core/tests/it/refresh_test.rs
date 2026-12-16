@@ -101,21 +101,3 @@ fn should_refresh_on_chat() {
     };
     assert!(!disabled.should_refresh_on_chat(Duration::from_secs(999_999)));
 }
-
-#[test]
-fn scheduled_refresh_config_defaults() {
-    let cfg = ScheduledRefreshConfig::default();
-    assert!(cfg.enabled);
-    assert_eq!(cfg.poll_interval_secs, 3_600);
-    assert_eq!(cfg.max_data_age_secs, 86_400);
-    assert_eq!(cfg.max_concurrent_syncs, 10);
-}
-
-#[test]
-fn smart_schedule_weights_defaults() {
-    let w = SmartScheduleWeights::default();
-    assert_eq!(w.daily_trainer_threshold, 5);
-    assert_eq!(w.daily_trainer_interval_secs, 3_600);
-    assert_eq!(w.casual_interval_secs, 14_400);
-    assert_eq!(w.default_interval_secs, 7_200);
-}

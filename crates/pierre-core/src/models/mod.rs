@@ -143,10 +143,7 @@ pub use health::{HealthMetrics, RecoveryMetrics};
 pub use data_source::{DataSource, DeviceType};
 
 // Provider data refresh domain
-pub use refresh::{
-    DataFreshness, ProviderFreshness, RefreshConfig, RefreshStatus, ScheduledRefreshConfig,
-    SmartScheduleWeights,
-};
+pub use refresh::{DataFreshness, ProviderFreshness, RefreshConfig, RefreshStatus};
 
 // Stored health models for persistence (from dravr-equilibre)
 pub use dravr_equilibre::{
