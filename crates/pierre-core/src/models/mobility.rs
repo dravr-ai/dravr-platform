@@ -175,21 +175,48 @@ const BODY_AREAS: &[(&str, &[&str])] = &[
     ("shoulders", &["shoulders", "anterior_deltoids"]),
 ];
 
+/// How many names one muscle-group filter reads. The value is the caller's and
+/// each name becomes a clause of the catalogue query, so the list is bounded.
+const MAX_GROUP_NAMES: usize = 16;
+
 /// The catalogue muscle names a muscle-group filter matches.
 ///
 /// A body area (`hips`, `back`, `shoulders`) expands to every muscle it
 /// covers; any other value is a muscle as the catalogue spells it
-/// (`hamstrings`, `calves`) and matches itself. Matching ignores case.
+/// (`hamstrings`, `calves`) and matches itself. A value may name several
+/// ("hips and hamstrings", "hips, calves") and matches any of them, up to
+/// the first 16 names. Matching ignores case, and a space reads as the
+/// catalogue's underscore. The answer is never empty: a value naming nothing
+/// comes back as the empty name, which no catalogue row carries.
 #[must_use]
 pub fn muscles_in_group(group: &str) -> Vec<String> {
-    let group = group.trim().to_lowercase();
-    BODY_AREAS
-        .iter()
-        .find(|(area, _)| *area == group)
-        .map_or_else(
-            || vec![group.clone()],
-            |(_, muscles)| muscles.iter().map(|m| (*m).to_owned()).collect(),
-        )
+    let listed = group.to_lowercase().replace(" and ", ",");
+    let names = listed
+        .split([',', ';', '/', '&', '+'])
+        .map(|name| name.split_whitespace().collect::<Vec<_>>().join("_"))
+        .filter(|name| !name.is_empty())
+        .take(MAX_GROUP_NAMES);
+    let mut matched: Vec<String> = Vec::new();
+    for name in names {
+        let muscles = BODY_AREAS
+            .iter()
+            .find(|(area, _)| *area == name)
+            .map_or_else(
+                || vec![name.clone()],
+                |(_, muscles)| muscles.iter().map(|m| (*m).to_owned()).collect(),
+            );
+        for muscle in muscles {
+            if !matched.contains(&muscle) {
+                matched.push(muscle);
+            }
+        }
+    }
+    if matched.is_empty() {
+        // Never the separators themselves: `","` sits between any two elements
+        // of the JSON-array text the catalogue query searches.
+        matched.push(String::new());
+    }
+    matched
 }
 
 /// Filter options for listing stretching exercises
@@ -387,4 +414,59 @@ pub struct ListYogaFilter {
     pub limit: Option<u32>,
     /// Offset for pagination
     pub offset: Option<u32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{muscles_in_group, MAX_GROUP_NAMES};
+
+    #[test]
+    fn a_group_naming_several_areas_matches_each_of_them() {
+        let hips = muscles_in_group("hips");
+        assert!(hips.len() > 1, "{hips:?}");
+
+        let mut both = hips.clone();
+        both.push("hamstrings".to_owned());
+        for group in [
+            "hips and hamstrings",
+            "Hips, Hamstrings",
+            "hips, and hamstrings",
+            "hips/hamstrings",
+            "hips & hamstrings",
+        ] {
+            assert_eq!(muscles_in_group(group), both, "{group}");
+        }
+        assert_eq!(muscles_in_group("hips, glutes"), hips, "no muscle twice");
+    }
+
+    #[test]
+    fn a_space_reads_as_the_catalogue_underscore() {
+        assert_eq!(
+            muscles_in_group("Lower Back"),
+            ["lower_back"],
+            "bug: a muscle written with a space is not the catalogue's spelling"
+        );
+        assert_eq!(
+            muscles_in_group("it band"),
+            muscles_in_group("it_band"),
+            "bug: a body area written with a space does not expand"
+        );
+    }
+
+    #[test]
+    fn a_long_list_of_names_is_bounded() {
+        let names: Vec<String> = (0..MAX_GROUP_NAMES * 4).map(|n| format!("m{n}")).collect();
+        assert_eq!(
+            muscles_in_group(&names.join(",")),
+            names[..MAX_GROUP_NAMES],
+            "only the first names filter"
+        );
+    }
+
+    #[test]
+    fn a_value_naming_nothing_still_filters() {
+        for group in ["", " ", ",", " , & "] {
+            assert_eq!(muscles_in_group(group), [""], "{group:?}");
+        }
+    }
 }

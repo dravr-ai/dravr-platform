@@ -578,6 +578,65 @@ async fn the_connection_status_names_the_history_the_athlete_uploaded() {
     );
 }
 
+/// An outside assistant advises on what to connect from this answer. Without
+/// `readable_here` on each provider, `ChatGPT` recommended Strava, Garmin and
+/// WHOOP, whose data it can never read (carnet#1064).
+#[tokio::test]
+async fn the_connection_status_says_which_providers_are_readable_here() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = seed_athlete(&resources, "readable-here").await;
+
+    let outside = connection_status(&resources, &athlete, Transport::McpHttp, json!({})).await;
+    let strava = &outside["providers"]["strava"];
+    assert_eq!(strava["readable_here"], false, "{outside}");
+    assert!(
+        strava["note"]
+            .as_str()
+            .unwrap()
+            .contains("only in the Dravr app"),
+        "{outside}"
+    );
+    let intervals = &outside["providers"]["intervals_icu"];
+    assert_eq!(intervals["readable_here"], true, "{outside}");
+    assert!(intervals.get("note").is_none(), "{outside}");
+
+    let named = connection_status(
+        &resources,
+        &athlete,
+        Transport::McpHttp,
+        json!({ "provider": "strava" }),
+    )
+    .await;
+    assert_eq!(named["readable_here"], false, "{named}");
+    assert_eq!(named["note"], strava["note"], "{named}");
+
+    let unknown = connection_status(
+        &resources,
+        &athlete,
+        Transport::McpHttp,
+        json!({ "provider": "peloton" }),
+    )
+    .await;
+    assert_eq!(unknown["connected"], false, "{unknown}");
+    assert!(
+        unknown.get("readable_here").is_none(),
+        "bug: a name Dravr does not offer reads as a provider to connect: {unknown}"
+    );
+    assert!(
+        unknown["note"]
+            .as_str()
+            .unwrap()
+            .contains("without a provider"),
+        "{unknown}"
+    );
+
+    let in_app = connection_status(&resources, &athlete, Transport::WebApp, json!({})).await;
+    assert_eq!(
+        in_app["providers"]["strava"]["readable_here"], true,
+        "Dravr's own surfaces read every provider: {in_app}"
+    );
+}
+
 #[tokio::test]
 async fn an_athlete_with_neither_a_provider_nor_an_upload_is_still_told_to_connect() {
     let resources = common::create_test_server_resources().await.unwrap();

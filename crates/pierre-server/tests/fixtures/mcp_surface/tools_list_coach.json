@@ -11411,6 +11411,17 @@
                 "description": "Whether the athlete must authorize again.",
                 "type": "boolean"
               },
+              "note": {
+                "description": "Where its data is read instead, when that is not here.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "readable_here": {
+                "description": "Whether its data can be read over this interface once connected.",
+                "type": "boolean"
+              },
               "status": {
                 "description": "The state in words: `connected`, `disconnected`, `needs_reauth`,\n`coach_reconnect_needed` while the coach whose session serves a\ndelegated provider must sign in again, or why a delegated provider\nreads nothing (`athlete_email_missing`, `athlete_email_mismatch`,\n`member_email_unverified`) until the coach links the athlete again.",
                 "type": "string"
@@ -11420,7 +11431,8 @@
               "connected",
               "status",
               "needs_reauth",
-              "backend"
+              "backend",
+              "readable_here"
             ],
             "type": "object"
           },
@@ -11478,9 +11490,20 @@
                 "description": "Whether the athlete must authorize again.",
                 "type": "boolean"
               },
+              "note": {
+                "description": "Where its data is read instead, when that is not here.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "provider": {
                 "description": "The provider asked about.",
                 "type": "string"
+              },
+              "readable_here": {
+                "description": "Whether its data can be read over this interface once connected.",
+                "type": "boolean"
               },
               "status": {
                 "description": "The state in words: `connected`, `disconnected`, `needs_reauth`,\n`coach_reconnect_needed` while the coach whose session serves a\ndelegated provider must sign in again, or why a delegated provider\nreads nothing (`athlete_email_missing`, `athlete_email_mismatch`,\n`member_email_unverified`) until the coach links the athlete again.",
@@ -11492,7 +11515,8 @@
               "status",
               "connected",
               "needs_reauth",
-              "backend"
+              "backend",
+              "readable_here"
             ],
             "type": "object"
           },
@@ -11508,7 +11532,7 @@
                 "type": "boolean"
               },
               "note": {
-                "description": "That the name is unknown, and the provider name it stands for.",
+                "description": "Why the name is no provider here, and what to ask about instead.",
                 "type": "string"
               },
               "provider": {
@@ -11593,7 +11617,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:20d720285c5803c69bdfaf274af968564ef6cfbe5e05619a38835935a5293836"
+          "def_hash": "sha256:988770fe584e5722ae4f426e4c10bd834c3215ae4f124b64daa3b9919ed05cab"
         }
       }
     },

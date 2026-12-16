@@ -54,7 +54,7 @@ use pierre_core::errors::{AppError, AppResult};
 use pierre_core::transport::Transport;
 use pierre_mcp_schema::PropertySchema;
 use pierre_providers::ai_scope;
-use pierre_providers::backend_resolver::{self, BackendKind, CoalescedStatus};
+use pierre_providers::backend_resolver::{self, BackendKind};
 use pierre_providers::field_support::FieldMode;
 use pierre_providers::ProviderRegistry;
 use pierre_services::oauth_flow::OAuthService;
@@ -256,12 +256,26 @@ pub struct ProviderConnectionStatus {
     /// which way serves. Absent for a provider that serves no activities.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fields: Option<FieldDictionary>,
+    /// Whether its data can be read over this interface once connected.
+    pub readable_here: bool,
+    /// Where its data is read instead, when that is not here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 impl ProviderConnectionStatus {
-    /// `provider`'s reported state, with its field dictionary.
-    fn of(registry: &ProviderRegistry, provider: &str, state: ProviderState) -> Self {
+    /// `provider`'s reported state, with its field dictionary and whether
+    /// `transport` may read it.
+    fn of(
+        registry: &ProviderRegistry,
+        provider: &str,
+        state: ProviderState,
+        transport: Transport,
+    ) -> Self {
+        let (readable_here, note) = readability(registry, provider, transport);
         Self {
+            readable_here,
+            note,
             connected: state.connected,
             status: state.status.to_owned(),
             needs_reauth: state.needs_reauth,
@@ -270,6 +284,25 @@ impl ProviderConnectionStatus {
             delegated_by: state.delegated_by,
         }
     }
+}
+
+/// Whether `provider`'s data can be read over `transport`, and the note that
+/// says where it is read when it cannot.
+fn readability(
+    registry: &ProviderRegistry,
+    provider: &str,
+    transport: Transport,
+) -> (bool, Option<String>) {
+    let readable = readable_over(registry, provider, transport);
+    let note =
+        (!readable).then(|| app_only_note(imports_readable_over(registry, provider, transport)));
+    (readable, note)
+}
+
+/// The transport the call arrived by. One that declared none is read as an
+/// external one.
+fn calling_transport() -> Transport {
+    ai_scope::declared_transport().unwrap_or(Transport::McpHttp)
 }
 
 /// The mode the field dictionary names for a provider served by `backend`:
@@ -325,6 +358,11 @@ pub enum ConnectionStatusResult {
         /// activities.
         #[serde(skip_serializing_if = "Option::is_none")]
         fields: Option<FieldDictionary>,
+        /// Whether its data can be read over this interface once connected.
+        readable_here: bool,
+        /// Where its data is read instead, when that is not here.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     /// A name that is not a provider was asked about. Carries `note` instead of
     /// `needs_reauth`, because there is nothing to re-authorize.
@@ -337,7 +375,7 @@ pub enum ConnectionStatusResult {
         connected: bool,
         /// Always `none`.
         backend: String,
-        /// That the name is unknown, and the provider name it stands for.
+        /// Why the name is no provider here, and what to ask about instead.
         note: String,
     },
     /// No provider named, so every provider's state, keyed by name.
@@ -356,6 +394,18 @@ pub enum ConnectionStatusResult {
     },
 }
 
+/// The answer about `name`, which is no provider to connect, with the `note`
+/// that says what to ask instead.
+fn not_a_provider(name: &str, note: String) -> ConnectionStatusResult {
+    ConnectionStatusResult::Unknown {
+        provider: name.to_owned(),
+        status: "disconnected".to_owned(),
+        connected: false,
+        backend: "none".to_owned(),
+        note,
+    }
+}
+
 /// A source the athlete brought in themselves, as `get_connection_status`
 /// reports it.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -367,11 +417,9 @@ pub struct UploadedSource {
     pub readable_here: bool,
 }
 
-/// The sources the athlete brought in, each with whether the transport the
-/// call arrived by may read it. A call that declared no transport is read as
-/// an external one.
-async fn uploaded_sources(ctx: &ToolExecutionContext) -> Vec<UploadedSource> {
-    let transport = ai_scope::declared_transport().unwrap_or(Transport::McpHttp);
+/// The sources the athlete brought in, each with whether `transport` may
+/// read it.
+async fn uploaded_sources(ctx: &ToolExecutionContext, transport: Transport) -> Vec<UploadedSource> {
     let registry = ctx.resources.provider_registry();
     brought_in_sources(ctx)
         .await
@@ -727,16 +775,13 @@ impl McpTool<dyn ToolRuntime> for GetConnectionStatusTool {
                 if backend_resolver::is_mirror_backend(specific_provider) {
                     return ok_typed(
                         "get_connection_status",
-                        ConnectionStatusResult::Unknown {
-                            provider: specific_provider.to_owned(),
-                            status: "disconnected".to_owned(),
-                            connected: false,
-                            backend: "none".to_owned(),
-                            note: format!(
+                        not_a_provider(
+                            specific_provider,
+                            format!(
                                 "Unknown provider. The provider's name is '{}'.",
                                 backend_resolver::user_facing_name(specific_provider)
                             ),
-                        },
+                        ),
                     );
                 }
 
@@ -746,44 +791,40 @@ impl McpTool<dyn ToolRuntime> for GetConnectionStatusTool {
                 if is_user_provided(specific_provider) {
                     return ok_typed(
                         "get_connection_status",
-                        ConnectionStatusResult::Unknown {
-                            provider: specific_provider.to_owned(),
-                            status: "disconnected".to_owned(),
-                            connected: false,
-                            backend: "none".to_owned(),
-                            note: format!(
+                        not_a_provider(
+                            specific_provider,
+                            format!(
                                 "'{specific_provider}' is not a connection: it is data the \
                                  athlete brings into Dravr themselves, readable with none. Call \
                                  get_connection_status without a provider: `uploads` says \
                                  whether they hold any."
                             ),
-                        },
+                        ),
                     );
                 }
 
-                let repos = ctx.resources.repos();
-                let coalesced = match user_facing_canonical(
-                    ctx.resources.provider_registry(),
-                    specific_provider,
-                ) {
-                    Some(canonical) => {
-                        backend_resolver::coalesced_status(repos, user_uuid, tenant_id, canonical)
-                            .await
-                    }
-                    None => CoalescedStatus {
-                        user_facing: "",
-                        connected: false,
-                        backend_kind: BackendKind::None,
-                        delegation: None,
-                    },
+                // A name this deployment does not offer has no terms to read:
+                // reported as a provider, it would read as readable here.
+                let Some(canonical) =
+                    user_facing_canonical(ctx.resources.provider_registry(), specific_provider)
+                else {
+                    return ok_typed(
+                        "get_connection_status",
+                        not_a_provider(
+                            specific_provider,
+                            "Unknown provider. Call get_connection_status without a provider for \
+                             the names this Dravr offers."
+                                .to_owned(),
+                        ),
+                    );
                 };
-                let state = provider_state(
-                    ctx.resources.repos(),
-                    &status_by_provider,
-                    specific_provider,
-                    coalesced,
-                )
-                .await;
+
+                let repos = ctx.resources.repos();
+                let coalesced =
+                    backend_resolver::coalesced_status(repos, user_uuid, tenant_id, canonical)
+                        .await;
+                let state =
+                    provider_state(repos, &status_by_provider, specific_provider, coalesced).await;
 
                 if state.needs_reauth {
                     reconnect_offer::offer(&ctx, tenant_id, Some(specific_provider)).await;
@@ -792,6 +833,11 @@ impl McpTool<dyn ToolRuntime> for GetConnectionStatusTool {
                     ctx.resources.provider_registry(),
                     specific_provider,
                     serving_mode(specific_provider, state.backend),
+                );
+                let (readable_here, note) = readability(
+                    ctx.resources.provider_registry(),
+                    specific_provider,
+                    calling_transport(),
                 );
                 ok_typed(
                     "get_connection_status",
@@ -803,9 +849,12 @@ impl McpTool<dyn ToolRuntime> for GetConnectionStatusTool {
                         backend: state.backend.as_str().to_owned(),
                         delegated_by: state.delegated_by,
                         fields,
+                        readable_here,
+                        note,
                     },
                 )
             } else {
+                let transport = calling_transport();
                 let providers_status: BTreeMap<String, ProviderConnectionStatus> =
                     offered_providers(
                         ctx.resources.repos(),
@@ -821,6 +870,7 @@ impl McpTool<dyn ToolRuntime> for GetConnectionStatusTool {
                             ctx.resources.provider_registry(),
                             name,
                             state,
+                            transport,
                         );
                         (name.to_owned(), status)
                     })
@@ -834,7 +884,7 @@ impl McpTool<dyn ToolRuntime> for GetConnectionStatusTool {
                     "get_connection_status",
                     ConnectionStatusResult::All {
                         providers: providers_status,
-                        uploads: uploaded_sources(&ctx).await,
+                        uploads: uploaded_sources(&ctx, transport).await,
                         calendar,
                     },
                 )

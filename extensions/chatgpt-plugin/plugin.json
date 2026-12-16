@@ -55,7 +55,7 @@
         "defaultPrompt": [
           "Which fitness accounts do I have connected?",
           "What are my current fitness, fatigue and form?",
-          "Suggest a 20-minute recovery yoga sequence after a run."
+          "Ask Dravr for a 20-minute recovery yoga sequence after a run."
         ],
         "brandColor": "#255F4D",
         "brandColorDark": "#A3D0BE",
@@ -93,7 +93,7 @@
             },
             {
               "description": "Recovery yoga: a mobility routine that needs no provider data.",
-              "prompt": "Suggest a 20-minute beginner recovery yoga sequence for after a long run, focused on hips and hamstrings.",
+              "prompt": "Ask Dravr for a 20-minute beginner recovery yoga sequence for after a long run, focused on hips and hamstrings.",
               "tools_triggered": "suggest_yoga_sequence",
               "expected_behavior": "Returns an ordered list of named yoga poses with a hold duration for each, at beginner difficulty, totaling about 20 minutes, with hip and hamstring poses. If the available poses do not fill 20 minutes, the reply says the sequence runs short."
             }

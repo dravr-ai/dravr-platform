@@ -841,6 +841,29 @@ async fn test_list_yoga_poses_muscle_group_shoulders_and_muscle() -> Result<()> 
         "a muscle as the catalogue spells it matches itself"
     );
 
+    let either = call_ok(
+        &executor,
+        "list_yoga_poses",
+        json!({ "muscle_group": "shoulders and calves" }),
+    )
+    .await;
+    assert_eq!(
+        sorted_values(&either, "poses", "english_name"),
+        [
+            "Child's Pose",
+            "Downward Facing Dog",
+            "Seated Forward Fold",
+            "Warrior II"
+        ],
+        "a value naming an area and a muscle lists the poses that work either"
+    );
+
+    let nothing = call_ok(&executor, "list_yoga_poses", json!({ "muscle_group": "," })).await;
+    assert_eq!(
+        nothing["count"], 0,
+        "a separator alone names no muscle, so it matches no pose"
+    );
+
     Ok(())
 }
 
@@ -1064,6 +1087,44 @@ async fn test_suggest_yoga_sequence_focus_area_keeps_to_the_area() -> Result<()>
             "Seated Forward Fold",
             "Supine Spinal Twist"
         ]
+    );
+
+    let both = call_ok(
+        &executor,
+        "suggest_yoga_sequence",
+        json!({
+            "purpose": "post_cardio",
+            "duration_minutes": 20,
+            "focus_area": "hips and hamstrings"
+        }),
+    )
+    .await;
+    assert_eq!(
+        field_values(&both, "sequence", "english_name"),
+        field_values(&unfocused, "sequence", "english_name"),
+        "two areas in one focus keep the poses that work either"
+    );
+
+    let back_and_hamstrings = call_ok(
+        &executor,
+        "suggest_yoga_sequence",
+        json!({
+            "purpose": "post_cardio",
+            "duration_minutes": 30,
+            "focus_area": "back and hamstrings"
+        }),
+    )
+    .await;
+    assert_eq!(
+        field_values(&back_and_hamstrings, "sequence", "english_name"),
+        [
+            "Downward Facing Dog",
+            "Triangle Pose",
+            "Butterfly Pose",
+            "Seated Forward Fold",
+            "Supine Spinal Twist"
+        ],
+        "the hamstrings add Triangle Pose to the back poses, and Reclined Pigeon works neither"
     );
 
     Ok(())

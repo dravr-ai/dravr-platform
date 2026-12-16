@@ -10,7 +10,15 @@ description: Start working with the athlete's Dravr data. Use before the first D
 # Getting started with Dravr
 
 Dravr gives access to the signed-in athlete's own training and health data and to analytics
-computed from it. It never reads another person's data.
+computed from it.
+
+For another person's training, unless you have a group or roster tool, say that Dravr only shows the
+signed-in athlete's own data, and offer the athlete's own instead. Connecting or sharing an account does
+not change that.
+
+A provider whose `readable_here` is false keeps its data in the Dravr app: never suggest connecting it to
+read it here. Yoga, stretches, training zones and foods come from Dravr's own library and calculators:
+when the athlete asks Dravr for one, call its tool.
 
 ## 1. Check connections first
 
@@ -20,8 +28,6 @@ has connected and, under `uploads`, which history they imported themselves.
 - An upload whose `readable_here` is true needs no connection: read it with the same tools.
 - If no provider is connected and there is no readable upload, list the providers it returns and
   let the athlete choose. Never assume a provider.
-- A provider whose `readable_here` is false keeps its data in the Dravr app: connecting it does not
-  make that data appear here. Say so instead of retrying.
 - Use `connect_provider` with the provider the athlete names when it is offered; otherwise the
   athlete connects in the Dravr app.
 

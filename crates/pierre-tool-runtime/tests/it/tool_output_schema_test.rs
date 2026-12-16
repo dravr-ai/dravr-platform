@@ -1092,6 +1092,8 @@ fn get_connection_status_declares_one_schema_that_accepts_all_three_shapes() {
                     "strava",
                     Some(FieldMode::Mirror),
                 ),
+                readable_here: false,
+                note: Some("Its data is readable only in the Dravr app.".to_owned()),
             },
         ),
         (
@@ -1104,6 +1106,8 @@ fn get_connection_status_declares_one_schema_that_accepts_all_three_shapes() {
                 backend: "delegated".to_owned(),
                 delegated_by: Some("Casey Coach".to_owned()),
                 fields: None,
+                readable_here: true,
+                note: None,
             },
         ),
         (
@@ -1137,6 +1141,8 @@ fn get_connection_status_declares_one_schema_that_accepts_all_three_shapes() {
                             backend: "native".to_owned(),
                             delegated_by: None,
                             fields: None,
+                            readable_here: false,
+                            note: Some("Its data is readable only in the Dravr app.".to_owned()),
                         },
                     ),
                     (
@@ -1152,6 +1158,8 @@ fn get_connection_status_declares_one_schema_that_accepts_all_three_shapes() {
                                 "trainingpeaks",
                                 Some(FieldMode::Mirror),
                             ),
+                            readable_here: true,
+                            note: None,
                         },
                     ),
                 ]),
