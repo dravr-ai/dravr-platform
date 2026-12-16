@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use pierre_core::billing::{BillingProvider, ExtraAthletesRequest};
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
-use pierre_core::models::{Subscription, SubscriptionStatus, TenantId};
+use pierre_core::models::{Subscription, SubscriptionStatus, TenantId, TenantPlan};
 use pierre_core::usage_log::{self, LimitHit};
 use pierre_database::repositories::{
     CoachingGroupRepository, SubscriptionsRepository, TenantRepository,
@@ -114,9 +114,9 @@ impl AthleteBilling {
     ///
     /// Below the included count every other tier admits the group. At or above it,
     /// [`GroupAllowance::Capped`] refuses, and [`GroupAllowance::BilledAbove`]
-    /// admits it only when the owner has an entitled subscription on this
-    /// tenant to bill the extra athlete to — without one, the included count
-    /// is a cap.
+    /// admits it only when the owner has an entitled coach subscription on
+    /// this tenant to bill the extra athlete to — without one, an athlete's
+    /// own plan included, the included count is a cap.
     ///
     /// # Errors
     ///
@@ -146,10 +146,12 @@ impl AthleteBilling {
         }
 
         if matches!(allowance, GroupAllowance::BilledAbove(_)) {
-            let billable = self
-                .subscription(owner_id, tenant_id)
-                .await?
-                .is_some_and(|subscription| subscription.is_entitled());
+            let billable =
+                self.subscription(owner_id, tenant_id)
+                    .await?
+                    .is_some_and(|subscription| {
+                        subscription.is_entitled() && sold_to_a_coach(&subscription)
+                    });
             if billable {
                 return Ok(());
             }
@@ -171,7 +173,8 @@ impl AthleteBilling {
     /// Reads the tenant plan and the owner's count of active groups, and
     /// sends the absolute count above the included allowance to the billing
     /// provider on the owner's live subscription. A plan with no per-athlete
-    /// charge sends zero, which clears an add-on a previous plan left behind.
+    /// charge sends zero, which clears an add-on a previous plan left behind,
+    /// and so does an athlete's own subscription, whatever the tenant's plan.
     ///
     /// # Errors
     ///
@@ -180,7 +183,7 @@ impl AthleteBilling {
     pub async fn sync(&self, owner_id: Uuid, tenant_id: TenantId) -> AppResult<AthleteCharge> {
         let plan = self.tenants.get_by_id(tenant_id).await?.plan;
         let held = self.active_groups(owner_id, tenant_id).await?;
-        let quantity = tier_strategy_for(&plan)
+        let above_allowance = tier_strategy_for(&plan)
             .group_allowance()
             .billed_athletes(held);
 
@@ -188,6 +191,11 @@ impl AthleteBilling {
             .subscription(owner_id, tenant_id)
             .await?
             .filter(|subscription| still_billing(subscription.status));
+        let quantity = if live.as_ref().is_none_or(sold_to_a_coach) {
+            above_allowance
+        } else {
+            0
+        };
         let Some(provider_subscription_id) =
             live.and_then(|subscription| subscription.provider_subscription_id)
         else {
@@ -236,6 +244,16 @@ const fn still_billing(status: SubscriptionStatus) -> bool {
             | SubscriptionStatus::IncompleteExpired
             | SubscriptionStatus::Paused
     )
+}
+
+/// Whether `subscription` is a coach's plan, which alone carries a charge for
+/// each athlete coached. An athlete's plan pays for the athlete, so it buys
+/// what a Starter tenant holds and no seat past it.
+const fn sold_to_a_coach(subscription: &Subscription) -> bool {
+    match subscription.plan_tier.tenant_plan() {
+        TenantPlan::Starter => false,
+        TenantPlan::Professional | TenantPlan::Enterprise => true,
+    }
 }
 
 /// Log a group creation the owner's plan allowance refused.

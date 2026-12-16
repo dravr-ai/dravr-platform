@@ -5,10 +5,11 @@
 // ABOUTME: They followed the browser locale (or a fixed en-US), so French chrome printed 1/15/2026 and $12.50
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { i18n } from '@pierre/i18n';
 import BillingPage from '../BillingPage';
+import { BADGE_TONE } from '../ui/badgeTone';
 
 const billing = vi.hoisted(() => ({
   getSubscription: vi.fn(),
@@ -21,11 +22,13 @@ const billing = vi.hoisted(() => ({
 
 vi.mock('../../services/api', () => ({ billingApi: billing }));
 vi.mock('../../services/analytics', () => ({ track: vi.fn() }));
+const auth = vi.hoisted(() => ({ tier: 'professional' as string | undefined }));
 vi.mock('../../hooks/useAuth', () => ({
-  useAuth: () => ({ user: { id: 'user-1', email: 'a@b.c', role: 'user', tier: 'professional' } }),
+  useAuth: () => ({ user: { id: 'user-1', email: 'a@b.c', role: 'user', tier: auth.tier } }),
 }));
+const features = vi.hoisted(() => ({ billingHeader: true }));
 vi.mock('../../hooks/useFeatureFlags', () => ({
-  useFeatureFlags: () => ({ flags: { billing_header: true }, known: [], isLoading: false, isError: false }),
+  useFeatureFlags: () => ({ flags: { billing_header: features.billingHeader }, known: [], isLoading: false, isError: false }),
   FEATURE_KEYS: { apiTokens: 'api_tokens', billingHeader: 'billing_header' },
 }));
 
@@ -41,6 +44,8 @@ function renderPage() {
 describe('BillingPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    auth.tier = 'professional';
+    features.billingHeader = true;
     billing.getSubscription.mockResolvedValue({
       id: 'sub-1',
       tenant_id: 't-1',
@@ -156,5 +161,54 @@ describe('BillingPage', () => {
     } finally {
       await i18n.changeLanguage('en');
     }
+  });
+
+  it('shows a tier it could not read as neither a paid plan nor Starter', async () => {
+    auth.tier = undefined;
+    billing.getSubscription.mockResolvedValue(null);
+    billing.getMyQuota.mockRejectedValue(new Error('quota unavailable'));
+    renderPage();
+
+    const badge = await screen.findByTestId('current-plan');
+    await waitFor(() => expect(billing.getMyQuota).toHaveBeenCalled());
+    expect(badge).toHaveTextContent('—');
+    expect(badge.className).toContain(BADGE_TONE.neutral.tone);
+    expect(badge.className).not.toContain(BADGE_TONE.success.tone);
+  });
+
+  it('says a plan card checkout was refused when the header card is hidden', async () => {
+    features.billingHeader = false;
+    auth.tier = 'starter';
+    billing.getSubscription.mockResolvedValue(null);
+    billing.getMyQuota.mockResolvedValue({ tier: 'starter', counters: [] });
+    billing.getPlans.mockResolvedValue({
+      plans: [
+        {
+          tier: 'professional',
+          label: 'Professional',
+          unlimited: false,
+          daily_messages: 500,
+          daily_tokens: 500_000,
+          max_active_agents: 10,
+          daily_tool_calls: 3_000,
+          included_usd: 50,
+        },
+      ],
+    });
+    billing.startCheckout.mockRejectedValue({
+      response: {
+        status: 403,
+        data: {
+          code: 'PermissionDenied',
+          message: 'Paid plans are not open for this account',
+          details: { reason: 'billing_closed' },
+        },
+      },
+    });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('shell.billingUpgrade') }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Paid plans are not open for this account');
   });
 });

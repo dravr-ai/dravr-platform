@@ -148,7 +148,7 @@ pub struct SeedDemoUser {
     pub display_name: String,
     /// Bcrypt-hashed password
     pub password_hash: String,
-    /// User tier ("starter", "professional", "enterprise")
+    /// The account's tier slug, as `UserTier::as_str` spells it
     pub tier: String,
     /// Account status ("active", "pending", "suspended")
     pub status: String,
@@ -187,7 +187,7 @@ pub struct SeedTenant {
     pub name: String,
     /// URL-safe slug
     pub slug: String,
-    /// Plan tier ("starter", "professional", "enterprise")
+    /// The tenant's plan, as `TenantPlan::as_str` spells it
     pub plan: String,
     /// User who owns this tenant
     pub owner_user_id: Uuid,

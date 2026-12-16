@@ -21,7 +21,6 @@ use pierre_core::admin::models::{AdminPermission as AdminPerm, ValidatedAdminTok
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{Tenant, TenantId, User, UserStatus, UserTier};
 use pierre_core::pagination::{Cursor, PaginationParams};
-use pierre_database::backends::shared::enums::user_tier_to_str;
 use pierre_middleware::redaction::mask_email;
 use pierre_services::admin_ops::{self, AccountCaller, AdminStandingLost};
 use pierre_services::analytics::cache_user_email;
@@ -63,8 +62,8 @@ pub(crate) struct UserSummary {
     email: String,
     /// Display name
     display_name: Option<String>,
-    /// User tier
-    tier: String,
+    /// The account's tier slug
+    tier: &'static str,
     /// When user was created
     created_at: String,
     /// Last active time
@@ -87,7 +86,7 @@ impl From<&User> for UserSummary {
             id: user.id.to_string(),
             email: user.email.clone(),
             display_name: user.display_name.clone(),
-            tier: user.tier.to_string(),
+            tier: user.tier.as_str(),
             created_at: user.created_at.to_rfc3339(),
             last_active: user.last_active.to_rfc3339(),
             user_status: user_status_str(user.user_status),
@@ -161,15 +160,15 @@ pub(crate) async fn handle_list_users(
     // cursor query keys on status. Applied after the page is read, so a filtered
     // page can be shorter than `limit` — `has_more` and `next_cursor` still
     // describe the underlying listing, which is what a caller pages on.
-    let tier_filter = params.tier.as_deref().map(str::to_ascii_lowercase);
+    let tier_filter = params
+        .tier
+        .as_deref()
+        .map(UserTier::parse_choice)
+        .transpose()?;
     let users: Vec<_> = page
         .items
         .iter()
-        .filter(|user| {
-            tier_filter
-                .as_ref()
-                .is_none_or(|want| user.tier.to_string().eq_ignore_ascii_case(want))
-        })
+        .filter(|user| tier_filter.as_ref().is_none_or(|want| user.tier == *want))
         .collect();
 
     let user_summaries: Vec<UserSummary> =
@@ -291,7 +290,7 @@ pub async fn handle_get_user(
         "id": user.id.to_string(),
         "email": user.email,
         "display_name": user.display_name,
-        "tier": user_tier_to_str(&user.tier),
+        "tier": user.tier.as_str(),
         "status": user_status_str(user.user_status),
         "role": user.role.as_str(),
         "is_admin": user.role.is_admin(),
@@ -816,13 +815,12 @@ pub(crate) async fn handle_get_user_activity(
 /// Body for [`handle_set_user_tier`].
 #[derive(Debug, Clone, serde::Deserialize)]
 pub(crate) struct SetUserTierRequest {
-    /// `"starter"`, `"professional"`, or `"enterprise"`. Anything else
-    /// returns 400 — silent fallback to Starter would mask typos.
+    /// A tier slug, in any case. Anything else returns 400 — silent
+    /// fallback to Starter would mask typos.
     pub tier: String,
 }
 
-/// Admin: change a user's billing tier (Starter / Professional /
-/// Enterprise).
+/// Admin: change a user's billing tier.
 ///
 /// Restricted to super-admin tokens because the tier write is
 /// orthogonal to `ManageUsers` — Stripe webhook drives Stripe-paid
@@ -849,16 +847,7 @@ pub(crate) async fn handle_set_user_tier(
     let user_uuid = Uuid::parse_str(&user_id)
         .map_err(|e| AppError::invalid_input(format!("Invalid user ID format: {e}")))?;
 
-    let new_tier = match request.tier.to_ascii_lowercase().as_str() {
-        "starter" => UserTier::Starter,
-        "professional" => UserTier::Professional,
-        "enterprise" => UserTier::Enterprise,
-        other => {
-            return Err(AppError::invalid_input(format!(
-                "Unknown tier '{other}' — expected starter, professional, or enterprise",
-            )));
-        }
-    };
+    let new_tier = UserTier::parse_choice(&request.tier)?;
 
     // Shared implementation: writes users.tier AND the anti-clobber marker,
     // attributed to the admin behind the token when it names one.
@@ -875,7 +864,7 @@ pub(crate) async fn handle_set_user_tier(
     info!(
         target_user_id = %user_uuid,
         target_user_email = %mask_email(&updated.email),
-        new_tier = user_tier_to_str(&new_tier),
+        new_tier = new_tier.as_str(),
         token_id = %admin_token.token_id,
         "Admin tier change applied via token surface"
     );
@@ -883,15 +872,11 @@ pub(crate) async fn handle_set_user_tier(
     Ok(json_response(
         AdminResponse {
             success: true,
-            message: format!(
-                "User {} tier set to {}",
-                updated.email,
-                user_tier_to_str(&new_tier)
-            ),
+            message: format!("User {} tier set to {}", updated.email, new_tier.as_str()),
             data: to_value(json!({
                 "user_id": user_uuid.to_string(),
                 "email": updated.email,
-                "tier": user_tier_to_str(&new_tier),
+                "tier": new_tier.as_str(),
             }))
             .ok(),
         },

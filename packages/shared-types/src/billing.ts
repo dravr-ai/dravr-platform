@@ -5,7 +5,12 @@
 // ABOUTME: Mirrors pierre_routes_billing::billing and pierre_server::routes::user_profile's quota response
 
 /** A plan tier slug, as the server's `UserTier::as_str` spells it. */
-export type PlanTier = 'starter' | 'professional' | 'enterprise';
+export type PlanTier =
+  | 'starter'
+  | 'athlete_plus'
+  | 'athlete_pro'
+  | 'professional'
+  | 'enterprise';
 
 /** A tier a checkout can move the athlete to. */
 export type PaidPlanTier = Exclude<PlanTier, 'starter'>;

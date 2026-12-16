@@ -405,10 +405,18 @@ impl Database {
     async fn migrate_impl(&self) -> AppResult<()> {
         info!("Running database migrations...");
 
-        SQLITE_MIGRATIONS
-            .run(&self.pool)
+        let mut conn = self
+            .pool
+            .acquire()
             .await
-            .map_err(|e| AppError::database(format!("Migration failed: {e}")))?;
+            .map_err(|e| AppError::database(format!("No connection to migrate on: {e}")))?;
+        if let Err(e) = SQLITE_MIGRATIONS.run_direct(None, &mut *conn, false).await {
+            // A migration that opens its own transaction and turns foreign
+            // keys off leaves both on this connection when a statement fails,
+            // so it must not go back to the pool.
+            conn.close_on_drop();
+            return Err(AppError::database(format!("Migration failed: {e}")));
+        }
 
         info!("Database migrations completed successfully");
         Ok(())

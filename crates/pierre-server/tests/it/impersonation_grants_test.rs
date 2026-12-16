@@ -28,11 +28,13 @@ use axum::http::StatusCode;
 use axum::Router;
 use common::{create_test_server_resources, create_test_tenant};
 use helpers::axum_test::{AxumTestRequest, AxumTestResponse};
+use helpers::billing_switch::set_billing_open;
 use helpers::impersonation::{
     assert_refusal_audited, assert_support_refused, impersonation_of, support_grant,
 };
 use pierre_auth::auth::IMPERSONATION_WRITE_REFUSED;
 use pierre_auth::connect_order::{set_connect_order, ConnectOrder};
+use pierre_config::admin_types::ConfigScope;
 use pierre_core::constants::oauth::providers::WHOOP;
 use pierre_core::models::User;
 use pierre_core::permissions::scopes::OAuthScope;
@@ -275,6 +277,7 @@ async fn a_support_session_stores_no_llm_key() {
 #[tokio::test]
 async fn a_support_session_opens_no_billing_session() {
     let a = athlete("imp-billing").await;
+    set_billing_open(&a.resources, ConfigScope::Global, true).await;
     let routes = || {
         pierre_routes_billing::billing_routes::<ServerContext>()
             .with_state(Arc::clone(&a.resources))

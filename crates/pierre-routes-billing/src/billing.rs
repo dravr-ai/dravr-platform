@@ -25,11 +25,13 @@ use pierre_core::models::{
 };
 use pierre_database::views::{AuthRepos, UsageRepos};
 use pierre_middleware::extractors::AuthenticatedUser;
-use pierre_runtime_context::{resolve_tenant, BillingCtx, MiddlewareCtx, TenantMode};
+use pierre_runtime_context::{BillingCtx, MiddlewareCtx};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::{error, field, info, instrument, Span};
 use uuid::Uuid;
+
+use crate::entitlement;
 
 /// `GET /api/billing/subscription` view returned to the frontend.
 ///
@@ -51,7 +53,7 @@ pub struct SubscriptionView {
     pub provider_subscription_id: Option<String>,
     /// Lifecycle status mirrored from the provider.
     pub status: String,
-    /// Plan tier — `starter`, `professional`, `enterprise`.
+    /// Plan tier slug, as [`UserTier::as_str`] spells it.
     pub plan_tier: String,
     /// Period start (RFC3339).
     pub current_period_start: Option<String>,
@@ -72,8 +74,7 @@ pub struct SubscriptionView {
 /// names a `user_id` or `tenant_id` cannot override the token.
 #[derive(Debug, Deserialize)]
 pub struct CheckoutBody {
-    /// Plan tier the user is upgrading to (`starter` / `professional` /
-    /// `enterprise`).
+    /// Plan tier slug the user is upgrading to.
     pub tier: String,
     /// Where the provider redirects on a successful checkout.
     pub success_url: String,
@@ -181,8 +182,8 @@ pub fn plan_catalog() -> Vec<PlanView> {
 /// Build the billing router.
 ///
 /// Each handler that acts for a user takes [`AuthenticatedUser`], so the
-/// bearer token — never the request body — names the user and tenant a
-/// checkout, portal, subscription or invoice request is for.
+/// bearer token — never the request body — names the user a checkout, portal,
+/// subscription or invoice request is for.
 /// `/webhooks/{provider}` carries no user token; it is authenticated by the
 /// provider's signature check inside `parse_webhook`. `/api/billing/plans`
 /// is public tier metadata.
@@ -209,21 +210,6 @@ async fn plans() -> Json<PlansResponse> {
     })
 }
 
-/// The tenant a billing action applies to, selected by the canonical resolver.
-///
-/// That is the tenant the session names when the user belongs to it, otherwise the user's first membership — the same
-/// resolution `GET /api/users/me/quota` uses. A user with no tenant at all has nothing a
-/// subscription could attach to, so that is a 404.
-async fn resolve_tenant_id<C: BillingCtx + MiddlewareCtx>(
-    resources: &Arc<C>,
-    auth: &AuthenticatedUser,
-) -> AppResult<String> {
-    resolve_tenant(resources, auth, TenantMode::Optional)
-        .await?
-        .map(|tenant_id| tenant_id.to_string())
-        .ok_or_else(|| AppError::not_found("user has no active tenant"))
-}
-
 /// The caller's own `subscriptions` row. Returns 404 when no row exists
 /// rather than fabricating a free-tier shell, so the frontend can drive
 /// the upgrade flow off a clean signal.
@@ -240,7 +226,9 @@ async fn own_subscription<C: BillingCtx>(resources: &C, user_id: Uuid) -> AppRes
 }
 
 /// `POST /api/billing/checkout` — create a hosted-checkout session for the
-/// authenticated user on their active tenant.
+/// authenticated user, on the tenant [`entitlement::checkout_tenant`] picks.
+///
+/// Refused while billing is closed to the account.
 #[instrument(
     skip(resources, auth, body),
     fields(
@@ -262,10 +250,12 @@ async fn checkout<C: BillingCtx + MiddlewareCtx>(
         "start a billing checkout",
     )
     .await?;
+    entitlement::require_billing_open(resources.admin_config().as_deref(), auth.user_id).await?;
     let origins = resources.billing_return_origins();
     require_return_origin(&body.success_url, origins)?;
     require_return_origin(&body.cancel_url, origins)?;
-    let tenant_id = resolve_tenant_id(&resources, &auth).await?;
+    let tenant_id =
+        entitlement::checkout_tenant(BillingCtx::repos(resources.as_ref()), auth.user_id).await?;
 
     // One live subscription per user: a second checkout would bill twice, so
     // a user whose subscription still exists at the provider manages it in
@@ -295,7 +285,7 @@ async fn checkout<C: BillingCtx + MiddlewareCtx>(
 
     let req = CheckoutRequest {
         tier: body.tier,
-        tenant_id,
+        tenant_id: tenant_id.to_string(),
         user_id: auth.user_id.to_string(),
         success_url: body.success_url,
         cancel_url: body.cancel_url,
@@ -664,172 +654,6 @@ fn log_superseded(provider: &str, occurred_at: Timestamp, subscription: &str) {
     );
 }
 
-/// Returns `true` when an admin tier override pins this user's tier, in
-/// which case the billing webhook must leave `users.tier` and the tenant
-/// plan untouched (the caller still persists the subscription row).
-async fn admin_override_blocks_tier_change(
-    usage_repos: &UsageRepos,
-    provider: &str,
-    user_id: Uuid,
-) -> AppResult<bool> {
-    if usage_repos
-        .user_tier_overrides
-        .get(user_id)
-        .await?
-        .is_some()
-    {
-        tracing::info!(
-            billing_provider = provider,
-            user_id = %user_id,
-            "admin tier override in effect — skipping webhook tier change",
-        );
-        return Ok(true);
-    }
-    Ok(false)
-}
-
-/// Whether an upsert left the subscription's identity, status, tier and
-/// billing period as they were.
-///
-/// The provider re-sends the subscription whenever any part of it moves,
-/// including a line-item quantity the platform does not store: the
-/// per-athlete add-on follows a coach's athlete count, so every athlete added
-/// or removed above the plan's allowance comes back as one of these.
-fn subscription_unchanged(prior: &Subscription, stored: &Subscription) -> bool {
-    prior.provider == stored.provider
-        && prior.provider_customer_id == stored.provider_customer_id
-        && prior.provider_subscription_id == stored.provider_subscription_id
-        && prior.status == stored.status
-        && prior.plan_tier == stored.plan_tier
-        && prior.current_period_start == stored.current_period_start
-        && prior.current_period_end == stored.current_period_end
-        && prior.cancel_at_period_end == stored.cancel_at_period_end
-        && prior.canceled_at == stored.canceled_at
-        && prior.trial_end == stored.trial_end
-}
-
-/// Emit the analytics notify events for an entitled subscription upsert:
-/// `checkout.completed` unless the upsert left the subscription as it was
-/// (see [`subscription_unchanged`]), plus `tier_changed` when the
-/// entitled tier differs from the prior one.
-///
-/// The webhook runs outside any user-scoped handler span, so `user_id` /
-/// `tenant_id` are passed inline rather than read from the enclosing span.
-fn notify_entitlement(stored: &Subscription, prior: Option<&Subscription>) {
-    if prior.is_some_and(|prior| subscription_unchanged(prior, stored)) {
-        return;
-    }
-    let prior_tier = prior.map(|prior| &prior.plan_tier);
-    info!(
-        target: "notify",
-        event = "checkout.completed",
-        user_id = %stored.user_id,
-        tenant_id = %stored.tenant_id,
-        tier = %stored.plan_tier.as_str(),
-        "checkout completed"
-    );
-    // Emit tier_changed only when the entitled tier actually differs from the
-    // prior tier, so renewals at the same tier stay quiet.
-    if prior_tier != Some(&stored.plan_tier) {
-        let from = prior_tier.map_or_else(|| UserTier::Starter.as_str(), UserTier::as_str);
-        info!(
-            target: "notify",
-            event = "tier_changed",
-            user_id = %stored.user_id,
-            tenant_id = %stored.tenant_id,
-            from = %from,
-            to = %stored.plan_tier.as_str(),
-            "subscription tier changed"
-        );
-    }
-}
-
-/// Apply (or skip) the tier flip for an upserted subscription: entitled
-/// subscriptions push their `plan_tier` onto the user and tenant; one that has
-/// stopped paying for good (canceled, unpaid, expired, paused) takes the user
-/// and tenant back to Starter; any other status (the `past_due` grace window,
-/// an `incomplete` first payment) only logs the update.
-///
-/// `prior` is the user's subscription row before this upsert (`None` when
-/// no prior subscription existed). It drives the notify events: an upsert
-/// that left the subscription as it was emits none, and `tier_changed`
-/// fires only when the tier moved, so a renewal that keeps the same tier
-/// does not emit a spurious change.
-async fn apply_entitled_tier(
-    auth_repos: &AuthRepos,
-    provider: &str,
-    stored: &Subscription,
-    prior: Option<&Subscription>,
-) -> AppResult<()> {
-    if stored.is_entitled() {
-        auth_repos
-            .users
-            .set_tier(stored.user_id, stored.plan_tier.clone())
-            .await?;
-        auth_repos
-            .tenants
-            .set_plan(stored.tenant_id, stored.plan_tier.as_str())
-            .await?;
-        tracing::info!(
-            billing_provider = provider,
-            user_id = %stored.user_id,
-            tenant_id = %stored.tenant_id,
-            tier = stored.plan_tier.as_str(),
-            "billing webhook applied tier change",
-        );
-        notify_entitlement(stored, prior);
-    } else if stored.status.ends_entitlement() {
-        let had_tier = prior.is_some_and(Subscription::is_entitled);
-        downgrade_to_starter(auth_repos, provider, stored, had_tier).await?;
-    } else {
-        tracing::info!(
-            billing_provider = provider,
-            user_id = %stored.user_id,
-            status = stored.status.as_str(),
-            "billing webhook updated subscription status without tier flip",
-        );
-    }
-    Ok(())
-}
-
-/// Take the subscriber and their tenant back to Starter, the end of a paid
-/// tier. `had_tier` says the subscription was entitled before this event, so
-/// the tier really moved and `tier_changed` is emitted.
-async fn downgrade_to_starter(
-    auth_repos: &AuthRepos,
-    provider: &str,
-    stored: &Subscription,
-    had_tier: bool,
-) -> AppResult<()> {
-    auth_repos
-        .users
-        .set_tier(stored.user_id, UserTier::Starter)
-        .await?;
-    auth_repos
-        .tenants
-        .set_plan(stored.tenant_id, UserTier::Starter.as_str())
-        .await?;
-    tracing::info!(
-        billing_provider = provider,
-        user_id = %stored.user_id,
-        tenant_id = %stored.tenant_id,
-        status = stored.status.as_str(),
-        "billing subscription ended — downgraded to starter",
-    );
-    if had_tier && stored.plan_tier != UserTier::Starter {
-        info!(
-            target: "notify",
-            event = "tier_changed",
-            user_id = %stored.user_id,
-            tenant_id = %stored.tenant_id,
-            from = %stored.plan_tier.as_str(),
-            to = %UserTier::Starter.as_str(),
-            "subscription tier changed"
-        );
-    }
-    Ok(())
-}
-
 async fn handle_subscription_upsert(
     auth_repos: &AuthRepos,
     usage_repos: &UsageRepos,
@@ -889,11 +713,12 @@ async fn handle_subscription_upsert(
 
     // The subscription row is updated above; the tier flip is gated on the
     // absence of an admin override.
-    if admin_override_blocks_tier_change(usage_repos, provider, stored.user_id).await? {
+    if entitlement::admin_override_blocks_tier_change(usage_repos, provider, stored.user_id).await?
+    {
         return Ok(EventOutcome::Applied);
     }
 
-    apply_entitled_tier(auth_repos, provider, &stored, prior.as_ref()).await?;
+    entitlement::apply_entitled_tier(auth_repos, provider, &stored, prior.as_ref()).await?;
     Ok(EventOutcome::Applied)
 }
 
@@ -932,11 +757,12 @@ async fn handle_subscription_canceled(
 
     // The subscription row is marked canceled above; a cancel event must
     // not downgrade a user whose tier is pinned by an admin override.
-    if admin_override_blocks_tier_change(usage_repos, provider, stored.user_id).await? {
+    if entitlement::admin_override_blocks_tier_change(usage_repos, provider, stored.user_id).await?
+    {
         return Ok(EventOutcome::Applied);
     }
 
-    downgrade_to_starter(auth_repos, provider, &stored, had_tier).await?;
+    entitlement::downgrade_to_starter(auth_repos, provider, &stored, had_tier).await?;
     Ok(EventOutcome::Applied)
 }
 

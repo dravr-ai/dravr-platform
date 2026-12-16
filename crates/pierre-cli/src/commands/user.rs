@@ -458,7 +458,7 @@ async fn record_withdrawn(
     );
 }
 
-/// Set a user's billing/quota tier (Starter / Professional / Enterprise).
+/// Set a user's billing/quota tier.
 ///
 /// Writes `users.tier` (the effective quota tier the server reads per request)
 /// and records the admin-override marker so a later Stripe webhook cannot
@@ -476,16 +476,7 @@ pub(crate) async fn set_tier(
         .await?
         .ok_or_else(|| AppError::not_found(format!("User with email {email}")))?;
 
-    let parsed = match tier.to_ascii_lowercase().as_str() {
-        "starter" => UserTier::Starter,
-        "professional" => UserTier::Professional,
-        "enterprise" => UserTier::Enterprise,
-        other => {
-            return Err(AppError::invalid_input(format!(
-                "Unknown tier '{other}' — expected starter, professional, or enterprise"
-            )));
-        }
-    };
+    let parsed = UserTier::parse_choice(&tier)?;
 
     let note = note.unwrap_or_else(|| "set via pierre-cli".to_owned());
     let updated =

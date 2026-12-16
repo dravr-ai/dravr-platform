@@ -7,13 +7,12 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { adminApi } from '../services/api';
+import type { TenantPlan } from '../services/api/admin';
 import { Card, Button, Select } from './ui';
 import { useAuth } from '../hooks/useAuth';
 import { QUERY_KEYS } from '@pierre/shared-constants';
 
-type TenantPlan = 'starter' | 'professional' | 'enterprise';
-
-const PLAN_OPTIONS = [
+const PLAN_OPTIONS: Array<{ value: TenantPlan; label: string }> = [
   { value: 'starter', label: 'Starter' },
   { value: 'professional', label: 'Professional' },
   { value: 'enterprise', label: 'Enterprise' },
@@ -59,7 +58,10 @@ export default function TenantPlanCard({ tenantId }: TenantPlanCardProps) {
     return null;
   }
 
-  const shownPlan = selectedPlan || currentPlan || '';
+  // A plan this console does not know preselects nothing and says so, rather
+  // than letting the select fall back to its first option, Starter.
+  const knownPlan = PLAN_OPTIONS.find((option) => option.value === currentPlan)?.value;
+  const shownPlan = selectedPlan || knownPlan || '';
   const canSave = shownPlan !== '' && shownPlan !== currentPlan && !setPlanMutation.isPending;
 
   return (
@@ -81,6 +83,9 @@ export default function TenantPlanCard({ tenantId }: TenantPlanCardProps) {
               size="sm"
               value={shownPlan}
               onChange={(e) => setSelectedPlan(e.target.value as TenantPlan)}
+              placeholder={
+                currentPlan && !knownPlan ? `Unknown plan: ${currentPlan}` : undefined
+              }
               options={PLAN_OPTIONS}
               disabled={planLoading}
             />

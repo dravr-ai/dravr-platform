@@ -206,6 +206,12 @@ async fn coach_billed_by(email: &str, plan: &str, billing: RecordingBilling) -> 
 impl Coach {
     /// The coach's own live Professional subscription with the provider.
     async fn subscribe(&self, provider_subscription_id: &str) {
+        self.subscribe_to(provider_subscription_id, UserTier::Professional)
+            .await;
+    }
+
+    /// The account's own live subscription to `plan_tier` with the provider.
+    async fn subscribe_to(&self, provider_subscription_id: &str, plan_tier: UserTier) {
         let now = Timestamp::now();
         self.res
             .common
@@ -219,7 +225,7 @@ impl Coach {
                 provider_customer_id: format!("cus_{}", self.user_id.simple()),
                 provider_subscription_id: Some(provider_subscription_id.to_owned()),
                 status: SubscriptionStatus::Active,
-                plan_tier: UserTier::Professional,
+                plan_tier,
                 current_period_start: Some(now),
                 current_period_end: Some(now + Elapsed::days(30)),
                 cancel_at_period_end: false,
@@ -383,6 +389,50 @@ async fn a_professional_coach_with_no_subscription_stays_capped_at_fifteen() {
         coach.billing.charges().is_empty(),
         "with no subscription there is nothing to send the provider"
     );
+}
+
+/// An athlete's plan pays for the athlete: on a Professional tenant it neither
+/// opens a seat past the included 15 nor carries the coach's per-athlete charge.
+#[tokio::test]
+async fn an_athlete_plan_buys_no_seat_and_carries_no_athlete_charge() {
+    for tier in [UserTier::AthletePlus, UserTier::AthletePro] {
+        let slug = tier.as_str();
+        let coach = coach(&format!("{slug}@test.com"), "professional").await;
+        coach.subscribe_to("sub_athlete", tier.clone()).await;
+
+        let groups = coach.add_athletes(1, 15).await;
+        let (status, body) = coach.add_athlete(16).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "bug: an {slug} subscription opened a sixteenth athlete: {body}"
+        );
+
+        // Held past the allowance all the same: bought as a coach, then moved
+        // to the athlete plan.
+        coach.subscribe("sub_athlete").await;
+        coach.add_athletes(16, 18).await;
+        assert_eq!(
+            coach.billing.last_charge(),
+            ("sub_athlete".to_owned(), 3),
+            "fixture bug: the coach plan did not bill the three athletes above 15"
+        );
+        coach.subscribe_to("sub_athlete", tier.clone()).await;
+        let resp = AxumTestRequest::delete(&format!("/api/groups/{}", groups[0]))
+            .header("authorization", &coach.auth)
+            .send(coach.router.clone())
+            .await;
+        assert_eq!(
+            resp.status_code(),
+            StatusCode::NO_CONTENT,
+            "the group is deleted"
+        );
+        assert_eq!(
+            coach.billing.last_charge(),
+            ("sub_athlete".to_owned(), 0),
+            "bug: an {slug} subscription is charged for the athletes above 15"
+        );
+    }
 }
 
 #[tokio::test]

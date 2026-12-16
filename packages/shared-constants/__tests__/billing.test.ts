@@ -66,6 +66,9 @@ describe('plan tier labels', () => {
 
   it('reads an unknown tier, or a name the table inherits, as no key', () => {
     expect(planTierLabelKey('platinum')).toBeNull();
+    // A wrong name is worse than none: an athlete plan never reads as Starter.
+    expect(planTierLabelKey('athlete_plus')).toBeNull();
+    expect(billingLabel('athlete_plus', planTierLabelKey, (key) => key)).toBe('athlete plus');
     expect(planTierLabelKey('toString')).toBeNull();
     expect(planTierLabelKey('')).toBeNull();
   });

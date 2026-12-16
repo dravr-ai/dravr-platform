@@ -1,5 +1,5 @@
 // ABOUTME: User models for multi-tenant authentication system
-// ABOUTME: User, UserTier, UserStatus, and UserPhysiologicalProfile definitions
+// ABOUTME: User, UserStatus, and UserPhysiologicalProfile definitions
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::config::profiles::FitnessLevel;
-use crate::constants::tiers;
 use crate::errors::AppError;
 use crate::intelligence::algorithms::maxhr::MaxHrAlgorithm;
 use crate::permissions::UserRole;
@@ -23,7 +22,7 @@ use dravr_cageux::nutrition_calculator::Gender;
 use super::zones::{HrZoneSet, PowerZoneSet};
 use super::{
     AnchorProvenance, ProfileVdot, ProvenancedValue, SportType, ThresholdProvenance,
-    ThresholdStatedOn,
+    ThresholdStatedOn, UserTier,
 };
 
 /// Type-safe wrapper for user identifiers.
@@ -170,73 +169,6 @@ mod postgres_user_impl {
         fn decode(value: PgValueRef<'r>) -> Result<Self, BoxDynError> {
             let uuid = <Uuid as Decode<'r, Postgres>>::decode(value)?;
             Ok(Self(uuid))
-        }
-    }
-}
-
-/// User tier for rate limiting - same as `API` key tiers for consistency
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum UserTier {
-    /// Free tier with basic limits
-    Starter,
-    /// Professional tier with higher limits
-    Professional,
-    /// Enterprise tier with unlimited access
-    Enterprise,
-}
-
-impl Display for UserTier {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        match self {
-            Self::Starter => write!(f, "Starter"),
-            Self::Professional => write!(f, "Professional"),
-            Self::Enterprise => write!(f, "Enterprise"),
-        }
-    }
-}
-
-impl UserTier {
-    /// Get monthly request limit for this tier
-    #[must_use]
-    pub const fn monthly_limit(&self) -> Option<u32> {
-        match self {
-            Self::Starter => Some(10_000),
-            Self::Professional => Some(100_000),
-            Self::Enterprise => None, // Unlimited
-        }
-    }
-
-    /// Get display name for this tier
-    #[must_use]
-    pub const fn display_name(&self) -> &'static str {
-        match self {
-            Self::Starter => "Starter",
-            Self::Professional => "Professional",
-            Self::Enterprise => "Enterprise",
-        }
-    }
-
-    /// Convert to string for database storage
-    #[must_use]
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Self::Starter => tiers::STARTER,
-            Self::Professional => tiers::PROFESSIONAL,
-            Self::Enterprise => tiers::ENTERPRISE,
-        }
-    }
-}
-
-impl FromStr for UserTier {
-    type Err = AppError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            tiers::STARTER => Ok(Self::Starter),
-            tiers::PROFESSIONAL => Ok(Self::Professional),
-            tiers::ENTERPRISE => Ok(Self::Enterprise),
-            _ => Err(AppError::invalid_input(format!("Invalid user tier: {s}"))),
         }
     }
 }

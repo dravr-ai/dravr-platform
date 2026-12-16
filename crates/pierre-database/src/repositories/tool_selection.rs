@@ -21,6 +21,8 @@
 //! statements with the plan names spelled in, rather than an array bind on
 //! one driver and a placeholder list on the other.
 
+use std::str::FromStr;
+
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
@@ -219,8 +221,8 @@ where
         requires_provider: row
             .try_get("requires_provider")
             .map_err(|e| column("requires_provider", e))?,
-        min_plan: TenantPlan::parse_str(&min_plan_str)
-            .ok_or_else(|| AppError::internal(format!("Invalid min_plan: {min_plan_str}")))?,
+        min_plan: TenantPlan::from_str(&min_plan_str)
+            .map_err(|_| AppError::internal(format!("Invalid min_plan: {min_plan_str}")))?,
         created_at: row
             .try_get("created_at")
             .map_err(|e| column("created_at", e))?,

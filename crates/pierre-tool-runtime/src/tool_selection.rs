@@ -10,21 +10,22 @@
 
 use lru::LruCache;
 use pierre_config::tool_selection::ToolSelectionConfig;
-use pierre_core::errors::{AppError, AppResult};
+use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::TenantId;
 use pierre_core::models::{
-    CategorySummary, EffectiveTool, TenantPlan, TenantToolOverride, ToolAvailabilitySummary,
-    ToolCatalogEntry, ToolCategory, ToolEnablementSource,
+    CategorySummary, EffectiveTool, Tenant, TenantPlan, TenantToolOverride,
+    ToolAvailabilitySummary, ToolCatalogEntry, ToolCategory, ToolEnablementSource,
 };
 use pierre_database::repositories::UserToolOverrideRepository;
 use pierre_database::{AuthRepos, RepositoryRegistry, UsageRepos};
 use std::collections::HashMap;
 use std::fmt;
 use std::num::NonZeroUsize;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
-use tracing::{debug, info};
+use tracing::{debug, error, info};
 use uuid::Uuid;
 
 /// Cache size for tenant tool configurations (1000 tenants max)
@@ -34,6 +35,47 @@ const CACHE_SIZE: NonZeroUsize = NonZeroUsize::new(1000).unwrap(); // Safe: stat
 struct CacheEntry {
     tools: Vec<EffectiveTool>,
     cached_at: Instant,
+}
+
+/// A tenant's tools as one read of the database gives them.
+struct ComputedTools {
+    tools: Vec<EffectiveTool>,
+    /// Whether the list may be served again without another read.
+    cacheable: bool,
+}
+
+/// What looking a tenant up says about its plan.
+#[derive(Debug, PartialEq, Eq)]
+struct PlanRead {
+    plan: TenantPlan,
+    /// False when the tenant's row could not be read, so the plan is only
+    /// this call's.
+    settled: bool,
+}
+
+impl PlanRead {
+    /// Read the plan off a tenant lookup. A plan that is missing, unreadable
+    /// or not one we know is Starter: an error never unlocks a tool.
+    fn from_lookup(tenant_id: TenantId, lookup: AppResult<Tenant>) -> Self {
+        let (plan, settled) = match lookup {
+            Ok(tenant) => match TenantPlan::from_str(&tenant.plan) {
+                Ok(plan) => (plan, true),
+                Err(e) => {
+                    error!(tenant_id = %tenant_id, error = %e, "tenant holds no known plan; Starter tools apply");
+                    (TenantPlan::Starter, true)
+                }
+            },
+            Err(e) if e.code == ErrorCode::ResourceNotFound => {
+                debug!("Tenant {tenant_id} not found; Starter tools apply");
+                (TenantPlan::Starter, true)
+            }
+            Err(e) => {
+                error!(tenant_id = %tenant_id, error = %e, "tenant plan could not be read; Starter tools apply");
+                (TenantPlan::Starter, false)
+            }
+        };
+        Self { plan, settled }
+    }
 }
 
 /// Service for computing and caching effective tool lists per tenant
@@ -160,10 +202,10 @@ impl ToolSelectionService {
 
         // Cache miss - compute effective tools
         debug!("Tool selection cache miss for tenant {tenant_id}");
-        let tools = self.compute_effective_tools(tenant_id).await?;
+        let ComputedTools { tools, cacheable } = self.compute_effective_tools(tenant_id).await?;
 
         // Update cache
-        {
+        if cacheable {
             let mut cache = self.cache.write().await;
             cache.put(
                 tenant_id,
@@ -318,23 +360,20 @@ impl ToolSelectionService {
             .await?
             .ok_or_else(|| AppError::not_found(format!("Tool '{tool_name}'")))?;
 
-        // Try to get tenant; fall back to Enterprise plan if not found
-        let tenant_plan = match self.auth.tenants.get_by_id(tenant_id).await {
-            Ok(tenant) => TenantPlan::parse_str(&tenant.plan).unwrap_or(TenantPlan::Enterprise),
-            Err(_) => TenantPlan::Enterprise,
-        };
+        let tenant_plan = self.tenant_plan(tenant_id).await.plan;
 
         // Check plan restriction
         if !tenant_plan.meets_minimum(&catalog_entry.min_plan) {
             return Ok(false);
         }
 
-        // Check tenant override (only if tenant exists - ignore errors here)
-        if let Ok(Some(override_entry)) = self
+        // Check tenant override. A failed read is returned: the row it would
+        // have found can be an admin turning the tool off.
+        if let Some(override_entry) = self
             .usage
             .tool_selection
             .get_override(tenant_id, tool_name)
-            .await
+            .await?
         {
             return Ok(override_entry.is_enabled);
         }
@@ -469,36 +508,27 @@ impl ToolSelectionService {
 
     /// Compute effective tools for a tenant (no caching)
     ///
-    /// If the tenant doesn't exist in the database, falls back to catalog defaults
-    /// with Enterprise plan (no plan restrictions, all tools available by default).
-    async fn compute_effective_tools(&self, tenant_id: TenantId) -> AppResult<Vec<EffectiveTool>> {
-        // Try to get tenant; fall back to Enterprise plan if tenant doesn't exist
-        let (tenant_plan, override_map) = match self.auth.tenants.get_by_id(tenant_id).await {
-            Ok(tenant) => {
-                let plan = TenantPlan::parse_str(&tenant.plan).unwrap_or(TenantPlan::Enterprise);
+    /// The plan is [`Self::tenant_plan`]'s, so a tenant whose plan cannot be
+    /// read gets the Starter tools. `cacheable` is false when the tenant's row
+    /// could not be read: the next call reads it again.
+    async fn compute_effective_tools(&self, tenant_id: TenantId) -> AppResult<ComputedTools> {
+        let PlanRead {
+            plan: tenant_plan,
+            settled: cacheable,
+        } = self.tenant_plan(tenant_id).await;
 
-                // Load tenant overrides
-                let overrides: Vec<TenantToolOverride> =
-                    self.usage.tool_selection.get_overrides(tenant_id).await?;
-                let map: HashMap<String, bool> = overrides
-                    .into_iter()
-                    .map(|o| (o.tool_name, o.is_enabled))
-                    .collect();
-
-                (plan, map)
-            }
-            Err(err) => {
-                // If tenant not found, use Enterprise plan with no overrides
-                debug!("Tenant {tenant_id} not found, using Enterprise plan defaults: {err}");
-                (TenantPlan::Enterprise, HashMap::new())
-            }
-        };
+        let overrides: Vec<TenantToolOverride> =
+            self.usage.tool_selection.get_overrides(tenant_id).await?;
+        let override_map: HashMap<String, bool> = overrides
+            .into_iter()
+            .map(|o| (o.tool_name, o.is_enabled))
+            .collect();
 
         // Load full catalog
         let catalog: Vec<ToolCatalogEntry> = self.usage.tool_selection.get_tool_catalog().await?;
 
         // Compute effective tools
-        let effective_tools = catalog
+        let tools = catalog
             .into_iter()
             .map(|entry| {
                 let is_globally_disabled = self.config.is_globally_disabled(&entry.tool_name);
@@ -521,7 +551,12 @@ impl ToolSelectionService {
             })
             .collect();
 
-        Ok(effective_tools)
+        Ok(ComputedTools { tools, cacheable })
+    }
+
+    /// The plan that decides which tools `tenant_id` may use.
+    async fn tenant_plan(&self, tenant_id: TenantId) -> PlanRead {
+        PlanRead::from_lookup(tenant_id, self.auth.tenants.get_by_id(tenant_id).await)
     }
 
     /// Compute enablement state for a single tool
@@ -554,5 +589,84 @@ impl ToolSelectionService {
 
         // Fall back to catalog default
         (entry.is_enabled_by_default, ToolEnablementSource::Default)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dravr_tronc::dates::Timestamp;
+
+    fn tenant(plan: &str) -> Tenant {
+        Tenant {
+            id: TenantId::generate(),
+            name: "Plan Read".to_owned(),
+            slug: "plan-read".to_owned(),
+            domain: None,
+            plan: plan.to_owned(),
+            owner_user_id: Uuid::new_v4(),
+            created_at: Timestamp::now(),
+            updated_at: Timestamp::now(),
+        }
+    }
+
+    fn read(lookup: AppResult<Tenant>) -> PlanRead {
+        PlanRead::from_lookup(TenantId::generate(), lookup)
+    }
+
+    #[test]
+    fn a_stored_plan_is_the_plan() {
+        for plan in [
+            TenantPlan::Starter,
+            TenantPlan::Professional,
+            TenantPlan::Enterprise,
+        ] {
+            assert_eq!(
+                read(Ok(tenant(plan.as_str()))),
+                PlanRead {
+                    plan,
+                    settled: true
+                },
+                "bug: a tenant on {plan:?} was given another plan's tools"
+            );
+        }
+    }
+
+    #[test]
+    fn a_plan_we_do_not_know_gives_starter_tools() {
+        for plan in ["", "pro", "athlete_plus", "Enterprise", "platinum"] {
+            assert_eq!(
+                read(Ok(tenant(plan))),
+                PlanRead {
+                    plan: TenantPlan::Starter,
+                    settled: true
+                },
+                "bug: the unknown plan {plan:?} unlocked tools"
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_tenant_gives_starter_tools() {
+        assert_eq!(
+            read(Err(AppError::not_found("Tenant x"))),
+            PlanRead {
+                plan: TenantPlan::Starter,
+                settled: true
+            },
+            "bug: a tenant that does not exist unlocked tools"
+        );
+    }
+
+    #[test]
+    fn a_failed_tenant_read_gives_starter_tools_for_that_call_only() {
+        assert_eq!(
+            read(Err(AppError::database("connection reset"))),
+            PlanRead {
+                plan: TenantPlan::Starter,
+                settled: false
+            },
+            "bug: a failed read unlocked tools, or would hold a paying tenant on Starter from the cache"
+        );
     }
 }

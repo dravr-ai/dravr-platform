@@ -54,8 +54,8 @@ pub use sign_up::{
 pub struct UserRateLimits {
     /// Target user ID
     pub user_id: String,
-    /// Effective tier label
-    pub tier: String,
+    /// The account's tier slug
+    pub tier: &'static str,
     /// Monthly request cap (None means unlimited)
     pub monthly_limit: Option<u32>,
     /// Requests made this month
@@ -786,7 +786,7 @@ pub async fn compute_user_rate_limits(
 
     Ok(UserRateLimits {
         user_id: target_user_id.to_string(),
-        tier: user.tier.to_string(),
+        tier: user.tier.as_str(),
         monthly_limit,
         monthly_used: usage.used,
         monthly_remaining: monthly_limit.map(|l| l.saturating_sub(usage.used)),

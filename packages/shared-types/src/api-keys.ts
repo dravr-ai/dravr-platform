@@ -4,7 +4,7 @@
 // ABOUTME: The athlete's own API keys as /api/keys serves them — the listing, a creation, a revocation, a key's usage
 // ABOUTME: Mirrors pierre-server's routes/api_keys service types field for field
 
-/** A key's tier: the plan of the user who minted it. */
+/** A key's tier, from the plan of the user who minted it: an athlete plan mints `starter` keys. */
 export type ApiKeyTier = 'trial' | 'starter' | 'professional' | 'enterprise';
 
 /** One key, without its secret. */

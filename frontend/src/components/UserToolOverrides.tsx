@@ -12,6 +12,7 @@ import type { User } from '../types/api';
 import { BADGE_TONE, Card, Input, Button, Alert, Switch } from './ui';
 import type { BadgeTone } from './ui';
 import { QUERY_KEYS } from '@pierre/shared-constants';
+import { adminTierLabel } from '../utils/adminTier';
 
 // Per-user effective-tools query key (per-tenant keys live in QUERY_KEYS.adminTools)
 const userToolsQueryKey = (userId: string) => ['user-tools', userId] as const;
@@ -209,7 +210,7 @@ export default function UserToolOverrides() {
                         </span>
                         <span className="block text-xs text-on-surface-variant">{user.email}</span>
                       </span>
-                      <span className="text-xs text-outline capitalize">{user.tier}</span>
+                      <span className="text-xs text-outline">{adminTierLabel(user.tier)}</span>
                     </button>
                   </li>
                 ))}

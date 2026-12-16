@@ -94,4 +94,14 @@ describe('TenantPlanCard', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(setTenantPlan).not.toHaveBeenCalled();
   });
+
+  it('shows a plan it does not know as itself, with nothing to save', async () => {
+    getTenantPlan.mockResolvedValue({ tenant_id: 'tenant-a', plan: 'platinum' });
+    renderCard();
+
+    expect(await screen.findByText('Current: platinum')).toBeInTheDocument();
+    expect(screen.getByText('Unknown plan: platinum')).toBeInTheDocument();
+    expect((screen.getByLabelText('Tenant plan') as HTMLSelectElement).value).toBe('');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
 });

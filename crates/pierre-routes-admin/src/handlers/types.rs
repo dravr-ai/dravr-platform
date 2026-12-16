@@ -180,7 +180,7 @@ pub struct ListUsersQuery {
     /// Filter by status: `active` (the default), `pending`, `suspended`, or
     /// `all` for every account.
     pub status: Option<String>,
-    /// Filter by tier (`starter` / `professional` / `enterprise`). Unset = all.
+    /// Filter by tier slug, in any case; an unknown one is refused. Unset = all.
     pub tier: Option<String>,
     /// Page size. Clamped to [`USER_PAGE_MIN`]..=[`USER_PAGE_MAX`].
     pub limit: Option<i32>,

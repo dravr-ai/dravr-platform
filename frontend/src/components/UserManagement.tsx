@@ -19,6 +19,7 @@ import { formatDateTime } from '@pierre/chat-utils';
 import { ADMIN_LOCALE } from '../utils/adminLocale';
 import { offersSuspend } from '../utils/suspendOffer';
 import { useAuth } from '../hooks/useAuth';
+import { adminTierLabel } from '../utils/adminTier';
 
 type UserTab = 'pending' | 'new_users' | 'preapproved' | 'signup_codes' | 'alpha_cohort' | 'coach_access' | 'active' | 'suspended' | 'all';
 
@@ -381,7 +382,7 @@ export default function UserManagement() {
                       />
                       {user.user_status || user.status || 'pending'}
                     </span>
-                    <span className="text-xs capitalize text-outline">{user.tier}</span>
+                    <span className="text-xs text-outline">{adminTierLabel(user.tier)}</span>
                   </div>
                   <p className="text-sm text-on-surface-variant mb-1">{user.email}</p>
                   <div className="flex items-center space-x-4 text-xs text-outline">

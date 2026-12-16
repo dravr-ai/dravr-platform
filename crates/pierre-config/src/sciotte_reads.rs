@@ -32,13 +32,6 @@ use pierre_core::models::{SessionReadCap, SessionReadCaps, UserTier, SESSION_REA
 use crate::admin_definitions::ParameterDefinition;
 use crate::admin_types::{ConfigDataType, ParameterRange};
 
-/// Every tier a cap has a parameter for.
-const TIERS: [UserTier; 3] = [
-    UserTier::Starter,
-    UserTier::Professional,
-    UserTier::Enterprise,
-];
-
 /// The highest value a daily cap accepts.
 const MAX_DAILY: u32 = 100_000;
 
@@ -119,7 +112,7 @@ fn definition(cap: SessionReadCap, tier: &UserTier) -> ParameterDefinition {
 
 /// Register every `sciotte_reads.<cap>.<tier>` parameter.
 pub fn register_sciotte_reads<S: BuildHasher>(defs: &mut HashMap<String, ParameterDefinition, S>) {
-    for tier in &TIERS {
+    for tier in &UserTier::ALL {
         for cap in SessionReadCap::ALL {
             let def = definition(cap, tier);
             defs.insert(def.key.clone(), def);
@@ -142,10 +135,10 @@ mod tests {
         let defs = registered();
         assert_eq!(
             defs.len(),
-            TIERS.len() * SessionReadCap::ALL.len(),
+            UserTier::ALL.len() * SessionReadCap::ALL.len(),
             "bug: a cap of a tier is missing or registered twice"
         );
-        for tier in &TIERS {
+        for tier in &UserTier::ALL {
             let compiled = SessionReadCaps::for_tier(tier);
             for cap in SessionReadCap::ALL {
                 let key = cap.config_key(tier);
@@ -177,7 +170,7 @@ mod tests {
     #[test]
     fn a_cap_accepts_zero_up_to_its_windows_ceiling() {
         let defs = registered();
-        for tier in &TIERS {
+        for tier in &UserTier::ALL {
             for cap in SessionReadCap::ALL {
                 let key = cap.config_key(tier);
                 let range = defs[&key]

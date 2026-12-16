@@ -581,6 +581,61 @@ async fn a_tier_is_changed_by_an_admin_and_by_no_user_or_scoped_token() -> Resul
     Ok(())
 }
 
+/// Every tier is settable by its slug, and the list answers with the slug the
+/// console's tier select and filter use. A name that is no tier is refused by
+/// both, not read as Starter or as an empty list.
+#[tokio::test]
+#[serial]
+async fn every_tier_is_set_listed_and_filtered_by_its_slug() -> Result<()> {
+    let resources = create_test_server_resources().await?;
+    let target = seed_user(&resources, "tiered@example.com", UserStatus::Active).await?;
+    let admin = session_with_role(&resources, "slug-admin@example.com", UserRole::Admin).await?;
+
+    for tier in UserTier::ALL {
+        let slug = tier.as_str();
+        let response = AxumTestRequest::post(&format!("/api/admin/users/{target}/tier"))
+            .header("Authorization", &admin.auth)
+            .json(&json!({ "tier": slug }))
+            .send(router(&resources))
+            .await;
+        assert_eq!(response.status(), 200, "bug: {slug} cannot be set");
+
+        let listed: Value =
+            AxumTestRequest::get(&format!("/api/admin/users?status=all&limit=50&tier={slug}"))
+                .header("Authorization", &admin.auth)
+                .send(router(&resources))
+                .await
+                .json();
+        let rows = listed["data"]["users"].as_array().expect("users");
+        assert!(
+            rows.iter()
+                .any(|row| row["id"] == target.to_string().as_str()),
+            "bug: the {slug} filter hides a {slug} account: {listed}"
+        );
+        assert!(
+            rows.iter().all(|row| row["tier"] == slug),
+            "bug: the {slug} filter lists another tier, or not by its slug: {listed}"
+        );
+    }
+
+    let response = AxumTestRequest::post(&format!("/api/admin/users/{target}/tier"))
+        .header("Authorization", &admin.auth)
+        .json(&json!({ "tier": "plus" }))
+        .send(router(&resources))
+        .await;
+    assert_eq!(response.status(), 400, "bug: an unknown tier was set");
+    let response = AxumTestRequest::get("/api/admin/users?status=all&tier=plus")
+        .header("Authorization", &admin.auth)
+        .send(router(&resources))
+        .await;
+    assert_eq!(
+        response.status(),
+        400,
+        "bug: an unknown tier filters to an empty list instead of naming the typo"
+    );
+    Ok(())
+}
+
 /// The console grant does not leak into tokens: an admin token minted with the
 /// default permission set, which has no `ManageUsers`, is still refused.
 #[tokio::test]

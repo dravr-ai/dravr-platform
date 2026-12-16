@@ -1,4 +1,4 @@
-// ABOUTME: Tier-keyed quota defaults for Starter / Professional / Enterprise users
+// ABOUTME: Tier-keyed quota defaults, one config per account tier
 // ABOUTME: Consumed by UsageCounterService as the default_limit() fallback before admin_config_overrides
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::models::user::UserTier;
+use crate::models::UserTier;
 
 /// Per-tier quota defaults. Populated from the canonical table below
 /// at startup, then layered under any `admin_config_overrides` row
@@ -54,6 +54,7 @@ impl TierQuotaConfig {
     pub const fn for_tier(tier: &UserTier) -> Self {
         match tier {
             UserTier::Starter => STARTER,
+            UserTier::AthletePlus | UserTier::AthletePro => ATHLETE,
             UserTier::Professional => PROFESSIONAL,
             UserTier::Enterprise => ENTERPRISE,
         }
@@ -95,6 +96,14 @@ pub const PROFESSIONAL: TierQuotaConfig = TierQuotaConfig {
     weekly_tool_calls: i64::MAX,
     // $50/month included; spillover billed via Stripe Meters.
     monthly_cost_cap_usd: 50.0,
+};
+
+/// The two athlete tiers — Professional's daily and weekly caps, which only
+/// stop a runaway loop, and no overage billing: an athlete's plan is a fixed
+/// price (registre#1062).
+pub const ATHLETE: TierQuotaConfig = TierQuotaConfig {
+    monthly_cost_cap_usd: f64::INFINITY,
+    ..PROFESSIONAL
 };
 
 /// Enterprise tier — uncapped in practice; sentinel `i64::MAX` makes the
@@ -144,11 +153,13 @@ pub struct SessionReadCaps {
 }
 
 impl SessionReadCaps {
-    /// The compiled caps of `tier` (JF's numbers on carnet#1661).
+    /// The compiled caps of `tier` (JF's numbers on carnet#1661). They name
+    /// no number for the athlete tiers, which read at Starter's until an
+    /// admin sets theirs.
     #[must_use]
     pub const fn for_tier(tier: &UserTier) -> Self {
         let (asked_daily, background_daily) = match tier {
-            UserTier::Starter => (150, 300),
+            UserTier::Starter | UserTier::AthletePlus | UserTier::AthletePro => (150, 300),
             UserTier::Professional => (300, 600),
             UserTier::Enterprise => (600, 1_200),
         };
@@ -256,12 +267,7 @@ mod tests {
 
     #[test]
     fn a_higher_tier_never_reads_less_than_a_lower_one() {
-        let ladder = [
-            UserTier::Starter,
-            UserTier::Professional,
-            UserTier::Enterprise,
-        ]
-        .map(|tier| fields(SessionReadCaps::for_tier(&tier)));
+        let ladder = UserTier::ALL.map(|tier| fields(SessionReadCaps::for_tier(&tier)));
         for pair in ladder.windows(2) {
             for (lower, higher) in pair[0].iter().zip(pair[1]) {
                 assert!(
@@ -273,12 +279,23 @@ mod tests {
     }
 
     #[test]
+    fn an_athlete_tier_is_capped_and_never_billed_past_its_price() {
+        for tier in [UserTier::AthletePlus, UserTier::AthletePro] {
+            let quota = TierQuotaConfig::for_tier(&tier);
+            assert!(
+                quota.monthly_cost_cap_usd.is_infinite(),
+                "bug: a {tier} athlete is billed overage on a fixed-price plan"
+            );
+            assert!(
+                quota.daily_messages < i64::MAX && quota.daily_tokens < i64::MAX,
+                "bug: a {tier} athlete's runaway loop is never stopped"
+            );
+        }
+    }
+
+    #[test]
     fn every_burst_fits_inside_its_day() {
-        for tier in [
-            UserTier::Starter,
-            UserTier::Professional,
-            UserTier::Enterprise,
-        ] {
+        for tier in UserTier::ALL {
             let caps = SessionReadCaps::for_tier(&tier);
             assert!(
                 caps.asked_15min <= caps.asked_daily

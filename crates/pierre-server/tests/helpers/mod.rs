@@ -10,6 +10,8 @@ pub(crate) mod agent_fixtures;
 /// A local Sign in with Apple: token, key and revocation endpoints
 pub(crate) mod apple_oidc;
 pub(crate) mod axum_test;
+/// The billing switch, opened or closed as an admin does.
+pub(crate) mod billing_switch;
 pub(crate) mod chat_scenario;
 /// A local stand-in for the Cloud Tasks API that records every task it is handed.
 pub(crate) mod cloud_tasks_stub;

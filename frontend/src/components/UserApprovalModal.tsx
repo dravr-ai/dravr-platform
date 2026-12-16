@@ -10,6 +10,7 @@ import { Badge } from './ui/Badge';
 import { QUERY_KEYS } from '@pierre/shared-constants';
 import { ADMIN_LOCALE, describeAdminError } from '../utils/adminLocale';
 import { useDialog } from '../hooks/useDialog';
+import { adminTierLabel } from '../utils/adminTier';
 
 interface UserApprovalModalProps {
   user: User | null;
@@ -120,7 +121,7 @@ export default function UserApprovalModal({
                 >
                   {user.user_status}
                 </Badge>
-                <span className="text-xs text-on-surface-variant capitalize">{user.tier}</span>
+                <span className="text-xs text-on-surface-variant">{adminTierLabel(user.tier)}</span>
               </div>
             </div>
           </Card>

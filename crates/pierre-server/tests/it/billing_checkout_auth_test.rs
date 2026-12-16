@@ -22,18 +22,23 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use axum::Router;
 use dravr_tronc::dates::{Elapsed, Timestamp};
+use pierre_config::admin_types::ConfigScope;
 use pierre_core::billing::dummy::DUMMY_PROVIDER_NAME;
 use pierre_core::models::{
-    Subscription, SubscriptionStatus, TenantId, User, UserCohort, UserCohortGrant, UserTier,
+    Subscription, SubscriptionStatus, Tenant, TenantId, User, UserCohort, UserCohortGrant, UserTier,
 };
 use pierre_mcp_server::mcp::resources::ServerContext;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use common::{create_test_server_resources, create_test_user, generate_test_token};
-use helpers::axum_test::AxumTestRequest;
+use common::{
+    create_test_server_resources, create_test_user, create_test_user_with_email,
+    generate_test_token,
+};
+use helpers::axum_test::{AxumTestRequest, AxumTestResponse};
+use helpers::billing_switch::set_billing_open;
 
-/// One user on one tenant, the billing router over the shared resources,
+/// One user who owns one tenant, the billing router over the shared resources,
 /// and a bearer token whose `active_tenant_id` claim names that tenant.
 struct Fixture {
     resources: Arc<ServerContext>,
@@ -44,7 +49,15 @@ struct Fixture {
 }
 
 impl Fixture {
+    /// The fixture with billing open to everyone.
     async fn new() -> Self {
+        let fixture = Self::with_billing_unset().await;
+        set_billing_open(&fixture.resources, ConfigScope::Global, true).await;
+        fixture
+    }
+
+    /// The fixture on a server whose billing switch nobody has set.
+    async fn with_billing_unset() -> Self {
         let resources = create_test_server_resources()
             .await
             .expect("server resources");
@@ -74,16 +87,54 @@ impl Fixture {
             .with_state(Arc::clone(&self.resources))
     }
 
-    /// A bearer token for the same user that carries no tenant claim, so the
-    /// handler must fall back to the user's first membership.
-    fn bearer_without_tenant(&self) -> String {
+    /// A bearer token for the same user whose session is on `tenant`, or on
+    /// none.
+    fn bearer_on(&self, tenant: Option<TenantId>) -> String {
         let token = self
             .resources
             .auth
             .auth_manager
-            .generate_token_with_tenant(&self.user, &self.resources.auth.jwks_manager, None)
+            .generate_token_with_tenant(
+                &self.user,
+                &self.resources.auth.jwks_manager,
+                tenant.map(|id| id.to_string()),
+            )
             .unwrap();
         format!("Bearer {token}")
+    }
+
+    /// Join the fixture user to a tenant somebody else owns.
+    async fn join_anothers_tenant(&self) -> TenantId {
+        let (owner_id, _) = create_test_user_with_email(
+            &self.resources.agent.database,
+            &format!("owner-{}@example.com", Uuid::new_v4()),
+        )
+        .await
+        .unwrap();
+        let tenant = Tenant::new(
+            "Another's".to_owned(),
+            format!("anothers-{}", Uuid::new_v4()),
+            None,
+            "starter".to_owned(),
+            owner_id,
+        );
+        let repos = &self.resources.common.repos;
+        repos.tenants.create(&tenant).await.unwrap();
+        repos
+            .users
+            .update_tenant_id(self.user_id, tenant.id)
+            .await
+            .unwrap();
+        tenant.id
+    }
+
+    /// The answer to a valid checkout sent with `bearer`.
+    async fn checkout_as(&self, bearer: &str) -> AxumTestResponse {
+        AxumTestRequest::post("/api/billing/checkout")
+            .header("Authorization", bearer)
+            .json(&checkout_body())
+            .send(self.router())
+            .await
     }
 
     /// Seed an entitled subscription row for the fixture user under the
@@ -146,11 +197,7 @@ impl Fixture {
 
     /// The checkout URL the dummy provider answers for the fixture user.
     async fn checkout_url(&self) -> String {
-        let resp = AxumTestRequest::post("/api/billing/checkout")
-            .header("Authorization", &self.bearer)
-            .json(&checkout_body())
-            .send(self.router())
-            .await;
+        let resp = self.checkout_as(&self.bearer).await;
         assert_eq!(resp.status_code(), StatusCode::OK);
         let body: Value = resp.json();
         body["checkout_url"]
@@ -216,7 +263,7 @@ async fn checkout_names_the_token_user_and_tenant() {
     );
     assert!(
         url.contains(&format!("tenant={}", fx.tenant_id)),
-        "tenant must be the token's active tenant: {url}"
+        "tenant must be the one the token's user owns: {url}"
     );
 }
 
@@ -259,10 +306,10 @@ async fn checkout_ignores_a_smuggled_user_and_tenant() {
 }
 
 #[tokio::test]
-async fn checkout_falls_back_to_the_users_first_tenant() {
+async fn checkout_without_a_tenant_claim_names_the_users_own_tenant() {
     let fx = Fixture::new().await;
     let resp = AxumTestRequest::post("/api/billing/checkout")
-        .header("Authorization", &fx.bearer_without_tenant())
+        .header("Authorization", &fx.bearer_on(None))
         .json(&checkout_body())
         .send(fx.router())
         .await;
@@ -274,11 +321,144 @@ async fn checkout_falls_back_to_the_users_first_tenant() {
         .expect("checkout_url is a string");
     assert!(
         url.contains(&format!("tenant={}", fx.tenant_id)),
-        "a token without a tenant claim resolves to the user's first membership: {url}"
+        "a token without a tenant claim still checks out on the user's tenant: {url}"
     );
     assert!(
         url.contains(&format!("user={}", fx.user_id)),
         "user must still be the token's subject: {url}"
+    );
+}
+
+#[tokio::test]
+async fn a_buyer_working_in_anothers_tenant_checks_out_on_their_own() {
+    let fx = Fixture::new().await;
+    let anothers = fx.join_anothers_tenant().await;
+    let resp = fx.checkout_as(&fx.bearer_on(Some(anothers))).await;
+    assert_eq!(
+        resp.status_code(),
+        StatusCode::OK,
+        "bug: a member of another's tenant cannot check out"
+    );
+
+    let body: Value = resp.json();
+    let url = body["checkout_url"]
+        .as_str()
+        .expect("checkout_url is a string");
+    assert!(
+        url.contains(&format!("tenant={}", fx.tenant_id)) && !url.contains(&anothers.to_string()),
+        "bug: the subscription attaches to a tenant the buyer does not own: {url}"
+    );
+}
+
+/// Assert `resp` is the refusal of a purchase while billing is closed.
+fn assert_billing_closed(resp: AxumTestResponse, when: &str) {
+    assert_eq!(
+        resp.status_code(),
+        StatusCode::FORBIDDEN,
+        "bug: a checkout went through {when}"
+    );
+    let body: Value = resp.json();
+    assert_eq!(
+        body["details"]["reason"], "billing_closed",
+        "bug: the checkout {when} was refused for another reason: {body}"
+    );
+}
+
+#[tokio::test]
+async fn checkout_is_refused_until_billing_is_opened() {
+    let fx = Fixture::with_billing_unset().await;
+    assert_billing_closed(
+        fx.checkout_as(&fx.bearer).await,
+        "on a server nobody opened",
+    );
+
+    set_billing_open(&fx.resources, ConfigScope::Global, true).await;
+    assert_eq!(
+        fx.checkout_as(&fx.bearer).await.status_code(),
+        StatusCode::OK,
+        "bug: opening billing did not open checkout"
+    );
+
+    set_billing_open(&fx.resources, ConfigScope::Global, false).await;
+    assert_billing_closed(fx.checkout_as(&fx.bearer).await, "after billing closed");
+}
+
+/// The switch stops purchases, not what is already bought: a subscriber still
+/// reads their subscription and reaches the portal to pay, change or cancel.
+#[tokio::test]
+async fn a_closed_switch_leaves_an_existing_subscription_manageable() {
+    let fx = Fixture::with_billing_unset().await;
+    let customer_id = fx.seed_subscription().await;
+
+    let resp = AxumTestRequest::get("/api/billing/subscription")
+        .header("Authorization", &fx.bearer)
+        .send(fx.router())
+        .await;
+    assert_eq!(
+        resp.status_code(),
+        StatusCode::OK,
+        "bug: closing billing hid a subscription that exists"
+    );
+    let body: Value = resp.json();
+    assert_eq!(
+        body["provider_customer_id"], customer_id,
+        "bug: the subscription read is not the caller's: {body}"
+    );
+
+    let resp = AxumTestRequest::post("/api/billing/portal")
+        .header("Authorization", &fx.bearer)
+        .json(&json!({ "return_url": format!("{WEB_APP}/billing") }))
+        .send(fx.router())
+        .await;
+    assert_eq!(
+        resp.status_code(),
+        StatusCode::OK,
+        "bug: closing billing locked a subscriber out of the portal"
+    );
+}
+
+#[tokio::test]
+async fn an_accounts_own_switch_wins_over_the_system_wide_one() {
+    let fx = Fixture::with_billing_unset().await;
+    let user = fx.user_id.to_string();
+    let (_, other) = create_test_user_with_email(
+        &fx.resources.agent.database,
+        &format!("other-{}@example.com", Uuid::new_v4()),
+    )
+    .await
+    .unwrap();
+    let other_bearer = format!(
+        "Bearer {}",
+        generate_test_token(&fx.resources, &other).await
+    );
+
+    set_billing_open(&fx.resources, ConfigScope::User(&user), true).await;
+    assert_eq!(
+        fx.checkout_as(&fx.bearer).await.status_code(),
+        StatusCode::OK,
+        "bug: the account billing was opened for cannot check out"
+    );
+    assert_billing_closed(
+        fx.checkout_as(&other_bearer).await,
+        "for an account billing was not opened for",
+    );
+
+    set_billing_open(&fx.resources, ConfigScope::Global, true).await;
+    set_billing_open(&fx.resources, ConfigScope::User(&user), false).await;
+    assert_billing_closed(
+        fx.checkout_as(&fx.bearer).await,
+        "for an account billing was closed for",
+    );
+}
+
+#[tokio::test]
+async fn a_tenants_row_does_not_open_billing() {
+    let fx = Fixture::with_billing_unset().await;
+    let tenant = fx.tenant_id.to_string();
+    set_billing_open(&fx.resources, ConfigScope::Tenant(&tenant), true).await;
+    assert_billing_closed(
+        fx.checkout_as(&fx.bearer).await,
+        "on a tenant's row, which billing does not read",
     );
 }
 

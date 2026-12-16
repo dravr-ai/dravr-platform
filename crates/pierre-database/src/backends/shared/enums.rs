@@ -4,51 +4,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-use pierre_core::constants::tiers;
 use pierre_core::models::a2a::TaskStatus;
-use pierre_core::models::{UserStatus, UserTier};
-
-/// Convert `UserTier` enum to database string representation
-///
-/// # Examples
-/// ```
-/// use pierre_core::models::UserTier;
-/// use pierre_database::backends::shared::enums::user_tier_to_str;
-///
-/// assert_eq!(user_tier_to_str(&UserTier::Starter), "starter");
-/// assert_eq!(user_tier_to_str(&UserTier::Professional), "professional");
-/// assert_eq!(user_tier_to_str(&UserTier::Enterprise), "enterprise");
-/// ```
-#[must_use]
-#[inline]
-pub const fn user_tier_to_str(tier: &UserTier) -> &'static str {
-    match tier {
-        UserTier::Starter => tiers::STARTER,
-        UserTier::Professional => tiers::PROFESSIONAL,
-        UserTier::Enterprise => tiers::ENTERPRISE,
-    }
-}
-
-/// Convert database string to `UserTier` enum
-///
-/// Unknown values default to `Starter` tier for safety.
-///
-/// # Examples
-/// ```
-/// use pierre_core::models::UserTier;
-/// use pierre_database::backends::shared::enums::str_to_user_tier;
-///
-/// assert_eq!(str_to_user_tier("professional"), UserTier::Professional);
-/// assert_eq!(str_to_user_tier("unknown"), UserTier::Starter); // Default
-/// ```
-#[must_use]
-pub fn str_to_user_tier(s: &str) -> UserTier {
-    match s {
-        tiers::PROFESSIONAL | "pro" => UserTier::Professional,
-        tiers::ENTERPRISE => UserTier::Enterprise,
-        _ => UserTier::Starter,
-    }
-}
+use pierre_core::models::UserStatus;
 
 /// Convert `UserStatus` enum to database string representation
 ///

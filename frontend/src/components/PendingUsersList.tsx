@@ -9,6 +9,7 @@ import { Button } from './ui';
 import UserApprovalModal from './UserApprovalModal';
 import { QUERY_KEYS } from '@pierre/shared-constants';
 import { ADMIN_LOCALE } from '../utils/adminLocale';
+import { adminTierLabel } from '../utils/adminTier';
 
 export default function PendingUsersList() {
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
@@ -129,7 +130,7 @@ export default function PendingUsersList() {
                 <p className="text-sm text-on-surface-variant mb-1">{user.email}</p>
                 <div className="flex items-center space-x-4 text-xs text-outline">
                   <span>Registered: {formatDate(user.created_at)}</span>
-                  <span className="capitalize">Tier: {user.tier}</span>
+                  <span>Tier: {adminTierLabel(user.tier)}</span>
                 </div>
               </div>
 

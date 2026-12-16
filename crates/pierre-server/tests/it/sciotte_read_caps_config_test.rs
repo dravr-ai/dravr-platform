@@ -86,13 +86,6 @@ async fn athlete(db: &Database, email: &str, tier: UserTier) -> Result<Uuid> {
     Ok(user_id)
 }
 
-/// Every tier a cap has a parameter for.
-const TIERS: [UserTier; 3] = [
-    UserTier::Starter,
-    UserTier::Professional,
-    UserTier::Enterprise,
-];
-
 #[tokio::test]
 async fn every_cap_of_every_tier_is_in_the_sciotte_reads_category() -> Result<()> {
     let db = create_test_db().await?;
@@ -105,7 +98,7 @@ async fn every_cap_of_every_tier_is_in_the_sciotte_reads_category() -> Result<()
         .expect("the sciotte_reads category is listed, so pierre-cli config show can see it");
     assert_eq!(
         category.parameters.len(),
-        TIERS.len() * SessionReadCap::ALL.len(),
+        UserTier::ALL.len() * SessionReadCap::ALL.len(),
         "bug: a cap of a tier is missing from the catalog, or listed twice: {:?}",
         category
             .parameters
@@ -113,7 +106,7 @@ async fn every_cap_of_every_tier_is_in_the_sciotte_reads_category() -> Result<()
             .map(|p| &p.key)
             .collect::<Vec<_>>()
     );
-    for tier in &TIERS {
+    for tier in &UserTier::ALL {
         let compiled = SessionReadCaps::for_tier(tier);
         for cap in SessionReadCap::ALL {
             let key = cap.config_key(tier);
@@ -364,7 +357,7 @@ async fn cli_set(
 }
 
 /// JF on carnet#1661: "We must be able to change those caps using
-/// pierre-cli." Every one of the fifteen caps is written the way
+/// pierre-cli." Every cap of every tier is written the way
 /// `pierre-cli config set` writes it, through the admin config route the CLI
 /// calls, and each is what an athlete of its tier is then held to. A `--user`
 /// write reaches the running server's own limiter on that athlete's next
@@ -381,10 +374,10 @@ async fn every_cap_is_changed_by_pierre_cli_config_set_with_no_restart() -> Resu
     )
     .await;
 
-    // `pierre-cli config set sciotte_reads.<cap>.<tier> <n>`, all fifteen,
-    // each a value of its own.
+    // `pierre-cli config set sciotte_reads.<cap>.<tier> <n>`, every
+    // cap of every tier, each a value of its own.
     let mut expected = Vec::new();
-    for (step, tier) in (0_u32..).zip(&TIERS) {
+    for (step, tier) in (0_u32..).zip(&UserTier::ALL) {
         let mut caps = SessionReadCaps::for_tier(tier);
         for (index, cap) in (0_u32..).zip(SessionReadCap::ALL) {
             let value = 7 + 10 * step + index;

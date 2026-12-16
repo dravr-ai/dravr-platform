@@ -6,8 +6,11 @@
 
 import type { PlanTier, PlanView } from '@pierre/shared-types';
 
-/** The corpus key each plan tier's name reads as. */
-export const PLAN_TIER_LABEL_KEY: Record<PlanTier, string> = {
+/**
+ * The corpus key each plan tier's name reads as. The strings corpus names no
+ * athlete tier, so those two read as their slug (see {@link planTierLabelKey}).
+ */
+export const PLAN_TIER_LABEL_KEY: Record<Exclude<PlanTier, 'athlete_plus' | 'athlete_pro'>, string> = {
   starter: 'plan.starter',
   professional: 'plan.professional',
   enterprise: 'plan.enterprise',

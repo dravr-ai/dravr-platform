@@ -8,6 +8,7 @@
     missing_docs,
     clippy::unwrap_used,
     clippy::expect_used,
+    clippy::panic,
     clippy::items_after_statements
 )]
 
@@ -586,4 +587,98 @@ async fn past_due_keeps_the_tier_through_the_dunning_window() {
         SubscriptionStatus::PastDue,
         "bug: past_due was not stored as such"
     );
+}
+
+/// What one member's subscription did to the member and to the tenant it
+/// names, which somebody else owns on `owner_plan`: the member's tier and the
+/// tenant's plan once it is paid, then once it has ended.
+async fn member_subscription_effect(plan_tier: &str, owner_plan: &str) -> [(UserTier, String); 2] {
+    let db = create_test_db().await.unwrap();
+    let (_, tenant_id) = seed_starter_user_and_tenant(&db).await;
+    let (member_id, _) = seed_starter_user_and_tenant(&db).await;
+    let repos = db.repositories();
+    repos
+        .users
+        .update_tenant_id(member_id, tenant_id)
+        .await
+        .unwrap();
+    repos.tenants.set_plan(tenant_id, owner_plan).await.unwrap();
+    subscription_effect(&db, member_id, tenant_id, plan_tier).await
+}
+
+/// `user_id` pays for `plan_tier` on `tenant_id`, then cancels. Returns the
+/// user's tier and the tenant's plan after each.
+async fn subscription_effect(
+    db: &Database,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    plan_tier: &str,
+) -> [(UserTier, String); 2] {
+    let repos = db.repositories();
+    let auth_repos = repos.auth_repos();
+    let usage_repos = repos.usage_repos();
+    let subscription_id = format!("sub_test_{}", Uuid::new_v4().simple());
+    let paid_at = Timestamp::now();
+    let paid = BillingEvent::SubscriptionUpserted(Box::new(upsert_payload(
+        tenant_id,
+        user_id,
+        &format!("cus_test_{}", Uuid::new_v4().simple()),
+        Some(&subscription_id),
+        plan_tier,
+        "active",
+    )));
+    let canceled = BillingEvent::SubscriptionCanceled {
+        provider_subscription_id: subscription_id,
+        canceled_at: None,
+    };
+
+    let mut effect = Vec::new();
+    for (at, event) in [(paid_at, paid), (paid_at + Elapsed::minutes(1), canceled)] {
+        dispatch_billing_event(&auth_repos, &usage_repos, TEST_PROVIDER, at, &event)
+            .await
+            .unwrap_or_else(|e| panic!("{plan_tier} event {event:?}: {e}"));
+        let user = repos.users.get_global(user_id).await.unwrap().unwrap();
+        let tenant = repos.tenants.get_by_id(tenant_id).await.unwrap();
+        effect.push((user.tier, tenant.plan));
+    }
+    effect.try_into().unwrap()
+}
+
+#[tokio::test]
+async fn a_members_subscription_never_moves_a_tenant_they_do_not_own() {
+    assert_eq!(
+        member_subscription_effect("professional", "starter").await,
+        [
+            (UserTier::Professional, "starter".to_owned()),
+            (UserTier::Starter, "starter".to_owned()),
+        ],
+        "bug: a member's purchase raised the owner's tenant"
+    );
+    assert_eq!(
+        member_subscription_effect("professional", "enterprise").await,
+        [
+            (UserTier::Professional, "enterprise".to_owned()),
+            (UserTier::Starter, "enterprise".to_owned()),
+        ],
+        "bug: a member's purchase or cancellation took the owner's tenant down"
+    );
+}
+
+#[tokio::test]
+async fn an_athlete_plan_raises_the_athlete_and_leaves_their_tenant_on_starter() {
+    for (slug, tier) in [
+        ("athlete_plus", UserTier::AthletePlus),
+        ("athlete_pro", UserTier::AthletePro),
+    ] {
+        let db = create_test_db().await.unwrap();
+        let (user_id, tenant_id) = seed_starter_user_and_tenant(&db).await;
+        assert_eq!(
+            subscription_effect(&db, user_id, tenant_id, slug).await,
+            [
+                (tier, "starter".to_owned()),
+                (UserTier::Starter, "starter".to_owned()),
+            ],
+            "bug: {slug} was not applied, or reached tenants.plan"
+        );
+    }
 }

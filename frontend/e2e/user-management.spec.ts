@@ -18,7 +18,7 @@ interface UserRow {
   id: string;
   email: string;
   display_name: string | null;
-  tier: 'Starter' | 'Professional' | 'Enterprise';
+  tier: 'starter' | 'athlete_plus' | 'athlete_pro' | 'professional' | 'enterprise';
   created_at: string;
   last_active: string;
   user_status: UserStatus;
@@ -41,7 +41,7 @@ function userRow(
     id: fields.id,
     email: fields.email,
     display_name: fields.display_name,
-    tier: fields.tier ?? 'Starter',
+    tier: fields.tier ?? 'starter',
     created_at: '2024-01-01T10:00:00+00:00',
     last_active: '2024-01-20T15:30:00+00:00',
     user_status: fields.user_status,
@@ -327,7 +327,7 @@ test.describe('User Management - Suspend User', () => {
       display_name: 'Test Admin',
       user_status: 'active',
       role: 'admin',
-      tier: 'Professional',
+      tier: 'professional',
     });
     const otherAdmin = userRow({ id: 'admin-2', email: 'admin2@example.com', display_name: 'Other Admin', user_status: 'active', role: 'admin' });
     const pending = userRow({ id: 'user-1', email: 'pending@example.com', display_name: 'Pending User', user_status: 'pending' });
@@ -371,7 +371,7 @@ test.describe('User Management - User Details', () => {
     email: 'user@example.com',
     display_name: 'Test User',
     user_status: 'active',
-    tier: 'Professional',
+    tier: 'professional',
   });
 
   test('can view user details drawer', async ({ page }) => {
@@ -512,7 +512,7 @@ test.describe('User Management - Password Reset', () => {
 
 test.describe('User Management - Search', () => {
   const JOHN = userRow({ id: 'user-1', email: 'john@example.com', display_name: 'John Doe', user_status: 'active' });
-  const JANE = userRow({ id: 'user-2', email: 'jane@example.com', display_name: 'Jane Smith', user_status: 'active', tier: 'Professional' });
+  const JANE = userRow({ id: 'user-2', email: 'jane@example.com', display_name: 'Jane Smith', user_status: 'active', tier: 'professional' });
   const BOB = userRow({ id: 'user-3', email: 'bob@test.com', display_name: 'Bob Wilson', user_status: 'suspended' });
 
   /** The search box, which the Active, Suspended and All Users tabs carry. */

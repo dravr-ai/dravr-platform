@@ -35,6 +35,12 @@ import { describeApiError } from '@pierre/ui-logic';
 /** The plan card's wash and inks: the same text on the current plan's tint as on the others' paper. */
 const CURRENT = WASH_TONE.currentPlan;
 
+/** The plan badge's tone: a tier nothing has told the page yet is neither free nor paid. */
+function tierBadgeVariant(tier: string): 'neutral' | 'warning' | 'success' {
+  if (tier === '') return 'neutral';
+  return tier === 'starter' ? 'warning' : 'success';
+}
+
 function formatCurrency(amount: number | undefined, currency: string | undefined, language: string): string {
   if (amount == null) return '—';
   return formatMinorCurrency(amount, currency ?? 'usd', language);
@@ -105,9 +111,8 @@ export default function BillingPage() {
   // server-side from users.tier — authoritative), then the auth-context
   // user as a last resort. The stored auth user may omit `tier`, so relying
   // on it alone mislabels a paid user as Starter.
-  const tier = sub?.plan_tier ?? quotaQuery.data?.tier ?? user?.tier ?? 'starter';
-  const tierLabelKey = planTierLabelKey(tier);
-  const tierLabel = tierLabelKey ? t(tierLabelKey) : tier;
+  const tier = sub?.plan_tier ?? quotaQuery.data?.tier ?? user?.tier ?? '';
+  const tierLabel = billingLabel(tier, planTierLabelKey, t);
   const paymentProblem = hasPaymentProblem(sub?.status);
   const statusLabel = sub ? billingLabel(sub.status, subscriptionStatusLabelKey, t) : '';
 
@@ -161,7 +166,7 @@ export default function BillingPage() {
               {t('shell.billingSubtitle')}
             </p>
           </div>
-          <Badge variant={tier === 'starter' ? 'warning' : 'success'}>{tierLabel}</Badge>
+          <Badge variant={tierBadgeVariant(tier)} data-testid="current-plan">{tierLabel}</Badge>
         </div>
 
         {subscriptionQuery.isLoading ? (
@@ -231,9 +236,13 @@ export default function BillingPage() {
               : t('shell.billingManageHint')}
           </p>
         )}
-
-        {error && <p className="mt-4 text-sm text-error">{t('frag.errorLabel')} {error}</p>}
       </Card>
+      )}
+
+      {/* Outside the header card: the plan cards below also start a checkout,
+          and they show when the header does not. */}
+      {error && (
+        <p role="alert" className="text-sm text-error">{t('frag.errorLabel')} {error}</p>
       )}
 
       <Card variant="dark" className="p-6">

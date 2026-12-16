@@ -11,6 +11,7 @@ repository = "https://github.com/dravr-ai/dravr-platform"
 publish = false
 
 [dependencies]
+pierre-config = { version = "0.3.0", path = "../pierre-config" }
 pierre-core = { version = "0.3.0", path = "../pierre-core", features = ["billing"] }
 pierre-database = { version = "0.3.0", path = "../pierre-database" }
 pierre-middleware = { version = "0.3.0", path = "../pierre-middleware" }
@@ -22,6 +23,10 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tracing = "0.1"
 uuid = { version = "1.29", features = ["v4", "serde"] }
+
+[dev-dependencies]
+async-trait = "0.1"
+tokio = { version = "1.54", features = ["macros", "rt"] }
 
 [lints]
 workspace = true

@@ -436,7 +436,7 @@ enum UserCommand {
         #[arg(long)]
         status: Option<String>,
 
-        /// Filter by tier: starter | professional | enterprise
+        /// Filter by tier: starter | `athlete_plus` | `athlete_pro` | professional | enterprise
         #[arg(long)]
         tier: Option<String>,
 
@@ -469,7 +469,7 @@ enum UserCommand {
         /// Email or user id
         selector: String,
 
-        /// Tier: starter | professional | enterprise
+        /// Tier: starter | `athlete_plus` | `athlete_pro` | professional | enterprise
         #[arg(long)]
         tier: Option<String>,
 
@@ -503,7 +503,7 @@ enum UserCommand {
         #[arg(long)]
         email: String,
 
-        /// Tier: starter | professional | enterprise
+        /// Tier: starter | `athlete_plus` | `athlete_pro` | professional | enterprise
         #[arg(long)]
         tier: String,
 

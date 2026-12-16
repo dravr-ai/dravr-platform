@@ -741,14 +741,16 @@ async fn test_user_tier_handling() -> Result<()> {
     let db = create_test_db_with_key(encryption_key).await?;
     db.migrate().await?;
 
-    // Test all user tiers
-    let tiers = [
-        UserTier::Starter,
-        UserTier::Professional,
-        UserTier::Enterprise,
+    // Every user tier, with the tier its API keys are minted at
+    let key_tiers = [
+        ApiKeyTier::Starter,
+        ApiKeyTier::Starter,
+        ApiKeyTier::Starter,
+        ApiKeyTier::Professional,
+        ApiKeyTier::Enterprise,
     ];
 
-    for (i, tier) in tiers.iter().enumerate() {
+    for (i, (tier, key_tier)) in UserTier::ALL.into_iter().zip(key_tiers).enumerate() {
         let mut user = User::new(
             format!("tier_test_{i}@example.com"),
             "password".to_owned(),
@@ -766,16 +768,8 @@ async fn test_user_tier_handling() -> Result<()> {
             key_prefix: format!("pk_{i}"),
             key_hash: format!("hash_{i}"),
             description: Some(format!("Test key for {tier:?} tier")),
-            tier: match tier {
-                UserTier::Starter => ApiKeyTier::Starter,
-                UserTier::Professional => ApiKeyTier::Professional,
-                UserTier::Enterprise => ApiKeyTier::Enterprise,
-            },
-            rate_limit_requests: match tier {
-                UserTier::Starter => 1000,
-                UserTier::Professional => 10000,
-                UserTier::Enterprise => 0, // Unlimited
-            },
+            tier: ApiKeyTier::from(tier.clone()),
+            rate_limit_requests: tier.monthly_limit().unwrap_or(0),
             rate_limit_window_seconds: 30 * 24 * 3600,
             is_active: true,
             last_used_at: None,
@@ -787,15 +781,16 @@ async fn test_user_tier_handling() -> Result<()> {
 
         // Verify retrieval maintains tier
         let retrieved_keys = db.repositories().api_keys.get_for_user(user_id).await?;
-        let expected_api_tier = match tier {
-            UserTier::Starter => ApiKeyTier::Starter,
-            UserTier::Professional => ApiKeyTier::Professional,
-            UserTier::Enterprise => ApiKeyTier::Enterprise,
-        };
-        assert_eq!(retrieved_keys[0].tier, expected_api_tier);
+        assert_eq!(
+            retrieved_keys[0].tier, key_tier,
+            "bug: a {tier} user's API key is not a {key_tier} key"
+        );
 
         let tier_user = db.repositories().users.get_global(user_id).await?.unwrap();
-        assert_eq!(tier_user.tier, *tier);
+        assert_eq!(
+            tier_user.tier, tier,
+            "bug: a {tier} user reads back on another tier"
+        );
     }
 
     Ok(())

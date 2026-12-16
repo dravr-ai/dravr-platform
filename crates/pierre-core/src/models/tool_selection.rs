@@ -5,8 +5,11 @@
 // Copyright (c) 2026 dravr.ai
 
 use super::TenantId;
+use crate::constants::tiers;
+use crate::errors::AppError;
 use dravr_tronc::dates::Timestamp;
 use serde::{Deserialize, Serialize};
+use std::str::FromStr;
 use uuid::Uuid;
 
 /// Tool categories for logical grouping in the catalog
@@ -89,24 +92,13 @@ pub enum TenantPlan {
 }
 
 impl TenantPlan {
-    /// Parse plan level from string representation
-    #[must_use]
-    pub fn parse_str(s: &str) -> Option<Self> {
-        match s {
-            "starter" => Some(Self::Starter),
-            "professional" => Some(Self::Professional),
-            "enterprise" => Some(Self::Enterprise),
-            _ => None,
-        }
-    }
-
     /// Convert enum to string
     #[must_use]
     pub const fn as_str(&self) -> &'static str {
         match self {
-            Self::Starter => "starter",
-            Self::Professional => "professional",
-            Self::Enterprise => "enterprise",
+            Self::Starter => tiers::STARTER,
+            Self::Professional => tiers::PROFESSIONAL,
+            Self::Enterprise => tiers::ENTERPRISE,
         }
     }
 
@@ -121,6 +113,21 @@ impl TenantPlan {
                 | (Self::Professional, Self::Starter | Self::Professional)
                 | (Self::Starter, Self::Starter)
         )
+    }
+}
+
+impl FromStr for TenantPlan {
+    type Err = AppError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            tiers::STARTER => Ok(Self::Starter),
+            tiers::PROFESSIONAL => Ok(Self::Professional),
+            tiers::ENTERPRISE => Ok(Self::Enterprise),
+            _ => Err(AppError::invalid_input(format!(
+                "Unknown plan '{s}' — expected starter, professional, or enterprise"
+            ))),
+        }
     }
 }
 

@@ -49,11 +49,12 @@ impl Display for ApiKeyTier {
 }
 
 /// The key tier a user's own plan entitles them to: a key never carries more
-/// than the plan of the user who mints it.
+/// than the plan of the user who mints it. An athlete tier buys coaching, not
+/// API volume, so its keys are Starter keys.
 impl From<UserTier> for ApiKeyTier {
     fn from(tier: UserTier) -> Self {
         match tier {
-            UserTier::Starter => Self::Starter,
+            UserTier::Starter | UserTier::AthletePlus | UserTier::AthletePro => Self::Starter,
             UserTier::Professional => Self::Professional,
             UserTier::Enterprise => Self::Enterprise,
         }

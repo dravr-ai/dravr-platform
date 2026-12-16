@@ -146,12 +146,16 @@ pub mod key_prefixes {
     pub const USER_MCP_TOKEN: &str = "pmcp_";
 }
 
-/// API key tiers
+/// The slugs of the account and API key tiers
 pub mod tiers {
     /// Trial tier
     pub const TRIAL: &str = "trial";
     /// Starter tier
     pub const STARTER: &str = "starter";
+    /// The first paid plan an athlete buys; an account tier only
+    pub const ATHLETE_PLUS: &str = "athlete_plus";
+    /// The larger paid plan an athlete buys; an account tier only
+    pub const ATHLETE_PRO: &str = "athlete_pro";
     /// Professional tier
     pub const PROFESSIONAL: &str = "professional";
     /// Enterprise tier

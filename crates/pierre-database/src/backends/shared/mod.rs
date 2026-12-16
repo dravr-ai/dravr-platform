@@ -7,7 +7,7 @@
 /// `SQLite` connection-string construction
 pub mod connection_url;
 
-/// Enum conversion utilities (`UserTier`, `UserStatus`, `TaskStatus`, etc.)
+/// Enum conversion utilities (`UserStatus`, `TaskStatus`, etc.)
 pub mod enums;
 
 /// Input validation logic (email, tenant ownership, expiration, scopes)

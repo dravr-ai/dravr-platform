@@ -28,6 +28,7 @@ use pierre_runtime_context::{default_admin_config, AdminConfigLookup};
 use pierre_services::quota_policy::{check_quotas, QuotaPolicyInputs, QuotaSurface};
 use pierre_services::usage_counter::UsageCounterService;
 use pierre_tool_runtime::context::GRANTED_SCOPES;
+use pierre_tool_runtime::guardian;
 use pierre_tool_runtime::protocol::{
     record_refused_admin_call, RefusedAdminCall, UniversalRequest, UniversalToolExecutor,
 };
@@ -276,9 +277,9 @@ impl ToolHandlers {
         )
     }
 
-    /// Check if a tool is enabled for a tenant, returning an error response if disabled
-    ///
-    /// Tenant context is now required - tool execution without tenant isolation is not allowed.
+    /// The refusal of a tool switched off for the caller, or one whose
+    /// enablement cannot be read; `None` when it may run. The decision is the
+    /// dispatch chokepoint's own ([`guardian::caller_tool_enabled`]).
     async fn check_tool_enabled(
         resources: &Arc<ServerContext>,
         tenant_context: &TenantContext,
@@ -286,46 +287,29 @@ impl ToolHandlers {
         tool_name: &str,
         request_id: Option<Value>,
     ) -> Option<McpResponse> {
-        match resources
-            .mcp
-            .tool_selection
-            .is_tool_enabled_for_user(tenant_context.tenant_id, user_id, tool_name)
+        let runtime: Arc<dyn ToolRuntime> = resources.clone();
+        if guardian::caller_tool_enabled(&runtime, tenant_context.tenant_id, user_id, tool_name)
             .await
         {
-            Ok(true) => {
-                debug!(
-                    "Tool {} is enabled for user {} in tenant {}",
-                    tool_name, user_id, tenant_context.tenant_id
-                );
-                None
-            }
-            Ok(false) => {
-                warn!(
-                    "Tool {} not enabled for user {} in tenant {} - rejecting",
-                    tool_name, user_id, tenant_context.tenant_id
-                );
-                Some(McpResponse {
-                    jsonrpc: JSONRPC_VERSION.to_owned(),
-                    id: request_id,
-                    result: None,
-                    error: Some(McpError {
-                        code: ERROR_METHOD_NOT_FOUND,
-                        message: format!(
-                            "Tool '{tool_name}' is not available for your tenant. \
-                             Contact your administrator to enable it."
-                        ),
-                        data: None,
-                    }),
-                })
-            }
-            Err(e) => {
-                debug!(
-                    "Tool {} not in catalog ({}), allowing execution",
-                    tool_name, e
-                );
-                None
-            }
+            return None;
         }
+        warn!(
+            "Tool {} not enabled for user {} in tenant {} - rejecting",
+            tool_name, user_id, tenant_context.tenant_id
+        );
+        Some(McpResponse {
+            jsonrpc: JSONRPC_VERSION.to_owned(),
+            id: request_id,
+            result: None,
+            error: Some(McpError {
+                code: ERROR_METHOD_NOT_FOUND,
+                message: format!(
+                    "Tool '{tool_name}' is not available for your tenant. \
+                     Contact your administrator to enable it."
+                ),
+                data: None,
+            }),
+        })
     }
 
     /// Check the usage caps that apply to a direct `POST /mcp` tool call.

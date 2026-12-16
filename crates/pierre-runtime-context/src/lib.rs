@@ -229,7 +229,8 @@ pub trait A2ACtx: Send + Sync + 'static {
 /// signature verification + payload normalization), the repository
 /// registry (for subscription row reads/writes and webhook-event
 /// idempotency keyed on `(provider, event_id)`), and the athlete billing a
-/// subscription change re-applies. Anything broader belongs on a separate
+/// subscription change re-applies. The admin config lookup answers whether
+/// billing is open to an account. Anything broader belongs on a separate
 /// trait.
 pub trait BillingCtx: Send + Sync + 'static {
     /// Billing provider — handles checkout/portal sessions, invoice
@@ -245,6 +246,11 @@ pub trait BillingCtx: Send + Sync + 'static {
     /// re-applies whenever a subscription is created or changes. `None` in a
     /// build without group coaching, where no owner holds a group to bill.
     fn athlete_billing(&self) -> Option<&Arc<AthleteBilling>>;
+
+    /// Admin config lookup — the checkout reads `billing_launch.open` through
+    /// it, per account then system-wide. `None` when admin config is not
+    /// wired into the running server, which keeps billing closed.
+    fn admin_config(&self) -> Option<Arc<dyn AdminConfigLookup>>;
 
     /// The origins a checkout or portal may send the user back to: the ones
     /// the web app is served from, the same list first-party sign-in accepts

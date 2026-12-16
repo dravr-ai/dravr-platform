@@ -273,6 +273,20 @@ mod tests {
                 "Professional's own cap",
             ),
             (
+                "daily_messages",
+                "500",
+                "athlete_plus",
+                true,
+                "an athlete plan's own cap",
+            ),
+            (
+                "daily_messages",
+                "500",
+                "a_tier_we_do_not_know",
+                false,
+                "no tier, so no cap of its own",
+            ),
+            (
                 "daily_tool_calls",
                 "200",
                 "starter",

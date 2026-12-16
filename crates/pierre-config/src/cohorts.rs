@@ -1,4 +1,4 @@
-// ABOUTME: The default end date of each user cohort, the alpha fair-use ceiling and the launch window's end (carnet#2026)
+// ABOUTME: The default end date of each user cohort, the alpha fair-use ceiling, the launch window's end and the billing switch (carnet#2026)
 // ABOUTME: Registers the keys and owns their grammar — a YYYY-MM-DD date or "none" — so the write path and the resolver read one rule
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -33,6 +33,11 @@
 //! days before it. Default [`DEFAULT_BILLING_WINDOW_END`]. A date only: the
 //! window always ends. Grouped under the cohort category, since only the
 //! alpha reminder reads it.
+//!
+//! [`BILLING_OPEN_KEY`] (`billing_launch.open`): whether an account may buy a
+//! plan. Closed until it is set, and read per athlete: a `--user` override
+//! opens billing for one account before everyone. Grouped beside the launch
+//! window's end.
 
 use std::collections::HashMap;
 use std::hash::BuildHasher;
@@ -73,6 +78,9 @@ pub const BILLING_WINDOW_END_KEY: &str = "billing_launch.window_end";
 
 /// The launch window's last day while the parameter is unset.
 pub const DEFAULT_BILLING_WINDOW_END: &str = "2027-03-31";
+
+/// Whether an account may buy a plan; `false` until an admin opens it.
+pub const BILLING_OPEN_KEY: &str = "billing_launch.open";
 
 /// The parameter holding `cohort`'s default end date.
 #[must_use]
@@ -138,8 +146,8 @@ pub fn shape_error(key: &str, value: &serde_json::Value) -> Option<String> {
     parse_until(text).err()
 }
 
-/// Register one default end date per cohort, the alpha fair-use ceiling and
-/// the launch window's end.
+/// Register one default end date per cohort, the alpha fair-use ceiling, the
+/// launch window's end and the billing switch.
 pub fn register_cohorts<S: BuildHasher>(defs: &mut HashMap<String, ParameterDefinition, S>) {
     for cohort in UserCohort::ALL {
         let key = default_until_key(cohort);
@@ -219,6 +227,28 @@ pub fn register_cohorts<S: BuildHasher>(defs: &mut HashMap<String, ParameterDefi
             requires_restart: false,
         },
     );
+    defs.insert(
+        BILLING_OPEN_KEY.to_owned(),
+        ParameterDefinition {
+            key: BILLING_OPEN_KEY.to_owned(),
+            display_name: "Billing Open".to_owned(),
+            description: "Whether an account may buy a plan. While it is off, every checkout is \
+                          refused; subscriptions that already exist are untouched. Resolved per \
+                          account: user, then system-wide; a tenant row is not read. Open it for \
+                          one account with --user before opening it for everyone."
+                .to_owned(),
+            category: CATEGORY.to_owned(),
+            data_type: ConfigDataType::Boolean,
+            default_value: serde_json::json!(false),
+            valid_range: None,
+            enum_options: None,
+            units: None,
+            scientific_basis: None,
+            env: None,
+            is_runtime_configurable: true,
+            requires_restart: false,
+        },
+    );
 }
 
 #[cfg(test)]
@@ -279,6 +309,27 @@ mod tests {
         assert!(
             parse_window_end(def.default_value.as_str().unwrap()).is_ok(),
             "bug: the compiled window end is not a date"
+        );
+    }
+
+    #[test]
+    fn billing_registers_closed_as_a_switch_an_admin_flips_at_runtime() {
+        let mut defs = HashMap::new();
+        register_cohorts(&mut defs);
+        let def = &defs[BILLING_OPEN_KEY];
+        assert_eq!(
+            def.default_value,
+            serde_json::json!(false),
+            "bug: a server nobody configured sells plans"
+        );
+        assert_eq!(
+            def.data_type,
+            ConfigDataType::Boolean,
+            "bug: the billing switch takes something other than true or false"
+        );
+        assert!(
+            def.is_runtime_configurable && !def.requires_restart && def.env.is_none(),
+            "bug: the billing switch needs a restart or an environment variable"
         );
     }
 

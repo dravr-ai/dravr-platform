@@ -1,6 +1,7 @@
 // ABOUTME: Shared TypeScript types for authentication and user management
 // ABOUTME: User types, login responses, OAuth types
 
+import type { PlanTier } from './billing.js';
 import type { DelegationReadRefusal } from './groups.js';
 
 // ========== USER TYPES ==========
@@ -45,8 +46,8 @@ export function actsAsAdmin(
 /** User account status */
 export type UserStatus = 'pending' | 'active' | 'suspended';
 
-/** User subscription tier */
-export type UserTier = 'starter' | 'professional' | 'enterprise';
+/** User subscription tier: the same slugs a plan is named by. */
+export type UserTier = PlanTier;
 
 /**
  * Coaching persona — orthogonal to the chosen agent's personality.

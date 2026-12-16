@@ -218,21 +218,33 @@ describe('UserDetailDrawer tier control', () => {
     expect(setUserTier).not.toHaveBeenCalled();
   });
 
-  it('preselects the current tier even when the API serves the display form', async () => {
-    // The admin users list serves "Professional" (capitalized), while the
-    // select values are lowercase. Regression: the editor used to fall back
-    // to Starter, so a blind Save silently downgraded the user.
-    await renderAndSettle({ ...targetUser, tier: 'Professional' });
+  it('names an athlete tier and preselects it', async () => {
+    await renderAndSettle({ ...targetUser, tier: 'athlete_plus' });
+    expect(screen.getByText('Athlete Plus')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Edit tier'));
-
-    expect((screen.getByLabelText('Tier') as HTMLSelectElement).value).toBe(
-      'professional',
-    );
+    expect((screen.getByLabelText('Tier') as HTMLSelectElement).value).toBe('athlete_plus');
+    fireEvent.change(screen.getByLabelText('Tier'), { target: { value: 'athlete_pro' } });
     fireEvent.click(screen.getByText('Save tier'));
     await waitFor(() => {
-      expect(setUserTier).toHaveBeenCalledWith('user-42', 'professional');
+      expect(setUserTier).toHaveBeenCalledWith('user-42', 'athlete_pro');
     });
+  });
+
+  it('shows a tier it does not know as itself, and saves nothing until one is picked', async () => {
+    // A server ahead of this build sends a slug the select has no option for.
+    // Falling back to Starter would let a blind Save downgrade the account.
+    await renderAndSettle({ ...targetUser, tier: 'platinum' as User['tier'] });
+    expect(screen.getByText('platinum')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Edit tier'));
+    expect((screen.getByLabelText('Tier') as HTMLSelectElement).value).toBe('');
+    expect(screen.getByText('Unknown tier: platinum')).toBeInTheDocument();
+    const save = screen.getByRole('button', { name: 'Save tier' });
+    expect(save).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText('Tier'), { target: { value: 'enterprise' } });
+    expect(save).toBeEnabled();
   });
 
   it('offers an admin to impersonate an active user, never another admin', async () => {

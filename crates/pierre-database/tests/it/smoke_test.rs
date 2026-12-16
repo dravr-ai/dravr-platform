@@ -13,24 +13,9 @@
     clippy::float_cmp
 )]
 
-use pierre_core::models::{UserStatus, UserTier};
-use pierre_database::backends::shared::enums::{
-    str_to_user_status, str_to_user_tier, user_status_to_str, user_tier_to_str,
-};
+use pierre_core::models::UserStatus;
+use pierre_database::backends::shared::enums::{str_to_user_status, user_status_to_str};
 use pierre_database::backends::shared::validation::validate_email;
-
-#[test]
-fn enum_string_mapping_round_trips_user_tier() {
-    let tiers = [
-        UserTier::Starter,
-        UserTier::Professional,
-        UserTier::Enterprise,
-    ];
-    for tier in tiers {
-        let parsed = str_to_user_tier(user_tier_to_str(&tier));
-        assert_eq!(parsed, tier, "user tier round-trip failed for {tier:?}");
-    }
-}
 
 #[test]
 fn enum_string_mapping_round_trips_user_status() {

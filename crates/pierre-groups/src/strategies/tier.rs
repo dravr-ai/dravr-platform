@@ -4,7 +4,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use std::str::FromStr;
 use std::sync::Arc;
+
+use pierre_core::models::TenantPlan;
 
 use super::aggregation::{CachedAggregation, GroupAggregationStrategy, LiveAggregation};
 use super::context::{GroupContextStrategy, GroupOverviewContext, IndividualFocusContext};
@@ -269,13 +272,14 @@ impl GroupTierStrategy for EnterpriseTierStrategy {
     }
 }
 
-/// Resolve the tier strategy from a tenant plan string
+/// Resolve the tier strategy from a tenant plan string. A plan we do not know
+/// is Starter's.
 #[must_use]
 pub fn tier_strategy_for(plan: &str) -> Arc<dyn GroupTierStrategy> {
-    match plan {
-        "professional" | "pro" => Arc::new(ProfessionalTierStrategy),
-        "enterprise" => Arc::new(EnterpriseTierStrategy),
-        _ => Arc::new(StarterTierStrategy),
+    match TenantPlan::from_str(plan) {
+        Ok(TenantPlan::Professional) => Arc::new(ProfessionalTierStrategy),
+        Ok(TenantPlan::Enterprise) => Arc::new(EnterpriseTierStrategy),
+        Ok(TenantPlan::Starter) | Err(_) => Arc::new(StarterTierStrategy),
     }
 }
 
@@ -303,16 +307,17 @@ mod tests {
             tier_strategy_for("professional").group_allowance(),
             professional
         );
-        assert_eq!(tier_strategy_for("pro").group_allowance(), professional);
         assert_eq!(
             tier_strategy_for("enterprise").group_allowance(),
             EnterpriseTierStrategy.group_allowance()
         );
-        assert_eq!(
-            tier_strategy_for("an-unknown-plan").group_allowance(),
-            starter,
-            "an unknown plan resolves to Starter"
-        );
+        for unknown in ["an-unknown-plan", "pro", "athlete_plus", "athlete_pro"] {
+            assert_eq!(
+                tier_strategy_for(unknown).group_allowance(),
+                starter,
+                "bug: {unknown} is no tenant plan and resolved above Starter"
+            );
+        }
         assert!(
             matches!(starter, GroupAllowance::Capped(_)),
             "Starter refuses past its allowance"
@@ -368,13 +373,7 @@ mod tests {
 
     #[test]
     fn every_plan_name_resolves_to_a_tier_with_group_coaching() {
-        for plan in [
-            "starter",
-            "professional",
-            "pro",
-            "enterprise",
-            "an-unknown-plan",
-        ] {
+        for plan in ["starter", "professional", "enterprise", "an-unknown-plan"] {
             assert!(
                 tier_strategy_for(plan)
                     .group_allowance()

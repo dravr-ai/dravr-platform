@@ -500,4 +500,42 @@ mod shared_quota_tests {
         );
         Ok(())
     }
+
+    /// A tool whose switch cannot be read is refused at this door, as it is at
+    /// the dispatch chokepoint behind it: the tenant may have turned it off.
+    #[tokio::test]
+    async fn a_tool_whose_switch_cannot_be_read_is_refused() -> Result<()> {
+        let (resources, user_id, _) = setup().await?;
+        let before = tools_call_over_http(&resources, user_id).await;
+        assert_ne!(
+            before["result"]["isError"], true,
+            "fixture bug: the tool is refused before its switch is made unreadable: {before}"
+        );
+
+        let hide = "ALTER TABLE tenant_tool_overrides RENAME TO overrides_unreadable";
+        match resources.agent.database.backend() {
+            DatabaseBackend::SQLite(db) => {
+                sqlx::raw_sql(hide).execute(db.pool()).await?;
+            }
+            #[cfg(feature = "postgresql")]
+            DatabaseBackend::PostgreSQL(db) => {
+                sqlx::raw_sql(hide).execute(db.pool()).await?;
+            }
+        }
+
+        let body = tools_call_over_http(&resources, user_id).await;
+        assert_eq!(
+            body["result"]["isError"], true,
+            "bug: an unreadable switch let the tool run: {body}"
+        );
+        assert_eq!(
+            body["result"]["content"][0]["text"],
+            format!(
+                "Tool '{HARMLESS_TOOL}' is not available for your tenant. \
+                 Contact your administrator to enable it."
+            ),
+            "bug: the door let the call through to the executor: {body}"
+        );
+        Ok(())
+    }
 }

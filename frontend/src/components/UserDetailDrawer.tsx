@@ -21,6 +21,7 @@ import { formatDateTime } from '@pierre/chat-utils';
 import { ADMIN_LOCALE, describeAdminError } from '../utils/adminLocale';
 import { offersSuspend } from '../utils/suspendOffer';
 import { useDialog } from '../hooks/useDialog';
+import { ADMIN_TIER_OPTIONS, adminTierLabel, knownAdminTier } from '../utils/adminTier';
 
 interface UserDetailDrawerProps {
   user: User | null;
@@ -41,7 +42,7 @@ export default function UserDetailDrawer({
   const [overrideMonthly, setOverrideMonthly] = useState<string>('');
   const [overrideNote, setOverrideNote] = useState<string>('');
   const [tierEditing, setTierEditing] = useState(false);
-  const [tierValue, setTierValue] = useState<UserTier>('starter');
+  const [tierValue, setTierValue] = useState<UserTier | ''>('');
   const [roleConfirming, setRoleConfirming] = useState(false);
   const { user: viewer, startImpersonation } = useAuth();
   const queryClient = useQueryClient();
@@ -251,23 +252,16 @@ export default function UserDetailDrawer({
                 >
                   {user.user_status}
                 </Badge>
-                <span className="text-xs text-on-surface capitalize bg-surface-container-high px-2 py-1 rounded border ghost-border">
-                  {user.tier}
+                <span className="text-xs text-on-surface bg-surface-container-high px-2 py-1 rounded border ghost-border">
+                  {adminTierLabel(user.tier)}
                 </span>
                 {!tierEditing && (
                   <button
                     type="button"
                     onClick={() => {
-                      // The users list serves the display form ("Professional");
-                      // the select values (and the API) are lowercase. Without
-                      // normalizing, the select silently falls back to Starter
-                      // and a blind Save would downgrade the user.
-                      const normalized = user.tier.toLowerCase();
-                      setTierValue(
-                        normalized === 'professional' || normalized === 'enterprise'
-                          ? normalized
-                          : 'starter'
-                      );
+                      // A tier this console does not know preselects nothing,
+                      // so a blind Save cannot move the account off it.
+                      setTierValue(knownAdminTier(user.tier) ?? '');
                       setTierEditing(true);
                     }}
                     className="text-xs text-primary hover:underline"
@@ -291,11 +285,10 @@ export default function UserDetailDrawer({
                   value={tierValue}
                   onChange={(e) => setTierValue(e.target.value as UserTier)}
                   aria-label="Tier"
-                  options={[
-                    { value: 'starter', label: 'Starter' },
-                    { value: 'professional', label: 'Professional' },
-                    { value: 'enterprise', label: 'Enterprise' },
-                  ]}
+                  placeholder={
+                    knownAdminTier(user.tier) ? undefined : `Unknown tier: ${user.tier}`
+                  }
+                  options={[...ADMIN_TIER_OPTIONS]}
                 />
                 {(setTierMutation.isError || clearTierMutation.isError) && (
                   <p className="text-error">
@@ -304,8 +297,10 @@ export default function UserDetailDrawer({
                 )}
                 <div className="flex items-center gap-2 pt-1">
                   <Button
-                    onClick={() => setTierMutation.mutate(tierValue)}
-                    disabled={setTierMutation.isPending}
+                    onClick={() => {
+                      if (tierValue) setTierMutation.mutate(tierValue);
+                    }}
+                    disabled={!tierValue || setTierMutation.isPending}
                   >
                     {setTierMutation.isPending ? 'Saving…' : 'Save tier'}
                   </Button>

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::models::conversation::{ConversationTurnId, TurnOrigin};
-use crate::models::user::UserTier;
+use crate::models::UserTier;
 
 /// A single usage counter record
 #[derive(Debug, Clone)]

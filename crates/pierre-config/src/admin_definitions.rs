@@ -18,7 +18,7 @@ use std::hash::BuildHasher;
 use pierre_core::constants::tool_execution::{
     DEFAULT_MAX_TOOL_ITERATIONS, MAX_MAX_TOOL_ITERATIONS, MIN_MAX_TOOL_ITERATIONS,
 };
-use pierre_core::models::{ENTERPRISE, PROFESSIONAL, STARTER};
+use pierre_core::models::{ATHLETE, ENTERPRISE, PROFESSIONAL, STARTER};
 
 use crate::admin_types::{boot_env, config_env, ConfigDataType, EnvBinding, ParameterRange};
 use crate::constants::strava_seat_reclaim as seat_reclaim;
@@ -1014,8 +1014,10 @@ pub fn register_usage_quotas<S: BuildHasher>(defs: &mut HashMap<String, Paramete
             key: "usage_quotas.daily_tool_call_limit".to_owned(),
             display_name: "Daily Tool Call Limit".to_owned(),
             description: format!(
-                "Maximum MCP tool calls a user can trigger per day. Unset, each tier's own cap applies: Starter {}, Professional {}, Enterprise {}",
+                "Maximum MCP tool calls a user can trigger per day. Unset, each tier's own cap applies: Starter {}, Athlete Plus {}, Athlete Pro {}, Professional {}, Enterprise {}",
                 tier_cap_text(STARTER.daily_tool_calls),
+                tier_cap_text(ATHLETE.daily_tool_calls),
+                tier_cap_text(ATHLETE.daily_tool_calls),
                 tier_cap_text(PROFESSIONAL.daily_tool_calls),
                 tier_cap_text(ENTERPRISE.daily_tool_calls)
             ),

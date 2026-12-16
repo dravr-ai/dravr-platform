@@ -499,11 +499,8 @@ mod tests {
         let description = definitions
             .get(&key)
             .map_or("", |definition| definition.description.as_str());
-        for (name, tier) in [
-            ("Starter", UserTier::Starter),
-            ("Professional", UserTier::Professional),
-            ("Enterprise", UserTier::Enterprise),
-        ] {
+        for tier in UserTier::ALL {
+            let name = tier.display_name();
             let limit = default_limit("daily_tool_calls", &tier);
             let cap = if limit == i64::MAX {
                 "none".to_owned()

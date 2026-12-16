@@ -8,8 +8,9 @@
 #![allow(missing_docs)]
 
 use pierre_config::tool_selection::ToolSelectionConfig;
-use pierre_core::models::{TenantId, ToolEnablementSource};
-use pierre_database::backends::factory::Database;
+use pierre_core::errors::ErrorCode;
+use pierre_core::models::{EffectiveTool, TenantId, TenantPlan, ToolEnablementSource};
+use pierre_database::backends::factory::{Database, DatabaseBackend};
 use pierre_tool_runtime::tool_selection::ToolSelectionService;
 use std::sync::Arc;
 
@@ -39,7 +40,7 @@ async fn test_get_effective_tools_returns_catalog() {
 
     let service = create_test_service(&db);
 
-    // Use a random tenant_id (won't exist, will fallback to Enterprise)
+    // Use a random tenant_id: it does not exist, so it is on Starter
     let tenant_id = TenantId::generate();
 
     let tools = service
@@ -50,11 +51,11 @@ async fn test_get_effective_tools_returns_catalog() {
     // Should return all tools from catalog
     assert!(!tools.is_empty(), "Should return tools from catalog");
 
-    // All tools should be enabled (Enterprise plan fallback)
+    // Every seeded tool is a Starter tool
     let all_enabled = tools.iter().all(|t| t.is_enabled);
     assert!(
         all_enabled,
-        "All tools should be enabled for Enterprise plan"
+        "Every seeded tool should be enabled on Starter"
     );
 
     // All should have Default source (no overrides)
@@ -90,6 +91,135 @@ async fn test_get_effective_tools_handles_missing_tenant() {
     assert!(
         !tools.is_empty(),
         "Should return tools even for missing tenant"
+    );
+}
+
+/// Raise one catalogue tool above Starter, in this test's own database: no
+/// seeded tool is, so nothing else shows which plan applied.
+async fn gate_at(db: &Arc<Database>, tool_name: &str, min_plan: TenantPlan) {
+    let catalog = &db.repositories().tool_selection;
+    let mut entry = catalog
+        .get_tool_catalog_entry(tool_name)
+        .await
+        .unwrap()
+        .expect("the gated tool has a catalogue row");
+    entry.min_plan = min_plan;
+    catalog.upsert_tool_catalog_entry(&entry).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_tenant_that_does_not_exist_gets_starter_tools_only() {
+    let db = Arc::new(common::create_test_database().await.unwrap());
+    gate_at(&db, "get_stats", TenantPlan::Professional).await;
+    gate_at(&db, "analyze_activity", TenantPlan::Enterprise).await;
+    let service = create_test_service(&db);
+    let tenant_id = TenantId::generate();
+
+    // Asked one tool at a time before the list is cached, then from the list.
+    for tool in ["get_stats", "analyze_activity"] {
+        assert!(
+            !service.is_tool_enabled(tenant_id, tool).await.unwrap(),
+            "bug: {tool} is above Starter and a missing tenant may call it"
+        );
+    }
+    let tools = service.get_effective_tools(tenant_id).await.unwrap();
+    for tool in ["get_stats", "analyze_activity"] {
+        let listed = tools.iter().find(|t| t.tool_name == tool).unwrap();
+        assert_eq!(
+            (listed.is_enabled, listed.source),
+            (false, ToolEnablementSource::PlanRestriction),
+            "bug: {tool} is above Starter and a missing tenant is offered it"
+        );
+    }
+    assert!(
+        tools
+            .iter()
+            .any(|t| t.tool_name == "get_activities" && t.is_enabled),
+        "bug: a missing tenant lost the Starter tools"
+    );
+}
+
+/// Run `sql` on this test's own database. Renaming a table away and back is
+/// how a test makes the reads of that one table fail, then recover.
+async fn run_sql(db: &Database, sql: &'static str) {
+    match db.backend() {
+        DatabaseBackend::SQLite(sqlite) => {
+            sqlx::raw_sql(sql).execute(sqlite.pool()).await.unwrap();
+        }
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(pg) => {
+            sqlx::raw_sql(sql).execute(pg.pool()).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_failed_tenant_read_gives_starter_tools_until_the_next_read_succeeds() {
+    let db = common::create_test_database().await.unwrap();
+    gate_at(&db, "get_stats", TenantPlan::Professional).await;
+    let (_, _, tenant_id) =
+        common::create_test_user_with_plan(&db, "failed-read@example.com", "professional")
+            .await
+            .unwrap();
+    let service = create_test_service(&db);
+
+    run_sql(&db, "ALTER TABLE tenants RENAME TO tenants_unreadable").await;
+    assert!(
+        !service
+            .is_tool_enabled(tenant_id, "get_stats")
+            .await
+            .unwrap(),
+        "bug: a plan nobody could read unlocked a Professional tool"
+    );
+    let get_stats = |tools: Vec<EffectiveTool>| {
+        tools
+            .into_iter()
+            .find(|tool| tool.tool_name == "get_stats")
+            .map(|tool| (tool.is_enabled, tool.source))
+            .unwrap()
+    };
+    assert_eq!(
+        get_stats(service.get_effective_tools(tenant_id).await.unwrap()),
+        (false, ToolEnablementSource::PlanRestriction),
+        "bug: a plan nobody could read offered a Professional tool"
+    );
+
+    run_sql(&db, "ALTER TABLE tenants_unreadable RENAME TO tenants").await;
+    assert_eq!(
+        get_stats(service.get_effective_tools(tenant_id).await.unwrap()),
+        (true, ToolEnablementSource::Default),
+        "bug: one failed read keeps a paying tenant on Starter from the cache"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_override_read_is_an_error_and_not_the_tools_default() {
+    let db = common::create_test_database().await.unwrap();
+    let (user_id, _, tenant_id) =
+        common::create_test_user_with_plan(&db, "failed-override@example.com", "starter")
+            .await
+            .unwrap();
+    let service = create_test_service(&db);
+    service
+        .set_tool_override(tenant_id, "get_activities", false, user_id, None)
+        .await
+        .unwrap();
+
+    run_sql(
+        &db,
+        "ALTER TABLE tenant_tool_overrides RENAME TO overrides_unreadable",
+    )
+    .await;
+    let refusal = service
+        .is_tool_enabled(tenant_id, "get_activities")
+        .await
+        .expect_err("bug: a tool an admin turned off came back on when its row could not be read");
+    // The gates read `ResourceNotFound` as a tool outside the catalogue, which
+    // they let through.
+    assert_ne!(
+        refusal.code,
+        ErrorCode::ResourceNotFound,
+        "bug: the failed read passes for an uncatalogued tool: {refusal}"
     );
 }
 
@@ -233,19 +363,19 @@ async fn test_get_availability_summary() {
     // Should have tools
     assert!(summary.total_tools > 0, "Should have total tools");
 
-    // All enabled (Enterprise plan fallback)
+    // Every seeded tool is a Starter tool
     assert_eq!(
         summary.enabled_tools, summary.total_tools,
-        "All tools should be enabled for Enterprise"
+        "Every seeded tool should be enabled on Starter"
     );
 
     // No overrides initially
     assert_eq!(summary.overridden_tools, 0, "No overrides initially");
 
-    // No plan restrictions for Enterprise
+    // No seeded tool is above Starter
     assert_eq!(
         summary.plan_restricted_tools, 0,
-        "No plan restrictions for Enterprise"
+        "No seeded tool is above Starter"
     );
 
     // Should have category breakdown

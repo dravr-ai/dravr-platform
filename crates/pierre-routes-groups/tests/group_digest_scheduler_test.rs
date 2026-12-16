@@ -67,7 +67,6 @@ fn local(zone: &Zone, y: i32, mo: u32, d: u32, h: u32, mi: u32) -> Timestamp {
 fn weekly_digest_eligibility_follows_the_tier_flag() {
     // Professional and Enterprise tiers enable weekly_digest; Starter does not.
     assert!(tier_enables_digest("professional"));
-    assert!(tier_enables_digest("pro"));
     assert!(tier_enables_digest("enterprise"));
     assert!(!tier_enables_digest("starter"));
     // Unknown plans fall back to the Starter tier (no digest).

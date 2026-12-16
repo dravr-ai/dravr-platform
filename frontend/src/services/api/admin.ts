@@ -16,8 +16,12 @@ import type {
   KnownFeatureFlag,
   RotateAdminTokenResponse,
   User,
+  UserTier,
   VerdictDisposition,
 } from '@pierre/shared-types';
+
+/** The plans a tenant can be on: an athlete tier is the account's, never its tenant's. */
+export type TenantPlan = 'starter' | 'professional' | 'enterprise';
 
 /// One standing pre-approval: an address an admin allowed before the person
 /// registered, with the account state that allow is waiting on.
@@ -713,7 +717,7 @@ export const adminApi = {
     return response.data;
   },
 
-  async setUserTier(userId: string, tier: 'starter' | 'professional' | 'enterprise'): Promise<{
+  async setUserTier(userId: string, tier: UserTier): Promise<{
     user_id: string;
     email: string;
     tier: string;
@@ -758,13 +762,14 @@ export const adminApi = {
 
   async getTenantPlan(tenantId: string): Promise<{
     tenant_id: string;
-    plan: 'starter' | 'professional' | 'enterprise';
+    /** A string on the wire, so a plan this build does not know still arrives. */
+    plan: string;
   }> {
     const response = await axios.get(`/api/admin/tenants/${tenantId}/plan`);
     return response.data.data;
   },
 
-  async setTenantPlan(tenantId: string, plan: 'starter' | 'professional' | 'enterprise'): Promise<{
+  async setTenantPlan(tenantId: string, plan: TenantPlan): Promise<{
     tenant_id: string;
     plan: string;
   }> {

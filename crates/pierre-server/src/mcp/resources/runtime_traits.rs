@@ -88,6 +88,11 @@ impl pierre_runtime_context::BillingCtx for ServerContext {
         None
     }
 
+    fn admin_config(&self) -> Option<Arc<dyn pierre_runtime_context::AdminConfigLookup>> {
+        let svc = self.agent.admin_config.as_ref()?;
+        Some(Arc::<AdminConfigService>::clone(svc))
+    }
+
     fn billing_return_origins(&self) -> &[String] {
         &self
             .common

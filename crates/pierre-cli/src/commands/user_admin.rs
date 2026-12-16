@@ -25,6 +25,7 @@ use std::io;
 
 use clap::Args;
 use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::UserTier;
 use serde_json::{json, Value};
 
 use pierre_cli::remote::RemoteClient;
@@ -652,16 +653,9 @@ pub(crate) async fn set_user_tier(
     tier: &str,
     note: Option<&str>,
 ) -> AppResult<()> {
-    let parsed = match tier.to_ascii_lowercase().as_str() {
-        t @ ("starter" | "professional" | "enterprise") => t.to_owned(),
-        other => {
-            return Err(AppError::invalid_input(format!(
-                "Unknown tier '{other}' — expected starter, professional, or enterprise"
-            )));
-        }
-    };
+    let parsed = UserTier::parse_choice(tier)?;
     let payload = json!({
-        "tier": parsed,
+        "tier": parsed.as_str(),
         "note": note.unwrap_or("set via pierre-cli user set"),
     });
     let body: Value = client
@@ -701,7 +695,7 @@ pub(crate) async fn set_user_manages_roster(
 
 /// The fields `user set` writes, each only when it was given.
 pub(crate) struct UserFields {
-    /// Tier: starter, professional or enterprise.
+    /// Tier: starter, `athlete_plus`, `athlete_pro`, professional or enterprise.
     pub(crate) tier: Option<String>,
     /// Grant or revoke the permission to coach a group.
     pub(crate) manages_roster: Option<bool>,

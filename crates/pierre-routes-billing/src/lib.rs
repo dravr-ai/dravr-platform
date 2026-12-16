@@ -23,6 +23,7 @@
 
 /// Billing endpoints + webhook dispatcher.
 pub mod billing;
+mod entitlement;
 
 pub use billing::{
     billing_routes, dispatch_billing_event, plan_catalog, EventOutcome, PlanView, PlansResponse,

@@ -201,7 +201,7 @@ pub use sender_locale::{locale_from_language_tag, whatsapp_sender_locale};
 pub use user::{
     default_locale, locale_from_accept_language, normalize_email, page_locale, roster_display_name,
     supported_ui_locale, AdminRosterGrant, CoachingPersona, ColorScheme, PhysiologicalSex, User,
-    UserId, UserPhysiologicalProfile, UserReference, UserReferenceKind, UserStatus, UserTier,
+    UserId, UserPhysiologicalProfile, UserReference, UserReferenceKind, UserStatus,
     FEDERATED_ONLY_PASSWORD_HASH, SUPPORTED_LOCALES,
 };
 
@@ -341,6 +341,10 @@ pub use user_cohort::{
 mod app_attest_key;
 pub use app_attest_key::{AppAttestEnvironment, AppAttestKey};
 
+// What an account pays for, and the tenant plan that buys
+mod user_tier;
+pub use user_tier::UserTier;
+
 // User MCP token types for AI client authentication
 mod user_mcp_token;
 pub use user_mcp_token::{
@@ -392,10 +396,10 @@ pub use a2a::{
 /// Usage, dashboard, and quota tracking types.
 pub mod usage;
 
-/// Tier-keyed quota configuration (Starter / Professional / Enterprise).
+/// Tier-keyed quota configuration, one per account tier.
 pub mod tier_quota;
 pub use tier_quota::{
-    SessionReadCap, SessionReadCaps, TierQuotaConfig, ENTERPRISE, PROFESSIONAL,
+    SessionReadCap, SessionReadCaps, TierQuotaConfig, ATHLETE, ENTERPRISE, PROFESSIONAL,
     SESSION_READ_CAPS_CATEGORY, STARTER,
 };
 

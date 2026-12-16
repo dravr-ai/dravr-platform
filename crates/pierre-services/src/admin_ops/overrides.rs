@@ -4,6 +4,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use std::str::FromStr;
+
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::AppError;
 use pierre_core::models::{Tenant, TenantId, TenantPlan, User, UserTier};
@@ -140,20 +142,15 @@ pub async fn set_tenant_plan(
     tenant_id: TenantId,
     plan: &str,
 ) -> Result<Tenant, AppError> {
-    let normalized = plan.to_ascii_lowercase();
-    if TenantPlan::parse_str(&normalized).is_none() {
-        return Err(AppError::invalid_input(format!(
-            "Unknown plan '{plan}' — expected starter, professional, or enterprise"
-        )));
-    }
+    let plan = TenantPlan::from_str(&plan.to_ascii_lowercase())?;
 
     let updated = repos
         .tenants
-        .set_plan(tenant_id, &normalized)
+        .set_plan(tenant_id, plan.as_str())
         .await
         .map_err(|e| AppError::internal(format!("Failed to set tenant plan: {e}")))?;
 
-    info!(tenant_id = %tenant_id, plan = %normalized, "Admin tenant plan change applied");
+    info!(tenant_id = %tenant_id, plan = plan.as_str(), "Admin tenant plan change applied");
     Ok(updated)
 }
 
