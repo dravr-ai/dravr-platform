@@ -177,7 +177,7 @@ fn manifest_without_narration_entry_still_parses() {
         "config": {
             "cageux": { "path": "config/cageux.yaml", "sha256": "abc" }
         },
-        "prompts": { "system": {}, "coaches": {}, "personas": {} },
+        "prompts": { "system": {}, "agents": {}, "personas": {} },
         "tools": {},
         "evidence": {},
         "strings": {}

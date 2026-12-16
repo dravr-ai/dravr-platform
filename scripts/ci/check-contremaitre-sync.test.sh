@@ -546,6 +546,12 @@ expect_framing_hit "French framing still fails" "Un ACWR élevé est un risque d
 expect_framing_clean "French negated framing still passes" "Ne présente jamais l'ACWR comme un risque de blessure." fr fr_clean
 expect_framing_clean "an injury word with no load word passes" "La fuerza reduce el riesgo de lesión." es es_noload
 
+# The scan refuses a catalogue with no agents directory instead of reporting it clean.
+mv "$CM/prompts/agents" "$CM/prompts/coaches"
+run_override "$(catalogue_tree "framing_no_agents")" "$CM"
+expect_output "a catalogue without prompts/agents fails Check 4" "SCAN-INCOMPLETE: no agents directory at prompts/agents"
+mv "$CM/prompts/coaches" "$CM/prompts/agents"
+
 # 14. Check 4 reads every string in the catalogue: a messaging string is the
 # platform's own voice — the envelope notice under an edited session among them
 # (carnet#1495) — and answers to the same framing as a use case.

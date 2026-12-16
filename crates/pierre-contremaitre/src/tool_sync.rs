@@ -141,7 +141,7 @@ mod tests {
         }
 
         async fn read_manifest(&self) -> Result<Manifest, ContremaitreError> {
-            parse_manifest(r#"{"version":5,"prompts":{"system":{},"coaches":{},"personas":{}}}"#)
+            parse_manifest(r#"{"version":5,"prompts":{"system":{},"agents":{},"personas":{}}}"#)
         }
 
         fn backend_label(&self) -> &'static str {

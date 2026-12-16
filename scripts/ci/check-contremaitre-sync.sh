@@ -509,16 +509,13 @@ def classify(text):
         return "absolute TSB band (use % of CTL)"
     return None
 
-# The personas directory is being renamed coaches -> agents in
-# dravr-contremaitre, and the two repositories deploy independently, so either
-# name may be the one on disk. Accept both -- and refuse to pass when neither
-# is there, because a framing scan that walked no persona file reports exactly
-# the same green as one that walked them all and found nothing.
-PERSONAS = ("prompts/coaches", "prompts/agents")
-if not any((root / sub).is_dir() for sub in PERSONAS):
-    print(f"SCAN-INCOMPLETE: no personas directory at {' or '.join(PERSONAS)}", file=sys.stderr)
+# Refuse to pass when the agents directory is missing: a framing scan that walked
+# no agent file reports the same green as one that walked them all and found nothing.
+AGENTS = "prompts/agents"
+if not (root / AGENTS).is_dir():
+    print(f"SCAN-INCOMPLETE: no agents directory at {AGENTS}", file=sys.stderr)
     sys.exit(2)
-for sub in ("tools", "prompts/personas", *PERSONAS):
+for sub in ("tools", "prompts/personas", AGENTS):
     d = root / sub
     if not d.is_dir():
         continue

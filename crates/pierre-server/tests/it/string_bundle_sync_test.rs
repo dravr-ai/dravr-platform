@@ -44,7 +44,7 @@ impl PromptStore for MemoryStore {
     }
 
     async fn read_manifest(&self) -> Result<Manifest, ContremaitreError> {
-        parse_manifest(r#"{"version":5,"prompts":{"system":{},"coaches":{},"personas":{}}}"#)
+        parse_manifest(r#"{"version":5,"prompts":{"system":{},"agents":{},"personas":{}}}"#)
     }
 
     fn backend_label(&self) -> &'static str {
@@ -73,12 +73,12 @@ fn bundles_for(store: &MemoryStore, paths: &[(&str, &str)]) -> ManifestStringBun
 #[test]
 fn a_manifest_parses_with_and_without_bundles() {
     let without =
-        parse_manifest(r#"{"version":5,"prompts":{"system":{},"coaches":{},"personas":{}}}"#)
+        parse_manifest(r#"{"version":5,"prompts":{"system":{},"agents":{},"personas":{}}}"#)
             .unwrap();
     assert!(without.string_bundles.0.is_empty());
 
     let with = parse_manifest(
-        r#"{"version":5,"prompts":{"system":{},"coaches":{},"personas":{}},
+        r#"{"version":5,"prompts":{"system":{},"agents":{},"personas":{}},
             "string_bundles":{"fr":{"path":"strings/fr.json","sha256":"abc"}}}"#,
     )
     .unwrap();

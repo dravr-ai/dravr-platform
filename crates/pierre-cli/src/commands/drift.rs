@@ -36,6 +36,7 @@
 //! * If the DB has no row for the slug → WARN (missing agent).
 //! * If the DB holds a catalogue-owned row whose file is gone → WARN
 //!   (orphaned agent; the seed job's prune pass deletes it on its next run).
+//! * If no agent file can be read → exit non-zero: nothing was compared.
 //! * Clean result → INFO `agent drift check: N agents checked, all in sync`.
 
 use std::path::{Path, PathBuf};
@@ -103,6 +104,11 @@ async fn connect(database_url: &str) -> AppResult<Arc<RepositoryRegistry>> {
 
 /// Walk the contremaitre `prompts/agents` tree and return `(slug, hash)`
 /// pairs for every canonical (`en.md`) file.
+///
+/// # Errors
+///
+/// Returns an error when no agent could be read: comparing nothing would
+/// report every agent in sync.
 fn scan_agent_dir(agents_dir: &Path) -> AppResult<Vec<(String, String)>> {
     info!("Scanning contremaitre coaches at {}", agents_dir.display());
     let file_hashes = collect_file_hashes(agents_dir)?;
@@ -110,6 +116,12 @@ fn scan_agent_dir(agents_dir: &Path) -> AppResult<Vec<(String, String)>> {
         "Discovered {} canonical (en.md) coach file(s) to verify",
         file_hashes.len()
     );
+    if file_hashes.is_empty() {
+        return Err(AppError::config(format!(
+            "No readable agent in {}, so nothing was compared",
+            agents_dir.display()
+        )));
+    }
     Ok(file_hashes)
 }
 
@@ -253,4 +265,19 @@ async fn fetch_db_row(repos: &RepositoryRegistry, slug: &str) -> AppResult<Optio
         source,
         content_hash,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_checkout_with_no_readable_agent_fails_the_check() {
+        let missing = Path::new("no-such-checkout/prompts/agents");
+        let message = scan_agent_dir(missing).map_or_else(|e| e.to_string(), |_| String::new());
+        assert!(
+            message.contains("No readable agent in no-such-checkout/prompts/agents"),
+            "an empty scan must fail instead of reading as in sync, got: {message:?}"
+        );
+    }
 }

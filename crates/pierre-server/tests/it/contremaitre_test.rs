@@ -46,14 +46,14 @@ fn test_parse_manifest_valid() {
                     "sha256": "abc123"
                 }
             },
-            "coaches": {
+            "agents": {
                 "marathon-coach": {
                     "en": {
-                        "path": "prompts/coaches/training/marathon-coach/en.md",
+                        "path": "prompts/agents/training/marathon-coach/en.md",
                         "sha256": "def456"
                     },
                     "fr": {
-                        "path": "prompts/coaches/training/marathon-coach/fr.md",
+                        "path": "prompts/agents/training/marathon-coach/fr.md",
                         "sha256": "789aaa"
                     }
                 }
@@ -74,43 +74,20 @@ fn test_parse_manifest_valid() {
     assert_eq!(marathon_locales.len(), 2);
     assert_eq!(
         marathon_locales["en"].path,
-        "prompts/coaches/training/marathon-coach/en.md"
+        "prompts/agents/training/marathon-coach/en.md"
     );
     assert_eq!(marathon_locales["fr"].sha256, "789aaa");
 }
 
-/// The two repositories deploy independently, so during the personas-key
-/// rename a manifest may arrive spelling it either way. The old spelling is
-/// covered by `test_parse_manifest_valid`, which still feeds `coaches`; this
-/// is the other half. Both must parse, or whichever side deploys first breaks
-/// the other's sync outright — the field has no `serde(default)`, so a key
-/// the parser does not recognise is a missing field, not an empty map.
+/// The field has no `serde(default)`, so a manifest without an agents map fails to
+/// parse instead of reading as an empty catalogue.
 #[test]
-fn manifest_parses_the_personas_key_under_its_new_name() {
-    let json = r#"{
-        "version": 5,
-        "prompts": {
-            "system": {},
-            "agents": {
-                "marathon-agent": {
-                    "en": {
-                        "path": "prompts/agents/training/marathon-agent/en.md",
-                        "sha256": "def456"
-                    }
-                }
-            }
-        }
-    }"#;
-
-    let manifest = parse_manifest(json).expect("the new personas key parses");
-    assert_eq!(
-        manifest.prompts.agents.len(),
-        1,
-        "the personas map is populated, not defaulted away"
-    );
-    assert_eq!(
-        manifest.prompts.agents["marathon-agent"]["en"].path,
-        "prompts/agents/training/marathon-agent/en.md"
+fn manifest_without_an_agents_map_is_refused() {
+    let json = r#"{"version": 5, "prompts": {"system": {}, "coaches": {}}}"#;
+    let err = parse_manifest(json).unwrap_err().to_string();
+    assert!(
+        err.contains("missing field `agents`"),
+        "bug: the refusal must name the missing agents map, got: {err}"
     );
 }
 
@@ -118,7 +95,7 @@ fn manifest_parses_the_personas_key_under_its_new_name() {
 fn test_parse_manifest_invalid_version() {
     let json = r#"{
         "version": 99,
-        "prompts": { "system": {}, "coaches": {} }
+        "prompts": { "system": {}, "agents": {} }
     }"#;
 
     let err = parse_manifest(json).unwrap_err();
@@ -504,8 +481,8 @@ fn test_parse_push_event_changed_paths() {
             },
             {
                 "added": [],
-                "modified": ["prompts/coaches/training/marathon-coach/en.md"],
-                "removed": ["prompts/coaches/training/old-coach/en.md"]
+                "modified": ["prompts/agents/training/marathon-coach/en.md"],
+                "removed": ["prompts/agents/training/old-coach/en.md"]
             }
         ]
     }"#;
@@ -529,7 +506,7 @@ fn test_parse_push_event_changed_paths() {
 
     assert_eq!(changed.len(), 5);
     assert!(changed.contains("prompts/system/pierre_system.md"));
-    assert!(changed.contains("prompts/coaches/training/marathon-coach/en.md"));
+    assert!(changed.contains("prompts/agents/training/marathon-coach/en.md"));
 }
 
 // ── Tool description YAML parsing tests ────────────────────────────────
@@ -598,7 +575,7 @@ fn test_parse_tool_yaml_empty_parameters_block_allowed() {
 fn test_parse_manifest_with_tools() {
     let json = r#"{
         "version": 5,
-        "prompts": { "system": {}, "coaches": {} },
+        "prompts": { "system": {}, "agents": {} },
         "tools": {
             "analyze_activity": {
                 "path": "tools/analyze_activity.yaml",
@@ -626,7 +603,7 @@ fn test_parse_manifest_without_tools_section() {
     // and default to empty when omitted from the JSON payload.
     let json = r#"{
         "version": 5,
-        "prompts": { "system": {}, "coaches": {} }
+        "prompts": { "system": {}, "agents": {} }
     }"#;
 
     let manifest = parse_manifest(json).expect("valid manifest");

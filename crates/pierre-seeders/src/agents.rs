@@ -99,8 +99,9 @@ impl SeedStats {
 ///
 /// # Errors
 ///
-/// Returns an error if agent markdown files cannot be discovered or parsed, or if any
-/// repository operation fails while syncing agents, relations, or store listings.
+/// Returns an error if the checkout cannot be walked, if it holds no agent with a readable
+/// `en.md`, or if any repository operation fails while syncing agents, relations, or store
+/// listings.
 pub async fn run(args: SeedArgs, repos: &RepositoryRegistry) -> AppResult<()> {
     info!(
         "=== Pierre MCP Server Coach Seeder (dry_run={}) ===",
@@ -109,8 +110,11 @@ pub async fn run(args: SeedArgs, repos: &RepositoryRegistry) -> AppResult<()> {
 
     let discovery = discover_agents(&args.agents_dir)?;
     if discovery.agents.is_empty() {
-        warn!("No coach files found in {:?}", args.agents_dir);
-        return Ok(());
+        return Err(AppError::config(format!(
+            "No readable agent in {} ({} file(s) failed to parse)",
+            args.agents_dir.display(),
+            discovery.parse_failures
+        )));
     }
 
     let admin = find_admin_user(repos).await?;

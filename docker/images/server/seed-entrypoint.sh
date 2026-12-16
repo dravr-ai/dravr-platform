@@ -49,7 +49,7 @@ fi
 
 # Coach definitions live in the dravr-contremaitre repo as the single source
 # of truth. Clone a shallow snapshot to a temp dir and point the binary at
-# its prompts/coaches subtree. CONTREMAITRE_REPO / CONTREMAITRE_BRANCH /
+# its prompts/agents subtree. CONTREMAITRE_REPO / CONTREMAITRE_BRANCH /
 # CONTREMAITRE_GITHUB_PAT are the same env vars used by the runtime
 # hot-reload client, so this seed step shares one auth surface.
 if [ "$DOMAIN" = "agents" ]; then
@@ -64,20 +64,12 @@ if [ "$DOMAIN" = "agents" ]; then
         --branch "$BRANCH" \
         "https://x-access-token:${CONTREMAITRE_GITHUB_PAT}@github.com/${CONTREMAITRE_REPO}.git" \
         "$CLONE_DIR"
-    # The personas directory is being renamed coaches -> agents in
-    # dravr-contremaitre, and the two repositories deploy independently, so the
-    # clone may carry either name. Prefer the new one, accept the old, and fail
-    # loudly rather than handing the seeder a path that is not there -- a
-    # missing directory is how this job has failed silently before.
-    if [ -d "${CLONE_DIR}/prompts/agents" ]; then
-        export PIERRE_AGENTS_DIR="${CLONE_DIR}/prompts/agents"
-    elif [ -d "${CLONE_DIR}/prompts/coaches" ]; then
-        export PIERRE_AGENTS_DIR="${CLONE_DIR}/prompts/coaches"
-    else
-        echo "ERROR: neither prompts/agents nor prompts/coaches in ${CONTREMAITRE_REPO}@${BRANCH}" >&2
+    # Fail here rather than hand the seeder a path that is not there.
+    export PIERRE_AGENTS_DIR="${CLONE_DIR}/prompts/agents"
+    if [ ! -d "$PIERRE_AGENTS_DIR" ]; then
+        echo "ERROR: no prompts/agents in ${CONTREMAITRE_REPO}@${BRANCH}" >&2
         exit 1
     fi
-    echo "Personas: ${PIERRE_AGENTS_DIR#"${CLONE_DIR}/"}"
 fi
 
 echo "Running: pierre-cli ${VERB} ${DOMAIN}"

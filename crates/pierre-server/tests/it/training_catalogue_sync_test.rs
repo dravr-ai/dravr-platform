@@ -30,7 +30,7 @@ use pierre_contremaitre::training_sync::{sync_all_training, sync_changed_trainin
 use serde_json::Value;
 
 /// A manifest with nothing but the required prompt section.
-const BARE_MANIFEST: &str = r#"{"version":5,"prompts":{"system":{},"coaches":{},"personas":{}}}"#;
+const BARE_MANIFEST: &str = r#"{"version":5,"prompts":{"system":{},"agents":{},"personas":{}}}"#;
 
 const POLARIZED_PATH: &str = "training/flavours/polarized-classic.yaml";
 const HVLIT_PATH: &str = "training/flavours/hvlit-foundation.yaml";

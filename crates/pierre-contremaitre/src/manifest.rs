@@ -84,15 +84,8 @@ pub struct ManifestPrompts {
     /// category as `prompts/agents/<category>/<slug>/<locale>.md`, so the
     /// manifest entry itself carries no separate category field.
     ///
-    /// The key is dravr-contremaitre's, and the two repositories deploy
-    /// independently, so for the length of the rename a manifest may arrive
-    /// spelling it either way. The field carries no `serde(default)` — an
-    /// absent personas map is a broken manifest, not an empty one — so
-    /// without the alias whichever side moved first would fail to parse every
-    /// manifest the other produced. The alias accepts both and writes
-    /// `agents`; it comes out when contremaitre's own key has moved and the
-    /// pin carrying it has landed.
-    #[serde(alias = "coaches")]
+    /// The field carries no `serde(default)`: an absent agents map is a broken
+    /// manifest, not an empty one.
     pub agents: HashMap<String, HashMap<String, ManifestEntry>>,
     /// Coaching-persona output-format blocks keyed by `snake_case` enum
     /// slug (`casual`, `enthusiast`, `power_athlete`, `agent`). Each

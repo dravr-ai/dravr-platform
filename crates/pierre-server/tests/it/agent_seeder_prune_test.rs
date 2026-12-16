@@ -515,7 +515,10 @@ async fn an_empty_checkout_prunes_nothing() {
     assert!(seed(&repos, checkout.path(), false).await);
 
     let empty = TempDir::new().unwrap();
-    assert!(seed(&repos, empty.path(), false).await);
+    assert!(
+        !seed(&repos, empty.path(), false).await,
+        "a seed that read no agent file must fail, not report success"
+    );
 
     assert!(
         agent_id(&repos, KEPT, tenant).await.is_some(),
