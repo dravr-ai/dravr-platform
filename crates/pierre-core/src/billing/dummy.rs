@@ -22,9 +22,13 @@
 //! anonymous caller could set any user's tier (carnet#454). Tests that
 //! need a billing event drive `dispatch_billing_event` directly.
 
+use std::sync::Arc;
+
+use crate::billing::prices::PriceBook;
 use crate::billing::{
-    BillingProvider, CheckoutRequest, CheckoutResponse, EventEnvelope, ExtraAthletesRequest,
-    Invoice, PortalRequest, PortalResponse, WebhookPayload,
+    BillingProvider, CheckoutPromotion, CheckoutRequest, CheckoutResponse, EventEnvelope,
+    ExtraAthletesRequest, Invoice, LivePlan, PortalRequest, PortalResponse, ResumeResponse,
+    WebhookPayload,
 };
 use crate::errors::{AppError, AppResult};
 use async_trait::async_trait;
@@ -54,7 +58,25 @@ impl BillingProvider for DummyProvider {
         DUMMY_PROVIDER_NAME
     }
 
+    /// The catalogue as it is written: the plans a real provider sells.
+    async fn prices(&self) -> AppResult<Arc<PriceBook>> {
+        PriceBook::catalogue().map(Arc::new)
+    }
+
+    /// No vendor stands behind this provider, so no customer of it is ever
+    /// billed.
+    async fn live_plans(&self, _provider_customer_id: &str) -> AppResult<Vec<LivePlan>> {
+        Ok(Vec::new())
+    }
+
+    async fn resume(&self, _provider_subscription_id: &str) -> AppResult<ResumeResponse> {
+        Err(AppError::invalid_input(
+            "the dummy billing provider holds no subscription to resume",
+        ))
+    }
+
     async fn start_checkout(&self, req: &CheckoutRequest) -> AppResult<CheckoutResponse> {
+        PriceBook::catalogue()?.plan_price(&req.tier, req.interval)?;
         // The reused customer rides on the URL so a test can see which
         // customer a checkout would bill.
         let customer = req
@@ -63,12 +85,27 @@ impl BillingProvider for DummyProvider {
             .map_or_else(String::new, |id| format!("&customer={id}"));
         // So does the offer, so a test can see which one the platform chose.
         let promotion = req.promotion.map_or_else(String::new, |offer| {
-            format!("&promotion={}", offer.as_str())
+            let discount = match offer {
+                CheckoutPromotion::FoundingAthlete(discount) => format!(
+                    "&percent_off={}&months={}",
+                    discount.percent_off, discount.months
+                ),
+                CheckoutPromotion::FoundingCoach => String::new(),
+            };
+            format!("&promotion={}{discount}", offer.as_str())
         });
+        let trial = req
+            .trial_days
+            .map_or_else(String::new, |days| format!("&trial_days={days}"));
         Ok(CheckoutResponse {
             checkout_url: format!(
-                "https://example.test/checkout?tier={}&tenant={}&user={}{customer}{promotion}",
-                req.tier, req.tenant_id, req.user_id
+                "https://example.test/checkout?tier={}&interval={}&currency={}&tenant={}&user={}\
+                 {customer}{promotion}{trial}",
+                req.tier.as_str(),
+                req.interval,
+                req.currency,
+                req.tenant_id,
+                req.user_id
             ),
         })
     }

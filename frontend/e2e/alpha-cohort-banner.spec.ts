@@ -78,7 +78,7 @@ async function inks(page: Page) {
 
 test.describe('Home alpha banner', () => {
   test('an active alpha tester sees the last day above the composer, in both themes', async ({ page }, testInfo) => {
-    await openThread(page, { cohort: 'alpha', until: '2027-01-31', active: true });
+    await openThread(page, { cohort: 'alpha', until: '2027-01-31', active: true, founding_offer: true });
 
     const banner = page.getByTestId('alpha-cohort-banner');
     await expect(banner).toBeVisible();
@@ -104,12 +104,12 @@ test.describe('Home alpha banner', () => {
   });
 
   test('an ended membership shows nothing', async ({ page }) => {
-    await openThread(page, { cohort: 'alpha', until: '2026-11-30', active: false });
+    await openThread(page, { cohort: 'alpha', until: '2026-11-30', active: false, founding_offer: false });
     await expect(page.getByTestId('alpha-cohort-banner')).toHaveCount(0);
   });
 
   test('an account in no cohort shows nothing', async ({ page }) => {
-    await openThread(page, { cohort: null, until: null, active: false });
+    await openThread(page, { cohort: null, until: null, active: false, founding_offer: false });
     await expect(page.getByTestId('alpha-cohort-banner')).toHaveCount(0);
   });
 });

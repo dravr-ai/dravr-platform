@@ -14,6 +14,7 @@ use serde_json::Value;
 use sqlx::Row;
 use uuid::Uuid;
 
+use crate::keyed_lock::KeyedLock;
 use crate::uuid_column::UuidColumn;
 
 /// Provider-agnostic subscription persistence.
@@ -22,6 +23,17 @@ use crate::uuid_column::UuidColumn;
 /// read paths query by user, tenant, or `(provider, *)` identifier.
 #[async_trait]
 pub trait SubscriptionsRepository: Send + Sync {
+    /// Hold `user_id`'s billing until the returned lock drops, waiting for a
+    /// holder on any instance (see [`keyed_lock`](crate::keyed_lock)).
+    ///
+    /// Taken across the read of what the user pays for and the change made
+    /// from it, at the billing provider or on the stored row, so no second
+    /// change is decided from a state the first is still moving. Not
+    /// re-entrant.
+    ///
+    /// # Errors
+    /// Returns a database error when the advisory lock cannot be taken.
+    async fn lock_billing(&self, user_id: Uuid) -> AppResult<KeyedLock>;
     /// Insert a new subscription row or update the existing row that
     /// shares its `(provider, provider_customer_id)` key. Returns the
     /// freshly written row, or `None` when the existing row refused the
@@ -86,7 +98,11 @@ macro_rules! subscription_columns {
 /// stored JSON is an opaque blob whose only reader is
 /// [`subscription_from_row`], which hands it back as a [`Value`].
 ///
-/// The update half is guarded (carnet#993). It applies only when the write's
+/// The update half moves `tenant_id` too: a customer who subscribes again buys
+/// the plan for the tenant they own by then, and the row's tenant is the one
+/// whose plan it moves.
+///
+/// It is guarded (carnet#993). It applies only when the write's
 /// `last_event_at` is not older than the row's — a late or retried provider
 /// event never overwrites a newer one; a write without a time (no provider
 /// event behind it) passes and keeps the row's — and never moves a canceled
@@ -100,6 +116,7 @@ pub(crate) const UPSERT_SUBSCRIPTION_SQL: &str = concat!(
     subscription_columns!(),
     ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
             ON CONFLICT (provider, provider_customer_id) DO UPDATE SET
+                tenant_id = EXCLUDED.tenant_id,
                 provider_subscription_id = EXCLUDED.provider_subscription_id,
                 status = EXCLUDED.status,
                 plan_tier = EXCLUDED.plan_tier,
@@ -263,6 +280,10 @@ macro_rules! impl_subscriptions_repository {
     ($ty:ty) => {
         #[async_trait::async_trait]
         impl SubscriptionsRepository for $ty {
+            async fn lock_billing(&self, user_id: Uuid) -> AppResult<KeyedLock> {
+                self.hold_key(&keyed_lock::billing_key(user_id)).await
+            }
+
             async fn upsert_subscription(
                 &self,
                 subscription: &Subscription,

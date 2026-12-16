@@ -81,6 +81,9 @@ pub use pierre_agui as agui;
 /// Platform `AnalyticsProvider` for the tronc `NotifyLayer` `PostHog` sink
 pub mod analytics_sink;
 
+/// Billing provider construction from the server's environment
+pub mod billing_boot;
+
 /// Cache abstraction layer with pluggable backends
 pub mod cache;
 

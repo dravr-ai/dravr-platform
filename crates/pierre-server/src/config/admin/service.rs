@@ -25,6 +25,7 @@ use pierre_config::admin_types::{
 use pierre_config::calendar_sources::register_calendar_sources;
 use pierre_config::cohorts::register_cohorts;
 use pierre_config::nutrition_params::register_nutrition;
+use pierre_config::reply_allowance::register_reply_allowance;
 use pierre_config::sciotte_reads::register_sciotte_reads;
 use pierre_config::tid_cuts::register_tid_cuts;
 use pierre_core::errors::{AppError, AppResult};
@@ -277,6 +278,9 @@ impl AdminConfigService {
 
         // The default end date of each user cohort (carnet#2026) — see pierre_config::cohorts
         register_cohorts(&mut defs);
+
+        // The monthly replies each plan carries (carnet#1062) — see pierre_config::reply_allowance
+        register_reply_allowance(&mut defs);
 
         defs
     }

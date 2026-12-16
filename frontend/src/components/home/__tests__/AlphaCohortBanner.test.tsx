@@ -33,7 +33,7 @@ describe('Home\'s alpha banner', () => {
   });
 
   it('names the last day an alpha tester\'s replies stay uncapped', async () => {
-    getOwnCohort.mockResolvedValue({ cohort: 'alpha', until: '2027-01-31', active: true } satisfies OwnCohort);
+    getOwnCohort.mockResolvedValue({ cohort: 'alpha', until: '2027-01-31', active: true, founding_offer: true } satisfies OwnCohort);
     renderBanner();
     const banner = await screen.findByTestId('alpha-cohort-banner');
     expect(banner).toHaveTextContent(i18n.t('cohort.banner.title'));
@@ -42,18 +42,31 @@ describe('Home\'s alpha banner', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
+  it('leaves the founding offer out once an admin has ended it', async () => {
+    getOwnCohort.mockResolvedValue({
+      cohort: 'alpha',
+      until: '2027-01-31',
+      active: true,
+      founding_offer: false,
+    } satisfies OwnCohort);
+    renderBanner();
+    const banner = await screen.findByTestId('alpha-cohort-banner');
+    expect(banner).toHaveTextContent('January 31, 2027');
+    expect(banner).not.toHaveTextContent('founding offer');
+  });
+
   it('writes the day in the app\'s language', async () => {
     await i18n.changeLanguage('fr');
-    getOwnCohort.mockResolvedValue({ cohort: 'alpha', until: '2027-01-31', active: true } satisfies OwnCohort);
+    getOwnCohort.mockResolvedValue({ cohort: 'alpha', until: '2027-01-31', active: true, founding_offer: true } satisfies OwnCohort);
     renderBanner();
     const banner = await screen.findByTestId('alpha-cohort-banner');
     expect(banner).toHaveTextContent('31 janvier 2027');
   });
 
   it.each([
-    ['an ended membership', { cohort: 'alpha', until: '2027-01-31', active: false }],
-    ['a staff account', { cohort: 'staff', until: null, active: true }],
-    ['an account in no cohort', { cohort: null, until: null, active: false }],
+    ['an ended membership', { cohort: 'alpha', until: '2027-01-31', active: false, founding_offer: false }],
+    ['a staff account', { cohort: 'staff', until: null, active: true, founding_offer: false }],
+    ['an account in no cohort', { cohort: null, until: null, active: false, founding_offer: false }],
   ] satisfies [string, OwnCohort][])('shows nothing for %s', async (_case, own) => {
     getOwnCohort.mockResolvedValue(own);
     renderBanner();

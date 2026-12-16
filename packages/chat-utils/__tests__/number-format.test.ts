@@ -5,7 +5,7 @@
 // ABOUTME: Red if a usage figure falls back to the English comma under French or German chrome
 
 import { describe, expect, it } from 'vitest';
-import { formatCount, formatMajorCurrency, formatMinorCurrency } from '../src/number-format';
+import { formatCount, formatMinorCurrency } from '../src/number-format';
 
 describe('formatCount', () => {
   it('groups thousands as each language writes them', () => {
@@ -33,18 +33,5 @@ describe('formatMinorCurrency', () => {
     // Stripe sends a yen amount as the yen count itself: 1250 is ¥1,250, never ¥13.
     expect(formatMinorCurrency(1250, 'jpy', 'en')).toBe('¥1,250');
     expect(formatMinorCurrency(1250, 'jpy', 'fr')).toBe('1\u202f250\u00a0JPY');
-  });
-});
-
-describe('formatMajorCurrency', () => {
-  it('writes a whole plan price without decimals, in the language the athlete chose', () => {
-    expect(formatMajorCurrency(20, 'usd', 'en')).toBe('$20');
-    expect(formatMajorCurrency(20, 'usd', 'fr')).toBe('20\u00a0$US');
-    expect(formatMajorCurrency(20, 'usd', 'de')).toBe('20\u00a0$');
-  });
-
-  it('keeps the cents of an amount that has them', () => {
-    expect(formatMajorCurrency(12.5, 'usd', 'en')).toBe('$12.50');
-    expect(formatMajorCurrency(12.5, 'usd', 'fr')).toBe('12,50\u00a0$US');
   });
 });

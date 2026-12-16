@@ -31,8 +31,6 @@ use pierre_config::environment::{ServerConfig, TokioRuntimeConfig};
 #[cfg(feature = "client-messaging")]
 use pierre_config::timeouts::ServerTimeouts;
 use pierre_contremaitre::ContremaitreConfig;
-use pierre_core::billing::stripe::StripeProvider;
-use pierre_core::billing::BillingProvider;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::redaction::redact_url;
 use pierre_database::backends::factory::Database;
@@ -40,6 +38,7 @@ use pierre_database::backends::shared::key_material::KeyStoreQueue;
 use pierre_database::RepositoryRegistry;
 use pierre_llm::config::LlmChain;
 use pierre_mcp_server::analytics_sink::{PierreAnalyticsProvider, PierreNotifyEnricher};
+use pierre_mcp_server::billing_boot::build_billing_provider;
 use pierre_mcp_server::cache::cache_from_env;
 #[cfg(feature = "client-messaging")]
 use pierre_mcp_server::routes::messaging::slack_actions::OpsDecisionActions;
@@ -447,40 +446,6 @@ async fn build_chat_provider_singleton(
     }
 }
 
-/// Build the production billing provider from environment configuration.
-///
-/// When `STRIPE_SECRET_KEY` or `STRIPE_WEBHOOK_SECRET` is present, wires the
-/// real `StripeProvider`, which also requires `STRIPE_PRICE_PROFESSIONAL` and
-/// `STRIPE_PRICE_PROFESSIONAL_EXTRA_ATHLETE` (`STRIPE_PRICE_ENTERPRISE` and
-/// `STRIPE_PROMOTION_FOUNDING50` are optional). When the Stripe environment
-/// is absent, returns `None` so resources init falls back to the in-tree
-/// `DummyProvider` for local dev.
-///
-/// # Errors
-///
-/// A partial Stripe configuration stops the boot. Falling back to the
-/// `DummyProvider` there would send a paying user to its placeholder checkout
-/// page and refuse every real webhook.
-fn build_billing_provider() -> Result<Option<Arc<dyn BillingProvider>>> {
-    let set = |key: &str| env::var(key).is_ok_and(|v| !v.trim().is_empty());
-    if !set("STRIPE_SECRET_KEY") && !set("STRIPE_WEBHOOK_SECRET") {
-        info!("Stripe billing not configured; using DummyProvider");
-        return Ok(None);
-    }
-
-    let provider = StripeProvider::from_env().map_err(|e| {
-        AppError::config(format!(
-            "Stripe billing is partially configured, so the server will not start: {e}"
-        ))
-    })?;
-    // secret_fingerprint() is a SHA-256 prefix, never the raw key.
-    info!(
-        secret_fingerprint = %provider.client_fingerprint(),
-        "Stripe billing provider configured"
-    );
-    Ok(Some(Arc::new(provider)))
-}
-
 /// The process-wide chat provider, or none for an in-memory (test) database.
 ///
 /// In-memory (test) databases run headless: skip building the `ChatProvider` so a
@@ -518,7 +483,7 @@ async fn create_server(
     }
 
     let chat_provider_singleton = startup_chat_provider(config).await;
-    let billing_provider = build_billing_provider()?;
+    let billing_provider = build_billing_provider().await?;
     #[cfg(feature = "client-messaging")]
     let turn_runner = Some(select_turn_runner(&config.timeouts));
     #[cfg(not(feature = "client-messaging"))]

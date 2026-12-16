@@ -333,8 +333,8 @@ pub use signup_code::{
 // User cohorts — a named group an admin puts an account in, with an end date (carnet#2026)
 mod user_cohort;
 pub use user_cohort::{
-    carried_cohort, last_day_of, start_of_cohort_day, until_from_date, UserCohort, UserCohortGrant,
-    COHORT_END_ZONE,
+    carried_cohort, last_day_of, start_of_cohort_day, until_from_date, PercentDiscount, UserCohort,
+    UserCohortGrant, COHORT_END_ZONE,
 };
 
 // iOS App Attest keys — the installs of Dravr's iOS app that Apple attested

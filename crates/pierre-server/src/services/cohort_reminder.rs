@@ -11,12 +11,15 @@
 //!
 //! - **Access ending** ([`KEY_PLATFORM_POST_COHORT_ENDING`]): to each alpha
 //!   member whose membership ends within [`REMINDER_LEAD`], naming the last
-//!   day it holds.
+//!   day it holds. It promises the founding offer only to a member who still
+//!   gets it once their access has ended
+//!   ([`KEY_PLATFORM_POST_COHORT_ENDING_WITHOUT_OFFER`] otherwise).
 //! - **Founding offer ending** ([`KEY_PLATFORM_POST_COHORT_WINDOW_ENDING`]):
 //!   to every alpha member, ended memberships included, once the billing
 //!   launch window (`billing_launch.window_end` in admin configuration) ends
 //!   within [`REMINDER_LEAD`]. Any account with an alpha row gets the founding
 //!   offer at checkout, so a membership that ended in January still owes it.
+//!   A member for whom an admin set the offer to 0% is told nothing.
 //!
 //! A member who already holds an entitled subscription (active or trialing)
 //! is told neither: their access does not end, and the founding offer is
@@ -49,15 +52,15 @@ use std::time::{Duration, Instant};
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
 use pierre_contremaitre::messaging_strings::{
     format_template, MessagingStringsRegistry, KEY_PLATFORM_POST_COHORT_ENDING,
-    KEY_PLATFORM_POST_COHORT_WINDOW_ENDING,
+    KEY_PLATFORM_POST_COHORT_ENDING_WITHOUT_OFFER, KEY_PLATFORM_POST_COHORT_WINDOW_ENDING,
 };
 use pierre_core::errors::AppResult;
 use pierre_core::models::{
-    last_day_of, until_from_date, PostPurpose, User, UserCohort, UserCohortGrant, UserStatus,
+    last_day_of, PostPurpose, User, UserCohort, UserCohortGrant, UserStatus,
 };
 use pierre_providers::ai_scope::Provenance;
 use pierre_runtime_context::AdminConfigLookup;
-use pierre_services::admin_ops::launch_window_end;
+use pierre_services::admin_ops::{founding_discount, open_launch_window};
 use pierre_services::data_access_requests::written_date;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -79,8 +82,13 @@ const RUN_BUDGET: Duration = Duration::from_secs(240);
 /// One reminder: which words, about which last day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reminder {
-    /// The member's alpha access ends on this day.
-    AccessEnding(CivilDate),
+    /// The member's alpha access ends on `day`.
+    AccessEnding {
+        /// The last day it holds.
+        day: CivilDate,
+        /// Whether the founding offer is still theirs once it has ended.
+        offer: bool,
+    },
     /// The billing launch window, and the founding offer with it, ends on
     /// this day.
     WindowEnding(CivilDate),
@@ -90,7 +98,7 @@ impl Reminder {
     /// The claim subject this reminder is said once under.
     fn subject(self) -> String {
         match self {
-            Self::AccessEnding(day) => format!("cohort_end:alpha:{day}"),
+            Self::AccessEnding { day, .. } => format!("cohort_end:alpha:{day}"),
             Self::WindowEnding(day) => format!("launch_window_end:{day}"),
         }
     }
@@ -98,7 +106,10 @@ impl Reminder {
     /// The catalogue key of its words.
     const fn key(self) -> &'static str {
         match self {
-            Self::AccessEnding(_) => KEY_PLATFORM_POST_COHORT_ENDING,
+            Self::AccessEnding { offer: true, .. } => KEY_PLATFORM_POST_COHORT_ENDING,
+            Self::AccessEnding { offer: false, .. } => {
+                KEY_PLATFORM_POST_COHORT_ENDING_WITHOUT_OFFER
+            }
             Self::WindowEnding(_) => KEY_PLATFORM_POST_COHORT_WINDOW_ENDING,
         }
     }
@@ -106,14 +117,14 @@ impl Reminder {
     /// The day its words name.
     const fn day(self) -> CivilDate {
         match self {
-            Self::AccessEnding(day) | Self::WindowEnding(day) => day,
+            Self::AccessEnding { day, .. } | Self::WindowEnding(day) => day,
         }
     }
 
     /// The reminder as the log line names it.
     const fn label(self) -> &'static str {
         match self {
-            Self::AccessEnding(_) => "access_ending",
+            Self::AccessEnding { .. } => "access_ending",
             Self::WindowEnding(_) => "window_ending",
         }
     }
@@ -220,26 +231,51 @@ async fn access_ending(
         let Some(until) = grant.until_at else {
             continue;
         };
-        due.push((grant.user_id, Reminder::AccessEnding(last_day_of(until)?)));
+        let Some(offer) = offered(resources, grant.user_id, until).await else {
+            continue;
+        };
+        let day = last_day_of(until)?;
+        due.push((grant.user_id, Reminder::AccessEnding { day, offer }));
     }
     Ok(due)
 }
 
-/// Every alpha member, ended memberships included, once the billing launch
-/// window ends within [`REMINDER_LEAD`] of `now`; nobody before that, or once
-/// the window has ended.
+/// Whether the founding offer is `user_id`'s at `at`; `None` when it cannot be
+/// read (logged), so the member is told on a later run rather than told wrong.
+async fn offered(resources: &ServerContext, user_id: Uuid, at: Timestamp) -> Option<bool> {
+    match founding_discount(admin_config(resources), user_id, at).await {
+        Ok(discount) => Some(discount.is_some()),
+        Err(e) => {
+            warn!(error = %e, user_id = %user_id, "Cohort reminder: the member's founding offer is unreadable");
+            None
+        }
+    }
+}
+
+/// The admin configuration, when one is wired.
+fn admin_config(resources: &ServerContext) -> Option<&dyn AdminConfigLookup> {
+    resources
+        .agent
+        .admin_config
+        .as_deref()
+        .map(|config| -> &dyn AdminConfigLookup { config })
+}
+
+/// Every alpha member the founding offer is owed to, ended memberships
+/// included, once the billing launch window ends within [`REMINDER_LEAD`] of
+/// `now`; nobody before that, or once the window has ended.
 async fn window_ending(
     resources: &ServerContext,
     now: Timestamp,
 ) -> AppResult<Vec<(Uuid, Reminder)>> {
-    let config = resources
-        .agent
-        .admin_config
-        .as_deref()
-        .map(|config| -> &dyn AdminConfigLookup { config });
-    let last_day = launch_window_end(config).await?;
-    let ends_at = until_from_date(last_day)?;
-    if now >= ends_at || now + REMINDER_LEAD < ends_at {
+    let config = admin_config(resources);
+    let Some(last_day) = open_launch_window(config, now).await? else {
+        return Ok(Vec::new());
+    };
+    if open_launch_window(config, now + REMINDER_LEAD)
+        .await?
+        .is_some()
+    {
         return Ok(Vec::new());
     }
     let members: Vec<UserCohortGrant> = resources
@@ -248,10 +284,13 @@ async fn window_ending(
         .user_cohorts
         .list_by_cohort(UserCohort::Alpha)
         .await?;
-    Ok(members
-        .into_iter()
-        .map(|grant| (grant.user_id, Reminder::WindowEnding(last_day)))
-        .collect())
+    let mut due = Vec::with_capacity(members.len());
+    for grant in members {
+        if offered(resources, grant.user_id, now).await == Some(true) {
+            due.push((grant.user_id, Reminder::WindowEnding(last_day)));
+        }
+    }
+    Ok(due)
 }
 
 /// Tell each member of `due` their reminder, counting into `report`, until
@@ -521,27 +560,40 @@ mod tests {
         CivilDate::from_ymd(year, month, day).expect("a valid date")
     }
 
+    fn access_ending_on(day: CivilDate) -> Reminder {
+        Reminder::AccessEnding { day, offer: true }
+    }
+
     // The subjects are persisted values: platform_post_claims rows already
     // written under them are what stops a reminder repeating.
     #[test]
     fn each_end_date_is_its_own_claim_subject() {
-        let january = Reminder::AccessEnding(day(2027, 1, 31));
+        let january = access_ending_on(day(2027, 1, 31));
         assert_eq!(january.subject(), "cohort_end:alpha:2027-01-31");
         assert_ne!(
             january.subject(),
-            Reminder::AccessEnding(day(2027, 2, 14)).subject(),
+            access_ending_on(day(2027, 2, 14)).subject(),
             "bug: a re-dated membership reuses its old subject, so it is never reminded again"
         );
         assert_eq!(
             Reminder::WindowEnding(day(2027, 3, 31)).subject(),
             "launch_window_end:2027-03-31"
         );
+        let unoffered = Reminder::AccessEnding {
+            day: day(2027, 1, 31),
+            offer: false,
+        };
+        assert_eq!(
+            unoffered.subject(),
+            january.subject(),
+            "bug: turning the offer off tells a member twice about one end date"
+        );
     }
 
     #[test]
     fn the_words_name_the_day_in_the_readers_language() {
         let strings = MessagingStringsRegistry::new();
-        let reminder = Reminder::AccessEnding(day(2027, 1, 31));
+        let reminder = access_ending_on(day(2027, 1, 31));
         let shipped = worded(&strings, reminder, "en").expect("the catalogue words the reminder");
         assert!(
             shipped.contains("January 31, 2027") && !shipped.contains("{0}"),

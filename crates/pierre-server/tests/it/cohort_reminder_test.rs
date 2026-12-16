@@ -16,32 +16,34 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
-use std::collections::HashMap;
-
 use dravr_tronc::dates::{CivilDate, Timestamp};
-use pierre_config::admin_types::{ConfigScope, UpdateConfigRequest};
-use pierre_config::cohorts::BILLING_WINDOW_END_KEY;
+use pierre_config::admin_types::ConfigScope;
+use pierre_config::cohorts::{BILLING_WINDOW_END_KEY, FOUNDING_PERCENT_OFF_KEY};
 use pierre_contremaitre::messaging_strings::{
-    KEY_PLATFORM_POST_COHORT_ENDING, KEY_PLATFORM_POST_COHORT_WINDOW_ENDING,
+    KEY_PLATFORM_POST_COHORT_ENDING, KEY_PLATFORM_POST_COHORT_ENDING_WITHOUT_OFFER,
+    KEY_PLATFORM_POST_COHORT_WINDOW_ENDING,
 };
 use pierre_core::models::{
     until_from_date, PostPurpose, Subscription, SubscriptionStatus, UserCohort, UserCohortGrant,
     UserTier, SUPPORTED_LOCALES,
 };
 use pierre_core::transport::TransportPolicy;
-use pierre_mcp_server::config::admin::UpdateConfigContext;
 use pierre_mcp_server::services::routine_engine::WakeOutcome;
 use pierre_mcp_server::services::routine_waker::{SystemJob, Wake};
 use pierre_services::personal_thread::find_personal_thread;
-use serde_json::{json, Value};
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::check_in_post_test::{fixture, Fixture};
+use crate::helpers::billing_switch::configure_billing;
 use crate::helpers::coach_roster_fixtures::{person, Person};
 use crate::recording_post::RecordingPost;
 
 /// The access-ending words, as these tests register them.
 const ENDING_WORDS: &str = "Your alpha access ends on {0}.";
+
+/// The access-ending words for a member owed no offer.
+const ENDING_WORDS_NO_OFFER: &str = "Your alpha access ends on {0}, with no offer.";
 
 /// The window-ending words, as these tests register them.
 const WINDOW_WORDS: &str = "The founding offer ends on {0}.";
@@ -52,6 +54,10 @@ async fn reminders() -> Fixture {
     for locale in SUPPORTED_LOCALES {
         for (key, words) in [
             (KEY_PLATFORM_POST_COHORT_ENDING, ENDING_WORDS),
+            (
+                KEY_PLATFORM_POST_COHORT_ENDING_WITHOUT_OFFER,
+                ENDING_WORDS_NO_OFFER,
+            ),
             (KEY_PLATFORM_POST_COHORT_WINDOW_ENDING, WINDOW_WORDS),
         ] {
             fx.resources.mcp.messaging_strings_registry.update(
@@ -268,37 +274,65 @@ async fn the_window_end_is_read_from_admin_configuration() {
     let member_a = member(&fx, "amelie").await;
     grant(&fx, &member_a, UserCohort::Alpha, Some(end_of(2027, 1, 31))).await;
 
-    let parameters: HashMap<String, Value> =
-        HashMap::from([(BILLING_WINDOW_END_KEY.to_owned(), json!("2027-02-28"))]);
-    let admin_id = member_a.id.to_string();
-    let response = fx
-        .resources
-        .agent
-        .admin_config
-        .as_ref()
-        .expect("the test server wires admin config")
-        .update_config(
-            &UpdateConfigRequest {
-                parameters,
-                reason: Some("carnet#2026 test".to_owned()),
-            },
-            UpdateConfigContext {
-                admin_user_id: &admin_id,
-                admin_email: "cohort-admin@example.com",
-                scope: ConfigScope::Global,
-                ip_address: None,
-                user_agent: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert!(response.success, "{:?}", response.validation_errors);
+    configure_billing(
+        &fx.resources,
+        ConfigScope::Global,
+        BILLING_WINDOW_END_KEY,
+        json!("2027-02-28"),
+    )
+    .await;
 
     run_at(&fx, at("2027-02-20T16:00:00Z")).await;
     assert_eq!(
         told(&fx, &member_a).await,
         ["The founding offer ends on February 28, 2027."],
         "bug: the window reminder did not follow billing_launch.window_end"
+    );
+}
+
+#[tokio::test]
+async fn a_member_whose_offer_an_admin_ended_is_never_promised_it() {
+    let fx = reminders().await;
+    let refused = member(&fx, "refused").await;
+    grant(&fx, &refused, UserCohort::Alpha, Some(end_of(2027, 3, 25))).await;
+    let offered = member(&fx, "offered").await;
+    grant(&fx, &offered, UserCohort::Alpha, Some(end_of(2027, 3, 25))).await;
+    let id = refused.id.to_string();
+    configure_billing(
+        &fx.resources,
+        ConfigScope::User(&id),
+        FOUNDING_PERCENT_OFF_KEY,
+        json!(0),
+    )
+    .await;
+
+    // Inside both leads: the membership ends 2027-03-25, the window 03-31.
+    run_at(&fx, at("2027-03-20T16:00:00Z")).await;
+    assert_eq!(
+        told(&fx, &refused).await,
+        ["Your alpha access ends on March 25, 2027, with no offer."],
+        "bug: a member set to 0% was promised the founding offer"
+    );
+    assert_eq!(
+        told(&fx, &offered).await,
+        [
+            "Your alpha access ends on March 25, 2027.",
+            "The founding offer ends on March 31, 2027.",
+        ],
+        "one member's override ended the offer for another"
+    );
+}
+
+#[tokio::test]
+async fn an_access_that_outlives_the_offer_is_reminded_without_it() {
+    let fx = reminders().await;
+    let late = member(&fx, "late").await;
+    grant(&fx, &late, UserCohort::Alpha, Some(end_of(2027, 5, 31))).await;
+    run_at(&fx, at("2027-05-20T16:00:00Z")).await;
+    assert_eq!(
+        told(&fx, &late).await,
+        ["Your alpha access ends on May 31, 2027, with no offer."],
+        "bug: a member was promised an offer the launch window had ended"
     );
 }
 

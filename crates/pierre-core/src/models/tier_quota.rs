@@ -42,10 +42,6 @@ pub struct TierQuotaConfig {
     /// Weekly cap on the same data-only MCP tool calls `daily_tool_calls`
     /// counts.
     pub weekly_tool_calls: i64,
-    /// Monthly cost cap in USD. Tenant LLM spend that exceeds this number
-    /// is reported to Stripe as a metered overage event by the billing
-    /// cron. `f64::INFINITY` disables overage billing for the tier.
-    pub monthly_cost_cap_usd: f64,
 }
 
 impl TierQuotaConfig {
@@ -77,8 +73,6 @@ pub const STARTER: TierQuotaConfig = TierQuotaConfig {
     // provider rate limits and the server, and a weekly cap under seven
     // days of it would only cut off a heavy week (carnet#2024 D7).
     weekly_tool_calls: i64::MAX,
-    // Starter is opt-in to upgrade — no overage billing.
-    monthly_cost_cap_usd: f64::INFINITY,
 };
 
 /// Professional tier — individual paid users.
@@ -94,17 +88,11 @@ pub const PROFESSIONAL: TierQuotaConfig = TierQuotaConfig {
     // Daily cap only, as for Starter: every day of the week may spend the
     // whole daily allowance (carnet#2024 D7).
     weekly_tool_calls: i64::MAX,
-    // $50/month included; spillover billed via Stripe Meters.
-    monthly_cost_cap_usd: 50.0,
 };
 
 /// The two athlete tiers — Professional's daily and weekly caps, which only
-/// stop a runaway loop, and no overage billing: an athlete's plan is a fixed
-/// price (registre#1062).
-pub const ATHLETE: TierQuotaConfig = TierQuotaConfig {
-    monthly_cost_cap_usd: f64::INFINITY,
-    ..PROFESSIONAL
-};
+/// stop a runaway loop (registre#1062).
+pub const ATHLETE: TierQuotaConfig = PROFESSIONAL;
 
 /// Enterprise tier — uncapped in practice; sentinel `i64::MAX` makes the
 /// defaults compose with the standard "if counter >= limit reject" path
@@ -119,8 +107,6 @@ pub const ENTERPRISE: TierQuotaConfig = TierQuotaConfig {
     max_active_agents: i64::MAX,
     daily_tool_calls: i64::MAX,
     weekly_tool_calls: i64::MAX,
-    // Enterprise contracts negotiate seat-based pricing; no auto-overage.
-    monthly_cost_cap_usd: f64::INFINITY,
 };
 
 /// How many reads of an athlete's signed-in provider session Dravr makes
@@ -279,13 +265,9 @@ mod tests {
     }
 
     #[test]
-    fn an_athlete_tier_is_capped_and_never_billed_past_its_price() {
+    fn an_athlete_tier_is_capped() {
         for tier in [UserTier::AthletePlus, UserTier::AthletePro] {
             let quota = TierQuotaConfig::for_tier(&tier);
-            assert!(
-                quota.monthly_cost_cap_usd.is_infinite(),
-                "bug: a {tier} athlete is billed overage on a fixed-price plan"
-            );
             assert!(
                 quota.daily_messages < i64::MAX && quota.daily_tokens < i64::MAX,
                 "bug: a {tier} athlete's runaway loop is never stopped"

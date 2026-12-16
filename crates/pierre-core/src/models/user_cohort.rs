@@ -30,11 +30,15 @@ pub enum UserCohort {
     /// it is never granted at sign-up or by a backfill (see
     /// [`UserCohort::granted_without_naming_account`]).
     Staff,
+    /// The first coaches: the founding price of the coach's plan and a trial
+    /// of it that asks for no card. It lifts no quota. An admin grants it per
+    /// account, like staff: the offer is for coaches the team knows.
+    FoundingCoach,
 }
 
 impl UserCohort {
     /// Every cohort, in the order an admin listing shows them.
-    pub const ALL: [Self; 2] = [Self::Alpha, Self::Staff];
+    pub const ALL: [Self; 3] = [Self::Alpha, Self::Staff, Self::FoundingCoach];
 
     /// The `cohort` column's value.
     #[must_use]
@@ -42,6 +46,7 @@ impl UserCohort {
         match self {
             Self::Alpha => "alpha",
             Self::Staff => "staff",
+            Self::FoundingCoach => "founding_coach",
         }
     }
 
@@ -54,6 +59,7 @@ impl UserCohort {
         match raw {
             "alpha" => Ok(Self::Alpha),
             "staff" => Ok(Self::Staff),
+            "founding_coach" => Ok(Self::FoundingCoach),
             other => Err(AppError::database(format!(
                 "user_cohorts cohort holds an unknown value: {other}"
             ))),
@@ -85,6 +91,7 @@ impl UserCohort {
         match self {
             Self::Alpha => "alpha",
             Self::Staff => "staff",
+            Self::FoundingCoach => "founding_coach",
         }
     }
 
@@ -93,12 +100,14 @@ impl UserCohort {
     ///
     /// Staff is granted only by an admin naming the account: a code anyone
     /// holding it can redeem, or a segment of every recently active account,
-    /// would hand out uncapped use with no ceiling.
+    /// would hand out uncapped use with no ceiling. Founding coaches are
+    /// named the same way: their trial and price are for coaches the team
+    /// chose.
     #[must_use]
     pub const fn granted_without_naming_account(self) -> bool {
         match self {
             Self::Alpha => true,
-            Self::Staff => false,
+            Self::Staff | Self::FoundingCoach => false,
         }
     }
 }
@@ -204,6 +213,16 @@ fn cohort_end_zone() -> AppResult<Zone> {
         .map_err(|e| AppError::internal(format!("cohort end zone unavailable: {e}")))
 }
 
+/// A whole percentage off a plan's first invoices: what the founding offer
+/// gives an alpha tester who buys one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PercentDiscount {
+    /// Percentage off, 1 to 100.
+    pub percent_off: u8,
+    /// How many months of invoices it discounts.
+    pub months: u32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,6 +268,10 @@ mod tests {
             serde_json::to_string(&UserCohort::Staff).unwrap(),
             "\"staff\""
         );
+        assert_eq!(
+            serde_json::to_string(&UserCohort::FoundingCoach).unwrap(),
+            "\"founding_coach\""
+        );
     }
 
     #[test]
@@ -283,6 +306,10 @@ mod tests {
         assert!(
             !UserCohort::Staff.granted_without_naming_account(),
             "bug: staff, uncapped with no ceiling, could go to accounts no admin named"
+        );
+        assert!(
+            !UserCohort::FoundingCoach.granted_without_naming_account(),
+            "bug: the founding coach offer could go to accounts no admin named"
         );
     }
 

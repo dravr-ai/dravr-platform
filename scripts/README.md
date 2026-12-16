@@ -26,6 +26,10 @@ scripts/
 ├── release/                         # Release management
 │   ├── prepare-release.sh           # Version bump, validation, commit + tag
 │   └── validate-release.sh          # Pre-release consistency checks
+├── billing/                         # Stripe account setup
+│   ├── stripe-catalogue.sh          # Makes a Stripe account match pierre-core's billing/catalogue.json
+│   ├── stripe-catalogue-plan.jq     # The plan: an account's objects + the catalogue -> requests
+│   └── stripe-catalogue.test.sh     # Runs both against a stub stripe CLI
 ├── setup/                           # Dev environment setup
 │   ├── setup-claude-code-mcp.sh     # Claude Code session JWT setup
 │   ├── check-gh-cli.sh             # GitHub CLI availability check
@@ -75,6 +79,13 @@ cargo test --test <test_file> <pattern>          # Targeted tests
 ### Cleanup
 ```bash
 ./scripts/testing/clean-test-databases.sh  # Remove test databases
+```
+
+### Stripe Catalogue
+```bash
+./scripts/billing/stripe-catalogue.sh --account acct_... --dry-run   # Print the differences
+./scripts/billing/stripe-catalogue.sh --account acct_... --check     # Exit 1 when the account differs
+./scripts/billing/stripe-catalogue.sh --account acct_... --webhook-secret-file PATH   # Write; PATH gets the endpoint's signing secret
 ```
 
 ### Release

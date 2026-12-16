@@ -1,4 +1,4 @@
-// ABOUTME: Provider-agnostic billing route group — checkout, portal, webhook, subscription, invoices
+// ABOUTME: Provider-agnostic billing route group — checkout, portal, resume, webhook, subscription, invoices, plans
 // ABOUTME: Generic over BillingCtx + MiddlewareCtx so the crate stays decoupled from pierre-server
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -6,8 +6,8 @@
 
 //! # Pierre Billing Routes
 //!
-//! Hosts the `/api/billing/{checkout,portal,subscription,invoices}` REST
-//! endpoints and the `/webhooks/{provider}` receiver, dispatching to the
+//! Hosts the `/api/billing/{checkout,portal,resume,subscription,invoices,plans}`
+//! REST endpoints and the `/webhooks/{provider}` receiver, dispatching to the
 //! active [`pierre_core::billing::BillingProvider`] for vendor-specific
 //! work (hosted session creation, webhook signature verification, payload
 //! normalization). Subscription row mutations and tier flips happen here
@@ -21,10 +21,14 @@
 
 #![warn(missing_docs)]
 
-/// Billing endpoints + webhook dispatcher.
+/// The billing router, and the portal, resume, subscription and invoice endpoints.
 pub mod billing;
+mod checkout;
 mod entitlement;
+mod plans;
+mod region;
+mod webhook;
 
-pub use billing::{
-    billing_routes, dispatch_billing_event, plan_catalog, EventOutcome, PlanView, PlansResponse,
-};
+pub use billing::billing_routes;
+pub use plans::{PlanPrice, PlanView, PlansResponse};
+pub use webhook::{dispatch_billing_event, EventOutcome};

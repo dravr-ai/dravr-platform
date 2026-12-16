@@ -14,6 +14,8 @@ use std::sync::Arc;
 use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
+use pierre_config::admin_types::ConfigScope;
+use pierre_config::cohorts::{BILLING_WINDOW_END_KEY, FOUNDING_PERCENT_OFF_KEY};
 use pierre_core::models::{until_from_date, User, UserCohort, UserCohortGrant};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::athlete_home::athlete_home_routes;
@@ -22,6 +24,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use crate::common;
+use crate::helpers::billing_switch::configure_billing;
 
 async fn athlete(resources: &Arc<ServerContext>) -> User {
     let email = format!("cohort-{}@example.com", Uuid::new_v4());
@@ -75,6 +78,17 @@ async fn grant(
         .unwrap();
 }
 
+/// Set the launch window's last day, so no answer depends on today's date.
+async fn window_ends(resources: &Arc<ServerContext>, last_day: &str) {
+    configure_billing(
+        resources,
+        ConfigScope::Global,
+        BILLING_WINDOW_END_KEY,
+        json!(last_day),
+    )
+    .await;
+}
+
 /// The last day of a membership ending `days` from today in Montreal, and
 /// its stored end.
 fn ending_in(days: i64) -> (CivilDate, Timestamp) {
@@ -92,7 +106,7 @@ async fn an_account_in_no_cohort_reads_none() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         body,
-        json!({ "cohort": null, "until": null, "active": false })
+        json!({ "cohort": null, "until": null, "active": false, "founding_offer": false })
     );
 }
 
@@ -100,6 +114,7 @@ async fn an_account_in_no_cohort_reads_none() {
 async fn an_alpha_tester_reads_the_last_day_and_whether_it_holds() {
     let resources = common::create_test_server_resources().await.unwrap();
     let user = athlete(&resources).await;
+    window_ends(&resources, "2099-12-31").await;
     let (last_day, until_at) = ending_in(30);
     grant(&resources, &user, UserCohort::Alpha, Some(until_at)).await;
 
@@ -107,7 +122,12 @@ async fn an_alpha_tester_reads_the_last_day_and_whether_it_holds() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         body,
-        json!({ "cohort": "alpha", "until": last_day.to_string(), "active": true }),
+        json!({
+            "cohort": "alpha",
+            "until": last_day.to_string(),
+            "active": true,
+            "founding_offer": true
+        }),
         "the banner reads the day an admin typed, in Montreal"
     );
 
@@ -120,18 +140,58 @@ async fn an_alpha_tester_reads_the_last_day_and_whether_it_holds() {
         body["active"], false,
         "bug: an ended membership reads active: {body}"
     );
+    assert_eq!(
+        body["founding_offer"], true,
+        "bug: an ended alpha membership loses the founding offer: {body}"
+    );
+}
+
+#[tokio::test]
+async fn the_founding_offer_is_named_only_while_an_admin_keeps_it_on() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    window_ends(&resources, "2099-12-31").await;
+    let offered = athlete(&resources).await;
+    let refused = athlete(&resources).await;
+    let (_, until_at) = ending_in(30);
+    for user in [&offered, &refused] {
+        grant(&resources, user, UserCohort::Alpha, Some(until_at)).await;
+    }
+    let id = refused.id.to_string();
+    configure_billing(
+        &resources,
+        ConfigScope::User(&id),
+        FOUNDING_PERCENT_OFF_KEY,
+        json!(0),
+    )
+    .await;
+    let (_, body) = own_cohort(&resources, &refused).await;
+    assert_eq!(
+        body["founding_offer"], false,
+        "bug: an athlete set to 0% is promised the offer: {body}"
+    );
+    let (_, body) = own_cohort(&resources, &offered).await;
+    assert_eq!(body["founding_offer"], true, "{body}");
+
+    window_ends(&resources, "2020-01-31").await;
+    let (status, body) = own_cohort(&resources, &offered).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["founding_offer"], false,
+        "bug: the offer is promised after the launch window: {body}"
+    );
 }
 
 #[tokio::test]
 async fn an_alpha_tester_who_is_also_staff_reads_alpha() {
     let resources = common::create_test_server_resources().await.unwrap();
     let user = athlete(&resources).await;
+    window_ends(&resources, "2099-12-31").await;
     grant(&resources, &user, UserCohort::Staff, None).await;
     let (status, body) = own_cohort(&resources, &user).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         body,
-        json!({ "cohort": "staff", "until": null, "active": true })
+        json!({ "cohort": "staff", "until": null, "active": true, "founding_offer": false })
     );
 
     let (last_day, until_at) = ending_in(10);
@@ -139,7 +199,12 @@ async fn an_alpha_tester_who_is_also_staff_reads_alpha() {
     let (_, body) = own_cohort(&resources, &user).await;
     assert_eq!(
         body,
-        json!({ "cohort": "alpha", "until": last_day.to_string(), "active": true }),
+        json!({
+            "cohort": "alpha",
+            "until": last_day.to_string(),
+            "active": true,
+            "founding_offer": true
+        }),
         "bug: an account in both cohorts is not known as alpha"
     );
 }

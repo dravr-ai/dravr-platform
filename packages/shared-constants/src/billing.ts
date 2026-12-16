@@ -36,7 +36,7 @@ function ownKey(table: Readonly<Record<string, string>>, value: string): string 
 /**
  * The rows of a plan's comparison card whose value is a cap, each as the
  * corpus key naming it and the plan field holding it. Both plan pages print
- * these in this order, then the plan's included usage.
+ * these in this order.
  */
 export const PLAN_LIMIT_ROWS: ReadonlyArray<{
   labelKey: string;
@@ -48,17 +48,14 @@ export const PLAN_LIMIT_ROWS: ReadonlyArray<{
   { labelKey: 'plan.limits.toolCallsPerDay', field: 'daily_tool_calls' },
 ];
 
-/** The corpus key naming a plan's included-usage row. */
-export const PLAN_INCLUDED_USAGE_LABEL_KEY = 'plan.limits.includedUsage';
-
 /** The corpus key writing a plan's monthly price, `{{amount}}/mo` in English. */
 export const PLAN_PER_MONTH_KEY = 'plan.limits.perMonth';
 
 /** The corpus key a plan row reads when the plan sets no cap on it. */
 export const PLAN_UNLIMITED_KEY = 'shell.billingUnlimited';
 
-/** The corpus key an unlimited plan's included-usage row reads in place of a price. */
-export const PLAN_INCLUDED_CUSTOM_KEY = 'shell.billingIncludedCustom';
+/** The corpus key a plan sold by quote reads in place of a price. */
+export const PLAN_CUSTOM_PRICE_KEY = 'shell.billingIncludedCustom';
 
 /**
  * The corpus key labelling each quota counter `GET /api/users/me/quota`
@@ -124,6 +121,32 @@ export const PAYMENT_PROBLEM_STATUSES: ReadonlySet<string> = new Set([
 /** Whether a subscription in `status` needs the athlete to update their payment method. */
 export function hasPaymentProblem(status: string | null | undefined): boolean {
   return status != null && PAYMENT_PROBLEM_STATUSES.has(status);
+}
+
+/** Subscription statuses that have ended for good (`SubscriptionStatus::is_over` in pierre-core). */
+const OVER_STATUSES: ReadonlySet<string> = new Set(['canceled', 'incomplete_expired']);
+
+/**
+ * Whether a subscription in `status` still exists at the provider. The server
+ * refuses a second checkout beside one: it is changed, fixed or resumed instead.
+ */
+export function isLiveSubscription(status: string | null | undefined): boolean {
+  return status != null && !OVER_STATUSES.has(status);
+}
+
+/**
+ * The plans the customer portal switches between: `switchable_products` in
+ * pierre-core's `catalogue.json`, whose product keys are tier slugs.
+ */
+export const PORTAL_SWITCHABLE_TIERS: ReadonlySet<string> = new Set(['athlete_plus', 'athlete_pro']);
+
+/**
+ * Whether the portal can move a subscriber from plan `from` to plan `to`. An
+ * athlete plan and a coach seat never switch: the one ends, then the other is
+ * bought, so the checkout can apply what it owes a new coach.
+ */
+export function portalSwitches(from: string, to: string): boolean {
+  return PORTAL_SWITCHABLE_TIERS.has(from) && PORTAL_SWITCHABLE_TIERS.has(to);
 }
 
 /** What a billing label reads as when the payload carries no value for it. */

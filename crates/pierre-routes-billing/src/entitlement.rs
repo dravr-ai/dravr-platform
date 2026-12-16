@@ -15,18 +15,22 @@ use tracing::{error, info};
 use uuid::Uuid;
 
 /// Whether `user_id` may buy a plan: `billing_launch.open`, the account's own
-/// override first, then the system-wide value.
+/// override first, then the system-wide value. `None` is a visitor who is not
+/// signed in, who has only the system-wide one.
 ///
 /// Only a stored `true` opens it. With no configuration service, no such
 /// parameter or a value that is not a boolean, billing stays closed.
-async fn billing_open(config: Option<&dyn AdminConfigLookup>, user_id: Uuid) -> AppResult<bool> {
+pub(crate) async fn billing_open(
+    config: Option<&dyn AdminConfigLookup>,
+    user_id: Option<Uuid>,
+) -> AppResult<bool> {
     let Some(config) = config else {
         error!("admin configuration is unavailable; billing stays closed");
         return Ok(false);
     };
-    let user = user_id.to_string();
+    let user = user_id.map(|id| id.to_string());
     let scope = ConfigLookupScope {
-        user_id: Some(&user),
+        user_id: user.as_deref(),
         tenant_id: None,
     };
     match config.get_value(BILLING_OPEN_KEY, scope).await? {
@@ -46,7 +50,7 @@ pub(crate) async fn require_billing_open(
     config: Option<&dyn AdminConfigLookup>,
     user_id: Uuid,
 ) -> AppResult<()> {
-    if billing_open(config, user_id).await? {
+    if billing_open(config, Some(user_id)).await? {
         return Ok(());
     }
     let mut refusal = AppError::new(

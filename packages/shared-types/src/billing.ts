@@ -12,8 +12,20 @@ export type PlanTier =
   | 'professional'
   | 'enterprise';
 
-/** A tier a checkout can move the athlete to. */
-export type PaidPlanTier = Exclude<PlanTier, 'starter'>;
+/** A tier a checkout sells: Starter is free, and Enterprise is sold by quote. */
+export type PaidPlanTier = Exclude<PlanTier, 'starter' | 'enterprise'>;
+
+/** How often a plan bills. */
+export type BillingInterval = 'month' | 'year';
+
+/** An amount per lowercase ISO-4217 currency, in the currency's smallest unit, before tax. */
+export type BillingAmounts = Record<string, number>;
+
+/** What a plan costs each time it bills. */
+export interface PlanPrice {
+  interval: BillingInterval;
+  amounts: BillingAmounts;
+}
 
 /** `GET /api/billing/subscription`: the caller's own subscription row. */
 export interface SubscriptionView {
@@ -77,7 +89,7 @@ export interface MyQuotaResponse {
   counters: QuotaCounter[];
 }
 
-/** One plan in the comparison catalogue, derived server-side from the caps it enforces. */
+/** One plan in the comparison catalogue: its price list, and the caps and allowances the server enforces. */
 export interface PlanView {
   tier: string;
   label: string;
@@ -87,21 +99,44 @@ export interface PlanView {
   daily_tokens: number;
   max_active_agents: number;
   daily_tool_calls: number;
-  /** Monthly USD included before metered overage; `null` for a tier without overage. */
-  included_usd: number | null;
+  /** One entry per interval it is sold by; empty for a plan that is free or sold by quote. */
+  prices: PlanPrice[];
+  /** Replies a month; for the coach's plan, the pool its athletes share. `null` without a limit. */
+  monthly_replies: number | null;
+  /** The replies it carries instead until `launch_ends_on`; `null` when the launch gives it none. */
+  launch_monthly_replies: number | null;
+  /** What one reply past the allowance costs; `null` for a plan that sells none. */
+  extra_reply: BillingAmounts | null;
+  /** Athletes a coach has before each further one is billed; `null` for a plan that bills none. */
+  included_athletes: number | null;
+  /** What each athlete above the included ones costs a month. */
+  extra_athlete: BillingAmounts | null;
 }
 
-/** `GET /api/billing/plans`: Starter → Professional → Enterprise. */
+/** `GET /api/billing/plans`: every tier, from Starter to Enterprise. */
 export interface PlansResponse {
+  /** Whether the caller may buy a plan now. While it is false a checkout is refused. */
+  open: boolean;
   plans: PlanView[];
+  /** The currency to show this visitor first, and the one billed when a checkout names none. */
+  currency: string;
+  /** Every currency the amounts are given in. */
+  currencies: string[];
+  /** The launch's last day (`YYYY-MM-DD`, Montreal); `null` once it is over. */
+  launch_ends_on: string | null;
 }
 
 /**
  * `POST /api/billing/checkout` body. The user and tenant come from the bearer
- * token, never from the body: it carries only the plan and the redirect targets.
+ * token, never from the body: it carries only the plan, how it is billed and the
+ * redirect targets.
  */
 export interface CheckoutRequest {
   tier: PaidPlanTier;
+  /** Monthly when left out. */
+  interval?: BillingInterval;
+  /** The currency the plans were shown in when left out. */
+  currency?: string;
   success_url: string;
   cancel_url: string;
 }
@@ -119,4 +154,9 @@ export interface PortalRequest {
 /** Where the provider's customer portal lives. */
 export interface PortalResponse {
   portal_url: string;
+}
+
+/** `POST /api/billing/resume`: the paused plan's status at the provider. Its tier returns a moment later. */
+export interface ResumeResponse {
+  status: string;
 }

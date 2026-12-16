@@ -23,6 +23,9 @@ use axum::http::StatusCode;
 use axum::Router;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_config::admin_types::ConfigScope;
+use pierre_config::cohorts::{
+    BILLING_WINDOW_END_KEY, FOUNDING_MONTHS_KEY, FOUNDING_PERCENT_OFF_KEY,
+};
 use pierre_core::billing::dummy::DUMMY_PROVIDER_NAME;
 use pierre_core::models::{
     Subscription, SubscriptionStatus, Tenant, TenantId, User, UserCohort, UserCohortGrant, UserTier,
@@ -36,7 +39,7 @@ use common::{
     generate_test_token,
 };
 use helpers::axum_test::{AxumTestRequest, AxumTestResponse};
-use helpers::billing_switch::set_billing_open;
+use helpers::billing_switch::{configure_billing, set_billing_open};
 
 /// One user who owns one tenant, the billing router over the shared resources,
 /// and a bearer token whose `active_tenant_id` claim names that tenant.
@@ -177,6 +180,26 @@ impl Fixture {
         customer_id
     }
 
+    /// End the seeded subscription, a minute later by the provider's clock.
+    async fn end_subscription(&self) {
+        let repos = &self.resources.common.repos;
+        let mut row = repos
+            .subscriptions
+            .get_subscription_by_user(self.user_id)
+            .await
+            .unwrap()
+            .unwrap();
+        row.status = SubscriptionStatus::Canceled;
+        row.canceled_at = Some(Timestamp::now());
+        row.last_event_at = Some(Timestamp::now() + Elapsed::minutes(1));
+        repos
+            .subscriptions
+            .upsert_subscription(&row)
+            .await
+            .unwrap()
+            .expect("the cancel is applied");
+    }
+
     /// Put the fixture user in `cohort`, ending at `until_at`.
     async fn join_cohort(&self, cohort: UserCohort, until_at: Option<Timestamp>) {
         self.resources
@@ -195,9 +218,30 @@ impl Fixture {
             .unwrap();
     }
 
-    /// The checkout URL the dummy provider answers for the fixture user.
-    async fn checkout_url(&self) -> String {
-        let resp = self.checkout_as(&self.bearer).await;
+    /// Make the user an alpha tester whose membership has ended, in a launch
+    /// window that has not: the offer is what follows the membership.
+    async fn join_alpha_during_the_launch(&self) {
+        self.join_cohort(UserCohort::Alpha, Some(Timestamp::now() - Elapsed::days(1)))
+            .await;
+        configure_billing(
+            &self.resources,
+            ConfigScope::Global,
+            BILLING_WINDOW_END_KEY,
+            json!("2099-12-31"),
+        )
+        .await;
+    }
+
+    /// The checkout URL the dummy provider answers for the fixture user
+    /// buying `tier`.
+    async fn checkout_url(&self, tier: &str) -> String {
+        let mut body = checkout_body();
+        body["tier"] = json!(tier);
+        let resp = AxumTestRequest::post("/api/billing/checkout")
+            .header("Authorization", &self.bearer)
+            .json(&body)
+            .send(self.router())
+            .await;
         assert_eq!(resp.status_code(), StatusCode::OK);
         let body: Value = resp.json();
         body["checkout_url"]
@@ -463,32 +507,163 @@ async fn a_tenants_row_does_not_open_billing() {
 }
 
 #[tokio::test]
-async fn an_alpha_tester_checks_out_with_the_founding_offer() {
+async fn an_alpha_tester_gets_the_founding_offer_on_an_athlete_plan_only() {
     let fx = Fixture::new().await;
-    // Past the alpha window: the offer is what follows it.
-    fx.join_cohort(UserCohort::Alpha, Some(Timestamp::now() - Elapsed::days(1)))
-        .await;
-    let url = fx.checkout_url().await;
+    fx.join_alpha_during_the_launch().await;
+    for tier in ["athlete_plus", "athlete_pro"] {
+        let url = fx.checkout_url(tier).await;
+        assert!(
+            url.contains("promotion=founding_athlete&percent_off=50&months=12"),
+            "bug: an alpha tester's {tier} checkout carried no founding offer: {url}"
+        );
+        assert!(
+            !url.contains("trial_days="),
+            "bug: an athlete's plan starts with a trial: {url}"
+        );
+    }
+    let url = fx.checkout_url("professional").await;
     assert!(
-        url.contains("promotion=founding50"),
-        "bug: an alpha tester's checkout carried no founding offer: {url}"
+        !url.contains("promotion=") && !url.contains("trial_days="),
+        "bug: an alpha athlete got an offer on the coach's plan: {url}"
+    );
+}
+
+/// What an admin sets applies to the next checkout, and one account's own
+/// value wins over everyone's.
+#[tokio::test]
+async fn the_founding_offer_is_what_an_admin_set() {
+    let fx = Fixture::new().await;
+    fx.join_alpha_during_the_launch().await;
+    let set = async |scope: ConfigScope<'_>, key: &str, value: u32| {
+        configure_billing(&fx.resources, scope, key, json!(value)).await;
+    };
+
+    set(ConfigScope::Global, FOUNDING_PERCENT_OFF_KEY, 30).await;
+    set(ConfigScope::Global, FOUNDING_MONTHS_KEY, 6).await;
+    let url = fx.checkout_url("athlete_plus").await;
+    assert!(
+        url.contains("percent_off=30&months=6"),
+        "bug: the checkout ignores the discount an admin set: {url}"
+    );
+
+    let user = fx.user_id.to_string();
+    set(ConfigScope::User(&user), FOUNDING_PERCENT_OFF_KEY, 100).await;
+    let url = fx.checkout_url("athlete_plus").await;
+    assert!(
+        url.contains("percent_off=100&months=6"),
+        "bug: one account's waived price is not read: {url}"
+    );
+
+    set(ConfigScope::User(&user), FOUNDING_PERCENT_OFF_KEY, 0).await;
+    let url = fx.checkout_url("athlete_plus").await;
+    assert!(
+        !url.contains("promotion="),
+        "bug: an offer set to 0% is still applied: {url}"
     );
 }
 
 #[tokio::test]
-async fn a_buyer_outside_the_alpha_cohort_pays_full_price() {
+async fn the_founding_offer_ends_with_the_launch_window() {
     let fx = Fixture::new().await;
-    assert!(
-        !fx.checkout_url().await.contains("promotion="),
-        "bug: a buyer in no cohort got an offer"
-    );
-    // Staff are uncapped, not alpha testers: no founding offer.
-    fx.join_cohort(UserCohort::Staff, None).await;
-    let url = fx.checkout_url().await;
+    fx.join_alpha_during_the_launch().await;
+    configure_billing(
+        &fx.resources,
+        ConfigScope::Global,
+        BILLING_WINDOW_END_KEY,
+        json!("2020-01-31"),
+    )
+    .await;
+    let url = fx.checkout_url("athlete_plus").await;
     assert!(
         !url.contains("promotion="),
-        "bug: a staff account got the alpha founding offer: {url}"
+        "bug: the founding offer outlives the launch window: {url}"
     );
+}
+
+#[tokio::test]
+async fn a_founding_coach_gets_their_price_and_a_sixty_day_trial_on_the_coach_plan_only() {
+    let fx = Fixture::new().await;
+    fx.join_cohort(UserCohort::FoundingCoach, None).await;
+    let url = fx.checkout_url("professional").await;
+    assert!(
+        url.contains("promotion=foundingcoach") && url.contains("trial_days=60"),
+        "bug: a founding coach's checkout lacks their price or their trial: {url}"
+    );
+    let url = fx.checkout_url("athlete_plus").await;
+    assert!(
+        !url.contains("promotion=") && !url.contains("trial_days="),
+        "bug: a founding coach got an offer on an athlete's plan: {url}"
+    );
+}
+
+#[tokio::test]
+async fn a_founding_coach_is_given_the_trial_once() {
+    let fx = Fixture::new().await;
+    fx.join_cohort(UserCohort::FoundingCoach, None).await;
+    fx.seed_subscription().await;
+    fx.end_subscription().await;
+    let url = fx.checkout_url("professional").await;
+    assert!(
+        !url.contains("trial_days="),
+        "bug: a coach who had the plan before starts another trial: {url}"
+    );
+    assert!(
+        url.contains("promotion=foundingcoach"),
+        "bug: a returning founding coach lost their price: {url}"
+    );
+}
+
+/// The row holds the latest plan only, and that one came with no trial.
+#[tokio::test]
+async fn a_founding_coach_who_tried_the_plan_gets_no_trial_after_an_athletes_plan() {
+    let fx = Fixture::new().await;
+    fx.join_cohort(UserCohort::FoundingCoach, None).await;
+    fx.seed_subscription().await;
+    let repos = &fx.resources.common.repos;
+    let mut row = repos
+        .subscriptions
+        .get_subscription_by_user(fx.user_id)
+        .await
+        .unwrap()
+        .unwrap();
+    row.plan_tier = UserTier::AthletePlus;
+    row.trial_end = Some(Timestamp::now() - Elapsed::days(90));
+    repos
+        .subscriptions
+        .upsert_subscription(&row)
+        .await
+        .unwrap()
+        .expect("the write is applied");
+    fx.end_subscription().await;
+    let url = fx.checkout_url("professional").await;
+    assert!(
+        !url.contains("trial_days="),
+        "bug: a coach who had the trial before starts another: {url}"
+    );
+}
+
+#[tokio::test]
+async fn a_buyer_outside_the_offers_cohorts_pays_full_price() {
+    let fx = Fixture::new().await;
+    // Staff are uncapped, not testers, and a founding coach taken out of the
+    // cohort is no longer one.
+    let ended = Some(Timestamp::now() - Elapsed::days(1));
+    for cohort in [
+        None,
+        Some((UserCohort::Staff, None)),
+        Some((UserCohort::FoundingCoach, ended)),
+    ] {
+        if let Some((cohort, until_at)) = cohort {
+            fx.join_cohort(cohort, until_at).await;
+        }
+        for tier in ["athlete_plus", "professional"] {
+            let url = fx.checkout_url(tier).await;
+            assert!(
+                !url.contains("promotion=") && !url.contains("trial_days="),
+                "bug: a {tier} buyer in {cohort:?} got an offer: {url}"
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -580,23 +755,7 @@ async fn checkout_is_refused_while_the_user_has_a_live_subscription() {
 async fn checkout_after_a_canceled_subscription_reuses_its_customer() {
     let fx = Fixture::new().await;
     let customer_id = fx.seed_subscription().await;
-    // End the seeded subscription, a minute later by the provider's clock.
-    let repos = &fx.resources.common.repos;
-    let mut row = repos
-        .subscriptions
-        .get_subscription_by_user(fx.user_id)
-        .await
-        .unwrap()
-        .unwrap();
-    row.status = SubscriptionStatus::Canceled;
-    row.canceled_at = Some(Timestamp::now());
-    row.last_event_at = Some(Timestamp::now() + Elapsed::minutes(1));
-    repos
-        .subscriptions
-        .upsert_subscription(&row)
-        .await
-        .unwrap()
-        .expect("the cancel is applied");
+    fx.end_subscription().await;
 
     let resp = AxumTestRequest::post("/api/billing/checkout")
         .header("Authorization", &fx.bearer)

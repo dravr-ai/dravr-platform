@@ -1,0 +1,86 @@
+{
+  "api_version": "2025-03-31.basil",
+  "currency": "usd",
+  "currency_options": ["cad", "eur"],
+  "tax_behavior": "exclusive",
+  "products": [
+    {
+      "key": "athlete_plus",
+      "name": "Dravr Plus",
+      "prices": [
+        { "lookup_key": "athlete_plus_monthly", "interval": "month", "usage_type": "licensed", "amounts": { "usd": 999, "cad": 1399, "eur": 999 } },
+        { "lookup_key": "athlete_plus_annual", "interval": "year", "usage_type": "licensed", "amounts": { "usd": 7999, "cad": 10999, "eur": 7999 } }
+      ]
+    },
+    {
+      "key": "athlete_pro",
+      "name": "Dravr Pro",
+      "prices": [
+        { "lookup_key": "athlete_pro_monthly", "interval": "month", "usage_type": "licensed", "amounts": { "usd": 2499, "cad": 3499, "eur": 2499 } },
+        { "lookup_key": "athlete_pro_annual", "interval": "year", "usage_type": "licensed", "amounts": { "usd": 19999, "cad": 27499, "eur": 19999 } }
+      ]
+    },
+    {
+      "key": "coach_seat",
+      "name": "Dravr Coach seat",
+      "prices": [
+        { "lookup_key": "coach_seat_monthly", "interval": "month", "usage_type": "licensed", "amounts": { "usd": 7900, "cad": 10900, "eur": 7900 } }
+      ]
+    },
+    {
+      "key": "coach_extra_athlete",
+      "name": "Dravr Extra athlete",
+      "unit_label": "athlete",
+      "prices": [
+        { "lookup_key": "coach_extra_athlete_monthly", "interval": "month", "usage_type": "licensed", "amounts": { "usd": 500, "cad": 700, "eur": 500 } }
+      ]
+    },
+    {
+      "key": "extra_replies",
+      "name": "Dravr Extra replies",
+      "unit_label": "reply",
+      "prices": [
+        { "lookup_key": "reply_overage_plus", "interval": "month", "usage_type": "metered", "amounts": { "usd": 30, "cad": 42, "eur": 30 } },
+        { "lookup_key": "reply_overage", "interval": "month", "usage_type": "metered", "amounts": { "usd": 20, "cad": 28, "eur": 20 } }
+      ]
+    }
+  ],
+  "meter": {
+    "event_name": "reply_overage",
+    "display_name": "Extra replies",
+    "default_aggregation": { "formula": "sum" },
+    "customer_mapping": { "type": "by_id", "event_payload_key": "stripe_customer_id" },
+    "value_settings": { "event_payload_key": "value" }
+  },
+  "offers": [
+    {
+      "code": "FOUNDINGCOACH",
+      "name": "Founding coach price",
+      "amounts_off": { "usd": 4000, "cad": 5500, "eur": 4000 },
+      "duration_in_months": 14,
+      "max_redemptions": 20,
+      "products": ["coach_seat"]
+    }
+  ],
+  "portal": {
+    "features": {
+      "customer_update": { "enabled": false },
+      "invoice_history": { "enabled": true },
+      "payment_method_update": { "enabled": true },
+      "subscription_cancel": { "enabled": true, "mode": "at_period_end", "proration_behavior": "none" },
+      "subscription_update": { "enabled": true, "default_allowed_updates": ["price"], "proration_behavior": "always_invoice" }
+    },
+    "switchable_products": ["athlete_plus", "athlete_pro"]
+  },
+  "webhook": {
+    "url": "https://app.dravr.ai/webhooks/stripe",
+    "enabled_events": [
+      "customer.subscription.created",
+      "customer.subscription.updated",
+      "customer.subscription.deleted",
+      "customer.subscription.paused",
+      "customer.subscription.resumed",
+      "invoice.payment_failed"
+    ]
+  }
+}

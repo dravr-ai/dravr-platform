@@ -475,11 +475,13 @@ export const ENDPOINTS = {
     CHECKOUT: '/api/billing/checkout',
     /** Open the provider's customer portal on the caller's own subscription (POST) */
     PORTAL: '/api/billing/portal',
+    /** Start the caller's paused plan again, once the portal holds a card (POST) */
+    RESUME: '/api/billing/resume',
     /** The caller's subscription row; 404 when there is none */
     SUBSCRIPTION: '/api/billing/subscription',
     /** The caller's invoices, newest first */
     INVOICES: '/api/billing/invoices',
-    /** The plan comparison catalogue, derived from the caps the server enforces */
+    /** Every plan, with what it costs and includes; needs no session */
     PLANS: '/api/billing/plans',
     /** The effective tier and every quota counter the chat write path checks */
     MY_QUOTA: '/api/users/me/quota',

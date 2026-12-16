@@ -16,30 +16,41 @@
 //! [`dummy::DummyProvider`] used in tests and local development.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::billing::prices::{BillingInterval, PriceBook};
 use crate::errors::AppResult;
+use crate::models::{PercentDiscount, UserTier};
 
 pub mod dummy;
+/// What is sold, at which price, under which lookup key.
+pub mod prices;
 #[cfg(feature = "billing-stripe")]
 pub mod stripe;
+#[cfg(feature = "billing-stripe")]
+mod stripe_prices;
 
 /// Inputs for [`BillingProvider::start_checkout`].
 ///
 /// Assembled by the `/api/billing/checkout` route from the authenticated
-/// caller (`user_id`, `tenant_id`) and the wire body (`tier`, redirect
-/// URLs) — it is never deserialized from a request, so a client cannot
-/// name the identity a checkout is for. Every field is provider-agnostic
-/// and the impl is responsible for translating to its own
-/// checkout-session creation API.
+/// caller (`user_id`, `tenant_id`, email, language, offer) and the wire body
+/// (plan, interval, currency, redirect URLs) — it is never deserialized from
+/// a request, so a client cannot name the identity a checkout is for or pick
+/// its own offer. Every field is provider-agnostic and the impl is
+/// responsible for translating to its own checkout-session creation API.
 #[derive(Debug, Clone, Serialize)]
 pub struct CheckoutRequest {
-    /// Plan tier the user is upgrading to (`starter` / `professional` /
-    /// `enterprise`). The provider maps this to its own SKU / price id.
-    pub tier: String,
+    /// Plan the user is buying. The provider maps it, with `interval`, to
+    /// its own price.
+    pub tier: UserTier,
+    /// How often the plan bills.
+    pub interval: BillingInterval,
+    /// Currency to bill in, as the [`PriceBook`] spells it.
+    pub currency: String,
     /// Tenant the subscription will attach to — the caller's active tenant.
     pub tenant_id: String,
     /// User initiating the upgrade (entitled to portal access on success)
@@ -53,9 +64,19 @@ pub struct CheckoutRequest {
     /// `subscriptions` row for this provider. Passing it keeps one provider
     /// customer per user instead of a new one on every checkout.
     pub provider_customer_id: Option<String>,
+    /// The subscription the user had before and no longer pays for, so a new
+    /// purchase is never taken for a repeat of the one that bought it.
+    pub ended_subscription_id: Option<String>,
+    /// The account's email, for a buyer the provider has no customer for yet.
+    pub customer_email: Option<String>,
+    /// Language of the hosted pages (`en`, `fr`, …).
+    pub locale: String,
+    /// Days the plan runs before its first invoice. Such a trial asks for no
+    /// card, and the provider pauses the subscription when it ends without
+    /// one ([`BillingProvider::resume`] starts it again).
+    pub trial_days: Option<u32>,
     /// The offer the checkout applies on the buyer's behalf, decided by the
-    /// platform from the buyer's own account, never typed by them. The
-    /// provider maps it to its own promotion id.
+    /// platform from the buyer's own account, never typed by them.
     pub promotion: Option<CheckoutPromotion>,
 }
 
@@ -63,9 +84,12 @@ pub struct CheckoutRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CheckoutPromotion {
-    /// The founding offer for alpha testers (carnet#2026): half off, ended by
-    /// the expiry set on the offer at the provider, not by the platform.
-    Founding50,
+    /// The founding offer for alpha testers (carnet#2026), at the discount an
+    /// admin set.
+    FoundingAthlete(PercentDiscount),
+    /// The founding price of the coach's plan, for the first coaches. The
+    /// provider holds its amount and its end.
+    FoundingCoach,
 }
 
 impl CheckoutPromotion {
@@ -73,7 +97,8 @@ impl CheckoutPromotion {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Founding50 => "founding50",
+            Self::FoundingAthlete(_) => "founding_athlete",
+            Self::FoundingCoach => "foundingcoach",
         }
     }
 }
@@ -106,12 +131,34 @@ pub struct PortalResponse {
     pub portal_url: String,
 }
 
+/// A subscription that can still bill its customer for a plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LivePlan {
+    /// Provider-side subscription identifier.
+    pub provider_subscription_id: String,
+    /// Its lifecycle status, as the provider spells it.
+    pub status: String,
+}
+
+/// Output of [`BillingProvider::resume`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ResumeResponse {
+    /// The subscription's status now. `paused` still when the customer has
+    /// nothing on file to charge, `past_due` (rarely `paused`) when the charge
+    /// was refused: both are fixed in the portal. The tier comes back with the
+    /// provider's webhook, never with this answer.
+    pub status: String,
+}
+
 /// Inputs for [`BillingProvider::set_extra_athletes`].
 ///
 /// Assembled by the platform from the group owner's own `subscriptions` row
 /// and the count of groups they hold, never from a request body.
 #[derive(Debug, Clone, Serialize)]
 pub struct ExtraAthletesRequest {
+    /// Provider-side customer the subscription belongs to
+    /// (`subscriptions.provider_customer_id`).
+    pub provider_customer_id: String,
     /// Provider-side subscription the per-athlete charge is added to
     /// (`subscriptions.provider_subscription_id`).
     pub provider_subscription_id: String,
@@ -143,6 +190,8 @@ pub enum BillingEvent {
     SubscriptionCanceled {
         /// Provider-side subscription identifier whose row to mark canceled.
         provider_subscription_id: String,
+        /// User whose subscription it was (from event metadata).
+        user_id: String,
         /// Optional cancellation timestamp; defaults to now if `None`.
         canceled_at: Option<Timestamp>,
     },
@@ -170,8 +219,13 @@ pub struct SubscriptionEventPayload {
     pub tenant_id: String,
     /// User who initiated the upgrade (from event metadata).
     pub user_id: String,
-    /// Plan tier — `starter` / `professional` / `enterprise`.
-    pub plan_tier: String,
+    /// Plan the subscription bills now, read from its prices. `None` when no
+    /// line bills a price the catalogue knows, such as a subscriber still on
+    /// a price the catalogue has since replaced.
+    pub billed_tier: Option<UserTier>,
+    /// Plan named when the subscription was bought (from event metadata). A
+    /// plan changed since in the portal still names the first one here.
+    pub purchased_tier: Option<UserTier>,
     /// Lifecycle status string — must match
     /// [`crate::models::SubscriptionStatus::from_str`].
     pub status: String,
@@ -257,6 +311,22 @@ pub trait BillingProvider: Send + Sync {
     /// `/webhooks/{name}` and as the value persisted on
     /// `subscriptions.provider`. Must be lowercase ASCII.
     fn name(&self) -> &'static str;
+
+    /// What is sold, with the amounts the provider bills.
+    ///
+    /// A provider that keeps its own price list reads it again from time to
+    /// time, so a price changed there reaches a running server.
+    async fn prices(&self) -> AppResult<Arc<PriceBook>>;
+
+    /// The customer's subscriptions that can still bill a plan, read at the
+    /// provider. More than one is a customer billed twice. A subscription
+    /// that only carries extras is not a plan and is left out.
+    async fn live_plans(&self, provider_customer_id: &str) -> AppResult<Vec<LivePlan>>;
+
+    /// Start a subscription again that was paused because its trial ended
+    /// with no card, and charge the period that starts now. One that is not
+    /// paused, or whose customer has no card yet, is left as it is.
+    async fn resume(&self, provider_subscription_id: &str) -> AppResult<ResumeResponse>;
 
     /// Create a hosted-checkout session and return its URL.
     async fn start_checkout(&self, req: &CheckoutRequest) -> AppResult<CheckoutResponse>;

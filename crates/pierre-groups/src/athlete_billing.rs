@@ -176,11 +176,16 @@ impl AthleteBilling {
     /// charge sends zero, which clears an add-on a previous plan left behind,
     /// and so does an athlete's own subscription, whatever the tenant's plan.
     ///
+    /// The owner's billing is locked from the count to the charge, so of two
+    /// group changes at once the later count is the one billed. The caller
+    /// must not hold that lock.
+    ///
     /// # Errors
     ///
     /// Returns a database error, or the billing provider's error when it
     /// refuses the charge.
     pub async fn sync(&self, owner_id: Uuid, tenant_id: TenantId) -> AppResult<AthleteCharge> {
+        let _guard = self.subscriptions.lock_billing(owner_id).await?;
         let plan = self.tenants.get_by_id(tenant_id).await?.plan;
         let held = self.active_groups(owner_id, tenant_id).await?;
         let above_allowance = tier_strategy_for(&plan)
@@ -196,14 +201,17 @@ impl AthleteBilling {
         } else {
             0
         };
-        let Some(provider_subscription_id) =
-            live.and_then(|subscription| subscription.provider_subscription_id)
-        else {
+        let charged = live.and_then(|subscription| {
+            let id = subscription.provider_subscription_id?;
+            Some((subscription.provider_customer_id, id))
+        });
+        let Some((provider_customer_id, provider_subscription_id)) = charged else {
             return Ok(AthleteCharge::Unbilled { quantity });
         };
 
         self.provider
             .set_extra_athletes(&ExtraAthletesRequest {
+                provider_customer_id,
                 provider_subscription_id: provider_subscription_id.clone(),
                 quantity,
             })

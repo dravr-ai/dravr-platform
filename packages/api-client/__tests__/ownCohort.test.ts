@@ -15,20 +15,22 @@ function stubAxios(data: unknown) {
 
 describe('own cohort read', () => {
   it('reads an alpha membership from /api/me/cohort', async () => {
-    const body = { cohort: 'alpha', until: '2027-01-31', active: true };
+    const body = { cohort: 'alpha', until: '2027-01-31', active: true, founding_offer: true };
     const { get, api } = stubAxios(body);
     await expect(api.getOwnCohort()).resolves.toEqual(body);
     expect(get).toHaveBeenCalledWith('/api/me/cohort');
   });
 
   it('reads an account in no cohort', async () => {
-    const body = { cohort: null, until: null, active: false };
+    const body = { cohort: null, until: null, active: false, founding_offer: false };
     const { api } = stubAxios(body);
     await expect(api.getOwnCohort()).resolves.toEqual(body);
   });
 
   it('rejects a body the server never sends', async () => {
-    const { api } = stubAxios({ cohort: 'alpha', until: 'soon', active: true });
+    const { api } = stubAxios({ cohort: 'alpha', until: 'soon', active: true, founding_offer: true });
     await expect(api.getOwnCohort()).rejects.toThrow();
+    const { api: unsaid } = stubAxios({ cohort: 'alpha', until: '2027-01-31', active: true });
+    await expect(unsaid.getOwnCohort()).rejects.toThrow();
   });
 });

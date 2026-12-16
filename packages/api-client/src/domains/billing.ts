@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Billing domain API — subscription, invoices, plans, quota snapshot, hosted checkout and portal
-// ABOUTME: All six routes are auth-bound; the user and tenant come from the bearer token, never from a body
+// ABOUTME: Billing domain API — subscription, invoices, plans, quota snapshot, hosted checkout and portal, resume
+// ABOUTME: Every route but the plans is auth-bound; the user and tenant come from the bearer token, never from a body
 
 import type { AxiosInstance } from 'axios';
 import type {
@@ -13,6 +13,7 @@ import type {
   PlansResponse,
   PortalRequest,
   PortalResponse,
+  ResumeResponse,
   SubscriptionView,
 } from '@pierre/shared-types';
 import { ENDPOINTS } from '../core/endpoints';
@@ -25,6 +26,7 @@ export type {
   PlansResponse,
   PortalRequest,
   PortalResponse,
+  ResumeResponse,
   SubscriptionView,
 };
 
@@ -34,8 +36,9 @@ export type {
 export function createBillingApi(axios: AxiosInstance) {
   return {
     /**
-     * Start a hosted checkout. The body carries only the plan and where the
-     * provider sends the athlete back; the client supplies its own targets.
+     * Start a hosted checkout. The body carries only the plan, how it is
+     * billed and where the provider sends the athlete back; the client
+     * supplies its own targets.
      */
     async startCheckout(request: CheckoutRequest): Promise<CheckoutResponse> {
       const response = await axios.post<CheckoutResponse>(ENDPOINTS.BILLING.CHECKOUT, request);
@@ -45,6 +48,12 @@ export function createBillingApi(axios: AxiosInstance) {
     /** Open the provider's customer portal on the caller's own subscription row. */
     async openPortal(request: PortalRequest): Promise<PortalResponse> {
       const response = await axios.post<PortalResponse>(ENDPOINTS.BILLING.PORTAL, request);
+      return response.data;
+    },
+
+    /** Start the caller's paused plan again; they add a card in the portal first. */
+    async resumePlan(): Promise<ResumeResponse> {
+      const response = await axios.post<ResumeResponse>(ENDPOINTS.BILLING.RESUME);
       return response.data;
     },
 

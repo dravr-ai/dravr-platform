@@ -1,4 +1,4 @@
-// ABOUTME: Opens or closes billing (`billing_launch.open`) as `pierre-cli config set` does, system-wide or for one account
+// ABOUTME: Sets what billing reads in admin configuration as `pierre-cli config set` does, system-wide or for one account
 // ABOUTME: Billing is closed on a fresh server, so every suite that checks out flips it first
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -15,7 +15,7 @@ use pierre_config::admin_types::{ConfigScope, UpdateConfigRequest};
 use pierre_config::cohorts::BILLING_OPEN_KEY;
 use pierre_mcp_server::config::admin::service::UpdateConfigContext;
 use pierre_mcp_server::mcp::resources::ServerContext;
-use serde_json::json;
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::common::create_test_user_with_email;
@@ -26,7 +26,17 @@ pub(crate) async fn set_billing_open(
     scope: ConfigScope<'_>,
     open: bool,
 ) {
-    let email = format!("billing-switch-{}@example.com", Uuid::new_v4());
+    configure_billing(resources, scope, BILLING_OPEN_KEY, json!(open)).await;
+}
+
+/// Set `key` to `value` at `scope`, written by a fresh admin.
+pub(crate) async fn configure_billing(
+    resources: &Arc<ServerContext>,
+    scope: ConfigScope<'_>,
+    key: &str,
+    value: Value,
+) {
+    let email = format!("billing-config-{}@example.com", Uuid::new_v4());
     let (admin_id, _) = create_test_user_with_email(&resources.agent.database, &email)
         .await
         .unwrap();
@@ -37,8 +47,8 @@ pub(crate) async fn set_billing_open(
         .expect("the server has its admin configuration")
         .update_config(
             &UpdateConfigRequest {
-                parameters: iter::once((BILLING_OPEN_KEY.to_owned(), json!(open))).collect(),
-                reason: Some("billing switch test".to_owned()),
+                parameters: iter::once((key.to_owned(), value)).collect(),
+                reason: Some("billing test".to_owned()),
             },
             UpdateConfigContext {
                 admin_user_id: &admin_id.to_string(),
@@ -52,7 +62,7 @@ pub(crate) async fn set_billing_open(
         .unwrap();
     assert!(
         response.success && response.validation_errors.is_empty(),
-        "the billing switch was refused: {:?}",
+        "{key} was refused: {:?}",
         response.validation_errors
     );
 }

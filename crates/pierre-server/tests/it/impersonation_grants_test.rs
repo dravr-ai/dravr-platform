@@ -296,6 +296,7 @@ async fn a_support_session_opens_no_billing_session() {
             "start a billing checkout",
         ),
         ("/api/billing/portal", &portal, "open the billing portal"),
+        ("/api/billing/resume", &json!({}), "resume a paused plan"),
     ] {
         let response = AxumTestRequest::post(path)
             .header("authorization", &a.support)
@@ -312,14 +313,16 @@ async fn a_support_session_opens_no_billing_session() {
         .send(routes())
         .await;
     assert_served(&response, StatusCode::OK);
-    // No subscription yet: the athlete's own portal request is answered past
-    // the refusal, by the lookup it needs.
-    let response = AxumTestRequest::post("/api/billing/portal")
-        .header("authorization", &a.session)
-        .json(&portal)
-        .send(routes())
-        .await;
-    assert_served(&response, StatusCode::NOT_FOUND);
+    // No subscription yet: the athlete's own portal and resume requests are
+    // answered past the refusal, by the lookup they need.
+    for path in ["/api/billing/portal", "/api/billing/resume"] {
+        let response = AxumTestRequest::post(path)
+            .header("authorization", &a.session)
+            .json(&portal)
+            .send(routes())
+            .await;
+        assert_served(&response, StatusCode::NOT_FOUND);
+    }
 }
 
 #[tokio::test]

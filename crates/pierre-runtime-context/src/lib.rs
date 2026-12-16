@@ -223,7 +223,7 @@ pub trait A2ACtx: Send + Sync + 'static {
 
 /// Slice of runtime state the billing route layer needs.
 ///
-/// Covers `/api/billing/{checkout,portal,subscription,invoices}` and the
+/// Covers `/api/billing/{checkout,portal,resume,subscription,invoices,plans}` and the
 /// `/webhooks/{provider}` receiver: the active `BillingProvider` trait
 /// object (for hosted-session creation, invoice listing, webhook
 /// signature verification + payload normalization), the repository

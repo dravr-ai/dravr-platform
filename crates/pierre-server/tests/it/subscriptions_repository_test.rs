@@ -109,6 +109,7 @@ async fn upsert_subscription_updates_existing_row_on_status_change() {
     repos.subscriptions.upsert_subscription(&sub).await.unwrap();
 
     sub.status = SubscriptionStatus::PastDue;
+    sub.tenant_id = TenantId::generate();
     sub.updated_at = Timestamp::parse_from_rfc3339("2026-04-15T12:00:00Z").unwrap();
     let updated = repos
         .subscriptions
@@ -118,6 +119,10 @@ async fn upsert_subscription_updates_existing_row_on_status_change() {
         .expect("the write is applied");
     assert_eq!(updated.status, SubscriptionStatus::PastDue);
     assert!(!updated.is_entitled());
+    assert_eq!(
+        updated.tenant_id, sub.tenant_id,
+        "bug: a plan bought for another tenant still moves the plan of the first"
+    );
 
     // One row regardless of upsert count: the second upsert updated it in place.
     assert_eq!(updated.id, sub.id);

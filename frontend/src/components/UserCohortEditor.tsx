@@ -25,7 +25,8 @@ export default function UserCohortEditor({ userId }: UserCohortEditorProps) {
       ))}
       <p className="text-xs text-on-surface-variant">
         A cohort never changes the tier. While alpha holds, the account&apos;s reply caps are lifted up to the
-        fair-use ceiling; token and tool-call caps still apply. Staff lifts every cap, with no ceiling.
+        fair-use ceiling; token and tool-call caps still apply. Staff lifts every cap, with no ceiling. Founding coach
+        lifts none: it gives the coach plan&apos;s founding price and a 60-day trial that asks for no card.
       </p>
     </div>
   );
@@ -82,7 +83,8 @@ function CohortRow({ userId, cohort }: { userId: string; cohort: CohortName }) {
 
   const request = buildCohortRequest(mode, date, note);
   const busy = setMutation.isPending || clearMutation.isPending;
-  const label = `${cohort.charAt(0).toUpperCase()}${cohort.slice(1)} cohort`;
+  const name = cohort.replace(/_/g, ' ');
+  const label = `${name.charAt(0).toUpperCase()}${name.slice(1)} cohort`;
 
   return (
     <div data-testid={`user-cohort-${cohort}`}>

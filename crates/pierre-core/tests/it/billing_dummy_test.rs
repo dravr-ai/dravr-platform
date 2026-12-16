@@ -1,5 +1,5 @@
 // ABOUTME: Tests for the dummy billing provider
-// ABOUTME: Checkout returns an example.test URL; an unsigned webhook upsert is refused
+// ABOUTME: It sells the catalogue's plans through an example.test URL, and refuses an unsigned webhook
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -7,30 +7,60 @@
 //! Dummy billing provider behaviour behind the `billing` feature.
 #![allow(missing_docs, clippy::unwrap_used)]
 
-use pierre_core::billing::dummy::DummyProvider;
-use pierre_core::billing::{BillingProvider, CheckoutRequest, WebhookPayload};
-use pierre_core::errors::ErrorCode;
 use std::collections::HashMap;
 
+use pierre_core::billing::dummy::DummyProvider;
+use pierre_core::billing::prices::{BillingInterval, PriceBook};
+use pierre_core::billing::{BillingProvider, CheckoutPromotion, CheckoutRequest, WebhookPayload};
+use pierre_core::errors::ErrorCode;
+use pierre_core::models::UserTier;
+
+fn checkout(tier: UserTier) -> CheckoutRequest {
+    CheckoutRequest {
+        tier,
+        interval: BillingInterval::Month,
+        currency: "usd".into(),
+        tenant_id: "ten-1".into(),
+        user_id: "user-1".into(),
+        success_url: "https://app.example/billing?ok".into(),
+        cancel_url: "https://app.example/billing?cancel".into(),
+        provider_customer_id: None,
+        ended_subscription_id: None,
+        customer_email: None,
+        locale: "en".into(),
+        trial_days: None,
+        promotion: None,
+    }
+}
+
 #[tokio::test]
-async fn checkout_returns_example_test_url() {
+async fn checkout_returns_an_example_test_url_naming_the_purchase() {
+    let request = CheckoutRequest {
+        trial_days: Some(60),
+        promotion: Some(CheckoutPromotion::FoundingCoach),
+        ..checkout(UserTier::Professional)
+    };
+    let resp = DummyProvider::new().start_checkout(&request).await.unwrap();
+    assert_eq!(
+        resp.checkout_url,
+        "https://example.test/checkout?tier=professional&interval=month&currency=usd\
+         &tenant=ten-1&user=user-1&promotion=foundingcoach&trial_days=60"
+    );
+}
+
+#[tokio::test]
+async fn it_sells_what_the_catalogue_sells() {
     let p = DummyProvider::new();
-    let resp = p
-        .start_checkout(&CheckoutRequest {
-            tier: "professional".into(),
-            tenant_id: "ten-1".into(),
-            user_id: "user-1".into(),
-            success_url: "https://app.example/billing?ok".into(),
-            cancel_url: "https://app.example/billing?cancel".into(),
-            provider_customer_id: None,
-            promotion: None,
-        })
+    assert_eq!(*p.prices().await.unwrap(), PriceBook::catalogue().unwrap());
+    let err = p
+        .start_checkout(&checkout(UserTier::Enterprise))
         .await
-        .unwrap();
-    assert!(resp
-        .checkout_url
-        .starts_with("https://example.test/checkout"));
-    assert!(resp.checkout_url.contains("tier=professional"));
+        .unwrap_err();
+    assert_eq!(
+        err.code,
+        ErrorCode::InvalidInput,
+        "bug: a plan with no price checks out: {err:?}"
+    );
 }
 
 #[tokio::test]

@@ -704,6 +704,12 @@ describe('UserDetailDrawer cohort editor', () => {
     expect(listCohort).toHaveBeenCalledWith('alpha');
   });
 
+  it('names the founding coach cohort in words', async () => {
+    await renderAndSettle();
+    expect(await screen.findByTestId('user-cohort-founding_coach')).toHaveTextContent('Founding coach cohort');
+    expect(listCohort).toHaveBeenCalledWith('founding_coach');
+  });
+
   it("shows a member's last day and starts the editor from it", async () => {
     listCohort.mockImplementation(alphaWithMember);
     await renderAndSettle();

@@ -63,6 +63,8 @@ pub mod network;
 pub mod nutrition_params;
 /// What's New by email: sender, segments and mailing address (carnet#2017)
 pub mod product_updates_email;
+/// The monthly reply allowances as admin parameters (`reply_allowance.*`)
+pub mod reply_allowance;
 /// The typed value a configuration parameter takes
 pub mod runtime;
 /// The per-athlete session-read caps as admin parameters (`sciotte_reads.*`)

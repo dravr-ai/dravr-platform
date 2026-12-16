@@ -329,7 +329,7 @@ export async function applyTestStubs(page: Page) {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ cohort: null, until: null, active: false }),
+      body: JSON.stringify({ cohort: null, until: null, active: false, founding_offer: false }),
     });
   });
   // The athlete's units (carnet#835, carnet#1044): metric until a PUT

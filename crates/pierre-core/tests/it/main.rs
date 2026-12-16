@@ -18,7 +18,11 @@ mod agent_translation_test;
 #[cfg(feature = "billing")]
 mod billing_dummy_test;
 #[cfg(feature = "billing-stripe")]
-mod billing_stripe_test;
+mod billing_stripe_calls_test;
+#[cfg(feature = "billing-stripe")]
+mod billing_stripe_prices_test;
+#[cfg(feature = "billing-stripe")]
+mod billing_stripe_webhook_test;
 mod calibration_topic_test;
 mod date_arithmetic_golden_test;
 mod date_hand_parser_golden_test;
@@ -54,6 +58,8 @@ mod reply_chunking_test;
 mod safety_test;
 mod season_topic_test;
 mod sport_family_test;
+#[cfg(feature = "billing-stripe")]
+mod stripe_stub;
 mod tokens_test;
 #[cfg(feature = "telemetry")]
 mod trace_propagation_test;

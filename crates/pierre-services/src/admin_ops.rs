@@ -34,6 +34,10 @@ pub use cohorts::*;
 mod credentials;
 pub use credentials::*;
 
+/// The founding offer an alpha tester is owed, as an admin set it (carnet#1062).
+mod founding_offer;
+pub use founding_offer::*;
+
 /// Plan, tier, roster and override administration.
 mod overrides;
 pub use overrides::*;

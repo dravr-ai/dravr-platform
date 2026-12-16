@@ -197,7 +197,7 @@ export {
 } from './workout-plan';
 
 // A figure in the athlete's own decimal notation, for every figure the web app prints
-export { formatCount, formatDecimal, formatMajorCurrency, formatMinorCurrency } from './number-format';
+export { formatCount, formatDecimal, formatMinorCurrency } from './number-format';
 
 // The bubble clock, the day pill and the grouping window of the messenger thread
 export {

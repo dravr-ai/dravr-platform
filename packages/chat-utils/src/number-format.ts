@@ -52,18 +52,3 @@ export function formatMinorCurrency(minorUnits: number, currency: string, langua
   const exponent = format.resolvedOptions().maximumFractionDigits ?? 2;
   return format.format(minorUnits / 10 ** exponent);
 }
-
-/**
- * An amount held in the currency's major unit (dollars), as `language` writes
- * money, with no decimals when the amount is whole: `$20` in English, `20 $US`
- * in French, `$12.50` when it is not. A plan's included usage arrives this way,
- * where an invoice's amount arrives in minor units ({@link formatMinorCurrency}).
- */
-export function formatMajorCurrency(amount: number, currency: string, language: string): string {
-  const digits = Number.isInteger(amount) ? { minimumFractionDigits: 0, maximumFractionDigits: 0 } : {};
-  return new Intl.NumberFormat(language, {
-    style: 'currency',
-    currency: currency.toUpperCase(),
-    ...digits,
-  }).format(amount);
-}

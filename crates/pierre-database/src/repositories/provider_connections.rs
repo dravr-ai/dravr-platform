@@ -573,8 +573,11 @@ macro_rules! impl_provider_connection_repository {
                 user_id: Uuid,
                 tenant_id: TenantId,
                 provider: &str,
-            ) -> AppResult<ProviderClearLock> {
-                self.hold_provider_clear(user_id, tenant_id, provider).await
+            ) -> AppResult<KeyedLock> {
+                self.hold_key(&keyed_lock::provider_clear_key(
+                    user_id, tenant_id, provider,
+                ))
+                .await
             }
 
             async fn remove_delegated_connection(

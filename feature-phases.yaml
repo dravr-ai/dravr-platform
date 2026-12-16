@@ -164,11 +164,11 @@ features:
     review_by: 2027-01-04
   - name: billing-launch-window-feb
     surface: crates/pierre-services/src/admin_ops/cohorts.rs
-    current: a team reminder, not a disarmed feature (carnet#2026). From 2027-02-01 the default alpha memberships have ended, so their members are back on their tier's caps and checkout applies the FOUNDING50 promotion (STRIPE_PROMOTION_FOUNDING50) to any account with an alpha row
-    advance_when: the ended memberships show active false in the admin console and in PostHog (cohort_active), a checkout by an alpha tester on the deployed instance carried the FOUNDING50 discount, the staff cohort still holds with no end date, and fair-use ceiling crossings in the logs are understood; then this entry is deleted
+    current: a team reminder, not a disarmed feature (carnet#2026). From 2027-02-01 the default alpha memberships have ended, so their members are back on their tier's caps and checkout applies the founding discount (admin config billing_launch.founding_percent_off and founding_months) to an athlete plan bought by any account with an alpha row
+    advance_when: the ended memberships show active false in the admin console and in PostHog (cohort_active), a checkout of an athlete plan by an alpha tester on the deployed instance carried the founding discount, the staff cohort still holds with no end date, and fair-use ceiling crossings in the logs are understood; then this entry is deleted
     review_by: 2027-02-01
   - name: billing-launch-window-mar
     surface: crates/pierre-services/src/admin_ops/cohorts.rs
-    current: a team reminder, not a disarmed feature (carnet#2026). The launch window ends 2027-03-31 (admin config billing_launch.window_end), when the FOUNDING50 coupon expires in Stripe and the launch bonus of registre#1062 stops
-    advance_when: the window-end agent-thread reminder reached the alpha cohort 14 days ahead, the FOUNDING50 coupon expiry in Stripe (dravr-chantier) matches billing_launch.window_end, and the team has decided what follows the window; then this entry is deleted
+    current: a team reminder, not a disarmed feature (carnet#2026). The launch window ends 2027-03-31 (admin config billing_launch.window_end), when checkout stops applying the founding discount and the launch bonus of registre#1062 stops
+    advance_when: the window-end agent-thread reminder reached the alpha cohort 14 days ahead, and the team has decided what follows the window; then this entry is deleted
     review_by: 2027-03-01

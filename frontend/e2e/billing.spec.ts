@@ -50,7 +50,6 @@ test.describe('Billing - Starter fallback (no subscription on file)', () => {
     await expect(page.getByText('Starter', { exact: true }).first()).toBeVisible();
     await expect(page.getByText("No subscription on file", { exact: false })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Upgrade to Professional' })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Talk to Sales \(Enterprise\)/i })).toBeVisible();
   });
 
   test('renders all six quota counters with limits', async ({ page }) => {
@@ -69,16 +68,19 @@ test.describe('Billing - Starter fallback (no subscription on file)', () => {
     }
   });
 
-  test('renders the plan comparison with all three tiers and a Current badge', async ({ page }) => {
+  test('renders the plan comparison with every tier, its price and a Current badge', async ({ page }) => {
     await page.locator('button', { hasText: 'Usage' }).first().click();
     await expect(page.getByRole('heading', { name: 'Plans' })).toBeVisible({ timeout: 5000 });
-    // The three tier headings inside the Plans grid.
+    // One heading per tier inside the Plans grid.
     await expect(page.getByRole('heading', { name: 'Starter', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Plus', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Pro', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Professional', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Enterprise', exact: true })).toBeVisible();
     // Feature rows sourced from the plans endpoint.
     await expect(page.getByText('Messages / day', { exact: false }).first()).toBeVisible();
-    await expect(page.getByText('Included usage', { exact: false }).first()).toBeVisible();
+    await expect(page.getByText('$9.99/mo')).toBeVisible();
+    await expect(page.getByText('$79.00/mo')).toBeVisible();
     // Starter is the current plan → its card shows a Current-plan button.
     await expect(page.getByRole('button', { name: 'Current plan' })).toBeVisible();
   });
@@ -122,6 +124,8 @@ test.describe('Billing - Starter fallback (no subscription on file)', () => {
     const body = capturedBody as Record<string, unknown> | null;
     expect(body).not.toBeNull();
     expect(body!.tier).toBe('professional');
+    expect(body!.interval).toBe('month');
+    expect(body!.currency).toBe('usd');
     expect(body).not.toHaveProperty('user_id');
     expect(body).not.toHaveProperty('tenant_id');
     expect(body!.success_url).toContain('/billing?upgrade=success');
@@ -196,6 +200,29 @@ test.describe('Billing - Existing Professional subscription', () => {
     // The customer is the caller's own subscription row, resolved server-side.
     expect(portalBody).not.toHaveProperty('provider_customer_id');
     expect(portalBody!.return_url).toContain('/billing');
+  });
+});
+
+test.describe('Billing - Paused plan', () => {
+  test('Resume POSTs /api/billing/resume and reads the plan again', async ({ page }) => {
+    await setupDashboardMocks(page, { role: 'user', email: 'pro@pierre.dev' });
+    await setupBillingMocks(page, { noSubscription: false, subscriptionStatus: 'paused' });
+    await page.route('**/api/billing/resume', async (route: Route) => {
+      // The provider's event moves the row; the page shows it on its next read.
+      await setupBillingMocks(page, { noSubscription: false, subscriptionStatus: 'active' });
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ status: 'active' }),
+      });
+    });
+    await loginToDashboard(page);
+    await page.waitForSelector('nav', { timeout: 10000 });
+    await page.locator('button', { hasText: 'Usage' }).first().click();
+    const resume = page.getByRole('button', { name: 'Resume', exact: true });
+    await resume.click();
+    await expect(resume).toHaveCount(0, { timeout: 5000 });
+    await expect(page.getByRole('button', { name: /Manage Subscription/i })).toBeVisible();
   });
 });
 

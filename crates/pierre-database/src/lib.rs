@@ -27,8 +27,9 @@ pub(crate) mod uuid_column;
 /// Keyed digests under the platform's Index key.
 pub mod keyed;
 
-/// The lock serialising the clear of one user's provider (carnet#1838).
-pub mod clear_lock;
+/// The lock that runs a provider clear, or a user's billing changes, one at a
+/// time across instances.
+pub mod keyed_lock;
 
 /// Repository trait definitions for each database domain.
 pub mod repositories;

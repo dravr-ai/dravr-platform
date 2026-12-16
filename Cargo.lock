@@ -1906,8 +1906,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-stripe"
-version = "0.16.0"
-source = "git+https://github.com/dravr-ai/dravr-stripe.git?tag=v0.16.0#da6b1932c2a64b6e460dbca925f4c15b58364279"
+version = "0.19.0"
+source = "git+https://github.com/dravr-ai/dravr-stripe.git?tag=v0.19.0#55f6b310e9bee78b8313d49c6f2cba269392a3a7"
 dependencies = [
  "dravr-tronc",
  "hex",
@@ -4912,8 +4912,10 @@ dependencies = [
  "pierre-config",
  "pierre-core",
  "pierre-database",
+ "pierre-groups",
  "pierre-middleware",
  "pierre-runtime-context",
+ "pierre-services",
  "serde",
  "serde_json",
  "tokio",

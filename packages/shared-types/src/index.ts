@@ -756,17 +756,21 @@ export { parsePendingStepUpList, parseStepUpApprovalChallenge } from './step-ups
 export type {
   PlanTier,
   PaidPlanTier,
+  BillingInterval,
+  BillingAmounts,
   SubscriptionView,
   BillingInvoice,
   InvoicesResponse,
   QuotaCounter,
   MyQuotaResponse,
+  PlanPrice,
   PlanView,
   PlansResponse,
   CheckoutRequest,
   CheckoutResponse,
   PortalRequest,
   PortalResponse,
+  ResumeResponse,
 } from './billing';
 
 // Coach-access requests: a coach asks, an admin grants or declines (carnet#738)

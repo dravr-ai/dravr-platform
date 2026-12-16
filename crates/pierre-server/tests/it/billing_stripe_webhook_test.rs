@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 use dravr_tronc::dates::Timestamp;
 use hmac::{Hmac, Mac};
-use pierre_core::billing::stripe::{StripePriceConfig, StripeProvider};
+use pierre_core::billing::stripe::StripeProvider;
 use pierre_core::billing::{BillingProvider, EventEnvelope, WebhookPayload};
 use pierre_core::models::CoachingPersona;
 use pierre_core::models::{SubscriptionStatus, Tenant, TenantId, User, UserStatus, UserTier};
@@ -29,18 +29,11 @@ use uuid::Uuid;
 const WEBHOOK_SECRET: &str = "whsec_integration_test";
 const STRIPE_PROVIDER: &str = "stripe";
 
-/// Build a `StripeProvider` with a dummy client + price config. No real Stripe
-/// HTTP calls are made — only `parse_webhook` (offline signature + parse) is
-/// exercised here.
+/// Build a `StripeProvider` with a dummy client. No real Stripe HTTP calls are
+/// made — only `parse_webhook` (offline signature + parse) is exercised here.
 fn provider() -> StripeProvider {
     let client = dravr_stripe::StripeClient::new("sk_test_dummy", WEBHOOK_SECRET);
-    let prices = StripePriceConfig {
-        professional: "price_pro".to_owned(),
-        enterprise: Some("price_ent".to_owned()),
-        professional_extra_athlete: "price_athlete".to_owned(),
-        founding50_promotion: None,
-    };
-    StripeProvider::new(client, prices)
+    StripeProvider::try_new(client, None).unwrap()
 }
 
 /// Sign a webhook body the way Stripe does: HMAC-SHA256 over "{t}.{body}".

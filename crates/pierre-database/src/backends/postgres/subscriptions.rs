@@ -9,6 +9,7 @@ use pierre_core::models::{Subscription, UserId};
 use uuid::Uuid;
 
 use super::PostgresDatabase;
+use crate::keyed_lock::{self, KeyedLock};
 use crate::repositories::subscriptions::{
     impl_subscriptions_repository, subscription_from_row, SubscriptionsRepository,
     COUNT_BILLING_EVENT_SQL, GET_SUBSCRIPTION_BY_PROVIDER_CUSTOMER_ID_SQL,

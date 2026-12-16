@@ -19,7 +19,7 @@ use pierre_core::models::{
 use uuid::Uuid;
 
 use super::UngrantedRefreshFamilies;
-use crate::clear_lock::ProviderClearLock;
+use crate::keyed_lock::KeyedLock;
 
 /// When a `needs_reauth` connection was flagged and its athlete last told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -700,7 +700,7 @@ pub trait ProviderConnectionRepository: Send + Sync {
     /// Serialises disconnects of one pair, on every instance: taken across
     /// the read of what is held and its clear, so a disconnect racing a
     /// finished one reads nothing held (carnet#1838). See
-    /// [`clear_lock`](crate::clear_lock) for its two layers.
+    /// [`keyed_lock`](crate::keyed_lock) for its two layers.
     ///
     /// # Errors
     /// Returns a database error when the advisory lock cannot be taken.
@@ -709,7 +709,7 @@ pub trait ProviderConnectionRepository: Send + Sync {
         user_id: Uuid,
         tenant_id: TenantId,
         provider: &str,
-    ) -> AppResult<ProviderClearLock>;
+    ) -> AppResult<KeyedLock>;
     /// Remove a provider connection only when its type is
     /// [`ConnectionType::Delegated`]: ending a delegated link can never delete
     /// the member's own connection to the same provider. Returns whether a

@@ -6,12 +6,13 @@
 
 //! The athlete's own cohort.
 //!
-//! - `GET /api/me/cohort` — `{cohort, until, active}`: the cohort the account
+//! - `GET /api/me/cohort` — `{cohort, until, active, founding_offer}`: the cohort the account
 //!   is known by (the first in listing order, so an alpha tester who is also
 //!   staff reads `alpha`), the last day it holds in Montreal as an admin
-//!   typed it (`null` for no end), and whether it holds now. An account in no
-//!   cohort reads `{cohort: null, until: null, active: false}`. An ended
-//!   membership keeps its cohort, with `active: false`.
+//!   typed it (`null` for no end), whether it holds now, and whether a plan
+//!   bought now carries the founding offer (carnet#1062). An account in no
+//!   cohort reads `null`, `null`, `false` and `false`. An ended membership
+//!   keeps its cohort, with `active: false`.
 //!
 //! Read-only: an admin designates the cohort (`pierre-cli user cohort`, the
 //! console), never the athlete.
@@ -24,6 +25,8 @@ use dravr_tronc::dates::{CivilDate, Timestamp};
 use pierre_core::errors::AppResult;
 use pierre_core::models::{carried_cohort, last_day_of, UserCohort};
 use pierre_middleware::extractors::AuthenticatedUser;
+use pierre_runtime_context::AdminConfigLookup;
+use pierre_services::admin_ops::founding_discount;
 use serde::Serialize;
 
 use crate::mcp::resources::ServerContext;
@@ -38,6 +41,9 @@ pub struct OwnCohort {
     pub until: Option<CivilDate>,
     /// Whether the membership holds now.
     pub active: bool,
+    /// Whether an athlete plan bought now carries the founding offer: an
+    /// alpha membership, ended or not, while an admin keeps the offer on.
+    pub founding_offer: bool,
 }
 
 /// `GET /api/me/cohort`.
@@ -56,11 +62,25 @@ pub(super) async fn get_cohort(
             cohort: None,
             until: None,
             active: false,
+            founding_offer: false,
         }));
     };
+    let now = Timestamp::now();
+    let config = resources
+        .agent
+        .admin_config
+        .as_deref()
+        .map(|config| -> &dyn AdminConfigLookup { config });
+    let founding_offer = memberships
+        .iter()
+        .any(|held| held.cohort == UserCohort::Alpha)
+        && founding_discount(config, auth.user_id, now)
+            .await?
+            .is_some();
     Ok(Json(OwnCohort {
         cohort: Some(grant.cohort),
         until: grant.until_at.map(last_day_of).transpose()?,
-        active: grant.is_active_at(Timestamp::now()),
+        active: grant.is_active_at(now),
+        founding_offer,
     }))
 }

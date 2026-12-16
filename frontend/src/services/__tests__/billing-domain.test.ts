@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Tests the shared @pierre/api-client billing domain both plan pages call
-// ABOUTME: Pins each of the six routes, the bodies the checkout and portal send, and "no subscription" as null
+// ABOUTME: Pins each of the seven routes, the bodies the checkout and portal send, and "no subscription" as null
 
 import { describe, it, expect, vi } from 'vitest'
 import type { AxiosInstance } from 'axios'
@@ -32,19 +32,23 @@ const subscription: SubscriptionView = {
 }
 
 describe('shared billing domain', () => {
-  it('starts a checkout with only the plan and the return links', async () => {
+  it('starts a checkout with only the plan, how it bills and the return links', async () => {
     const { stub, api } = axiosStub({
       post: () => Promise.resolve({ data: { checkout_url: 'https://checkout.example/s/1' } }),
     })
 
     const result = await api.startCheckout({
-      tier: 'professional',
+      tier: 'athlete_plus',
+      interval: 'year',
+      currency: 'eur',
       success_url: 'https://app.example/billing?upgrade=success',
       cancel_url: 'https://app.example/billing?upgrade=cancel',
     })
 
     expect(stub.post).toHaveBeenCalledWith('/api/billing/checkout', {
-      tier: 'professional',
+      tier: 'athlete_plus',
+      interval: 'year',
+      currency: 'eur',
       success_url: 'https://app.example/billing?upgrade=success',
       cancel_url: 'https://app.example/billing?upgrade=cancel',
     })
@@ -60,6 +64,14 @@ describe('shared billing domain', () => {
 
     expect(stub.post).toHaveBeenCalledWith('/api/billing/portal', { return_url: 'dravr://billing' })
     expect(result.portal_url).toBe('https://portal.example/p/1')
+  })
+
+  it('resumes a paused plan without naming it: the server takes the caller\'s own', async () => {
+    const { stub, api } = axiosStub({ post: () => Promise.resolve({ data: { status: 'active' } }) })
+
+    await expect(api.resumePlan()).resolves.toEqual({ status: 'active' })
+
+    expect(stub.post).toHaveBeenCalledWith('/api/billing/resume')
   })
 
   it('reads the subscription row from /api/billing/subscription', async () => {
@@ -87,6 +99,7 @@ describe('shared billing domain', () => {
 
   it('reads invoices, plans and the quota snapshot from their routes', async () => {
     const plans: PlansResponse = {
+      open: true,
       plans: [
         {
           tier: 'starter',
@@ -96,9 +109,17 @@ describe('shared billing domain', () => {
           daily_tokens: 500_000,
           max_active_agents: 3,
           daily_tool_calls: 200,
-          included_usd: null,
+          prices: [],
+          monthly_replies: 10,
+          launch_monthly_replies: null,
+          extra_reply: null,
+          included_athletes: null,
+          extra_athlete: null,
         },
       ],
+      currency: 'usd',
+      currencies: ['usd', 'cad', 'eur'],
+      launch_ends_on: '2027-03-31',
     }
     const quota: MyQuotaResponse = {
       tier: 'starter',

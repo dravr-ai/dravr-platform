@@ -38,6 +38,8 @@ export function AlphaCohortBanner() {
   const until = alphaBannerUntil(data);
   if (until === null) return null;
   const date = formatCivilDate(until, language, BANNER_DATE);
+  // An admin can end the founding offer before the access ends (carnet#1062).
+  const bodyKey = data?.founding_offer ? 'cohort.banner.body' : 'cohort.banner.bodyWithoutOffer';
 
   return (
     <div className="bg-surface px-4 md:px-6" data-testid="alpha-cohort-banner">
@@ -50,7 +52,7 @@ export function AlphaCohortBanner() {
           <p id={titleId} className="text-sm font-medium text-on-surface">
             {t('cohort.banner.title')}
           </p>
-          <p className="text-xs text-outline">{t('cohort.banner.body', { date })}</p>
+          <p className="text-xs text-outline">{t(bodyKey, { date })}</p>
         </div>
       </section>
     </div>

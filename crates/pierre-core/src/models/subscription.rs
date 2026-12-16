@@ -60,6 +60,15 @@ impl SubscriptionStatus {
         matches!(self, Self::Trialing | Self::Active)
     }
 
+    /// True once the subscription has ended at the provider and can never bill
+    /// again. Every other status still exists there: an unpaid or paused one is
+    /// fixed or resumed, not replaced, and an `incomplete` one is waiting on a
+    /// first payment that can yet succeed.
+    #[must_use]
+    pub const fn is_over(self) -> bool {
+        matches!(self, Self::Canceled | Self::IncompleteExpired)
+    }
+
     /// True when the subscription has stopped paying for its tier for good,
     /// so the tier it granted is taken back.
     ///
@@ -127,7 +136,8 @@ pub struct Subscription {
     pub cancel_at_period_end: bool,
     /// Timestamp of the cancellation event, if any.
     pub canceled_at: Option<Timestamp>,
-    /// End of the free trial, if the subscription is in trial.
+    /// End of the account's free trial. A later plan sold without one keeps
+    /// it, so the row still says the trial was had.
     pub trial_end: Option<Timestamp>,
     /// JSON blob carrying any non-canonical provider metadata.
     pub metadata: Option<serde_json::Value>,
@@ -164,6 +174,22 @@ mod tests {
         SubscriptionStatus::Unpaid,
         SubscriptionStatus::Paused,
     ];
+
+    #[test]
+    fn only_a_canceled_or_expired_subscription_is_over() {
+        for status in ALL {
+            let ended = matches!(
+                status,
+                SubscriptionStatus::Canceled | SubscriptionStatus::IncompleteExpired
+            );
+            assert_eq!(
+                status.is_over(),
+                ended,
+                "bug: {status:?} is over: {}, so a second checkout is let through or blocked",
+                status.is_over()
+            );
+        }
+    }
 
     #[test]
     fn every_status_round_trips_through_its_stored_string() -> Result<(), String> {

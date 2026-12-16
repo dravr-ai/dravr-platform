@@ -269,6 +269,7 @@ pub mod workout_templates;
 use super::shared::keyring::{Keyring, KeyringCell};
 use super::DatabaseProvider;
 use crate::database::system_settings::{SystemSetting, SETTING_AUTO_APPROVAL_ENABLED};
+use crate::keyed_lock::{lock_slots, LockSlots};
 use crate::repositories::system_settings::{
     impl_system_settings, next_setting_stamp, system_setting_from_row, GET_SYSTEM_SETTING_SQL,
     INSERT_SYSTEM_SETTING_IF_ABSENT_SQL, SET_SYSTEM_SETTING_SQL,
@@ -340,6 +341,9 @@ pub struct PostgresDatabase {
     /// Until when boot-time key-store reads keep queueing for a free
     /// connection (`PostgresPoolConfig::boot_wait_secs` after the pool opened)
     boot_deadline: Instant,
+    /// How many keyed locks this process may hold at once, shared by every
+    /// clone: each one pins a connection of `pool`
+    lock_slots: LockSlots,
 }
 
 impl fmt::Debug for PostgresDatabase {
@@ -348,6 +352,7 @@ impl fmt::Debug for PostgresDatabase {
             .field("pool", &self.pool)
             .field("keyring", &self.keyring)
             .field("boot_deadline", &self.boot_deadline)
+            .field("lock_slots", &self.lock_slots)
             .finish()
     }
 }
@@ -359,6 +364,12 @@ impl PostgresDatabase {
     #[must_use]
     pub const fn boot_deadline(&self) -> Instant {
         self.boot_deadline
+    }
+
+    /// The slots a keyed lock takes one of before it pins a connection; see
+    /// [`keyed_lock`](crate::keyed_lock)
+    pub(crate) const fn lock_slots(&self) -> &LockSlots {
+        &self.lock_slots
     }
 
     /// Get a reference to the `PostgreSQL` connection pool
@@ -409,6 +420,7 @@ impl PostgresDatabase {
             pool,
             keyring: KeyringCell::new(Keyring::single(encryption_key)),
             boot_deadline,
+            lock_slots: lock_slots(pool_config.max_connections),
         };
 
         // Run migrations

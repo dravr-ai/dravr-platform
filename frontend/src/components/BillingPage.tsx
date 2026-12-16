@@ -1,25 +1,26 @@
 // ABOUTME: The user-facing billing page — subscription, plan picker, invoices, quota gauges
-// ABOUTME: Drives /api/billing/checkout, /portal, /subscription, /invoices, /users/me/quota
+// ABOUTME: Drives /api/billing/checkout, /portal, /resume, /subscription, /invoices, /plans, /users/me/quota
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
 import { useEffect, useState } from 'react';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { billingApi } from '../services/api';
 import { track } from '../services/analytics';
-import type { PaidPlanTier, PlanView } from '@pierre/shared-types';
+import type { BillingInterval, PaidPlanTier, PlanView } from '@pierre/shared-types';
 import {
-  PLAN_INCLUDED_USAGE_LABEL_KEY,
   PLAN_LIMIT_ROWS,
   PLAN_PER_MONTH_KEY,
   PLAN_UNLIMITED_KEY,
-  PLAN_INCLUDED_CUSTOM_KEY,
+  PLAN_CUSTOM_PRICE_KEY,
   QUERY_KEYS,
   billingLabel,
   hasPaymentProblem,
   invoiceStatusLabelKey,
+  isLiveSubscription,
   planTierLabelKey,
+  portalSwitches,
   quotaCounterLabelKey,
   subscriptionStatusLabelKey,
 } from '@pierre/shared-constants';
@@ -29,11 +30,14 @@ import { ALERT_TONE, Button, Card } from './ui';
 import { WASH_TONE } from './ui/washTone';
 import { Badge } from './ui/Badge';
 import { useTranslation } from '@pierre/i18n';
-import { formatCompactNumber, formatCount, formatDate, formatMajorCurrency, formatMinorCurrency } from '@pierre/chat-utils';
+import { formatCompactNumber, formatCount, formatDate, formatMinorCurrency } from '@pierre/chat-utils';
 import { describeApiError } from '@pierre/ui-logic';
 
 /** The plan card's wash and inks: the same text on the current plan's tint as on the others' paper. */
 const CURRENT = WASH_TONE.currentPlan;
+
+/** How often the plan cards bill: the price they print and the checkout they start. */
+const SHOWN_INTERVAL: BillingInterval = 'month';
 
 /** The plan badge's tone: a tier nothing has told the page yet is neither free nor paid. */
 function tierBadgeVariant(tier: string): 'neutral' | 'warning' | 'success' {
@@ -49,6 +53,7 @@ function formatCurrency(amount: number | undefined, currency: string | undefined
 export default function BillingPage() {
   const { t, language } = useTranslation();
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const { flags: featureFlags } = useFeatureFlags();
   const showBillingHeader = featureFlags[FEATURE_KEYS.billingHeader];
   const [error, setError] = useState<string | null>(null);
@@ -82,6 +87,8 @@ export default function BillingPage() {
       const cancelUrl = `${window.location.origin}/billing?upgrade=cancel`;
       return billingApi.startCheckout({
         tier,
+        interval: SHOWN_INTERVAL,
+        currency: plansQuery.data?.currency,
         success_url: successUrl,
         cancel_url: cancelUrl,
       });
@@ -106,15 +113,47 @@ export default function BillingPage() {
     onError: (e) => setError(describeApiError(e, { t, fallbackKey: 'shell.billingPortalOpenFailed' })),
   });
 
+  const resumeMutation = useMutation({
+    mutationFn: () => billingApi.resumePlan(),
+    onSuccess: ({ status }) => {
+      setError(null);
+      // Still paused: no card on file. A payment problem: the card was
+      // refused. The portal is where the card and the invoice are.
+      if (status === 'paused' || hasPaymentProblem(status)) {
+        portalMutation.mutate();
+      }
+    },
+    onError: (e) => setError(describeApiError(e, { t, fallbackKey: 'app.somethingWentWrongRetry' })),
+    // Whatever came of it, a plan that is no longer paused has nothing to resume.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: QUERY_KEYS.billing.all }),
+  });
+
   const sub = subscriptionQuery.data;
-  // Prefer the subscription row, then the quota endpoint's tier (resolved
-  // server-side from users.tier — authoritative), then the auth-context
-  // user as a last resort. The stored auth user may omit `tier`, so relying
-  // on it alone mislabels a paid user as Starter.
-  const tier = sub?.plan_tier ?? quotaQuery.data?.tier ?? user?.tier ?? '';
+  const livePlan = sub != null && isLiveSubscription(sub.status) ? sub : null;
+  // Prefer the subscription row while its plan exists (one that ended is for
+  // sale again), then the quota endpoint's tier (resolved server-side from
+  // users.tier — authoritative), then the auth-context user as a last resort.
+  // The stored auth user may omit `tier`, so relying on it alone mislabels a
+  // paid user as Starter.
+  const tier = livePlan?.plan_tier ?? quotaQuery.data?.tier ?? user?.tier ?? '';
   const tierLabel = billingLabel(tier, planTierLabelKey, t);
   const paymentProblem = hasPaymentProblem(sub?.status);
   const statusLabel = sub ? billingLabel(sub.status, subscriptionStatusLabelKey, t) : '';
+  // The server sells one plan at a time: a plan already held is changed in the portal.
+  const choosePlan = (chosen: PaidPlanTier) =>
+    livePlan ? portalMutation.mutate() : checkoutMutation.mutate(chosen);
+  const choosePending = checkoutMutation.isPending || portalMutation.isPending;
+  // `null` is an account with no subscription; `undefined` is one nothing has
+  // told the page about yet, and choosing a plan for it could start a checkout
+  // beside the plan it holds.
+  const unread = sub === undefined;
+  // Nothing is offered while billing is closed to this account, except to
+  // someone who already pays: they can change plan.
+  const closed =
+    plansQuery.data?.open === false && livePlan == null && !(unread && subscriptionQuery.isError);
+  /** Whether `plan` can be reached from here: the portal switches a live plan only to some. */
+  const reachable = (plan: PlanView) =>
+    livePlan == null || plan.prices.length === 0 || portalSwitches(livePlan.plan_tier, plan.tier);
 
   // Checkout success return path: the provider redirects to
   // `/billing?upgrade=success` once payment completes. Fire the funnel-close
@@ -143,7 +182,7 @@ export default function BillingPage() {
                 {t('shell.billingPaymentProblem')}
               </h3>
               <p className="mt-1 text-sm text-on-surface-variant">
-                {t('app.lastPaymentFailed', { plan: tierLabel, status: statusLabel })}
+                {t('app.lastPaymentFailed', { plan: billingLabel(sub?.plan_tier, planTierLabelKey, t), status: statusLabel })}
               </p>
             </div>
             <Button
@@ -153,6 +192,26 @@ export default function BillingPage() {
               className="shrink-0"
             >
               {portalMutation.isPending ? t('shell.billingPortalOpening') : t('shell.billingUpdatePayment')}
+            </Button>
+          </div>
+        </div>
+      )}
+      {/* A trial that ended with no card is paused: it has no tier until the
+          subscriber starts it again here. Outside the header card, which is
+          off by default: this is the only way back to the plan. */}
+      {sub?.status === 'paused' && (
+        <div className={`${ALERT_TONE.warning.tone} rounded-xl p-4 border`}>
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h3 className="text-sm font-semibold">{tierLabel}</h3>
+              <p className="mt-1 text-sm text-on-surface-variant">{statusLabel}</p>
+            </div>
+            <Button
+              onClick={() => resumeMutation.mutate()}
+              disabled={resumeMutation.isPending || portalMutation.isPending}
+              className="shrink-0"
+            >
+              {t('coachHome.brief.resume')}
             </Button>
           </div>
         </div>
@@ -194,28 +253,19 @@ export default function BillingPage() {
               <div className="font-medium text-on-surface">{sub.cancel_at_period_end ? t('common.yes') : t('common.no')}</div>
             </div>
           </div>
-        ) : (
+        ) : unread ? null : (
           <p className="text-sm text-on-surface-variant">
             {t('shell.billingNoSubscription')}
           </p>
         )}
 
         <div className="mt-6 flex items-center space-x-3">
-          {tier !== 'professional' && (
+          {!closed && livePlan == null && tier !== 'professional' && (
             <Button
-              onClick={() => checkoutMutation.mutate('professional')}
-              disabled={checkoutMutation.isPending}
+              onClick={() => choosePlan('professional')}
+              disabled={choosePending || unread}
             >
-              {checkoutMutation.isPending ? t('shell.billingRedirecting') : t('shell.billingUpgradeProfessional')}
-            </Button>
-          )}
-          {tier !== 'enterprise' && (
-            <Button
-              onClick={() => checkoutMutation.mutate('enterprise')}
-              disabled={checkoutMutation.isPending}
-              variant="secondary"
-            >
-              {t('shell.billingTalkToSalesEnterprise')}
+              {choosePending ? t('shell.billingRedirecting') : t('shell.billingUpgradeProfessional')}
             </Button>
           )}
           {sub != null && (
@@ -244,7 +294,12 @@ export default function BillingPage() {
       {error && (
         <p role="alert" className="text-sm text-error">{t('frag.errorLabel')} {error}</p>
       )}
+      {/* Says why no plan below can be chosen. */}
+      {unread && subscriptionQuery.isError && (
+        <p role="alert" className="text-sm text-error">{t('app.somethingWentWrongRetry')}</p>
+      )}
 
+      {!closed && (
       <Card variant="dark" className="p-6">
         <h2 className="text-lg font-semibold text-on-surface mb-1">{t('shell.billingPlans')}</h2>
         <p className="text-sm text-on-surface-variant mb-4">
@@ -258,16 +313,22 @@ export default function BillingPage() {
           </div>
         ) : plansQuery.data?.plans ? (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {plansQuery.data.plans.map((plan) => (
+            {plansQuery.data.plans.map((plan, index, plans) => (
               <PlanCard
                 key={plan.tier}
                 plan={plan}
+                currency={plansQuery.data.currency}
                 isCurrent={plan.tier === tier}
+                isUpgrade={
+                  plan.prices.length > 0 && index > plans.findIndex((held) => held.tier === tier)
+                }
                 onUpgrade={() =>
-                  checkoutMutation.mutate(plan.tier as PaidPlanTier)
+                  choosePlan(plan.tier as PaidPlanTier)
                 }
                 onManage={() => (sub != null ? portalMutation.mutate() : undefined)}
-                checkoutPending={checkoutMutation.isPending}
+                isReachable={reachable(plan)}
+                choosePending={choosePending}
+                canChoose={!unread}
                 hasSubscription={sub != null}
               />
             ))}
@@ -276,6 +337,7 @@ export default function BillingPage() {
           <p className="text-sm text-on-surface-variant">{t('shell.billingPlanUnavailable')}</p>
         )}
       </Card>
+      )}
 
       <Card variant="dark" className="p-6">
         <h2 className="text-lg font-semibold text-on-surface mb-4">{t('shell.billingUsageQuota')}</h2>
@@ -380,31 +442,40 @@ export default function BillingPage() {
 /** One plan column in the comparison grid. */
 function PlanCard({
   plan,
+  currency,
   isCurrent,
+  isUpgrade,
   onUpgrade,
   onManage,
-  checkoutPending,
+  isReachable,
+  choosePending,
+  canChoose,
   hasSubscription,
 }: {
   plan: PlanView;
+  currency: string;
   isCurrent: boolean;
+  /** Whether the plan is sold and above the caller's own in the catalogue's order. */
+  isUpgrade: boolean;
   onUpgrade: () => void;
   onManage: () => void;
-  checkoutPending: boolean;
+  /** Whether this account can get to the plan from the one it holds. */
+  isReachable: boolean;
+  choosePending: boolean;
+  /** False until the account's own subscription has been read. */
+  canChoose: boolean;
   hasSubscription: boolean;
 }) {
   const { t, language } = useTranslation();
   const cap = (value: number): string =>
     plan.unlimited ? t(PLAN_UNLIMITED_KEY) : formatCompactNumber(value, t, language);
-  const includedUsage = plan.included_usd != null
-    ? t(PLAN_PER_MONTH_KEY, { amount: formatMajorCurrency(plan.included_usd, 'usd', language) })
+  const amount = plan.prices.find((sold) => sold.interval === SHOWN_INTERVAL)?.amounts[currency];
+  const price = amount != null
+    ? t(PLAN_PER_MONTH_KEY, { amount: formatMinorCurrency(amount, currency, language) })
     : plan.unlimited
-    ? t(PLAN_INCLUDED_CUSTOM_KEY)
-    : '—';
-  const features: Array<[string, string]> = [
-    ...PLAN_LIMIT_ROWS.map((row): [string, string] => [t(row.labelKey), cap(plan[row.field])]),
-    [t(PLAN_INCLUDED_USAGE_LABEL_KEY), includedUsage],
-  ];
+    ? t(PLAN_CUSTOM_PRICE_KEY)
+    : null;
+  const features = PLAN_LIMIT_ROWS.map((row): [string, string] => [t(row.labelKey), cap(plan[row.field])]);
 
   return (
     <div
@@ -416,6 +487,9 @@ function PlanCard({
         <h3 className={`text-base font-semibold ${CURRENT.inks.value}`}>{plan.label}</h3>
         {isCurrent && <Badge variant="success">{t('shell.billingCurrentBadge')}</Badge>}
       </div>
+      {price != null && (
+        <p className={`mb-3 text-sm font-medium ${CURRENT.inks.value}`}>{price}</p>
+      )}
       <ul className="space-y-2 text-sm flex-1">
         {features.map(([label, value]) => (
           <li key={label} className="flex justify-between gap-2">
@@ -429,17 +503,13 @@ function PlanCard({
           <Button disabled variant="secondary" className="w-full">
             {t('shell.billingCurrentPlanLabel')}
           </Button>
-        ) : plan.tier === 'enterprise' ? (
-          <Button onClick={onUpgrade} disabled={checkoutPending} variant="secondary" className="w-full">
-            {t('shell.billingTalkToSales')}
-          </Button>
-        ) : plan.tier === 'professional' ? (
+        ) : plan.unlimited || !isReachable ? null : isUpgrade ? (
           <Button
             onClick={onUpgrade}
-            disabled={checkoutPending}
+            disabled={choosePending || !canChoose}
             className="w-full"
           >
-            {checkoutPending ? t('shell.billingRedirecting') : t('shell.billingUpgrade')}
+            {choosePending ? t('shell.billingRedirecting') : t('shell.billingUpgrade')}
           </Button>
         ) : (
           <Button onClick={onManage} disabled={!hasSubscription} variant="secondary" className="w-full">

@@ -22,6 +22,7 @@ mod agents_repository_test;
 mod athlete_declared_home_test;
 mod athlete_gear_test;
 mod athlete_places_due_test;
+mod billing_lock_test;
 mod calendar_sources_test;
 mod check_in_answers_test;
 mod check_in_preferences_test;

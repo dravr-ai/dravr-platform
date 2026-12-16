@@ -32,10 +32,11 @@ use dravr_tronc::dates::Elapsed;
 use dravr_tronc::dates::Timestamp;
 use helpers::axum_test::AxumTestRequest;
 use helpers::notify_capture::{capture_logs, capture_notify, named};
+use pierre_core::billing::prices::PriceBook;
 use pierre_core::billing::{
     BillingEvent, BillingProvider, CheckoutRequest, CheckoutResponse, EventEnvelope,
-    ExtraAthletesRequest, Invoice, PortalRequest, PortalResponse, SubscriptionEventPayload,
-    WebhookPayload,
+    ExtraAthletesRequest, Invoice, LivePlan, PortalRequest, PortalResponse, ResumeResponse,
+    SubscriptionEventPayload, WebhookPayload,
 };
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::agents::CreateAgentRequest;
@@ -91,6 +92,22 @@ impl BillingProvider for RecordingBilling {
         PROVIDER
     }
 
+    async fn prices(&self) -> AppResult<Arc<PriceBook>> {
+        PriceBook::catalogue().map(Arc::new)
+    }
+
+    async fn live_plans(&self, provider_customer_id: &str) -> AppResult<Vec<LivePlan>> {
+        Err(AppError::internal(format!(
+            "live plans ({provider_customer_id}) are not part of these tests"
+        )))
+    }
+
+    async fn resume(&self, provider_subscription_id: &str) -> AppResult<ResumeResponse> {
+        Err(AppError::internal(format!(
+            "a resume ({provider_subscription_id}) is not part of these tests"
+        )))
+    }
+
     async fn start_checkout(&self, req: &CheckoutRequest) -> AppResult<CheckoutResponse> {
         Err(AppError::internal(format!(
             "checkout ({}) is not part of these tests",
@@ -119,7 +136,8 @@ impl BillingProvider for RecordingBilling {
                 provider_subscription_id: Some(field("subscription")),
                 tenant_id: field("tenant_id"),
                 user_id: field("user_id"),
-                plan_tier: field("plan_tier"),
+                billed_tier: Some(field("plan_tier").parse().unwrap()),
+                purchased_tier: None,
                 status: "active".to_owned(),
                 current_period_start: Some(period_start),
                 current_period_end: Some(period_start + Elapsed::seconds(PERIOD_SECS)),

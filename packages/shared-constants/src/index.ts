@@ -174,16 +174,18 @@ export {
   PLAN_TIER_LABEL_KEY,
   planTierLabelKey,
   PLAN_LIMIT_ROWS,
-  PLAN_INCLUDED_USAGE_LABEL_KEY,
   PLAN_PER_MONTH_KEY,
   PLAN_UNLIMITED_KEY,
-  PLAN_INCLUDED_CUSTOM_KEY,
+  PLAN_CUSTOM_PRICE_KEY,
   quotaCounterLabelKey,
   subscriptionStatusLabelKey,
   invoiceStatusLabelKey,
   billingLabel,
   PAYMENT_PROBLEM_STATUSES,
   hasPaymentProblem,
+  isLiveSubscription,
+  portalSwitches,
+  PORTAL_SWITCHABLE_TIERS,
 } from './billing';
 
 // Provider capability scopes (the wire slugs a provider card lists, and the
