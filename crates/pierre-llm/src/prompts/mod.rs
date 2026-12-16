@@ -48,17 +48,17 @@ pub const MESSAGING_CONTEXT_PROMPT: &str = system::MESSAGING_CONTEXT;
 ///
 /// Appended to every system prompt on channels that render markdown and
 /// can surface structured output to the user (web chat, MCP clients, A2A).
-/// Contains the full rule set including the `<tool_call>` format example.
+/// Contains the full rule set.
 pub const TOOL_DISCIPLINE_PROMPT: &str = system::TOOL_DISCIPLINE;
 
 /// Mandatory tool-discipline prompt — messaging channel variant.
 ///
 /// Appended to every system prompt on mobile messaging channels
 /// (`WhatsApp`, Telegram, Slack, Discord, Messenger). Keeps the
-/// data-honesty and tool-usage rules but drops the markdown-heavy XML
-/// format block, which conflicts with [`MESSAGING_CONTEXT_PROMPT`]'s
-/// plain-text mandate and biases models toward structured output on
-/// channels where the user only sees plain text.
+/// data-honesty and tool-usage rules but drops the markdown table rules,
+/// which conflict with [`MESSAGING_CONTEXT_PROMPT`]'s plain-text mandate and
+/// bias models toward structured output on channels where the user only sees
+/// plain text.
 pub const TOOL_DISCIPLINE_MESSAGING_PROMPT: &str = system::TOOL_DISCIPLINE_MESSAGING;
 
 /// Tool-discipline rules that are identical on every surface.

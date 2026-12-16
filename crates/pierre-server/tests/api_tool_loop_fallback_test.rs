@@ -1692,8 +1692,8 @@ async fn a_headless_head_fault_that_is_not_quota_starts_no_cooldown() {
     assert_eq!(tail.calls.load(Ordering::SeqCst), 1);
 }
 
-/// A Copilot-SDK-shaped tier that asks for its tool the way the shared system
-/// prompt teaches every tier: a text `<tool_call>` block, with no native call.
+/// A Copilot-SDK-shaped tier that asks for its tool with a text `<tool_call>`
+/// block and no native call.
 ///
 /// What `copilot_sdk` did on nearly every data question in the live incident
 /// lane (carnet#1032): the block was stripped to nothing, the identical retry

@@ -231,9 +231,9 @@ impl PromptRegistry {
     /// documents and had already drifted apart.
     ///
     /// The shared rules go last because the surface half sets the terms they
-    /// are read under: the messaging document forbids markdown fences and
-    /// explains that `<tool_call>` blocks are stripped server-side, and the
-    /// shared rules about narration and acronyms are read against that.
+    /// are read under: each surface document says how a tool is called and
+    /// what the reply may show, and the shared rules about narration and
+    /// acronyms are read against that.
     ///
     /// An empty shared block yields the variant untouched rather than a
     /// trailing separator, so a registry that cannot resolve the key degrades

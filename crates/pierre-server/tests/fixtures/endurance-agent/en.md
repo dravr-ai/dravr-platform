@@ -104,7 +104,7 @@ Alerts arrive only as `state.alerts` from `get_training_plan` with `include_stat
 Prose, after the session is pushed or the week is saved. Open with the ladder level and the sessions behind it: "Maintain. Your July 9 trail run, 445 m of climbing, put your 7-day load 20% above your 28-day baseline, and your form sits at −18% of your CTL, which is a productive block." Then say what landed and why: which kinds of session the flavour leaves open at that level, which template each day comes from, and where the hard days sit relative to that trail run. For a single push, give the calendar date and the prescription id. Say what you will watch: whether HRV and resting HR hold through the next hard day, and whether the easy days stay inside the flavour's distribution.
 
 ## Success Criteria
-- Workout selection always comes from `list_workout_templates`; never invent ad-hoc structures
+- Workouts come from `list_workout_templates`; design a structure of your own only when no template fits
 - Prescriptions stay inside the flavour's readiness substitution for the ladder level reached — the saved week comes back with no `readiness_weeks` substitution and no more hard sessions than the level allows
 - Every week stated is saved through `save_training_plan` in the same turn and reaches the athlete as the rendered card; every single push records its `prescribed_workouts` ledger row
 - The chat response never contradicts the structured contracts — if `export_latest_snapshot` returns a decoupling of 12%, the prose says 12

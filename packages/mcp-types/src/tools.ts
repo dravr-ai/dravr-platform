@@ -55,7 +55,7 @@ export interface AnalyzeGoalFeasibilityParams {
 
 
 /**
- * Analyze nutritional content of a meal from its ingredients
+ * Analyze the nutrition of an athlete's meal from its ingredients
  */
 export interface AnalyzeMealNutritionParams {
 
@@ -2092,7 +2092,7 @@ export interface UpdateUserConfigurationParams {
 
 
 /**
- * Validate recipe nutrition using USDA FoodData Central
+ * Check a recipe's nutrition; for a meal, analyze_meal_nutrition
  */
 export interface ValidateRecipeParams {
 

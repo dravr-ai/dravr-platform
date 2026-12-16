@@ -777,12 +777,7 @@ impl ScenarioDriver for LiveScenarioDriver {
 /// contract, so the eval must carry it or it grades voice alone.
 ///
 /// The production `tool_discipline*` prompts are not stacked here
-/// verbatim: they teach the model to emit a literal `<tool_call>` XML
-/// block that the production server-side parser strips, and this driver
-/// dispatches via the LLM's native OpenAI-compatible function-calling
-/// API instead — feeding the XML-emit instruction to the model makes it
-/// emit the XML in text mode, which never reaches the tool loop. What we
-/// DO carry inline is the model-agnostic anti-narration subset of those
+/// verbatim. What we DO carry inline is the anti-narration subset of those
 /// prompts (never surface/echo a tool name, never narrate data access),
 /// rephrased for function-calling — without it the model leaks tool
 /// names and narrates its fetch, which the `*_not_narrated` /

@@ -47,10 +47,10 @@ fn shared_block_carries_every_rule_both_surfaces_need() {
 
 /// Surface-specific rules must NOT be in the shared block.
 ///
-/// This is the failure that would actually hurt: hoisting the tool-call format
-/// would tell a messaging surface to fence its `<tool_call>` blocks, which the
-/// messaging document explicitly forbids, and hoisting the table rules would
-/// offer markdown tables to a plain-text channel that cannot render them.
+/// This is the failure that would actually hurt: hoisting the table rules would
+/// offer markdown tables to a plain-text channel that cannot render them, and
+/// hoisting how a tool is called would state it twice, since each surface
+/// document opens with it.
 #[test]
 fn shared_block_holds_nothing_surface_specific() {
     let text = shared();
@@ -59,6 +59,7 @@ fn shared_block_holds_nothing_surface_specific() {
         "### Tables",
         "### Your reply is coaching, and only coaching",
         "Do not wrap the block in markdown code fences",
+        "### Calling a tool",
         "This surface renders GitHub-flavoured markdown tables",
     ] {
         assert!(

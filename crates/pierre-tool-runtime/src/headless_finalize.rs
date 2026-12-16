@@ -45,14 +45,12 @@ use crate::tool_results::extract_activity_list;
 /// intermittent (~5% per call) and the next turn recovers in practice.
 ///
 /// A reply that called no tool natively but wrote `<tool_call>` blocks is not
-/// degenerate: it asked for tools in the syntax the shared system prompt
-/// teaches every tier, because the prompt is assembled once for the whole
-/// fallback chain and the text-only tiers need it. Stripped, it read as empty,
-/// the identical retry asked the same way, and the turn fell through to the
-/// next tier on almost every data question (carnet#1032). The reply is handed
-/// to [`run_cli_tool_loop`] instead, which runs its blocks through the executor
-/// and asks again with their results, as the native path and the CLI tiers
-/// already do.
+/// degenerate: it asked for tools, in the text syntax the CLI tiers use.
+/// Stripped, it read as empty, the identical retry asked the same way, and the
+/// turn fell through to the next tier on almost every data question
+/// (carnet#1032). The reply is handed to [`run_cli_tool_loop`] instead, which
+/// runs its blocks through the executor and asks again with their results, as
+/// the native path and the CLI tiers already do.
 ///
 /// Either way, drains what the ACP subprocess's tool-host session left under this
 /// turn's key: the Guardian block, and the served-without-a-provider offer. Both

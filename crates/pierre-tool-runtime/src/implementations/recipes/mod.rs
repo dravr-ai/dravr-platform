@@ -231,7 +231,7 @@ impl McpTool<dyn ToolRuntime> for ValidateRecipeTool {
         );
         answers_with::<ValidateRecipeResult>(tool_definition(
             "validate_recipe",
-            "Validate recipe nutrition using USDA FoodData Central",
+            "Check a recipe's nutrition; for a meal, analyze_meal_nutrition",
             schema,
             annotations("Validate recipe", Effect::ReadOnly, Reach::OpenWorld),
         ))

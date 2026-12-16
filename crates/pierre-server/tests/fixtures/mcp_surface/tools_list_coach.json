@@ -847,7 +847,7 @@
     },
     {
       "name": "analyze_meal_nutrition",
-      "description": "Analyze nutritional content of a meal from its ingredients",
+      "description": "Analyze the nutrition of an athlete's meal from its ingredients",
       "inputSchema": {
         "properties": {
           "ingredients": {
@@ -972,7 +972,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:446a2eacdeb8bcd39170eba9989e2d1576c0f1b70a1c5077f7d304b3c2517082"
+          "def_hash": "sha256:b63af88b52fd362d923f59af4e87375bf82b136d1716fe8af1306b8a6515e90b"
         }
       }
     },
@@ -38013,7 +38013,7 @@
     },
     {
       "name": "validate_recipe",
-      "description": "Validate recipe nutrition using USDA FoodData Central",
+      "description": "Check a recipe's nutrition; for a meal, analyze_meal_nutrition",
       "inputSchema": {
         "properties": {
           "ingredients": {
@@ -38245,7 +38245,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:d794e8a00add79b9527e9ecde1e067225e55a7a035a9c2dd98791a9988801375"
+          "def_hash": "sha256:d07a896b8395867e3af69ced714755de6bdd409038c0c6dfc8de031dc0050415"
         }
       }
     },

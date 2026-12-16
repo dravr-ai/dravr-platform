@@ -873,12 +873,9 @@ pub(crate) async fn assemble_prompt_and_messages(
     //
     // A surface that does not parse markdown gets a stricter prose variant
     // that constrains the natural-language portion of the reply (no markdown
-    // headings, no bullet lists, no inline JSON) but still teaches the model
-    // the `<tool_call>` invocation syntax: tool-call blocks are required to
-    // actually execute tools and are stripped server-side via
-    // `tool_simulation::strip_simulation_artifacts` before the reply reaches
-    // the user, so they never violate the plain-text mandate from
-    // `messaging_context.md`.
+    // headings, no bullet lists, no inline JSON). Neither variant teaches a
+    // text format for a call: the model calls through its tool surface, and a
+    // runner without one gets embacle's own catalogue, which does.
     let tool_discipline_prompt = if matches!(profile.render.prose, ProseFormat::PlainText) {
         ctx.tool_discipline_messaging_prompt.clone()
     } else {

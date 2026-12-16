@@ -219,10 +219,9 @@ impl<'a> CanaryFilteredProse<'a> {
 
 /// Withholds `<tool_call>` blocks from streamed prose.
 ///
-/// The shared system prompt teaches every tier to ask for a tool by writing a
-/// `<tool_call>` block, and a Copilot SDK turn does so instead of calling its
-/// MCP tools natively (carnet#1032); an API model on the same prompt can too,
-/// and the API loop runs those blocks. The block is the platform's to run,
+/// A model can ask for a tool by writing a `<tool_call>` block instead of
+/// calling it natively, as Copilot SDK turns did (carnet#1032) and API models
+/// can, and the API loop runs those blocks. The block is the platform's to run,
 /// never the athlete's to read: the final reply strips it, but every delta
 /// reaches the live bubble as it arrives, so the raw JSON was on screen until
 /// the turn ended. A tag split across deltas is held until it can be told

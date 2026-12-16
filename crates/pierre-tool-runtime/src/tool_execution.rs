@@ -235,11 +235,10 @@ pub(crate) async fn run_api_tool_loop(
         }
 
         // No structured function calls — but a native-tool model can still emit
-        // the call as a text `<tool_call>` block because the shared system prompt
-        // teaches that syntax (e.g. Cohere on a messaging turn). Parse and execute
-        // those before treating the content as a final answer, so the turn runs
-        // the tool instead of leaking the raw block to the user. run_cli_tool_loop
-        // does the same for CLI providers.
+        // the call as a text `<tool_call>` block (e.g. Cohere on a messaging
+        // turn). Parse and execute those before treating the content as a final
+        // answer, so the turn runs the tool instead of leaking the raw block to
+        // the user. run_cli_tool_loop does the same for CLI providers.
         let text_tool_calls = response
             .content
             .as_deref()
