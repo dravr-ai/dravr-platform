@@ -433,8 +433,10 @@ hosted.common.openInApp
 hosted.common.otpLabelNamed
 hosted.common.otpTitle
 hosted.common.passwordLabel
+hosted.common.rememberSignInHint
 hosted.common.signInChallenged
 hosted.common.signInExpired
+hosted.common.signInNotRemembered
 hosted.common.signInOnProviderPage
 hosted.common.signInPaused
 hosted.common.signInRejected
