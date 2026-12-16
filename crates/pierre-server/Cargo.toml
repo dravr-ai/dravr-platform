@@ -473,6 +473,7 @@ workspace = true
 # `#[path]`, so it reads each file as unlinked.
 [package.metadata.cargo-shear]
 ignored-paths = [
+    "tests/helpers/connected_room.rs",
     "tests/helpers/injection_corpus.rs",
     "tests/helpers/legal_gate.rs",
     "tests/helpers/live_incident_corpus.rs",

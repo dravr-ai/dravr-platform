@@ -358,7 +358,7 @@ macro_rules! impl_chat_repository {
                 carried: &CarriedReads,
                 fence: &$crate::repositories::resumable_turns::ReplyFence<'_>,
             ) -> AppResult<Option<MessageRecord>> {
-                self.insert_message(None, params, carried, Some(fence))
+                self.insert_message(fence.reply_id, params, carried, Some(fence))
                     .await
             }
 

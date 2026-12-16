@@ -119,6 +119,10 @@ pub struct ReplyFence<'a> {
     pub leased_by: &'a str,
     /// The lease the write extends the hold to, unix milliseconds.
     pub lease_until_ms: i64,
+    /// The id the reply is stored under, when a later run looks for it
+    /// there (carnet#2140); a fresh one for `None`. A reply already standing
+    /// under it is returned as it is and nothing is written.
+    pub reply_id: Option<&'a str>,
 }
 
 /// What one sweep pass asks for.

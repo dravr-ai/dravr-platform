@@ -31,8 +31,9 @@
 //! Best-effort: the post is awaited inside the turn once the row is stored,
 //! so it reaches the chat before the request answers (carnet#1352); a chat
 //! that refuses it is logged and never fails the turn. The post of a recorded
-//! turn's question outlives the turn being dropped, and is taken by one run
-//! alone ([`question_relay`], carnet#2136).
+//! turn's question, and of its reply, outlives the turn being dropped, and is
+//! taken by one run alone ([`question_relay`], carnet#2136;
+//! [`room_copy`](crate::room_copy), carnet#2140).
 
 use std::sync::Arc;
 
@@ -461,16 +462,15 @@ pub(crate) fn reply_crosses(origin: TurnOrigin, drawn_from_members_only: bool) -
 ///
 /// A turn the platform started answers nobody's post, so its reply stays in
 /// the app, and so does a reply drawn from data kept to Dravr's members
-/// ([`reply_crosses`]).
+/// (`members_only`, [`reply_crosses`]).
 pub(crate) async fn relay_reply(
     ctx: &ChatPipelineContext,
     surface: SurfaceId,
-    origin: TurnOrigin,
+    (origin, members_only): (TurnOrigin, bool),
     conversation: &ConversationRecord,
     (author, reply_id): (&str, &str),
     text: &str,
 ) {
-    let members_only = ai_scope::derived_members_only();
     if members_only && origin == TurnOrigin::Athlete {
         info!(conversation_id = %conversation.id, "room relay: the reply was drawn from data kept to Dravr's members; kept in the app");
     }

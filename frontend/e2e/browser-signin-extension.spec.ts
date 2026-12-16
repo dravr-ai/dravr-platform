@@ -101,6 +101,8 @@ async function launchWithExtension(garminPort: number): Promise<BrowserContext> 
       '--ignore-certificate-errors',
     ],
   });
+  let closed = false;
+  context.on('close', () => { closed = true; });
   await context.route(`${APP_ORIGIN}/**`, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.startsWith('/api/')) {
@@ -108,10 +110,16 @@ async function launchWithExtension(garminPort: number): Promise<BrowserContext> 
       return;
     }
     try {
-      const response = await route.fetch({ url: `${DEV_SERVER}${url.pathname}${url.search}` });
+      // Vite closes an idle connection under a request now and then: asked again.
+      const response = await route.fetch({ url: `${DEV_SERVER}${url.pathname}${url.search}`, maxRetries: 3 });
       await route.fulfill({ response });
-    } catch {
+    } catch (error) {
       // The test closed the browser while Vite was answering.
+      if (closed) return;
+      // A request left unanswered holds the page's load until the test times
+      // out, with nothing said of why.
+      console.error(`The dev server did not answer ${url.pathname}:`, error);
+      await route.abort().catch(() => {});
     }
   });
   await context.addInitScript(() => localStorage.setItem('pierre_app_language', 'en'));

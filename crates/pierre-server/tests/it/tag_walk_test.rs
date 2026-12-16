@@ -38,6 +38,7 @@ use pierre_core::models::{
 };
 use pierre_database::repositories::{BackfillJobKind, BackfillJobState};
 use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_providers::request_budget::{budget_period, FIFTEEN_MINUTES};
 use pierre_tool_runtime::activity_backfill::tag_walk::{ask_tag_walk, TagWalkAsked};
 use pierre_tool_runtime::activity_backfill_resume::resume_backfill_jobs;
 use pierre_tool_runtime::runtime::ToolRuntime;
@@ -449,11 +450,8 @@ async fn a_page_the_service_did_not_read_whole_is_read_again() {
     );
 }
 
-/// The walk spends the session walk's burst, not more: of thirty pages, ten
-/// are read in fifteen minutes, once each in order, and the walk waits for
-/// its window, owing the eleventh.
-#[tokio::test]
-async fn a_walk_reads_no_more_than_the_session_burst() {
+/// Walk thirty pages until ten are read, then try twelve times more.
+async fn walked_past_the_burst() -> (Arc<ServerContext>, Uuid, TenantId, Arc<MockSessionReader>) {
     let (url, reader) = mock_session_reader(pages_of(600, true)).await;
     let (resources, user_id, tenant) = athlete(&url, 600).await;
     history_walked(&resources, user_id, tenant).await;
@@ -477,6 +475,23 @@ async fn a_walk_reads_no_more_than_the_session_burst() {
         resume_backfill_jobs(runtime.clone()).await.unwrap();
         time::sleep(Duration::from_millis(100)).await;
     }
+    (resources, user_id, tenant, reader)
+}
+
+/// The walk spends the session walk's burst, not more: of thirty pages, ten
+/// are read in fifteen minutes, once each in order, and the walk waits for
+/// its window, owing the eleventh.
+#[tokio::test]
+async fn a_walk_reads_no_more_than_the_session_burst() {
+    // The windows are the clock's quarter hours: a walk that crossed one
+    // rightly had two bursts, and is walked again inside the next.
+    let (resources, user_id, tenant, reader) = loop {
+        let opened = budget_period(Timestamp::now(), FIFTEEN_MINUTES);
+        let walk = walked_past_the_burst().await;
+        if budget_period(Timestamp::now(), FIFTEEN_MINUTES) == opened {
+            break walk;
+        }
+    };
 
     assert_eq!(
         reader.searched_pages(),

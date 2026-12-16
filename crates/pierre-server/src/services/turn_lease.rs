@@ -23,7 +23,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
-use pierre_chat_pipeline::hooks::{QuestionRelay, RecordedTurn};
+use pierre_chat_pipeline::hooks::{QuestionRelay, RecordedTurn, ReplyCopies};
+use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::TenantId;
 use pierre_database::repositories::{ReplyFence, TurnLease};
 use pierre_services::lease_guard::{keep_lease, LeaseGuard};
@@ -154,7 +155,8 @@ async fn claim_question(
 ///
 /// It tells a resumed run which stored question to answer, records the
 /// question the first run to get that far stored, with its post into a
-/// connected chat (carnet#2136), and fences the reply's write: the write lands
+/// connected chat (carnet#2136), carries a stored reply's copies to their end
+/// (carnet#2140), and fences the reply's write: the write lands
 /// only while the row is still leased here, checked in its own transaction, so
 /// a run stalled past its lease that wakes after another run took the row
 /// stores nothing and the athlete never gets two replies (carnet#1352).
@@ -171,24 +173,30 @@ pub(crate) struct LeasedTurn {
     row_id: String,
     /// The question an earlier run recorded, when one did.
     question: Option<String>,
+    /// The id the reply is stored under, for a later run to find it there;
+    /// `None` leaves it a fresh one.
+    reply_id: Option<String>,
     /// Set when the fenced reply found the row in another run's hands.
     superseded: AtomicBool,
 }
 
 impl LeasedTurn {
     /// The hold on row `row_id` under `tenant_id`, whose earlier run recorded
-    /// `question` (`None` when no run did).
+    /// `question` (`None` when no run did). `reply_id` is the id its reply is
+    /// stored under, when a later run looks for it there.
     pub(crate) const fn new(
         resources: Arc<ServerContext>,
         tenant_id: TenantId,
         row_id: String,
         question: Option<String>,
+        reply_id: Option<String>,
     ) -> Self {
         Self {
             resources,
             tenant_id,
             row_id,
             question,
+            reply_id,
             superseded: AtomicBool::new(false),
         }
     }
@@ -243,7 +251,18 @@ impl RecordedTurn for LeasedTurn {
             row_id: &self.row_id,
             leased_by: lease.leased_by,
             lease_until_ms: lease.lease_until_ms,
+            reply_id: self.reply_id.as_deref(),
         }
+    }
+
+    async fn reply_stored(&self, copies: ReplyCopies) -> AppResult<()> {
+        // Its own task, for the reason the question's post has one.
+        self.resources
+            .common
+            .turns
+            .run_awaited(copies.in_current_span())
+            .await
+            .unwrap_or_else(|| Err(AppError::internal("the reply's room copies never ended")))
     }
 
     fn lost_the_turn(&self) {

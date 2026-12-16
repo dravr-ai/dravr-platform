@@ -960,7 +960,7 @@ macro_rules! impl_coaching_group_repository {
             async fn append_transcript_entry(
                 &self,
                 entry: &NewGroupTranscriptEntry<'_>,
-            ) -> AppResult<()> {
+            ) -> AppResult<bool> {
                 let id = transcript_entry_id(entry);
                 let mut tx = self.pool().begin().await.map_err(|e| {
                     AppError::database(format!("Failed to begin a transcript entry: {e}"))
@@ -984,7 +984,7 @@ macro_rules! impl_coaching_group_repository {
                     })?;
                 if written.rows_affected() == 0 {
                     // Already copied, with its members; the drop rolls back.
-                    return Ok(());
+                    return Ok(false);
                 }
                 // One link row per member other than the author, the
                 // strictest of their reads (carnet#1511 call 19).
@@ -1012,7 +1012,7 @@ macro_rules! impl_coaching_group_repository {
                     AppError::database(format!("Failed to commit a transcript entry: {e}"))
                 })?;
 
-                Ok(())
+                Ok(true)
             }
 
             async fn list_transcript_visible_to(

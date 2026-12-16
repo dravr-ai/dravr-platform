@@ -78,11 +78,11 @@ use self::first_welcome::{
     FirstWelcomeLines, FirstWelcomeTemplates, WelcomeFacts, Wording,
 };
 use crate::envelope::{ActionKind, TurnAction};
+use crate::room_copy::fan_out_to_group_transcript;
 use crate::stages::command_persistence::actions_content_blocks;
 use crate::stages::introduction::{
     collapse_whitespace, current_topic, display_title, introduction_thread,
 };
-use crate::stages::persistence::fan_out_to_group_transcript;
 use crate::suggestions::{emit_shown, Postback, SuggestionEvent, SURFACE_AGENT_WELCOME};
 use crate::surface_profile::SurfaceId;
 

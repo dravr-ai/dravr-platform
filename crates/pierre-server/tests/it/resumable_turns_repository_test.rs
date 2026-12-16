@@ -721,6 +721,7 @@ async fn a_reply_is_written_only_while_its_run_still_holds_the_turn() -> Result<
         row_id: &turn.id,
         leased_by,
         lease_until_ms: 20_000 + LEASE_MS,
+        reply_id: None,
     };
     assert!(
         repos

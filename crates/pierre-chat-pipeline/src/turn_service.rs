@@ -65,12 +65,12 @@ use crate::language::{resolve_turn_locale, LocaleClassifier};
 use crate::next_steps::{NextSteps, StepsAfter, StepsFor};
 use crate::quota_policy::{check_pre_chat_quotas_scoped, settle_quota_notice, PreChatScope};
 use crate::recorders::usage_sink;
+use crate::room_copy::fan_out_to_group_transcript;
 use crate::room_relay::read_in_the_room;
 use crate::stages::agent_mention::resolve_agent_mention;
 use crate::stages::command_persistence::{
     is_room_visible, persist_command_turn, CommandPersistence, PersistedCommandReply,
 };
-use crate::stages::persistence::fan_out_to_group_transcript;
 use crate::stages::prompt_assembly::answering_agent_id;
 use crate::surface_profile::{SurfaceId, SurfaceProfile};
 use crate::turn::{AmbientContext, TurnInput};

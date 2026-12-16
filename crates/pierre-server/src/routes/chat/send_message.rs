@@ -54,7 +54,9 @@ use super::common::{
     refuse_unshared_subject,
 };
 use super::dto::SendMessageRequest;
-use super::recorded_turn::{claim, record_live, recording_runner, HeldRow, Recording};
+use super::recorded_turn::{
+    claim, closed_on_its_reply, record_live, recording_runner, HeldRow, Recording,
+};
 use super::room_quote::verify_room_quote;
 use super::turn_egress::TurnEgress;
 use super::turn_response::TurnResponse;
@@ -483,7 +485,7 @@ async fn stream_turn(
     let stop = TurnStop::armed();
     let leased = held
         .as_ref()
-        .map(|(row, _)| row.leased(&egress.resources, None));
+        .map(|(row, _)| row.leased(&egress.resources, egress.turn_id, None));
     let heartbeat = held
         .as_ref()
         .map(|(row, _)| row.heartbeat(&egress.resources));
@@ -700,7 +702,8 @@ impl StreamedTurn {
     }
 
     /// A run cut short: hand a recorded turn with attempts left to a
-    /// delivery, and close any other with the interrupted notice.
+    /// delivery, and close any other with the interrupted notice, unless its
+    /// reply is already stored.
     ///
     /// A run that `wrote` — sent a call that may change the athlete's data to
     /// the dispatch gate — is never handed off: the delivery would run the
@@ -715,8 +718,17 @@ impl StreamedTurn {
                 if wrote {
                     info!(turn_id = %self.egress.turn_id, cause, "cut in-app turn already sent a write; closing it rather than running it again");
                 }
-                close_interrupted_turn(&self.egress, &self.profile.locale, self.start_time, cause)
+                // A reply stored before the cut is owed its room copies here:
+                // nothing else will look at this row again.
+                if !closed_on_its_reply(&self.egress, self.profile.surface).await {
+                    close_interrupted_turn(
+                        &self.egress,
+                        &self.profile.locale,
+                        self.start_time,
+                        cause,
+                    )
                     .await;
+                }
                 row.finish(resources).await;
             }
             None => {

@@ -721,13 +721,11 @@ pub trait CoachingGroupRepository:
 
     // -- Room transcript (surface-neutral read model) --
 
-    /// Append one utterance to the group's shared room transcript.
-    ///
-    /// Called by chat-pipeline persistence for every user/assistant row of a
-    /// group-bound conversation (whatever surface the turn arrived on), and
-    /// by the messaging ingress for ambient room chatter. A chat row copied
-    /// again writes nothing: its entry keeps one id (carnet#2136).
-    async fn append_transcript_entry(&self, entry: &NewGroupTranscriptEntry<'_>) -> AppResult<()>;
+    /// Append one utterance to the group's shared room transcript: every row of
+    /// a group-bound conversation, and ambient room chatter. `false` when a
+    /// chat row was already copied and nothing is written (carnet#2136).
+    async fn append_transcript_entry(&self, entry: &NewGroupTranscriptEntry<'_>)
+        -> AppResult<bool>;
 
     /// Read the newest transcript entries the viewer may see, newest first.
     ///

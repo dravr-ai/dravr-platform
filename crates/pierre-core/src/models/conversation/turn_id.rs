@@ -56,6 +56,14 @@ impl ConversationTurnId {
         self.0
     }
 
+    /// The id a recorded turn stores its reply under: one per turn, so a run
+    /// that takes a cut turn over finds the reply an earlier run stored
+    /// rather than guessing at the thread's latest row (carnet#2140).
+    #[must_use]
+    pub fn reply_id(self) -> String {
+        Uuid::new_v5(&self.0, b"reply").to_string()
+    }
+
     /// Sentinel value used for rows that pre-date turn threading.
     ///
     /// Stored as the nil UUID. Documented in the migration history

@@ -38,6 +38,7 @@ pub use super::routine_card::report_change_declined;
 pub use super::routine_card::{ClosingCard, CHANGE_OFFER_DAYS, UNANSWERED_BEFORE_OFFER};
 use super::turn_stop::TurnStop;
 use pierre_agui::AgUiSink;
+use pierre_core::errors::AppResult;
 use pierre_core::models::TenantId;
 use pierre_providers::ai_scope::Provenance;
 pub use pierre_services::chat_stream::{
@@ -90,6 +91,10 @@ pub trait ScenePublisher: Send + Sync {
 /// so it can outlive the turn that stored the question.
 pub type QuestionRelay = Pin<Box<dyn Future<Output = ()> + Send>>;
 
+/// A stored reply's copies into its group's room history and connected chat,
+/// owned, so they can outlive the turn that stored the reply.
+pub type ReplyCopies = Pin<Box<dyn Future<Output = AppResult<()>> + Send>>;
+
 /// The durable row a turn runs from, which another run may take over.
 ///
 /// A turn that outlives its request — an in-app turn whose athlete hung up, a
@@ -125,6 +130,15 @@ pub trait RecordedTurn: Send + Sync {
     /// its own transaction, and stores nothing when the row is no longer
     /// this run's.
     fn reply_fence(&self) -> ReplyFence<'_>;
+
+    /// The reply is stored; `copies` carries it into the group's room and
+    /// connected chat. Once started they are carried to their end, even when
+    /// the turn is dropped (carnet#2140).
+    ///
+    /// # Errors
+    ///
+    /// Returns what `copies` failed on.
+    async fn reply_stored(&self, copies: ReplyCopies) -> AppResult<()>;
 
     /// The fenced write found the row in another run's hands: this run was
     /// stalled past its lease and stored no reply, and that run answers.

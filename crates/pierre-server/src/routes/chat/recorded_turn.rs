@@ -42,6 +42,14 @@
 //!   a delivery that lands on the very instance whose run stalled is not told
 //!   apart from it.
 //!
+//! The reply is stored under an id the turn fixes
+//! ([`ConversationTurnId::reply_id`]), so whoever settles a cut turn finds it
+//! there, and makes the copies in the group's room and connected chat that the
+//! cut run did not get to ([`carry_stored_reply`], carnet#2140). What follows
+//! the copies — claim verdicts, the session's closing state, memory and
+//! playbook extraction — is not replayed: a cut loses it, as it loses the
+//! extraction of a turn that never ends.
+//!
 //! The claim also orders the turn behind a messaging turn of the same thread
 //! on another instance (carnet#840), which the per-process lock cannot see.
 //! A caller outside Dravr's apps, an admin's support session, a slash command
@@ -53,15 +61,18 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use pierre_chat_pipeline::room_copy::copy_stored_reply;
 use pierre_chat_pipeline::suggestions::is_postback;
-use pierre_core::models::TenantId;
+use pierre_chat_pipeline::SurfaceId;
+use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::{ConversationTurnId, TenantId};
 use pierre_core::permissions::impersonation::CredentialKind;
 use pierre_core::transport::Transport;
 use pierre_database::repositories::{ResumableTurnRow, TurnClaim};
 use pierre_services::lease_guard::LeaseGuard;
 use tokio::time;
 use tokio_util::sync::CancellationToken;
-use tracing::{info, warn};
+use tracing::{info, warn, Instrument};
 use uuid::Uuid;
 
 use super::dto::SendMessageRequest;
@@ -172,11 +183,12 @@ impl HeldRow {
         self.attempts < MAX_TURN_ATTEMPTS
     }
 
-    /// The pipeline's view of this hold, answering `question` when an
-    /// earlier run stored it.
+    /// The pipeline's view of this hold on turn `turn_id`, answering
+    /// `question` when an earlier run stored it.
     pub(super) fn leased(
         &self,
         resources: &Arc<ServerContext>,
+        turn_id: ConversationTurnId,
         question: Option<String>,
     ) -> LeasedTurn {
         LeasedTurn::new(
@@ -184,6 +196,7 @@ impl HeldRow {
             self.tenant_id,
             self.row_id.clone(),
             question,
+            Some(turn_id.reply_id()),
         )
     }
 
@@ -251,6 +264,78 @@ impl HeldRow {
             .ok()
             .flatten()
     }
+}
+
+/// Copy the reply a cut run of this turn stored, when one did, into its
+/// group's room and connected chat, unless that run already had (carnet#2140).
+/// Returns whether the turn has its reply.
+///
+/// Its own task, so a dropped request cannot part the room entry from the
+/// post, and a drain waits for both.
+///
+/// # Errors
+///
+/// Returns database errors from the reads and the room entry's write.
+async fn carry_stored_reply(egress: &TurnEgress, surface: SurfaceId) -> AppResult<bool> {
+    let resources = Arc::clone(&egress.resources);
+    let conversation = egress.conversation.clone();
+    let (tenant_id, user_id) = (egress.tenant_id, egress.user_id.to_string());
+    let reply_id = egress.turn_id.reply_id();
+    let copies = async move {
+        copy_stored_reply(
+            &resources.chat_pipeline_context(),
+            surface,
+            &conversation,
+            (tenant_id, &user_id),
+            &reply_id,
+        )
+        .await
+    };
+    egress
+        .resources
+        .common
+        .turns
+        .run_awaited(copies.in_current_span())
+        .await
+        .unwrap_or_else(|| Err(AppError::internal("the stored reply's copies never ended")))
+}
+
+/// [`carry_stored_reply`] for a cut run that no other run follows: whether the
+/// turn has its reply, so that only a turn without one is closed with a
+/// notice. The copies may wait on the chat, and the athlete's next question
+/// may land meanwhile: the thread's latest row no longer tells.
+///
+/// A copy that failed is logged, and the turn still closes on the reply it has.
+pub(super) async fn closed_on_its_reply(egress: &TurnEgress, surface: SurfaceId) -> bool {
+    match carry_stored_reply(egress, surface).await {
+        Ok(stored) => stored,
+        Err(e) => {
+            warn!(error = %e, turn_id = %egress.turn_id, "cut in-app turn's stored reply could not be carried to its room");
+            reply_is_stored(egress).await
+        }
+    }
+}
+
+/// Whether a run of this turn stored its reply, whatever became of the
+/// reply's copies. A failed read is logged and reads as no reply.
+async fn reply_is_stored(egress: &TurnEgress) -> bool {
+    egress
+        .resources
+        .common
+        .repos
+        .chat
+        .get_message(
+            &egress.conversation.id,
+            &egress.user_id.to_string(),
+            egress.tenant_id,
+            &egress.turn_id.reply_id(),
+        )
+        .await
+        .unwrap_or_else(|e| {
+            warn!(error = %e, turn_id = %egress.turn_id, "cut in-app turn's stored reply could not be read");
+            None
+        })
+        .is_some()
 }
 
 /// What recording a live turn came to.
@@ -400,7 +485,7 @@ mod delivery {
     use super::super::dto::{ClientInputSource, SendMessageRequest};
     use super::super::room_quote::verify_room_quote;
     use super::super::turn_egress::TurnEgress;
-    use super::HeldRow;
+    use super::{carry_stored_reply, closed_on_its_reply, reply_is_stored, HeldRow};
     use crate::mcp::resources::ServerContext;
     use crate::services::ask_privately::deliver_private_answer;
     use crate::services::conversation_turn_lock::{acquire_turn_lock, evict_idle_turn_lock};
@@ -457,8 +542,8 @@ mod delivery {
                 return Some(TurnClose::HandedOff);
             }
         };
-        if settled_without_running(&rebuilt, &held, &row).await {
-            return Some(TurnClose::Finished);
+        if let Some(close) = settled_without_running(&rebuilt, &held, &row).await {
+            return Some(close);
         }
         info!(
             row_id = %row.id,
@@ -475,38 +560,81 @@ mod delivery {
             .await
     }
 
-    /// Settle a row that must not run again: one past its attempt cap, whose
-    /// closing run died too, is closed with the interrupted notice; one the
-    /// run it was handed off from already answered is finished; one whose
-    /// earlier run sent a write to the dispatch gate is closed with the
+    /// Settle a row that must not run again: one whose reply an earlier run
+    /// stored is finished, once the copies that run did not get to are made;
+    /// one past its attempt cap, whose closing run died too, is closed with
+    /// the interrupted notice; one otherwise answered already is finished; one
+    /// whose earlier run sent a write to the dispatch gate is closed with the
     /// interrupted notice, because running it again would make the same call
-    /// twice. `true` when the row was settled here.
+    /// twice. How it closed when it was settled here.
     async fn settled_without_running(
         rebuilt: &Rebuilt,
         held: &HeldRow,
         row: &ResumableTurnRow,
-    ) -> bool {
+    ) -> Option<TurnClose> {
         let resources = &rebuilt.egress.resources;
         let thread = rebuilt.egress.thread();
         let question = row.question_message_id.as_deref();
+        if let Some(close) = settled_on_its_reply(rebuilt, held, row).await {
+            return Some(close);
+        }
         if row.attempts > super::MAX_TURN_ATTEMPTS {
             close_unanswered_turn(&thread, question, &rebuilt.profile.locale).await;
             held.finish(resources).await;
-            return true;
+            return Some(TurnClose::Finished);
         }
         if settled_as_answered(rebuilt, held, row).await {
-            return true;
+            return Some(TurnClose::Finished);
         }
         if row.write_dispatched_at_ms.is_some() {
             info!(row_id = %row.id, "in-app turn sent a write before it was cut; closed, never run again");
             close_unanswered_turn(&thread, question, &rebuilt.profile.locale).await;
             held.finish(resources).await;
-            return true;
+            return Some(TurnClose::Finished);
         }
-        false
+        None
     }
 
-    /// Finish a row the run it was handed off from already answered.
+    /// Finish a row whose reply an earlier run stored, once the copies that
+    /// run did not get to are made. `None` when the turn has no reply.
+    ///
+    /// Handed back when the reply could not be read or copied, up to the run
+    /// that only closes it: a turn that may have its reply is never run again,
+    /// since the second run would answer, and act, a second time. The closing
+    /// run finishes a turn whose reply is stored without its copies, never
+    /// with a notice.
+    async fn settled_on_its_reply(
+        rebuilt: &Rebuilt,
+        held: &HeldRow,
+        row: &ResumableTurnRow,
+    ) -> Option<TurnClose> {
+        let resources = &rebuilt.egress.resources;
+        match carry_stored_reply(&rebuilt.egress, rebuilt.profile.surface).await {
+            Ok(false) => None,
+            Ok(true) => {
+                info!(row_id = %row.id, "in-app turn's reply was stored by an earlier run; finishing it");
+                held.finish(resources).await;
+                Some(TurnClose::Finished)
+            }
+            Err(e) => {
+                let handed_back = row.attempts <= super::MAX_TURN_ATTEMPTS;
+                warn!(error = %e, row_id = %row.id, handed_back, "in-app turn's stored reply could not be carried to its room");
+                if handed_back {
+                    held.release(resources).await;
+                    return Some(TurnClose::HandedOff);
+                }
+                if !reply_is_stored(&rebuilt.egress).await {
+                    return None;
+                }
+                held.finish(resources).await;
+                Some(TurnClose::Finished)
+            }
+        }
+    }
+
+    /// Finish a row already answered by a row other than its own reply: a
+    /// notice, or a reply stored under an id of its own. Nothing is copied
+    /// into the room: the row may be a post the room never asked for.
     /// `false` when the turn has no answer on file. A question asked
     /// privately is answered only by the reply naming it (carnet#2048), so a
     /// post that landed in its thread first is not taken for it.
@@ -521,7 +649,7 @@ mod delivery {
         if !turn_already_answered(&rebuilt.egress.thread(), Some(question)).await {
             return false;
         }
-        info!(row_id = %row.id, "in-app turn already answered by the run it was handed off from");
+        info!(row_id = %row.id, "in-app turn already answered in its thread");
         held.finish(&rebuilt.egress.resources).await;
         true
     }
@@ -538,7 +666,7 @@ mod delivery {
         // The question an earlier write put on file: a run refused before it
         // reached it still closes it.
         let stored = question.clone();
-        let leased = held.leased(&resources, question);
+        let leased = held.leased(&resources, egress.turn_id, question);
         let hooks = pipeline::PipelineHooks {
             // The athlete can still stop it: `POST …/stop` is filed in the
             // database, so it reaches this run on whichever instance.
@@ -606,10 +734,22 @@ mod delivery {
                 TurnClose::HandedOff
             }
             None => {
-                close_unanswered_turn(&egress.thread(), stored.as_deref(), &profile.locale).await;
+                close_cut_turn(&egress, &profile, stored.as_deref()).await;
                 held.finish(&resources).await;
                 TurnClose::Finished
             }
+        }
+    }
+
+    /// Close a turn the drain cut for good: on its reply when it is stored,
+    /// else with the interrupted notice.
+    async fn close_cut_turn(
+        egress: &TurnEgress,
+        profile: &pipeline::SurfaceProfile,
+        question: Option<&str>,
+    ) {
+        if !closed_on_its_reply(egress, profile.surface).await {
+            close_unanswered_turn(&egress.thread(), question, &profile.locale).await;
         }
     }
 

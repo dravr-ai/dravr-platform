@@ -47,6 +47,7 @@ use pierre_database::repositories::{CoachingGroupRepository, MemberReplay};
 use pierre_providers::ai_scope;
 
 use crate::hooks::{PipelineHooks, RecordedTurn};
+use crate::room_copy::fan_out_to_group_transcript;
 
 mod replayable;
 use super::plan_block::append_block;
@@ -54,7 +55,7 @@ use crate::turn::{TurnInput, UserMessageResult};
 use crate::turn_stop::{markers, question_blocks};
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
-use pierre_core::models::groups::{NewGroupTranscriptEntry, TranscriptOrigin, TranscriptSpeaker};
+use pierre_core::models::groups::TranscriptSpeaker;
 use pierre_core::models::{
     AddMessageParams, AnswerTo, AskedPrivately, CarriedRead, CarriedReads, PersistedReplyBlock,
     RoomQuote, TenantId, TurnOrigin,
@@ -99,56 +100,6 @@ async fn advance_read_marker(
 /// athlete triggered from the thread — declares none.
 fn app_reports_reading() -> bool {
     ai_scope::declared_transport().is_some_and(Transport::is_app_session)
-}
-
-/// Fan a just-persisted user/assistant row out to the group's shared room
-/// transcript when the conversation is group-bound. The entry carries the
-/// row's stamp (carnet#769), so a room reader is held to the same terms as a
-/// reader of the row itself.
-///
-/// The entry records every read the row was stored with, `carried`, as what
-/// it carries (carnet#1511 call 19).
-///
-/// The entry is attributed to the conversation's member (`user_id`) for both
-/// speakers: an agent row is the reply that member received, so consent
-/// withholding hides the pair together. Non-group conversations append
-/// nothing. Shared with the turn service, which fans out a room-visible
-/// slash-command turn the same way, so a plan posted with `/plan share` is
-/// in the room history a later turn reads.
-///
-/// # Errors
-///
-/// Returns database errors from the transcript append — the room transcript
-/// is turn persistence, and a silently missing row would replay as a hole in
-/// every member's shared view.
-pub(crate) async fn fan_out_to_group_transcript(
-    groups: &dyn CoachingGroupRepository,
-    conversation: &ConversationRecord,
-    tenant_id: TenantId,
-    user_id: &str,
-    speaker: TranscriptSpeaker,
-    (message, carried): (&MessageRecord, &[CarriedRead]),
-) -> AppResult<()> {
-    let Some(group_id) = conversation.group_id.as_deref() else {
-        return Ok(());
-    };
-    let tenant_str = tenant_id.to_string();
-    // The reads the row was stored with: the entry records them, so it is
-    // read by its own record whatever becomes of the row (carnet#1511 call
-    // 19).
-    let entry = NewGroupTranscriptEntry {
-        group_id,
-        tenant_id: &tenant_str,
-        author_user_id: parse_uuid(user_id)?,
-        speaker,
-        content: &message.content,
-        source_conversation_id: Some(&conversation.id),
-        source_message_id: Some(&message.id),
-        origin: TranscriptOrigin::of_thread_channel(&conversation.channel_type),
-        transport_policy: message.transport_policy,
-        carried,
-    };
-    groups.append_transcript_entry(&entry).await
 }
 
 /// Verify conversation ownership and persist the user message.
@@ -579,7 +530,20 @@ pub async fn persist_assistant_response(
         members: CarriedReads::default(),
         recorded: None,
     };
-    persist_assistant_response_about(database, groups, params, &write, tenant_id, origin).await
+    let (message, conversation) =
+        persist_assistant_response_about(database, params, &write, tenant_id, origin).await?;
+    if origin == TurnOrigin::Athlete {
+        fan_out_to_group_transcript(
+            groups,
+            &conversation,
+            tenant_id,
+            params.user_id,
+            TranscriptSpeaker::Coach,
+            (&message, &[]),
+        )
+        .await?;
+    }
+    Ok((message, conversation))
 }
 
 /// What a reply is written with: the member reads it carries, and the
@@ -599,6 +563,11 @@ impl<'a> ReplyWrite<'a> {
             recorded: hooks.recorded,
         }
     }
+
+    /// The member reads the reply carries.
+    pub(crate) fn reads(&self) -> &[CarriedRead] {
+        self.members.reads()
+    }
 }
 
 /// [`persist_assistant_response`] for a reply carrying `write`'s member
@@ -611,13 +580,15 @@ impl<'a> ReplyWrite<'a> {
 /// so a run stalled past its lease that wakes after another run took the
 /// turn over stores nothing, and the athlete never gets two replies.
 ///
+/// The group's copies of the reply are the caller's to make
+/// ([`crate::room_copy::copy_reply`]).
+///
 /// # Errors
 ///
 /// As [`persist_assistant_response`], the error naming a member, and
 /// [`ErrorCode::ResourceLocked`] when another run holds the turn's row.
 pub(crate) async fn persist_assistant_response_about(
     database: &dyn ChatRepository,
-    groups: &dyn CoachingGroupRepository,
     params: &AddMessageParams<'_>,
     write: &ReplyWrite<'_>,
     tenant_id: TenantId,
@@ -644,8 +615,7 @@ pub(crate) async fn persist_assistant_response_about(
             message
         }
     };
-    let answers_the_athlete = origin == TurnOrigin::Athlete;
-    if answers_the_athlete && !app_reports_reading() {
+    if origin == TurnOrigin::Athlete && !app_reports_reading() {
         advance_read_marker(
             database,
             params.conversation_id,
@@ -661,18 +631,6 @@ pub(crate) async fn persist_assistant_response_about(
         .await?
         .ok_or_else(|| AppError::internal("Failed to get updated conversation"))?;
 
-    if answers_the_athlete {
-        fan_out_to_group_transcript(
-            groups,
-            &conversation,
-            tenant_id,
-            params.user_id,
-            TranscriptSpeaker::Coach,
-            (&message, members.reads()),
-        )
-        .await?;
-    }
-
     Ok((message, conversation))
 }
 
@@ -684,7 +642,7 @@ mod tests {
     mod recorded {
         use std::sync::atomic::{AtomicBool, Ordering};
 
-        use crate::hooks::QuestionRelay;
+        use crate::hooks::{QuestionRelay, ReplyCopies};
         use async_trait::async_trait;
         use pierre_core::models::groups::RoomTranscriptEntry;
         use pierre_core::models::{ConversationTurnId, InputSource, UsageAttribution};
@@ -874,12 +832,17 @@ mod tests {
 
             async fn question_stored(&self, _message_id: &str, _relay: Option<QuestionRelay>) {}
 
+            async fn reply_stored(&self, copies: ReplyCopies) -> AppResult<()> {
+                copies.await
+            }
+
             fn reply_fence(&self) -> ReplyFence<'_> {
                 ReplyFence {
                     tenant_id: self.tenant,
                     row_id: &self.row_id,
                     leased_by: self.holder,
                     lease_until_ms: 200_000,
+                    reply_id: None,
                 }
             }
 
@@ -893,10 +856,8 @@ mod tests {
                 members: CarriedReads::default(),
                 recorded: Some(hold),
             };
-            let groups = thread.db.repositories().groups.as_ref();
             persist_assistant_response_about(
                 thread.chat(),
-                groups,
                 &thread.params("assistant", "212 W de moyenne."),
                 &write,
                 thread.tenant,

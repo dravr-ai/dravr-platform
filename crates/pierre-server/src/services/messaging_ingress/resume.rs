@@ -164,6 +164,8 @@ pub(super) fn leased_turn(dispatch: &PendingDispatch) -> Option<LeasedTurn> {
         dispatch.session_tenant_id,
         record.row_id.clone(),
         record.question_message_id.clone(),
+        // A messaging turn is never looked up by its reply: it answers again.
+        None,
     ))
 }
 

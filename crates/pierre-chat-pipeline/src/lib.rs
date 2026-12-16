@@ -56,6 +56,8 @@ pub mod quota_policy;
 mod reconnect;
 pub mod recorders;
 pub(crate) mod recovery;
+/// A stored reply's copies into its group's room history and connected chat (carnet#2140).
+pub mod room_copy;
 /// Relaying a web or mobile turn into its group's connected chat (carnet#1683, D2).
 pub mod room_relay;
 /// The card a routine drafted in chat is confirmed with (carnet#1793).
@@ -951,28 +953,29 @@ async fn answer_stored_turn(
     // A platform turn's tool rounds land now that its reply is admitted,
     // ahead of the reply drawn from them.
     tool_rounds.persist_held(hooks.stored_as).await;
+    let reply_write = stages::persistence::ReplyWrite::of_turn(hooks);
     let (assistant_message, updated_conversation) = science_notes
         .told_once(stages::persistence::persist_assistant_response_about(
             database,
-            ctx.repos.groups.as_ref(),
             &assistant_params,
-            &stages::persistence::ReplyWrite::of_turn(hooks),
+            &reply_write,
             input.conversation_tenant_id,
             input.origin,
         ))
         .await?;
-    // The reply to an app post in a group connected to a chat follows that
-    // post into the chat, when the room may read it (carnet#1683) and it was
-    // drawn from nothing kept to Dravr's members (carnet#1170).
-    room_relay::relay_reply(
-        ctx,
-        profile.surface,
-        input.origin,
-        &updated_conversation,
-        (&input.user_id, &assistant_message.id),
-        &persisted_assistant_content,
-    )
-    .await;
+    // The room history and the connected chat get the reply too, once each,
+    // even when the turn is cut from here on (carnet#2140).
+    if input.origin == TurnOrigin::Athlete {
+        room_copy::copy_reply(
+            ctx,
+            hooks,
+            profile.surface,
+            &updated_conversation,
+            (input.conversation_tenant_id, &input.user_id),
+            (&assistant_message, reply_write.reads()),
+        )
+        .await?;
+    }
 
     // Stage 19.5: Persist claim verdicts now that the assistant message is durable.
     #[cfg(feature = "tools-verification")]
