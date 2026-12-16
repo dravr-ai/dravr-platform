@@ -97,17 +97,29 @@ fn the_rule_covers_the_values_an_athlete_volunteers() {
     }
 }
 
-/// A critical power an athlete states is usually an app's model output, not a
-/// test result (carnet#714). The rule says so, or the agent saves "my CP is
-/// 300" as a measurement and later quotes it as one.
+/// A critical power an athlete gives with no test named is their own value,
+/// as an FTP is; measured needs a named test and estimated a model's output
+/// (carnet#714, carnet#2119). The rule says so, or the agent saves "my CP is
+/// 300" as a measurement, or as an estimate the athlete never made, and
+/// "Vekta says my CP is 300" as the athlete's own number.
 #[test]
-fn a_stated_critical_power_is_saved_as_an_estimate_by_default() {
-    for term in ["critical power", "critical speed", "estimated"] {
+fn a_stated_critical_power_is_saved_as_the_athletes_own_value_by_default() {
+    for term in [
+        "critical power",
+        "critical speed",
+        "their own value",
+        "measured",
+        "estimated, with that app as its source",
+    ] {
         assert!(
             TURN_DIRECTIVE.contains(term),
             "the directive must carry `{term}`: {TURN_DIRECTIVE}"
         );
     }
+    assert!(
+        !TURN_DIRECTIVE.contains("saved as estimated unless"),
+        "the directive still saves a critical power the athlete gave as an estimate: {TURN_DIRECTIVE}"
+    );
 }
 
 /// The capability itself, pinned separately: the directive is worthless if the

@@ -159,6 +159,14 @@ describe('the anchor form', () => {
     const unasked = { ...newAnchorForm('ride', 'ftp', 'watts'), value: '285' };
     expect(readAnchorForm(unasked, 'metric')).toEqual({ ok: false, problem: { field: 'kind', reason: 'kindRequired' } });
   });
+
+  it('sends a stated number with no method, whatever the method field still holds', () => {
+    const form = { ...newAnchorForm('ride', 'ftp', 'watts'), value: '250', kind: 'stated' as const, method: 'ramp test' };
+    const read = readAnchorForm(form, 'metric');
+    expect(read.ok && read.edit).toMatchObject({ value: 250, kind: 'stated', method: null });
+    const measured = readAnchorForm({ ...form, kind: 'measured' }, 'metric');
+    expect(measured.ok && measured.edit.method).toBe('ramp test');
+  });
 });
 
 describe('the saves', () => {

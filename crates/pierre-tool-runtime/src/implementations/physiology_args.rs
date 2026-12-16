@@ -7,7 +7,7 @@
 use dravr_tronc::dates::{CivilDate, Timestamp};
 use pierre_core::config::profiles::FitnessLevel;
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{MeasurementKind, MetricProvenance, PhysiologicalSex};
+use pierre_core::models::{AnchorOrigin, MeasurementKind, MetricProvenance, PhysiologicalSex};
 use serde_json::Value;
 
 use crate::implementations::physiology::MEASUREMENT_SOURCE_MAX_CHARS;
@@ -74,20 +74,37 @@ fn parse_measurement_kind(raw: &str) -> AppResult<MeasurementKind> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "measured" => Ok(MeasurementKind::Measured),
         "estimated" => Ok(MeasurementKind::Estimated),
+        "stated" => Ok(MeasurementKind::Stated),
         other => Err(AppError::invalid_input(format!(
-            "measurement_kind must be measured or estimated; got '{other}'"
+            "measurement_kind must be measured, estimated or stated; got '{other}'"
         ))),
     }
 }
 
+/// Whether `origin` names the athlete: the origin a value they state without
+/// naming a source carries, in any letter case.
+pub(super) fn is_athletes_own(origin: &str) -> bool {
+    AnchorOrigin::parse(&origin.to_ascii_lowercase()) == Some(AnchorOrigin::Athlete)
+}
+
+/// Read an optional text argument, trimmed, refusing a value that is no text:
+/// a source or a kind dropped in silence would leave an app's value to read
+/// as the athlete's own.
+fn optional_text<'args>(args: &'args Value, key: &str) -> AppResult<Option<&'args str>> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(raw) => raw
+            .as_str()
+            .map(|text| Some(text.trim()))
+            .ok_or_else(|| AppError::invalid_input(format!("{key} must be text; got {raw}"))),
+    }
+}
+
 /// Read an optional free-text label (`measurement_source`, `vo2_max_method`,
-/// `vdot_method`): trimmed, `None` when blank, refused past
-/// [`MEASUREMENT_SOURCE_MAX_CHARS`].
+/// `vdot_method`, a sport anchor's `source` or `method`): trimmed, `None` when
+/// blank, refused when it is no text or past [`MEASUREMENT_SOURCE_MAX_CHARS`].
 pub(super) fn optional_label(args: &Value, key: &str) -> AppResult<Option<String>> {
-    let label = args
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
+    let label = optional_text(args, key)?
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
     if label
@@ -143,27 +160,159 @@ impl VdotStatement {
     }
 }
 
+/// The provenance one call gives its critical-power family values, and
+/// whether the call named its kind.
+pub(super) struct StatedProvenance {
+    /// The provenance every provenanced value in the call takes.
+    pub(super) provenance: MetricProvenance,
+    /// Whether the call named `measurement_kind`; one that did not took
+    /// [`MeasurementKind::Stated`] as the athlete's own number.
+    pub(super) kind_named: bool,
+}
+
 /// Parse the provenance one call gives its critical-power family values:
 /// `None` when the call names none of `measurement_kind`,
-/// `measurement_source` or `measured_on`.
+/// `measurement_source` or `measured_on` and sets none of those values.
+///
+/// A value the call gives with no kind, from the athlete (no
+/// `measurement_source`, or the athlete's own origin), is
+/// [`MeasurementKind::Stated`]: the athlete's own number, as an FTP is.
+/// `stated` named is the athlete's own number too, so it is refused for any
+/// other source. A value another source produced names its kind.
 ///
 /// # Errors
 /// Returns an invalid-input error when `measurement_source` or `measured_on`
-/// arrives without `measurement_kind`, the source is too long, or the date is
-/// not a `YYYY-MM-DD` day up to today.
-pub(super) fn provenance_from_args(args: &Value) -> AppResult<Option<MetricProvenance>> {
-    let kind = args
-        .get("measurement_kind")
-        .and_then(Value::as_str)
+/// arrives with no value to describe, a value from a source other than the
+/// athlete arrives without `measurement_kind`, `stated` names another
+/// source, the kind or the source is no text, the source is too long, or the
+/// date is not a `YYYY-MM-DD` day up to today.
+pub(super) fn provenance_from_args(
+    args: &Value,
+    carries_value: bool,
+) -> AppResult<Option<StatedProvenance>> {
+    let named = optional_text(args, "measurement_kind")?
         .map(parse_measurement_kind)
         .transpose()?;
     let origin = optional_label(args, "measurement_source")?;
     let as_of = optional_past_day(args, "measured_on")?;
-    match kind {
-        Some(kind) => Ok(Some(MetricProvenance { kind, origin, as_of })),
-        None if origin.is_some() || as_of.is_some() => Err(AppError::invalid_input(
-            "measurement_source and measured_on describe a measurement_kind; pass measurement_kind too",
-        )),
-        None => Ok(None),
+    let athletes_own = origin.as_deref().is_none_or(is_athletes_own);
+    let kind = match named {
+        Some(MeasurementKind::Stated) if !athletes_own => {
+            return Err(AppError::invalid_input(format!(
+                "measurement_kind stated is the athlete's own number, and '{}' produced this one: measured when a named test produced it, estimated otherwise",
+                origin.unwrap_or_default()
+            )));
+        }
+        Some(kind) => kind,
+        None if carries_value && athletes_own => MeasurementKind::Stated,
+        None if carries_value => {
+            return Err(AppError::invalid_input(
+                "measurement_kind is required with a measurement_source other than the athlete: measured only when the athlete named the test that produced it, estimated otherwise",
+            ));
+        }
+        None if origin.is_some() || as_of.is_some() => {
+            return Err(AppError::invalid_input(
+                "measurement_source and measured_on describe a critical power, W′, critical speed or D′; pass one",
+            ));
+        }
+        None => return Ok(None),
+    };
+    Ok(Some(StatedProvenance {
+        provenance: MetricProvenance {
+            kind,
+            origin,
+            as_of,
+        },
+        kind_named: named.is_some(),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn statement(
+        args: &Value,
+        carries_value: bool,
+    ) -> Result<Option<(MeasurementKind, bool)>, String> {
+        provenance_from_args(args, carries_value)
+            .map(|read| read.map(|s| (s.provenance.kind, s.kind_named)))
+            .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn a_value_from_the_athlete_naming_no_kind_is_stated() {
+        for args in [
+            json!({}),
+            json!({ "measurement_source": "athlete" }),
+            json!({ "measurement_source": "Athlete-Reported", "measured_on": "2026-12-01" }),
+        ] {
+            assert_eq!(
+                statement(&args, true),
+                Ok(Some((MeasurementKind::Stated, false))),
+                "bug: the athlete's own number with no kind is not stated: {args}"
+            );
+        }
+        assert_eq!(
+            statement(&json!({}), false),
+            Ok(None),
+            "bug: a call with no value to describe took a provenance"
+        );
+    }
+
+    #[test]
+    fn a_kind_named_is_kept_and_stated_belongs_to_the_athlete_alone() {
+        for (kind, expected) in [
+            ("measured", MeasurementKind::Measured),
+            ("estimated", MeasurementKind::Estimated),
+            (" Stated ", MeasurementKind::Stated),
+        ] {
+            assert_eq!(
+                statement(&json!({ "measurement_kind": kind }), true),
+                Ok(Some((expected, true))),
+                "bug: kind {kind} was rewritten"
+            );
+        }
+        let refused = statement(
+            &json!({ "measurement_kind": "stated", "measurement_source": "vekta" }),
+            true,
+        );
+        assert!(
+            refused.is_err_and(|e| e.contains("athlete's own number")),
+            "bug: a provider's value was stated as the athlete's own"
+        );
+        let unkinded = statement(&json!({ "measurement_source": "vekta" }), true);
+        assert!(
+            unkinded.is_err_and(|e| e.contains("measurement_kind is required")),
+            "bug: a provider's value with no kind took the athlete's kind"
+        );
+        let unknown = statement(&json!({ "measurement_kind": "provider" }), true);
+        assert!(
+            unknown.is_err_and(|e| e.contains("measured, estimated or stated")),
+            "bug: an unknown kind was not refused with the kinds there are"
+        );
+    }
+
+    #[test]
+    fn a_kind_or_source_that_is_no_text_is_refused_rather_than_read_as_the_athletes() {
+        for args in [
+            json!({ "measurement_source": ["vekta"] }),
+            json!({ "measurement_kind": { "kind": "estimated" } }),
+        ] {
+            let read = statement(&args, true);
+            assert!(
+                read.as_ref().is_err_and(|e| e.contains("must be text")),
+                "bug: {args} was dropped and the value taken as the athlete's own: {read:?}"
+            );
+        }
+        assert_eq!(
+            statement(
+                &json!({ "measurement_source": null, "measurement_kind": null }),
+                true
+            ),
+            Ok(Some((MeasurementKind::Stated, false))),
+            "bug: a null kind and source are not read as left out"
+        );
     }
 }

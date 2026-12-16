@@ -233,6 +233,71 @@ describe('PhysiologySettings', () => {
     expect(screen.queryByTestId('physiology-editor')).toBeNull();
   });
 
+  it("starts a new anchor of the athlete's own on stated, with no method to name, and saves it as stated", async () => {
+    api.updatePhysiologyAnchor.mockResolvedValue(body('metric'));
+    render(pane(newClient(), 'metric'));
+
+    fireEvent.click(await screen.findByTestId('physiology-add'));
+    const editor = await screen.findByTestId('physiology-editor');
+    fireEvent.change(within(editor).getByTestId('physiology-editor-sport'), { target: { value: 'swim' } });
+    const kind = within(editor).getByTestId('physiology-editor-kind');
+    expect(kind).toHaveValue('stated');
+    expect(within(kind).getAllByRole('option').map((option) => option.getAttribute('value'))).toEqual(
+      expect.arrayContaining(['measured', 'estimated', 'stated']),
+    );
+    expect(within(editor).queryByTestId('physiology-editor-method')).toBeNull();
+
+    fireEvent.change(within(editor).getByTestId('physiology-editor-value'), { target: { value: '1:35' } });
+    fireEvent.click(within(editor).getByTestId('physiology-editor-save'));
+
+    await waitFor(() => expect(api.updatePhysiologyAnchor).toHaveBeenCalledTimes(1));
+    expect(api.updatePhysiologyAnchor.mock.calls[0][2]).toMatchObject({ value: 95, kind: 'stated', method: null });
+  });
+
+  it('asks the kind when the anchor being added is one the athlete already holds', async () => {
+    render(pane(newClient(), 'metric'));
+
+    fireEvent.click(await screen.findByTestId('physiology-add'));
+    const editor = await screen.findByTestId('physiology-editor');
+    const kind = within(editor).getByTestId('physiology-editor-kind');
+    const choose = (testId: string, value: string) =>
+      fireEvent.change(within(editor).getByTestId(testId), { target: { value } });
+    // The form opens on the ride's FTP, which is stored.
+    expect(kind).toHaveValue('');
+    expect(within(editor).getByTestId('physiology-editor-save')).toBeDisabled();
+
+    choose('physiology-editor-sport', 'run');
+    expect(kind).toHaveValue('');
+    choose('physiology-editor-anchor-choice', 'threshold_speed');
+    expect(kind).toHaveValue('stated');
+    choose('physiology-editor-anchor-choice', 'critical_speed');
+    expect(kind).toHaveValue('');
+    choose('physiology-editor-kind', 'measured');
+    choose('physiology-editor-anchor-choice', 'threshold_speed');
+    expect(kind).toHaveValue('measured');
+  });
+
+  it('asks again how a stored anchor was found, offers stated, and sends no method with it', async () => {
+    render(pane(newClient(), 'metric'));
+
+    fireEvent.click(await screen.findByTestId('physiology-ride-map-edit'));
+    const editor = await screen.findByTestId('physiology-editor');
+    expect(within(editor).getByTestId('physiology-editor-kind')).toHaveValue('');
+    expect(within(editor).getByTestId('physiology-editor-save')).toBeDisabled();
+    expect(within(editor).getByTestId('physiology-editor-method')).toHaveValue('ramp peak');
+
+    fireEvent.change(within(editor).getByTestId('physiology-editor-kind'), { target: { value: 'stated' } });
+    expect(within(editor).queryByTestId('physiology-editor-method')).toBeNull();
+    // A kind chosen by mistake does not cost the method the server holds.
+    fireEvent.change(within(editor).getByTestId('physiology-editor-kind'), { target: { value: 'measured' } });
+    expect(within(editor).getByTestId('physiology-editor-method')).toHaveValue('ramp peak');
+    fireEvent.change(within(editor).getByTestId('physiology-editor-kind'), { target: { value: 'stated' } });
+    fireEvent.click(within(editor).getByTestId('physiology-editor-save'));
+
+    await waitFor(() => expect(api.updatePhysiologyAnchor).toHaveBeenCalledTimes(1));
+    expect(api.updatePhysiologyAnchor.mock.calls[0][2]).toMatchObject({ kind: 'stated', method: null });
+  });
+
   it('adds a run pace typed per mile for an imperial athlete', async () => {
     stored = 'imperial';
     api.updatePhysiologyAnchor.mockResolvedValue(body('imperial'));

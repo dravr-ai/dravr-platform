@@ -204,7 +204,8 @@ export function readAnchorForm(form: AnchorForm, units: DistanceUnit): AnchorFor
     if (ends[0] <= value) low = ends[0];
     else high = ends[0];
   }
-  const method = form.method.trim();
+  // A stated number names no test: the server refuses a method beside it.
+  const method = form.kind === 'stated' ? '' : form.method.trim();
   return {
     ok: true,
     edit: {

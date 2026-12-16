@@ -291,10 +291,246 @@ async fn a_critical_power_without_its_kind_is_refused_and_nothing_is_written() -
         &executor,
         user_id,
         &tenant_id,
-        json!({"critical_speed_mps": 4.2}),
+        json!({"critical_speed_mps": 4.2, "measurement_source": "intervals.icu"}),
     )
     .await?;
     assert!(error.contains("measurement_kind"), "{error}");
+    Ok(())
+}
+
+/// A critical power, critical speed, W′ or D′ the athlete gives with no kind
+/// is their own number, as an FTP is; a kind named is kept as given
+/// (carnet#2119).
+#[tokio::test]
+async fn a_value_the_athlete_gives_with_no_kind_is_stated_and_a_named_kind_is_kept() -> Result<()> {
+    let executor = create_executor().await?;
+    let (user_id, tenant_id) = create_test_user(&executor).await?;
+
+    set_physiology(
+        &executor,
+        user_id,
+        &tenant_id,
+        json!({
+            "critical_power_watts": 250, "w_prime_joules": 20000,
+            "critical_speed_mps": 4.2, "d_prime_meters": 150.0
+        }),
+    )
+    .await?;
+    let profile = stored_profile(&executor, &tenant_id, user_id)
+        .await?
+        .expect("saved");
+    let kinds = [
+        profile.critical_power_watts.map(|v| v.provenance.kind),
+        profile.w_prime_joules.map(|v| v.provenance.kind),
+        profile.critical_speed_mps.map(|v| v.provenance.kind),
+        profile.d_prime_meters.map(|v| v.provenance.kind),
+    ];
+    assert_eq!(
+        kinds,
+        [Some(MeasurementKind::Stated); 4],
+        "bug: a value the athlete gave with no kind is not stored as their own"
+    );
+
+    for (kind, expected) in [
+        ("stated", MeasurementKind::Stated),
+        ("Estimated", MeasurementKind::Estimated),
+        ("measured", MeasurementKind::Measured),
+    ] {
+        set_physiology(
+            &executor,
+            user_id,
+            &tenant_id,
+            json!({"critical_power_watts": 260, "measurement_kind": kind}),
+        )
+        .await?;
+        let cp = stored_profile(&executor, &tenant_id, user_id)
+            .await?
+            .and_then(|p| p.critical_power_watts)
+            .expect("CP is stored");
+        assert_eq!(
+            cp.provenance.kind, expected,
+            "bug: kind {kind} was rewritten"
+        );
+    }
+
+    set_physiology(
+        &executor,
+        user_id,
+        &tenant_id,
+        json!({
+            "critical_speed_mps": 4.4, "measurement_source": "athlete-reported",
+            "measured_on": "2026-12-01"
+        }),
+    )
+    .await?;
+    let cs = stored_profile(&executor, &tenant_id, user_id)
+        .await?
+        .and_then(|p| p.critical_speed_mps)
+        .expect("CS is stored");
+    assert_eq!(
+        (cs.provenance.kind, cs.provenance.origin.as_deref()),
+        (MeasurementKind::Stated, Some("athlete-reported")),
+        "bug: the athlete's own origin and a day, with no kind, did not read as theirs"
+    );
+    Ok(())
+}
+
+/// `stated` is the athlete's own number: another source cannot state it, and
+/// a value from one names its kind.
+#[tokio::test]
+async fn a_value_another_source_produced_is_never_stated() -> Result<()> {
+    let executor = create_executor().await?;
+    let (user_id, tenant_id) = create_test_user(&executor).await?;
+
+    let error = rejection(
+        &executor,
+        user_id,
+        &tenant_id,
+        json!({"critical_power_watts": 300, "measurement_kind": "stated", "measurement_source": "vekta"}),
+    )
+    .await?;
+    assert!(error.contains("athlete's own number"), "{error}");
+    let error = rejection(
+        &executor,
+        user_id,
+        &tenant_id,
+        json!({"critical_power_watts": 300, "measurement_source": "vekta"}),
+    )
+    .await?;
+    assert!(error.contains("measurement_kind is required"), "{error}");
+    assert!(
+        stored_profile(&executor, &tenant_id, user_id)
+            .await?
+            .is_none(),
+        "a refused call writes no row"
+    );
+    Ok(())
+}
+
+/// A call naming no kind does not take the test of a measured value with it.
+#[tokio::test]
+async fn no_kind_does_not_replace_a_measured_value() -> Result<()> {
+    let executor = create_executor().await?;
+    let (user_id, tenant_id) = create_test_user(&executor).await?;
+    set_physiology(
+        &executor,
+        user_id,
+        &tenant_id,
+        json!({
+            "critical_power_watts": 300, "w_prime_joules": 20000, "critical_speed_mps": 4.2,
+            "d_prime_meters": 150.0, "measurement_kind": "measured", "measurement_source": "lab"
+        }),
+    )
+    .await?;
+
+    for field in [
+        json!({"critical_power_watts": 310}),
+        json!({"w_prime_joules": 21000}),
+        json!({"critical_speed_mps": 4.3}),
+        json!({"d_prime_meters": 160.0}),
+    ] {
+        let error = rejection(&executor, user_id, &tenant_id, field).await?;
+        assert!(
+            error.contains("measurement_kind is required, since the"),
+            "bug: a measured value gave way to a call naming no kind: {error}"
+        );
+    }
+    let profile = stored_profile(&executor, &tenant_id, user_id)
+        .await?
+        .expect("saved");
+    assert_eq!(
+        profile
+            .critical_power_watts
+            .map(|v| (v.value, v.provenance.kind)),
+        Some((300, MeasurementKind::Measured)),
+        "bug: a refused call changed the measured critical power"
+    );
+
+    for kind in ["stated", "measured"] {
+        set_physiology(
+            &executor,
+            user_id,
+            &tenant_id,
+            json!({"critical_power_watts": 310, "measurement_kind": kind}),
+        )
+        .await?;
+    }
+    // Once the athlete replaced the test by name, their number is theirs to change.
+    set_physiology(
+        &executor,
+        user_id,
+        &tenant_id,
+        json!({"critical_power_watts": 310, "measurement_kind": "stated"}),
+    )
+    .await?;
+    set_physiology(
+        &executor,
+        user_id,
+        &tenant_id,
+        json!({"critical_power_watts": 315}),
+    )
+    .await?;
+    let cp = stored_profile(&executor, &tenant_id, user_id)
+        .await?
+        .and_then(|p| p.critical_power_watts)
+        .expect("CP is stored");
+    assert_eq!(
+        (cp.value, cp.provenance.kind),
+        (315, MeasurementKind::Stated),
+        "bug: a stated critical power does not take a new number naming no kind"
+    );
+    Ok(())
+}
+
+/// A test saved as a per-sport anchor is held against the plain field that
+/// mirrors it, and stays stored with its method when the call is refused.
+#[tokio::test]
+async fn a_plain_field_naming_no_kind_does_not_replace_a_measured_per_sport_twin() -> Result<()> {
+    let executor = create_executor().await?;
+    let (user_id, tenant_id) = create_test_user(&executor).await?;
+    set_physiology(
+        &executor,
+        user_id,
+        &tenant_id,
+        json!({ "sport_anchors": [
+            { "sport": "ride", "anchor": "critical_power", "value": 300, "kind": "measured",
+              "method": "3-min all-out", "confidence": "high" }
+        ]}),
+    )
+    .await?;
+
+    let error = rejection(
+        &executor,
+        user_id,
+        &tenant_id,
+        json!({"critical_power_watts": 310}),
+    )
+    .await?;
+    assert!(
+        error.contains("measurement_kind is required, since the critical_power_watts"),
+        "bug: a measured per-sport twin gave way to a plain field naming no kind: {error}"
+    );
+    // The swim has its own critical speed, which no plain field mirrors: the
+    // refused call left the ride's anchor as it was.
+    let saved = set_physiology(
+        &executor,
+        user_id,
+        &tenant_id,
+        json!({ "sport_anchors": [
+            { "sport": "swim", "anchor": "critical_speed", "value": 1.2 }
+        ]}),
+    )
+    .await?;
+    let ride = &saved["profile"]["sport_anchors"][0];
+    assert_eq!(
+        (&ride["anchor"], &ride["kind"], &ride["method"]),
+        (
+            &json!("critical_power"),
+            &json!("measured"),
+            &json!("3-min all-out")
+        ),
+        "bug: the refused call cost the athlete their test: {saved:#}"
+    );
     Ok(())
 }
 
@@ -328,7 +564,7 @@ async fn an_unknown_kind_is_refused_not_guessed() -> Result<()> {
         json!({"critical_power_watts": 300, "measurement_kind": "provider"}),
     )
     .await?;
-    assert!(error.contains("measured or estimated"), "{error}");
+    assert!(error.contains("measured, estimated or stated"), "{error}");
     Ok(())
 }
 

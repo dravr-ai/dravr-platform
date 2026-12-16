@@ -62,12 +62,13 @@ pub enum AnchorReader {
 ///
 /// One the athlete stated as their own ([`MeasurementKind::Stated`]) reads as
 /// the number they gave, whatever the low confidence the reader maps a row
-/// value at. Otherwise, at low confidence it is the range the anchor states
-/// ("about 245–265 W (estimate)"), or an estimate when it states none. At
-/// medium or high confidence a measured anchor reads as the value itself, and
-/// any other as an estimate of it ("about 280 W (estimate)"): an estimate is
-/// never stated as a measurement, and a kind that was never recorded is no
-/// measurement.
+/// value at, or as the range they gave beside it ("240–260 W"), with no
+/// estimate marker, at any confidence. Otherwise, at low confidence it is the
+/// range the anchor states ("about 245–265 W (estimate)"), or an estimate when
+/// it states none. At medium or high confidence a measured anchor reads as the
+/// value itself, and any other as an estimate of it ("about 280 W
+/// (estimate)"): an estimate is never stated as a measurement, and a kind that
+/// was never recorded is no measurement.
 /// A speed reads as a pace in `sport`, per 100 m in the pool and per
 /// kilometre or mile on land as `units` reads.
 ///
@@ -84,7 +85,8 @@ pub fn anchor_value_text(
     kind: Option<MeasurementKind>,
 ) -> String {
     if kind == Some(MeasurementKind::Stated) {
-        return with_unit(unit, sport, units, point.value);
+        return anchor_range_text(unit, sport, units, point)
+            .unwrap_or_else(|| with_unit(unit, sport, units, point.value));
     }
     if point.confidence != AnchorConfidence::Low {
         let value = with_unit(unit, sport, units, point.value);
@@ -749,6 +751,70 @@ mod tests {
         let held = sport_anchors::held_anchors(&profile, &[]);
         let kind = held.kind(SportFamily::Ride, SportAnchorName::Ftp);
         held.values().ride.ftp.clone().map(|ftp| (ftp, kind))
+    }
+
+    #[test]
+    fn a_number_the_athlete_stated_with_a_range_reads_as_that_range_at_any_confidence() {
+        let strings = MessagingStringsRegistry::new();
+        for confidence in [
+            AnchorConfidence::Low,
+            AnchorConfidence::Medium,
+            AnchorConfidence::High,
+        ] {
+            let ftp = point(250.0, Some((240.0, 260.0)), confidence);
+            let read = |kind| {
+                anchor_value_text(
+                    &strings,
+                    "en",
+                    AnchorUnit::Watts,
+                    SportFamily::Ride,
+                    UnitSystem::Metric,
+                    &ftp,
+                    kind,
+                )
+            };
+            assert_eq!(
+                read(Some(MeasurementKind::Stated)),
+                "240–260 W",
+                "bug: a stated range reads as a bare midpoint or an estimate at {confidence:?}"
+            );
+            assert_ne!(
+                read(Some(MeasurementKind::Estimated)),
+                "240–260 W",
+                "bug: an estimate reads without its marker at {confidence:?}"
+            );
+        }
+        let one_end = AnchorValue {
+            low: Some(240.0),
+            ..point(250.0, None, AnchorConfidence::Low)
+        };
+        assert_eq!(
+            anchor_value_text(
+                &strings,
+                "en",
+                AnchorUnit::Watts,
+                SportFamily::Ride,
+                UnitSystem::Metric,
+                &one_end,
+                Some(MeasurementKind::Stated)
+            ),
+            "250 W",
+            "bug: a stated number with one end of a range reads as a range"
+        );
+        let pace = point(4.0, Some((3.9, 4.1)), AnchorConfidence::Low);
+        assert_eq!(
+            anchor_value_text(
+                &strings,
+                "en",
+                AnchorUnit::MetresPerSecond,
+                SportFamily::Run,
+                UnitSystem::Metric,
+                &pace,
+                Some(MeasurementKind::Stated)
+            ),
+            "4:04–4:16/km",
+            "bug: a stated pace range does not read from its faster end"
+        );
     }
 
     #[test]

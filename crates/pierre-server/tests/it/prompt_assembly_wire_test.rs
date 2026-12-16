@@ -34,6 +34,8 @@ use pierre_core::transport::Transport;
 use std::sync::Arc;
 
 use dravr_tronc::dates::{CivilDate, Timestamp};
+use dravr_tronc::mcp::tool::{McpTool, ToolContext};
+use serde_json::json;
 use uuid::Uuid;
 
 use common::{create_test_server_resources_with_chat_provider, create_test_user_with_plan};
@@ -52,14 +54,17 @@ use pierre_chat_pipeline::{
 };
 use pierre_contremaitre::messaging_strings::KEY_TURN_LANGUAGE;
 use pierre_core::models::agents::{AgentCategory, CreateAgentRequest};
+use pierre_core::models::periodization::{AnchorConfidence, AnchorValue, SportFamily};
 use pierre_core::models::{
-    ConversationTurnId, CoverageTarget, GuidedFlow, OnboardingState, SportType, TenantId,
-    UserPhysiologicalProfile,
+    ConversationTurnId, CoverageTarget, GuidedFlow, MeasurementKind, OnboardingState, SportAnchor,
+    SportAnchorName, SportType, TenantId, UserPhysiologicalProfile, COACH_STATED_ORIGIN,
 };
 use pierre_core::prompt_fingerprint::{extract_canary_marker, inject_canary_marker};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_tool_runtime::chat_catalogue;
 use pierre_tool_runtime::coach_seat::{MemberReads, TurnSeat};
+use pierre_tool_runtime::implementations::physiology::SetPhysiologyTool;
+use pierre_tool_runtime::runtime::ToolRuntime;
 use pierre_tool_runtime::tool_access::CallerRole;
 
 /// A question the model answers itself: no data fetch, so the platform never
@@ -952,5 +957,147 @@ async fn a_saved_ftp_reaches_the_athlete_context_above_the_turns_task() {
         section < ftp && ftp < task,
         "bug: the saved FTP must sit in the physiology section, above the turn's task that \
          points the agent at it"
+    );
+}
+
+/// A per-sport anchor the athlete stated as theirs reaches the prompt as their
+/// own value; the same number stored as an estimate, and one their coach set,
+/// do not (carnet#2119).
+#[tokio::test]
+async fn a_stated_per_sport_ftp_reaches_the_athlete_context_as_their_own_value() {
+    let fx = setup("wire-stated-anchor@test.com").await;
+    let day = CivilDate::from_ymd(2026, 11, 29).unwrap();
+    let anchor = |name, kind, origin: &str, value| SportAnchor {
+        sport: SportFamily::Ride,
+        anchor: name,
+        kind,
+        value: AnchorValue {
+            value,
+            low: None,
+            high: None,
+            origin: Some(origin.to_owned()),
+            as_of: Some(day),
+            method: None,
+            confidence: AnchorConfidence::Low,
+        },
+    };
+    // The athlete's own FTP goes in through the tool, naming no kind or method.
+    let runtime: Arc<dyn ToolRuntime> = Arc::<ServerContext>::clone(&fx.resources);
+    let ctx = ToolContext::new()
+        .with_user(fx.user_id.to_string())
+        .with_tenant(fx.tenant_id.to_string())
+        .with_auth_method("jwt_bearer");
+    let saved = SetPhysiologyTool
+        .execute(
+            &runtime,
+            &ctx,
+            json!({ "sport_anchors": [
+                { "sport": "ride", "anchor": "ftp", "value": 250, "measured_on": "2026-11-29" }
+            ]}),
+        )
+        .await
+        .structured_content
+        .expect("the tool answers with structured content");
+    assert_eq!(saved["saved"], true, "fixture: the FTP was saved: {saved}");
+    let profiles = &fx.resources.common.repos.user_physiological_profile;
+    for stored in [
+        anchor(
+            SportAnchorName::Map,
+            MeasurementKind::Estimated,
+            "athlete",
+            380.0,
+        ),
+        anchor(
+            SportAnchorName::CriticalPower,
+            MeasurementKind::Estimated,
+            COACH_STATED_ORIGIN,
+            300.0,
+        ),
+    ] {
+        profiles
+            .upsert_sport_anchor(fx.tenant_id, fx.user_id, &stored)
+            .await
+            .unwrap();
+    }
+    let conv = fx.conversation(None).await;
+
+    let prompt = fx.turn(&conv, OPENER, "fr").await;
+
+    sole_offset(
+        &prompt,
+        "Anchor: FTP 250 W, the athlete's own value. (ride, as of 2026-11-29)",
+        "the stated FTP, worded as the athlete's own value",
+    );
+    for plain in [
+        "380 W, the athlete's own value",
+        "300 W, the athlete's own value",
+    ] {
+        assert!(
+            !prompt.contains(plain),
+            "bug: an estimate or a coach's value reads as a plain number the athlete stated: {plain}"
+        );
+    }
+    sole_offset(
+        &prompt,
+        "about 380 W (estimate)",
+        "the athlete's estimated MAP",
+    );
+    sole_offset(
+        &prompt,
+        "about 300 W (estimate), set by a coach",
+        "the coach's critical power",
+    );
+}
+
+/// A critical power, critical speed, W′ and D′ the athlete gives with no kind
+/// reach the prompt as their own value, and a stated range reads as the range
+/// (carnet#2119).
+#[tokio::test]
+async fn plain_critical_power_values_and_a_stated_range_reach_the_prompt_as_their_own() {
+    let fx = setup("wire-stated-plain@test.com").await;
+    let runtime: Arc<dyn ToolRuntime> = Arc::<ServerContext>::clone(&fx.resources);
+    let ctx = ToolContext::new()
+        .with_user(fx.user_id.to_string())
+        .with_tenant(fx.tenant_id.to_string())
+        .with_auth_method("jwt_bearer");
+    let saved = SetPhysiologyTool
+        .execute(
+            &runtime,
+            &ctx,
+            json!({
+                "critical_power_watts": 250, "critical_speed_mps": 4.0,
+                "w_prime_joules": 20000, "d_prime_meters": 150.0,
+                "sport_anchors": [
+                    { "sport": "ride", "anchor": "map", "value": 380, "low": 370, "high": 390,
+                      "measured_on": "2026-11-29" }
+                ]
+            }),
+        )
+        .await
+        .structured_content
+        .expect("the tool answers with structured content");
+    assert_eq!(
+        saved["saved"], true,
+        "fixture: the values were saved: {saved}"
+    );
+    let conv = fx.conversation(None).await;
+
+    let prompt = fx.turn(&conv, OPENER, "fr").await;
+
+    for read in [
+        "critical power 250 W, the athlete's own value.",
+        "critical speed 4:10/km, the athlete's own value.",
+        "W′ 20000 J, the athlete's own value.",
+        "D′ 150 m, the athlete's own value.",
+        "MAP 370–390 W, the athlete's own value.",
+    ] {
+        assert!(
+            prompt.contains(read),
+            "bug: the prompt does not carry `{read}`: {prompt}"
+        );
+    }
+    assert!(
+        !prompt.contains("(estimate)"),
+        "bug: a value the athlete gave reads as an estimate: {prompt}"
     );
 }

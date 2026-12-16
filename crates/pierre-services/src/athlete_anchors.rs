@@ -11,8 +11,8 @@
 //! CP, `vVO2max` ≈ 1.16 × CS). The save path, `prescribe_workout` and their
 //! envelope checks read the athlete's anchors here, so the same session is
 //! measured against the same numbers wherever it is written. Each anchor
-//! comes with whether it was measured or estimated, so an estimate is never
-//! named as a measurement, whatever its confidence.
+//! comes with whether it was measured, estimated or stated by the athlete, so
+//! an estimate is never named as a measurement, whatever its confidence.
 
 use pierre_core::errors::AppResult;
 use pierre_core::models::{sport_anchors, HeldAnchors, TenantId};

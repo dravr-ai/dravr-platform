@@ -1151,3 +1151,210 @@ async fn an_edit_is_refused_while_the_tenant_switched_set_physiology_off() {
         "bug: the switch back on still refuses: {body}"
     );
 }
+
+/// A number the athlete states as a per-sport anchor reads as their own value
+/// on the screen, by the tool with no kind or with `stated` and by the
+/// athlete's own `PUT`; an entry that names its kind keeps it (carnet#2119).
+#[tokio::test]
+async fn a_per_sport_anchor_the_athlete_states_reads_as_their_own_value() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = athlete(&resources, "physiology-stated-anchor").await;
+
+    let saved = set_physiology(
+        &resources,
+        &athlete,
+        json!({ "sport_anchors": [
+            { "sport": "ride", "anchor": "ftp", "value": 250 },
+            { "sport": "ride", "anchor": "critical_power", "value": 300, "kind": "stated" },
+            { "sport": "ride", "anchor": "map", "value": 380, "kind": "estimated" },
+            { "sport": "run", "anchor": "vvo2max", "value": 5.5, "kind": "measured",
+              "method": "track test", "confidence": "high" }
+        ]}),
+    )
+    .await;
+    assert_eq!(
+        saved["saved"], true,
+        "fixture: the tool saved them: {saved}"
+    );
+    let stored = saved["profile"]["sport_anchors"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the answer lists the sport anchors: {saved:#}"));
+    let kind_of = |name: &str| {
+        stored
+            .iter()
+            .find(|a| a["anchor"] == name)
+            .map(|a| a["kind"].clone())
+    };
+    assert_eq!(
+        kind_of("ftp"),
+        Some(json!("stated")),
+        "bug: an FTP the athlete gave with no kind and no method is not stored as stated: {saved:#}"
+    );
+    assert_eq!(
+        kind_of("critical_power"),
+        Some(json!("stated")),
+        "bug: a critical power stated by name is not stored as stated"
+    );
+    assert_eq!(
+        kind_of("map"),
+        Some(json!("estimated")),
+        "bug: an explicit estimated was rewritten"
+    );
+    assert_eq!(
+        kind_of("vvo2max"),
+        Some(json!("measured")),
+        "bug: an explicit measured was rewritten"
+    );
+
+    let (status, body) = get(
+        &resources,
+        "/api/me/physiology?locale=en",
+        Some(&athlete.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ride = family(&body, "ride");
+    for name in ["ftp", "critical_power"] {
+        let stated = anchor(ride, name);
+        assert_eq!(
+            stated["confidence"], "low",
+            "fixture: the anchor is stored at the default low confidence: {stated}"
+        );
+        assert_eq!(
+            stated["source_text"], "your own value",
+            "bug: the athlete reads their own {name} as someone else's: {stated}"
+        );
+    }
+    assert_eq!(
+        anchor(ride, "ftp")["value_text"],
+        "250 W",
+        "bug: a number the athlete stated reads as an estimate"
+    );
+    assert_eq!(
+        anchor(ride, "critical_power")["value_text"],
+        "300 W",
+        "bug: a critical power the athlete stated reads as an estimate"
+    );
+    assert_eq!(
+        anchor(ride, "map")["value_text"],
+        "about 380 W (estimate)",
+        "bug: an estimate the athlete named reads as a plain number"
+    );
+    assert_eq!(
+        anchor(family(&body, "run"), "vvo2max")["value_text"],
+        "3:02/km",
+        "bug: a measured anchor stopped reading as its value"
+    );
+
+    let (status, body) = put(
+        &resources,
+        "/api/me/physiology/ride/max_heart_rate?locale=en",
+        Some(&athlete.token),
+        &json!({ "value": 188, "kind": "stated" }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "bug: the athlete's own edit cannot state a number: {body}"
+    );
+    let max_hr = anchor(family(&body, "ride"), "max_heart_rate");
+    assert_eq!(
+        (&max_hr["value_text"], &max_hr["source_text"]),
+        (&json!("188 bpm"), &json!("your own value")),
+        "bug: a maximum heart rate the athlete stated reads as an estimate: {max_hr}"
+    );
+}
+
+/// A test result the athlete saved is never demoted by an entry that forgets
+/// its kind: the call is refused, and the stored anchor stands until an entry
+/// says what replaces it (carnet#2119).
+#[tokio::test]
+async fn a_measured_anchor_stands_until_an_entry_names_what_replaces_it() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = athlete(&resources, "physiology-measured-stands").await;
+    let save =
+        |entry: Value| set_physiology(&resources, &athlete, json!({ "sport_anchors": [entry] }));
+
+    let measured = save(json!({
+        "sport": "ride", "anchor": "map", "value": 380, "kind": "measured",
+        "method": "ramp peak", "confidence": "high", "measured_on": "2026-11-02"
+    }))
+    .await;
+    assert_eq!(
+        measured["saved"], true,
+        "fixture: the test result was saved: {measured}"
+    );
+
+    let unnamed = save(json!({ "sport": "ride", "anchor": "map", "value": 380 })).await;
+    assert!(
+        unnamed["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("was measured")),
+        "bug: an entry with no kind replaced a measured anchor: {unnamed}"
+    );
+    let (status, body) = get(
+        &resources,
+        "/api/me/physiology?locale=en",
+        Some(&athlete.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let map = anchor(family(&body, "ride"), "map");
+    assert_eq!(
+        (&map["method"], &map["as_of"], &map["confidence"]),
+        (&json!("ramp peak"), &json!("2026-11-02"), &json!("high")),
+        "bug: the refused call cost the athlete their test: {map}"
+    );
+
+    let replaced =
+        save(json!({ "sport": "ride", "anchor": "map", "value": 390, "kind": "stated" })).await;
+    assert_eq!(
+        replaced["profile"]["sport_anchors"][0]["kind"], "stated",
+        "bug: the athlete's own number, named as such, does not replace the test: {replaced}"
+    );
+}
+
+/// A source other than the athlete cannot state a number as the athlete's:
+/// the agent naming a provider is refused, with a kind or without one.
+#[tokio::test]
+async fn a_providers_value_is_never_stated_as_the_athletes() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = athlete(&resources, "physiology-stated-provider").await;
+
+    let refused = set_physiology(
+        &resources,
+        &athlete,
+        json!({ "sport_anchors": [
+            { "sport": "ride", "anchor": "ftp", "value": 250, "kind": "stated", "source": "intervals.icu" }
+        ]}),
+    )
+    .await;
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("athlete's own number")),
+        "bug: a provider's value was saved as the athlete's own number: {refused}"
+    );
+    let unkinded = set_physiology(
+        &resources,
+        &athlete,
+        json!({ "sport_anchors": [
+            { "sport": "ride", "anchor": "ftp", "value": 250, "source": "intervals.icu" }
+        ]}),
+    )
+    .await;
+    assert!(
+        unkinded["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("kind is required")),
+        "bug: a provider's value with no kind took the athlete's kind: {unkinded}"
+    );
+    let (status, body) = get(&resources, "/api/me/physiology", Some(&athlete.token)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["sports"],
+        json!([]),
+        "bug: a refused call stored a value: {body}"
+    );
+}

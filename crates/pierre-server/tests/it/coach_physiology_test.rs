@@ -685,3 +685,53 @@ async fn a_coach_sets_nothing_while_the_athletes_tenant_switched_set_physiology_
         "bug: the refused edit replaced the stored FTP: {body}"
     );
 }
+
+/// A coach's edit is never the athlete's own number: `stated` is refused on
+/// it, and what the coach does set still reads as theirs, not the athlete's
+/// (carnet#2119).
+#[tokio::test]
+async fn a_coachs_value_is_never_stated_as_the_athletes_own() {
+    let fx = Fixture::new().await;
+
+    let (status, body) = fx
+        .set(
+            fx.athlete.id,
+            &fx.coach.auth,
+            "ride/ftp",
+            &json!({ "value": 260, "kind": "stated" }),
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "bug: a coach stated a number as the athlete's own: {body}"
+    );
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("athlete's own number")),
+        "bug: the refusal does not say why: {body}"
+    );
+    let own = fx.athletes_own().await;
+    assert_eq!(
+        own["sports"],
+        json!([]),
+        "bug: a refused coach edit stored a value: {own}"
+    );
+
+    let (status, body) = fx
+        .set(
+            fx.athlete.id,
+            &fx.coach.auth,
+            "ride/ftp",
+            &json!({ "value": 260, "kind": "estimated" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "the coach sets it: {body}");
+    let ftp = anchor(family(&body, "ride"), "ftp");
+    assert_eq!(
+        (&ftp["value_text"], &ftp["source_text"]),
+        (&json!("about 260 W (estimate)"), &json!("set by a coach")),
+        "bug: a coach's value reads as the athlete's own: {ftp}"
+    );
+}

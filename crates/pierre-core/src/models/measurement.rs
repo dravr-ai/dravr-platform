@@ -37,21 +37,21 @@ pub enum MeasurementKind {
     /// Produced by a named test: a lab protocol, a 3-minute all-out test, a
     /// set of time trials fitted to the model, a track test.
     Measured,
-    /// Produced by a model from training data (a provider's or an app's), or
-    /// a critical power or speed, W′, D′ or per-sport anchor stated without
-    /// naming the test behind it.
+    /// Produced by a model from training data, a provider's or an app's.
     Estimated,
     // carnet#2094. The profile row already records it, as a threshold with
     // no import provenance (what `set_physiology` writes) or a resting heart
     // rate or `VO2max` stamped as the athlete's, and the one anchors reader
-    // (`held_anchors`) gives it this kind; a stored session anchor records it
-    // beside its kind (`TargetAnchor::stated`). The critical-power family
-    // keeps the athlete-stated default (D3): a CP stated without a test is
-    // estimated.
+    // (`held_anchors`) gives it this kind; a stored per-sport anchor records it
+    // when the athlete gave it with no test behind it, and a stored session
+    // anchor records it beside its kind (`TargetAnchor::stated`). The
+    // critical-power family follows the same rule: a CP, CS, W′ or D′ the
+    // athlete gives with no test named is stated, as a threshold is.
     /// A threshold on the athlete's profile (FTP, threshold pace, threshold
-    /// or maximum heart rate), resting heart rate or `VO2max` as the athlete
-    /// stated it, naming no test or method: no estimate, it reads as the
-    /// number they gave.
+    /// or maximum heart rate), resting heart rate, `VO2max`, critical power or
+    /// speed, W′, D′ or per-sport anchor as the athlete stated it, naming no
+    /// test or method: no estimate, it reads as the number, or the range,
+    /// they gave.
     Stated,
 }
 
@@ -82,7 +82,7 @@ impl MeasurementKind {
 /// Where a physiological value came from and how much it can be trusted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MetricProvenance {
-    /// Measured or estimated — the framing axis.
+    /// Measured, estimated or stated by the athlete — the framing axis.
     pub kind: MeasurementKind,
     /// Who produced it: a provider (`vekta`, `intervals.icu`), a test (`lab`,
     /// `3-min all-out test`), or `athlete-reported`. The source an estimate

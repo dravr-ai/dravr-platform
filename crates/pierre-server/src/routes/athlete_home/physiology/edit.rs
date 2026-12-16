@@ -112,7 +112,10 @@ pub(crate) struct AnchorEdit {
     /// per; refused on any other anchor.
     #[serde(default)]
     pace_per: Option<PaceDistance>,
-    /// `measured` when a named test produced it, `estimated` otherwise.
+    /// `measured` when a named test produced it, `estimated` otherwise, or
+    /// `stated` when the athlete gives the number with no test behind it; the
+    /// writer refuses `stated` on a coach's edit, which is not the athlete's
+    /// own number.
     kind: String,
     /// `low`, `medium` or `high`, as the editor states it; low when absent.
     #[serde(default)]

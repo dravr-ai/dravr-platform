@@ -222,7 +222,8 @@ impl McpTool<dyn ToolRuntime> for ExportDossierTool {
             "Export the athlete's Endurance dossier: physiological profile (VO2max, FTP, \
              threshold pace, fitness level, critical power, W′, critical speed, D′), HR and \
              power zones, goals and nutrition slots; an empty slot is `null`. Critical power, \
-             W′, critical speed and D′ each carry `kind` (measured or estimated) and `origin`. \
+             W′, critical speed and D′ each carry `kind` (measured, estimated or stated) and \
+             `origin`. \
              An FTP, threshold or max heart rate, or threshold pace named in \
              `threshold_provenance` came from that provider; one not named there is the \
              athlete's own.",

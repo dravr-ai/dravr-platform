@@ -18,8 +18,8 @@
 //! and confidence — and the words the screen prints, through the same
 //! formatter the envelope notice names an anchor with: its value (a range
 //! or an estimate at low confidence, an estimate at any confidence unless
-//! the anchor was measured; the number itself for a threshold the athlete
-//! stated on the profile row; a speed as pace per kilometre or mile as the
+//! the anchor was measured; the number or range they gave for an anchor the
+//! athlete stated as their own; a speed as pace per kilometre or mile as the
 //! athlete's units say, per 100 m in the pool), the range it states when the
 //! value does not already read as it, and who set it.
 //!
@@ -51,7 +51,9 @@ use pierre_contremaitre::anchor_strings::{
 use pierre_contremaitre::messaging_strings::MessagingStringsRegistry;
 use pierre_core::errors::AppResult;
 use pierre_core::models::periodization::{AnchorConfidence, AnchorValue, SportFamily};
-use pierre_core::models::{AnchorUnit, HeldAnchors, SportAnchorName, TenantId, UnitSystem};
+use pierre_core::models::{
+    AnchorUnit, HeldAnchors, MeasurementKind, SportAnchorName, TenantId, UnitSystem,
+};
 use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_runtime_context::require_tenant;
 use pierre_services::athlete_anchors::stored_athlete_anchors;
@@ -190,11 +192,12 @@ struct PhysiologyAnchor {
     confidence: AnchorConfidence,
     /// The value as the envelope notice writes it: a range or an estimate at
     /// low confidence, an estimate at any confidence unless measured, the
-    /// number itself for a threshold the athlete stated on the profile row, a
-    /// speed as pace in the reader's units.
+    /// number or range they gave for an anchor the athlete stated as their
+    /// own, a speed as pace in the reader's units.
     value_text: String,
     /// The range it states, when `value_text` does not already read as it;
-    /// `null` at low confidence, where the value is the range.
+    /// `null` at low confidence, where the value is the range, and for a
+    /// number the athlete stated, which reads as the range they gave.
     range_text: Option<String>,
     /// Who set it, as its reader reads it: their own value (the athlete's own
     /// in a coach's view), words for an origin stored as a code (`imported`,
@@ -239,6 +242,7 @@ fn sports_of(
             let rows: Vec<PhysiologyAnchor> = SportAnchorName::ALL
                 .into_iter()
                 .filter_map(|name| {
+                    let kind = anchors.kind(sport, name);
                     name.get(held).map(|point| PhysiologyAnchor {
                         anchor: name,
                         unit: name.unit(),
@@ -249,9 +253,9 @@ fn sports_of(
                             sport,
                             units,
                             point,
-                            anchors.kind(sport, name),
+                            kind,
                         ),
-                        range_text: range_beside_value(name.unit(), sport, units, point),
+                        range_text: range_beside_value(name.unit(), sport, units, point, kind),
                         source_text: anchor_source_text(
                             strings,
                             locale,
@@ -277,14 +281,17 @@ fn sports_of(
 }
 
 /// The range `point` states, for a value that reads as a point: at low
-/// confidence the value already reads as its range, or as an estimate.
+/// confidence the value already reads as its range, or as an estimate, and a
+/// number the athlete stated as their own reads as the range they gave at any
+/// confidence.
 fn range_beside_value(
     unit: AnchorUnit,
     sport: SportFamily,
     units: UnitSystem,
     point: &AnchorValue,
+    kind: Option<MeasurementKind>,
 ) -> Option<String> {
-    if point.confidence == AnchorConfidence::Low {
+    if point.confidence == AnchorConfidence::Low || kind == Some(MeasurementKind::Stated) {
         return None;
     }
     anchor_range_text(unit, sport, units, point)
@@ -293,9 +300,7 @@ fn range_beside_value(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pierre_core::models::{
-        sport_anchors, MeasurementKind, SportAnchor, SportType, UserPhysiologicalProfile,
-    };
+    use pierre_core::models::{sport_anchors, SportAnchor, SportType, UserPhysiologicalProfile};
     use uuid::Uuid;
 
     fn point(value: f32, range: Option<(f32, f32)>, confidence: AnchorConfidence) -> AnchorValue {
@@ -397,6 +402,18 @@ mod tests {
                 MeasurementKind::Measured,
                 point(280.0, Some((270.0, 290.0)), AnchorConfidence::Low),
             ),
+            stored(
+                SportFamily::Run,
+                SportAnchorName::MaxHeartRate,
+                MeasurementKind::Stated,
+                point(190.0, Some((188.0, 193.0)), AnchorConfidence::Low),
+            ),
+            stored(
+                SportFamily::Run,
+                SportAnchorName::ThresholdHeartRate,
+                MeasurementKind::Stated,
+                point(170.0, Some((168.0, 172.0)), AnchorConfidence::High),
+            ),
         ]);
 
         let sports = sports_of(
@@ -441,6 +458,26 @@ mod tests {
             map.confidence,
             AnchorConfidence::High,
             "bug: the confidence is the stored one, never derived"
+        );
+
+        let stated = &sports[1].anchors[0];
+        assert_eq!(
+            (stated.value_text.as_str(), stated.range_text.as_deref()),
+            ("188–193 bpm", None),
+            "bug: the range the athlete gave beside their own number reads as a bare midpoint"
+        );
+        let stated_high = sports[1]
+            .anchors
+            .iter()
+            .find(|row| row.anchor == SportAnchorName::ThresholdHeartRate)
+            .expect("the stated threshold heart rate is listed");
+        assert_eq!(
+            (
+                stated_high.value_text.as_str(),
+                stated_high.range_text.as_deref()
+            ),
+            ("168–172 bpm", None),
+            "bug: a stated range at high confidence reads as a midpoint with the range repeated beside it"
         );
     }
 

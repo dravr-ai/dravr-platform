@@ -111,9 +111,9 @@ pub struct PhysiologyProfile {
     /// Power zone boundaries, Coggan's seven levels from the FTP (zone 7 is
     /// everything above `z6_max`). Absent for an athlete with no saved FTP.
     pub power_zones: Option<PowerZoneSet>,
-    /// Critical power, in watts, with whether it was measured or estimated
-    /// and by whom. An estimated value is its origin's estimate (Vekta's
-    /// estimate of the CP), not a measurement.
+    /// Critical power, in watts, with whether it was measured, estimated or
+    /// stated by the athlete, and by whom. An estimated value is its origin's
+    /// estimate (Vekta's estimate of the CP), not a measurement.
     pub critical_power_watts: Option<ProvenancedValue<u32>>,
     /// W′, in joules, with its provenance, which reads as for
     /// `critical_power_watts`.
@@ -146,8 +146,9 @@ pub struct PhysiologyProfile {
     /// The per-sport anchors stored, each with the range it stands for, kind,
     /// origin, day, method (for `map`, its definition) and confidence. A
     /// low-confidence anchor stands for a range or an estimate, not one
-    /// precise number, and an estimated one is its source's. Absent when none
-    /// is stored.
+    /// precise number, unless its kind is stated: that one is the athlete's
+    /// own number. An estimated one is its source's. Absent when none is
+    /// stored.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sport_anchors: Vec<SportAnchor>,
 }

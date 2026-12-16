@@ -56,6 +56,7 @@ export const PHYSIOLOGY_METHOD_MAX_CHARS = 80;
 export const ANCHOR_KIND_LABEL_KEY: Record<AnchorKind, string> = {
   measured: 'physiology.edit.kindMeasured',
   estimated: 'physiology.edit.kindEstimated',
+  stated: 'physiology.edit.kindStated',
 };
 
 /** The coach's view of one coached athlete's thresholds, from Group info (carnet#1561). */

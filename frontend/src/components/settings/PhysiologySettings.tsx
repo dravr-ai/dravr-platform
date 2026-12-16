@@ -57,6 +57,7 @@ export default function PhysiologySettings() {
         offered={physiology.data?.offered ?? []}
         onClose={() => setTarget(null)}
         onSave={(anchorSave) => save.mutateAsync(anchorSave)}
+        ownAnchors={physiology.data?.sports ?? []}
       />
     </div>
   );

@@ -189,8 +189,9 @@ pub const TURN_DIRECTIVE: &str = "\n\n# This turn\n\
      power or critical speed — call \
      `set_physiology` on that same turn before using it; it writes to their profile, so never \
      call it for a number someone else in the room stated. A value only quoted back is gone by \
-     the next conversation, and the zones derived from it never exist. A critical power or \
-     critical speed is saved as estimated unless they name the test that measured it.\n\
+     the next conversation, and the zones derived from it never exist. Save a critical power or \
+     critical speed as their own value (stated), unless they name the test that measured it \
+     (measured) or the app or provider it comes from (estimated, with that app as its source).\n\
      Do not restate the question, and do not list assumptions in place of an answer.";
 
 /// Voice anchor for an agent-bound turn, placed just ahead of the

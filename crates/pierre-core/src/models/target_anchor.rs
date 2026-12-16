@@ -13,6 +13,7 @@
 //! kind, which an older build ignores, rather than as a kind it cannot read.
 
 use dravr_cageux::periodization::{AnchorValue, RelativeIntensity, SportFamily, WorkoutStep};
+use schemars::{Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
 use super::measurement::MeasurementKind;
@@ -41,6 +42,7 @@ pub struct TargetAnchor {
     /// stated number (`stated`), or was stored before kinds were recorded,
     /// which reads as an estimate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "recorded_kind_schema")]
     pub kind: Option<MeasurementKind>,
     /// Whether the anchor is a number the athlete stated as their own, which
     /// reads as that number.
@@ -53,6 +55,20 @@ pub struct TargetAnchor {
     /// to FTP, `vVO2max` to CS) were the athlete's own rather than the
     /// default ratios.
     pub own_conversions: bool,
+}
+
+/// The wire shape of [`TargetAnchor::kind`]: `measured`, `estimated` or
+/// `null`. `stated` is the key beside it, never a value of this one, so the
+/// schema does not advertise it.
+fn recorded_kind_schema(_: &mut SchemaGenerator) -> Schema {
+    schemars::json_schema!({
+        "type": ["string", "null"],
+        "enum": [
+            MeasurementKind::Measured.as_str(),
+            MeasurementKind::Estimated.as_str(),
+            null
+        ],
+    })
 }
 
 impl TargetAnchor {
@@ -145,6 +161,34 @@ mod tests {
             repeat_group: None,
             note: None,
         }
+    }
+
+    #[test]
+    fn the_recorded_kind_advertises_only_what_it_can_carry() -> TestResult {
+        let schema = schemars::schema_for!(TargetAnchor);
+        let advertised = serde_json::to_value(&schema)?;
+        let values: Vec<&str> = advertised["properties"]["kind"]["enum"]
+            .as_array()
+            .ok_or("the kind property lists its values")?
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        assert_eq!(
+            values,
+            ["measured", "estimated"],
+            "bug: the schema offers a kind the field never holds: {advertised}"
+        );
+        let mut profile = UserPhysiologicalProfile::new(Uuid::nil(), SportType::Ride);
+        profile.ftp_watts = Some(250);
+        let steps = [step("50% FTP")];
+        let stated = target_anchor(&steps, &SportType::Ride, &held_anchors(&profile, &[]))
+            .ok_or("stated")?;
+        assert_eq!(
+            serde_json::to_value(&stated)?.get("kind"),
+            None,
+            "bug: a stated anchor wrote `stated` into the kind key an older build cannot read"
+        );
+        Ok(())
     }
 
     #[test]

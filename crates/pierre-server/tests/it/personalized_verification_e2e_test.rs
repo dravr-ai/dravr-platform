@@ -25,9 +25,9 @@ use pierre_core::ai_policy::Withheld;
 use pierre_core::config::profiles::FitnessLevel;
 use pierre_core::models::activity::ActivityBuilder;
 use pierre_core::models::{
-    Activity, AnchorProvenance, DataSource, DeviceType, ProfileVdot, SportType,
-    StoredRecoveryMetrics, StoredSleepSession, TenantId, ThresholdProvenance, ThresholdStatedOn,
-    UserPhysiologicalProfile,
+    Activity, AnchorProvenance, DataSource, DeviceType, MeasurementKind, MetricProvenance,
+    ProfileVdot, ProvenancedValue, SportType, StoredRecoveryMetrics, StoredSleepSession, TenantId,
+    ThresholdProvenance, ThresholdStatedOn, UserPhysiologicalProfile,
 };
 use pierre_core::transport::{Transport, TransportPolicy};
 use pierre_database::repositories::InsertClaimVerdictParams;
@@ -192,6 +192,77 @@ async fn physiology_and_activities_drive_a_personalized_contradiction() -> Resul
     assert_eq!(saved.layer_fired, VerdictLayer::Personalized);
     assert_eq!(saved.status, ClaimStatus::Contradicted);
 
+    Ok(())
+}
+
+/// A critical power the athlete stated as their own is quoted bare, as the
+/// prompt gives it; one estimated still needs its estimate marker
+/// (carnet#2119).
+#[tokio::test]
+async fn a_stated_critical_power_is_quoted_bare_and_an_estimated_one_is_not() -> Result<()> {
+    common::init_server_config();
+    let database = common::create_test_database().await?;
+    let repos = database.repositories();
+    let tenant_id = tenant();
+    let (user_id, _user) = common::create_test_user(&database).await?;
+    let activities: Vec<Activity> = (1..=16)
+        .map(|d| synthetic_run(&format!("run-{d}"), d))
+        .collect();
+    repos
+        .activity_cache
+        .upsert_activities(user_id, &tenant_id, "strava", &activities)
+        .await?;
+
+    for (kind, expected) in [
+        (MeasurementKind::Stated, ClaimStatus::Supported),
+        (MeasurementKind::Measured, ClaimStatus::Supported),
+        (MeasurementKind::Estimated, ClaimStatus::Unsupported),
+    ] {
+        let mut saved = profile(user_id);
+        saved.critical_power_watts = Some(ProvenancedValue::new(
+            300,
+            MetricProvenance {
+                kind,
+                origin: Some("athlete".to_owned()),
+                as_of: None,
+            },
+        ));
+        repos
+            .user_physiological_profile
+            .upsert_user_physiological_profile(tenant_id, user_id, &saved)
+            .await?;
+        let metrics = build_athlete_metrics(
+            repos,
+            &common::offline_provider_registry(),
+            &AlgorithmConfig::default(),
+            &TrainingZonesConfig::default(),
+            tenant_id,
+            user_id,
+        )
+        .await;
+        let strategy = ConservativeStrategy::default();
+        let outcome = check_claim(
+            &ExtractedClaim {
+                text: "Your critical power is 300 W.".to_owned(),
+                category: ClaimCategory::Physiological,
+                source: ClaimSource::Reply,
+            },
+            &[],
+            &corpus(),
+            EvidenceStrength::Mixed,
+            Some(&PersonalizedContext {
+                metrics: &metrics,
+                tolerance: &strategy,
+            }),
+            None,
+        );
+        assert_eq!(
+            (outcome.layer_fired, outcome.status),
+            (VerdictLayer::Personalized, expected),
+            "bug: a {kind:?} critical power quoted bare got the wrong verdict: {}",
+            outcome.explanation
+        );
+    }
     Ok(())
 }
 

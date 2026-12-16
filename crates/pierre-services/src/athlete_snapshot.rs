@@ -87,11 +87,18 @@ async fn load_user_timezone(repos: &RepositoryRegistry, user_id: Uuid) -> Option
 /// The verifier's copy of a provenanced profile value: the number, whether it
 /// is an estimate the reply must quote as one, and who produced it. An
 /// athlete-reported origin names no test, so citing it attributes nothing.
+///
+/// The verifier asks an estimate marker of any value not `measured`. A number
+/// the athlete stated as their own is no estimate and the prompt gives it
+/// bare, so it passes as a measured one does.
 fn stored_metric<T>(stored: &ProvenancedValue<T>, value: f64) -> StoredMetric {
     let origin = stored.provenance.origin.clone();
     StoredMetric {
         value,
-        measured: stored.provenance.kind == MeasurementKind::Measured,
+        measured: match stored.provenance.kind {
+            MeasurementKind::Measured | MeasurementKind::Stated => true,
+            MeasurementKind::Estimated => false,
+        },
         origin_attributes: origin
             .as_deref()
             .is_some_and(|o| o.trim().to_lowercase() != ATHLETE_REPORTED_ORIGIN),

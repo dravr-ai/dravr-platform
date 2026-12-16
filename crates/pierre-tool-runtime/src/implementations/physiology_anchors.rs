@@ -7,8 +7,10 @@
 //! The `sport_anchors` argument of `set_physiology` (carnet#1496).
 //!
 //! An anchor is stated per sport family with its value, the range it stands
-//! for, whether a named test produced it, who produced it, on which day, by
-//! which method (for MAP, the definition it follows) and how far to trust it.
+//! for, whether a named test produced it (measured), a model did (estimated)
+//! or the athlete gave the number with no test behind it (stated), who
+//! produced it, on which day, by which method (for MAP, the definition it
+//! follows) and how far to trust it.
 //! Six anchors also live on the profile row that training load, zones and the
 //! provider imports read ([`ProfileTwin`]): the bike's FTP and critical power,
 //! the run's critical speed and threshold pace, and the main sport's maximum
@@ -27,13 +29,13 @@ use pierre_core::models::periodization::{
     AnchorConfidence, AnchorValue, AthleteAnchors, SportFamily,
 };
 use pierre_core::models::{
-    sport_anchors, AnchorOrigin, AnchorUnit, MeasurementKind, MetricProvenance, ProfileTwin,
-    ProvenancedValue, SportAnchor, SportAnchorName, UserPhysiologicalProfile,
+    sport_anchors, AnchorOrigin, AnchorUnit, HeldAnchors, MeasurementKind, MetricProvenance,
+    ProfileTwin, ProvenancedValue, SportAnchor, SportAnchorName, UserPhysiologicalProfile,
     ATHLETE_REPORTED_ORIGIN, COACH_STATED_ORIGIN,
 };
 use serde_json::Value;
 
-use super::physiology::MEASUREMENT_SOURCE_MAX_CHARS;
+use super::physiology_args::{is_athletes_own, optional_label};
 
 /// The argument name.
 pub(crate) const SPORT_ANCHORS_ARG: &str = "sport_anchors";
@@ -85,7 +87,10 @@ struct AnchorStatement {
     value: f64,
     low: Option<f64>,
     high: Option<f64>,
-    kind: MeasurementKind,
+    /// The kind the entry names. `None` when it names none, which
+    /// [`parse_kind`] lets through only for the athlete's own number: it is
+    /// stored as [`MeasurementKind::Stated`].
+    kind: Option<MeasurementKind>,
     origin: String,
     measured_on: Option<CivilDate>,
     method: Option<String>,
@@ -106,8 +111,9 @@ impl SportAnchorUpdate {
     /// object, names a sport or anchor the tool does not know, offers an
     /// anchor in a sport that cannot hold it (power in the pool, speed on the
     /// bike), carries a value or range outside the anchor's bounds or a range
-    /// that does not hold its value, lacks its kind, carries an overlong
-    /// method or source or a future day, or repeats an earlier entry.
+    /// that does not hold its value, names a kind it cannot take or none where
+    /// one is required ([`parse_kind`]), carries an overlong method or source
+    /// or a future day, or repeats an earlier entry.
     pub(crate) fn from_args(args: &Value) -> AppResult<Self> {
         let Some(raw) = args.get(SPORT_ANCHORS_ARG).filter(|v| !v.is_null()) else {
             return Ok(Self::default());
@@ -137,6 +143,25 @@ impl SportAnchorUpdate {
         self.statements.is_empty()
     }
 
+    /// Refuse an entry that names no kind for an anchor `held` as measured.
+    ///
+    /// Read as stated, it would replace a test's result, with its method and
+    /// day, without the call having said so.
+    ///
+    /// # Errors
+    /// Returns an invalid-input error naming the entry and the kinds it may
+    /// state.
+    pub(crate) fn refuse_unnamed_kind_over_measured(&self, held: &HeldAnchors) -> AppResult<()> {
+        let replaced = self.statements.iter().position(|s| {
+            s.kind.is_none() && held.kind(s.sport, s.anchor) == Some(MeasurementKind::Measured)
+        });
+        replaced.map_or(Ok(()), |index| {
+            Err(AppError::invalid_input(format!(
+                "sport_anchors[{index}]: kind is required, since the value saved for this anchor was measured: measured when a new named test produced this one, stated when the athlete replaces it with their own number"
+            )))
+        })
+    }
+
     /// The stated anchors as stored, each dated `today` when the call named
     /// no day.
     pub(crate) fn anchors(&self, today: CivilDate) -> Vec<SportAnchor> {
@@ -149,7 +174,7 @@ impl SportAnchorUpdate {
                 SportAnchor {
                     sport: s.sport,
                     anchor: s.anchor,
-                    kind: s.kind,
+                    kind: s.kind.unwrap_or(MeasurementKind::Stated),
                     value: AnchorValue {
                         value: narrow(s.value),
                         low: s.low.map(narrow),
@@ -222,17 +247,6 @@ impl AnchorStatement {
         if low.is_some_and(|l| l > value) || high.is_some_and(|h| h < value) {
             return Err("low and high must hold the value between them".to_owned());
         }
-        let kind = match text("kind").map(str::to_ascii_lowercase).as_deref() {
-            Some("measured") => MeasurementKind::Measured,
-            Some("estimated") => MeasurementKind::Estimated,
-            Some(other) => return Err(format!("kind must be measured or estimated; got '{other}'")),
-            None => {
-                return Err(
-                    "kind is required: measured only when a named test produced it, estimated otherwise"
-                        .to_owned(),
-                )
-            }
-        };
         let confidence = match text("confidence") {
             None => AnchorConfidence::Low,
             Some(raw) => AnchorConfidence::ALL
@@ -241,20 +255,10 @@ impl AnchorStatement {
                 .find(|level| level.as_str() == raw.to_ascii_lowercase())
                 .ok_or_else(|| format!("confidence must be low, medium or high; got '{raw}'"))?,
         };
-        let bounded = |key: &str| -> Result<Option<String>, String> {
-            let Some(v) = text(key).filter(|s| !s.is_empty()) else {
-                return Ok(None);
-            };
-            if v.chars().count() > MEASUREMENT_SOURCE_MAX_CHARS {
-                return Err(format!(
-                    "{key} must be at most {MEASUREMENT_SOURCE_MAX_CHARS} characters"
-                ));
-            }
-            Ok(Some(v.to_owned()))
-        };
-        let method = bounded("method")?;
-        let origin =
-            bounded("source")?.unwrap_or_else(|| AnchorOrigin::Athlete.as_str().to_owned());
+        let label = |key: &str| optional_label(item, key).map_err(|refused| refused.message);
+        let method = label("method")?;
+        let origin = label("source")?.unwrap_or_else(|| AnchorOrigin::Athlete.as_str().to_owned());
+        let kind = parse_kind(object.get("kind"), &origin, method.as_deref())?;
         let measured_on = text("measured_on")
             .map(|raw| {
                 CivilDate::parse_from_str(raw, "%Y-%m-%d")
@@ -278,6 +282,51 @@ impl AnchorStatement {
             method,
             confidence,
         })
+    }
+}
+
+/// The kind an entry names, or `None` when it may leave it out.
+///
+/// A number the athlete gave with no test behind it is
+/// [`MeasurementKind::Stated`]: asked for by name, or taken when the entry
+/// names neither a kind nor a method and the athlete is its source. It is the
+/// athlete's own number, so it is refused for any other source (their human
+/// coach, a provider, an app), which produced it by a method of its own, and
+/// for an entry that names a method, which is the account of a test.
+/// `measured` and `estimated` are kept as given.
+fn parse_kind(
+    raw: Option<&Value>,
+    origin: &str,
+    method: Option<&str>,
+) -> Result<Option<MeasurementKind>, String> {
+    let athletes_own = is_athletes_own(origin);
+    let named = raw
+        .filter(|v| !v.is_null())
+        .map(|v| {
+            v.as_str()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .ok_or_else(|| format!("kind must be measured, estimated or stated; got {v}"))
+        })
+        .transpose()?;
+    match named.as_deref() {
+        Some("measured") => Ok(Some(MeasurementKind::Measured)),
+        Some("estimated") => Ok(Some(MeasurementKind::Estimated)),
+        Some("stated") if !athletes_own => Err(format!(
+            "kind stated is the athlete's own number, and '{origin}' produced this one: measured when a named test produced it, estimated otherwise"
+        )),
+        Some("stated") if method.is_some() => Err(
+            "kind stated names no method: measured when a named test produced it, estimated otherwise"
+                .to_owned(),
+        ),
+        Some("stated") => Ok(Some(MeasurementKind::Stated)),
+        Some(other) => Err(format!(
+            "kind must be measured, estimated or stated; got '{other}'"
+        )),
+        None if athletes_own && method.is_none() => Ok(None),
+        None => Err(
+            "kind is required unless the athlete stated the number with no method: measured only when a named test produced it, estimated otherwise"
+                .to_owned(),
+        ),
     }
 }
 
@@ -339,8 +388,8 @@ const fn unit_label(unit: AnchorUnit) -> &'static str {
 /// load, zones and imports read the same number the workout families do.
 ///
 /// A scalar threshold becomes the athlete's own, dated by the anchor, as a
-/// plain field write does; critical power and speed keep the anchor's kind,
-/// origin and day.
+/// plain field write does; critical power and speed keep the anchor's kind
+/// (stated included), origin and day.
 fn mirror_onto(profile: &mut UserPhysiologicalProfile, twin: ProfileTwin, anchor: &SportAnchor) {
     let value = f64::from(anchor.value.value);
     let as_of = anchor.value.as_of;
@@ -628,9 +677,183 @@ mod tests {
         })))?
         .contains("hold the value"));
         assert!(refusal(parse(&json!({
-            "sport": "ride", "anchor": "ftp", "value": 280
+            "sport": "ride", "anchor": "ftp", "value": 280, "method": "ramp peak"
         })))?
         .contains("kind is required"));
+        Ok(())
+    }
+
+    /// The kind `entry` is stored with.
+    fn kind_of(entry: &Value) -> Result<MeasurementKind, Box<dyn Error>> {
+        let anchors = parse(entry)?.anchors(date(2026, 11, 2)?);
+        Ok(anchors.first().ok_or("one anchor")?.kind)
+    }
+
+    #[test]
+    fn a_number_the_athlete_gave_with_no_test_is_stated() -> TestResult {
+        let named = |source: Option<&str>, kind: Option<&str>| {
+            let mut entry = json!({ "sport": "ride", "anchor": "ftp", "value": 250 });
+            if let Some(source) = source {
+                entry["source"] = json!(source);
+            }
+            if let Some(kind) = kind {
+                entry["kind"] = json!(kind);
+            }
+            entry
+        };
+        for source in [
+            None,
+            Some("athlete"),
+            Some("Athlete"),
+            Some("athlete-reported"),
+        ] {
+            assert_eq!(
+                kind_of(&named(source, None))?,
+                MeasurementKind::Stated,
+                "bug: the athlete's number with no kind and no method is not stated (source {source:?})"
+            );
+            assert_eq!(
+                kind_of(&named(source, Some("stated")))?,
+                MeasurementKind::Stated,
+                "bug: a kind stated by name was not taken (source {source:?})"
+            );
+        }
+        assert_eq!(
+            kind_of(&named(None, Some("estimated")))?,
+            MeasurementKind::Estimated,
+            "bug: an explicit estimated was rewritten"
+        );
+        assert_eq!(
+            kind_of(&named(None, Some("measured")))?,
+            MeasurementKind::Measured,
+            "bug: an explicit measured was rewritten"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_value_another_source_produced_or_a_method_names_is_never_stated() -> TestResult {
+        let ftp = |extra: Value| {
+            let mut entry = json!({ "sport": "ride", "anchor": "ftp", "value": 250 });
+            if let (Some(entry), Some(extra)) = (entry.as_object_mut(), extra.as_object()) {
+                entry.extend(extra.clone());
+            }
+            entry
+        };
+        for source in ["coach", "intervals.icu", "lab"] {
+            assert!(
+                refusal(parse(&ftp(json!({ "source": source, "kind": "stated" }))))?
+                    .contains("athlete's own number"),
+                "bug: a value from {source} was taken as the athlete's stated number"
+            );
+            assert!(
+                refusal(parse(&ftp(json!({ "source": source }))))?.contains("kind is required"),
+                "bug: a value from {source} with no kind took a kind for the athlete"
+            );
+        }
+        assert!(
+            refusal(parse(&ftp(
+                json!({ "kind": "stated", "method": "ramp peak" })
+            )))?
+            .contains("names no method"),
+            "bug: a stated value kept the method of a test"
+        );
+        assert!(
+            refusal(parse(&ftp(json!({ "kind": "approximate" }))))?
+                .contains("measured, estimated or stated"),
+            "bug: an unknown kind was not refused with the kinds there are"
+        );
+        assert!(
+            refusal(parse(&ftp(json!({ "kind": ["measured"] }))))?
+                .contains("measured, estimated or stated"),
+            "bug: a kind that is no text was dropped and the value taken as stated"
+        );
+        for key in ["source", "method"] {
+            assert!(
+                refusal(parse(&ftp(json!({ key: ["vekta"] }))))?
+                    .contains(&format!("{key} must be text")),
+                "bug: a {key} that is no text was dropped and the value taken as the athlete's"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_measured_value_is_replaced_only_by_an_entry_that_names_its_kind() -> TestResult {
+        let day = date(2026, 11, 2)?;
+        let mut profile = UserPhysiologicalProfile::new(Uuid::nil(), SportType::Ride);
+        // Measured on the row alone, as a plain critical_power_watts saves it.
+        profile.critical_power_watts = Some(ProvenancedValue::new(
+            300,
+            MetricProvenance {
+                kind: MeasurementKind::Measured,
+                origin: Some("lab".to_owned()),
+                as_of: Some(day),
+            },
+        ));
+        let stored = SportAnchorUpdate::from_args(&json!({ "sport_anchors": [
+            { "sport": "ride", "anchor": "map", "value": 380, "kind": "measured", "method": "ramp peak" },
+            { "sport": "ride", "anchor": "ftp", "value": 280, "kind": "estimated" }
+        ]}))?
+        .anchors(day);
+        let held = sport_anchors::held_anchors(&profile, &stored);
+
+        for (anchor, value) in [("map", 390), ("critical_power", 305)] {
+            let entry = json!({ "sport": "ride", "anchor": anchor, "value": value });
+            let refused = parse(&entry)?.refuse_unnamed_kind_over_measured(&held);
+            assert!(
+                refused
+                    .as_ref()
+                    .is_err_and(|e| e.to_string().contains("sport_anchors[0]: kind is required")),
+                "bug: a measured {anchor} gave way to an entry that names no kind: {refused:?}"
+            );
+            for kind in ["stated", "measured", "estimated"] {
+                let mut named = entry.clone();
+                named["kind"] = json!(kind);
+                assert!(
+                    parse(&named)?
+                        .refuse_unnamed_kind_over_measured(&held)
+                        .is_ok(),
+                    "bug: a measured {anchor} cannot be replaced by one named {kind}"
+                );
+            }
+        }
+        for (sport, anchor, value) in [("ride", "ftp", 285), ("run", "max_heart_rate", 190)] {
+            let entry = json!({ "sport": sport, "anchor": anchor, "value": value });
+            assert!(
+                parse(&entry)?
+                    .refuse_unnamed_kind_over_measured(&held)
+                    .is_ok(),
+                "bug: the {sport} {anchor} was never measured, and an entry naming no kind is refused"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_stated_critical_power_mirrors_onto_the_row_as_stated() -> TestResult {
+        let mut profile = UserPhysiologicalProfile::new(Uuid::nil(), SportType::Ride);
+        let cp = parse(&json!({
+            "sport": "ride", "anchor": "critical_power", "value": 260
+        }))?
+        .anchors(date(2026, 11, 2)?);
+        mirror_onto(
+            &mut profile,
+            ProfileTwin::CriticalPowerWatts,
+            cp.first().ok_or("cp")?,
+        );
+        let row = profile
+            .critical_power_watts
+            .ok_or("the row's critical power")?;
+        assert_eq!(
+            row.value, 260,
+            "bug: the row does not hold the critical power the anchor states"
+        );
+        assert_eq!(
+            row.provenance.kind,
+            MeasurementKind::Stated,
+            "bug: the row's critical power disagrees with the anchor it mirrors"
+        );
         Ok(())
     }
 

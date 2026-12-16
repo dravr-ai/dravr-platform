@@ -758,8 +758,8 @@ pub struct UserPhysiologicalProfile {
     pub power_zones: Option<PowerZoneSet>,
     /// Critical power in watts: the asymptote of the hyperbolic power-duration
     /// relationship, the highest power sustained without a steady drain of
-    /// [`Self::w_prime_joules`]. Always carries whether it was measured or
-    /// estimated, and by whom.
+    /// [`Self::w_prime_joules`]. Always carries whether it was measured,
+    /// estimated or stated by the athlete, and by whom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub critical_power_watts: Option<ProvenancedValue<u32>>,
     /// W′ (W prime) in joules: the finite work capacity above critical power.

@@ -443,7 +443,8 @@ pub struct SportAnchor {
     pub sport: SportFamily,
     /// Which anchor it is.
     pub anchor: SportAnchorName,
-    /// Measured by a named test, or estimated: how it may be framed.
+    /// Measured by a named test, estimated, or stated by the athlete as their
+    /// own number: how it may be framed.
     pub kind: MeasurementKind,
     /// The value with its range, origin, day, method and confidence.
     #[serde(flatten)]
@@ -975,7 +976,7 @@ mod tests {
         assert_eq!(
             ride(SportAnchorName::CriticalPower),
             Some(MeasurementKind::Estimated),
-            "bug: a CP stated without a test (estimated, D3) reads as stated"
+            "bug: a stored estimated CP reads as the athlete's statement"
         );
         assert_eq!(
             held.own_kind(AthleteAnchorName::RestingHeartRate),

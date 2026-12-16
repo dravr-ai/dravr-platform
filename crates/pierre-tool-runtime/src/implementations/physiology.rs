@@ -73,9 +73,11 @@ use dravr_tronc::mcp::schema::{Tool, ToolResponse};
 use dravr_tronc::mcp::tool::{McpTool, ToolCapabilities, ToolContext};
 use pierre_core::config::profiles::FitnessLevel;
 use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::periodization::SportFamily;
 use pierre_core::models::{
-    AnchorStamp, MetricProvenance, PhysiologicalSex, ProfileVdot, ProvenancedValue, SportType,
-    TenantId, UserPhysiologicalProfile, ATHLETE_REPORTED_ORIGIN,
+    sport_anchors, AnchorStamp, AthleteAnchorName, HeldAnchors, MeasurementKind, MetricProvenance,
+    PhysiologicalSex, ProfileVdot, ProvenancedValue, SportAnchorName, SportType, TenantId,
+    UserPhysiologicalProfile, ATHLETE_REPORTED_ORIGIN,
 };
 use pierre_fitness_compute::AthleteInputs;
 use pierre_mcp_schema::{JsonSchema, PropertySchema};
@@ -123,9 +125,55 @@ struct PhysiologyUpdate {
     /// How every critical-power family value in this call was obtained.
     /// Present exactly when one of them is.
     provenance: Option<MetricProvenance>,
+    /// Whether the call named `measurement_kind`; one that did not leaves the
+    /// kind to the athlete's own number ([`MeasurementKind::Stated`]).
+    provenance_kind_named: bool,
 }
 
 impl PhysiologyUpdate {
+    /// Refuse a call that names no `measurement_kind` while one of its
+    /// critical-power family values replaces one held as measured: the call
+    /// would take the value's test with it and leave the athlete's own number
+    /// in its place without saying so.
+    ///
+    /// # Errors
+    /// Returns an invalid-input error naming the field and the kinds the call
+    /// may state.
+    fn refuse_unnamed_kind_over_measured(&self, held: &HeldAnchors) -> AppResult<()> {
+        if self.provenance_kind_named {
+            return Ok(());
+        }
+        let replaced = [
+            (
+                "critical_power_watts",
+                self.critical_power_watts.is_some(),
+                held.kind(SportFamily::Ride, SportAnchorName::CriticalPower),
+            ),
+            (
+                "w_prime_joules",
+                self.w_prime_joules.is_some(),
+                held.own_kind(AthleteAnchorName::WPrime),
+            ),
+            (
+                "critical_speed_mps",
+                self.critical_speed_mps.is_some(),
+                held.kind(SportFamily::Run, SportAnchorName::CriticalSpeed),
+            ),
+            (
+                "d_prime_meters",
+                self.d_prime_meters.is_some(),
+                held.own_kind(AthleteAnchorName::DPrime),
+            ),
+        ]
+        .into_iter()
+        .find(|(_, set, kind)| *set && *kind == Some(MeasurementKind::Measured));
+        replaced.map_or(Ok(()), |(field, _, _)| {
+            Err(AppError::invalid_input(format!(
+                "measurement_kind is required, since the {field} saved was measured: measured when a new named test produced this one, stated when the athlete replaces it with their own number"
+            )))
+        })
+    }
+
     /// Parse the tool arguments, converting each numeric field into the width
     /// the stored profile uses. An out-of-width value is reported as a range
     /// error rather than wrapping.
@@ -208,11 +256,6 @@ impl PhysiologyUpdate {
             .transpose()?;
         let critical_speed_mps = optional_number(args, "critical_speed_mps")?;
         let d_prime_meters = optional_number(args, "d_prime_meters")?;
-        // A critical-power family value never lands without saying whether it
-        // was measured: that kind is what keeps a modelled number from
-        // reaching the athlete as a measurement. A kind with nothing to
-        // describe is refused too, so no caller believes it qualified the FTP.
-        let provenance = provenance_from_args(args)?;
         let vo2_max = optional_number(args, "vo2_max")?;
         let vo2_max_method = optional_label(args, "vo2_max_method")?;
         if vo2_max_method.is_some() && vo2_max.is_none() {
@@ -226,19 +269,20 @@ impl PhysiologyUpdate {
             || w_prime_joules.is_some()
             || critical_speed_mps.is_some()
             || d_prime_meters.is_some();
-        match (carries_provenanced_value, provenance.is_some()) {
-            (true, false) => {
-                return Err(AppError::invalid_input(format!(
-                    "measurement_kind is required with {PROVENANCED_FIELDS}: measured only when the athlete named the test that produced it, estimated otherwise"
-                )));
-            }
-            (false, true) => {
-                return Err(AppError::invalid_input(format!(
-                    "measurement_kind describes {PROVENANCED_FIELDS}, and this call sets none of them"
-                )));
-            }
-            _ => {}
+        // A critical-power family value never lands without saying whether it
+        // was measured, modelled or the athlete's own number: the kind is what
+        // keeps a modelled number from reaching the athlete as a measurement.
+        // One the athlete gives with no kind is their own, as an FTP is. A
+        // kind with nothing to describe is refused, so no caller believes it
+        // qualified the FTP.
+        let statement = provenance_from_args(args, carries_provenanced_value)?;
+        if !carries_provenanced_value && statement.as_ref().is_some_and(|s| s.kind_named) {
+            return Err(AppError::invalid_input(format!(
+                "measurement_kind describes {PROVENANCED_FIELDS}, and this call sets none of them"
+            )));
         }
+        let (provenance, provenance_kind_named) =
+            statement.map_or((None, false), |s| (Some(s.provenance), s.kind_named));
 
         Ok(Self {
             ftp_watts,
@@ -262,6 +306,7 @@ impl PhysiologyUpdate {
             critical_speed_mps,
             d_prime_meters,
             provenance,
+            provenance_kind_named,
         })
     }
 
@@ -716,7 +761,6 @@ pub async fn save_physiology(
     profile.user_id = user_id;
     let repos = resources.repos();
     let today = athlete_today(repos, user_id).await;
-    update.apply_to(&mut profile, today);
     let stored_anchors = if created {
         Vec::new()
     } else {
@@ -725,6 +769,11 @@ pub async fn save_physiology(
             .list_sport_anchors(tenant_id, user_id)
             .await?
     };
+    // Against what is stored, before this call's own fields are laid over it.
+    let held = sport_anchors::held_anchors(&profile, &stored_anchors);
+    anchor_update.refuse_unnamed_kind_over_measured(&held)?;
+    update.refuse_unnamed_kind_over_measured(&held)?;
+    update.apply_to(&mut profile, today);
     let anchor_writes = physiology_anchors::reconcile(
         &mut profile,
         &updated_fields,
@@ -852,7 +901,7 @@ fn sport_anchors_property() -> PropertySchema {
                 "kind".to_owned(),
                 PropertySchema {
                     property_type: "string".to_owned(),
-                    description: Some("measured (named test) or estimated.".to_owned()),
+                    description: Some("measured (named test), estimated or stated (default: athlete's own, no method).".to_owned()),
                     ..Default::default()
                 },
             ),
@@ -860,7 +909,7 @@ fn sport_anchors_property() -> PropertySchema {
                 "confidence".to_owned(),
                 PropertySchema {
                     property_type: "string".to_owned(),
-                    description: Some("high: protocol test under 6 wk old; medium: 6-12 wk, or a 2-effort model; low otherwise (default).".to_owned()),
+                    description: Some("high: protocol test under 6 wk; medium: 6-12 wk, or 2-effort model; else low.".to_owned()),
                     ..Default::default()
                 },
             ),
@@ -876,7 +925,7 @@ fn sport_anchors_property() -> PropertySchema {
                 "source".to_owned(),
                 PropertySchema {
                     property_type: "string".to_owned(),
-                    description: Some("Who produced it.".to_owned()),
+                    description: Some("Who produced it; default athlete.".to_owned()),
                     ..Default::default()
                 },
             ),
@@ -893,7 +942,6 @@ fn sport_anchors_property() -> PropertySchema {
             "sport".to_owned(),
             "anchor".to_owned(),
             "value".to_owned(),
-            "kind".to_owned(),
         ]),
         ..Default::default()
     };
@@ -984,27 +1032,27 @@ impl SetPhysiologyTool {
             (
                 "critical_power_watts",
                 "integer",
-                "Critical power (CP) in watts: the asymptote of the power-duration curve. Needs measurement_kind.",
+                "Critical power (CP) in watts: the asymptote of the power-duration curve.",
             ),
             (
                 "w_prime_joules",
                 "integer",
-                "W′ (W prime) in joules, the work capacity above critical power: 20 kJ is 20000. Needs measurement_kind.",
+                "W′ (W prime) in joules, the work capacity above critical power: 20 kJ is 20000.",
             ),
             (
                 "critical_speed_mps",
                 "number",
-                "Critical speed (CS) in metres per second, the running analogue of critical power: 4:00/km is 4.17. Needs measurement_kind.",
+                "Critical speed (CS) in metres per second, the running analogue of critical power: 4:00/km is 4.17.",
             ),
             (
                 "d_prime_meters",
                 "number",
-                "D′ (D prime) in metres, the distance capacity above critical speed. Needs measurement_kind.",
+                "D′ (D prime) in metres, the distance capacity above critical speed.",
             ),
             (
                 "measured_on",
                 "string",
-                "Day this call's CP, W′, CS or D′ was measured or estimated, YYYY-MM-DD, when given.",
+                "Day of this call's CP, W′, CS or D′, YYYY-MM-DD.",
             ),
         ] {
             properties.insert(
@@ -1035,7 +1083,7 @@ impl SetPhysiologyTool {
             PropertySchema {
                 property_type: "string".to_owned(),
                 description: Some(
-                    "Required with critical_power_watts, w_prime_joules, critical_speed_mps or d_prime_meters; applies to all of them in this call. measured: the athlete named the test (lab, 3-min all-out, time trials fitted to the model); estimated: an app or provider modelled it, or the number came without a named test. One of: measured, estimated.".to_owned(),
+                    "For critical_power_watts, w_prime_joules, critical_speed_mps and d_prime_meters; applies to all of them in this call, so two sources take two calls. measured: the athlete named the test (lab, 3-min all-out, time trials fitted to the model); estimated: an app or provider modelled it; stated: the athlete's own number, no test. Left out, a value from the athlete is stated.".to_owned(),
                 ),
                 ..Default::default()
             },

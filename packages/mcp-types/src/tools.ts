@@ -1838,13 +1838,13 @@ export interface SetPhysiologyParams {
   /** Age in years. */
   age?: number;
 
-  /** Critical power (CP) in watts: the asymptote of the power-duration curve. Needs measurement_kind. */
+  /** Critical power (CP) in watts: the asymptote of the power-duration curve. */
   critical_power_watts?: number;
 
-  /** Critical speed (CS) in metres per second, the running analogue of critical power: 4:00/km is 4.17. Needs measurement_kind. */
+  /** Critical speed (CS) in metres per second, the running analogue of critical power: 4:00/km is 4.17. */
   critical_speed_mps?: number;
 
-  /** D′ (D prime) in metres, the distance capacity above critical speed. Needs measurement_kind. */
+  /** D′ (D prime) in metres, the distance capacity above critical speed. */
   d_prime_meters?: number;
 
   /** One of beginner, recreational, intermediate, advanced, elite, professional. */
@@ -1859,10 +1859,10 @@ export interface SetPhysiologyParams {
   /** Maximum heart rate in bpm. Saving it together with resting_hr derives and stores the athlete's heart-rate zones. */
   max_hr?: number;
 
-  /** Day this call's CP, W′, CS or D′ was measured or estimated, YYYY-MM-DD, when given. */
+  /** Day of this call's CP, W′, CS or D′, YYYY-MM-DD. */
   measured_on?: string;
 
-  /** Required with critical_power_watts, w_prime_joules, critical_speed_mps or d_prime_meters; applies to all of them in this call. measured: the athlete named the test (lab, 3-min all-out, time trials fitted to the model); estimated: an app or provider modelled it, or the number came without a named test. One of: measured, estimated. */
+  /** For critical_power_watts, w_prime_joules, critical_speed_mps and d_prime_meters; applies to all of them in this call, so two sources take two calls. measured: the athlete named the test (lab, 3-min all-out, time trials fitted to the model); estimated: an app or provider modelled it; stated: the athlete's own number, no test. Left out, a value from the athlete is stated. */
   measurement_kind?: string;
 
   /** Who produced this call's CP, W′, CS or D′: a provider or app (vekta, intervals.icu), a test (lab, 3-min all-out test), or athlete-reported when the athlete named none; it is stored as the value's `origin`. */
@@ -1883,14 +1883,14 @@ export interface SetPhysiologyParams {
   /** ftp, critical_power, map (W); critical_speed, vvo2max, threshold_speed (m/s); max_heart_rate, threshold_heart_rate (bpm). */
   anchor: string;
 
-  /** high: protocol test under 6 wk old; medium: 6-12 wk, or a 2-effort model; low otherwise (default). */
+  /** high: protocol test under 6 wk; medium: 6-12 wk, or 2-effort model; else low. */
   confidence?: string;
 
   /** Range high. */
   high?: number;
 
-  /** measured (named test) or estimated. */
-  kind: string;
+  /** measured (named test), estimated or stated (default: athlete's own, no method). */
+  kind?: string;
 
   /** Range low. */
   low?: number;
@@ -1901,7 +1901,7 @@ export interface SetPhysiologyParams {
   /** Test used; for map its definition (ramp peak, VO2peak power, extrapolated). */
   method?: string;
 
-  /** Who produced it. */
+  /** Who produced it; default athlete. */
   source?: string;
 
   /** ride, run or swim. */
@@ -1935,7 +1935,7 @@ export interface SetPhysiologyParams {
   /** How vo2_max was found, e.g. lab test. */
   vo2_max_method?: string;
 
-  /** W′ (W prime) in joules, the work capacity above critical power: 20 kJ is 20000. Needs measurement_kind. */
+  /** W′ (W prime) in joules, the work capacity above critical power: 20 kJ is 20000. */
   w_prime_joules?: number;
 
   /** Body weight in kilograms. */

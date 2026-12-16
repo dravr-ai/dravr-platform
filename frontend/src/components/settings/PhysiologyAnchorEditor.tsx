@@ -14,7 +14,14 @@ import {
   PHYSIOLOGY_METHOD_MAX_CHARS,
   SPORT_FAMILY_LABEL_KEY,
 } from '@pierre/shared-constants';
-import type { AnchorConfidence, AnchorKind, OfferedFamily, SportAnchorName, SportFamily } from '@pierre/shared-types';
+import type {
+  AnchorConfidence,
+  AnchorKind,
+  OfferedFamily,
+  SportAnchorName,
+  SportFamily,
+  SportPhysiology,
+} from '@pierre/shared-types';
 import {
   anchorEntryUnit,
   describeApiError,
@@ -43,18 +50,28 @@ interface PhysiologyAnchorEditorProps {
    * is already a dialog, such as the coach's view of one athlete.
    */
   inline?: boolean;
+  /**
+   * The anchors the athlete holds, when it is the athlete setting their own: a
+   * number they give with no test behind it can then be stated as theirs. A
+   * coach setting an athlete's leaves it out: the server refuses that kind on
+   * a coach's edit.
+   */
+  ownAnchors?: readonly SportPhysiology[];
 }
 
 const CONFIDENCES: readonly AnchorConfidence[] = ['low', 'medium', 'high'];
 const KINDS: readonly AnchorKind[] = ['measured', 'estimated'];
+const OWN_KINDS: readonly AnchorKind[] = [...KINDS, 'stated'];
 
 /**
  * One anchor's form in a dialog. On a new anchor the editor picks the sport
  * and the anchor first, from what the server says each sport can hold; on a
- * stored one they are fixed. How the value was found is always asked, never
- * assumed: Save waits for the answer.
+ * stored one they are fixed. How the value was found is always asked: Save waits
+ * for the answer. Only an anchor the athlete does not hold yet starts on
+ * `stated`, the common case of a number with no test behind it; a stored
+ * anchor's kind is not in what the screen lists, so it is asked again.
  */
-export default function PhysiologyAnchorEditor({ target, offered, onClose, onSave, inline = false }: PhysiologyAnchorEditorProps) {
+export default function PhysiologyAnchorEditor({ target, offered, onClose, onSave, inline = false, ownAnchors }: PhysiologyAnchorEditorProps) {
   const units = useDistanceUnit();
   if (target === null) return null;
   const form = initialAnchorForm(target, offered, units);
@@ -70,8 +87,24 @@ export default function PhysiologyAnchorEditor({ target, offered, onClose, onSav
       onClose={onClose}
       onSave={onSave}
       inline={inline}
+      ownAnchors={ownAnchors}
     />
   );
+}
+
+/**
+ * The kind a form adding `sport`'s `anchor` starts on: `stated` for one the
+ * athlete does not hold yet. One they hold may be a test's result, which the
+ * save would replace, so its kind is asked; so is every kind of a coach's.
+ */
+function startingKind(
+  ownAnchors: readonly SportPhysiology[] | undefined,
+  sport: SportFamily,
+  anchor: SportAnchorName,
+): AnchorKind | null {
+  if (ownAnchors === undefined) return null;
+  const held = ownAnchors.some((family) => family.sport === sport && family.anchors.some((own) => own.anchor === anchor));
+  return held ? null : 'stated';
 }
 
 interface EditorDialogProps extends Omit<PhysiologyAnchorEditorProps, 'target'> {
@@ -79,10 +112,12 @@ interface EditorDialogProps extends Omit<PhysiologyAnchorEditorProps, 'target'> 
   initial: AnchorForm;
 }
 
-function EditorDialog({ target, initial, offered, onClose, onSave, inline }: EditorDialogProps) {
+function EditorDialog({ target, initial, offered, onClose, onSave, inline, ownAnchors }: EditorDialogProps) {
   const { t } = useTranslation();
   const units = useDistanceUnit();
-  const [form, setForm] = useState<AnchorForm>(initial);
+  const [form, setForm] = useState<AnchorForm>(
+    target.mode === 'add' ? { ...initial, kind: startingKind(ownAnchors, initial.sport, initial.anchor) } : initial,
+  );
   const [problem, setProblem] = useState<AnchorFormProblem | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -98,12 +133,18 @@ function EditorDialog({ target, initial, offered, onClose, onSave, inline }: Edi
 
   const chooseSport = (sport: SportFamily) => {
     const first = offered.find((entry) => entry.sport === sport)?.anchors[0];
-    if (first) setForm(newAnchorForm(sport, first.anchor, first.unit));
+    if (first) {
+      setForm({ ...newAnchorForm(sport, first.anchor, first.unit), kind: startingKind(ownAnchors, sport, first.anchor) });
+    }
     setProblem(null);
   };
   const chooseAnchor = (anchor: SportAnchorName) => {
     const offeredAnchor = familyAnchors.find((entry) => entry.anchor === anchor);
-    if (offeredAnchor) setForm({ ...newAnchorForm(form.sport, anchor, offeredAnchor.unit), kind: form.kind });
+    if (offeredAnchor) {
+      // A test or a model the editor chose stands; `stated` is this anchor's own start.
+      const kind = form.kind === null || form.kind === 'stated' ? startingKind(ownAnchors, form.sport, anchor) : form.kind;
+      setForm({ ...newAnchorForm(form.sport, anchor, offeredAnchor.unit), kind });
+    }
     setProblem(null);
   };
 
@@ -184,7 +225,7 @@ function EditorDialog({ target, initial, offered, onClose, onSave, inline }: Edi
         value={form.kind ?? ''}
         placeholder=" "
         onChange={(event) => update({ kind: event.target.value as AnchorKind })}
-        options={KINDS.map((kind) => ({ value: kind, label: t(ANCHOR_KIND_LABEL_KEY[kind]) }))}
+        options={(ownAnchors === undefined ? KINDS : OWN_KINDS).map((kind) => ({ value: kind, label: t(ANCHOR_KIND_LABEL_KEY[kind]) }))}
         data-testid="physiology-editor-kind"
       />
       <Select
@@ -198,13 +239,15 @@ function EditorDialog({ target, initial, offered, onClose, onSave, inline }: Edi
         }))}
         data-testid="physiology-editor-confidence"
       />
-      <Input
-        label={t(PHYSIOLOGY_EDIT_KEY.method)}
-        value={form.method}
-        onChange={(event) => update({ method: event.target.value })}
-        maxLength={PHYSIOLOGY_METHOD_MAX_CHARS}
-        data-testid="physiology-editor-method"
-      />
+      {form.kind !== 'stated' && (
+        <Input
+          label={t(PHYSIOLOGY_EDIT_KEY.method)}
+          value={form.method}
+          onChange={(event) => update({ method: event.target.value })}
+          maxLength={PHYSIOLOGY_METHOD_MAX_CHARS}
+          data-testid="physiology-editor-method"
+        />
+      )}
       <Input
         type="date"
         label={t(PHYSIOLOGY_EDIT_KEY.measuredOn)}

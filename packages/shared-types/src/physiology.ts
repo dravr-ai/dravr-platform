@@ -62,7 +62,8 @@ export interface PhysiologyAnchor {
   /**
    * The value as the envelope notice writes it, in the reader's language and
    * units: a range or an estimate at low confidence ("about 245–265 W
-   * (estimate)"), a speed as pace per km or mile, per 100 m in the pool.
+   * (estimate)"), the number or range the athlete stated as their own, a speed
+   * as pace per km or mile, per 100 m in the pool.
    */
   value_text: string;
   /** The range it states ("365–395 W"), when `value_text` does not already read as it. */
@@ -102,8 +103,12 @@ export interface PhysiologyResponse {
 /** The distance a pace is entered in seconds per: km or mi on the run, 100 m in the pool. */
 export type PaceDistance = 'km' | 'mi' | '100m';
 
-/** How an anchor was found: by a named test, or not. */
-export type AnchorKind = 'measured' | 'estimated';
+/**
+ * How an anchor was found: by a named test, modelled, or `stated` when the
+ * athlete gives the number as their own with no test behind it. The server
+ * refuses `stated` on a coach's edit and on one that names a method.
+ */
+export type AnchorKind = 'measured' | 'estimated' | 'stated';
 
 /**
  * The body of `PUT /api/me/physiology/{sport}/{anchor}` and of the coach's
