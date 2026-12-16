@@ -208,7 +208,10 @@ WORKDIR /app
 # 2026-12-09: glibc 2.41-12+deb13u5 -> +deb13u6 (CVE-2026-136270, HIGH, an
 # unsanitized OUTPUT_CHARSET; libc-bin, libc6): the dev deploys of 830ca1228
 # and 03cc26dab were gated on it with "apt security epoch: 2026-12-04" built.
-ARG APT_SECURITY_EPOCH=2026-12-09
+# 2026-12-16: shadow 1:4.17.4-2+deb13u1 -> 1:4.17.5-0+deb13u1 (CVE-2026-150246,
+# HIGH, a local privilege escalation; passwd, login.defs): the dev deploy of
+# 934ce437c was gated on it with "apt security epoch: 2026-12-09" built.
+ARG APT_SECURITY_EPOCH=2026-12-16
 
 # Upgrade all system packages to patch CVEs, then install runtime dependencies
 # nodejs + npm: needed for copilot CLI and claude-code CLI (LLM providers via embacle)
