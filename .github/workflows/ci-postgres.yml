@@ -542,7 +542,9 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+        # Docker's own copy of the image on Amazon's public registry, under the
+        # same digest: Docker Hub refuses the runners' shared addresses at times.
+        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
         env:
           POSTGRES_USER: pierre
           POSTGRES_PASSWORD: ci_test_password
