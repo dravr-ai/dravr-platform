@@ -122,9 +122,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  // Vitest runs without globals here, so Testing Library cannot register its
-  // own unmount; a hook left mounted would keep its schedule running into the
-  // next test and ask the shared mock.
+  // Unmounted here, ahead of the package's own cleanup, while the timers a
+  // mounted hook scheduled on are still the fake ones.
   cleanup();
   focusManager.setFocused(undefined);
   notifyManager.setScheduler(defaultScheduler);

@@ -23,11 +23,11 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
-use pierre_chat_pipeline::hooks::RecordedTurn;
+use pierre_chat_pipeline::hooks::{QuestionRelay, RecordedTurn};
 use pierre_core::models::TenantId;
 use pierre_database::repositories::{ReplyFence, TurnLease};
 use pierre_services::lease_guard::{keep_lease, LeaseGuard};
-use tracing::warn;
+use tracing::{info, warn, Instrument};
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
@@ -119,11 +119,42 @@ pub(crate) fn keep_row_lease(
     keep_lease("resumable turn", row_id, LEASE_HEARTBEAT, renew)
 }
 
+/// Record `message_id` as the question of row `row_id`, and return whether
+/// this call is the one that did.
+///
+/// `false` on a failure too: the write may have landed, and a question posted
+/// into a chat twice is worse than one kept in the app.
+async fn claim_question(
+    resources: Arc<ServerContext>,
+    tenant_id: TenantId,
+    row_id: String,
+    message_id: String,
+) -> bool {
+    let claimed = resources
+        .common
+        .repos
+        .resumable_turns
+        .claim_resumable_turn_question(tenant_id, &row_id, &message_id)
+        .await;
+    match claimed {
+        Ok(true) => true,
+        Ok(false) => {
+            info!(%row_id, "turn's question is already recorded, or its row is gone; this run does not post it");
+            false
+        }
+        Err(e) => {
+            warn!(error = %e, %row_id, "turn's stored question could not be recorded; it is not posted into a connected chat");
+            false
+        }
+    }
+}
+
 /// One run's hold on a recorded turn, as the pipeline reads it
 /// ([`RecordedTurn`]).
 ///
 /// It tells a resumed run which stored question to answer, records the
-/// question a first run stores, and fences the reply's write: the write lands
+/// question the first run to get that far stored, with its post into a
+/// connected chat (carnet#2136), and fences the reply's write: the write lands
 /// only while the row is still leased here, checked in its own transaction, so
 /// a run stalled past its lease that wakes after another run took the row
 /// stores nothing and the athlete never gets two replies (carnet#1352).
@@ -138,15 +169,15 @@ pub(crate) struct LeasedTurn {
     /// The tenant every statement on the row filters on.
     tenant_id: TenantId,
     row_id: String,
-    /// The question an earlier run stored, when one did.
+    /// The question an earlier run recorded, when one did.
     question: Option<String>,
     /// Set when the fenced reply found the row in another run's hands.
     superseded: AtomicBool,
 }
 
 impl LeasedTurn {
-    /// The hold on row `row_id` under `tenant_id`, whose earlier run stored
-    /// `question` (`None` on the turn's first run).
+    /// The hold on row `row_id` under `tenant_id`, whose earlier run recorded
+    /// `question` (`None` when no run did).
     pub(crate) const fn new(
         resources: Arc<ServerContext>,
         tenant_id: TenantId,
@@ -180,21 +211,29 @@ impl RecordedTurn for LeasedTurn {
         self.question.as_deref()
     }
 
-    async fn question_stored(&self, message_id: &str) {
-        if let Err(e) = self
-            .resources
+    async fn question_stored(&self, message_id: &str, relay: Option<QuestionRelay>) {
+        let claim = claim_question(
+            Arc::clone(&self.resources),
+            self.tenant_id,
+            self.row_id.clone(),
+            message_id.to_owned(),
+        );
+        let Some(relay) = relay else {
+            claim.await;
+            return;
+        };
+        // Its own task: a turn dropped here neither parts the claim from the
+        // post nor cuts the post, and the drain waits for both.
+        let post = async move {
+            if claim.await {
+                relay.await;
+            }
+        };
+        self.resources
             .common
-            .repos
-            .resumable_turns
-            .set_resumable_turn_question(self.tenant_id, &self.row_id, message_id)
-            .await
-        {
-            warn!(
-                error = %e,
-                row_id = %self.row_id,
-                "turn's stored question could not be recorded; a resumed run would store it again"
-            );
-        }
+            .turns
+            .run_awaited(post.in_current_span())
+            .await;
     }
 
     fn reply_fence(&self) -> ReplyFence<'_> {

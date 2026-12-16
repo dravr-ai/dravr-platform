@@ -11,6 +11,9 @@
 //! codec. Reads are keyed on the group, because membership is cross-tenant,
 //! and every read applies the one consent rule (`transcript_entry_visible!`).
 
+use pierre_core::models::groups::NewGroupTranscriptEntry;
+use uuid::Uuid;
+
 use super::coaching_groups::person_name_column;
 
 /// One transcript entry, its audience recorded in the same write (carnet#1511
@@ -25,7 +28,24 @@ pub(crate) const INSERT_TRANSCRIPT_ENTRY_SQL: &str = r"INSERT INTO group_transcr
                coach_at_write, audience_recorded, origin)
               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
                       (SELECT g.coach_user_id FROM coaching_groups g WHERE g.id = $2),
-                      TRUE, $11)";
+                      TRUE, $11)
+              ON CONFLICT (id) DO NOTHING";
+
+/// The id an entry is stored under.
+///
+/// An entry copied from a chat row takes an id hashed from that row's, so
+/// copying the row twice leaves one entry (carnet#2136). Hashed, not shared: a
+/// member the entry is withheld from still reads its id, and is not shown the
+/// message's. An ambient entry, whose source message is the channel's own and
+/// names no conversation, and a post that copies no row keep a fresh id.
+pub(crate) fn transcript_entry_id(entry: &NewGroupTranscriptEntry<'_>) -> Uuid {
+    entry
+        .source_conversation_id
+        .and(entry.source_message_id)
+        .map_or_else(Uuid::new_v4, |id| {
+            Uuid::new_v5(&Uuid::NAMESPACE_OID, id.as_bytes())
+        })
+}
 
 /// What a viewer of a room may read, by key (carnet#1511 call 19), as the
 /// one rule decided it (`pierre_services::member_reads`).

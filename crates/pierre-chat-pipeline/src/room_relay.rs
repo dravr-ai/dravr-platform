@@ -30,7 +30,9 @@
 //!
 //! Best-effort: the post is awaited inside the turn once the row is stored,
 //! so it reaches the chat before the request answers (carnet#1352); a chat
-//! that refuses it is logged and never fails the turn.
+//! that refuses it is logged and never fails the turn. The post of a recorded
+//! turn's question outlives the turn being dropped, and is taken by one run
+//! alone ([`question_relay`], carnet#2136).
 
 use std::sync::Arc;
 
@@ -46,6 +48,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::context::ChatPipelineContext;
+use crate::hooks::QuestionRelay;
 use crate::surface_profile::SurfaceId;
 
 /// Which row of a turn is relayed.
@@ -281,6 +284,12 @@ struct RelayTarget {
     poster: Arc<dyn GroupChatPoster>,
 }
 
+/// Whether a turn on `surface` was written in Dravr's own apps, the only turns
+/// relayed into a connected chat.
+const fn written_in_the_app(surface: SurfaceId) -> bool {
+    matches!(surface, SurfaceId::Web | SurfaceId::Mobile)
+}
+
 /// The group a stored row of a turn on `surface` would be relayed for: one
 /// connected to a chat from the web app, on a turn from Dravr's own apps.
 /// `None` when nothing is relayed; a failed lookup is logged and relays
@@ -290,7 +299,7 @@ async fn relay_target(
     surface: SurfaceId,
     conversation: &ConversationRecord,
 ) -> Option<RelayTarget> {
-    if !matches!(surface, SurfaceId::Web | SurfaceId::Mobile) {
+    if !written_in_the_app(surface) {
         return None;
     }
     let group_id = conversation.group_id.as_deref()?;
@@ -384,6 +393,39 @@ pub(crate) async fn relay_to_connected_chat(
     };
     let body = relay_body(ctx, &target.members, author, row, text).await;
     post_into_chat(target.poster.as_ref(), chat, &body, group_id, row).await;
+}
+
+/// The relay of the question `author` just stored, as a post that owns what
+/// it needs (carnet#2136).
+///
+/// `None` when nothing could cross: a turn from outside Dravr's apps, or a
+/// thread of no group. Whether the group has a connected chat the post may
+/// enter is read when it runs.
+pub(crate) fn question_relay(
+    ctx: &ChatPipelineContext,
+    surface: SurfaceId,
+    conversation: &ConversationRecord,
+    author: &str,
+    text: &str,
+) -> Option<QuestionRelay> {
+    if !written_in_the_app(surface) || conversation.group_id.is_none() {
+        return None;
+    }
+    let ctx = ctx.clone();
+    let conversation = conversation.clone();
+    let (author, text) = (author.to_owned(), text.to_owned());
+    Some(Box::pin(async move {
+        relay_to_connected_chat(
+            &ctx,
+            surface,
+            &conversation,
+            &author,
+            RelayedRow::MemberPost,
+            &text,
+            None,
+        )
+        .await;
+    }))
 }
 
 /// Post `body` into `group_id`'s `chat`, and log whether it reached it.

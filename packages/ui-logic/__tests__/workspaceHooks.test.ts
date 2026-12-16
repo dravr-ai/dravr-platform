@@ -4,9 +4,9 @@
 // ABOUTME: Proves the shared athlete workspace hooks — the plan thread found or opened once, the athlete's room found or opened on asking, and the coach's answers to the draft
 // ABOUTME: The client binds the same factory; what a client hands in (its list, plan hooks, day-editor writes, words and error report) is faked at that seam
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createElement, type ReactNode } from 'react';
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
 import type { CoachingGroup, CoachRosterAthlete, Conversation, PlanDay } from '@pierre/shared-types';
 import { API_ERROR_KEYS } from '../src/apiError';
@@ -139,8 +139,6 @@ beforeEach(() => {
   openThread.mockResolvedValue(planThread);
   openRoom.mockResolvedValue(room);
 });
-
-afterEach(cleanup);
 
 describe('useWorkspaceThreads', () => {
   it('uses the plan thread and the room the coach already holds, opening nothing', async () => {

@@ -186,7 +186,8 @@ pub enum DigestRun {
     /// anything. Nothing was sent; the week may be claimed once the lease
     /// lapses, then.
     Leased(Timestamp),
-    /// The group has no member to write a digest about, or for.
+    /// No member's week may be shown: the group is empty, or every member owes
+    /// the Terms (carnet#1081). No week was claimed.
     NoMembers,
 }
 

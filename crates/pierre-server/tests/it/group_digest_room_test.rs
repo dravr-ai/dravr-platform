@@ -636,6 +636,67 @@ mod group_digest_room_tests {
             h.digest_rows(alice, tenant).await.is_empty(),
             "bug: a manager gets a blank digest"
         );
+
+        // The same slot once one of them accepts: the group was reached all
+        // along, and holding it back did not use its week up.
+        accept_current_terms(&h.resources.common.repos, alice)
+            .await
+            .unwrap();
+        let outcome = h.tick(monday_morning_montreal()).await;
+        assert_eq!(outcome.groups_reported, 1, "{outcome:?}");
+        assert_eq!(
+            outcome.room_posts, 1,
+            "bug: the week was spent on a digest nobody got: {outcome:?}"
+        );
+    }
+
+    /// A manager who owes the Terms keeps their own copy in the app, over the
+    /// members who share with them: their own week is the one left out
+    /// (carnet#1081).
+    #[tokio::test]
+    async fn a_manager_who_owes_the_terms_reads_a_copy_without_their_own_week() {
+        let h = Harness::new().await;
+        let alice = h
+            .person("Alice Martin", "fr", Some("America/Toronto"))
+            .await;
+        let bruno = h.person_owing_terms("Bruno Roy", "fr").await;
+        let zoe = h.person("Zoé Tremblay", "fr", None).await;
+        let tenant = h.tenant(alice).await;
+        h.group(
+            tenant,
+            "Les Rouleurs",
+            GroupDigestMode::Chat,
+            Some(("telegram", "-1005284201191")),
+            &[
+                (alice, GroupRole::Owner, true),
+                (bruno, GroupRole::Admin, true),
+                (zoe, GroupRole::Member, true),
+            ],
+        )
+        .await;
+
+        let outcome = h.tick(monday_morning_montreal()).await;
+        assert_eq!(outcome.dispatched, 2, "{outcome:?}");
+        assert_eq!(outcome.errors, 0, "{outcome:?}");
+        let rows = h.digest_rows(bruno, tenant).await;
+        assert_eq!(rows.len(), 1, "bug: the held manager lost their copy");
+        assert!(
+            rows[0].contains(&french_manager_scope(2, 3)),
+            "bug: the held manager's copy does not say who it covers: {}",
+            rows[0]
+        );
+        for shown in ["• Alice Martin : 0,0 km", "• Zoé Tremblay : 0,0 km"] {
+            assert!(
+                rows[0].contains(shown),
+                "bug: the held manager's copy lost a member who shares: {}",
+                rows[0]
+            );
+        }
+        assert!(
+            !rows[0].contains("Bruno"),
+            "bug: the copy shows the week of a manager who owes the Terms: {}",
+            rows[0]
+        );
     }
 
     /// A manager on imperial units reads their own copy in miles, while the

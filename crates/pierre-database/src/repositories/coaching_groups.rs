@@ -961,11 +961,11 @@ macro_rules! impl_coaching_group_repository {
                 &self,
                 entry: &NewGroupTranscriptEntry<'_>,
             ) -> AppResult<()> {
-                let id = Uuid::new_v4();
+                let id = transcript_entry_id(entry);
                 let mut tx = self.pool().begin().await.map_err(|e| {
                     AppError::database(format!("Failed to begin a transcript entry: {e}"))
                 })?;
-                sqlx::query(INSERT_TRANSCRIPT_ENTRY_SQL)
+                let written = sqlx::query(INSERT_TRANSCRIPT_ENTRY_SQL)
                     .bind($ids::bind(id))
                     .bind($ids::bind_text(entry.group_id)?)
                     .bind(entry.tenant_id)
@@ -982,6 +982,10 @@ macro_rules! impl_coaching_group_repository {
                     .map_err(|e| {
                         AppError::database(format!("Failed to append transcript entry: {e}"))
                     })?;
+                if written.rows_affected() == 0 {
+                    // Already copied, with its members; the drop rolls back.
+                    return Ok(());
+                }
                 // One link row per member other than the author, the
                 // strictest of their reads (carnet#1511 call 19).
                 for read in CarriedRead::strictest_per_member(entry.carried)

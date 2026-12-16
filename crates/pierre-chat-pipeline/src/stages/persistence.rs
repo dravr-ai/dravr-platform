@@ -156,6 +156,8 @@ pub(crate) async fn fan_out_to_group_transcript(
 /// Business rules:
 /// - Conversation must exist and belong to the user/tenant
 /// - Message is persisted before LLM dispatch (crash-safe)
+/// - The row takes the turn's id, and its room copy the row's, so a run that
+///   resumes a turn cut on the way through writes neither again (carnet#2136)
 /// - The room words the message quotes ride its own row, stamped no less
 ///   strictly than they are (carnet#1249), and the row and the turn name the
 ///   athlete who wrote them (carnet#1174)
@@ -228,7 +230,7 @@ pub async fn persist_user_message(
     };
     let carried = CarriedReads::made_here(quoted.clone());
     let message = database
-        .add_message_about(&user_msg_params, &carried)
+        .add_question(&input.turn_id.to_string(), &user_msg_params, &carried)
         .await?;
     advance_read_marker(database, conversation_id, user_id, tenant_id, &message.id).await;
 
@@ -250,6 +252,9 @@ pub async fn persist_user_message(
 
 /// Load the question an earlier run of this turn stored, for a run that
 /// resumes it (carnet#1352).
+///
+/// Only once that run recorded it: a turn cut before then comes back through
+/// [`persist_user_message`], which repeats safely.
 ///
 /// The same ownership check [`persist_user_message`] makes, and nothing
 /// written: the row, its read marker and its group transcript copy all landed
@@ -679,11 +684,17 @@ mod tests {
     mod recorded {
         use std::sync::atomic::{AtomicBool, Ordering};
 
+        use crate::hooks::QuestionRelay;
         use async_trait::async_trait;
+        use pierre_core::models::groups::RoomTranscriptEntry;
         use pierre_core::models::{ConversationTurnId, InputSource, UsageAttribution};
         use pierre_database::backends::factory::Database;
         use pierre_database::repositories::{ReplyFence, ResumableTurnRow, TurnClaim, TurnLease};
+        use pierre_services::member_reads::{readable_room_keys, Reader};
         use pierre_test_support::db::create_test_db;
+        use pierre_test_support::delegation::{
+            add_group_member, create_coachless_group, create_group_agent,
+        };
         use pierre_test_support::garmin::create_athlete;
         use pierre_tool_runtime::tool_access::CallerRole;
 
@@ -702,18 +713,33 @@ mod tests {
                 let db = create_test_db().await.unwrap();
                 let (athlete, tenant) = create_athlete(db.repositories()).await.unwrap();
                 let user_id = athlete.to_string();
-                let conversation = db
-                    .repositories()
-                    .chat
-                    .create_conversation(&user_id, tenant, "recorded", "mock-model", None, None)
-                    .await
-                    .unwrap();
+                let conversation_id = conversation(&db, &user_id, tenant, None).await;
                 Self {
                     db,
                     tenant,
                     user_id,
-                    conversation_id: conversation.id,
+                    conversation_id,
                 }
+            }
+
+            /// The same thread in a group's room, with the group.
+            async fn open_in_room() -> (Self, Uuid) {
+                let mut thread = Self::open().await;
+                let repos = thread.db.repositories();
+                let athlete = Uuid::parse_str(&thread.user_id).unwrap();
+                let agent = create_group_agent(repos, athlete, thread.tenant)
+                    .await
+                    .unwrap();
+                let group = create_coachless_group(repos, athlete, thread.tenant, &agent, "room")
+                    .await
+                    .unwrap();
+                add_group_member(repos, group, athlete, thread.tenant)
+                    .await
+                    .unwrap();
+                let room = Some(group.to_string());
+                thread.conversation_id =
+                    conversation(&thread.db, &thread.user_id, thread.tenant, room.as_deref()).await;
+                (thread, group)
             }
 
             fn chat(&self) -> &dyn ChatRepository {
@@ -804,6 +830,34 @@ mod tests {
             }
         }
 
+        /// A conversation of `user`'s, in `group`'s room when given.
+        async fn conversation(
+            db: &Database,
+            user: &str,
+            tenant: TenantId,
+            group: Option<&str>,
+        ) -> String {
+            let chat = &db.repositories().chat;
+            chat.create_conversation(user, tenant, "recorded", "mock-model", None, group)
+                .await
+                .unwrap()
+                .id
+        }
+
+        /// The entries of `group`'s room the thread's athlete reads.
+        async fn entries(thread: &Thread, group: Uuid) -> Vec<RoomTranscriptEntry> {
+            let repos = thread.db.repositories();
+            let athlete = Uuid::parse_str(&thread.user_id).unwrap();
+            let keys = readable_room_keys(repos, Reader::Person(athlete), &[group])
+                .await
+                .unwrap();
+            repos
+                .groups
+                .list_room_transcript_for(&group.to_string(), athlete, None, 50, &keys)
+                .await
+                .unwrap()
+        }
+
         /// A run's hold on the thread's turn, as `holder` claimed it.
         struct Hold {
             tenant: TenantId,
@@ -818,7 +872,7 @@ mod tests {
                 None
             }
 
-            async fn question_stored(&self, _message_id: &str) {}
+            async fn question_stored(&self, _message_id: &str, _relay: Option<QuestionRelay>) {}
 
             fn reply_fence(&self) -> ReplyFence<'_> {
                 ReplyFence {
@@ -953,6 +1007,87 @@ mod tests {
                 ErrorCode::ResourceNotFound,
                 "a question the thread does not hold reads as not found"
             );
+        }
+
+        #[tokio::test]
+        async fn a_question_stored_again_by_its_resumed_run_is_one_row() {
+            let (thread, group) = Thread::open_in_room().await;
+            let groups = thread.db.repositories().groups.as_ref();
+            let turn = input(&thread);
+            let id = turn.turn_id.to_string();
+            // The first run died once the row landed: no marker, no room copy.
+            let params = thread.params("user", &turn.content);
+            let none = CarriedReads::default();
+            let chat = thread.chat();
+            let cut = chat.add_question(&id, &params, &none).await.unwrap();
+            assert_eq!(cut.id, id, "the question takes its turn's id");
+            let asked_at = thread.rows().await[0].created_at.clone();
+
+            for run in ["second", "third"] {
+                let stored = persist_user_message(chat, groups, &turn, "web")
+                    .await
+                    .unwrap();
+                assert_eq!(stored.message.id, id, "the {run} run answers the first row");
+                let rows = thread.rows().await;
+                assert_eq!(rows.len(), 1, "bug: the {run} run stored it again");
+                assert_eq!(rows[0].created_at, asked_at, "bug: {run} run wrote it over");
+                let room = entries(&thread, group).await;
+                assert_eq!(room.len(), 1, "the {run} run leaves one room copy");
+                assert_ne!(room[0].id.to_string(), id, "bug: it shows the row's id");
+            }
+            let (place, user) = (&thread.conversation_id, &thread.user_id);
+            let read = chat.has_read_message(place, user, thread.tenant, &id).await;
+            assert!(read.unwrap(), "bug: their own question is left unread");
+
+            persist_user_message(chat, groups, &input(&thread), "web")
+                .await
+                .unwrap();
+            assert_eq!(
+                (
+                    thread.rows().await.len(),
+                    entries(&thread, group).await.len()
+                ),
+                (2, 2),
+                "bug: the same words asked in another turn are dropped"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_stranger_cannot_read_a_question_by_storing_over_it() {
+            let thread = Thread::open().await;
+            let asked = Uuid::new_v4().to_string();
+            let params = thread.params("user", "how was my week?");
+            let none = CarriedReads::default();
+            let chat = thread.chat();
+            chat.add_question(&asked, &params, &none).await.unwrap();
+
+            let (other, tenant) = create_athlete(thread.db.repositories()).await.unwrap();
+            let other = other.to_string();
+            let intruding = AddMessageParams {
+                user_id: &other,
+                ..thread.params("user", "mine")
+            };
+            let own = conversation(&thread.db, &other, tenant, None).await;
+            let from_own = AddMessageParams {
+                tenant_id: tenant,
+                conversation_id: &own,
+                ..intruding
+            };
+            let fresh = Uuid::new_v4().to_string();
+            for (id, params, case) in [
+                (&asked, &intruding, "the thread, under its question's id"),
+                (&fresh, &intruding, "the thread, under a fresh id"),
+                (&asked, &from_own, "their own thread, under that id"),
+            ] {
+                let refused = chat
+                    .add_question(id, params, &none)
+                    .await
+                    .expect_err("bug: a stranger's write was answered with a row");
+                assert_eq!(refused.code, ErrorCode::ResourceNotFound, "{case}");
+            }
+            let rows = thread.rows().await;
+            assert_eq!(rows.len(), 1, "bug: a stranger's row was stored");
+            assert_eq!(rows[0].content, "how was my week?", "the row is untouched");
         }
     }
 

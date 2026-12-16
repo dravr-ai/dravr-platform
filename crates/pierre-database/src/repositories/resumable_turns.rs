@@ -70,8 +70,10 @@ pub struct ResumableTurnRow {
     pub surface: Option<String>,
     /// How the athlete produced an in-app message (its analytics origin).
     pub input_source: Option<String>,
-    /// The athlete's stored question, once a run stored it: a later run
-    /// answers that row instead of storing the question a second time.
+    /// The athlete's stored question, once a run recorded it: the row and its
+    /// group transcript copy are on file, and its post into a connected chat
+    /// was taken. `None` means a later run stores the question again under the
+    /// turn's id, which writes nothing twice (carnet#2136).
     pub question_message_id: Option<String>,
     /// The room entry an in-app message quotes, verified again by the run
     /// that resumes it.
@@ -217,14 +219,18 @@ pub trait ResumableTurnRepository: Send + Sync {
         placeholder_message_id: &str,
     ) -> AppResult<()>;
 
-    /// Record the stored question a run of the turn answers, so a later run
-    /// answers that row instead of storing the question again.
-    async fn set_resumable_turn_question(
+    /// Record the stored question a run of the turn answers, once.
+    ///
+    /// A later run answers that row instead of storing the question again.
+    /// `true` for the one call that recorded it, which is the run that posts
+    /// the question into a connected chat (carnet#2136); `false` when it is
+    /// already recorded, or no such row is on file.
+    async fn claim_resumable_turn_question(
         &self,
         tenant_id: TenantId,
         id: &str,
         question_message_id: &str,
-    ) -> AppResult<()>;
+    ) -> AppResult<bool>;
 
     /// Record that the in-app turn `turn_id` sent a call that may change the
     /// athlete's data to the dispatch gate, before the tool runs: a later run
@@ -382,10 +388,11 @@ pub(crate) const SET_TURN_PLACEHOLDER_SQL: &str =
     "UPDATE messaging_resumable_turns SET placeholder_message_id = $1 \
      WHERE tenant_id = $2 AND id = $3";
 
-/// Record the stored question a run answers.
-pub(crate) const SET_TURN_QUESTION_SQL: &str =
+/// Record the stored question a run answers, once: the first run to reach it
+/// writes it, and no later one does (carnet#2136).
+pub(crate) const CLAIM_TURN_QUESTION_SQL: &str =
     "UPDATE messaging_resumable_turns SET question_message_id = $1 \
-     WHERE tenant_id = $2 AND id = $3";
+     WHERE tenant_id = $2 AND id = $3 AND question_message_id IS NULL";
 
 /// Mark the in-app row of a turn as having sent a write. An in-app row's
 /// inbound message id is its turn id, so the unique index finds it.
@@ -648,13 +655,13 @@ macro_rules! impl_resumable_turn_repository {
                 Ok(())
             }
 
-            async fn set_resumable_turn_question(
+            async fn claim_resumable_turn_question(
                 &self,
                 tenant_id: TenantId,
                 id: &str,
                 question_message_id: &str,
-            ) -> AppResult<()> {
-                sqlx::query(SET_TURN_QUESTION_SQL)
+            ) -> AppResult<bool> {
+                let outcome = sqlx::query(CLAIM_TURN_QUESTION_SQL)
                     .bind(question_message_id)
                     .bind(tenant_id.to_string())
                     .bind(id)
@@ -663,7 +670,7 @@ macro_rules! impl_resumable_turn_repository {
                     .map_err(|e| {
                         AppError::database(format!("Failed to record resumable turn question: {e}"))
                     })?;
-                Ok(())
+                Ok(outcome.rows_affected() > 0)
             }
 
             async fn mark_resumable_turn_wrote(

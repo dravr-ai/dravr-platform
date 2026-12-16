@@ -4,9 +4,9 @@
 // ABOUTME: Proves the shared coach-access hooks — the grant refresh re-reads the session once on a grant, the seat line reads rooms only while it moves, a platform link reads the seat back
 // ABOUTME: The pending line carries the short day the web prints (no year); an athlete's list and a held coach access read nothing
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createElement, type ReactNode } from 'react';
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { buildConversationRow, type ConversationRowModel } from '@pierre/chat-utils';
 import { COACH_SEAT_CHECK_WINDOW_MS, QUERY_KEYS } from '@pierre/shared-constants';
@@ -94,13 +94,6 @@ function wrapper() {
 beforeEach(() => {
   vi.clearAllMocks();
   session.user = { id: 'user-coach', manages_roster: false };
-});
-
-// No vitest globals here, so nothing unmounts a hook between tests: a seat
-// probe left reading would keep polling past the file and wake React after
-// its window is gone.
-afterEach(() => {
-  cleanup();
 });
 
 describe('seatLineDay', () => {

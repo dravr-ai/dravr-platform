@@ -1,17 +1,19 @@
 // ABOUTME: A chat row written with the member reads it carries, their origins and the conversation's touch, in one transaction
-// ABOUTME: The body behind ChatRepository::add_message, add_message_about and add_fenced_message_about, per backend
+// ABOUTME: The body behind ChatRepository::add_message, add_message_about, add_question and add_fenced_message_about, per backend
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
 /// Emit the message write for one backend type: the body behind
-/// [`ChatRepository::add_message`], [`ChatRepository::add_message_about`] and
+/// [`ChatRepository::add_message`], [`ChatRepository::add_message_about`],
+/// [`ChatRepository::add_question`] and
 /// [`ChatRepository::add_fenced_message_about`].
 /// Invoked inside `impl_chat_repository!`, whose shell must `use` the
 /// statements it names unqualified.
 ///
 /// [`ChatRepository::add_message`]: super::chat::ChatRepository::add_message
 /// [`ChatRepository::add_message_about`]: super::chat::ChatRepository::add_message_about
+/// [`ChatRepository::add_question`]: super::chat::ChatRepository::add_question
 /// [`ChatRepository::add_fenced_message_about`]: super::chat::ChatRepository::add_fenced_message_about
 macro_rules! impl_chat_message_write {
     ($ty:ty, $ids:ident, $begin:literal) => {
@@ -20,13 +22,18 @@ macro_rules! impl_chat_message_write {
             /// touch in one transaction; behind `fence`, only while its run
             /// still holds the recorded turn's row. `None`, writing nothing,
             /// when it no longer does.
+            ///
+            /// Under a `chosen` id, a row already standing there is returned
+            /// as it is and nothing is written: its reads and its touch
+            /// landed with it (carnet#2136).
             async fn insert_message(
                 &self,
+                chosen: Option<&str>,
                 params: &AddMessageParams<'_>,
                 carried: &CarriedReads,
                 fence: Option<&$crate::repositories::resumable_turns::ReplyFence<'_>>,
             ) -> AppResult<Option<MessageRecord>> {
-                let id = Uuid::new_v4().to_string();
+                let id = chosen.map_or_else(|| Uuid::new_v4().to_string(), ToOwned::to_owned);
                 let now = Timestamp::now();
                 let tenant = params.tenant_id.to_string();
                 // The row, the reads it carries and the conversation's touch
@@ -85,7 +92,23 @@ macro_rules! impl_chat_message_write {
                     .map_err(|e| AppError::database(format!("Failed to add message: {e}")))?;
 
                 if result.rows_affected() == 0 {
-                    // Dropping the transaction rolls it back; nothing was written.
+                    // Rolled back here, so its connection is free for the read.
+                    tx.rollback().await.map_err(|e| {
+                        AppError::database(format!("Failed to leave the message write: {e}"))
+                    })?;
+                    if chosen.is_some() {
+                        let stored = self
+                            .message_by_id(
+                                params.conversation_id,
+                                params.user_id,
+                                params.tenant_id,
+                                &id,
+                            )
+                            .await?;
+                        if stored.is_some() {
+                            return Ok(stored);
+                        }
+                    }
                     return Err(AppError::not_found(
                         "Conversation not found or access denied",
                     ));

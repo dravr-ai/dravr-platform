@@ -26,6 +26,8 @@
 //!   whose turn another run may take over (carnet#1352).
 
 use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -84,6 +86,10 @@ pub trait ScenePublisher: Send + Sync {
     fn publish(&self, request: &ScenePublishRequest<'_>) -> Vec<SceneImage>;
 }
 
+/// The post of an athlete's question into their group's connected chat, owned,
+/// so it can outlive the turn that stored the question.
+pub type QuestionRelay = Pin<Box<dyn Future<Output = ()> + Send>>;
+
 /// The durable row a turn runs from, which another run may take over.
 ///
 /// A turn that outlives its request — an in-app turn whose athlete hung up, a
@@ -96,14 +102,24 @@ pub trait ScenePublisher: Send + Sync {
 /// row stores nothing.
 #[async_trait]
 pub trait RecordedTurn: Send + Sync {
-    /// The athlete's question an earlier run of this turn already stored, by
-    /// message id: this run answers that row instead of storing the question
-    /// again. `None` on the turn's first run.
+    /// The athlete's question an earlier run of this turn stored and recorded,
+    /// by message id: this run answers that row instead of storing it again.
+    ///
+    /// `None` when no run recorded one: on the turn's first run, or after a
+    /// run cut before it did.
     fn stored_question(&self) -> Option<&str>;
 
-    /// The question this run just stored, for a later run to answer. A
-    /// failure to record it is the implementation's to log: the turn goes on.
-    async fn question_stored(&self, message_id: &str);
+    /// The question this run just stored, its room copy with it, for a later
+    /// run to answer. A failure to record it is the implementation's to log:
+    /// the turn goes on.
+    ///
+    /// `relay` runs only when this call is the one that recorded the question,
+    /// so no run posts it into the chat twice. With a `relay`, the record and
+    /// the post are carried to their end once started, even when the turn is
+    /// dropped; without one, a turn dropped here may leave the question
+    /// unrecorded, and the next run stores it again, which writes nothing twice
+    /// (carnet#2136).
+    async fn question_stored(&self, message_id: &str, relay: Option<QuestionRelay>);
 
     /// The lease the reply is written under: the write renews it first, in
     /// its own transaction, and stores nothing when the row is no longer

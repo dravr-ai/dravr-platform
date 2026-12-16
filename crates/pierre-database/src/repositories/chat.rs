@@ -368,6 +368,14 @@ pub trait ChatRepository: Send + Sync {
         params: &AddMessageParams<'_>,
         carried: &CarriedReads,
     ) -> AppResult<MessageRecord>;
+    /// [`Self::add_message_about`] under an `id` chosen beforehand: a row already stored under it
+    /// is returned unchanged and nothing is written (carnet#2136).
+    async fn add_question(
+        &self,
+        id: &str,
+        params: &AddMessageParams<'_>,
+        carried: &CarriedReads,
+    ) -> AppResult<MessageRecord>;
     /// [`Self::add_message_about`] for a recorded turn's reply, written only while `fence`'s run
     /// still holds the turn's row, renewed in the same transaction (carnet#1352). `None`,
     /// writing nothing, when another run took the row over.

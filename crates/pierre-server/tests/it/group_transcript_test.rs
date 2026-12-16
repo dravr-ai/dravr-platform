@@ -1775,6 +1775,151 @@ mod group_transcript_tests {
         );
     }
 
+    /// A chat row copied into the room more than once — a turn cut before it
+    /// recorded its question stores and copies it again (carnet#2136) — leaves
+    /// its first copy alone: one entry, its words and its member links as they
+    /// were first written.
+    ///
+    /// The row draws on Carol through the coach's view, so Bob reading it
+    /// would mean a later copy, which names no member, took the links away.
+    #[tokio::test]
+    #[serial]
+    async fn a_chat_row_copied_twice_is_one_entry_with_its_first_links() {
+        let mock = Arc::new(CapturingLlm::new(AGENT_REPLY));
+        let resources = create_test_server_resources_with_llm(mock).await.unwrap();
+        let scenario = build_scenario(Arc::clone(&resources)).await;
+        let dan = seat_coach(&scenario).await;
+        let repos = &resources.common.repos;
+        let group_id = scenario.group_id.to_string();
+        // A group room conversation lives under the group's tenant.
+        let tenant = scenario.bot_tenant;
+        let coach = dan.to_string();
+        let conversation = repos
+            .chat
+            .create_conversation(&coach, tenant, "Room", "mock-model", None, Some(&group_id))
+            .await
+            .unwrap();
+        let reply = "Carol's resting heart rate is up this week.";
+        let rewritten = "Carol's resting heart rate is up again.";
+        let message = repos
+            .chat
+            .add_message(&AddMessageParams {
+                tenant_id: tenant,
+                conversation_id: &conversation.id,
+                user_id: &coach,
+                role: "assistant",
+                content: reply,
+                token_count: None,
+                finish_reason: None,
+                prompt_tokens: None,
+                model: None,
+                content_blocks: None,
+                transport_policy: TransportPolicy::AnyTransport,
+                channel_type: None,
+                about_user_id: None,
+                turn_attempted_write: None,
+                answered_by: None,
+                ai_consent_sources: &[],
+            })
+            .await
+            .unwrap();
+        let drawn_on = [CarriedRead::coach(
+            scenario.carol_id,
+            scenario.group_id,
+            dan,
+        )];
+        let no_one: &[CarriedRead] = &[];
+        let copies = [
+            (reply, drawn_on.as_slice()),
+            (reply, drawn_on.as_slice()),
+            (rewritten, no_one),
+        ];
+        for (content, carried) in copies {
+            repos
+                .groups
+                .append_transcript_entry(&NewGroupTranscriptEntry {
+                    group_id: &group_id,
+                    tenant_id: &tenant.to_string(),
+                    author_user_id: dan,
+                    speaker: TranscriptSpeaker::Coach,
+                    content,
+                    source_conversation_id: Some(&conversation.id),
+                    source_message_id: Some(&message.id),
+                    origin: None,
+                    transport_policy: TransportPolicy::AnyTransport,
+                    carried,
+                })
+                .await
+                .expect("bug: copying a row the room already holds failed");
+        }
+
+        let entries = room_reads::visible_to(repos, &group_id, dan, 100)
+            .await
+            .unwrap();
+        let in_room: Vec<&str> = entries
+            .iter()
+            .filter(|entry| entry.source_message_id.as_deref() == Some(message.id.as_str()))
+            .map(|entry| entry.content.as_str())
+            .collect();
+        assert_eq!(
+            in_room,
+            [reply],
+            "bug: the row is in the room more than once, or a later copy replaced the first"
+        );
+        assert!(
+            entries
+                .iter()
+                .all(|entry| entry.id.to_string() != message.id),
+            "bug: the room shows the chat row's own id, which a withheld entry must hide"
+        );
+        for said in [reply, rewritten] {
+            assert!(
+                !reads(&scenario, scenario.bob_id, said).await,
+                "bug: a later copy freed Carol's data from its member link: {said:?}"
+            );
+        }
+    }
+
+    /// Room chatter copied from no chat row keeps an entry of its own, even
+    /// when two utterances carry one channel message id: only a chat row
+    /// names its copy (carnet#2136). The id is shaped as a chat row's, so
+    /// nothing but the missing conversation tells the two apart.
+    #[tokio::test]
+    #[serial]
+    async fn ambient_entries_sharing_a_source_message_id_both_stay() {
+        let mock = Arc::new(CapturingLlm::new(AGENT_REPLY));
+        let resources = create_test_server_resources_with_llm(mock).await.unwrap();
+        let scenario = build_scenario(Arc::clone(&resources)).await;
+        let channel_message = Uuid::new_v4().to_string();
+        let follow_up = "Plutôt dimanche, finalement.";
+        for content in [ALICE_AMBIENT, follow_up] {
+            resources
+                .common
+                .repos
+                .groups
+                .append_transcript_entry(&NewGroupTranscriptEntry {
+                    group_id: &scenario.group_id.to_string(),
+                    tenant_id: &scenario.bot_tenant.to_string(),
+                    author_user_id: scenario.alice_id,
+                    speaker: TranscriptSpeaker::Member,
+                    content,
+                    source_conversation_id: None,
+                    source_message_id: Some(&channel_message),
+                    origin: None,
+                    transport_policy: TransportPolicy::AnyTransport,
+                    carried: &[],
+                })
+                .await
+                .unwrap();
+        }
+        for said in [ALICE_AMBIENT, follow_up] {
+            assert!(
+                reads(&scenario, scenario.bob_id, said).await,
+                "bug: one of two ambient utterances was dropped as the other's copy: {said:?}"
+            );
+        }
+    }
+
     /// The data export of whoever `auth` signs in, as `GET /api/user/export`
     /// writes it.
     async fn export_of(scenario: &Scenario, auth: &str) -> String {

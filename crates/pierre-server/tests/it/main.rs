@@ -880,6 +880,7 @@ mod recommend_plan_flavour_tool_test;
 mod reconnect_offer_on_any_turn_test;
 mod reconnect_prompt_on_served_turn_test;
 mod record_log_legacy_apple_test;
+mod recorded_question_cut_test;
 mod redaction_middleware_test;
 mod redaction_test;
 mod register_approval_login_e2e_test;

@@ -60,7 +60,7 @@ use crate::repositories::group_member_sql::{
 };
 use crate::repositories::group_transcript::{
     get_room_transcript_entry_sql, list_room_transcript_sql, list_transcript_visible_to_sql,
-    transcript_entry_reads_sql, TranscriptReadable, GROUP_READ_KEYS_SQL,
+    transcript_entry_id, transcript_entry_reads_sql, TranscriptReadable, GROUP_READ_KEYS_SQL,
     INSERT_TRANSCRIPT_ENTRY_MEMBER_SQL, INSERT_TRANSCRIPT_ENTRY_SQL,
 };
 use crate::repositories::uuid_columns::TextUuid;

@@ -28,11 +28,12 @@ use crate::turn_stop;
 /// still leaves the sender's words on the thread, for the surface to close with
 /// its notice rather than to lose (carnet#1362).
 ///
-/// A turn another run already started ([`crate::hooks::RecordedTurn`]) stored
-/// its question then, and relayed it to the group's connected chat: this run
-/// loads that row and does neither again, so a resumed turn never shows the
-/// athlete's question twice (carnet#1352). A first run tells the record which
-/// row it stored.
+/// A turn another run already started ([`crate::hooks::RecordedTurn`]) and
+/// recorded the question of has it stored, and its post into the group's
+/// connected chat taken: this run loads that row and does neither again, so a
+/// resumed turn never shows the athlete's question twice (carnet#1352). A run
+/// cut before it recorded the question leaves the next one to store it again,
+/// which writes nothing twice, and to post it (carnet#2136).
 ///
 /// # Errors
 ///
@@ -54,22 +55,21 @@ pub(crate) async fn store_turn_prompt(
     let (groups, channel) = (ctx.repos.groups.as_ref(), profile.surface.wire_channel());
     let msg_result = resolve_turn_prompt(ctx.repos.chat.as_ref(), groups, input, channel).await?;
     turn_stop::question_stored(hooks, &msg_result.message);
-    if let Some(turn) = hooks.recorded.filter(|_| input.origin.persists_user_row()) {
-        turn.question_stored(&msg_result.message.id).await;
-    }
     // A member's post in the app reaches the group's connected chat as soon
     // as it is stored, ahead of the agent's reply (carnet#1683).
     if input.origin.persists_user_row() {
-        room_relay::relay_to_connected_chat(
+        let relay = room_relay::question_relay(
             ctx,
             profile.surface,
             &msg_result.conversation,
             &input.user_id,
-            room_relay::RelayedRow::MemberPost,
             &msg_result.message.content,
-            None,
-        )
-        .await;
+        );
+        if let Some(turn) = hooks.recorded {
+            turn.question_stored(&msg_result.message.id, relay).await;
+        } else if let Some(relay) = relay {
+            relay.await;
+        }
     }
     refuse_when_llm_unhealthy(ctx).await?;
     Ok(msg_result)

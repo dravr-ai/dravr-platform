@@ -510,10 +510,23 @@ async fn an_in_app_turn_keeps_its_surface_and_the_question_its_run_stored() -> R
         "a turn id is recorded once"
     );
 
-    repo.set_resumable_turn_question(TenantId::generate(), &turn.id, "msg-elsewhere")
-        .await?;
-    repo.set_resumable_turn_question(tenant, &turn.id, "msg-question")
-        .await?;
+    assert!(
+        !repo
+            .claim_resumable_turn_question(TenantId::generate(), &turn.id, "msg-elsewhere")
+            .await?,
+        "another tenant records no question on this row"
+    );
+    assert!(
+        repo.claim_resumable_turn_question(tenant, &turn.id, "msg-question")
+            .await?,
+        "the first run to record the question takes its post"
+    );
+    assert!(
+        !repo
+            .claim_resumable_turn_question(tenant, &turn.id, "msg-again")
+            .await?,
+        "bug: a second run recorded the question too, and would post it twice"
+    );
     let TurnClaim::Claimed(seen) = repo
         .claim_resumable_turn(tenant, &turn.id, &lease("inst-a", 10_000))
         .await?

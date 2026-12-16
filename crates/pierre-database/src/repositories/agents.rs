@@ -725,8 +725,8 @@ pub trait CoachingGroupRepository:
     ///
     /// Called by chat-pipeline persistence for every user/assistant row of a
     /// group-bound conversation (whatever surface the turn arrived on), and
-    /// by the messaging ingress for ambient room chatter. The entry id and
-    /// timestamp are minted by the implementation.
+    /// by the messaging ingress for ambient room chatter. A chat row copied
+    /// again writes nothing: its entry keeps one id (carnet#2136).
     async fn append_transcript_entry(&self, entry: &NewGroupTranscriptEntry<'_>) -> AppResult<()>;
 
     /// Read the newest transcript entries the viewer may see, newest first.

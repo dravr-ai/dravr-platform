@@ -5,7 +5,7 @@
 // ABOUTME: Pins the queue's order, the dismiss and undo round trip, the non-sharer's status-only rows, the table's sort, where each action goes, and the morning brief
 
 import { useState } from 'react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -412,6 +412,10 @@ describe('Traité', () => {
 });
 
 describe('actions', () => {
+  // The workspace loads lazily on its route; loaded once here so a slow
+  // runner's first import is not timed against the test that opens it.
+  beforeAll(() => import('../workspace/AthleteWorkspace'));
+
   it('opens the athlete\'s plan thread in the reason\'s group', async () => {
     const user = userEvent.setup();
     const { navigate } = renderHome();

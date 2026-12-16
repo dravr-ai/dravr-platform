@@ -10,6 +10,9 @@
 /// beside it in the same transaction (carnet#1511 calls 17 and 19), and with
 /// its unknown mark: `$20` the origin of the oldest one its turn replayed,
 /// `NULL` for none, recorded either way (`unknown_recorded`, carnet#2041).
+///
+/// No row written means the caller is no participant, or a row already stands
+/// under that id (carnet#2136).
 pub(crate) const ADD_MESSAGE_SQL: &str = r"
     INSERT INTO chat_messages (id, conversation_id, role, content, token_count, finish_reason, created_at, prompt_tokens, model, content_blocks, first_party_only, channel_type, about_user_id, turn_attempted_write, author_user_id, audience_recorded, ai_consent_sources, answered_by, answered_by_tenant_id, unknown_origin_message_id, unknown_recorded)
     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $12, $13, $14, $15, $16, $10, TRUE, $17, $18, $19, $20, TRUE
@@ -17,7 +20,8 @@ pub(crate) const ADD_MESSAGE_SQL: &str = r"
         SELECT 1 FROM chat_conversations c
         JOIN conversation_participants p ON p.conversation_id = c.id
         WHERE c.id = $2 AND c.tenant_id = $11 AND p.user_id = $10 AND p.tenant_id = $11
-    )";
+    )
+    ON CONFLICT (id) DO NOTHING";
 
 /// Touch the conversation and add the message's tokens to its total.
 pub(crate) const BUMP_CONVERSATION_TOKENS_SQL: &str = r"
