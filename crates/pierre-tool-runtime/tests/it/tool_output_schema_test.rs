@@ -1123,6 +1123,7 @@ fn get_connection_status_declares_one_schema_that_accepts_all_three_shapes() {
         (
             "all",
             ConnectionStatusResult::All {
+                connect_advice: Some("Suggest connecting only: trainingpeaks.".to_owned()),
                 uploads: vec![UploadedSource {
                     source: "apple_health_archive".to_owned(),
                     readable_here: true,

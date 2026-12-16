@@ -299,6 +299,41 @@ fn readability(
     (readable, note)
 }
 
+/// Which of `providers` an assistant may suggest connecting and which it must
+/// not, or `None` when every one of them is readable over its transport.
+///
+/// Each provider's `note` says where its data is read, and whether an imported
+/// export of it is readable here. `ChatGPT` read past the notes and recommended
+/// Strava and Garmin (carnet#1064), so the answer opens with this.
+fn connect_advice(providers: &BTreeMap<String, ProviderConnectionStatus>) -> Option<String> {
+    let named = |readable: bool| {
+        providers
+            .iter()
+            .filter(|(_, status)| status.readable_here == readable)
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let app_only = named(false);
+    if app_only.is_empty() {
+        return None;
+    }
+    let readable = named(true);
+    let suggest = if readable.is_empty() {
+        "No provider's synced data can be read here, so suggest connecting none to read it."
+            .to_owned()
+    } else {
+        format!(
+            "Only these providers' synced data can be read here: {readable}. To read data here, \
+             suggest connecting only those of them not connected yet."
+        )
+    };
+    Some(format!(
+        "{suggest} Never recommend connecting these to read data here, because their synced data \
+         stays in the Dravr app: {app_only}."
+    ))
+}
+
 /// The transport the call arrived by. One that declared none is read as an
 /// external one.
 fn calling_transport() -> Transport {
@@ -380,6 +415,10 @@ pub enum ConnectionStatusResult {
     },
     /// No provider named, so every provider's state, keyed by name.
     All {
+        /// Which providers may be suggested for connecting here and which must
+        /// not be. Absent when every one of them is readable here.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        connect_advice: Option<String>,
         /// Each provider's state.
         providers: BTreeMap<String, ProviderConnectionStatus>,
         /// The history the athlete brought into Dravr themselves (an uploaded
@@ -883,6 +922,7 @@ impl McpTool<dyn ToolRuntime> for GetConnectionStatusTool {
                 ok_typed(
                     "get_connection_status",
                     ConnectionStatusResult::All {
+                        connect_advice: connect_advice(&providers_status),
                         providers: providers_status,
                         uploads: uploaded_sources(&ctx, transport).await,
                         calendar,
@@ -1027,7 +1067,52 @@ crate::declare_security!(
 
 #[cfg(test)]
 mod tests {
-    use super::ConnectProviderResult;
+    use std::collections::BTreeMap;
+
+    use super::{connect_advice, ConnectProviderResult, ProviderConnectionStatus};
+
+    /// The all-providers map, from each provider's name and `readable_here`.
+    fn providers(readable: &[(&str, bool)]) -> BTreeMap<String, ProviderConnectionStatus> {
+        readable
+            .iter()
+            .map(|&(name, readable_here)| {
+                let status = ProviderConnectionStatus {
+                    connected: false,
+                    status: "disconnected".to_owned(),
+                    needs_reauth: false,
+                    backend: "none".to_owned(),
+                    delegated_by: None,
+                    fields: None,
+                    readable_here,
+                    note: None,
+                };
+                (name.to_owned(), status)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn no_advice_is_given_when_every_provider_is_readable() {
+        let advice = connect_advice(&providers(&[("intervals_icu", true), ("wahoo", true)]));
+        assert_eq!(
+            advice, None,
+            "bug: a client that reads everything is warned"
+        );
+    }
+
+    #[test]
+    fn no_provider_is_suggested_when_none_is_readable() {
+        let advice = connect_advice(&providers(&[("garmin", false), ("strava", false)]))
+            .expect("two unreadable providers call for advice");
+        assert!(
+            advice.contains("suggest connecting none to read it"),
+            "bug: a provider is suggested though none is readable: {advice}"
+        );
+        assert!(
+            advice.ends_with("garmin, strava."),
+            "bug: an unreadable provider is not named: {advice}"
+        );
+    }
 
     #[test]
     fn a_connect_provider_result_never_prints_its_oauth_state() {

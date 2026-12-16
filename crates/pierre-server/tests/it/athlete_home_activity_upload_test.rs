@@ -599,6 +599,36 @@ async fn the_connection_status_says_which_providers_are_readable_here() {
     let intervals = &outside["providers"]["intervals_icu"];
     assert_eq!(intervals["readable_here"], true, "{outside}");
     assert!(intervals.get("note").is_none(), "{outside}");
+    assert_eq!(
+        outside
+            .as_object()
+            .unwrap()
+            .keys()
+            .next()
+            .map(String::as_str),
+        Some("connect_advice"),
+        "bug: the advice must open the answer: {outside}"
+    );
+    let advice = outside["connect_advice"].as_str().unwrap();
+    let (suggested, refused) = advice
+        .split_once("Never recommend")
+        .expect("the advice names what to suggest, then what not to");
+    assert!(
+        suggested.contains("intervals_icu"),
+        "bug: a readable provider is not suggested: {advice}"
+    );
+    assert!(
+        refused.contains("strava"),
+        "bug: an app-only provider is not refused: {advice}"
+    );
+    assert!(
+        !suggested.contains("strava"),
+        "bug: an app-only provider is suggested: {advice}"
+    );
+    assert!(
+        !refused.contains("intervals_icu"),
+        "bug: a readable provider is refused: {advice}"
+    );
 
     let named = connection_status(
         &resources,
@@ -634,6 +664,10 @@ async fn the_connection_status_says_which_providers_are_readable_here() {
     assert_eq!(
         in_app["providers"]["strava"]["readable_here"], true,
         "Dravr's own surfaces read every provider: {in_app}"
+    );
+    assert!(
+        in_app.get("connect_advice").is_none(),
+        "nothing to steer away from in Dravr's own app: {in_app}"
     );
 }
 

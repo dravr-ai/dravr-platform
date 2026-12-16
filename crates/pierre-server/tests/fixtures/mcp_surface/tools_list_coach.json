@@ -11567,6 +11567,13 @@
                 ],
                 "description": "Which calendar Dravr's plan and workout pushes go to, present when\nthe athlete holds several calendars or recorded one (carnet#1393)."
               },
+              "connect_advice": {
+                "description": "Which providers may be suggested for connecting here and which must\nnot be. Absent when every one of them is readable here.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "providers": {
                 "additionalProperties": {
                   "$ref": "#/$defs/ProviderConnectionStatus"
@@ -11617,7 +11624,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:988770fe584e5722ae4f426e4c10bd834c3215ae4f124b64daa3b9919ed05cab"
+          "def_hash": "sha256:03608ee285b2ce4dd2acacd7a36696f256c6dbe7f9b304e3578642abf66201e2"
         }
       }
     },
