@@ -72,6 +72,8 @@ function scriptStrings(page: Page): Record<string, string> {
       signInRejected: fill(text('hosted.common.signInRejected'), PROVIDER),
       signInUnavailable: fill(text('hosted.common.signInUnavailable'), PROVIDER),
       signInChallenged: SIGN_IN_CHALLENGED,
+      signInNotRemembered: fill(text('hosted.common.signInNotRemembered'), PROVIDER),
+      rememberSignInHint: fill(text('hosted.common.rememberSignInHint'), PROVIDER),
     };
   }
   return {
@@ -90,6 +92,8 @@ function scriptStrings(page: Page): Record<string, string> {
     signInRejected: text('hosted.common.signInRejected'),
     signInUnavailable: text('hosted.common.signInUnavailable'),
     signInChallenged: text('hosted.common.signInChallenged'),
+    signInNotRemembered: text('hosted.common.signInNotRemembered'),
+    rememberSignInHint: text('hosted.common.rememberSignInHint'),
     stravaFallback: text('hosted.picker.stravaFallback'),
     signInIncomplete: text('hosted.picker.signInIncomplete'),
     tagImportHistory: text('hosted.picker.tagImportHistory'),
@@ -163,6 +167,7 @@ function renderPage(page: Page, cards: unknown[] = COROS_CARDS, env: Env = {}): 
     STRINGS_JSON: JSON.stringify(scriptStrings(page)),
     FLOW_EXPIRED_REASON: 'login_flow_expired',
     LOGIN_CHALLENGE_REASON: 'login_challenge',
+    SIGN_IN_NOT_REMEMBERED_REASON: 'sign_in_not_remembered',
     CODE_REJECTED_REASON: 'code_rejected',
     STEP_IN_PROGRESS_REASON: 'sign_in_step_in_progress',
     CONSENT_REQUIRED: 'false',
@@ -894,6 +899,8 @@ describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — the sign-i
     success_patterns: ['/admin'],
     cookie_domain: 'coros.com',
   };
+  /** The catalogue, answered each time the page reads it: for the hint, then for each run. */
+  const catalogueAnswers = (body: object): Answer[] => Array.from({ length: 4 }, () => ({ status: 200, body }));
   /** The page's provider as its strings name it: filled server-side on the sign-in page, by the script on the picker. */
   const named = (key: string) => fill(text(key), PROVIDER);
   /** The COROS card, with or without an OAuth to fall back to. */
@@ -942,7 +949,7 @@ describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — the sign-i
   it('runs an installed extension, hands its session over and connects', async () => {
     const ext = extension(true);
     const view = failedSignIn({ status: 200, body: { status: 'failed' } }, { userAgent: DESKTOP_CHROME, extension: ext }, {
-      [CATALOGUE]: [{ status: 200, body: { providers: [COROS_ENTRY], extension_store_urls: STORE_URLS } }],
+      [CATALOGUE]: catalogueAnswers({ providers: [COROS_ENTRY], extension_store_urls: STORE_URLS }),
       [HAND_OVER]: [{ status: 200, body: { status: 'connected', provider: 'sciotte_coros' } }],
     });
 
@@ -969,6 +976,47 @@ describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — the sign-i
       consents: [],
     });
     expect(view.calls.find((c) => c.path === CATALOGUE)!.authorization).toBe('Bearer link-token');
+  });
+
+  it('says which boxes to tick before the sign-in, only where the catalogue names a remember-me cookie', async () => {
+    const step = async (entry: object) => {
+      const view = failedSignIn({ status: 200, body: { status: 'failed' } }, { userAgent: DESKTOP_CHROME, extension: extension(true) }, {
+        [CATALOGUE]: catalogueAnswers({ providers: [entry], extension_store_urls: STORE_URLS }),
+      });
+      await vi.waitFor(() => expect(view.visible('extension-run')).toBe(true));
+      await vi.waitFor(() => expect(view.calls.some((c) => c.path === CATALOGUE)).toBe(true));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return view;
+    };
+
+    const asked = await step({ ...COROS_ENTRY, remember_cookie: 'REMEMBER' });
+    await vi.waitFor(() => expect(asked.visible('extension-remember')).toBe(true));
+    expect(asked.byId('extension-remember').textContent).toBe(named('hosted.common.rememberSignInHint'));
+
+    const plain = await step(COROS_ENTRY);
+    expect(plain.visible('extension-remember')).toBe(false);
+  });
+
+  it('a hand-over the provider was not asked to remember says what to tick and keeps the extension on offer', async () => {
+    const ext = extension(true);
+    const view = failedSignIn({ status: 200, body: { status: 'failed' } }, { userAgent: DESKTOP_CHROME, extension: ext, oauthFallback: true }, {
+      [CATALOGUE]: catalogueAnswers({ providers: [{ ...COROS_ENTRY, remember_cookie: 'REMEMBER' }], extension_store_urls: STORE_URLS }),
+      [HAND_OVER]: [
+        { status: 400, body: { details: { reason: 'sign_in_not_remembered' } } },
+        { status: 200, body: { status: 'connected', provider: 'sciotte_coros' } },
+      ],
+    });
+    await vi.waitFor(() => expect(view.visible('extension-run')).toBe(true));
+    view.byId('extension-run').click();
+
+    await vi.waitFor(() => expect(view.byId('extension-failure').textContent).toBe(named('hosted.common.signInNotRemembered')));
+    await vi.waitFor(() => expect(view.visible('extension-run')).toBe(true));
+    // The failure names the boxes: the hint does not say it twice.
+    expect(view.visible('extension-remember')).toBe(false);
+
+    view.byId('extension-run').click();
+    await vi.waitFor(() => expect(view.visible('phase-success')).toBe(true));
+    expect(ext.signins).toHaveLength(2);
   });
 
   it('offers the store when the extension is absent, and its run once it is added', async () => {
@@ -1125,7 +1173,7 @@ describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — the sign-i
       { status: 200, body: { status: 'failed' } },
       { userAgent: DESKTOP_CHROME, extension: ext, oauthFallback: true },
       {
-        [CATALOGUE]: [{ status: 200, body: { providers: [COROS_ENTRY] } }],
+        [CATALOGUE]: catalogueAnswers({ providers: [COROS_ENTRY] }),
         [LOGIN]: [{ status: 200, body: { status: 'failed' } }],
       },
     );
@@ -1147,7 +1195,7 @@ describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — the sign-i
     const view = failedSignIn(
       { status: 200, body: { status: 'failed' } },
       { userAgent: DESKTOP_CHROME, extension: ext },
-      { [CATALOGUE]: [{ status: 200, body: { providers: [COROS_ENTRY] } }] },
+      { [CATALOGUE]: catalogueAnswers({ providers: [COROS_ENTRY] }) },
     );
     await vi.waitFor(() => expect(view.visible('extension-run')).toBe(true));
 

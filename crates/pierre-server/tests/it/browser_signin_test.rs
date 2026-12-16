@@ -101,7 +101,8 @@ async fn catalogue() -> Json<Value> {
             "provider": "garmin",
             "login_url": "https://sso.garmin.com/portal/sso/en-US/sign-in",
             "success_patterns": ["/app", "/modern"],
-            "cookie_domain": "garmin.com"
+            "cookie_domain": "garmin.com",
+            "remember_cookie": "CASRMC"
         }]
     }))
 }
@@ -257,6 +258,7 @@ impl Athlete {
 fn garmin_cookies(session: &str) -> Value {
     json!([
         { "name": "CASTGC", "value": "tgc", "domain": "sso.garmin.com", "path": "/", "secure": true, "http_only": true },
+        { "name": "CASRMC", "value": "rmc", "domain": "sso.garmin.com", "path": "/", "secure": true, "http_only": true, "expires": 1_830_000_000.0 },
         { "name": "GARMIN-SSO", "value": "1", "domain": ".garmin.com", "path": "/", "secure": true, "http_only": false },
         { "name": "SESSIONID", "value": session, "domain": "connect.garmin.com", "path": "/", "secure": true, "http_only": true, "expires": 1_800_000_000.0 }
     ])
@@ -306,6 +308,10 @@ async fn the_catalogue_is_sciottes_own() {
     assert_eq!(
         body["providers"][0]["cookie_domain"], "garmin.com",
         "bug: the catalogue is not the service's: {body}"
+    );
+    assert_eq!(
+        body["providers"][0]["remember_cookie"], "CASRMC",
+        "bug: no client can say which box to tick before the sign-in: {body}"
     );
     // Pinned as literals: the store listings every client opens (carnet#1617).
     assert_eq!(
@@ -467,6 +473,37 @@ async fn a_session_the_provider_refuses_is_never_stored() {
     assert!(
         athlete.connect_entries().await.is_empty(),
         "bug: a refused session was logged as a connect"
+    );
+}
+
+/// A session Garmin would accept now but never renew: refused with the reason
+/// the sign-in UIs word, before it reaches the read service (carnet#2065).
+#[tokio::test]
+async fn a_session_garmin_was_not_asked_to_remember_is_refused_before_any_import() {
+    let athlete = Athlete::new().await;
+    let marker = format!("unticked-{}", Uuid::new_v4());
+    let mut cookies = garmin_cookies(&marker);
+    cookies
+        .as_array_mut()
+        .unwrap()
+        .retain(|cookie| cookie["name"] != "CASRMC");
+    let (status, body) = athlete.hand_over("garmin", &cookies).await;
+
+    assert_eq!(
+        status, 400,
+        "bug: a session that dies within hours was answered {status}: {body}"
+    );
+    assert_eq!(
+        body["details"]["reason"], "sign_in_not_remembered",
+        "bug: no sign-in UI can tell the athlete to tick the box: {body}"
+    );
+    assert!(
+        imports_holding(&marker).is_empty(),
+        "bug: a session refused for its cookies reached the read service"
+    );
+    assert!(
+        !athlete.holds_garmin_session().await,
+        "bug: a session that cannot be renewed was stored"
     );
 }
 

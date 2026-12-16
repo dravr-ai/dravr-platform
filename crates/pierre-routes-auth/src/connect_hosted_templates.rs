@@ -19,7 +19,8 @@ use pierre_contremaitre::hosted_strings::{
     KEY_HOSTED_COMMON_EMAIL_OR_USERNAME_LABEL, KEY_HOSTED_COMMON_EXTENSION_STEP_BODY,
     KEY_HOSTED_COMMON_INSTALL_EXTENSION_FOR, KEY_HOSTED_COMMON_LINKED_FROM,
     KEY_HOSTED_COMMON_LOADING, KEY_HOSTED_COMMON_OPEN_IN_APP, KEY_HOSTED_COMMON_OTP_LABEL_NAMED,
-    KEY_HOSTED_COMMON_SIGN_IN_CHALLENGED, KEY_HOSTED_COMMON_SIGN_IN_EXPIRED,
+    KEY_HOSTED_COMMON_REMEMBER_SIGN_IN_HINT, KEY_HOSTED_COMMON_SIGN_IN_CHALLENGED,
+    KEY_HOSTED_COMMON_SIGN_IN_EXPIRED, KEY_HOSTED_COMMON_SIGN_IN_NOT_REMEMBERED,
     KEY_HOSTED_COMMON_SIGN_IN_ON_PROVIDER_PAGE, KEY_HOSTED_COMMON_SIGN_IN_REJECTED,
     KEY_HOSTED_COMMON_SIGN_IN_UNAVAILABLE, KEY_HOSTED_COMMON_TAP_YES,
     KEY_HOSTED_COMMON_USERNAME_LABEL, KEY_HOSTED_COMMON_USE_ANOTHER_METHOD,
@@ -37,7 +38,10 @@ use pierre_core::html::{escape_html_attribute, with_hosted_page_css};
 use serde_json::{json, Value};
 
 use crate::hosted_page::{script_json, PageStrings};
-use crate::sciotte::{CODE_REJECTED_REASON, LOGIN_CHALLENGE_REASON, LOGIN_FLOW_EXPIRED_REASON};
+use crate::sciotte::{
+    CODE_REJECTED_REASON, LOGIN_CHALLENGE_REASON, LOGIN_FLOW_EXPIRED_REASON,
+    SIGN_IN_NOT_REMEMBERED_REASON,
+};
 use crate::sciotte_hosted_templates::{self, ConsentBlock, ShownBoxes};
 use crate::sciotte_step_hold::STEP_IN_PROGRESS_REASON;
 use crate::signin_extension::with_signin_extension;
@@ -97,6 +101,8 @@ pub(crate) fn render_connect_page(
         "signInUnavailable": strings.get(KEY_HOSTED_COMMON_SIGN_IN_UNAVAILABLE),
         "signInChallenged": strings.get(KEY_HOSTED_COMMON_SIGN_IN_CHALLENGED),
         "signInExpired": strings.get(KEY_HOSTED_COMMON_SIGN_IN_EXPIRED),
+        "signInNotRemembered": strings.get(KEY_HOSTED_COMMON_SIGN_IN_NOT_REMEMBERED),
+        "rememberSignInHint": strings.get(KEY_HOSTED_COMMON_REMEMBER_SIGN_IN_HINT),
         "linkExpired": strings.get(KEY_HOSTED_ERROR_INVALID_LINK),
         "stravaFallback": strings.get(KEY_HOSTED_PICKER_STRAVA_FALLBACK),
         "signInIncomplete": strings.get(KEY_HOSTED_PICKER_SIGN_IN_INCOMPLETE),
@@ -144,6 +150,10 @@ pub(crate) fn render_connect_page(
         .replace("{{CHAT_SIG}}", &escape_html_attribute(chat_sig))
         .replace("{{FLOW_EXPIRED_REASON}}", LOGIN_FLOW_EXPIRED_REASON)
         .replace("{{LOGIN_CHALLENGE_REASON}}", LOGIN_CHALLENGE_REASON)
+        .replace(
+            "{{SIGN_IN_NOT_REMEMBERED_REASON}}",
+            SIGN_IN_NOT_REMEMBERED_REASON,
+        )
         .replace("{{CODE_REJECTED_REASON}}", CODE_REJECTED_REASON)
         .replace("{{STEP_IN_PROGRESS_REASON}}", STEP_IN_PROGRESS_REASON)
         // The JSON goes in last so an escaped token/channel can never close the

@@ -117,6 +117,7 @@
                 <div><strong>{{t:hosted.common.loginFailed}}</strong></div>
                 <p id="extension-failure"></p>
                 <p id="extension-body"></p>
+                <p id="extension-remember" hidden></p>
             </div>
             <div class="actions">
                 <button type="button" class="btn btn-primary btn-block" id="extension-run" hidden></button>
@@ -166,6 +167,9 @@
                 // `details.reason` of the refusal a sign-in the provider stopped
                 // at a challenge (a captcha) gets.
                 loginChallengeReason: "{{LOGIN_CHALLENGE_REASON}}",
+                // `details.reason` of the refusal a session without the
+                // provider's remember-me cookie gets.
+                notRememberedReason: "{{SIGN_IN_NOT_REMEMBERED_REASON}}",
                 // `reason` of an `otp_required` answer to a refused code.
                 codeRejectedReason: "{{CODE_REJECTED_REASON}}",
                 // `details.reason` of the refusal a step gets while another
@@ -188,7 +192,8 @@
             // An iPhone or iPad: the Dravr app signs in on the provider's page.
             const appDevice = EXT ? EXT.appDevice(navigator.userAgent, navigator.maxTouchPoints) : false;
             // The extension ran and failed on this page: it is not offered
-            // again, and the OAuth becomes the next step.
+            // again, and the OAuth becomes the next step. A session refused
+            // for its missing remember-me cookie does not count as a failure.
             let extensionTried = false;
 
             // Each page load is one sign-in attempt, named on every step as
@@ -267,6 +272,7 @@
                 if (failure.rejected) return S.signInRejected;
                 if (failure.status === 401) return S.linkExpired;
                 if (failure.reason === CONFIG.flowExpiredReason) return S.signInExpired;
+                if (failure.reason === CONFIG.notRememberedReason) return S.signInNotRemembered;
                 if (failure.reason === CONFIG.loginChallengeReason) return S.signInChallenged;
                 return S.signInUnavailable;
             }
@@ -286,7 +292,7 @@
                     return;
                 }
                 if (extensionBrowser && !extensionTried) {
-                    openExtensionStep(text);
+                    openExtensionStep(text, f.reason !== CONFIG.notRememberedReason);
                     return;
                 }
                 showErrorPhase(text, CONFIG.oauthFallback, appDevice);
@@ -309,11 +315,42 @@
                 showPhase('error');
             }
 
+            // `target`'s entry in the browser sign-in catalogue, read afresh
+            // each time: a page whose session lapsed says so before the
+            // athlete signs in at the provider.
+            async function browserSigninEntry(target) {
+                const resp = await fetch('/api/providers/browser-signin', {
+                    headers: { 'Authorization': 'Bearer ' + CONFIG.token },
+                });
+                if (!resp.ok) {
+                    const err = new Error('browser sign-in catalogue refused');
+                    err.failure = { status: resp.status };
+                    throw err;
+                }
+                const catalogue = await resp.json();
+                return (catalogue.providers || []).find((e) => e.provider === target);
+            }
+
+            // The boxes to tick on the provider's page, where its sessions die
+            // within hours without them (carnet#2065). A catalogue that does
+            // not answer leaves the step without the hint.
+            async function showRememberHint() {
+                let entry = null;
+                try { entry = await browserSigninEntry(CONFIG.target); } catch (_) { return; }
+                if (!entry || !entry.remember_cookie) return;
+                document.getElementById('extension-remember').hidden = false;
+            }
+
             // The extension step: the failure, what the extension does, and
-            // its action once the page knows whether it is installed.
-            async function openExtensionStep(text) {
+            // its action once the page knows whether it is installed. `hint`:
+            // the failure does not already name the boxes to tick.
+            async function openExtensionStep(text, hint) {
                 document.getElementById('extension-failure').textContent = text;
                 document.getElementById('extension-body').textContent = S.extensionStepBody;
+                const remember = document.getElementById('extension-remember');
+                remember.textContent = S.rememberSignInHint;
+                remember.hidden = true;
+                if (hint) void showRememberHint();
                 document.getElementById('extension-run').textContent = S.signInOnProviderPage;
                 const oauth = document.getElementById('extension-oauth');
                 oauth.textContent = S.continueWithProvider;
@@ -350,16 +387,7 @@
                 showPhase('logging-in');
                 setLoggingInStatus(S.connectingTo);
                 try {
-                    const resp = await fetch('/api/providers/browser-signin', {
-                        headers: { 'Authorization': 'Bearer ' + CONFIG.token },
-                    });
-                    if (!resp.ok) {
-                        const err = new Error('browser sign-in catalogue refused');
-                        err.failure = { status: resp.status };
-                        throw err;
-                    }
-                    const catalogue = await resp.json();
-                    const entry = (catalogue.providers || []).find((e) => e.provider === CONFIG.target);
+                    const entry = await browserSigninEntry(CONFIG.target);
                     if (!entry) throw new Error('no browser sign-in for ' + CONFIG.target);
                     const cookies = await EXT.signIn(entry);
                     const consent = document.getElementById('tos-consent');
@@ -370,7 +398,10 @@
                     });
                     handleLoginResponse(data);
                 } catch (err) {
-                    extensionTried = true;
+                    // A sign-in the provider was not asked to remember is the
+                    // athlete's to run again with the box ticked: the extension
+                    // stays on offer.
+                    extensionTried = !(err.failure && err.failure.reason === CONFIG.notRememberedReason);
                     showFailure(err.failure);
                 }
             }

@@ -21,7 +21,9 @@
 //!   browser ([`crate::signin_extension`]).
 //! - `POST /api/providers/browser-signin/{target}` takes the cookies. Only
 //!   cookies set under the provider's domain are accepted, and the session is
-//!   stored only once a read through it succeeds, then exactly as a credential
+//!   stored only once a read through it succeeds, and only with the
+//!   provider's remember-me cookie where the catalog names one, since a
+//!   session without it dies within hours (carnet#2065); then exactly as a credential
 //!   sign-in's ([`store_sciotte_session`]): its exposure notice first, the
 //!   connection, the notice, the warm-up.
 //!
@@ -52,7 +54,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::connect_failure::{report_connect_failed, SignInFailure, SignInPath};
-use crate::sciotte::store_sciotte_session;
+use crate::sciotte::{store_sciotte_session, SIGN_IN_NOT_REMEMBERED_REASON};
 use crate::sciotte_caller::{self, emit_provider_linked_webhook, require_link_target};
 use crate::sciotte_terms::require_provider_terms;
 use crate::signin_extension::{ExtensionStoreUrls, EXTENSION_STORE_URLS};
@@ -218,7 +220,8 @@ pub(crate) async fn handle_browser_signin(
 }
 
 /// The session the athlete's browser handed over, once the provider accepted
-/// a read through it, or why it was not kept: [`SignInFailure::TurnedDown`]
+/// a read through it, or why it was not kept: [`SignInFailure::NotRemembered`]
+/// when it lacks the provider's remember-me cookie, [`SignInFailure::TurnedDown`]
 /// when the provider refused the session, [`SignInFailure::System`] for a
 /// hand-over the platform could not take or a service that failed.
 async fn handed_over_session(
@@ -229,6 +232,8 @@ async fn handed_over_session(
     let system = |error| (SignInFailure::System, error);
     let entry = catalog_entry(resources, target).await.map_err(system)?;
     let session = session_of(cookies, &entry.cookie_domain).map_err(system)?;
+    require_remembered(&session, entry.remember_cookie.as_deref())
+        .map_err(|error| (SignInFailure::NotRemembered, error))?;
     verify_session(resources, &session, target).await?;
     Ok(session)
 }
@@ -312,6 +317,37 @@ fn session_of(cookies: &[BrowserCookie], cookie_domain: &str) -> Result<AuthSess
         created_at: Timestamp::now(),
         expires_at: None,
     })
+}
+
+/// Refuse a session without `remember_cookie`, the cookie the provider sets
+/// only when the athlete ticks its remember-me box; a provider whose entry
+/// names none asks for none.
+///
+/// A `400` like [`verify_session`]'s refusal, with
+/// [`SIGN_IN_NOT_REMEMBERED_REASON`] under `details.reason`: the sign-in UIs
+/// word it in the athlete's language, and the message is its English fallback.
+fn require_remembered(
+    session: &AuthSession,
+    remember_cookie: Option<&str>,
+) -> Result<(), AppError> {
+    let Some(name) = remember_cookie else {
+        return Ok(());
+    };
+    if session
+        .cookies
+        .iter()
+        .any(|cookie| cookie.name == name && !cookie.value.is_empty())
+    {
+        return Ok(());
+    }
+    let mut refusal = AppError::invalid_input(
+        "This sign-in would have stopped working within hours, so Dravr didn't keep it. \
+         Sign in again with the provider's \"Remember Me\" box ticked",
+    );
+    refusal.details = Some(Box::new(
+        serde_json::json!({ "reason": SIGN_IN_NOT_REMEMBERED_REASON }),
+    ));
+    Err(refusal)
 }
 
 /// Read the athlete's profile through `session` on the service its reads go
@@ -400,6 +436,38 @@ mod tests {
             "bug: a browser sign-in's session id is {}",
             session.session_id
         );
+    }
+
+    #[test]
+    fn a_session_without_the_remember_cookie_is_refused_where_one_is_named() {
+        let remembered = [
+            cookie("CASTGC", "sso.garmin.com"),
+            cookie("CASRMC", "sso.garmin.com"),
+        ];
+        let session = session_of(&remembered, "garmin.com").unwrap();
+        assert!(
+            require_remembered(&session, Some("CASRMC")).is_ok(),
+            "bug: a session carrying the remember-me cookie was refused"
+        );
+
+        let unticked = [cookie("CASTGC", "sso.garmin.com")];
+        let cleared = [
+            cookie("CASTGC", "sso.garmin.com"),
+            cookie_valued("CASRMC", "sso.garmin.com", ""),
+        ];
+        for cookies in [&unticked[..], &cleared[..]] {
+            let session = session_of(cookies, "garmin.com").unwrap();
+            let refusal = require_remembered(&session, Some("CASRMC")).unwrap_err();
+            assert_eq!(
+                refusal.details.as_deref(),
+                Some(&serde_json::json!({ "reason": "sign_in_not_remembered" })),
+                "bug: the refusal does not say why, so no sign-in UI can word it"
+            );
+            assert!(
+                require_remembered(&session, None).is_ok(),
+                "bug: a provider that names no remember-me cookie was asked for one"
+            );
+        }
     }
 
     #[test]

@@ -38,7 +38,8 @@ use pierre_contremaitre::hosted_strings::{
     KEY_HOSTED_COMMON_EMAIL_LABEL, KEY_HOSTED_COMMON_EMAIL_OR_USERNAME_LABEL,
     KEY_HOSTED_COMMON_INSTALL_EXTENSION_FOR, KEY_HOSTED_COMMON_LINKED_FROM,
     KEY_HOSTED_COMMON_LOG_IN, KEY_HOSTED_COMMON_OTP_LABEL_NAMED, KEY_HOSTED_COMMON_PASSWORD_LABEL,
-    KEY_HOSTED_COMMON_SIGN_IN_CHALLENGED, KEY_HOSTED_COMMON_SIGN_IN_EXPIRED,
+    KEY_HOSTED_COMMON_REMEMBER_SIGN_IN_HINT, KEY_HOSTED_COMMON_SIGN_IN_CHALLENGED,
+    KEY_HOSTED_COMMON_SIGN_IN_EXPIRED, KEY_HOSTED_COMMON_SIGN_IN_NOT_REMEMBERED,
     KEY_HOSTED_COMMON_SIGN_IN_REJECTED, KEY_HOSTED_COMMON_SIGN_IN_UNAVAILABLE,
     KEY_HOSTED_COMMON_SUBTITLE, KEY_HOSTED_COMMON_SUBTITLE_NAMED, KEY_HOSTED_COMMON_YOUR_CHAT_APP,
     KEY_HOSTED_ERROR_HEADING, KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_ERROR_LINK_ALREADY_OPENED,
@@ -66,6 +67,7 @@ use pierre_middleware::provider_link_token::{
 };
 use pierre_routes_auth::{
     AuthRoutes, CODE_REJECTED_REASON, LOGIN_CHALLENGE_REASON, LOGIN_FLOW_EXPIRED_REASON,
+    SIGN_IN_NOT_REMEMBERED_REASON,
 };
 use pierre_services::locale::resolve_channel_locale;
 use serde_json::{json, Value};
@@ -1133,11 +1135,19 @@ fn assert_failures_are_worded_by_the_page(body: &str, what: &str) {
         )),
         "{what}: the script knows the challenged-sign-in reason"
     );
+    assert!(
+        script.contains(&format!(
+            r#"notRememberedReason: "{SIGN_IN_NOT_REMEMBERED_REASON}","#
+        )),
+        "{what}: the script knows the not-remembered reason"
+    );
     for wording in [
         "S.codeRejected",
         "S.signInRejected",
         "S.signInUnavailable",
         "S.signInChallenged",
+        "S.signInNotRemembered",
+        "S.rememberSignInHint",
         "S.signInExpired",
         "S.linkExpired",
     ] {
@@ -1239,12 +1249,26 @@ async fn a_failed_sign_in_is_worded_in_the_athletes_locale_in_all_five() {
             strings["signInChallenged"],
             catalogue.text(KEY_HOSTED_COMMON_SIGN_IN_CHALLENGED, &[])
         );
+        assert_eq!(
+            strings["signInNotRemembered"],
+            catalogue.text(KEY_HOSTED_COMMON_SIGN_IN_NOT_REMEMBERED, &[])
+        );
+        assert_eq!(
+            strings["rememberSignInHint"],
+            catalogue.text(KEY_HOSTED_COMMON_REMEMBER_SIGN_IN_HINT, &[])
+        );
         assert_eq!(strings["signInExpired"], expired);
         assert_eq!(
             strings["linkExpired"],
             catalogue.text(KEY_HOSTED_ERROR_INVALID_LINK, &[])
         );
-        for slotted in ["signInRejected", "signInUnavailable", "signInChallenged"] {
+        for slotted in [
+            "signInRejected",
+            "signInUnavailable",
+            "signInChallenged",
+            "signInNotRemembered",
+            "rememberSignInHint",
+        ] {
             assert!(
                 strings[slotted]
                     .as_str()
@@ -1276,6 +1300,14 @@ async fn a_failed_sign_in_is_worded_in_the_athletes_locale_in_all_five() {
         assert_eq!(
             strings["signInChallenged"],
             catalogue.text(KEY_HOSTED_COMMON_SIGN_IN_CHALLENGED, &["Garmin"])
+        );
+        assert_eq!(
+            strings["signInNotRemembered"],
+            catalogue.text(KEY_HOSTED_COMMON_SIGN_IN_NOT_REMEMBERED, &["Garmin"])
+        );
+        assert_eq!(
+            strings["rememberSignInHint"],
+            catalogue.text(KEY_HOSTED_COMMON_REMEMBER_SIGN_IN_HINT, &["Garmin"])
         );
         assert_eq!(strings["signInExpired"], expired);
         assert_eq!(

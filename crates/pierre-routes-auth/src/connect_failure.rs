@@ -57,6 +57,10 @@ pub(crate) enum SignInFailure {
     /// The provider stopped at a security check only the athlete can answer.
     #[cfg(feature = "provider-sciotte")]
     Challenge,
+    /// The session was handed over without the provider's remember-me cookie,
+    /// so it would die within hours.
+    #[cfg(feature = "provider-sciotte")]
+    NotRemembered,
     /// The sign-in service or the platform failed.
     System,
 }
@@ -69,6 +73,8 @@ impl SignInFailure {
             Self::Unavailable => "unavailable",
             #[cfg(feature = "provider-sciotte")]
             Self::Challenge => "challenge",
+            #[cfg(feature = "provider-sciotte")]
+            Self::NotRemembered => "not_remembered",
             Self::System => "system",
         }
     }
@@ -159,6 +165,11 @@ mod tests {
             SignInFailure::Challenge.as_str(),
             "challenge",
             "bug: the challenge class left the catalogued value"
+        );
+        assert_eq!(
+            SignInFailure::NotRemembered.as_str(),
+            "not_remembered",
+            "bug: the not-remembered class left the catalogued value"
         );
     }
 }

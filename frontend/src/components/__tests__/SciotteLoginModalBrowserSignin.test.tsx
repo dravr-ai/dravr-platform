@@ -189,6 +189,64 @@ describe('SciotteLoginModal — the sign-in extension after a failed sign-in', (
     });
   }
 
+  it('says which boxes to tick before the sign-in, only where the catalog names a remember-me cookie', async () => {
+    detectSigninExtension.mockResolvedValue('0.3.0');
+    browserSigninCatalog.mockResolvedValue({ ...CATALOG, providers: [{ ...GARMIN, remember_cookie: 'CASRMC' }] });
+    const { unmount } = renderModal();
+    await logIn();
+    await runButton();
+    expect(screen.getByTestId('sciotte-extension-remember')).toHaveTextContent(
+      i18n.t('hosted.common.rememberSignInHint').split('{0}').join('Garmin'),
+    );
+    unmount();
+
+    browserSigninCatalog.mockResolvedValue(CATALOG);
+    renderModal();
+    await logIn();
+    await runButton();
+    expect(screen.queryByTestId('sciotte-extension-remember')).toBeNull();
+  });
+
+  it('a hand-over Garmin was not asked to remember says what to tick and runs again', async () => {
+    detectSigninExtension.mockResolvedValue('0.3.0');
+    browserSigninCatalog.mockResolvedValue({ ...CATALOG, providers: [{ ...GARMIN, remember_cookie: 'CASRMC' }] });
+    signInWithExtension.mockResolvedValue(COOKIES);
+    browserSignin.mockRejectedValueOnce(refusal('sign_in_not_remembered'));
+    browserSignin.mockResolvedValueOnce({ status: 'connected', provider: 'sciotte_garmin' });
+    const { onConnected } = renderModal();
+    const user = userEvent.setup();
+    await logIn(user);
+    await user.click(await runButton());
+
+    const refused = i18n.t('hosted.common.signInNotRemembered').split('{0}').join('Garmin');
+    expect(await screen.findByText(refused)).toBeInTheDocument();
+    const again = await runButton();
+    // The refusal names the boxes: the hint does not say it twice.
+    expect(screen.queryByTestId('sciotte-extension-remember')).toBeNull();
+
+    await user.click(again);
+    await vi.waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1));
+    expect(signInWithExtension).toHaveBeenCalledTimes(2);
+  });
+
+  it('says which boxes to tick again when a retried sign-in fails after the refusal that named them', async () => {
+    detectSigninExtension.mockResolvedValue('0.3.0');
+    browserSigninCatalog.mockResolvedValue({ ...CATALOG, providers: [{ ...GARMIN, remember_cookie: 'CASRMC' }] });
+    signInWithExtension.mockResolvedValue(COOKIES);
+    browserSignin.mockRejectedValueOnce(refusal('sign_in_not_remembered'));
+    renderModal();
+    const user = userEvent.setup();
+    await logIn(user);
+    await user.click(await runButton());
+    await runButton();
+    expect(screen.queryByTestId('sciotte-extension-remember')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: /try again/i }));
+    await user.click(await screen.findByRole('button', { name: 'Log In' }));
+    await runButton();
+    expect(screen.getByTestId('sciotte-extension-remember')).toBeInTheDocument();
+  });
+
   it('connects the provider with the cookies the extension hands over', async () => {
     detectSigninExtension.mockResolvedValue('0.3.0');
     signInWithExtension.mockResolvedValue(COOKIES);

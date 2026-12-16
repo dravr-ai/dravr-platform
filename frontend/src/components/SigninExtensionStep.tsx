@@ -16,14 +16,22 @@ interface SigninExtensionStepProps {
   browser: SigninExtensionBrowser | null;
   /** The extension's page in this browser's store, for `install`. */
   storeUrl?: string;
+  /** Say which boxes to tick on the provider's page: its sessions die within hours without them. */
+  rememberHint?: boolean;
   /** Run the sign-in on the provider's own page, through the extension. */
   onRun: () => void;
   /** The athlete says they added it: ask the extension again. */
   onInstalled: () => void;
 }
 
-export default function SigninExtensionStep({ step, providerLabel, browser, storeUrl, onRun, onInstalled }: SigninExtensionStepProps) {
+export default function SigninExtensionStep({ step, providerLabel, browser, storeUrl, rememberHint = false, onRun, onInstalled }: SigninExtensionStepProps) {
   const { t } = useTranslation();
+  // A server-rendered key: its positional `{0}` is filled here.
+  const hint = rememberHint && (
+    <p className="text-sm text-on-surface/70 max-w-sm mb-1" data-testid="sciotte-extension-remember">
+      {t('hosted.common.rememberSignInHint').split('{0}').join(providerLabel)}
+    </p>
+  );
 
   // Both steps name the extension and what it does: an installed one is
   // still a Dravr extension the athlete may not recognise under a bare
@@ -34,6 +42,7 @@ export default function SigninExtensionStep({ step, providerLabel, browser, stor
         <p className="text-sm text-on-surface/70 max-w-sm mb-1">
           {t('app.signInExtensionStepBody', { provider: providerLabel })}
         </p>
+        {hint}
         <Button variant="primary" onClick={onRun} data-testid="sciotte-extension-signin">
           {t('app.signInOnProviderPage', { provider: providerLabel })}
         </Button>
@@ -55,6 +64,7 @@ export default function SigninExtensionStep({ step, providerLabel, browser, stor
       <p className="text-sm text-on-surface/70 max-w-sm">
         {t('app.signInExtensionStepBody', { provider: providerLabel })}
       </p>
+      {hint}
       <a
         href={storeUrl}
         target="_blank"

@@ -817,6 +817,12 @@ export interface BrowserSignin {
   login_url: string;
   success_patterns: string[];
   cookie_domain: string;
+  /**
+   * The cookie only a sign-in the athlete asked to be remembered carries
+   * (Garmin's `CASRMC`). A hand-over without it is refused; absent where the
+   * provider's sessions need none.
+   */
+  remember_cookie?: string;
 }
 
 /**

@@ -117,6 +117,14 @@ pub const LOGIN_FLOW_EXPIRED_REASON: &str = "login_flow_expired";
 /// athlete's own language from it, and never print the message.
 pub const LOGIN_CHALLENGE_REASON: &str = LOGIN_CHALLENGE;
 
+/// `details.reason` of the refusal a session handed over without the
+/// provider's remember-me cookie gets.
+///
+/// Such a session cannot be renewed and dies within hours, so it is refused
+/// while the athlete is still there to tick the box. The login UIs word the
+/// refusal from this, and offer the browser sign-in again.
+pub const SIGN_IN_NOT_REMEMBERED_REASON: &str = "sign_in_not_remembered";
+
 /// `details.reason` of a sign-in that could not complete for a reason that is
 /// not the athlete's credentials: the service failed, timed out, or shed the
 /// login past its retries.

@@ -38,6 +38,7 @@ import {
   SCIOTTE_LOGIN_CHALLENGE,
   SCIOTTE_LOGIN_FLOW_EXPIRED,
   SCIOTTE_LOGIN_PRESETS,
+  SCIOTTE_SIGN_IN_NOT_REMEMBERED,
   SCIOTTE_NUMBER_MATCH_REPOLL_MS,
   SCIOTTE_RESUME_WINDOW_MS,
   SCIOTTE_STEP_IN_PROGRESS,
@@ -207,12 +208,16 @@ export default function SciotteLoginModal({
   // runs in a real tab of the athlete's own browser, where the provider sees
   // a person, and hands its cookies over. Where it is absent and this browser
   // can add it, the step links its store page. It is offered once per
-  // opening: a failed or abandoned run is not offered again.
+  // opening: a failed or abandoned run is not offered again, except one
+  // refused for its missing remember-me cookie.
   const browser = useMemo(() => signinExtensionBrowser(navigator.userAgent), []);
   // On an iPhone or iPad the Dravr app signs in on the provider's own page
   // (carnet#2065): no extension runs there.
   const appLink = useMemo(() => (dravrAppDevice(navigator.userAgent, navigator.maxTouchPoints) ? dravrAppConnectLink(target) : null), [target]);
   const [extensionTried, setExtensionTried] = useState(false);
+  // The failure on screen already names the boxes to tick, so the extension
+  // step does not repeat them.
+  const [rememberNamed, setRememberNamed] = useState(false);
   // The browser sign-in catalog (each provider's page, and the extension's
   // store pages), read once per opening when a failure needs it: `undefined`
   // until it answers, `null` when it could not be read. An answer with no
@@ -270,6 +275,7 @@ export default function SciotteLoginModal({
       setIsLoading(false);
       setTakeover(null);
       setExtensionTried(false);
+      setRememberNamed(false);
       setCatalog(undefined);
       catalogRequest.current = null;
     }
@@ -292,6 +298,9 @@ export default function SciotteLoginModal({
       if (reason === SCIOTTE_LOGIN_FLOW_EXPIRED) return t('hosted.common.signInExpired');
       if (reason === SCIOTTE_LOGIN_CHALLENGE) {
         return t('hosted.common.signInChallenged').split('{0}').join(providerLabel);
+      }
+      if (reason === SCIOTTE_SIGN_IN_NOT_REMEMBERED) {
+        return t('hosted.common.signInNotRemembered').split('{0}').join(providerLabel);
       }
       return describeApiError(err, { online, t, fallbackKey });
     },
@@ -364,6 +373,7 @@ export default function SciotteLoginModal({
   const handleBrowserSignin = useCallback(async () => {
     setError(null);
     setExtensionTried(true);
+    setRememberNamed(false);
     setPhase('browser');
     // Closing the window abandons the sign-in: the exchange with the
     // extension stops, and nothing below touches the closed window's state.
@@ -386,7 +396,13 @@ export default function SciotteLoginModal({
       if (signal.aborted) return;
       // Every way it ends without a session lands on the failure, the sign-in
       // tab closed or the extension's notice unaccepted included: the
-      // extension is not offered again, and the card's OAuth leads.
+      // extension is not offered again, and the card's OAuth leads. A
+      // sign-in the provider was not asked to remember is the one exception:
+      // the athlete runs it again with the box ticked.
+      if (refusalReason(err) === SCIOTTE_SIGN_IN_NOT_REMEMBERED) {
+        setExtensionTried(false);
+        setRememberNamed(true);
+      }
       setError(refusalMessage(err, 'auth.loginFailed'));
       setPhase('error');
     }
@@ -1242,6 +1258,7 @@ export default function SciotteLoginModal({
                       providerLabel={providerLabel}
                       browser={browser}
                       storeUrl={storeUrl}
+                      rememberHint={!!catalogEntry?.remember_cookie && !rememberNamed}
                       onRun={() => void handleBrowserSignin()}
                       onInstalled={() => void confirmExtensionInstalled()}
                     />
@@ -1257,7 +1274,13 @@ export default function SciotteLoginModal({
                   )}
                   <Button
                     variant="secondary"
-                    onClick={() => { setPhase(preset.directCredentials ? 'credentials' : 'choose'); setError(null); }}
+                    onClick={() => {
+                      setPhase(preset.directCredentials ? 'credentials' : 'choose');
+                      setError(null);
+                      // The refusal that named the boxes leaves the screen: a
+                      // later failure's extension step says them again.
+                      setRememberNamed(false);
+                    }}
                   >
                     {t('chat.tryAgain')}
                   </Button>

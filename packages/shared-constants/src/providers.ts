@@ -236,6 +236,15 @@ export const SCIOTTE_LOGIN_FLOW_EXPIRED = 'login_flow_expired' as const;
 export const SCIOTTE_LOGIN_CHALLENGE = 'login_challenge' as const;
 
 /**
+ * `details.reason` of the refusal a session handed over from the athlete's
+ * browser gets when it lacks the provider's remember-me cookie: it would die
+ * within hours, so the athlete signs in again with the box ticked. Mirrors
+ * the server's `SIGN_IN_NOT_REMEMBERED_REASON`; read it with `refusalReason`
+ * from `@pierre/ui-logic`.
+ */
+export const SCIOTTE_SIGN_IN_NOT_REMEMBERED = 'sign_in_not_remembered' as const;
+
+/**
  * `details.reason` of the answer a takeover ends with when it ended with no
  * outcome from the service (its socket closed, or it refused the flow).
  * Mirrors the server's `TAKEOVER_ENDED_REASON` (`sciotte_takeover.rs`).

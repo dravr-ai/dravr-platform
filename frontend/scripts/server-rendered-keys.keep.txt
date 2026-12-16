@@ -27,10 +27,13 @@ commands.help.domain.group
 commands.help.domain.provider
 commands.help.domain.training
 
-# Two sign-in refusals the web words with the server's strings, filling {0}
-# itself (frontend/src/components/SciotteLoginModal.tsx).
+# Three sign-in refusals and the remember-me hint the web words with the
+# server's strings, filling {0} itself (frontend/src/components/SciotteLoginModal.tsx
+# and SigninExtensionStep.tsx).
+hosted.common.rememberSignInHint
 hosted.common.signInChallenged
 hosted.common.signInExpired
+hosted.common.signInNotRemembered
 
 # The coach's access-granted notice (packages/shared-constants/src/coach-seat.ts,
 # COACH_SEAT_KEYS: grantedTitle, grantedBody, openHome).

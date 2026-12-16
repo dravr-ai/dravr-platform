@@ -90,6 +90,10 @@ pub const KEY_HOSTED_COMMON_SIGN_IN_UNAVAILABLE: &str = "hosted.common.signInUna
 pub const KEY_HOSTED_COMMON_SIGN_IN_CHALLENGED: &str = "hosted.common.signInChallenged";
 /// Key: "This sign-in is no longer active. Please start the sign-in again." No format placeholders.
 pub const KEY_HOSTED_COMMON_SIGN_IN_EXPIRED: &str = "hosted.common.signInExpired";
+/// Key: "This `{0}` sign-in would have stopped working within hours, so Dravr didn't keep it. Sign out of `{0}` in this browser, then sign in again with "Remember Me" ticked. If `{0}` asks for a security code, tick "Remember this browser" too."
+pub const KEY_HOSTED_COMMON_SIGN_IN_NOT_REMEMBERED: &str = "hosted.common.signInNotRemembered";
+/// Key: "On `{0}`'s page, tick "Remember Me". If `{0}` asks for a security code, tick "Remember this browser" too. Already signed in to `{0}` in this browser? Sign out of it first."
+pub const KEY_HOSTED_COMMON_REMEMBER_SIGN_IN_HINT: &str = "hosted.common.rememberSignInHint";
 /// Key: "Try Again" No format placeholders.
 pub const KEY_HOSTED_COMMON_TRY_AGAIN: &str = "hosted.common.tryAgain";
 /// Key: "That didn't work. The Dravr extension signs you in on `{0}`'s own page, in this browser, and hands the session to Dravr."
