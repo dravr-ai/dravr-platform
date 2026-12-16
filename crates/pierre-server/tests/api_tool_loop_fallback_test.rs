@@ -24,7 +24,8 @@
 //!   tail, and the turn still records the tool the head ran;
 //! - (c) a second Anthropic account behind the first keeps the API loop;
 //! - (d) an empty answer from the head is a lost turn the tail serves;
-//! - (e) a head that spends its iteration budget is not rerouted;
+//! - (e) a head that spends its iteration budget is not rerouted: it is asked
+//!   once more, with no tool callable, and so is a CLI tier;
 //! - (f) a head that rejects one request and answers the probe is not rerouted;
 //! - (m) a head that rejects every request, the probe included, is benched and
 //!   the tail serves, on the API loop and on the headless loop;
@@ -54,7 +55,7 @@ use common::{
 };
 use embacle::types::{
     ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider as EmbacleLlmProvider,
-    RunnerError, ToolCallRequest,
+    RunnerError, TokenUsage, ToolCallRequest, ToolChoice,
 };
 use pierre_chat_pipeline::{
     CommandPersistence, InputSource, PipelineHooks, SurfaceId, SurfaceProfile, SurfaceRequest,
@@ -86,6 +87,9 @@ const ROUND_TRIP_TOOL: &str = "get_connection_status";
 /// What the Copilot-shaped tail answers.
 const TAIL_ANSWER: &str = "Tu es connecté à Strava.";
 
+/// What the CLI-shaped tier answers once it stops asking for tools.
+const CLI_ANSWER: &str = "Strava est bien connecté.";
+
 /// What a dead account answers every request with, worded as a rejection.
 const DEAD_ACCOUNT: &str = "Your credit balance is too low to access the API.";
 
@@ -106,8 +110,19 @@ enum Step {
     Rejects,
     /// A structured call of `ROUND_TRIP_TOOL`.
     CallsTool,
+    /// The same call beside words announcing it.
+    AnnouncesTool(&'static str),
     /// A final answer.
     Answers(&'static str),
+}
+
+/// A structured call of `ROUND_TRIP_TOOL`, as an API tier reports it.
+fn round_trip_call() -> ToolCallRequest {
+    ToolCallRequest {
+        id: "toolu_1".to_owned(),
+        function_name: ROUND_TRIP_TOOL.to_owned(),
+        arguments: json!({}),
+    }
 }
 
 /// An Anthropic-API-shaped tier: native function calling, a scripted reply per
@@ -120,8 +135,13 @@ struct ScriptedApi {
     then: Option<Step>,
     calls: AtomicUsize,
     calls_with_tools: AtomicUsize,
+    /// Calls that declared tools and let the model call none of them.
+    uncallable_calls: AtomicUsize,
     /// The tool-result feedback messages the last call carried.
     tool_results_seen: Mutex<Vec<String>>,
+    /// The tools the last call's history shows being called, each with
+    /// whether a tool message answers that very call.
+    calls_seen: Mutex<Vec<(String, bool)>>,
     /// Per call, whether any tool it was handed was deferred.
     deferred_seen: Mutex<Vec<bool>>,
     models: Vec<String>,
@@ -156,7 +176,9 @@ impl ScriptedApi {
             then,
             calls: AtomicUsize::new(0),
             calls_with_tools: AtomicUsize::new(0),
+            uncallable_calls: AtomicUsize::new(0),
             tool_results_seen: Mutex::new(Vec::new()),
+            calls_seen: Mutex::new(Vec::new()),
             deferred_seen: Mutex::new(Vec::new()),
             models: vec![model.to_owned()],
         })
@@ -191,6 +213,9 @@ impl EmbacleLlmProvider for ScriptedApi {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if request.tools.as_ref().is_some_and(|t| !t.is_empty()) {
             self.calls_with_tools.fetch_add(1, Ordering::SeqCst);
+            if matches!(request.tool_choice, Some(ToolChoice::None)) {
+                self.uncallable_calls.fetch_add(1, Ordering::SeqCst);
+            }
         }
         self.deferred_seen.lock().unwrap().push(
             request
@@ -203,6 +228,19 @@ impl EmbacleLlmProvider for ScriptedApi {
             .iter()
             .filter(|m| m.content.contains("[Tool Result for "))
             .map(|m| m.content.clone())
+            .collect();
+        *self.calls_seen.lock().unwrap() = request
+            .messages
+            .iter()
+            .flat_map(|m| m.tool_calls.iter().flatten())
+            .map(|call| {
+                let answered = request
+                    .messages
+                    .iter()
+                    .filter(|m| m.tool_call_id.as_ref() == Some(&call.id))
+                    .count();
+                (call.function_name.clone(), answered == 1)
+            })
             .collect();
         let step = self
             .script
@@ -229,21 +267,15 @@ impl EmbacleLlmProvider for ScriptedApi {
                     "messages: tool_result block does not match a tool_use id",
                 ))
             }
-            Step::CallsTool => (
-                String::new(),
-                Some(vec![ToolCallRequest {
-                    id: "toolu_1".to_owned(),
-                    function_name: ROUND_TRIP_TOOL.to_owned(),
-                    arguments: json!({}),
-                }]),
-            ),
+            Step::CallsTool => (String::new(), Some(vec![round_trip_call()])),
+            Step::AnnouncesTool(text) => (text.to_owned(), Some(vec![round_trip_call()])),
             Step::Answers(text) => (text.to_owned(), None),
         };
         Ok(ChatResponse {
             replay_blocks: None,
             content,
             model: self.models[0].clone(),
-            usage: None,
+            usage: Some(TokenUsage::new(10, 5, 15)),
             finish_reason: Some("stop".to_owned()),
             warnings: None,
             tool_calls,
@@ -427,9 +459,11 @@ fn api_tier(tier: &Arc<ScriptedApi>) -> EmbacleProvider {
 }
 
 /// A CLI-shaped tier: no native or SDK tool calling, so the turn runs the
-/// text-simulation loop, and every reply asks for `ROUND_TRIP_TOOL` again as a
-/// `<tool_call>` block.
+/// text-simulation loop. Its first `tool_calls` replies each announce a check
+/// and ask for `ROUND_TRIP_TOOL` as a `<tool_call>` block; every later one is
+/// [`CLI_ANSWER`].
 struct ScriptedCli {
+    tool_calls: usize,
     calls: AtomicUsize,
     models: Vec<String>,
 }
@@ -457,12 +491,17 @@ impl EmbacleLlmProvider for ScriptedCli {
     }
 
     async fn complete(&self, _request: &ChatRequest) -> Result<ChatResponse, RunnerError> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        let earlier = self.calls.fetch_add(1, Ordering::SeqCst);
+        let content = if earlier < self.tool_calls {
+            format!(
+                "Je vérifie.\n<tool_call>\n{{\"name\": \"{ROUND_TRIP_TOOL}\", \"arguments\": {{}}}}\n</tool_call>"
+            )
+        } else {
+            CLI_ANSWER.to_owned()
+        };
         Ok(ChatResponse {
             replay_blocks: None,
-            content: format!(
-                "<tool_call>\n{{\"name\": \"{ROUND_TRIP_TOOL}\", \"arguments\": {{}}}}\n</tool_call>"
-            ),
+            content,
             model: self.models[0].clone(),
             usage: None,
             finish_reason: Some("stop".to_owned()),
@@ -478,6 +517,29 @@ impl EmbacleLlmProvider for ScriptedCli {
     async fn health_check(&self) -> Result<bool, RunnerError> {
         Ok(true)
     }
+}
+
+/// A CLI tier whose first `tool_calls` replies ask for a tool.
+fn scripted_cli(tool_calls: usize) -> Arc<ScriptedCli> {
+    Arc::new(ScriptedCli {
+        tool_calls,
+        calls: AtomicUsize::new(0),
+        models: vec!["claude-sonnet-5.5".to_owned()],
+    })
+}
+
+/// A chain whose one tier is `cli`.
+fn cli_chain(cli: &Arc<ScriptedCli>) -> ChatProvider {
+    ChatProvider::Embacle(
+        EmbacleProvider::chain(
+            vec![EmbacleProvider::from_runner(
+                Box::new(Arc::clone(cli)),
+                "Claude Code CLI (scripted)",
+            )],
+            QuotaCooldowns::default(),
+        )
+        .unwrap(),
+    )
 }
 
 /// The Copilot tier as a chain tier, reachable as a turn provider.
@@ -659,6 +721,13 @@ async fn a_head_that_faults_mid_loop_leaves_its_tool_results_with_the_tail() {
         "the tail is handed the tool result the head's first round produced"
     );
     assert!(
+        conversed[0]
+            .messages
+            .iter()
+            .all(|m| m.role.as_str() != "tool"),
+        "a Copilot turn ends at its last user message, so a tool message would be left out"
+    );
+    assert!(
         messages.iter().any(|m| m
             .content
             .contains(&format!("[Tool Result for {ROUND_TRIP_TOOL}"))),
@@ -673,6 +742,86 @@ async fn a_head_that_faults_mid_loop_leaves_its_tool_results_with_the_tail() {
     assert_eq!(
         result.tool_calls_count, 2,
         "both tiers' tool calls count for the turn"
+    );
+}
+
+/// (b2) While the API loop runs, every later call shows the model the calls it
+/// already made, each answered once. Without them it cannot tell that it has
+/// asked, and asks again until the budget is gone (carnet#2138). Once the
+/// turn ends the messages are text again, which is all the pipeline reads.
+#[tokio::test]
+async fn the_model_sees_the_calls_it_already_made() {
+    let head = ScriptedApi::new(
+        "anthropic",
+        vec![
+            Step::CallsTool,
+            Step::CallsTool,
+            Step::Answers("Strava est connecté."),
+        ],
+    );
+    let chain = ChatProvider::Embacle(
+        EmbacleProvider::chain(vec![api_tier(&head)], QuotaCooldowns::default()).unwrap(),
+    );
+
+    let (_, messages) = run_turn(&chain).await;
+
+    assert_eq!(
+        *head.calls_seen.lock().unwrap(),
+        vec![
+            (ROUND_TRIP_TOOL.to_owned(), true),
+            (ROUND_TRIP_TOOL.to_owned(), true),
+        ],
+        "both rounds' calls reach the last request, each with its own result"
+    );
+    assert!(
+        messages
+            .iter()
+            .all(|m| m.tool_calls.is_none() && m.tool_call_id.is_none()),
+        "a finished turn leaves no tool pair behind"
+    );
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|m| m.role.as_str() == "user" && m.content.starts_with("[Tool Result for "))
+            .count(),
+        2,
+        "both results stay in the turn as user messages"
+    );
+}
+
+/// (b3) A head that faults mid-loop hands its round to a second API account
+/// as text. That account's loop numbers its own rounds from zero, so a round
+/// still paired there would share an id with its first one.
+#[tokio::test]
+async fn an_api_tail_never_shares_a_call_id_with_the_head() {
+    let head = ScriptedApi::new("anthropic", vec![Step::CallsTool, Step::Unavailable]);
+    let second = ScriptedApi::new(
+        "anthropic#2",
+        vec![Step::CallsTool, Step::Answers("Strava est connecté.")],
+    );
+    let chain = ChatProvider::Embacle(
+        EmbacleProvider::chain(
+            vec![api_tier(&head), api_tier(&second)],
+            QuotaCooldowns::default(),
+        )
+        .unwrap(),
+    );
+
+    let (result, _) = run_turn(&chain).await;
+
+    assert_eq!(
+        *second.calls_seen.lock().unwrap(),
+        vec![(ROUND_TRIP_TOOL.to_owned(), true)],
+        "the second account sees its own call alone, answered once"
+    );
+    assert_eq!(
+        second.tool_results_seen.lock().unwrap().len(),
+        2,
+        "the head's result reaches the second account beside its own"
+    );
+    assert_eq!(
+        result.content, "Strava est connecté.",
+        "the second account's answer is the turn's reply"
     );
 }
 
@@ -788,7 +937,9 @@ async fn a_head_that_answers_empty_hands_the_turn_to_the_tail() {
 }
 
 /// (e) A head that keeps calling tools until the budget runs out has not lost
-/// the turn: a second tier would spend a second budget on the same loop.
+/// the turn: a second tier would spend a second budget on the same loop. The
+/// head is asked once more, with no tool callable, and writes the answer from
+/// what the turn read (carnet#2138).
 #[tokio::test]
 async fn a_head_that_runs_out_of_iterations_stays_off_the_tail() {
     let head = ScriptedApi::new(
@@ -798,6 +949,7 @@ async fn a_head_that_runs_out_of_iterations_stays_off_the_tail() {
             Step::CallsTool,
             Step::CallsTool,
             Step::CallsTool,
+            Step::Answers("Strava est connecté."),
         ],
     );
     let tail = ScriptedSdk::new();
@@ -816,8 +968,28 @@ async fn a_head_that_runs_out_of_iterations_stays_off_the_tail() {
 
     assert_eq!(
         head.calls.load(Ordering::SeqCst),
+        5,
+        "the head spends the whole budget of 4, then writes the answer"
+    );
+    assert_eq!(
+        head.calls_with_tools.load(Ordering::SeqCst),
+        5,
+        "the closing call declares the turn's tools, so the cached prefix holds"
+    );
+    assert_eq!(
+        head.uncallable_calls.load(Ordering::SeqCst),
+        1,
+        "only the closing call forbids a tool"
+    );
+    assert_eq!(
+        head.tool_results_seen.lock().unwrap().len(),
         4,
-        "the head spends the whole budget of 4"
+        "the closing call carries every result the turn read"
+    );
+    assert!(
+        head.calls_seen.lock().unwrap().is_empty(),
+        "the closing call goes as text: any tier may answer it, and a Copilot one would count \
+         each call as one more message of its capped history"
     );
     // The cut-short reply is logged against the athlete with the cap that
     // cut it (carnet#1630).
@@ -853,9 +1025,163 @@ async fn a_head_that_runs_out_of_iterations_stays_off_the_tail() {
         tail.conversed.lock().unwrap().is_empty(),
         "an exhausted budget is not a lost turn: the tail is never asked"
     );
-    assert_eq!(tail.completes.load(Ordering::SeqCst), 0);
-    assert_eq!(result.finish_reason.as_deref(), Some("max_iterations"));
-    assert_eq!(result.tool_calls_count, 4);
+    assert_eq!(
+        tail.completes.load(Ordering::SeqCst),
+        0,
+        "the head served the closing call, so the chain never moved past it"
+    );
+    assert_eq!(
+        result.content, "Strava est connecté.",
+        "the closing call's answer is the turn's reply"
+    );
+    assert_eq!(
+        result.finish_reason.as_deref(),
+        Some("stop"),
+        "the model wrote the reply, so its own finish reason stands"
+    );
+    assert_eq!(
+        result.tool_calls_count, 4,
+        "the closing call runs no tool of its own"
+    );
+    assert_eq!(
+        result.usage.map(|usage| usage.total_tokens),
+        Some(75),
+        "the closing call's 15 tokens are counted with the loop's four calls"
+    );
+}
+
+/// A closing call that is served but writes nothing leaves the turn cut short,
+/// and the turn still reports the tokens that call billed.
+#[tokio::test]
+async fn a_closing_call_that_writes_nothing_is_still_counted() {
+    let head = ScriptedApi::new(
+        "anthropic",
+        vec![
+            Step::CallsTool,
+            Step::CallsTool,
+            Step::CallsTool,
+            Step::CallsTool,
+            Step::Answers(""),
+        ],
+    );
+    let solo = ChatProvider::Embacle(
+        EmbacleProvider::chain(vec![api_tier(&head)], QuotaCooldowns::default()).unwrap(),
+    );
+
+    let (result, _) = run_turn(&solo).await;
+
+    assert_eq!(result.content, "", "an empty closing reply is no answer");
+    assert_eq!(
+        result.finish_reason.as_deref(),
+        Some("max_iterations"),
+        "with no answer the turn reports the budget that cut it"
+    );
+    assert_eq!(
+        result.usage.map(|usage| usage.total_tokens),
+        Some(75),
+        "the answerless closing call was billed, so its 15 tokens are counted"
+    );
+}
+
+/// A provider that ignores `tool_choice: none` (Gemini, Cohere) can still call
+/// a tool on the closing call: the words beside that call announce a check
+/// nothing will run, so they are never delivered as the turn's answer.
+#[tokio::test]
+async fn a_closing_reply_that_calls_a_tool_is_no_answer() {
+    let head = ScriptedApi::new(
+        "gemini",
+        vec![
+            Step::CallsTool,
+            Step::CallsTool,
+            Step::CallsTool,
+            Step::CallsTool,
+            Step::AnnouncesTool("Je vérifie encore tes connexions."),
+        ],
+    );
+    let solo = ChatProvider::Embacle(
+        EmbacleProvider::chain(vec![api_tier(&head)], QuotaCooldowns::default()).unwrap(),
+    );
+
+    let (result, _) = run_turn(&solo).await;
+
+    assert_eq!(
+        result.content, "",
+        "words announcing a call are not the answer"
+    );
+    assert_eq!(
+        result.finish_reason.as_deref(),
+        Some("max_iterations"),
+        "with no answer the turn reports the budget that cut it"
+    );
+    assert_eq!(
+        result.tool_calls_count, 4,
+        "the closing reply's call is never run"
+    );
+}
+
+/// A closing call the provider refuses leaves the turn cut short and empty, as
+/// it was before the call, and never fails it: the tools already ran.
+#[tokio::test]
+async fn a_closing_call_that_fails_leaves_the_turn_cut_short() {
+    let head = ScriptedApi::new(
+        "anthropic",
+        vec![
+            Step::CallsTool,
+            Step::CallsTool,
+            Step::CallsTool,
+            Step::CallsTool,
+            Step::Rejects,
+        ],
+    );
+    let solo = ChatProvider::Embacle(
+        EmbacleProvider::chain(vec![api_tier(&head)], QuotaCooldowns::default()).unwrap(),
+    );
+
+    let (result, _) = run_turn(&solo).await;
+
+    assert_eq!(
+        head.uncallable_calls.load(Ordering::SeqCst),
+        1,
+        "the closing call is asked once and not retried"
+    );
+    assert_eq!(result.content, "", "a refused closing call wrote no answer");
+    assert_eq!(
+        result.finish_reason.as_deref(),
+        Some("max_iterations"),
+        "with no answer the turn reports the budget that cut it"
+    );
+    assert_eq!(
+        result.tool_calls_count, 4,
+        "the tools that ran stay recorded on the turn"
+    );
+}
+
+/// The text-simulation loop closes the same way: a CLI model that stops asking
+/// for tools on the closing call has its answer delivered.
+#[tokio::test]
+async fn a_cli_turn_that_runs_out_of_iterations_still_answers() {
+    let cli = scripted_cli(4);
+
+    let (result, _) = run_turn(&cli_chain(&cli)).await;
+
+    assert_eq!(
+        cli.calls.load(Ordering::SeqCst),
+        5,
+        "the CLI loop spends the whole budget of 4, then asks for the answer"
+    );
+    assert_eq!(
+        result.content, CLI_ANSWER,
+        "the closing call's answer is the turn's reply"
+    );
+    assert_eq!(
+        result.finish_reason.as_deref(),
+        Some("stop"),
+        "the model wrote the reply, so its own finish reason stands"
+    );
+    assert_eq!(
+        result.tool_calls_count, 4,
+        "every tool the budget allowed ran"
+    );
 }
 
 /// (e') The text-simulation loop a CLI provider runs has the same budget: a
@@ -863,20 +1189,8 @@ async fn a_head_that_runs_out_of_iterations_stays_off_the_tail() {
 /// cut reply is logged against the athlete with the cap (carnet#1630).
 #[tokio::test]
 async fn a_cli_turn_that_runs_out_of_iterations_logs_the_cap() {
-    let cli = Arc::new(ScriptedCli {
-        calls: AtomicUsize::new(0),
-        models: vec!["claude-sonnet-5.5".to_owned()],
-    });
-    let chain = ChatProvider::Embacle(
-        EmbacleProvider::chain(
-            vec![EmbacleProvider::from_runner(
-                Box::new(Arc::clone(&cli)),
-                "Claude Code CLI (scripted)",
-            )],
-            QuotaCooldowns::default(),
-        )
-        .unwrap(),
-    );
+    let cli = scripted_cli(usize::MAX);
+    let chain = cli_chain(&cli);
     assert!(
         !chain.capabilities().supports_function_calling()
             && !chain.capabilities().supports_sdk_tool_calling(),
@@ -891,12 +1205,12 @@ async fn a_cli_turn_that_runs_out_of_iterations_logs_the_cap() {
     assert_eq!(
         result.finish_reason.as_deref(),
         Some("max_iterations"),
-        "a model that never stops calling tools spends the budget"
+        "a closing call that still asks for a tool wrote no answer"
     );
     assert_eq!(
         cli.calls.load(Ordering::SeqCst),
-        4,
-        "the CLI loop asks once per iteration of the budget of 4"
+        5,
+        "the CLI loop asks once per iteration of the budget of 4, then once for the answer"
     );
     let lines = drain(&usage_lines);
     assert_eq!(lines.len(), 1, "one usage line per cut reply: {lines:?}");

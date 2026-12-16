@@ -191,18 +191,6 @@ async fn resolve_roster_scope(
     }
 }
 
-/// Lift inline visual blocks out of a reply, returning the marker-bearing prose
-/// and the encoded blocks.
-///
-/// Runs on the RAW reply for the same reason the plan extraction above does:
-/// the prose stages that follow would rewrite or truncate the JSON. What
-/// continues down the prose path is text with a positional marker where each
-/// block sat, so guardrails, acronym expansion and conformance all operate on
-/// something a human would read.
-///
-/// Skipped on messaging — there is no block renderer there, and stripping the
-/// fences would leave markers pointing at nothing. The matching prompt
-/// permission is withheld there too, so a messaging agent never emits one.
 /// Stage 16a then 16b: gloss first-use acronyms, then enforce the persona's
 /// output-format contract.
 ///
@@ -292,6 +280,13 @@ fn for_platform_post(origin: TurnOrigin, contract: &StyleContract) -> Option<Sty
     })
 }
 
+/// Lift inline visual blocks out of a reply, returning the marker-bearing prose
+/// and the encoded blocks.
+///
+/// Runs on the RAW reply: the prose stages that follow would rewrite or
+/// truncate the JSON. What continues down the prose path is text with a
+/// positional marker where each block sat, so guardrails, acronym expansion and
+/// conformance all operate on something a human would read.
 async fn lift_viz_blocks(
     ctx: &ChatPipelineContext,
     input: &TurnInput,
@@ -503,14 +498,14 @@ pub(crate) async fn post_process_assistant_reply(
         };
     }
 
-    // Stage 15.4: Model-identity leak. Production messaging runs the agent
-    // through GitHub Copilot CLI, which owns the true system slot, so the model
-    // periodically answers as itself (« I'm GitHub Copilot CLI, a terminal-based
-    // coding assistant » reached a live Telegram user on 2026-07-22). That is a
-    // whole persona break, not salvageable sentence-by-sentence — withhold the
-    // entire reply like a canary hit. `leak_replaced = true` gates Tier-2
-    // learning and stamps the persisted row with `WITHHELD_REPLY_FINISH_REASON`,
-    // which is what keeps the apology out of the agent turn's replayed history
+    // Stage 15.4: Model-identity leak. A Copilot tier owns the true system
+    // slot, so when one serves the turn the model can answer as itself (« I'm
+    // GitHub Copilot CLI, a terminal-based coding assistant » reached a live
+    // Telegram user on 2026-07-22). That is a whole persona break, not
+    // salvageable sentence-by-sentence — withhold the entire reply like a
+    // canary hit. `leak_replaced = true` gates Tier-2 learning and stamps the
+    // persisted row with `WITHHELD_REPLY_FINISH_REASON`, which is what keeps
+    // the apology out of the agent turn's replayed history
     // — the row itself IS persisted (the athlete saw it), contrary to what this
     // comment claimed before 2026-08-02: WITHHELD_REPLY_TRANSCRIPT_MARKER only
     // ever reaches the fact-extraction prompt, never the database. The

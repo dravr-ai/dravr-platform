@@ -51,9 +51,9 @@
 //!
 //! The turn's own tool loop is routed the same way, through one more slot:
 //! [`TOOL_ITERATION_ENV`] moves the iterations that only pick the next tool
-//! onto a cheaper model on a head that bills per call, defaulting to
-//! [`ANTHROPIC_TOOL_ITERATION_MODEL`] on `anthropic`, while the reply stays on
-//! the turn's model.
+//! onto another model on a head that bills per call, while the reply stays on
+//! the turn's model. It has no default: unset, every iteration runs on the
+//! turn's model.
 //!
 //! [`ChatProvider::from_chain`]: crate::ChatProvider::from_chain
 
@@ -91,18 +91,6 @@ fn background_default(head: LlmProviderType) -> Option<&'static str> {
     matches!(head, LlmProviderType::CopilotSdk).then_some(COPILOT_SDK_BACKGROUND_MODEL)
 }
 
-/// The model a turn's tool-calling iterations default to when the head is
-/// `anthropic`: the API's id for Claude Haiku 5.5, which the Anthropic
-/// provider publishes.
-///
-/// The Anthropic API bills every call by its tokens, so an iteration that only
-/// picks the next tool costs what its model costs; Haiku sits well below
-/// Sonnet and Opus per token. The reply the athlete reads is still written by
-/// the turn's own model ([`TOOL_ITERATION_ENV`] has the contract). Anthropic
-/// ids spell the version with dashes. A turn whose own model is already this
-/// one routes nothing.
-pub const ANTHROPIC_TOOL_ITERATION_MODEL: &str = "claude-haiku-5-5";
-
 /// The variable naming the model a turn's tool-calling iterations run on.
 ///
 /// Read only by the platform's own tool loop — the one a head with native
@@ -113,19 +101,22 @@ pub const ANTHROPIC_TOOL_ITERATION_MODEL: &str = "claude-haiku-5-5";
 /// own. A Copilot head drops it at boot with a warning: its runtime serves
 /// the whole tool loop as one session billed per turn, so there is no
 /// per-iteration call to route and nothing a cheaper model would save.
-/// `inherit` keeps every iteration on the turn's model.
+///
+/// Unset, or `inherit`, keeps every iteration on the turn's model, on every
+/// head. The reason is quota and cache writes, not dollars: a prompt cache
+/// belongs to one model, so a second model writes its own copy of the whole
+/// prefix, and an answer it gives is paid for and thrown away. Measured on an
+/// `anthropic` head with Haiku on the iterations: 41% of its responses were
+/// kept across a week of turns (2026-10-20 to 2026-10-26), and on a
+/// plan-building session staying on the turn's model would have charged about
+/// 49% less quota, every cache write counted in full, for about 8% more USD.
+/// The athlete's quota no longer counts a prefix cached twice, so that gap is
+/// smaller where it is charged; the discarded answers and the extra call they
+/// cost the athlete in waiting remain. Measure before setting this.
 pub const TOOL_ITERATION_ENV: &str = "PIERRE_LLM_MODEL_TOOL_ITERATION";
 
 /// The stage label the tool-iteration model is logged under at boot.
 const TOOL_ITERATION_STAGE: &str = "tool_iteration";
-
-/// The model a turn's tool-calling iterations run on when
-/// [`TOOL_ITERATION_ENV`] is unset and the head is `head`:
-/// [`ANTHROPIC_TOOL_ITERATION_MODEL`] on `anthropic`, the turn's own model
-/// everywhere else.
-fn tool_iteration_default(head: LlmProviderType) -> Option<&'static str> {
-    matches!(head, LlmProviderType::Anthropic).then_some(ANTHROPIC_TOOL_ITERATION_MODEL)
-}
 
 /// An LLM call the platform makes beside the reply, whose model can be chosen
 /// apart from it.
@@ -232,11 +223,7 @@ impl StageModels {
             stages.models[stage.index()] =
                 configured_model(&lookup, stage.env_var(), head.and_then(background_default));
         }
-        stages.tool_iteration = configured_model(
-            &lookup,
-            TOOL_ITERATION_ENV,
-            head.and_then(tool_iteration_default),
-        );
+        stages.tool_iteration = configured_model(&lookup, TOOL_ITERATION_ENV, None);
         stages
     }
 
@@ -406,6 +393,7 @@ mod tests {
     fn an_unset_stage_inherits_the_head_model_off_copilot_sdk() {
         for head in [
             None,
+            Some(LlmProviderType::Anthropic),
             Some(LlmProviderType::CopilotHeadless),
             Some(LlmProviderType::ClaudeCode),
             Some(LlmProviderType::Gemini),
@@ -573,21 +561,10 @@ mod tests {
     }
 
     #[test]
-    fn tool_iterations_default_to_haiku_on_anthropic_and_to_the_turns_model_elsewhere() {
-        let anthropic = StageModels::resolve(Some(LlmProviderType::Anthropic), lookup(&[]));
-        assert_eq!(
-            anthropic.tool_iteration_model(),
-            Some(ANTHROPIC_TOOL_ITERATION_MODEL)
-        );
-        for stage in LlmStage::ALL {
-            assert_eq!(
-                anthropic.model_for(stage),
-                None,
-                "{stage:?}: the iteration default moves no background stage"
-            );
-        }
+    fn tool_iterations_stay_on_the_turns_model_on_every_head_when_unset() {
         for head in [
             None,
+            Some(LlmProviderType::Anthropic),
             Some(LlmProviderType::CopilotSdk),
             Some(LlmProviderType::CopilotHeadless),
             Some(LlmProviderType::ClaudeCode),
@@ -608,6 +585,13 @@ mod tests {
             lookup(&[(TOOL_ITERATION_ENV, " gemini-flash-lite-latest ")]),
         );
         assert_eq!(set.tool_iteration_model(), Some("gemini-flash-lite-latest"));
+        for stage in LlmStage::ALL {
+            assert_eq!(
+                set.model_for(stage),
+                None,
+                "{stage:?}: the iteration variable moves no background stage"
+            );
+        }
         let inherit = StageModels::resolve(
             Some(LlmProviderType::Anthropic),
             lookup(&[(TOOL_ITERATION_ENV, "INHERIT")]),
@@ -615,7 +599,11 @@ mod tests {
         assert_eq!(inherit.tool_iteration_model(), None);
 
         let (unpublished, events) = capture_events_while(|| {
-            StageModels::resolve(Some(LlmProviderType::Anthropic), lookup(&[])).keep_published(
+            StageModels::resolve(
+                Some(LlmProviderType::Anthropic),
+                lookup(&[(TOOL_ITERATION_ENV, "claude-haiku-5-5")]),
+            )
+            .keep_published(
                 "anthropic",
                 "claude-sonnet-5-5",
                 &published(&["claude-sonnet-5-5"]),
@@ -631,7 +619,7 @@ mod tests {
         let field = |name: &str| logged[0].field(name);
         assert_eq!(field("stage"), Some(TOOL_ITERATION_STAGE));
         assert_eq!(field("env_var"), Some(TOOL_ITERATION_ENV));
-        assert_eq!(field("model"), Some(ANTHROPIC_TOOL_ITERATION_MODEL));
+        assert_eq!(field("model"), Some("claude-haiku-5-5"));
         assert_eq!(field("head_model"), Some("claude-sonnet-5-5"));
     }
 

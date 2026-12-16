@@ -61,12 +61,12 @@ fn tool_call_and_tool_result_roles_replay_in_order() {
     assert_eq!(messages[1].content, "Give me my last 7 activities");
 
     // tool_call replays as assistant text so the model treats it as its
-    // own prior turn — same shape `run_api_tool_loop` pushes mid-loop.
+    // own prior turn — the shape a finished tool loop leaves.
     assert_eq!(messages[2].role, MessageRole::Assistant);
     assert_eq!(messages[2].content, "Pulling your last 7 activities.");
 
     // tool_result replays as a user message so the formatted tool output
-    // ("[Tool Result for X]: …") lands where the in-memory loop puts it.
+    // ("[Tool Result for X]: …") lands where a finished tool loop leaves it.
     assert_eq!(messages[3].role, MessageRole::User);
     assert!(messages[3].content.contains("activity_list"));
 

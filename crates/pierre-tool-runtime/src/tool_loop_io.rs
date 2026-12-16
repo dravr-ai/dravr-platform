@@ -23,7 +23,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use pierre_llm::call_record::LlmCallRecorder;
-use pierre_llm::{ChatProvider, ChatResponseWithTools, McpServerConfig, TokenUsage, Tool};
+use pierre_llm::{
+    ChatProvider, ChatResponse, ChatResponseWithTools, McpServerConfig, TokenUsage, Tool,
+};
 use pierre_services::chat_stream::TurnEventSink;
 
 use pierre_core::errors::AppError;
@@ -49,8 +51,8 @@ pub struct ToolRoundRecord {
     /// model returned only a tool call (no preamble). The replay path
     /// inserts this as `ChatMessage::assistant(content)`.
     pub assistant_text: String,
-    /// Formatted tool result the loop pushes back to the model as a user
-    /// turn (e.g. `"[Tool Result for get_activities]: ..."`), but for the
+    /// Formatted tool result the loop pushes back to the model
+    /// (e.g. `"[Tool Result for get_activities]: ..."`), but for the
     /// calls in [`Self::refused_result_text`]. Empty when every call was.
     pub tool_result_text: String,
     /// The formatted results of the round's calls the conversation's state
@@ -463,8 +465,22 @@ impl ToolLoopTally {
         }
     }
 
-    /// Exit taken when the iteration budget ran out before the model answered.
-    pub(crate) fn max_iterations(self, usage: Option<TokenUsage>) -> ToolLoopResult {
+    /// Exit taken when the iteration budget ran out: the `closing` call's
+    /// answer, or an empty turn when that call failed or wrote none.
+    pub(crate) fn out_of_iterations(
+        mut self,
+        closing: Option<ChatResponse>,
+        usage: Option<TokenUsage>,
+    ) -> ToolLoopResult {
+        self.note_provider_warnings(closing.as_ref().and_then(|call| call.warnings.as_deref()));
+        let Some(answer) = closing.filter(|call| !call.content.is_empty()) else {
+            return self.max_iterations(usage);
+        };
+        self.answered(answer.content, usage, answer.finish_reason)
+    }
+
+    /// Exit taken when the iteration budget ran out and left no answer.
+    fn max_iterations(self, usage: Option<TokenUsage>) -> ToolLoopResult {
         ToolLoopResult {
             content: String::new(),
             usage,
@@ -496,7 +512,8 @@ impl ToolLoopTally {
     }
 }
 
-/// The finish reason of a loop that spent its iteration budget.
+/// The finish reason of a loop that spent its iteration budget and left no
+/// answer.
 pub(crate) const MAX_ITERATIONS_FINISH_REASON: &str = "max_iterations";
 
 impl ToolLoopResult {
@@ -514,7 +531,7 @@ impl ToolLoopResult {
                 .any(|tool| registry.may_change_data(tool))
     }
 
-    /// `true` when the loop stopped because its iteration budget ran out.
+    /// `true` when the loop's iteration budget ran out and left no answer.
     ///
     /// Such a turn is empty but not lost to a provider: the model kept calling
     /// tools. Re-running it on another tier would spend a second budget on the

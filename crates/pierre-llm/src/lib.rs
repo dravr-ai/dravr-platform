@@ -69,6 +69,7 @@ mod tool_bridge;
 /// The platform's tool surface and tool-carrying response
 mod tool_types;
 
+pub use embacle::types::ToolCallRequest;
 pub use embacle::McpToolDefinition;
 pub use embacle::OpenAiCompatibleConfig;
 pub use embacle::{

@@ -65,8 +65,7 @@ struct ContractProvider {
     saw_tools: AtomicUsize,
     /// Every `[Tool Result for ...]` feedback message this provider was
     /// shown, in arrival order — the tool results the loop fed back for
-    /// synthesis (the API loop injects them as user messages, not tool-role
-    /// messages). Lets a test assert on WHAT the tool answered, not merely
+    /// synthesis. Lets a test assert on WHAT the tool answered, not merely
     /// that it was dispatched.
     tool_results: Mutex<Vec<String>>,
     models: Vec<String>,

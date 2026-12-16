@@ -30,6 +30,7 @@ use pierre_core::llm::is_llm_provider_fault;
 use pierre_llm::{ChatMessage, ChatProvider};
 
 use crate::chat_catalogue;
+use crate::native_history::fold_native_rounds;
 use crate::tool_execution::{run_api_tool_loop, run_headless_tool_loop, run_tool_loop};
 use crate::tool_loop_io::{HeadlessRoute, ToolLoopParams, ToolLoopResult};
 use crate::tool_loop_telemetry::{note_tool_loop_cooldown_skip, note_tool_loop_fallback};
@@ -97,6 +98,7 @@ pub(crate) async fn run_api_turn(
         return run_on_tail(params, tail, llm_messages, None).await;
     }
     let outcome = run_api_tool_loop(params, llm_messages).await;
+    fold_native_rounds(llm_messages);
     if let Err(ApiLoopError::Head { error, .. }) = &outcome {
         start_cooldown_on_quota_refusal(params.provider, error);
     }

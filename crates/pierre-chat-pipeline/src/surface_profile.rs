@@ -33,9 +33,10 @@ use crate::envelope::ReplyBlockKind;
 
 /// Tool-loop iteration budget for a messaging turn.
 ///
-/// Messaging users wait on a webhook round-trip with a channel-side delivery
-/// timeout behind it, so the loop is capped outright rather than resolved
-/// from agent/admin configuration the way an in-app turn is.
+/// Capped outright, to bound how long someone waits in a chat app, rather than
+/// resolved from agent/admin configuration the way an in-app turn is. No
+/// delivery timeout sets the number: the turn runs on its own request, outside
+/// the channel's webhook.
 const MESSAGING_MAX_TOOL_ITERATIONS: usize = 5;
 
 /// Identifier for the surface a turn originated from.

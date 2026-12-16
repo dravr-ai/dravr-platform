@@ -11,7 +11,8 @@
 //! head that bills per call (the Anthropic API), those iterations can run on a
 //! cheaper model than the reply, which is what
 //! [`ChatProvider::tool_iteration_model`] names
-//! (`PIERRE_LLM_MODEL_TOOL_ITERATION`, defaulting to Haiku on `anthropic`).
+//! (`PIERRE_LLM_MODEL_TOOL_ITERATION`). Unset, nothing here routes: every
+//! iteration runs on the turn's model.
 //!
 //! Whether an iteration is the last one is only known once it has answered,
 //! so each iteration asks the iteration model first. A response whose every
@@ -108,10 +109,16 @@ impl LoopSpend {
         (self.usage.total_tokens > 0).then(|| self.usage.clone())
     }
 
+    /// Count one more call and return its number in the turn.
+    pub(crate) const fn next_call(&mut self) -> i64 {
+        self.calls += 1;
+        self.calls
+    }
+
     /// Add one call's usage. The optional counts accumulate too: a loop that
     /// reads 40K tokens from cache across five iterations and reports none of
     /// it bills as if the prefix were fresh every time.
-    fn add(&mut self, usage: &TokenUsage) {
+    pub(crate) fn add(&mut self, usage: &TokenUsage) {
         self.usage.prompt_tokens += usage.prompt_tokens;
         self.usage.completion_tokens += usage.completion_tokens;
         self.usage.total_tokens += usage.total_tokens;
@@ -299,9 +306,9 @@ async fn head_call(
         }
     };
 
-    spend.calls += 1;
-    let call_seq = Some(spend.calls);
-    log_iteration_start(iteration, spend.calls, params, model, llm_messages.len());
+    let call_number = spend.next_call();
+    let call_seq = Some(call_number);
+    log_iteration_start(iteration, call_number, params, model, llm_messages.len());
     log_wire_shape("api_tool_loop", llm_messages);
 
     // notify: LLM call about to start. Per call so tool-loop breadth is

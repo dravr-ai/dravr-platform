@@ -204,9 +204,9 @@ pub(crate) fn card_scope(
 /// appended in order, dropping messages with unknown roles defensively.
 ///
 /// `tool_call` and `tool_result` rows are emitted as assistant/user text
-/// messages respectively — they replay the exact `Vec<ChatMessage>` shape
-/// that `run_api_tool_loop` and `run_cli_tool_loop` push into `llm_messages`
-/// mid-loop, so a follow-up turn sees the same grounded evidence the model
+/// messages respectively — the `Vec<ChatMessage>` shape a finished tool loop
+/// leaves in `llm_messages` (the API loop pairs calls with results only while
+/// it runs), so a follow-up turn sees the same grounded evidence the model
 /// just consumed last turn.
 ///
 /// Returns the messages alongside a parallel `source_ids` vector that maps

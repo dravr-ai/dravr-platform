@@ -23,10 +23,10 @@
 //!
 //! Which model answers is the environment's choice. The nightly lane runs
 //! dev's chain: `PIERRE_LLM_CHAIN` with `anthropic` serving the deployed
-//! coaching model at its head, then `copilot_sdk`, `claude_code` and
-//! `gemini` behind it, each followed by its further credentials, so a turn
-//! the head cannot serve — a spent credit, a timeout — is
-//! answered further down the chain exactly as it would be for an athlete. A
+//! coaching model at its head, then `claude_code`, `copilot_sdk` and
+//! `gemini` behind it in the order dev sets, each followed by its further
+//! credentials, so a turn the head cannot serve — a spent credit, a timeout —
+//! is answered further down the chain exactly as it would be for an athlete. A
 //! finding is therefore a statement about what the athlete would have
 //! received, whichever tier wrote it; the server log marks a turn the chain
 //! moved with `Runtime LLM fallback engaged`. A turn no tier answered

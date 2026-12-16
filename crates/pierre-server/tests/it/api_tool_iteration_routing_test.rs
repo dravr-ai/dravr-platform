@@ -8,7 +8,7 @@
 #![allow(missing_docs)]
 
 //! carnet#888: on an Anthropic head, the API tool loop asks the tool-iteration
-//! model (`PIERRE_LLM_MODEL_TOOL_ITERATION`, Haiku by default) for every
+//! model (`PIERRE_LLM_MODEL_TOOL_ITERATION`, when it is set) for every
 //! iteration, and the turn's own model for the reply the athlete reads. These
 //! tests drive a scripted Anthropic-shaped tier through `run_tool_loop` and
 //! read which model each call asked for:
@@ -48,7 +48,7 @@ use pierre_core::models::TenantId;
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_llm::call_record::{LlmCallRecord, LlmCallRecorder};
 use pierre_llm::config::LlmProviderType;
-use pierre_llm::stage::{StageModels, ANTHROPIC_TOOL_ITERATION_MODEL, TOOL_ITERATION_ENV};
+use pierre_llm::stage::{StageModels, TOOL_ITERATION_ENV};
 use pierre_llm::{
     ChatMessage, ChatProvider, EmbacleProvider, FunctionDeclaration, QuotaCooldowns, Tool,
 };
@@ -73,8 +73,8 @@ const WRITE_TOOL: &str = "save_training_plan";
 /// The turn's own model: the one that writes the reply.
 const DRAFT_MODEL: &str = "claude-sonnet-5-5";
 
-/// The iteration model, as the Anthropic head resolves it by default.
-const ITERATION_MODEL: &str = ANTHROPIC_TOOL_ITERATION_MODEL;
+/// The model the routed tests set for the iterations.
+const ITERATION_MODEL: &str = "claude-haiku-5-5";
 
 /// One scripted reply.
 #[derive(Clone, Copy)]
@@ -254,12 +254,19 @@ impl LlmCallRecorder for Rows {
     }
 }
 
-/// `tier` as an Anthropic head whose stages resolve with no variable set.
+/// An Anthropic head's stage models with the tool-iteration variable set to
+/// `value`, or with no variable set.
+fn iteration_stages(value: Option<&str>) -> StageModels {
+    StageModels::resolve(Some(LlmProviderType::Anthropic), |key| {
+        (key == TOOL_ITERATION_ENV)
+            .then(|| value.map(str::to_owned))
+            .flatten()
+    })
+}
+
+/// `tier` as an Anthropic head whose iterations run on [`ITERATION_MODEL`].
 fn routed(tier: &Arc<ScriptedApi>) -> EmbacleProvider {
-    unrouted(tier).with_stage_models(StageModels::resolve(
-        Some(LlmProviderType::Anthropic),
-        |_| None,
-    ))
+    unrouted(tier).with_stage_models(iteration_stages(Some(ITERATION_MODEL)))
 }
 
 /// `tier` as an Anthropic head with every call on the turn's model.
@@ -540,20 +547,24 @@ async fn a_turn_on_the_iteration_model_asks_once_per_iteration() {
     assert_eq!(turn.result.content, "Oui.");
 }
 
-/// (f) A provider with no iteration model — one set to `inherit`, or one not
-/// built by `ChatProvider::from_chain` — runs every call on the turn's model.
+/// (f) A provider with no iteration model — the variable unset, or set to
+/// `inherit`, or a provider not built by `ChatProvider::from_chain` — runs
+/// every call on the turn's model.
 #[tokio::test]
 async fn a_provider_with_no_iteration_model_routes_nothing() {
-    let inherit = StageModels::resolve(Some(LlmProviderType::Anthropic), |key| {
-        (key == TOOL_ITERATION_ENV).then(|| "inherit".to_owned())
-    });
+    let unset = ScriptedApi::new(&[(DRAFT_MODEL, &[Step::CallsTool, Step::Answers("Oui.")])]);
     let inherited = ScriptedApi::new(&[(DRAFT_MODEL, &[Step::CallsTool, Step::Answers("Oui.")])]);
     let bare = ScriptedApi::new(&[(DRAFT_MODEL, &[Step::CallsTool, Step::Answers("Oui.")])]);
     for (label, tier, provider) in [
         (
+            "unset",
+            &unset,
+            unrouted(&unset).with_stage_models(iteration_stages(None)),
+        ),
+        (
             "inherit",
             &inherited,
-            unrouted(&inherited).with_stage_models(inherit),
+            unrouted(&inherited).with_stage_models(iteration_stages(Some("inherit"))),
         ),
         ("unrouted", &bare, unrouted(&bare)),
     ] {
@@ -665,10 +676,7 @@ async fn a_chains_tail_serves_on_the_turns_model() {
             QuotaCooldowns::default(),
         )
         .unwrap()
-        .with_stage_models(StageModels::resolve(
-            Some(LlmProviderType::Anthropic),
-            |_| None,
-        )),
+        .with_stage_models(iteration_stages(Some(ITERATION_MODEL))),
     );
 
     let turn = run_turn(&chain, DRAFT_MODEL, 4).await;

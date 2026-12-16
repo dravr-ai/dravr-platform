@@ -35,7 +35,7 @@ use crate::reply_budget::REPLY_BUDGET_KEY;
 /// first; every other tool, and any shape the projection does not recognise,
 /// serializes unchanged.
 ///
-/// The API tool loop injects the result as a `[Tool Result for X]: {json}` user
+/// The API tool loop injects the result as a `[Tool Result for X]: {json}`
 /// message AND hands it to the recorder that persists the round — which the next
 /// turn replays as history. So one unreduced payload is re-paid for the rest of
 /// the conversation, which is why the projection belongs at the serialization

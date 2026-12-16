@@ -9,8 +9,9 @@
 //! Runs the `dravr_colleur` heuristic pipeline over the assistant reply to
 //! detect unsupported claims, persists verdicts for the admin dashboard,
 //! and reacts per the agent's `VerificationConfig` (parsed from YAML
-//! frontmatter on the agent's system prompt). Pure-Rust in Phase A, no
-//! measurable latency.
+//! frontmatter on the agent's system prompt). Claims the heuristic layers
+//! do not settle go to the LLM claim judge, one call per claim, while the
+//! harness config's `runtime_judge` is on.
 //!
 //! Gated behind `#[cfg(feature = "tools-verification")]` because the
 //! evidence corpus and `dravr_colleur` dependency are not built in every

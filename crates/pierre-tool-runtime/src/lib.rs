@@ -200,6 +200,9 @@ pub mod turn_tools;
 /// Request construction and the provider call for the text-simulation CLI tool loop
 #[cfg(feature = "client-chat")]
 pub mod cli_loop;
+/// The answer a turn writes after its tool budget ran out.
+#[cfg(feature = "client-chat")]
+mod closing_answer;
 /// Tool execution strategies for multi-turn LLM chat (API, headless, CLI modes).
 ///
 /// Three strategies share the same MCP executor infrastructure:
@@ -217,6 +220,9 @@ mod head_stream;
 /// loopback's signals drained
 #[cfg(feature = "client-chat")]
 mod headless_finalize;
+/// The calls a native tool round leaves in the conversation while the API loop runs
+#[cfg(feature = "client-chat")]
+mod native_history;
 #[cfg(feature = "client-chat")]
 mod prompt_projection;
 #[cfg(feature = "client-chat")]

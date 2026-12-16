@@ -23,7 +23,8 @@
 //! turn they re-run the turn on the chain's tail instead
 //! (`tool_loop_fallback`), routed again by the tail head's own capabilities. A
 //! head inside a quota cooldown is not asked at all: the turn goes straight to
-//! the tail.
+//! the tail. A turn that spends its tool budget ends on one more call, with no
+//! tool callable (`closing_answer`); that one goes through the whole chain.
 
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -34,11 +35,13 @@ use pierre_core::usage_log::{self, LimitHit};
 use tracing::info;
 
 use crate::cli_loop::cli_loop_call;
+use crate::closing_answer::closing_answer;
 use crate::envelope_notices::{envelope_in_responses, merge_notice_days};
 use crate::function_dispatch::{execute_function_calls, ExecutedFunctionCalls};
 use crate::guardian::TurnKey;
 use crate::headless_finalize::settle_turn_signals;
 use crate::headless_stream;
+use crate::native_history::{assistant_round_message, round_calls};
 use crate::protocol::UniversalResponse;
 use crate::tool_iteration::{iteration_response, LoopSpend};
 use crate::tool_loop_fallback::{run_api_turn, run_headless_turn, ApiLoopError};
@@ -55,7 +58,7 @@ use pierre_core::errors::AppError;
 use pierre_llm::call_record::{emit_call_record_with_text, CallRecordInputs};
 use pierre_llm::{
     ChatMessage, ChatRequest, ChatResponse, FunctionCall, FunctionResponse, HeadlessToolResponse,
-    MessageRole,
+    MessageRole, ToolCallRequest,
 };
 
 // ============================================================================
@@ -69,11 +72,12 @@ use pierre_llm::{
 /// MCP → iterate. An iteration that picks a tool may run on a cheaper model
 /// than the reply (`tool_iteration`); a call on the turn's own model streams
 /// its prose to the turn's sink where the loop streams text (`head_stream`).
-/// Every call goes to the chain's head alone, outside the chain's own
-/// fallback: a head fault comes back as [`ApiLoopError::Head`] for
+/// Every iteration's call goes to the chain's head alone, outside the chain's
+/// own fallback: a head fault comes back as [`ApiLoopError::Head`] for
 /// [`run_api_turn`] to re-run on the tail, routed by the tail's capabilities,
 /// instead of embacle handing this tool-carrying request to a tier that cannot
-/// honour it.
+/// honour it. The closing call after a spent budget can call no tool, so it
+/// alone goes through the whole chain (`closing_answer`).
 ///
 /// # Errors
 ///
@@ -182,25 +186,30 @@ pub(crate) async fn run_api_tool_loop(
                     return Ok(tally.provider_auth_required(Some(spend.usage), provider));
                 }
 
-                // Add assistant's text to messages if present (strip synthetic
-                // function syntax), carrying the provider's replay blocks: a
-                // tool search the provider ran this call keeps the tools it
-                // found loaded only while its blocks ride the next requests.
+                // Add the assistant's round to the messages, even one with no
+                // text: its calls, so the model sees what it asked for, its
+                // text (synthetic function syntax stripped), and the provider's
+                // replay blocks: a tool search the provider ran this call keeps
+                // the tools it found loaded only while its blocks ride the next
+                // requests. The calls are cloned: the message owns them, and
+                // the results below name their ids.
                 let assistant_round_text = response
                     .content
                     .as_deref()
                     .map_or_else(String::new, |text| {
                         strip_synthetic_function_calls(text).into_owned()
                     });
-                if let Some(message) =
-                    assistant_round_message(&assistant_round_text, response.replay_blocks)
-                {
-                    llm_messages.push(message);
-                }
+                let calls = round_calls(iteration, function_calls);
+                llm_messages.push(assistant_round_message(
+                    &assistant_round_text,
+                    calls.clone(),
+                    response.replay_blocks,
+                ));
 
-                // Add function responses as user messages, capturing activity list if present
+                // Answer each call with its result, capturing activity list if present
                 let round_responses = add_function_responses_to_messages(
                     llm_messages,
+                    &calls,
                     &function_responses,
                     &refused_on_state,
                 );
@@ -297,8 +306,10 @@ pub(crate) async fn run_api_tool_loop(
                         }
                         cleaned
                     });
+            // The call is in the round's text, so its result needs no pair.
             let round_responses = add_function_responses_to_messages(
                 llm_messages,
+                &[],
                 &function_responses,
                 &refused_on_state,
             );
@@ -325,9 +336,13 @@ pub(crate) async fn run_api_tool_loop(
         return Ok(tally.answered(content, Some(spend.usage), response.finish_reason));
     }
 
-    // Max iterations reached
+    // Max iterations reached: the last round's results still deserve an answer
     log_iteration_cap(params, params.max_iterations);
-    Ok(tally.max_iterations(spend.reported()))
+    let closing = closing_answer(params, llm_messages, spend.next_call()).await;
+    if let Some(usage) = closing.as_ref().and_then(|call| call.usage.as_ref()) {
+        spend.add(usage);
+    }
+    Ok(tally.out_of_iterations(closing, spend.reported()))
 }
 
 // ============================================================================
@@ -373,7 +388,8 @@ fn refresh_catalog(
 /// 1. Inject tool catalog into system prompt (via embacle)
 /// 2. Call `complete()` → parse `<tool_call>` blocks (via embacle)
 /// 3. If tool calls found: execute via MCP, format results (via embacle), iterate
-/// 4. Repeat until text response or max iterations
+/// 4. Repeat until text response or max iterations, then ask once for the
+///    answer with no tool callable
 ///
 /// `first_reply` is a reply its caller already asked for and recorded as call
 /// 1 — a Copilot headless turn that wrote `<tool_call>` blocks instead of
@@ -576,7 +592,10 @@ pub async fn run_cli_tool_loop(
 
     // Max iterations reached without a final text response
     log_iteration_cap(params, max_iterations);
-    Ok(tally.max_iterations(None))
+    let call_seq = i64::try_from(max_iterations).unwrap_or(i64::MAX) + 1 + sequence_base;
+    let closing = closing_answer(params, llm_messages, call_seq).await;
+    let usage = closing.as_ref().and_then(|call| call.usage.clone());
+    Ok(tally.out_of_iterations(closing, usage))
 }
 
 /// The text loop's round as its rows keep it (carnet#2041): `formatted`,
@@ -798,27 +817,18 @@ fn log_iteration_cap(params: &ToolLoopParams<'_>, max_iterations: usize) {
     });
 }
 
-/// The assistant message a tool round leaves in the conversation: its text and
-/// the provider's replay blocks. `None` when it has neither, since an empty
-/// assistant turn is dropped on the wire anyway.
-fn assistant_round_message(
-    text: &str,
-    replay_blocks: Option<Vec<serde_json::Value>>,
-) -> Option<ChatMessage> {
-    let replay_blocks = replay_blocks.unwrap_or_default();
-    if text.is_empty() && replay_blocks.is_empty() {
-        return None;
-    }
-    Some(ChatMessage::assistant(text).with_replay_blocks(replay_blocks))
-}
-
-/// Add function responses as user messages for the next LLM iteration.
+/// Add function responses as messages for the next LLM iteration.
+///
+/// The response at the place of one of `calls` answers it, as a tool message.
+/// One with no call there goes as a user message: a round that wrote its calls
+/// as text has none to pair.
 ///
 /// Returns the captured `get_activities` list (to prepend to the final
 /// response) and the joined tool-result text for persistence: the blocks of
 /// the responses at the places `refused_on_state` names apart from the rest.
 pub fn add_function_responses_to_messages(
     llm_messages: &mut Vec<ChatMessage>,
+    calls: &[ToolCallRequest],
     function_responses: &[FunctionResponse],
     refused_on_state: &BTreeSet<usize>,
 ) -> AddedFunctionResponses {
@@ -854,7 +864,10 @@ pub fn add_function_responses_to_messages(
         } else {
             combined_blocks.push(message.clone());
         }
-        llm_messages.push(ChatMessage::user(message));
+        llm_messages.push(match calls.get(at) {
+            Some(call) => ChatMessage::tool(name, &call.id, message),
+            None => ChatMessage::user(message),
+        });
     }
 
     AddedFunctionResponses {
@@ -1135,27 +1148,6 @@ mod tests {
             headless_tools_asked(&reply("Tu as roulé 0 km.", Vec::new())),
             Vec::<String>::new(),
             "a reply with no tool_call block names no tool"
-        );
-    }
-
-    /// A round whose call ran a tool search keeps the search on the assistant
-    /// message even with no text, so the next call does not search again and
-    /// is not billed the prompt twice (carnet#1633).
-    #[test]
-    fn a_round_keeps_its_replay_blocks_even_without_text() {
-        let search = serde_json::json!({"type": "server_tool_use", "id": "srvtoolu_1"});
-        let message = assistant_round_message("", Some(vec![search.clone()]))
-            .expect("a round that searched leaves its search in the conversation");
-        assert_eq!(message.replay_blocks, Some(vec![search]));
-        assert_eq!(message.content, "");
-
-        let with_text = assistant_round_message("Looking up templates.", None)
-            .expect("text alone is kept as before");
-        assert!(with_text.replay_blocks.is_none());
-
-        assert!(
-            assistant_round_message("", Some(Vec::new())).is_none(),
-            "nothing to say and nothing to replay leaves no assistant turn"
         );
     }
 }
