@@ -184,6 +184,41 @@ describe('the bridge speaks 2026-07-28 to Dravr', () => {
     }
   });
 
+  test('a listing that fails after the proactive one landed serves the tools it cached', async () => {
+    dravr = await startDravr();
+    const wired = await wiredBridge(dravr, { token: jwtFor('user-1') });
+    try {
+      await wired.bridge.attemptConnection();
+      const client = wired.bridge.pierreClient;
+      const listTools = client.listTools.bind(client);
+      client.listTools = async () => {
+        wired.bridge.adoptTools(await listTools());
+        throw new TypeError('fetch failed');
+      };
+
+      const listing = await wired.handler('tools/list')({ method: 'tools/list', params: {} });
+      expect(listing.tools.map((t) => t.name)).toEqual(['get_athlete', 'get_activities']);
+    } finally {
+      await wired.cleanup();
+    }
+  });
+
+  test('a listing that fails with nothing cached leaves the connect tool', async () => {
+    dravr = await startDravr();
+    const wired = await wiredBridge(dravr, { token: jwtFor('user-1') });
+    try {
+      await wired.bridge.attemptConnection();
+      wired.bridge.pierreClient.listTools = async () => {
+        throw new TypeError('fetch failed');
+      };
+
+      const listing = await wired.handler('tools/list')({ method: 'tools/list', params: {} });
+      expect(listing.tools.map((t) => t.name)).toEqual(['connect_to_dravr']);
+    } finally {
+      await wired.cleanup();
+    }
+  });
+
   test('a call the server answers with a task handle comes back to the host as the tool result', async () => {
     dravr = await startDravr();
     const wired = await wiredBridge(dravr, { token: jwtFor('user-1') });

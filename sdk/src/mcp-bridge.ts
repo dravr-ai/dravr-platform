@@ -151,15 +151,20 @@ export class PierreMcpClient {
     timeoutMs: number,
     operation: string,
   ): Promise<T | null> {
-    return Promise.race([
-      promise,
-      new Promise<null>((resolve) =>
-        setTimeout(() => {
-          this.log(`Operation '${operation}' timed out after ${timeoutMs}ms`);
-          resolve(null);
-        }, timeoutMs),
-      ),
-    ]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => {
+            this.log(`Operation '${operation}' timed out after ${timeoutMs}ms`);
+            resolve(null);
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async start(): Promise<void> {
@@ -911,6 +916,13 @@ export class PierreMcpClient {
           };
         } catch (error: any) {
           this.log(`Error getting tools list: ${error.message || error}`);
+
+          // The proactive connection lists the tools too, and may have done so while
+          // this request was failing.
+          if (this.cachedTools) {
+            this.log(`Using cached tools (${this.cachedTools.tools.length} tools)`);
+            return this.hostToolsList();
+          }
           this.log("Providing connect tool only");
 
           return {

@@ -554,3 +554,55 @@ describe('Tasks: a call answered with a handle is polled to its result', () => {
     expect(methods).toEqual(['tasks/cancel']);
   });
 });
+
+describe('a connection that drops before the reply', () => {
+  let endpoint;
+  afterEach(async () => {
+    if (endpoint) {
+      await endpoint.close();
+    }
+  });
+
+  /** A handler that drops the first `times` requests, then answers as `pierreLike` does. */
+  function dropping(times) {
+    const answer = pierreLike();
+    let dropped = 0;
+    return (rpc) => {
+      dropped += 1;
+      return dropped <= times ? { drop: true } : answer(rpc);
+    };
+  }
+
+  test('a listing is asked for again, and the log says why', async () => {
+    endpoint = await startEndpoint(dropping(1));
+    const lines = [];
+    const client = makeClient(endpoint.url, { log: (line) => lines.push(line) });
+
+    const listing = await client.listTools();
+
+    expect(listing.tools.map((tool) => tool.name)).toEqual(['hello']);
+    expect(endpoint.seen.map((request) => request.rpc.method)).toEqual(['tools/list', 'tools/list']);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^tools\/list got no reply \(fetch failed: \w+\) - sending it again$/);
+  });
+
+  test('a second drop is the answer', async () => {
+    endpoint = await startEndpoint(dropping(2));
+    await expect(makeClient(endpoint.url).discover()).rejects.toThrow('fetch failed');
+    expect(endpoint.seen).toHaveLength(2);
+  });
+
+  test('a tool call is never sent twice: the first may have run', async () => {
+    endpoint = await startEndpoint(dropping(1));
+    await expect(
+      makeClient(endpoint.url).callTool({ name: 'hello', arguments: { who: 'you' } }),
+    ).rejects.toThrow('fetch failed');
+    expect(endpoint.seen).toHaveLength(1);
+  });
+
+  test('a refusal is an answer, not a drop', async () => {
+    endpoint = await startEndpoint(() => ({ status: 401, json: {} }));
+    await expect(makeClient(endpoint.url).listTools()).rejects.toBeInstanceOf(McpHttpError);
+    expect(endpoint.seen).toHaveLength(1);
+  });
+});

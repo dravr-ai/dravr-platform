@@ -33,6 +33,7 @@ const complete = (id, result) => ({
  * - `{ sse: [message, ...] }` — an event stream carrying those messages
  * - `{ hold: true }` — never answered, so a caller's timeout or abort is what
  *   ends the request
+ * - `{ drop: true }` — the connection closes with no reply, as a network failure does
  *
  * The resolved handle carries `seen` (every request, with headers), `url` (the
  * `/mcp` endpoint), `origin` (the server root, for a bridge that appends its
@@ -53,6 +54,10 @@ function startEndpoint(handle) {
         const reply = handle(rpc, req) || {};
         if (reply.hold) {
           held.push(res);
+          return;
+        }
+        if (reply.drop) {
+          req.socket.destroy();
           return;
         }
         if (reply.sse) {

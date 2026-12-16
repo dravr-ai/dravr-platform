@@ -39,6 +39,12 @@ const DEFAULT_TASK_POLL_INTERVAL_MS = 2000;
  */
 const MAX_INPUT_REQUIRED_RETRIES = 3;
 
+/**
+ * Methods sent again once when no reply arrives. They only read, so a server that did
+ * receive the first request is asked the same question twice and nothing else happens.
+ */
+const RESENT_WHEN_DROPPED: ReadonlySet<string> = new Set(["server/discover", "tools/list"]);
+
 /** Methods whose `Mcp-Name` header mirrors a parameter, per the Streamable HTTP binding. */
 const NAME_HEADER_SOURCE: Record<string, string> = {
   "tools/call": "name",
@@ -269,6 +275,22 @@ function abortError(signal: AbortSignal): Error {
   return error;
 }
 
+/**
+ * Why the connection failed before the reply was in hand, or `undefined` for any other
+ * error. `fetch` reports every network failure as a `TypeError` that says only "fetch
+ * failed" or "terminated" and keeps the reason in `cause`.
+ */
+function droppedConnection(error: unknown): string | undefined {
+  const failure = error as
+    | { name?: string; message?: string; cause?: { code?: string; message?: string } }
+    | undefined;
+  if (failure?.name !== "TypeError" || !failure.cause) {
+    return undefined;
+  }
+  const { message, cause } = failure;
+  return `${message}: ${cause.code ?? cause.message ?? String(cause)}`;
+}
+
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -488,7 +510,7 @@ export class McpHttpClient {
     params?: Record<string, unknown>,
     options: RequestOptions = {},
   ): Promise<Record<string, unknown>> {
-    const raw = await this.send(method, params, options);
+    const raw = await this.sendAgainIfDropped(method, params, options);
     const resultType = raw.resultType;
     if (resultType !== undefined && resultType !== "complete") {
       throw new McpProtocolError(
@@ -578,6 +600,24 @@ export class McpHttpClient {
       this.log(
         `Could not cancel task ${taskId}: ${error instanceof Error ? error.message : String(error)}`,
       );
+    }
+  }
+
+  /** `send`, with a second attempt when the connection dropped on a method that only reads. */
+  private async sendAgainIfDropped(
+    method: string,
+    params: Record<string, unknown> | undefined,
+    options: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    try {
+      return await this.send(method, params, options);
+    } catch (error) {
+      const reason = droppedConnection(error);
+      if (reason === undefined || this.closed || !RESENT_WHEN_DROPPED.has(method)) {
+        throw error;
+      }
+      this.log(`${method} got no reply (${reason}) - sending it again`);
+      return this.send(method, params, options);
     }
   }
 

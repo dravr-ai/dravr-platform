@@ -32,8 +32,10 @@ set -uo pipefail
 
 # An unauthenticated caller legitimately sees only connect_to_dravr, so a
 # result of 1 tool means the credential was rejected — the exact shape the
-# PostgreSQL API-key bug produced. Anything well below the real catalogue
-# (~94 tools) means auth silently degraded rather than failed loudly.
+# PostgreSQL API-key bug produced — unless the SDK logged that the connection
+# dropped or timed out, when it falls back to the same single tool. Anything well below the
+# real catalogue (~94 tools) means auth silently degraded rather than failed
+# loudly.
 MIN_TOOLS="${MCP_SMOKE_MIN_TOOLS:-50}"
 
 SDK_CLI="${SDK_CLI:-sdk/dist/cli.js}"
@@ -58,9 +60,43 @@ printf '%s\n%s\n%s\n' \
 
 python3 - "$OUT" "$ERR" "$MIN_TOOLS" <<'PY'
 import json
+import re
 import sys
 
 out_path, err_path, min_tools = sys.argv[1], sys.argv[2], int(sys.argv[3])
+stderr_lines = open(err_path).readlines()
+
+
+def fallback_reason():
+    """The SDK's last logged reason for offering its connect tool alone: the listing's
+    own failure, or the connection's when it never got as far as listing. Empty when
+    the server judged the credential: it refused the session, or its own listing was
+    what the host got, whatever else failed."""
+    bridge_lines = [line.strip() for line in stderr_lines if "[Dravr Bridge] " in line]
+    judged = re.compile(
+        r"\[Dravr Bridge\] (Received \d+ tools from Dravr|Using cached tools|Stored session rejected)"
+    )
+    if any(judged.search(line) for line in bridge_lines):
+        return ""
+    for markers in (
+        ("Error getting tools list: ",),
+        ("Proactive connection failed: ", "Proactive connection timed out after "),
+    ):
+        reasons = [
+            line for line in bridge_lines if any(f"[Dravr Bridge] {m}" in line for m in markers)
+        ]
+        if reasons:
+            return reasons[-1]
+    return ""
+
+
+# A dropped connection reads "fetch failed" or "terminated", and one the server never
+# answered reads "timed out after"; neither says anything about the credential.
+reason = fallback_reason()
+dropped = (
+    reason.endswith((": fetch failed", ": terminated"))
+    or "Proactive connection timed out after " in reason
+)
 responses = {}
 for line in open(out_path):
     line = line.strip()
@@ -95,10 +131,15 @@ else:
     print(f"  tools/list : {len(tools)} tools")
     if len(tools) < min_tools:
         names = ", ".join(t.get("name", "?") for t in tools[:5])
-        failures.append(
-            f"tools/list returned {len(tools)} tools (expected >= {min_tools}): [{names}]. "
-            "One tool means the credential was rejected and only the public "
+        cause = (
+            "The connection to the server dropped or timed out before the SDK had the tools, so "
+            f"the credential was not judged: {reason}"
+            if dropped and len(tools) == 1
+            else "One tool means the credential was rejected and only the public "
             "discovery tool is visible — check the API key, not the tool registry."
+        )
+        failures.append(
+            f"tools/list returned {len(tools)} tools (expected >= {min_tools}): [{names}]. {cause}"
         )
 
 called = responses.get(3)
@@ -121,9 +162,10 @@ if failures:
     print("     (returns the SPA shell with a 200 — run scripts/ci/nginx-routing-check.sh)")
     print("  2. the smoke credential expired or was revoked (rotate DEV_MCP_SMOKE_KEY)")
     print("  3. an auth regression that rejects valid credentials")
+    print("  4. the connection dropped or timed out on the way (the SDK log below says so)")
     print("")
     print("SDK stderr tail:")
-    print("".join(open(err_path).readlines()[-15:]))
+    print("".join(stderr_lines[-15:]))
     raise SystemExit(1)
 
 print("")
