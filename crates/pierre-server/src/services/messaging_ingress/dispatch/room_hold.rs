@@ -44,7 +44,7 @@ use super::super::agui::MessagingAgUiWiring;
 use super::super::room_echo::{settle_free_text, FreeTextSettlement, PrivateAnswer};
 use super::super::PendingDispatch;
 use super::send_plain_reply;
-use crate::services::ask_privately::{push_in_app, sent_privately, ChatReach};
+use crate::services::ask_privately::{push_in_app, sent_privately, ChatReach, PrivateReply};
 use crate::services::post_delivery::PostAthlete;
 use crate::tools::runtime_adapter::into_runtime;
 
@@ -86,7 +86,7 @@ pub(super) async fn held_from_the_room(
             user_id: dispatch.auth_result.user_id,
             tenant_id: dispatch.user_tenant_id,
         };
-        push_in_app(&dispatch.resources, asker, envelope).await;
+        push_in_app(&dispatch.resources, asker, &PrivateReply::of(envelope)).await;
     }
     let line = settle_free_text(FreeTextSettlement {
         resources: &dispatch.resources,
@@ -142,7 +142,8 @@ async fn answered_privately(dispatch: &PendingDispatch, envelope: &TurnEnvelope)
         &dispatch.adapter,
         Some(dispatch.session.session_id.as_str()),
     );
-    if sent_privately(&dispatch.resources, asker, envelope, &chat, sender).await {
+    let reply = PrivateReply::of(envelope);
+    if sent_privately(&dispatch.resources, asker, &reply, &chat, sender).await {
         PrivateAnswer::Delivered
     } else {
         PrivateAnswer::InTheApp

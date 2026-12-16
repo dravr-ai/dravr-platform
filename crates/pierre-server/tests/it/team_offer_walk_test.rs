@@ -28,8 +28,8 @@ use pierre_chat_pipeline::stages::deterministic_reply::{
 };
 use pierre_chat_pipeline::stages::onboarding::{self, GuidedResolution};
 use pierre_chat_pipeline::{
-    ChatPipelineContext, InputSource, QuotaState, ReplyBlock, SurfaceId, SurfaceProfile,
-    SurfaceRequest, TurnAction, TurnInput, TurnOrigin,
+    ChatPipelineContext, InputSource, PipelineHooks, QuotaState, ReplyBlock, SurfaceId,
+    SurfaceProfile, SurfaceRequest, TurnAction, TurnInput, TurnOrigin,
 };
 use pierre_contremaitre::messaging_strings::{
     KEY_AGENTS_TEAM_OFFER_ADD, KEY_AGENTS_TEAM_OFFER_ADDED, KEY_AGENTS_TEAM_OFFER_DISMISSED,
@@ -266,6 +266,7 @@ impl Fixture {
             DeterministicReplyInputs {
                 ctx: &self.ctx,
                 input: &input,
+                hooks: &PipelineHooks::none(),
                 profile: &profile,
                 active_model: "mock-model".to_owned(),
                 user_message,

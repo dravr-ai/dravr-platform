@@ -7,7 +7,9 @@
 //! Where a private answer goes (carnet#2048).
 //!
 //! The question's marker carries its reach ([`PrivateReach`]), so the run
-//! that stored the reply delivers it, on whichever instance it ran:
+//! that ends the turn delivers it, on whichever instance it ran: the one that
+//! stored the reply, or, when that one was cut first, the one that settles its
+//! row ([`StoredAnswer`], carnet#2141):
 //!
 //! - **In the app** the reply lands unread in Home or the lane, and the asker
 //!   is pushed that their agent wrote: the agent's name, never the words, so
@@ -33,11 +35,13 @@ use std::sync::Arc;
 use dravr_canot::channel::MessagingChannel;
 use dravr_canot::turn::ConversationTurnId as CanotTurnId;
 use pierre_chat_pipeline::stages::persistence::{answers_question, asked_privately};
-use pierre_chat_pipeline::{ServedTurn, TurnEnvelope};
+use pierre_chat_pipeline::{AssistantTurn, ServedTurn, SurfaceProfile, TurnEnvelope};
 use pierre_contremaitre::messaging_strings::KEY_PRIVATELY_APP_FALLBACK;
 use pierre_core::errors::AppResult;
 use pierre_core::models::messaging::{ChannelType, MessageContent, OutgoingMessage};
-use pierre_core::models::{PrivateReach, TenantId};
+use pierre_core::models::{
+    ConversationRecord, ConversationTurnId, MessageRecord, PrivateReach, TenantId,
+};
 use pierre_database::repositories::ReadableReads;
 use pierre_providers::ai_scope;
 use pierre_services::transcript_reading::{screen_reads, TranscriptRoom};
@@ -55,11 +59,40 @@ use crate::services::messaging_ingress::surface::messaging_render_profile;
 use crate::services::platform_post::PostedReply;
 use crate::services::post_delivery::{push_landed_post, LandedPush, PostAthlete};
 
+/// A stored reply, as its private delivery reads it.
+pub(crate) struct PrivateReply<'turn> {
+    /// The turn it answers, which every send correlates on.
+    turn_id: ConversationTurnId,
+    /// The stored row and its blocks.
+    assistant: &'turn AssistantTurn,
+    /// The conversation the row is stored in.
+    conversation: &'turn ConversationRecord,
+    /// The locale the platform's own lines beside the reply are worded in.
+    locale: &'turn str,
+    /// The title of the agent the reply speaks as; `None` when the platform
+    /// wrote it.
+    answered_by: Option<&'turn str>,
+}
+
+impl<'turn> PrivateReply<'turn> {
+    /// The reply the turn that just ended stored.
+    pub(crate) fn of(envelope: &'turn TurnEnvelope) -> Self {
+        Self {
+            turn_id: envelope.turn_id,
+            assistant: &envelope.assistant,
+            conversation: &envelope.conversation,
+            locale: &envelope.locale,
+            answered_by: envelope.answered_by.as_deref(),
+        }
+    }
+}
+
 /// Deliver the reply `served` stored for `user_id` when it answers a private question.
 ///
 /// `tenant_id` is the asker's. Any other turn delivers nothing here, nor does
 /// a private turn that stored no reply naming its question: a stopped or
-/// withheld one.
+/// withheld one. Called by the one run that took the turn's row off file, so
+/// an answer is sent at most once.
 pub(crate) async fn deliver_private_answer(
     resources: &ServerContext,
     user_id: Uuid,
@@ -78,9 +111,81 @@ pub(crate) async fn deliver_private_answer(
         return;
     }
     let asker = PostAthlete { user_id, tenant_id };
-    match ChatReach::of(&private_ask.reach) {
-        Some(chat) => deliver_in_chat(resources, asker, envelope, &chat).await,
-        None => push_in_app(resources, asker, envelope).await,
+    deliver(
+        resources,
+        asker,
+        &private_ask.reach,
+        &PrivateReply::of(envelope),
+    )
+    .await;
+}
+
+/// Deliver `reply` to `asker` where `reach` says they asked from.
+async fn deliver(
+    resources: &ServerContext,
+    asker: PostAthlete,
+    reach: &PrivateReach,
+    reply: &PrivateReply<'_>,
+) {
+    match ChatReach::of(reach) {
+        Some(chat) => deliver_in_chat(resources, asker, reply, &chat).await,
+        None => push_in_app(resources, asker, reply).await,
+    }
+}
+
+/// The answer to a private question that a cut run stored and never
+/// delivered, read back from its rows (carnet#2141).
+pub(crate) struct StoredAnswer {
+    reach: PrivateReach,
+    turn_id: ConversationTurnId,
+    assistant: AssistantTurn,
+    conversation: ConversationRecord,
+    locale: String,
+    answered_by: Option<String>,
+}
+
+impl StoredAnswer {
+    /// The reply `message` stored by turn `turn_id` in `conversation`, when
+    /// it answers `question` and `question` was asked privately; `None` for
+    /// every other reply, as [`deliver_private_answer`] delivers none.
+    ///
+    /// Laid out under `profile`, the turn's own, the platform's lines in
+    /// `locale`; `answered_by` is the title of the agent the row names.
+    pub(crate) fn of(
+        (profile, locale): (&SurfaceProfile, String),
+        turn_id: ConversationTurnId,
+        conversation: &ConversationRecord,
+        (question, message): (&MessageRecord, MessageRecord),
+        answered_by: Option<String>,
+    ) -> Option<Self> {
+        let reach = asked_privately(question)?.reach;
+        answers_question(&message, &question.id).then(|| Self {
+            reach,
+            turn_id,
+            assistant: AssistantTurn::from_stored(&profile.render, message),
+            conversation: conversation.clone(),
+            locale,
+            answered_by,
+        })
+    }
+
+    /// Deliver it to its asker `user_id` of `tenant_id`, as the run that
+    /// stored it would have.
+    pub(crate) async fn deliver(
+        &self,
+        resources: &ServerContext,
+        user_id: Uuid,
+        tenant_id: TenantId,
+    ) {
+        let reply = PrivateReply {
+            turn_id: self.turn_id,
+            assistant: &self.assistant,
+            conversation: &self.conversation,
+            locale: &self.locale,
+            answered_by: self.answered_by.as_deref(),
+        };
+        let asker = PostAthlete { user_id, tenant_id };
+        deliver(resources, asker, &self.reach, &reply).await;
     }
 }
 
@@ -134,12 +239,12 @@ impl<'reach> ChatReach<'reach> {
 
     /// `content` addressed to the room, as a private reply takes its
     /// message: the channel re-addresses it to the asker.
-    fn message(&self, content: MessageContent, envelope: &TurnEnvelope) -> OutgoingMessage {
+    fn message(&self, content: MessageContent, reply: &PrivateReply<'_>) -> OutgoingMessage {
         OutgoingMessage {
             channel_type: self.channel_type,
             recipient_id: self.room_chat_id.to_owned(),
             content,
-            turn_id: CanotTurnId(envelope.turn_id.0),
+            turn_id: CanotTurnId(reply.turn_id.0),
             reply_to: None,
             thread_id: self.thread_id.map(str::to_owned),
         }
@@ -151,7 +256,7 @@ impl<'reach> ChatReach<'reach> {
 async fn deliver_in_chat(
     resources: &ServerContext,
     asker: PostAthlete,
-    envelope: &TurnEnvelope,
+    reply: &PrivateReply<'_>,
     chat: &ChatReach<'_>,
 ) {
     let resolver = config_adapter_resolver(
@@ -168,7 +273,7 @@ async fn deliver_in_chat(
             sent_privately(
                 resources,
                 asker.user_id,
-                envelope,
+                reply,
                 chat,
                 (adapter, session_id.as_deref()),
             )
@@ -183,37 +288,37 @@ async fn deliver_in_chat(
         );
         return;
     }
-    push_in_app(resources, asker, envelope).await;
+    push_in_app(resources, asker, reply).await;
     if let Some(adapter) = adapter.as_ref() {
-        note_in_room(resources, envelope, chat, (adapter, session_id.as_deref())).await;
+        note_in_room(resources, reply, chat, (adapter, session_id.as_deref())).await;
     }
 }
 
-/// Whether the reply `envelope` stored reached its asker `asker` privately
-/// on the chat, every part of it, through the private reply alone: never
-/// addressed to the room, never queued for a retry. `sender` is the chat's
-/// adapter and the asker's session there, whose ledger records each part.
+/// Whether `reply` reached its asker `asker` privately on the chat, every
+/// part of it, through the private reply alone: never addressed to the room,
+/// never queued for a retry. `sender` is the chat's adapter and the asker's
+/// session there, whose ledger records each part.
 pub(crate) async fn sent_privately(
     resources: &ServerContext,
     asker: Uuid,
-    envelope: &TurnEnvelope,
+    reply: &PrivateReply<'_>,
     chat: &ChatReach<'_>,
     sender: (&Arc<dyn MessagingChannel>, Option<&str>),
 ) -> bool {
-    if !may_send_on_chat(resources, asker, envelope, chat).await {
+    if !may_send_on_chat(resources, asker, reply, chat).await {
         return false;
     }
     let rendered = render_reply(
-        &messaging_render_profile(chat.channel_type, &envelope.locale).render,
-        &envelope.assistant,
-        envelope.answered_by.as_deref(),
+        &messaging_render_profile(chat.channel_type, reply.locale).render,
+        reply.assistant,
+        reply.answered_by,
         &resources.mcp.messaging_strings_registry,
-        &envelope.locale,
+        reply.locale,
     );
     if rendered.is_empty() {
         return false;
     }
-    sent_every_part(resources, envelope, chat, sender, rendered.into_messages()).await
+    sent_every_part(resources, reply, chat, sender, rendered.into_messages()).await
 }
 
 /// Whether the stored reply may go to the asker on the chat: never a
@@ -222,17 +327,17 @@ pub(crate) async fn sent_privately(
 async fn may_send_on_chat(
     resources: &ServerContext,
     asker: Uuid,
-    envelope: &TurnEnvelope,
+    reply: &PrivateReply<'_>,
     chat: &ChatReach<'_>,
 ) -> bool {
     if never_an_ephemeral(
         chat.channel_type,
-        &envelope.assistant.message.ai_consent_sources,
+        &reply.assistant.message.ai_consent_sources,
     ) {
         info!("answer privately: a members-only answer is never a Slack ephemeral; delivered in the app");
         return false;
     }
-    if withheld_from(resources, asker, envelope).await {
+    if withheld_from(resources, asker, reply).await {
         info!(
             "answer privately: the asker may not read the reply now; nothing is sent on the chat"
         );
@@ -256,7 +361,7 @@ fn never_an_ephemeral(channel_type: ChannelType, sources: &[String]) -> bool {
 /// the first that did not stops the rest.
 async fn sent_every_part(
     resources: &ServerContext,
-    envelope: &TurnEnvelope,
+    reply: &PrivateReply<'_>,
     chat: &ChatReach<'_>,
     (adapter, session_id): (&Arc<dyn MessagingChannel>, Option<&str>),
     parts: Vec<MessageContent>,
@@ -267,7 +372,7 @@ async fn sent_every_part(
             chat.channel_tenant,
             chat.channel,
             adapter,
-            chat.message(content, envelope),
+            chat.message(content, reply),
             chat.sender_channel_id,
             session_id.map(|session_id| ledger(resources, chat, session_id)),
         )
@@ -284,9 +389,9 @@ async fn sent_every_part(
 /// one per-reader rule, read under the tenant the conversation holding it is
 /// stored under: their own for Home and the lane, the bot's for their copy
 /// of a group chat. Undecided reads as withheld (logged).
-async fn withheld_from(resources: &ServerContext, asker: Uuid, envelope: &TurnEnvelope) -> bool {
+async fn withheld_from(resources: &ServerContext, asker: Uuid, reply: &PrivateReply<'_>) -> bool {
     let repos = &resources.common.repos;
-    let conversation = &envelope.conversation;
+    let conversation = reply.conversation;
     let decided: AppResult<bool> = async {
         let tenant = TenantId::parse_str(&conversation.tenant_id)?;
         let keys = screen_reads(repos, TranscriptRoom::of(conversation), asker, tenant).await?;
@@ -296,7 +401,7 @@ async fn withheld_from(resources: &ServerContext, asker: Uuid, envelope: &TurnEn
                 &conversation.id,
                 &asker.to_string(),
                 tenant,
-                &envelope.assistant.message.id,
+                &reply.assistant.message.id,
                 ReadableReads {
                     keys: &keys,
                     author: Some(asker),
@@ -316,19 +421,19 @@ async fn withheld_from(resources: &ServerContext, asker: Uuid, envelope: &TurnEn
 pub(crate) async fn push_in_app(
     resources: &ServerContext,
     asker: PostAthlete,
-    envelope: &TurnEnvelope,
+    reply: &PrivateReply<'_>,
 ) {
     // The push reads the stored reply as a landed post's; a pointer shows
     // nothing of it.
-    let reply = PostedReply {
-        assistant: envelope.assistant.clone(),
-        answered_by: envelope.answered_by.clone(),
+    let posted = PostedReply {
+        assistant: reply.assistant.clone(),
+        answered_by: reply.answered_by.map(str::to_owned),
     };
     push_landed_post(
         resources,
         asker,
-        &envelope.conversation.id,
-        &reply,
+        &reply.conversation.id,
+        &posted,
         LandedPush::Pointer,
     )
     .await;
@@ -338,14 +443,14 @@ pub(crate) async fn push_in_app(
 /// line sends nothing (logged).
 async fn note_in_room(
     resources: &ServerContext,
-    envelope: &TurnEnvelope,
+    reply: &PrivateReply<'_>,
     chat: &ChatReach<'_>,
     (adapter, session_id): (&Arc<dyn MessagingChannel>, Option<&str>),
 ) {
     let body = resources
         .mcp
         .messaging_strings_registry
-        .get(KEY_PRIVATELY_APP_FALLBACK, &envelope.locale);
+        .get(KEY_PRIVATELY_APP_FALLBACK, reply.locale);
     if body.trim().is_empty() {
         warn!("answer privately: the app-fallback line has no text in the catalogue; the room hears nothing");
         return;
@@ -355,7 +460,7 @@ async fn note_in_room(
         chat.channel_tenant,
         chat.channel,
         adapter,
-        chat.message(MessageContent::Text { body }, envelope),
+        chat.message(MessageContent::Text { body }, reply),
         session_id.map(|session_id| ledger(resources, chat, session_id)),
     )
     .await;

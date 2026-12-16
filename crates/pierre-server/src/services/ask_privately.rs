@@ -37,7 +37,8 @@
 //!    detached from the tool call that asked (`turn`). Every gate runs again
 //!    in that turn, which is charged as the asker's own.
 //! 6. **Delivered once answered** (`deliver_private_answer`): in the app,
-//!    or privately to the asker alone on the group chat they asked from.
+//!    or privately to the asker alone on the group chat they asked from, by
+//!    the one run that ends the turn, at most once.
 
 mod delivery;
 mod place;
@@ -67,7 +68,9 @@ use tracing::{info, warn};
 use crate::mcp::resources::ServerContext;
 use crate::services::turn_lease::TURN_LEASE;
 
-pub(crate) use delivery::{deliver_private_answer, push_in_app, sent_privately, ChatReach};
+pub(crate) use delivery::{
+    deliver_private_answer, push_in_app, sent_privately, ChatReach, PrivateReply, StoredAnswer,
+};
 
 /// Told to the asking turn in an admin's support session.
 const REFUSED_IN_SUPPORT_SESSION: &str =

@@ -409,6 +409,11 @@ impl Instance {
 
     /// The athlete's question on file as a turn no run has taken.
     pub(crate) async fn recorded(&self) -> ResumableTurnRow {
+        self.recorded_asking(QUESTION).await
+    }
+
+    /// `text` from the athlete, on file as a turn no run has taken.
+    pub(crate) async fn recorded_asking(&self, text: &str) -> ResumableTurnRow {
         let tenant = self.tenant.to_string();
         let user = self.athlete.to_string();
         let turn_id = Uuid::new_v4().to_string();
@@ -425,7 +430,7 @@ impl Instance {
             conversation_id: None,
             channel_message_id: turn_id.clone(),
             thread_id: None,
-            text_content: QUESTION.to_owned(),
+            text_content: text.to_owned(),
             is_group_chat: true,
             locale: "en".to_owned(),
             turn_id,

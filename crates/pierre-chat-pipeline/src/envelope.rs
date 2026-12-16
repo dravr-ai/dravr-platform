@@ -46,6 +46,7 @@ use crate::suggestions::is_postback;
 use crate::surface_profile::{RenderCapabilities, SurfaceProfile};
 
 mod stored_blocks;
+mod stored_reply;
 
 use stored_blocks::{split_stored_blocks, StoredBlocks, StoredNotice, StoredPlan};
 
@@ -656,7 +657,6 @@ impl AssistantTurn {
 /// new surface needs no change here.
 #[must_use]
 pub fn build_envelope(profile: &SurfaceProfile, state: TurnState) -> TurnEnvelope {
-    let render = &profile.render;
     let TurnState {
         turn_id,
         user_message,
@@ -677,11 +677,79 @@ pub fn build_envelope(profile: &SurfaceProfile, state: TurnState) -> TurnEnvelop
         answered_by,
     } = state;
 
-    let StoredBlocks {
-        plan: stored_plan,
-        notice: stored_notice,
-        scenes: scene_specs,
-    } = split_stored_blocks(assistant_message.content_blocks.as_deref());
+    let blocks = lay_out(
+        &profile.render,
+        ReplyParts {
+            content,
+            introduction_end,
+            activity_list,
+            stored: split_stored_blocks(assistant_message.content_blocks.as_deref()),
+            reconnect,
+            ai_consent,
+            verdict_chips,
+            scene_images,
+            actions,
+            actions_title,
+            quota: quota.clone(),
+        },
+    );
+
+    TurnEnvelope {
+        turn_id,
+        user_message,
+        assistant: AssistantTurn {
+            message: assistant_message,
+            blocks,
+            finish_reason,
+        },
+        conversation,
+        telemetry,
+        quota,
+        locale: profile.locale.clone(),
+        answered_by,
+        posted: true,
+    }
+}
+
+/// What a reply is laid out from: its words, and everything that can be a
+/// block beside them. See [`TurnState`] for each field.
+#[derive(Default)]
+struct ReplyParts {
+    content: String,
+    introduction_end: Option<usize>,
+    activity_list: Option<String>,
+    /// The plan, the notice and the charts the reply's row stores.
+    stored: StoredBlocks,
+    reconnect: Option<ReconnectPrompt>,
+    ai_consent: Vec<AiConsentOffer>,
+    verdict_chips: Vec<VerdictChip>,
+    scene_images: Vec<SceneImage>,
+    actions: Vec<TurnAction>,
+    actions_title: Option<String>,
+    quota: QuotaState,
+}
+
+/// The blocks `render` lays `parts` out as, in order, with what it cannot
+/// render as a block folded into the prose.
+fn lay_out(render: &RenderCapabilities, parts: ReplyParts) -> Vec<ReplyBlock> {
+    let ReplyParts {
+        content,
+        introduction_end,
+        activity_list,
+        stored:
+            StoredBlocks {
+                plan: stored_plan,
+                notice: stored_notice,
+                scenes: scene_specs,
+            },
+        reconnect,
+        ai_consent,
+        verdict_chips,
+        scene_images,
+        actions,
+        actions_title,
+        quota,
+    } = parts;
 
     let mut blocks = Vec::new();
 
@@ -741,27 +809,12 @@ pub fn build_envelope(profile: &SurfaceProfile, state: TurnState) -> TurnEnvelop
         push_actions(&mut blocks, render, actions_title, actions);
     }
 
-    if let QuotaState::Warning(warning) = &quota {
+    if let QuotaState::Warning(warning) = quota {
         blocks.push(ReplyBlock::Notice {
-            kind: NoticeKind::QuotaWarning(warning.clone()),
+            kind: NoticeKind::QuotaWarning(warning),
         });
     }
-
-    TurnEnvelope {
-        turn_id,
-        user_message,
-        assistant: AssistantTurn {
-            message: assistant_message,
-            blocks,
-            finish_reason,
-        },
-        conversation,
-        telemetry,
-        quota,
-        locale: profile.locale.clone(),
-        answered_by,
-        posted: true,
-    }
+    blocks
 }
 
 /// The reply's prose with the activity list folded in.

@@ -22,22 +22,24 @@
 use std::fmt;
 
 use pierre_core::errors::AppResult;
-use pierre_core::models::AddMessageParams;
+use pierre_core::models::{AddMessageParams, TurnOrigin};
 use pierre_core::uuid_utils::parse_uuid;
 use pierre_database::database::{ConversationRecord, MessageRecord};
 use pierre_providers::ai_scope;
 use tracing::warn;
 
 use crate::envelope::{build_envelope, ReplyBlockKind, TurnEnvelope, TurnState, TurnTelemetry};
+use crate::hooks::PipelineHooks;
 use crate::next_steps::NextSteps;
 use crate::quota_policy::settle_turn_notice;
+use crate::room_copy;
 use crate::surface_profile::SurfaceProfile;
 use crate::team_offer;
 use crate::turn::TurnInput;
 use crate::ChatPipelineContext;
 
 use super::agent_session::finalize_session_state;
-use super::persistence::{persist_assistant_response, with_answer_key};
+use super::persistence::{persist_assistant_response_about, with_answer_key, ReplyWrite};
 
 /// Stand-in for the agent reply when extraction runs over a turn the platform
 /// answered itself.
@@ -86,6 +88,8 @@ pub struct DeterministicReplyInputs<'a> {
     pub ctx: &'a ChatPipelineContext,
     /// The turn being answered.
     pub input: &'a TurnInput,
+    /// The turn's hooks: the recorded row its reply is stored behind.
+    pub hooks: &'a PipelineHooks<'a>,
     /// What the surface can render — the platform-authored reply is
     /// decomposed into blocks through the same constructor as any other.
     pub profile: &'a SurfaceProfile,
@@ -126,7 +130,8 @@ impl fmt::Debug for DeterministicReplyInputs<'_> {
 ///
 /// # Errors
 ///
-/// Returns the persistence error when the assistant row cannot be written.
+/// Returns the persistence error when the assistant row or its room entry
+/// cannot be written, and when another run holds the turn's row.
 /// The turn is lost rather than reported as delivered: a wrap-up the athlete
 /// reads but the transcript never records would be replayed as a missing turn
 /// on the next prompt assembly.
@@ -137,6 +142,7 @@ pub async fn deliver(
     let DeterministicReplyInputs {
         ctx,
         input,
+        hooks,
         profile,
         active_model,
         user_message,
@@ -190,14 +196,29 @@ pub async fn deliver(
         answered_by: None,
         ai_consent_sources: &ai_scope::derived_consent_sources(),
     };
-    let (assistant_message, updated_conversation) = persist_assistant_response(
+    // Stored under the id the turn fixes, behind its recorded row, so a run
+    // that settles the turn after a cut finds this reply and makes the room
+    // entry this one did not get to (carnet#2141).
+    let write = ReplyWrite::of_platform(hooks);
+    let (assistant_message, updated_conversation) = persist_assistant_response_about(
         ctx.repos.chat.as_ref(),
-        ctx.repos.groups.as_ref(),
         &assistant_params,
+        &write,
         input.conversation_tenant_id,
         input.origin,
     )
     .await?;
+    if input.origin == TurnOrigin::Athlete {
+        room_copy::copy_reply(
+            ctx,
+            hooks,
+            profile.surface,
+            &updated_conversation,
+            (input.conversation_tenant_id, &input.user_id),
+            (&assistant_message, write.reads()),
+        )
+        .await?;
+    }
 
     finalize_session_state(&ctx.data, conv.session_id.as_deref(), input).await;
 

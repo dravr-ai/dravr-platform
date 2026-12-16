@@ -11,6 +11,7 @@ use pierre_core::errors::AppResult;
 use pierre_database::database::{ConversationRecord, MessageRecord};
 
 use crate::envelope::TurnEnvelope;
+use crate::hooks::PipelineHooks;
 use crate::reconnect;
 use crate::stages;
 use crate::stages::auth_recovery::dead_connection_offer;
@@ -24,6 +25,7 @@ use crate::ChatPipelineContext;
 pub(crate) struct GuidedStageInputs<'a> {
     pub(crate) ctx: &'a ChatPipelineContext,
     pub(crate) input: &'a TurnInput,
+    pub(crate) hooks: &'a PipelineHooks<'a>,
     pub(crate) profile: &'a SurfaceProfile,
     pub(crate) active_model: &'a str,
     pub(crate) user_message: &'a MessageRecord,
@@ -59,6 +61,7 @@ pub(crate) async fn resolve_guided_or_answer(
     let GuidedStageInputs {
         ctx,
         input,
+        hooks,
         profile,
         active_model,
         user_message,
@@ -89,6 +92,7 @@ pub(crate) async fn resolve_guided_or_answer(
                 stages::deterministic_reply::DeterministicReplyInputs {
                     ctx,
                     input,
+                    hooks,
                     profile,
                     active_model: active_model.to_owned(),
                     user_message: user_message.clone(),

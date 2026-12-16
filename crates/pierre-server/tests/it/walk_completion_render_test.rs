@@ -44,7 +44,7 @@ use pierre_chat_pipeline::stages::deterministic_reply::{
 };
 use pierre_chat_pipeline::stages::onboarding::{self, GuidedResolution, GuidedTarget};
 use pierre_chat_pipeline::{
-    ActionKind, ChatPipelineContext, InputSource, QuotaState, ReplyBlock, SurfaceId,
+    ActionKind, ChatPipelineContext, InputSource, PipelineHooks, QuotaState, ReplyBlock, SurfaceId,
     SurfaceProfile, SurfaceRequest, TurnAction, TurnEnvelope, TurnInput, TurnOrigin,
 };
 use pierre_contremaitre::messaging_strings::{
@@ -979,6 +979,7 @@ impl Athlete {
             DeterministicReplyInputs {
                 ctx: &self.ctx,
                 input: &input,
+                hooks: &PipelineHooks::none(),
                 profile: &profile,
                 active_model: "mock-model".to_owned(),
                 user_message,

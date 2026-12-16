@@ -45,7 +45,11 @@
 //! The reply is stored under an id the turn fixes
 //! ([`ConversationTurnId::reply_id`]), so whoever settles a cut turn finds it
 //! there, and makes the copies in the group's room and connected chat that the
-//! cut run did not get to ([`carry_stored_reply`], carnet#2140). What follows
+//! cut run did not get to ([`carry_stored_reply`], carnet#2140). A question asked
+//! privately has its answer sent where its asker asked it, by the one run that
+//! takes the row off file: the run that stored the answer, or the one that
+//! settles it (carnet#2141). A run that dies between the two leaves the answer
+//! in the thread, unsent: an answer sent twice is worse. What follows
 //! the copies — claim verdicts, the session's closing state, memory and
 //! playbook extraction — is not replayed: a cut loses it, as it loses the
 //! extraction of a turn that never ends.
@@ -206,16 +210,20 @@ impl HeldRow {
     }
 
     /// The turn reached an end the athlete has been served: the row goes.
-    pub(super) async fn finish(&self, resources: &ServerContext) {
-        if let Err(e) = resources
+    ///
+    /// Returns whether this call is the one that took it off file: `false`
+    /// when another run already had, or it could not be (logged).
+    pub(super) async fn finish(&self, resources: &ServerContext) -> bool {
+        resources
             .common
             .repos
             .resumable_turns
             .finish_resumable_turn(self.tenant_id, &self.row_id)
             .await
-        {
-            warn!(error = %e, row_id = %self.row_id, "in-app turn ended but its row could not be finished; the lease expires it");
-        }
+            .unwrap_or_else(|e| {
+                warn!(error = %e, row_id = %self.row_id, "in-app turn ended but its row could not be finished; the lease expires it");
+                false
+            })
     }
 
     /// Give the row back, claimable at once.
@@ -467,31 +475,37 @@ pub(super) async fn claim(
 /// run route, which claimed the row before handing it here.
 #[cfg(feature = "client-messaging")]
 mod delivery {
+    use std::slice;
     use std::sync::Arc;
 
+    use pierre_chat_pipeline::language::resolve_turn_locale;
+    use pierre_chat_pipeline::stages::persistence::asked_privately;
     use pierre_chat_pipeline::turn_stop::TurnStop;
     use pierre_chat_pipeline::{self as pipeline, SurfaceId};
-    use pierre_core::errors::AppError;
+    use pierre_core::errors::{AppError, AppResult};
     use pierre_core::models::{ConversationTurnId, RoomQuote, TenantId};
     use pierre_core::permissions::impersonation::{CallerCredential, CredentialKind};
     use pierre_core::transport::Transport;
     use pierre_database::database::ConversationRecord;
     use pierre_database::repositories::ResumableTurnRow;
     use pierre_services::call_room::CallRoom;
+    use pierre_services::locale::resolve_user_locale;
     use serde_json::Value;
     use tracing::{info, warn, Instrument};
     use uuid::Uuid;
 
     use super::super::dto::{ClientInputSource, SendMessageRequest};
+    use super::super::messages::answering_agent_titles;
     use super::super::room_quote::verify_room_quote;
     use super::super::turn_egress::TurnEgress;
     use super::{carry_stored_reply, closed_on_its_reply, reply_is_stored, HeldRow};
     use crate::mcp::resources::ServerContext;
-    use crate::services::ask_privately::deliver_private_answer;
+    use crate::services::ask_privately::{deliver_private_answer, StoredAnswer};
     use crate::services::conversation_turn_lock::{acquire_turn_lock, evict_idle_turn_lock};
     use crate::services::failed_turn_notice::{
         close_failed_turn, close_unanswered_turn, turn_already_answered, FailedTurn,
     };
+    use crate::services::messaging_ingress::block_render::WRITTEN_BY_PLATFORM;
     use crate::services::messaging_ingress::TurnClose;
 
     /// A recorded turn rebuilt into what its first run was served as.
@@ -596,7 +610,8 @@ mod delivery {
     }
 
     /// Finish a row whose reply an earlier run stored, once the copies that
-    /// run did not get to are made. `None` when the turn has no reply.
+    /// run did not get to are made, and send the reply when it answers a
+    /// question asked privately. `None` when the turn has no reply.
     ///
     /// Handed back when the reply could not be read or copied, up to the run
     /// that only closes it: a turn that may have its reply is never run again,
@@ -609,27 +624,138 @@ mod delivery {
         row: &ResumableTurnRow,
     ) -> Option<TurnClose> {
         let resources = &rebuilt.egress.resources;
-        match carry_stored_reply(&rebuilt.egress, rebuilt.profile.surface).await {
-            Ok(false) => None,
+        let question = row.question_message_id.as_deref();
+        let settled = match carry_stored_reply(&rebuilt.egress, rebuilt.profile.surface).await {
+            Ok(false) => return None,
             Ok(true) => {
                 info!(row_id = %row.id, "in-app turn's reply was stored by an earlier run; finishing it");
-                held.finish(resources).await;
-                Some(TurnClose::Finished)
+                finish_and_deliver(&rebuilt.egress, &rebuilt.profile, held, question).await
             }
-            Err(e) => {
-                let handed_back = row.attempts <= super::MAX_TURN_ATTEMPTS;
-                warn!(error = %e, row_id = %row.id, handed_back, "in-app turn's stored reply could not be carried to its room");
-                if handed_back {
-                    held.release(resources).await;
-                    return Some(TurnClose::HandedOff);
-                }
-                if !reply_is_stored(&rebuilt.egress).await {
-                    return None;
-                }
-                held.finish(resources).await;
-                Some(TurnClose::Finished)
-            }
+            Err(e) => Err(e),
+        };
+        let Err(e) = settled else {
+            return Some(TurnClose::Finished);
+        };
+        let handed_back = row.attempts <= super::MAX_TURN_ATTEMPTS;
+        warn!(error = %e, row_id = %row.id, handed_back, "in-app turn's stored reply could not be carried to its room or its asker");
+        if handed_back {
+            held.release(resources).await;
+            return Some(TurnClose::HandedOff);
         }
+        if !reply_is_stored(&rebuilt.egress).await {
+            return None;
+        }
+        close_on_its_reply(&rebuilt.egress, &rebuilt.profile, held, question).await;
+        Some(TurnClose::Finished)
+    }
+
+    /// Finish the row of a turn whose reply is stored, then send that reply
+    /// when it answers `question`, asked privately, and no other run took
+    /// the row off file first (carnet#2141).
+    ///
+    /// The answer is read before the row goes: one that could not be read is
+    /// an error, and the row is left for the next run. Finished and sent on
+    /// a task of its own, so a dropped request cannot part the two and a
+    /// drain waits for both.
+    async fn finish_and_deliver(
+        egress: &TurnEgress,
+        profile: &pipeline::SurfaceProfile,
+        held: &HeldRow,
+        question: Option<&str>,
+    ) -> AppResult<()> {
+        let answer = stored_private_answer(egress, profile, question).await?;
+        let resources = Arc::clone(&egress.resources);
+        let held = held.clone();
+        let (user_id, tenant_id) = (egress.user_id, egress.tenant_id);
+        let settle = async move {
+            let finished = held.finish(&resources).await;
+            if let (true, Some(answer)) = (finished, answer) {
+                info!(row_id = %held.row_id, "a cut run's private answer is sent by the run that settles its turn");
+                Box::pin(answer.deliver(&resources, user_id, tenant_id)).await;
+            }
+        };
+        egress
+            .resources
+            .common
+            .turns
+            .run_awaited(settle.in_current_span())
+            .await
+            .ok_or_else(|| AppError::internal("the stored reply's turn never settled"))
+    }
+
+    /// [`finish_and_deliver`] for a turn no other run follows: an answer that
+    /// could not be read stays in its thread (logged), and the row goes.
+    async fn close_on_its_reply(
+        egress: &TurnEgress,
+        profile: &pipeline::SurfaceProfile,
+        held: &HeldRow,
+        question: Option<&str>,
+    ) {
+        if let Err(e) = finish_and_deliver(egress, profile, held, question).await {
+            warn!(error = %e, row_id = %held.row_id, "cut in-app turn is closed on its reply, which could not be sent to its asker");
+            held.finish(&egress.resources).await;
+        }
+    }
+
+    /// The reply this turn stored, when it answers `question` and `question`
+    /// was asked privately.
+    async fn stored_private_answer(
+        egress: &TurnEgress,
+        profile: &pipeline::SurfaceProfile,
+        question: Option<&str>,
+    ) -> AppResult<Option<StoredAnswer>> {
+        let Some(question) = question else {
+            return Ok(None);
+        };
+        let repos = &egress.resources.common.repos;
+        let conversation = &egress.conversation;
+        let user = egress.user_id.to_string();
+        let read = |id: String| {
+            let user = user.as_str();
+            async move {
+                repos
+                    .chat
+                    .get_message(&conversation.id, user, egress.tenant_id, &id)
+                    .await
+            }
+        };
+        let Some(question) = read(question.to_owned()).await? else {
+            return Ok(None);
+        };
+        if asked_privately(&question).is_none() {
+            return Ok(None);
+        }
+        let Some(reply) = read(egress.turn_id.reply_id()).await? else {
+            return Ok(None);
+        };
+        // As the live turn had them: the agent's title in its athlete's stored
+        // language, the platform's lines in the question's. That one is read
+        // locally alone; a question too short or unclear to tell keeps the
+        // row's locale.
+        let titles = answering_agent_titles(
+            repos,
+            egress.tenant_id,
+            conversation,
+            &resolve_user_locale(repos.users.as_ref(), egress.user_id).await,
+            slice::from_ref(&reply),
+        )
+        .await;
+        // An agent whose title cannot be read still wrote: with no name at all
+        // the asker would not be pushed that the answer landed.
+        let answered_by = reply.answered_by.is_some().then(|| {
+            titles
+                .into_values()
+                .next()
+                .unwrap_or_else(|| WRITTEN_BY_PLATFORM.to_owned())
+        });
+        let locale = resolve_turn_locale(None, &question.content, &profile.locale).await;
+        Ok(StoredAnswer::of(
+            (profile, locale),
+            egress.turn_id,
+            conversation,
+            (&question, reply),
+            answered_by,
+        ))
     }
 
     /// Finish a row already answered by a row other than its own reply: a
@@ -710,23 +836,32 @@ mod delivery {
             && TurnStop::dispatched_a_write(&ctx, egress.tenant_id, egress.turn_id);
         match outcome {
             Some(Ok(served)) => {
-                held.finish(&resources).await;
                 // A question asked privately is delivered where its asker
-                // asked it from, once its reply is stored (carnet#2048).
-                Box::pin(deliver_private_answer(
-                    &resources,
-                    egress.user_id,
-                    egress.tenant_id,
-                    &served,
-                ))
-                .await;
+                // asked it from, once its reply is stored (carnet#2048), by
+                // the run that takes the row off file: while the row stands,
+                // another run settles the turn and delivers it.
+                if held.finish(&resources).await {
+                    Box::pin(deliver_private_answer(
+                        &resources,
+                        egress.user_id,
+                        egress.tenant_id,
+                        &served,
+                    ))
+                    .await;
+                }
                 TurnClose::Finished
             }
             // Another run holds the row and answers; this one settles nothing.
             Some(Err(_)) if leased.superseded() => TurnClose::HandedOff,
             Some(Err(e)) => {
                 warn!(error = %e, row_id = %held.row_id, "delivered in-app turn failed; its question is closed");
-                held.finish(&resources).await;
+                // It may have failed after its reply was stored: the reply is
+                // then owed what a cut run's is, its room copies and its asker.
+                if closed_on_its_reply(&egress, profile.surface).await {
+                    close_on_its_reply(&egress, &profile, &held, stored.as_deref()).await;
+                } else {
+                    held.finish(&resources).await;
+                }
                 TurnClose::Finished
             }
             None if held.has_attempts_left() && !wrote => {
@@ -734,23 +869,26 @@ mod delivery {
                 TurnClose::HandedOff
             }
             None => {
-                close_cut_turn(&egress, &profile, stored.as_deref()).await;
-                held.finish(&resources).await;
+                close_cut_turn(&egress, &profile, &held, stored.as_deref()).await;
                 TurnClose::Finished
             }
         }
     }
 
-    /// Close a turn the drain cut for good: on its reply when it is stored,
-    /// else with the interrupted notice.
+    /// Close a turn the drain cut for good and finish its row: on its reply
+    /// when it is stored, else with the interrupted notice.
     async fn close_cut_turn(
         egress: &TurnEgress,
         profile: &pipeline::SurfaceProfile,
+        held: &HeldRow,
         question: Option<&str>,
     ) {
-        if !closed_on_its_reply(egress, profile.surface).await {
-            close_unanswered_turn(&egress.thread(), question, &profile.locale).await;
+        if closed_on_its_reply(egress, profile.surface).await {
+            close_on_its_reply(egress, profile, held, question).await;
+            return;
         }
+        close_unanswered_turn(&egress.thread(), question, &profile.locale).await;
+        held.finish(&egress.resources).await;
     }
 
     /// Rebuild what the turn's first run was served as from its row.

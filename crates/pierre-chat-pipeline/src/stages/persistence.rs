@@ -564,6 +564,16 @@ impl<'a> ReplyWrite<'a> {
         }
     }
 
+    /// A reply the platform wrote for the running turn: it restates no
+    /// member's data, so it carries no read, and it is stored behind the
+    /// turn's recorded row as the model's reply is (carnet#2141).
+    pub(crate) fn of_platform(hooks: &PipelineHooks<'a>) -> Self {
+        Self {
+            members: CarriedReads::default(),
+            recorded: hooks.recorded,
+        }
+    }
+
     /// The member reads the reply carries.
     pub(crate) fn reads(&self) -> &[CarriedRead] {
         self.members.reads()

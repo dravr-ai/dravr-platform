@@ -649,6 +649,7 @@ async fn answer_stored_turn(
         match resolve_guided_or_answer(GuidedStageInputs {
             ctx,
             input: &input,
+            hooks,
             profile,
             active_model: &active_model,
             user_message: &user_message,
@@ -675,6 +676,7 @@ async fn answer_stored_turn(
             stages::guardrails::answer_off_scope(stages::guardrails::OffScopeTurn {
                 ctx,
                 input: &input,
+                hooks,
                 profile,
                 active_model: &active_model,
                 user_message: &user_message,

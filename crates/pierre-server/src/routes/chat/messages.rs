@@ -373,7 +373,7 @@ fn answering_key(answered: &AnsweredBy) -> AnsweringKey {
 /// stayed behind. A row without a tenant, and an agent not held in the
 /// tenant it records, fall back to the reader's tenant, then for a group room
 /// to the group's own agent, which lives in its owner's tenant (carnet#1909).
-async fn answering_agent_titles(
+pub(super) async fn answering_agent_titles(
     repos: &RepositoryRegistry,
     reader_tenant: TenantId,
     conversation: &ConversationRecord,

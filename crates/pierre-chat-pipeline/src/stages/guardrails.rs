@@ -38,6 +38,7 @@ use super::group_subject::TurnStanding;
 use super::onboarding::GuidedTarget;
 use super::turn_extraction::{spawn_turn_extraction, ExtractedTurn};
 use crate::envelope::TurnEnvelope;
+use crate::hooks::PipelineHooks;
 use crate::surface_profile::SurfaceProfile;
 use crate::turn::TurnInput;
 use crate::ChatPipelineContext;
@@ -80,6 +81,8 @@ pub(crate) struct OffScopeTurn<'a> {
     pub ctx: &'a ChatPipelineContext,
     /// The turn being answered.
     pub input: &'a TurnInput,
+    /// The turn's hooks: the recorded row its reply is stored behind.
+    pub hooks: &'a PipelineHooks<'a>,
     /// What the surface can render, and the turn's locale.
     pub profile: &'a SurfaceProfile,
     /// Model the turn resolved to, recorded on the persisted row.
@@ -117,6 +120,7 @@ pub(crate) async fn answer_off_scope(turn: OffScopeTurn<'_>) -> AppResult<Option
     let OffScopeTurn {
         ctx,
         input,
+        hooks,
         profile,
         active_model,
         user_message,
@@ -141,6 +145,7 @@ pub(crate) async fn answer_off_scope(turn: OffScopeTurn<'_>) -> AppResult<Option
     let inputs = DeterministicReplyInputs {
         ctx,
         input,
+        hooks,
         profile,
         active_model: active_model.to_owned(),
         user_message: user_message.clone(),

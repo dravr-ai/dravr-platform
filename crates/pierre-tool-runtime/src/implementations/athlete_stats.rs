@@ -228,12 +228,15 @@ impl McpTool<dyn ToolRuntime> for GetAthleteTool {
             .await;
             // A profile carries no item provenance: a provider whose terms keep
             // its data off this transport is refused before the cache can
-            // replay one a first-party call stored (carnet#724).
+            // replay one a first-party call stored (carnet#724). The athlete's
+            // AI consent is asked here too, as the live read asks it: a cached
+            // profile is served under it, and names its source, or not at all.
             ai_scope::first_party_only_read(
                 context.resources.provider_registry().as_ref(),
                 &provider_name,
                 None,
             )?;
+            ai_scope::consented_read(&provider_name)?;
 
             let output_format = parse_output_format(&args);
 

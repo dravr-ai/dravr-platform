@@ -20,6 +20,7 @@
 
 use axum::http::StatusCode;
 use dravr_tronc::dates::Timestamp;
+use pierre_chat_pipeline::stages::deterministic_reply::DETERMINISTIC_FINISH_REASON;
 use pierre_core::models::groups::{
     CoachConsents, GroupMember, GroupRole, NewGroupTranscriptEntry, RoomEntryBody,
     TranscriptOrigin, TranscriptSpeaker,
@@ -44,11 +45,16 @@ const KEPT_IN_THE_APP: Tally = Tally {
     ..ONCE
 };
 
+/// Symptoms the platform answers itself, with no model asked.
+const RED_FLAG: &str = "I have chest pain and I feel dizzy during my runs, should I push through?";
+
 /// What the dead run's reply was drawn from, as its row says it.
 struct Drawn {
     reads: Vec<CarriedRead>,
     sources: Vec<String>,
     policy: TransportPolicy,
+    /// `None` for a model's reply; what the platform's own are stamped with.
+    finish_reason: Option<&'static str>,
 }
 
 impl Drawn {
@@ -58,6 +64,7 @@ impl Drawn {
             reads: Vec::new(),
             sources: Vec::new(),
             policy: TransportPolicy::AnyTransport,
+            finish_reason: None,
         }
     }
 }
@@ -108,7 +115,7 @@ impl Instance {
             role: "assistant",
             content: ANSWER,
             token_count: None,
-            finish_reason: None,
+            finish_reason: drawn.finish_reason,
             prompt_tokens: None,
             model: Some("mock-model"),
             content_blocks: None,
@@ -414,6 +421,80 @@ async fn a_carried_reply_is_held_to_the_members_it_drew_on() {
     assert!(
         !instance.reads_the_answer(other).await,
         "bug: the carried entry lost whom the reply drew on, so everyone reads it"
+    );
+}
+
+/// A reply the platform wrote itself, its run dead before the room entry: the
+/// next run writes the entry, and the chat never gets it, as it never gets
+/// one from a run that lived (carnet#2141).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_platform_reply_is_carried_to_its_room_and_never_to_the_chat() {
+    let instance = Instance::boot(Holds::Nothing).await;
+    let drawn = Drawn {
+        finish_reason: Some(DETERMINISTIC_FINISH_REASON),
+        ..Drawn::from_nothing()
+    };
+    let (row, _) = instance.answered_by_a_dead_run(&drawn).await;
+
+    assert_eq!(
+        instance.tally_once_delivered(&row).await,
+        Tally {
+            posts: 0,
+            ..KEPT_IN_THE_APP
+        },
+        "bug: a platform reply cut before its room entry is lost to the room, or posted to the chat"
+    );
+}
+
+/// The platform answers a recorded turn itself: its reply is stored under the
+/// id a later run looks for, in the room once, and never in the chat.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_platform_reply_is_stored_where_a_later_run_finds_it() {
+    let instance = Instance::boot(Holds::Nothing).await;
+    let row = instance.recorded_asking(RED_FLAG).await;
+
+    instance.finishes(&row.id, &instance.delivery_body()).await;
+    instance.settled().await;
+
+    let messages = instance.messages().await;
+    let reply = messages
+        .iter()
+        .find(|m| m.finish_reason.as_deref() == Some(DETERMINISTIC_FINISH_REASON))
+        .expect("test setup bug: the platform did not answer the turn itself");
+    assert_eq!(
+        reply.id,
+        turn_of(&row).reply_id(),
+        "bug: a run settling this turn after a cut would not find its reply"
+    );
+    let room = room_page(
+        instance.repos(),
+        &instance.group.to_string(),
+        instance.athlete,
+        None,
+        50,
+    )
+    .await
+    .unwrap();
+    let copies = room
+        .iter()
+        .filter(|entry| match &entry.body {
+            RoomEntryBody::Shared(shared) => shared.content == reply.content,
+            RoomEntryBody::Withheld => false,
+        })
+        .count();
+    assert_eq!(
+        copies, 1,
+        "bug: the platform's reply is not in its room once"
+    );
+    assert!(
+        !instance
+            .poster
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|text| text.contains(&reply.content)),
+        "bug: the platform's reply was posted into the group's chat"
     );
 }
 

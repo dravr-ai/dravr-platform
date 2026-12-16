@@ -24,6 +24,10 @@
 //!   ([`ConversationTurnId::reply_id`](pierre_core::models::ConversationTurnId::reply_id))
 //!   and copies it ([`copy_stored_reply`]): never the thread's latest row,
 //!   which may be a notice or a post of the platform's own.
+//! - **The platform's own replies stay out of the chat.** A walk's wrap-up or
+//!   a scope refusal is in the room's history like any reply, and is never
+//!   posted into the connected chat, whichever run copies it: its row says the
+//!   platform wrote it ([`DETERMINISTIC_FINISH_REASON`]).
 //!
 //! [`RecordedTurn::reply_stored`]: crate::hooks::RecordedTurn::reply_stored
 
@@ -39,6 +43,7 @@ use tracing::info;
 use crate::context::ChatPipelineContext;
 use crate::hooks::{PipelineHooks, ReplyCopies};
 use crate::room_relay;
+use crate::stages::deterministic_reply::DETERMINISTIC_FINISH_REASON;
 use crate::surface_profile::SurfaceId;
 
 /// Fan a just-persisted user/assistant row out to the group's shared room
@@ -109,7 +114,8 @@ struct RoomCopy {
 
 impl RoomCopy {
     /// Write the reply's room entry and, when this call is the one that wrote
-    /// it, post the reply into the group's connected chat.
+    /// it, post the reply into the group's connected chat, unless the platform
+    /// wrote it.
     async fn deliver(self, ctx: ChatPipelineContext) -> AppResult<()> {
         let written = fan_out_to_group_transcript(
             ctx.repos.groups.as_ref(),
@@ -122,6 +128,9 @@ impl RoomCopy {
         .await?;
         if !written {
             info!(message_id = %self.message.id, "the reply is already in its room; this run does not post it");
+            return Ok(());
+        }
+        if self.message.finish_reason.as_deref() == Some(DETERMINISTIC_FINISH_REASON) {
             return Ok(());
         }
         // The reply to an app post in a group connected to a chat follows

@@ -7,7 +7,9 @@
 //! What a stored reply row's `content_blocks` array becomes when the
 //! envelope is rebuilt from it.
 
-use pierre_core::models::{ACTIONS_BLOCK_TYPE, AI_CONSENT_BLOCK_TYPE, ENVELOPE_NOTICE_BLOCK_TYPE};
+use pierre_core::models::{
+    is_turn_marker_block, ACTIONS_BLOCK_TYPE, AI_CONSENT_BLOCK_TYPE, ENVELOPE_NOTICE_BLOCK_TYPE,
+};
 use pierre_services::plan_card::{PlanCardDraft, WORKOUT_PLAN_BLOCK_TYPE};
 use serde_json::Value;
 
@@ -22,7 +24,8 @@ use serde_json::Value;
 /// [`TurnState::actions`](super::TurnState::actions), so that entry is
 /// neither a plan nor a scene. Its AI consent switches likewise ride
 /// [`TurnState::ai_consent`](super::TurnState::ai_consent) live, so their
-/// stored entry is dropped here.
+/// stored entry is dropped here. A turn marker, such as the answer key of a
+/// reply to a private question, is bookkeeping and is dropped too.
 ///
 /// A plan entry from a coach's thread about one athlete carries `subject` and
 /// `draft` beside its `plan`; both travel on with it. An entry whose fields
@@ -38,10 +41,11 @@ pub(super) fn split_stored_blocks(stored: Option<&str>) -> StoredBlocks {
     let (notices, rest): (Vec<Value>, Vec<Value>) = entries
         .into_iter()
         .filter(|entry| {
-            !matches!(
-                block_type(entry).as_deref(),
-                Some(ACTIONS_BLOCK_TYPE | AI_CONSENT_BLOCK_TYPE)
-            )
+            !block_type(entry).is_some_and(|kind| {
+                is_turn_marker_block(&kind)
+                    || kind == ACTIONS_BLOCK_TYPE
+                    || kind == AI_CONSENT_BLOCK_TYPE
+            })
         })
         .partition(|entry| block_type(entry).as_deref() == Some(ENVELOPE_NOTICE_BLOCK_TYPE));
     let (plans, scenes): (Vec<Value>, Vec<Value>) = rest
