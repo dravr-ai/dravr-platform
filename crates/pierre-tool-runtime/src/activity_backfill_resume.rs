@@ -33,7 +33,7 @@ use pierre_providers::core::ActivityQueryParams;
 use pierre_services::periodic::spawn_periodic;
 use tracing::{info, warn};
 
-use crate::activity_backfill::history_walk::resolve_purged_walk;
+use crate::activity_backfill::history_walk::{recapture, resolve_purged_walk};
 use crate::activity_backfill::{
     answer_reaped_live_read, provider_tenant_id_str, resume_recorded_backfill,
     settle_write_intents, ActivityBackfillJob, BACKFILL_JOB_LEASE, MAX_BACKFILL_ATTEMPTS,
@@ -63,7 +63,8 @@ const SWEEP_BATCH: i64 = 5;
 /// reopened here is claimed in the same pass. The writes walk steps left
 /// unsettled, their check after the write unreadable, are settled first of
 /// all ([`settle_write_intents`]): a purge of their key since takes their
-/// page back.
+/// page back. Last, the histories an older capture read are asked the walk
+/// they are owed ([`recapture::ask_recaptures`]), one a provider, twice a day.
 ///
 /// # Errors
 ///
@@ -107,6 +108,7 @@ pub async fn resume_backfill_jobs(resources: Arc<dyn ToolRuntime>) -> AppResult<
             release_claim(ledger.as_ref(), &lease).await;
         }
     }
+    recapture::ask_recaptures(&resources, now_ms).await;
     Ok(resumed)
 }
 

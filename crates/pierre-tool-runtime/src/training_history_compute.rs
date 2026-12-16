@@ -703,6 +703,22 @@ pub async fn try_recompute_stored_history(
     user_id: Uuid,
 ) -> AppResult<Option<TrainingHistoryComputed>> {
     let (_, to) = default_window(resources, user_id).await?;
+    let Some(oldest) = oldest_stored_day(resources, tenant_id, user_id, to).await? else {
+        return Ok(None);
+    };
+    compute_and_persist_history(resources, tenant_id, user_id, oldest, to)
+        .await
+        .map(Some)
+}
+
+/// The oldest daily row a read ending on `to` can reach, or `None` when none
+/// is stored.
+async fn oldest_stored_day(
+    resources: &Arc<dyn ToolRuntime>,
+    tenant_id: TenantId,
+    user_id: Uuid,
+    to: CivilDate,
+) -> AppResult<Option<CivilDate>> {
     let stored = resources
         .repos()
         .training_history
@@ -713,12 +729,33 @@ pub async fn try_recompute_stored_history(
             to,
         )
         .await?;
-    let Some(oldest) = stored.first() else {
-        return Ok(None);
-    };
-    compute_and_persist_history(resources, tenant_id, user_id, oldest.date, to)
-        .await
-        .map(Some)
+    Ok(stored.first().map(|day| day.date))
+}
+
+/// [`try_recompute_stored_history`] once a history walk of the athlete read
+/// its last page: every stored day again when some are older than the default
+/// window its steps warmed, and `None` when none is. It asks no walk for
+/// missing depth ([`compute_history_after_capture`]): the one that asks it is
+/// still running.
+///
+/// # Errors
+///
+/// As [`try_recompute_stored_history`].
+#[cfg(feature = "tools-data")]
+pub(crate) async fn recompute_history_after_walk(
+    resources: &Arc<dyn ToolRuntime>,
+    tenant_id: TenantId,
+    user_id: Uuid,
+) -> AppResult<Option<TrainingHistoryComputed>> {
+    let (warmed_from, to) = default_window(resources, user_id).await?;
+    match oldest_stored_day(resources, tenant_id, user_id, to).await? {
+        Some(oldest) if oldest < warmed_from => {
+            compute_history_after_capture(resources, tenant_id, user_id, oldest, to)
+                .await
+                .map(Some)
+        }
+        Some(_) | None => Ok(None),
+    }
 }
 
 /// Recompute every stored daily row of the athlete, from the oldest one a

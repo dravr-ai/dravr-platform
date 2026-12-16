@@ -9,6 +9,7 @@ use pierre_core::models::TenantId;
 use pierre_core::transport::TransportPolicy;
 use pierre_database::backends::MessagingRepository;
 use pierre_services::personal_thread::find_personal_thread;
+use pierre_services::training_history_read::history_store_keys;
 use pierre_tool_runtime::runtime::{DetailWalkCompletion, HistoryWalkCompletion};
 use tracing::{info, warn};
 
@@ -23,9 +24,11 @@ impl ServerBackfillNotifier {
     /// The thread is the athlete's own, adopted when none is designated yet,
     /// never forged: an athlete with no conversation at all has never opened
     /// the app, and the history is there when they do. The send is claimed
-    /// once per `(user, walked key, oldest activity)` across replicas, so a
-    /// walk resumed on two instances posts once, and a walk that reached no
-    /// further than the last one says nothing new.
+    /// once per `(user, history key, oldest activity)` across replicas, under
+    /// every key the walked provider's history is filed under
+    /// ([`history_store_keys`]), so a walk resumed on two instances posts
+    /// once, and a walk that reached no further than the last one, through
+    /// whichever source, says nothing new.
     pub(super) async fn post_history_walk_complete(&self, completion: HistoryWalkCompletion<'_>) {
         let HistoryWalkCompletion {
             user_id,
@@ -38,11 +41,14 @@ impl ServerBackfillNotifier {
         let Some(thread_id) = self.walk_post_thread(&owner, tenant_id, provider).await else {
             return;
         };
-        if !self
-            .claim_walk_post(&owner, tenant_id, provider, oldest.epoch_seconds())
-            .await
-        {
-            return;
+        // The walked key first on every replica, so one of them wins it.
+        for key in history_store_keys(provider) {
+            if !self
+                .claim_walk_post(&owner, tenant_id, key, oldest.epoch_seconds())
+                .await
+            {
+                return;
+            }
         }
         let locale = self.resolve_locale(user_id, tenant_id, None).await;
         let year = oldest.utc_date().year().to_string();

@@ -423,6 +423,65 @@ async fn a_walk_end_posts_one_line_in_the_personal_thread() {
     );
 }
 
+/// A provider's history is one whichever source walked it: a session's walk
+/// told how far back it reaches, and the API grant's walk of the same history
+/// beside it, ending at the same oldest activity, says nothing new. One that
+/// reaches further back is told.
+#[tokio::test]
+async fn a_walk_end_the_other_source_already_told_posts_nothing() {
+    let db = create_test_db().await;
+    let repos: Arc<RepositoryRegistry> = Arc::clone(db.repositories());
+    let (user, tenant) = seed_user(&db).await;
+    repos.users.update_locale(user, "en").await.unwrap();
+    let conversation = seed_conversation(&db, &user.to_string(), tenant).await;
+    let notifier = ServerBackfillNotifier::with_resolver_and_platform_post(
+        Arc::clone(&repos),
+        strings(),
+        Arc::new(FakeResolver::new(Arc::new(CapturingChannel::default()))),
+        Arc::new(RecordingPost::default()),
+        Arc::from(LINK_SECRET),
+        BASE_URL.to_owned(),
+    );
+    let by_the_session = HistoryWalkCompletion {
+        user_id: user,
+        tenant_id: tenant,
+        provider: "sciotte",
+        oldest: Timestamp::parse_from_rfc3339("2014-06-02T08:00:00Z").unwrap(),
+        activity_count: 412,
+    };
+    let by_the_grant = HistoryWalkCompletion {
+        provider: "strava",
+        ..by_the_session
+    };
+    let deeper = HistoryWalkCompletion {
+        oldest: Timestamp::parse_from_rfc3339("2011-06-02T08:00:00Z").unwrap(),
+        activity_count: 530,
+        ..by_the_grant
+    };
+
+    notifier.push_history_walk_complete(by_the_session).await;
+    notifier.push_history_walk_complete(by_the_grant).await;
+    notifier.push_history_walk_complete(deeper).await;
+
+    let posted: Vec<String> = repos
+        .chat
+        .get_messages(&conversation, &user.to_string(), tenant)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|message| message.role == "assistant")
+        .map(|message| message.content)
+        .collect();
+    let line =
+        |year: &str, count: &str| strings().render(KEY_HISTORY_WALK_COMPLETE, "en", &[year, count]);
+    assert_eq!(
+        posted,
+        vec![line("2014", "412"), line("2011", "530")],
+        "bug: a history told through one source is told again through the other, \
+         or a deeper one is not told"
+    );
+}
+
 /// A detail walk's end is one line in the athlete's personal thread, the
 /// count of activities whose efforts it read, sent once per walk however
 /// many replicas end it; a later walk, asked later, posts its own.

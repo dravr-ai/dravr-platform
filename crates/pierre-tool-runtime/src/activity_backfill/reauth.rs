@@ -7,11 +7,13 @@
 use std::sync::Arc;
 
 use dravr_tronc::dates::Timestamp;
+use pierre_core::errors::AppResult;
 use pierre_core::models::{ReauthMark, TenantId};
+use pierre_database::repositories::JobLease;
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use super::ActivityBackfillJob;
+use super::{now_ms, ActivityBackfillJob};
 use crate::protocol::reauth_notice::{flag_needs_reauth, ReauthNotice};
 use crate::runtime::ToolRuntime;
 
@@ -21,10 +23,12 @@ pub(super) const SESSION_EXPIRED: &str = "session_expired";
 
 /// React to a backfill that found `job`'s provider session dead: flag the
 /// connection, tell the athlete once, and answer the conversation that asked.
+/// Returns whether a reconnect is what `job` waits for
+/// ([`backfill_session_expired`]).
 pub(super) async fn notify_backfill_reauth(
     job: &ActivityBackfillJob,
     attempt_started_at: Timestamp,
-) {
+) -> bool {
     backfill_session_expired(
         &job.resources,
         job.user_id,
@@ -33,7 +37,31 @@ pub(super) async fn notify_backfill_reauth(
         job.pierre_conversation_id.as_deref(),
         attempt_started_at,
     )
-    .await;
+    .await
+}
+
+/// End the history walk `job` holds under `lease` once its source refused the
+/// athlete's credential, and react to it ([`notify_backfill_reauth`]).
+///
+/// The walked source is the athlete's own connection: flagged and told as
+/// every background read does (carnet#1494). With none to flag, no reconnect
+/// says when to ask again, so the end is stamped as a failure's and waits out
+/// its back-off. `Ok(false)` when the row is no longer this step's.
+///
+/// # Errors
+///
+/// Returns the ledger's error when the end cannot be written.
+pub(super) async fn end_refused_walk(
+    job: &ActivityBackfillJob,
+    lease: &JobLease,
+    attempt_started_at: Timestamp,
+) -> AppResult<bool> {
+    let ledger = &job.resources.repos().activity_backfill_jobs;
+    if notify_backfill_reauth(job, attempt_started_at).await {
+        ledger.end_backfill_job_incomplete(lease).await
+    } else {
+        ledger.fail_history_walk(lease, now_ms()).await
+    }
 }
 
 /// What a backfill that began at `attempt_started_at` does when it finds the
@@ -51,6 +79,11 @@ pub(super) async fn notify_backfill_reauth(
 ///    while still disconnected gets the link again, so a first link that was
 ///    broken or never clicked does not silence them.
 ///
+/// Returns whether the connection says what comes next: it stands flagged
+/// until the athlete reconnects, or they reconnected since. `false` when no
+/// connection row stands for the credential, or it could not be flagged:
+/// nothing but time then holds the next attempt back.
+///
 /// `pub` so the integration suite can drive it without a session reader.
 pub async fn backfill_session_expired(
     runtime: &Arc<dyn ToolRuntime>,
@@ -59,8 +92,8 @@ pub async fn backfill_session_expired(
     provider: &str,
     pierre_conversation_id: Option<&str>,
     attempt_started_at: Timestamp,
-) {
-    let notice = match flag_needs_reauth(
+) -> bool {
+    let (flagged, notice) = match flag_needs_reauth(
         runtime,
         user_id,
         tenant_id,
@@ -75,23 +108,24 @@ pub async fn backfill_session_expired(
                 provider = %provider,
                 "Activity backfill: reconnected since the backfill began; nothing to send"
             );
-            return;
+            return true;
         }
-        Ok((_, notice)) => notice,
+        Ok((mark, notice)) => (mark != ReauthMark::NoConnection, notice),
         Err(e) => {
             warn!(error = %e, provider = %provider, "Activity backfill: could not flag the expired session");
-            ReauthNotice::default()
+            (false, ReauthNotice::default())
         }
     };
     if notice.chat_channels > 0 {
-        return;
+        return flagged;
     }
     let (Some(conversation_id), Some(notifier)) =
         (pierre_conversation_id, runtime.backfill_notifier())
     else {
-        return;
+        return flagged;
     };
     notifier
         .push_provider_reauth(user_id, tenant_id, conversation_id, provider)
         .await;
+    flagged
 }

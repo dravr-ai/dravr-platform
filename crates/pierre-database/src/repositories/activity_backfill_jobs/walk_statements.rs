@@ -79,6 +79,67 @@ pub(crate) const PURGED_HISTORY_WALKS_SQL: &str = "SELECT user_id, tenant_id, pr
      ORDER BY created_at_ms ASC \
      LIMIT $4";
 
+/// The histories whose walk (`$3`) stopped short of the rows the current
+/// capture (`$6`) of the key `$1` would store, at most `$8`: one that ended,
+/// at its end (`$4`) or incomplete (`$5`), under `$1` or its pair `$2` while
+/// the coverage record of `$1` names an older capture, whether the walk read
+/// `$1` or never did (a session walked alone beside the grant, or dead before
+/// it handed off to it); or one that ended incomplete reading `$1`, unless
+/// the current capture read `$1` whole since. A walk that stopped in the
+/// other key's phase is not `$1`'s: it waits for that key to be live.
+///
+/// The athlete whose walks were asked or failed longest ago comes first, so
+/// one whose walk fails every day never takes the turn of those still waiting.
+///
+/// The athlete's walks under both keys were asked, and failed, by `$7`: one
+/// asked or failed since holds the other back, so an athlete whose walk could
+/// not start again yet never takes a sweep's turn.
+///
+/// Only for an athlete who can be read through `$1`: a token row, its
+/// connection active and their own when there is one. And only while no walk
+/// of `$1` or its pair `$2` is owed to anyone, so one history is read at a
+/// time out of the budget every athlete shares.
+///
+/// Across every tenant, as the resume sweep's claim reads. The tables
+/// disagree on the id types on Postgres (`uuid` coverage ids, token user and
+/// job tenant, text elsewhere), so each join compares the `uuid` side cast
+/// down to text.
+pub(crate) const RECAPTURES_OWED_SQL: &str = "SELECT j.user_id, j.tenant_id \
+     FROM activity_backfill_jobs j \
+     WHERE j.kind = $3 AND j.provider IN ($1, $2) \
+       AND (((j.outcome = $4 OR (j.outcome = $5 AND COALESCE(j.walk_backend, $1) = $1)) \
+             AND EXISTS (SELECT 1 FROM activity_backfill_coverage c \
+                         WHERE CAST(c.user_id AS TEXT) = j.user_id \
+                           AND c.tenant_id = j.tenant_id \
+                           AND c.provider = $1 AND c.capture_version < $6)) \
+            OR (j.outcome = $5 AND COALESCE(j.walk_backend, j.provider) = $1 \
+                AND NOT EXISTS (SELECT 1 FROM activity_backfill_coverage w \
+                                WHERE CAST(w.user_id AS TEXT) = j.user_id \
+                                  AND w.tenant_id = j.tenant_id \
+                                  AND w.provider = $1 AND w.capture_version >= $6 \
+                                  AND w.hit_feed_end))) \
+       AND NOT EXISTS (SELECT 1 FROM activity_backfill_jobs r \
+                       WHERE r.kind = $3 AND r.user_id = j.user_id \
+                         AND r.tenant_id = j.tenant_id AND r.provider IN ($1, $2) \
+                         AND (r.created_at_ms > $7 OR COALESCE(r.ended_at_ms, 0) > $7)) \
+       AND EXISTS (SELECT 1 FROM user_oauth_tokens t \
+                   WHERE CAST(t.user_id AS TEXT) = j.user_id \
+                     AND CAST(t.tenant_id AS TEXT) = CAST(j.tenant_id AS TEXT) \
+                     AND t.provider = $1) \
+       AND NOT EXISTS (SELECT 1 FROM provider_connections p \
+                       WHERE p.user_id = j.user_id \
+                         AND p.tenant_id = CAST(j.tenant_id AS TEXT) \
+                         AND p.provider = $1 \
+                         AND (p.status IN ('revoked', 'needs_reauth') \
+                              OR p.connection_type = 'delegated')) \
+       AND NOT EXISTS (SELECT 1 FROM activity_backfill_jobs o \
+                       WHERE o.kind = $3 AND o.outcome IS NULL \
+                         AND (o.provider IN ($1, $2) OR o.walk_backend = $1)) \
+     GROUP BY j.user_id, j.tenant_id \
+     ORDER BY MAX(CASE WHEN j.ended_at_ms > j.created_at_ms THEN j.ended_at_ms \
+                       ELSE j.created_at_ms END) ASC \
+     LIMIT $8";
+
 /// Ends a history walk whose last attempt failed, while it is owed: the row
 /// is kept, released, as incomplete (`$3`), stamped with when it ended
 /// (`$4`), which holds a re-ask off ([`RESUME_INCOMPLETE_HISTORY_WALK_SQL`]).

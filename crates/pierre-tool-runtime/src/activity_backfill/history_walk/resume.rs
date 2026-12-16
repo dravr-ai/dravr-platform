@@ -23,9 +23,10 @@
 //! always fails costs one step's attempts a day, never one per ask, against
 //! the single session read service. A walk whose credential died is stamped
 //! with no end: no walk reads its session until the athlete connects it
-//! again, and then it resumes at once. A walk whose API phase lost its grant
-//! resumes only once that grant is live beside the session again, so an ask
-//! never pages a dead grant.
+//! again, and then it resumes at once. One with no connection row to flag
+//! is stamped as a failure is: no reconnect says when to ask it again. A
+//! walk whose API phase lost its grant resumes only once that grant is live
+//! beside the session again, so an ask never pages a dead grant.
 
 use std::sync::Arc;
 use std::time::Duration as StdDuration;

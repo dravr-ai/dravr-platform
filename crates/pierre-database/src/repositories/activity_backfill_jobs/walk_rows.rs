@@ -30,6 +30,34 @@ pub struct PurgedHistoryWalk {
     pub provider: String,
 }
 
+/// Which histories [`super::ActivityBackfillJobRepository::recaptures_owed`]
+/// lists: those whose walk stopped short of the rows one key's current
+/// capture would store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecaptureQuery<'key> {
+    /// The key.
+    pub key: &'key str,
+    /// The other key of its provider's history, or `key` again without one.
+    pub paired: &'key str,
+    /// The current capture version of `key`.
+    pub capture_version: u32,
+    /// Only an athlete whose walks under both keys were asked, and ended on a
+    /// failure, at or before this (unix ms), so one that keeps stopping short
+    /// is not asked again at once.
+    pub stopped_by_ms: i64,
+    /// At most this many.
+    pub limit: i64,
+}
+
+/// A history owed a walk by its key's current capture ([`RecaptureQuery`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwedRecapture {
+    /// Athlete whose history it is.
+    pub user_id: Uuid,
+    /// Tenant its walk is filed under.
+    pub tenant_id: TenantId,
+}
+
 /// Which history walk row a reopen of its API phase may take
 /// ([`super::ActivityBackfillJobRepository::reopen_history_walk`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

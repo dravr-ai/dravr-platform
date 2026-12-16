@@ -17,8 +17,9 @@
 //! while a grant is alive, because it reads years in one request where an
 //! API pages a few hundred activities at a time (D2). Once the session finds
 //! nothing more, a live API grant beside it pages below the oldest row the
-//! session stored ([`walk_hand_off`]). The push is never walked: it holds
-//! only what arrived after the athlete connected it.
+//! session stored ([`walk_hand_off`]), or from the head of its list while its
+//! own rows are an older capture's ([`holds_older_capture`]). The push is
+//! never walked: it holds only what arrived after the athlete connected it.
 //!
 //! A live read of the provider is not ordered here: it follows the athlete's
 //! read plan ([`pierre_providers::backend_resolver::read_plan`], carnet#1494),
@@ -175,9 +176,11 @@ pub async fn walk_source(
 ///
 /// The session reads years a request, so it walks first; what it never
 /// listed (a workout older than the session read reaches) is still the API's to
-/// page, below the oldest row the session stored. `None` when `backend` is
-/// not a session, and when no such grant is live: a push holds nothing from
-/// before the athlete connected it, so it is never walked.
+/// page, below the oldest row the session stored; a grant whose own rows an
+/// older capture stored ([`holds_older_capture`]) is paged from the head of
+/// its list. `None` when `backend` is not a session, and when no such grant is
+/// live: a push holds nothing from before the athlete connected it, so it is
+/// never walked.
 pub async fn walk_hand_off(
     repos: &RepositoryRegistry,
     user_id: Uuid,
@@ -301,15 +304,14 @@ pub async fn walk_across_pair(
 
 /// Whether the walk filed under `key`, and the API grant `walk_backend` its
 /// phase handed off to, were read by their keys' current capture: no key the
-/// walk wrote rows under holds a coverage record an older capture stamped
-/// (`pierre_core::constants::provider_capture`).
+/// walk wrote rows under holds an older capture's rows
+/// ([`holds_older_capture`]).
 ///
 /// A walk stamps its key's current capture on the coverage it records as it
 /// goes and as it ends, so a record below the current version is a walk that
 /// ended before a capture fix: its rows lack what the fix reads, or hold what
-/// it leaves out. A key with no record (a retention expiry or a purge took
-/// it) says nothing against the walk, and neither does a record that cannot
-/// be read (logged): neither asks the history again.
+/// it leaves out. A record that cannot be read (logged) says nothing against
+/// the walk: it never asks the history again.
 async fn walk_holds_current_capture(
     repos: &RepositoryRegistry,
     user_id: Uuid,
@@ -318,21 +320,38 @@ async fn walk_holds_current_capture(
     walk_backend: Option<&str>,
 ) -> bool {
     for walked in iter::once(key).chain(walk_backend) {
-        match repos
-            .activity_cache
-            .get_backfill_coverage(user_id, &tenant_id, walked)
-            .await
-        {
-            Ok(Some(coverage)) if coverage.capture_version < current_capture_version(walked) => {
-                return false;
-            }
-            Ok(_) => {}
+        match holds_older_capture(repos, user_id, tenant_id, walked).await {
+            Ok(true) => return false,
+            Ok(false) => {}
             Err(e) => {
                 warn!(user_id = %user_id, key = walked, error = %e, "History walk: the coverage record could not be read; the walk reads as read by the current capture");
             }
         }
     }
     true
+}
+
+/// Whether a capture older than `key`'s current one stored its rows.
+///
+/// Its coverage record then carries an older capture version
+/// (`pierre_core::constants::provider_capture`). A key with no record (a
+/// retention expiry or a purge took it, or no walk ever read it) says nothing
+/// against its rows.
+///
+/// # Errors
+///
+/// Returns the store's error when the record cannot be read.
+pub async fn holds_older_capture(
+    repos: &RepositoryRegistry,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    key: &str,
+) -> AppResult<bool> {
+    let coverage = repos
+        .activity_cache
+        .get_backfill_coverage(user_id, &tenant_id, key)
+        .await?;
+    Ok(coverage.is_some_and(|held| held.capture_version < current_capture_version(key)))
 }
 
 /// Whether the user holds `backend` live in the tenant

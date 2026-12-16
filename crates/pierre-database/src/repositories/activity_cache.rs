@@ -400,12 +400,8 @@ pub trait ActivityCacheRepository: Send + Sync {
 
     /// Record how deep a completed backfill reached for `(tenant, user,
     /// provider)`, and which capture version produced its rows. Overwrites any
-    /// prior row. Within one capture version coverage only deepens, because a
-    /// query shallower than the recorded floor is already covered and never
-    /// reaches this write. Across versions the overwrite is what keeps the
-    /// claim true: a record at an older version reads as not covered, so a
-    /// shallower re-capture does reach this write, and it must replace the old
-    /// deeper floor rather than inherit a depth the new capture never re-read.
+    /// prior row: what a read leaves over the record held is
+    /// [`BackfillCoverage::over`]'s to say, which every writer asks first.
     async fn upsert_backfill_coverage(
         &self,
         user_id: Uuid,
@@ -448,7 +444,7 @@ pub trait ActivityCacheRepository: Send + Sync {
 /// How deep a historical backfill has reached, and whether that serves a
 /// window as-is.
 mod coverage;
-pub use coverage::{historical_depth_covered, BackfillCoverage};
+pub use coverage::{historical_depth_covered, BackfillCoverage, CoverageRead, ReadFrom};
 
 mod records;
 /// Decoding a cache row of either backend into the types the trait returns

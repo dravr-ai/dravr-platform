@@ -82,10 +82,10 @@ use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 /// Seconds in a day.
-const DAY: i64 = 86_400;
+pub(crate) const DAY: i64 = 86_400;
 
 /// Seconds in a year, as the test counts them.
-const YEAR: i64 = 365 * DAY;
+pub(crate) const YEAR: i64 = 365 * DAY;
 
 /// How long a walk gets to end before the test gives up.
 const WALK_DEADLINE: Duration = Duration::from_secs(30);
@@ -93,13 +93,13 @@ const WALK_DEADLINE: Duration = Duration::from_secs(30);
 /// The session stand-in: the starts (unix seconds) its account lists, and
 /// every activity read's query.
 #[derive(Default)]
-struct MockSession {
+pub(crate) struct MockSession {
     starts: Mutex<Vec<i64>>,
     reads: Mutex<Vec<String>>,
 }
 
 impl MockSession {
-    fn read_count(&self) -> usize {
+    pub(crate) fn read_count(&self) -> usize {
         self.reads.lock().unwrap().len()
     }
 }
@@ -209,19 +209,19 @@ impl BackfillNotifier for Told {
 
 /// What one test stands up: the server, both stand-ins, the athlete and
 /// what they were told.
-struct Fixture {
-    resources: Arc<ServerContext>,
-    session: Arc<MockSession>,
-    strava: Arc<MockStrava>,
+pub(crate) struct Fixture {
+    pub(crate) resources: Arc<ServerContext>,
+    pub(crate) session: Arc<MockSession>,
+    pub(crate) strava: Arc<MockStrava>,
     told: Arc<Told>,
-    user_id: Uuid,
-    tenant: TenantId,
+    pub(crate) user_id: Uuid,
+    pub(crate) tenant: TenantId,
 }
 
 /// A server reaching the session stand-in over `session_starts` and the
 /// Strava stand-in, with a Strava window of `per_window` requests a day, and
 /// an athlete holding the usr/pwd session — and the API grant when `grant`.
-async fn fixture(session_starts: Vec<i64>, per_window: u32, grant: bool) -> Fixture {
+pub(crate) async fn fixture(session_starts: Vec<i64>, per_window: u32, grant: bool) -> Fixture {
     let (reader, session) = spawn_session(session_starts).await;
     let (api_base, strava) = mock_strava().await;
     let mut config = common::test_server_config_with_sciotte(&reader);
@@ -292,12 +292,12 @@ async fn hold_session(resources: &Arc<ServerContext>, user_id: Uuid, tenant: Ten
 }
 
 impl Fixture {
-    fn runtime(&self) -> Arc<dyn ToolRuntime> {
+    pub(crate) fn runtime(&self) -> Arc<dyn ToolRuntime> {
         self.resources.clone()
     }
 
     /// What the ledger holds for the walk, under the session's key.
-    async fn state(&self) -> Option<BackfillJobState> {
+    pub(crate) async fn state(&self) -> Option<BackfillJobState> {
         self.resources
             .common
             .repos
@@ -330,7 +330,7 @@ impl Fixture {
     }
 
     /// Run one sweep of the walk, in a fresh Strava window when `fresh`.
-    async fn sweep(&self, fresh: bool) {
+    pub(crate) async fn sweep(&self, fresh: bool) {
         if fresh {
             open_window(&self.resources).await;
             paused_retries_due(&self.resources, self.user_id).await;
@@ -349,7 +349,7 @@ impl Fixture {
     /// moment that step releases it, before the test ever saw the row
     /// between the two: on a slow database the walk then runs past the step
     /// the test stops at, and the state it waits for never comes.
-    async fn step_until<F, Fut>(&self, fresh: bool, what: &str, reached: F)
+    pub(crate) async fn step_until<F, Fut>(&self, fresh: bool, what: &str, reached: F)
     where
         F: Fn() -> Fut,
         Fut: Future<Output = bool>,
@@ -385,7 +385,7 @@ impl Fixture {
     }
 
     /// Sweep the walk, a fresh window each pass, until its row ends.
-    async fn walk_to_the_end(&self) {
+    pub(crate) async fn walk_to_the_end(&self) {
         let deadline = Instant::now() + WALK_DEADLINE;
         loop {
             let state = self.state().await;
@@ -410,7 +410,7 @@ impl Fixture {
     }
 
     /// Activities stored under `key`.
-    async fn rows(&self, key: &str) -> i64 {
+    pub(crate) async fn rows(&self, key: &str) -> i64 {
         rows_under(&self.resources, self.user_id, self.tenant, key).await
     }
 }
@@ -983,16 +983,16 @@ async fn a_reopened_walk_that_finds_nothing_older_tells_nothing() {
 
 /// While renamed, every read of a coverage record fails (each names
 /// `capture_version`).
-const BREAK_COVERAGE_READS: &str = "ALTER TABLE activity_backfill_coverage \
+pub(crate) const BREAK_COVERAGE_READS: &str = "ALTER TABLE activity_backfill_coverage \
      RENAME COLUMN capture_version TO capture_version_unread";
 
 /// Undoes [`BREAK_COVERAGE_READS`].
-const MEND_COVERAGE_READS: &str = "ALTER TABLE activity_backfill_coverage \
+pub(crate) const MEND_COVERAGE_READS: &str = "ALTER TABLE activity_backfill_coverage \
      RENAME COLUMN capture_version_unread TO capture_version";
 
 /// Wait until the athlete was told `count` walk ends: a walk records its
 /// coverage before it tells its end.
-async fn walks_told(fx: &Fixture, count: usize) {
+pub(crate) async fn walks_told(fx: &Fixture, count: usize) {
     let deadline = Instant::now() + WALK_DEADLINE;
     while fx.told.walks.lock().unwrap().len() < count {
         assert!(
@@ -1164,21 +1164,12 @@ async fn a_session_that_lapses_mid_api_phase_leaves_one_walk_of_the_grant() {
     };
 
     assert!(walk(WalkTrigger::Connected).await, "the session is walked");
-    let deadline = Instant::now() + WALK_DEADLINE;
-    loop {
-        let row = repos
-            .activity_backfill_jobs
-            .history_walk_row(fx.user_id, fx.tenant, oauth_providers::SCIOTTE)
-            .await
-            .unwrap()
-            .expect("the walk's row is kept");
-        if row.walk_backend.as_deref() == Some(oauth_providers::STRAVA) {
-            assert_eq!(row.state, BackfillJobState::Owed, "the API phase is owed");
-            break;
-        }
-        assert!(Instant::now() < deadline, "the session never handed off");
-        fx.sweep(true).await;
-    }
+    fx.reach_the_api_phase().await;
+    assert_eq!(
+        fx.state().await,
+        Some(BackfillJobState::Owed),
+        "the API phase is owed"
+    );
     let listed = fx.strava.listing_count();
 
     repos
@@ -1708,7 +1699,7 @@ async fn the_api_phase_starts_below_the_sessions_own_oldest_row_not_a_stray_gran
 impl Fixture {
     /// Sweep the walk until its session handed off to the grant and no step
     /// holds the row: the API phase is owed, its next step not yet taken.
-    async fn reach_the_api_phase(&self) {
+    pub(crate) async fn reach_the_api_phase(&self) {
         self.step_until(true, "the session handed off", move || async move {
             self.resources
                 .common
@@ -1727,7 +1718,7 @@ impl Fixture {
 
     /// Claim the walk's row the way another instance's sweep does, leased
     /// for a whole lease, and never run it: the instance dies holding it.
-    async fn claim_as_a_runner_that_dies(&self) {
+    pub(crate) async fn claim_as_a_runner_that_dies(&self) {
         age_job_rows(&self.resources, self.user_id).await;
         let claimed = self
             .resources
@@ -1753,7 +1744,7 @@ impl Fixture {
 
     /// Let every lease the athlete's rows hold run out, as a dead runner's
     /// does once its lease has passed.
-    async fn lapse_leases(&self) {
+    pub(crate) async fn lapse_leases(&self) {
         let sql = "UPDATE activity_backfill_jobs SET leased_until_ms = 0 WHERE user_id = $1";
         match self.resources.agent.database.backend() {
             DatabaseBackend::SQLite(sqlite) => {
@@ -1775,7 +1766,7 @@ impl Fixture {
     }
 
     /// The usr/pwd session expires: the grant becomes the walk's source.
-    async fn lapse_session(&self) {
+    pub(crate) async fn lapse_session(&self) {
         self.resources
             .common
             .repos
@@ -2703,7 +2694,7 @@ impl Fixture {
     }
 
     /// Run `sql` on the server's database.
-    async fn execute(&self, sql: &str) {
+    pub(crate) async fn execute(&self, sql: &str) {
         match self.resources.agent.database.backend() {
             DatabaseBackend::SQLite(sqlite) => {
                 sqlx::query(sqlx::AssertSqlSafe(sql))

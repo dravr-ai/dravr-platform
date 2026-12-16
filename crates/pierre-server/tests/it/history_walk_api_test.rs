@@ -82,6 +82,9 @@ const WALK_DEADLINE: Duration = Duration::from_secs(20);
 pub(crate) struct MockStrava {
     /// Activity starts (unix seconds) the athlete's history holds.
     starts: Mutex<Vec<i64>>,
+    /// The summary fields a ride carries on top of the stand-in's own, by its
+    /// start: its watts.
+    fields: Mutex<HashMap<i64, Value>>,
     /// When the account was created, if the profile says.
     created_at: Mutex<Option<i64>>,
     /// Every listing's `after` and `before`.
@@ -98,12 +101,31 @@ pub(crate) struct MockStrava {
     held: Notify,
     /// Whether the held listing fails once the gate lets it go.
     fail_held: Mutex<bool>,
+    /// Whether the athlete withdrew the grant: every read answers 401.
+    withdrawn: Mutex<bool>,
 }
 
 impl MockStrava {
     /// Serve `starts` as the athlete's history.
     pub(crate) fn serve(&self, starts: Vec<i64>) {
         *self.starts.lock().unwrap() = starts;
+    }
+
+    /// Serve the ride starting at `start` with `fields` (a JSON object) in its
+    /// summary.
+    pub(crate) fn carry(&self, start: i64, fields: Value) {
+        self.fields.lock().unwrap().insert(start, fields);
+    }
+
+    /// The ride starting at `start`, whose id is its start.
+    fn ride(&self, start: i64) -> Value {
+        let mut ride = ride_json(start);
+        if let Some(Value::Object(fields)) = self.fields.lock().unwrap().get(&start) {
+            for (name, value) in fields {
+                ride[name] = value.clone();
+            }
+        }
+        ride
     }
 
     /// How many activity listings the stand-in has answered.
@@ -149,6 +171,20 @@ impl MockStrava {
         *self.fail_held.lock().unwrap() = true;
     }
 
+    /// Refuse every read from now on, as Strava does once the athlete
+    /// withdrew the grant. A refused listing is still counted.
+    pub(crate) fn withdraw(&self) {
+        *self.withdrawn.lock().unwrap() = true;
+    }
+
+    /// Whether the grant still stands.
+    fn admits(&self) -> Result<(), StatusCode> {
+        if *self.withdrawn.lock().unwrap() {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        Ok(())
+    }
+
     /// Wait until a listing reached the gate [`Self::hold_next_listing`] set.
     pub(crate) async fn listing_held(&self) {
         timeout(Duration::from_secs(10), self.held.notified())
@@ -158,14 +194,15 @@ impl MockStrava {
 }
 
 /// `GET /athlete`: the profile, with its `created_at` when the mock has one.
-async fn athlete_profile(State(mock): State<Arc<MockStrava>>) -> Json<Value> {
+async fn athlete_profile(State(mock): State<Arc<MockStrava>>) -> Result<Json<Value>, StatusCode> {
     *mock.profiles.lock().unwrap() += 1;
+    mock.admits()?;
     let created = *mock.created_at.lock().unwrap();
     let mut profile = json!({ "id": 4242, "username": "walker", "firstname": "Wal" });
     if let Some(created) = created {
         profile["created_at"] = json!(Timestamp::from_epoch_seconds(created).unwrap().to_rfc3339());
     }
-    Json(profile)
+    Ok(Json(profile))
 }
 
 /// `GET /athlete/activities`: the activities within `after`/`before`, newest
@@ -177,6 +214,7 @@ async fn list_activities(
     let bound = |name: &str| query.get(name).and_then(|value| value.parse::<i64>().ok());
     let (after, before) = (bound("after"), bound("before"));
     mock.listings.lock().unwrap().push((after, before));
+    mock.admits()?;
     let hold = mock.hold.lock().unwrap().take();
     if let Some(gate) = hold {
         mock.held.notify_one();
@@ -202,14 +240,14 @@ async fn list_activities(
     listed.sort_unstable_by(|a, b| b.cmp(a));
     listed.truncate(per_page);
     Ok(Json(Value::Array(
-        listed.iter().map(|start| ride_json(*start)).collect(),
+        listed.iter().map(|start| mock.ride(*start)).collect(),
     )))
 }
 
 /// `GET /activities/{id}`: the ride whose id is its start, as a detail.
 async fn activity_detail(State(mock): State<Arc<MockStrava>>, Path(id): Path<i64>) -> Json<Value> {
     mock.details.lock().unwrap().push(id);
-    let mut detail = ride_json(id);
+    let mut detail = mock.ride(id);
     detail["description"] = json!("Sortie au parc");
     Json(detail)
 }

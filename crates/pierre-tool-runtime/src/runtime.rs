@@ -141,6 +141,9 @@ pub enum WalkTrigger {
     DepthMissing,
     /// The personal-best seed found an athlete whose history no walk copied.
     Seed,
+    /// The resume sweep found a history whose walk an older capture read, or
+    /// that ended incomplete, with nobody asking for it.
+    CaptureMoved,
     /// A step of the walk found its phase taken by a purge while it ran, and
     /// asked again once it stopped: a grant connected meanwhile reopens it.
     PhaseReset,

@@ -24,7 +24,9 @@
 //! grant beside it ([`walk_hand_off`]) pages strictly below the oldest row
 //! the session itself stored: what the service never listed is still the
 //! API's, and a deep page an old live read left under the grant's key never
-//! makes it skip the years above that page. The hand-off is written on the
+//! makes it skip the years above that page. A grant whose own rows an older
+//! capture stored is paged from the head of its list instead, once, which
+//! rewrites them ([`hand_off_below`]). The hand-off is written on the
 //! row before the API is asked anything ([`WalkHandOff`]), so a restart or a
 //! budget pause resumes the API phase. The row keeps the session's key and
 //! stays owed through both phases, so every reader of the walk sees one walk
@@ -102,19 +104,18 @@ use std::sync::Arc;
 use std::time::{Duration as StdDuration, Instant};
 
 use dravr_tronc::dates::Timestamp;
-use pierre_core::constants::provider_capture::current_capture_version;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::TenantId;
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_database::repositories::{
-    BackfillCoverage, BackfillJobKind, JobFloor, JobLease, JobProgressStep, ReopenFrom, WalkHandOff,
+    BackfillJobKind, JobFloor, JobLease, JobProgressStep, ReopenFrom, WalkHandOff,
 };
 use pierre_providers::ai_scope;
 use pierre_providers::core::ActivityQueryParams;
 use pierre_providers::CoreFitnessProvider;
 use pierre_services::training_history_read::{
-    history_sources_for, history_store_keys, walk_across_pair, walk_hand_off, walk_source,
-    HistorySourceRole, PairWalk,
+    history_sources_for, history_store_keys, holds_older_capture, walk_across_pair, walk_hand_off,
+    walk_source, HistorySourceRole, PairWalk,
 };
 use tokio::time;
 use tracing::{info, instrument, warn};
@@ -123,8 +124,8 @@ use uuid::Uuid;
 use land::StepSpan;
 
 use super::{
-    keep_backfill_lease, lease_ms, notify_backfill_reauth, now_ms, pause::paused_by,
-    provider_tenant_id_str, spawn_activity_backfill, ActivityBackfillJob, MAX_BACKFILL_ATTEMPTS,
+    coverage, keep_backfill_lease, lease_ms, now_ms, pause::paused_by, provider_tenant_id_str,
+    reauth::end_refused_walk, spawn_activity_backfill, ActivityBackfillJob, MAX_BACKFILL_ATTEMPTS,
 };
 use crate::implementations::data_helpers::historical_backfill_fetch_limit;
 use crate::protocol::types::auth_required_provider;
@@ -133,6 +134,10 @@ use crate::runtime::{HistoryWalkCompletion, ToolRuntime, WalkTrigger};
 
 /// What a step does with what it read, a capture short of its window included
 mod land;
+/// The walk a history an older capture read is owed, asked by the resume sweep
+pub(crate) mod recapture;
+/// The daily load of the older days a walk rewrote, scored again as it ends
+mod rescore;
 /// An incomplete walk asked again: resumed from its cursor, after its back-off
 mod resume;
 /// What a walk copies on top of the activities: the wellness before a push grant
@@ -306,8 +311,7 @@ async fn walk_of_pair(
 /// no grant stands beside the session, the walk already ran that phase, a
 /// step still holds its lease, or the ledger could not be read or written.
 ///
-/// The phase pages below the oldest row the session itself stored, as every
-/// hand-off does ([`hand_off_below`]).
+/// The phase starts where every hand-off does ([`hand_off_below`]).
 async fn reopen_for_grant(
     runtime: &Arc<dyn ToolRuntime>,
     user_id: Uuid,
@@ -412,10 +416,16 @@ pub(crate) async fn resolve_purged_walk(
 /// below the oldest activity the session itself stored, under `backend`'s
 /// own key. Never below a page under the grant's key: an old live read may
 /// have left one deep page there, and paging below it would skip every year
-/// above it. `Ok(None)`
-/// when `backend` is no session or no such grant is live; `Err` when the
-/// store could not be read, so the hand-off is tried again rather than
-/// paging the API from the head.
+/// above it.
+///
+/// From the head of the grant's list (`before_ts` unset) when an older
+/// capture stored the grant's own rows ([`holds_older_capture`]): those above
+/// the session's oldest activity are served beside the session's copies, and
+/// only the grant's own read rewrites them (carnet#2118). Its first step
+/// stamps the grant's current capture, so no later hand-off reads them again.
+/// `Ok(None)` when `backend` is no session or no such grant is live; `Err`
+/// when the store could not be read, so the hand-off is tried again rather
+/// than paging the API from the head.
 async fn hand_off_below(
     runtime: &Arc<dyn ToolRuntime>,
     user_id: Uuid,
@@ -427,9 +437,16 @@ async fn hand_off_below(
     let Some(grant) = walk_hand_off(repos, user_id, tenant_id, backend).await else {
         return Ok(None);
     };
-    let before_ts = oldest_stored(runtime, user_id, tenant_id, &[backend])
-        .await?
-        .map(Timestamp::epoch_seconds);
+    let before_ts = match holds_older_capture(repos, user_id, tenant_id, &grant.backend).await {
+        Ok(true) => None,
+        Ok(false) => oldest_stored(runtime, user_id, tenant_id, &[backend])
+            .await?
+            .map(Timestamp::epoch_seconds),
+        Err(e) => {
+            warn!(user_id = %user_id, grant = %grant.backend, error = %e, "History walk: the grant's coverage record could not be read");
+            return Err(());
+        }
+    };
     Ok(Some(WalkHandOff {
         backend: grant.backend,
         before_ts,
@@ -598,29 +615,11 @@ async fn settle_step(
         Step::Walked(step) => {
             let written = ledger.record_job_progress(lease, step).await;
             if matches!(written, Ok(true)) {
-                record_walk_coverage(job, step.before_ts, false).await;
+                coverage::record_walk(job, step.before_ts, false).await;
             }
             log_write("a step landed; the next reads below it", written, job)
         }
-        Step::Ended(step) => {
-            let below = hand_off_below(
-                &job.resources,
-                job.user_id,
-                job.tenant_id,
-                &job.provider_name,
-                step.rows_landed,
-            )
-            .await;
-            match below {
-                Ok(Some(hand_off)) => hand_off_to_grant(job, lease, step, &hand_off).await,
-                Ok(None) => end_walk(job, lease, attempts, step).await,
-                Err(()) => log_write(
-                    "the store could not be read for the hand-off; the sweep retries the step",
-                    Ok(true),
-                    job,
-                ),
-            }
-        }
+        Step::Ended(step) => settle_end(job, lease, attempts, step).await,
         Step::Paused(until_ms) => log_write(
             "a request budget refused the step; it resumes in a later window",
             ledger
@@ -628,16 +627,11 @@ async fn settle_step(
                 .await,
             job,
         ),
-        Step::AuthRequired => {
-            // The walked source is the athlete's own connection: flagged and
-            // told as every background read does (carnet#1494).
-            notify_backfill_reauth(job, attempt_started_at).await;
-            log_write(
-                "the source's credential is dead; the walk ends incomplete",
-                ledger.end_backfill_job_incomplete(lease).await,
-                job,
-            )
-        }
+        Step::AuthRequired => log_write(
+            "the source's credential is dead; the walk ends incomplete",
+            end_refused_walk(job, lease, attempt_started_at).await,
+            job,
+        ),
         // Stamped: a re-ask waits out its back-off ([`resume`]).
         Step::Failed if attempts >= MAX_BACKFILL_ATTEMPTS => log_write(
             "failed on its last attempt; the walk ends incomplete",
@@ -667,9 +661,31 @@ async fn settle_step(
     }
 }
 
+/// What a source's last `step` does to the walk's row: hand it off to the
+/// API grant beside the session, or end it. `false` when the row is no longer
+/// this step's.
+async fn settle_end(
+    job: &ActivityBackfillJob,
+    lease: &JobLease,
+    attempts: i64,
+    step: JobProgressStep,
+) -> bool {
+    let (runtime, user_id, tenant_id) = (&job.resources, job.user_id, job.tenant_id);
+    let landed = step.rows_landed;
+    match hand_off_below(runtime, user_id, tenant_id, &job.provider_name, landed).await {
+        Ok(Some(hand_off)) => hand_off_to_grant(job, lease, step, &hand_off).await,
+        Ok(None) => end_walk(job, lease, attempts, step).await,
+        Err(()) => log_write(
+            "the store could not be read for the hand-off; the sweep retries the step",
+            Ok(true),
+            job,
+        ),
+    }
+}
+
 /// Move the walk to its API phase once the session's last `step` found
-/// nothing more: the row reads the grant from now on, below the oldest
-/// stored row, and what the session reached is recorded as its coverage.
+/// nothing more: the row reads the grant from now on, from where `hand_off`
+/// says, and what the session reached is recorded as its coverage.
 /// `false` when the row is no longer this step's.
 async fn hand_off_to_grant(
     job: &ActivityBackfillJob,
@@ -684,20 +700,24 @@ async fn hand_off_to_grant(
         .hand_off_history_walk(lease, hand_off)
         .await;
     if matches!(written, Ok(true)) {
-        record_walk_coverage(job, step.before_ts, false).await;
+        coverage::record_walk(job, step.before_ts, false).await;
     }
-    log_write(
-        "the session found nothing more; the grant pages below its oldest row",
-        written,
-        job,
-    )
+    let what = if hand_off.before_ts.is_some() {
+        "the session found nothing more; the grant pages below its oldest row"
+    } else {
+        "the session found nothing more; the grant pages from the head of its list"
+    };
+    log_write(what, written, job)
 }
 
 /// End the walk on its last `step`: the wellness before a push grant first,
-/// then the row kept as walked, the coverage, and the one message. A wellness
-/// copy that failed with attempts left, or that a session-read cap paused,
-/// leaves the row to the sweep, which re-runs the last step and copies again
-/// ([`wellness::copy_or_wait`]). `false` when the row is no longer this step's.
+/// then the daily load of the older days the walk rewrote, the row kept as
+/// walked, the coverage, and the one message. A wellness copy that failed
+/// with attempts left, or that a session-read cap paused, leaves the row to
+/// the sweep, which re-runs the last step and copies again
+/// ([`wellness::copy_or_wait`]); so does a rescore that failed
+/// ([`rescore::rescore_or_wait`]). `false` when the row is no longer this
+/// step's.
 async fn end_walk(
     job: &ActivityBackfillJob,
     lease: &JobLease,
@@ -705,6 +725,9 @@ async fn end_walk(
     step: JobProgressStep,
 ) -> bool {
     if let Some(kept) = wellness::copy_or_wait(job, lease, attempts).await {
+        return kept;
+    }
+    if let Some(kept) = rescore::rescore_or_wait(job, attempts).await {
         return kept;
     }
     let ended = job
@@ -724,7 +747,7 @@ async fn end_walk(
         }
     };
     log_write("reached the end of the history", Ok(true), job);
-    record_walk_coverage(job, step.before_ts, true).await;
+    coverage::record_walk(job, step.before_ts, true).await;
     announce_walked(job, landed).await;
     true
 }
@@ -778,7 +801,7 @@ async fn walk_unrecorded(job: &ActivityBackfillJob, executor: &UniversalExecutor
                 )
                 .await;
                 if let Ok(Some(hand_off)) = below {
-                    record_walk_coverage(phase, step.before_ts, false).await;
+                    coverage::record_walk(phase, step.before_ts, false).await;
                     window = ActivityQueryParams {
                         before: hand_off.before_ts,
                         after: None,
@@ -791,7 +814,8 @@ async fn walk_unrecorded(job: &ActivityBackfillJob, executor: &UniversalExecutor
                 // The activities are all in; a wellness copy left unfinished
                 // is not announced as walked, and the next ask copies again.
                 let copied = wellness::copy_unrecorded(phase).await;
-                record_walk_coverage(phase, step.before_ts, true).await;
+                rescore::rescore(phase).await;
+                coverage::record_walk(phase, step.before_ts, true).await;
                 if copied {
                     announce_walked(phase, landed).await;
                 }
@@ -1108,26 +1132,6 @@ fn failed_read(job: &ActivityBackfillJob, error: &AppError) -> Step {
         Step::AuthRequired
     } else {
         Step::Failed
-    }
-}
-
-/// Record how deep the walk has reached under its key, so the historical
-/// gate serves the walked windows from the store; `hit_feed_end` once the
-/// walk reached the end of the history.
-async fn record_walk_coverage(job: &ActivityBackfillJob, reached_ts: i64, hit_feed_end: bool) {
-    let coverage = BackfillCoverage {
-        oldest_reached_ts: reached_ts,
-        hit_feed_end,
-        capture_version: current_capture_version(&job.provider_name),
-    };
-    if let Err(e) = job
-        .resources
-        .repos()
-        .activity_cache
-        .upsert_backfill_coverage(job.user_id, &job.tenant_id, &job.provider_name, coverage)
-        .await
-    {
-        warn!(user_id = %job.user_id, error = %e, "History walk: coverage could not be recorded");
     }
 }
 

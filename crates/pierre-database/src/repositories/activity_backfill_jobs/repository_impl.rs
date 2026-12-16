@@ -603,6 +603,44 @@ macro_rules! impl_activity_backfill_job_repository {
                 Ok(settled.rows_affected() == 1)
             }
 
+            async fn recaptures_owed(
+                &self,
+                query: $crate::repositories::activity_backfill_jobs::RecaptureQuery<'_>,
+            ) -> AppResult<Vec<$crate::repositories::activity_backfill_jobs::OwedRecapture>> {
+                let failed = |e: sqlx::Error| {
+                    AppError::database(format!(
+                        "Failed to read the histories owed a walk by their current capture: {e}"
+                    ))
+                };
+                let rows = sqlx::query(
+                    $crate::repositories::activity_backfill_jobs::RECAPTURES_OWED_SQL,
+                )
+                .bind(query.key)
+                .bind(query.paired)
+                .bind(BackfillJobKind::HistoryWalk.as_str())
+                .bind($crate::repositories::activity_backfill_jobs::walked_outcome())
+                .bind($crate::repositories::activity_backfill_jobs::incomplete_outcome())
+                .bind(i64::from(query.capture_version))
+                .bind(query.stopped_by_ms)
+                .bind(query.limit)
+                .fetch_all(self.pool())
+                .await
+                .map_err(failed)?;
+                rows.iter()
+                    .map(|row| {
+                        let user_id: String = row.try_get("user_id").map_err(failed)?;
+                        Ok($crate::repositories::activity_backfill_jobs::OwedRecapture {
+                            user_id: Uuid::parse_str(&user_id).map_err(|e| {
+                                AppError::database(format!(
+                                    "owed recapture user_id is not a UUID: {e}"
+                                ))
+                            })?,
+                            tenant_id: row.try_get("tenant_id").map_err(failed)?,
+                        })
+                    })
+                    .collect()
+            }
+
             async fn purged_history_walks(
                 &self,
                 now_ms: i64,

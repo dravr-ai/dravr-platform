@@ -503,15 +503,21 @@ pub mod provider_capture {
     /// the merge never ties them and the ride counts twice in training load.
     pub const INTERVALS_ICU_CAPTURE_VERSION: u32 = 1;
 
+    /// Every provider whose capture moved from the baseline, with its current
+    /// version: the only keys that can hold rows an older capture stored.
+    pub const MOVED_CAPTURES: [(&str, u32); 3] = [
+        (SCIOTTE, SCIOTTE_STRAVA_CAPTURE_VERSION),
+        (STRAVA, STRAVA_CAPTURE_VERSION),
+        (INTERVALS_ICU, INTERVALS_ICU_CAPTURE_VERSION),
+    ];
+
     /// The capture version a backfill of `provider` writes today.
     #[must_use]
     pub fn current_capture_version(provider: &str) -> u32 {
-        match provider {
-            SCIOTTE => SCIOTTE_STRAVA_CAPTURE_VERSION,
-            STRAVA => STRAVA_CAPTURE_VERSION,
-            INTERVALS_ICU => INTERVALS_ICU_CAPTURE_VERSION,
-            _ => BASELINE_CAPTURE_VERSION,
-        }
+        MOVED_CAPTURES
+            .iter()
+            .find(|(moved, _)| *moved == provider)
+            .map_or(BASELINE_CAPTURE_VERSION, |(_, version)| *version)
     }
 }
 

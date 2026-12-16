@@ -44,11 +44,10 @@ use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
-use pierre_core::constants::provider_capture::current_capture_version;
 use pierre_core::errors::AppResult;
 use pierre_core::models::{Activity, TenantId};
 use pierre_database::repositories::{
-    ActivityBackfillJobRow, BackfillCoverage, BackfillJobKind, JobLease, JobProgress,
+    ActivityBackfillJobRow, BackfillJobKind, JobLease, JobProgress,
 };
 use pierre_providers::core::{ActivityQueryParams, FitnessProvider};
 use pierre_providers::request_budget::{in_background, is_background};
@@ -74,6 +73,8 @@ use pierre_providers::ai_scope;
 
 /// The walks a session's head refresh asks, from the capture sweep and a chat read
 pub(crate) mod after_refresh;
+/// What a read covered of the athlete's history, recorded under its key
+mod coverage;
 /// A detail walk: the segment efforts of a window's stored activities read in
 pub mod detail_walk;
 /// A history walk: the athlete's whole history paged into the store
@@ -903,7 +904,9 @@ async fn fetch_backfill_activities(
 ///
 /// Best-effort: a write failure is logged, never propagated. No-op when the job
 /// carries no `after` (only the dated gate path records coverage) or fetched
-/// nothing. The covered depth is computed via [`backfill_covered_floor_ts`].
+/// nothing. The covered depth is computed via [`backfill_covered_floor_ts`],
+/// and never vouches for what an older capture stored outside the window
+/// ([`coverage::record_window`]).
 async fn record_backfill_coverage(
     job: &ActivityBackfillJob,
     activities: &[Activity],
@@ -915,38 +918,17 @@ async fn record_backfill_coverage(
     let Some(oldest) = activities.iter().map(Activity::start_date).min() else {
         return;
     };
-    let oldest_reached_ts = oldest.epoch_seconds();
     let fetch_limit = job.query_params.limit.unwrap_or(usize::MAX);
-    let coverage = BackfillCoverage {
-        oldest_reached_ts: backfill_covered_floor_ts(
-            after_ts,
-            oldest_reached_ts,
-            fetched_count,
-            fetch_limit,
-        ),
-        // The session-read path cannot PROVE the provider feed is exhausted: a
-        // date-floored read stops at `after`, never paging below it, so
-        // "fewer than the limit" only means the requested window was exhausted,
-        // not the whole feed. Inferring feed-end from the count falsely marked
-        // every deeper query covered, serving an empty slice from a shallow
-        // cache (a 2024-bounded read masking real 2022/2023 data). Reaching
-        // the requested floor is already captured by oldest_reached_ts above;
-        // hit_feed_end stays reserved for an explicit provider feed-exhaustion
-        // signal, which the gate still honors when set.
-        hit_feed_end: false,
-        // This backfill ran through the capture deployed now, so its rows are
-        // as complete as that capture makes them.
-        capture_version: current_capture_version(&job.provider_name),
-    };
-    if let Err(e) = job
-        .resources
-        .repos()
-        .activity_cache
-        .upsert_backfill_coverage(job.user_id, &job.tenant_id, &job.provider_name, coverage)
-        .await
-    {
-        warn!(error = %e, "Activity backfill: failed to record coverage");
-    }
+    // The session-read path cannot PROVE the provider feed is exhausted: a
+    // date-floored read stops at `after`, never paging below it, so "fewer
+    // than the limit" only means the requested window was exhausted, not the
+    // whole feed. Inferring feed-end from the count falsely marked every
+    // deeper query covered, serving an empty slice from a shallow cache (a
+    // 2024-bounded read masking real 2022/2023 data), so a window records its
+    // own floor and never an end.
+    let floor =
+        backfill_covered_floor_ts(after_ts, oldest.epoch_seconds(), fetched_count, fetch_limit);
+    coverage::record_window(job, floor).await;
 }
 
 /// Page the provider's feed to the requested `after` and write the historical

@@ -22,12 +22,15 @@ pub(crate) use record_statements::{
 };
 /// What a history walk's API phase is reopened from
 mod walk_rows;
-pub use walk_rows::{HistoryWalkRowState, LeasedWalkRow, PurgedHistoryWalk, ReopenFrom};
+pub use walk_rows::{
+    HistoryWalkRowState, LeasedWalkRow, OwedRecapture, PurgedHistoryWalk, RecaptureQuery,
+    ReopenFrom,
+};
 /// The statements that move a history walk down its window, through its phases
 mod walk_statements;
 pub(crate) use walk_statements::{
     END_HISTORY_WALK_SQL, FAIL_HISTORY_WALK_SQL, HAND_OFF_HISTORY_WALK_SQL, HISTORY_WALK_ROW_SQL,
-    LEASED_WALK_ROW_SQL, PURGED_HISTORY_WALKS_SQL, RECORD_JOB_PROGRESS_SQL,
+    LEASED_WALK_ROW_SQL, PURGED_HISTORY_WALKS_SQL, RECAPTURES_OWED_SQL, RECORD_JOB_PROGRESS_SQL,
     REOPEN_HISTORY_WALK_SQL, RESUME_INCOMPLETE_HISTORY_WALK_SQL, SETTLE_PURGED_HISTORY_WALK_SQL,
 };
 
@@ -70,9 +73,10 @@ pub(crate) use wellness_statements::{
     MARK_WELLNESS_FILLED_SQL, PAUSE_WELLNESS_COPY_SQL, WELLNESS_FILLED_SQL, WELLNESS_RESUME_DAY_SQL,
 };
 
-/// Where a history walk goes on once its session phase found nothing more:
-/// the API grant beside the session, paged strictly below the oldest row the
-/// session reached (carnet#1482).
+/// Where a history walk goes on once its session phase found nothing more.
+///
+/// That is the API grant beside the session, paged strictly below the oldest
+/// row the session reached (carnet#1482), or from the head of its list.
 ///
 /// Written over a running walk's row
 /// ([`ActivityBackfillJobRepository::hand_off_history_walk`]) or a walk the
@@ -84,7 +88,8 @@ pub struct WalkHandOff {
     /// The backend the walk reads from now on: the row's `walk_backend`.
     pub backend: String,
     /// The API phase reads strictly below this (unix seconds); `None` reads
-    /// from the head of the list, when the session stored nothing.
+    /// from the head of the list, when the session stored nothing or an older
+    /// capture stored the grant's own rows.
     pub before_ts: Option<i64>,
     /// Months the walk covered, from now down to `before_ts`: the row's
     /// [`JobProgress::units_done`] is set to it, since the API phase pages
@@ -519,6 +524,14 @@ pub trait ActivityBackfillJobRepository: Send + Sync {
         now_ms: i64,
         limit: i64,
     ) -> AppResult<Vec<PurgedHistoryWalk>>;
+
+    /// The histories whose walk stopped short of the rows the current capture
+    /// of `query.key` would store: it ended over an older capture's rows, or
+    /// ended incomplete with the history never read whole since. The one
+    /// asked, or that failed, longest ago first; none while any walk of that
+    /// key or its pair is owed.
+    /// Across every tenant, for the resume sweep, which asks each its walk.
+    async fn recaptures_owed(&self, query: RecaptureQuery<'_>) -> AppResult<Vec<OwedRecapture>>;
 
     /// How far the `kind` job for `(user_id, provider)` in `tenant_id` has
     /// got, owed or ended, or `None` when the ledger holds no such row.
