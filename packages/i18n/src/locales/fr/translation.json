@@ -5051,6 +5051,7 @@
     },
     "cohort": {
       "ending": "Petit rappel : ton accès à l’alpha Dravr se termine le {0}. D’ici là, mes réponses n’ont pas de plafond mensuel, dans les limites d’un usage raisonnable. Ensuite, les limites habituelles de ton forfait s’appliquent et, si tu t’abonnes, l’offre fondatrice des testeurs alpha s’applique au paiement, sans code à saisir.",
+      "ending_without_offer": "Petit rappel : ton accès à l’alpha Dravr se termine le {0}. D’ici là, mes réponses n’ont pas de plafond mensuel, dans les limites d’un usage raisonnable. Ensuite, les limites habituelles de ton forfait s’appliquent.",
       "window_ending": "Petit rappel : l’offre fondatrice des testeurs alpha se termine le {0}. Abonne-toi avant cette date et elle s’applique au paiement, sans code à saisir."
     }
   },
@@ -6849,6 +6850,7 @@
   "cohort": {
     "banner": {
       "body": "Mes réponses n’ont pas de plafond mensuel jusqu’au {{date}}, dans les limites d’un usage raisonnable. Si tu t’abonnes, l’offre fondatrice des testeurs alpha s’applique au paiement.",
+      "bodyWithoutOffer": "Mes réponses n’ont pas de plafond mensuel jusqu’au {{date}}, dans les limites d’un usage raisonnable.",
       "title": "Tu fais partie de l’alpha Dravr"
     }
   }

@@ -5051,6 +5051,7 @@
     },
     "cohort": {
       "ending": "A reminder: your Dravr alpha access ends on {0}. Until then my replies have no monthly cap, under fair use. After that your plan's usual limits apply, and if you subscribe, the founding offer for alpha testers is applied at checkout, with no code to type.",
+      "ending_without_offer": "A reminder: your Dravr alpha access ends on {0}. Until then my replies have no monthly cap, under fair use. After that your plan's usual limits apply.",
       "window_ending": "A reminder: the founding offer for alpha testers ends on {0}. Subscribe before then and it is applied at checkout, with no code to type."
     }
   },
@@ -6849,6 +6850,7 @@
   "cohort": {
     "banner": {
       "body": "My replies have no monthly cap through {{date}}, under fair use. If you subscribe, the founding offer for alpha testers is applied at checkout.",
+      "bodyWithoutOffer": "My replies have no monthly cap through {{date}}, under fair use.",
       "title": "You're in the Dravr alpha"
     }
   }

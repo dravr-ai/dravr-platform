@@ -5051,6 +5051,7 @@
     },
     "cohort": {
       "ending": "Um lembrete: o teu acesso à alfa do Dravr termina a {0}. Até lá, as minhas respostas não têm limite mensal, dentro de uma utilização razoável. Depois disso aplicam-se os limites habituais do teu plano e, se subscreveres, a oferta fundadora para quem testa a alfa é aplicada no pagamento, sem código para introduzir.",
+      "ending_without_offer": "Um lembrete: o teu acesso à alfa do Dravr termina a {0}. Até lá, as minhas respostas não têm limite mensal, dentro de uma utilização razoável. Depois disso aplicam-se os limites habituais do teu plano.",
       "window_ending": "Um lembrete: a oferta fundadora para quem testa a alfa termina a {0}. Subscreve antes disso e ela é aplicada no pagamento, sem código para introduzir."
     }
   },
@@ -6849,6 +6850,7 @@
   "cohort": {
     "banner": {
       "body": "As minhas respostas não têm limite mensal até {{date}}, dentro de uma utilização razoável. Se subscreveres, a oferta fundadora para quem testa a alfa é aplicada no pagamento.",
+      "bodyWithoutOffer": "As minhas respostas não têm limite mensal até {{date}}, dentro de uma utilização razoável.",
       "title": "Fazes parte da alfa do Dravr"
     }
   }

@@ -1188,6 +1188,7 @@ platform_post.check_in_answer.coached_decides_prompt
 platform_post.check_in_answer.coached_prompt
 platform_post.check_in_answer.prompt
 platform_post.cohort.ending
+platform_post.cohort.ending_without_offer
 platform_post.cohort.window_ending
 platform_post.first_sync.prompt
 platform_post.held.lead_in

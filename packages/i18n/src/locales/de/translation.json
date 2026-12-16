@@ -5051,6 +5051,7 @@
     },
     "cohort": {
       "ending": "Zur Erinnerung: Dein Zugang zur Dravr-Alpha endet am {0}. Bis dahin haben meine Antworten keine monatliche Obergrenze, im Rahmen einer fairen Nutzung. Danach gelten die üblichen Grenzen deines Tarifs, und wenn du ein Abo abschließt, wird das Gründerangebot für Alpha-Tester beim Bezahlen angewendet, ohne Code.",
+      "ending_without_offer": "Zur Erinnerung: Dein Zugang zur Dravr-Alpha endet am {0}. Bis dahin haben meine Antworten keine monatliche Obergrenze, im Rahmen einer fairen Nutzung. Danach gelten die üblichen Grenzen deines Tarifs.",
       "window_ending": "Zur Erinnerung: Das Gründerangebot für Alpha-Tester endet am {0}. Schließ vorher ein Abo ab, dann wird es beim Bezahlen angewendet, ohne Code."
     }
   },
@@ -6849,6 +6850,7 @@
   "cohort": {
     "banner": {
       "body": "Meine Antworten haben bis zum {{date}} keine monatliche Obergrenze, im Rahmen einer fairen Nutzung. Wenn du ein Abo abschließt, wird das Gründerangebot für Alpha-Tester beim Bezahlen angewendet.",
+      "bodyWithoutOffer": "Meine Antworten haben bis zum {{date}} keine monatliche Obergrenze, im Rahmen einer fairen Nutzung.",
       "title": "Du bist in der Dravr-Alpha"
     }
   }
