@@ -4576,6 +4576,7 @@
       "kind": "Wie der Wert ermittelt wurde",
       "kindMeasured": "In einem benannten Test gemessen",
       "kindEstimated": "Geschätzt",
+      "kindStated": "Von dir angegeben, ohne Test",
       "confidence": "Verlässlichkeit",
       "confidenceHint": "Hoch für einen Protokolltest, der weniger als 6 Wochen alt ist, mittel für einen von 6–12 Wochen oder ein Modell aus zwei Belastungen, sonst gering.",
       "method": "Test oder Methode (optional)",

@@ -4576,6 +4576,7 @@
       "kind": "Comment la valeur a été obtenue",
       "kindMeasured": "Mesurée lors d'un test précis",
       "kindEstimated": "Estimée",
+      "kindStated": "Donnée par toi, sans test",
       "confidence": "Confiance",
       "confidenceHint": "Élevée pour un test protocolé de moins de 6 semaines, moyenne pour un test de 6 à 12 semaines ou un modèle à deux efforts, faible sinon.",
       "method": "Test ou méthode (facultatif)",

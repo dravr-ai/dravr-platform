@@ -4576,6 +4576,7 @@
       "kind": "Cómo se obtuvo",
       "kindMeasured": "Medido en una prueba concreta",
       "kindEstimated": "Estimado",
+      "kindStated": "Indicado por ti, sin prueba",
       "confidence": "Confianza",
       "confidenceHint": "Alta para una prueba con protocolo de menos de 6 semanas, media para una de 6 a 12 semanas o un modelo de dos esfuerzos, baja en otro caso.",
       "method": "Prueba o método (opcional)",

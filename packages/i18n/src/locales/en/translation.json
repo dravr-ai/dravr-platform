@@ -4576,6 +4576,7 @@
       "kind": "How it was found",
       "kindMeasured": "Measured in a named test",
       "kindEstimated": "Estimated",
+      "kindStated": "Given by you, no test",
       "confidence": "Confidence",
       "confidenceHint": "High for a protocol test under 6 weeks old, medium for one 6–12 weeks old or a two-effort model, low otherwise.",
       "method": "Test or method (optional)",
