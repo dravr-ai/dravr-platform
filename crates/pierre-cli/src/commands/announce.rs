@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! Remote one-time announcements (carnet#2019).
+//! Remote one-time announcements (carnet#2019, carnet#1081).
 //!
 //! Each subcommand asks the deployed server to run one announcement sweep,
 //! authenticated with the cached super-admin token from `pierre-cli auth
@@ -21,20 +21,20 @@ use serde_json::{json, Value};
 use pierre_cli::remote::{CachedCredentials, RemoteClient};
 
 const WORKOUT_CREDIT_PATH: &str = "/admin/announcements/workout-credit";
+const LEGAL_TERMS_PATH: &str = "/admin/announcements/legal-terms";
 
 /// How long to wait for a sweep's answer. The server stops starting new
 /// people after 240 seconds and answers once the one in hand is done.
 const SWEEP_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// The counts a sweep answers with, in the order they are printed.
-const COUNTS: [&str; 6] = [
-    "athletes_sent",
-    "coaches_sent",
-    "already_sent",
-    "skipped",
-    "deferred",
-    "failed",
-];
+/// The messages the workout credit sweep counts as sent.
+const WORKOUT_CREDIT_SENT: &[&str] = &["athletes_sent", "coaches_sent"];
+
+/// The messages the Terms sweep counts as sent.
+const LEGAL_TERMS_SENT: &[&str] = &["accounts_sent"];
+
+/// The counts every sweep answers with, printed after what it sent.
+const COUNTS: [&str; 4] = ["already_sent", "skipped", "deferred", "failed"];
 
 /// `pierre-cli announce <announcement>`.
 #[non_exhaustive]
@@ -44,6 +44,9 @@ pub(crate) enum AnnounceCommand {
     /// Dravr ends the workout names it writes with " · Dravr". Run it again
     /// to reach athletes who connected intervals.icu since the last run.
     WorkoutCredit,
+    /// Ask each account created before the Terms were required, and that has
+    /// not accepted them, to read and accept them. Nobody is blocked by it.
+    LegalTerms,
 }
 
 /// Run an announcement command.
@@ -54,16 +57,19 @@ pub(crate) enum AnnounceCommand {
 /// refuses the sweep or cannot be reached.
 pub(crate) async fn dispatch(action: AnnounceCommand) -> AppResult<()> {
     match action {
-        AnnounceCommand::WorkoutCredit => workout_credit().await,
+        AnnounceCommand::WorkoutCredit => sweep(WORKOUT_CREDIT_PATH, WORKOUT_CREDIT_SENT).await,
+        AnnounceCommand::LegalTerms => sweep(LEGAL_TERMS_PATH, LEGAL_TERMS_SENT).await,
     }
 }
 
-async fn workout_credit() -> AppResult<()> {
+/// Run the sweep at `path` and print its report, `sent` naming the messages
+/// it counts.
+async fn sweep(path: &str, sent: &[&str]) -> AppResult<()> {
     let creds = CachedCredentials::require(Timestamp::now().epoch_seconds())?;
     let report = RemoteClient::from_cached(&creds)?
-        .post_json_within(WORKOUT_CREDIT_PATH, &json!({}), SWEEP_TIMEOUT)
+        .post_json_within(path, &json!({}), SWEEP_TIMEOUT)
         .await?;
-    for line in report_lines(&report) {
+    for line in report_lines(sent, &report) {
         println!("  {line}");
     }
     Ok(())
@@ -71,9 +77,10 @@ async fn workout_credit() -> AppResult<()> {
 
 /// The lines a sweep's report prints: one per count, then whether the sweep
 /// reached everyone or should be run again.
-fn report_lines(report: &Value) -> Vec<String> {
-    let mut lines: Vec<String> = COUNTS
+fn report_lines(sent: &[&str], report: &Value) -> Vec<String> {
+    let mut lines: Vec<String> = sent
         .iter()
+        .chain(&COUNTS)
         .map(|count| {
             let value = report.get(*count).and_then(Value::as_u64).unwrap_or(0);
             format!("{count}: {value}")
@@ -98,11 +105,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_terms_sweep_prints_the_accounts_it_told() {
+        let lines = report_lines(
+            LEGAL_TERMS_SENT,
+            &json!({
+                "accounts_sent": 4, "already_sent": 2, "skipped": 5,
+                "deferred": 0, "failed": 0, "completed": true,
+            }),
+        );
+        assert_eq!(
+            lines[..2],
+            ["accounts_sent: 4", "already_sent: 2"],
+            "bug: the accounts told are not printed first"
+        );
+    }
+
+    #[test]
     fn a_complete_sweep_says_everyone_was_told() {
-        let lines = report_lines(&json!({
-            "athletes_sent": 3, "coaches_sent": 1, "already_sent": 0,
-            "skipped": 5, "deferred": 0, "failed": 0, "completed": true,
-        }));
+        let lines = report_lines(
+            WORKOUT_CREDIT_SENT,
+            &json!({
+                "athletes_sent": 3, "coaches_sent": 1, "already_sent": 0,
+                "skipped": 5, "deferred": 0, "failed": 0, "completed": true,
+            }),
+        );
         assert_eq!(
             lines[0], "athletes_sent: 3",
             "bug: the counts print in order"
@@ -122,7 +148,9 @@ mod tests {
             json!({ "completed": false }),
         ] {
             assert_eq!(
-                report_lines(&report).last().map(String::as_str),
+                report_lines(LEGAL_TERMS_SENT, &report)
+                    .last()
+                    .map(String::as_str),
                 Some("run it again later to reach the rest; nobody is told twice"),
                 "bug: a sweep that left someone out must say so: {report}"
             );

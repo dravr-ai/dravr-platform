@@ -1,5 +1,5 @@
 // ABOUTME: The link-token of the hosted accept page a messaging athlete reaches from the Terms card, minted for one athlete
-// ABOUTME: Its own audience and scope, one hour; opening the page only verifies it, the agreement burns it (carnet#1081)
+// ABOUTME: Its own audience and scope, a life its card decides; opening the page only verifies it, the agreement burns it (carnet#1081)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -17,6 +17,12 @@
 //! [`super::NonceStore`]), so it is recorded once. The token's own audience
 //! keeps it apart from every other link-token, both ways: no provider login,
 //! connect picker or import page accepts it, and it accepts none of theirs.
+//!
+//! The card decides how long its link lives. A refusal's lives
+//! [`LEGAL_REFUSAL_LINK_LIFETIME`], since every refused message brings a new
+//! one; the ask an account is sent once a week must outlive the wait for the
+//! next. That is longer than the `jti` is remembered, so the page itself
+//! records nothing for an account that owes nothing.
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use jsonwebtoken::{Algorithm, Header, Validation};
@@ -26,8 +32,8 @@ use pierre_core::errors::{AppError, AppResult};
 
 use super::{decoding_key, encoding_key, ProviderLinkTokenClaims, PROVIDER_LINK_TOKEN_ISSUER};
 
-/// Lifetime of a Terms link-token (1 hour), as a connect link's.
-const LEGAL_ACCEPT_LINK_TOKEN_TTL_MINUTES: i64 = 60;
+/// How long the link on a refusal's card lives (1 hour), as a connect link's.
+pub const LEGAL_REFUSAL_LINK_LIFETIME: Elapsed = Elapsed::minutes(60);
 
 /// Audience of a Terms link-token.
 const LEGAL_ACCEPT_LINK_TOKEN_AUDIENCE: &str = "pierre-hosted-legal";
@@ -41,7 +47,8 @@ pub const LEGAL_ACCEPT_PATH: &str = "/messaging/legal-accept";
 /// Mint the Terms card's link-token for `user_id`, from `channel`.
 ///
 /// `tenant_id` is the athlete's own tenant, `channel_thread` the
-/// conversation the card was posted in.
+/// conversation the card was posted in, `lifetime` how long the link opens
+/// the page.
 ///
 /// # Errors
 ///
@@ -51,6 +58,7 @@ pub fn mint_legal_accept_link_token(
     tenant_id: Uuid,
     channel: &str,
     channel_thread: Option<&str>,
+    lifetime: Elapsed,
     admin_jwt_secret: &str,
 ) -> AppResult<String> {
     let now = Timestamp::now();
@@ -65,7 +73,7 @@ pub fn mint_legal_accept_link_token(
         iss: PROVIDER_LINK_TOKEN_ISSUER.to_owned(),
         aud: LEGAL_ACCEPT_LINK_TOKEN_AUDIENCE.to_owned(),
         iat: now.epoch_seconds(),
-        exp: (now + Elapsed::minutes(LEGAL_ACCEPT_LINK_TOKEN_TTL_MINUTES)).epoch_seconds(),
+        exp: (now + lifetime).epoch_seconds(),
     };
     let key = encoding_key(admin_jwt_secret)?;
     jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &key)
@@ -105,11 +113,31 @@ mod tests {
 
     const SECRET: &str = "legal-accept-test-secret";
 
+    fn minted(user: Uuid, lifetime: Elapsed) -> String {
+        mint_legal_accept_link_token(user, Uuid::new_v4(), "telegram", None, lifetime, SECRET)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_terms_token_lives_as_long_as_its_card_says() {
+        let week = Elapsed::days(7);
+        let claims = verify_legal_accept_link_token(&minted(Uuid::new_v4(), week), SECRET).unwrap();
+        assert_eq!(
+            claims.exp - claims.iat,
+            week.num_seconds(),
+            "bug: the link does not live as long as its card says"
+        );
+        assert!(
+            verify_legal_accept_link_token(&minted(Uuid::new_v4(), Elapsed::minutes(-10)), SECRET)
+                .is_err(),
+            "bug: a link past its life opened the page"
+        );
+    }
+
     #[test]
     fn a_terms_token_opens_only_its_own_page() {
         let user = Uuid::new_v4();
-        let token =
-            mint_legal_accept_link_token(user, Uuid::new_v4(), "telegram", None, SECRET).unwrap();
+        let token = minted(user, LEGAL_REFUSAL_LINK_LIFETIME);
         let claims = verify_legal_accept_link_token(&token, SECRET).unwrap();
         assert_eq!(
             claims.sub,

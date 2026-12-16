@@ -132,12 +132,13 @@ pub trait PlatformPostClaimRepository: Send + Sync {
     /// subject and of every purpose but
     /// [`pierre_core::models::PostPurpose::RoutineAboutAthlete`],
     /// [`pierre_core::models::PostPurpose::Announcement`],
-    /// [`pierre_core::models::PostPurpose::SilenceReminder`] and
-    /// [`pierre_core::models::PostPurpose::AnswerPrivately`] — the count the
+    /// [`pierre_core::models::PostPurpose::SilenceReminder`],
+    /// [`pierre_core::models::PostPurpose::AnswerPrivately`] and
+    /// [`pierre_core::models::PostPurpose::LegalAsk`] — the count the
     /// routine engine's daily cap reads (ADR-036). An admin's announcement,
-    /// the reminder of a silent spell and the private answer to a question
-    /// the athlete asked are no routine's post, so none takes a routine's
-    /// slot for the day.
+    /// the reminder of a silent spell, the private answer to a question the
+    /// athlete asked and the ask to accept the Terms are no routine's post,
+    /// so none takes a routine's slot for the day.
     /// A claim taken again on a later day counts once, for the day it last
     /// landed.
     async fn platform_posts_landed_since(
@@ -237,11 +238,11 @@ pub(crate) const UNPOSTED_PLATFORM_POSTS_SQL: &str = r"
             ORDER BY claimed_at_ms
             ";
 
-/// `$4` to `$7` are the purposes left out of the count.
+/// `$4` to `$8` are the purposes left out of the count.
 pub(crate) const PLATFORM_POSTS_LANDED_SINCE_SQL: &str = r"
             SELECT COUNT(*) FROM platform_post_claims
             WHERE tenant_id = $1 AND user_id = $2 AND posted_at_ms >= $3
-              AND purpose NOT IN ($4, $5, $6, $7)
+              AND purpose NOT IN ($4, $5, $6, $7, $8)
             ";
 
 pub(crate) const PLATFORM_POST_PURPOSES_CLAIMED_BETWEEN_SQL: &str = r"
@@ -437,6 +438,7 @@ macro_rules! impl_platform_post_claim_repository {
                     .bind(PostPurpose::Announcement.as_str())
                     .bind(PostPurpose::SilenceReminder.as_str())
                     .bind(PostPurpose::AnswerPrivately.as_str())
+                    .bind(PostPurpose::LegalAsk.as_str())
                     .fetch_one(self.pool())
                     .await
                     .map_err(|e| {

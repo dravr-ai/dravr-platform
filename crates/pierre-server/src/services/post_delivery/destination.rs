@@ -75,7 +75,8 @@ pub(crate) enum Destination {
     App {
         /// Linked DMs whose window had closed: the post is held off them.
         held: Vec<ChannelType>,
-        /// Linked DMs the person's door keeps routine posts off.
+        /// Linked DMs the person's door, or a message worded for the app
+        /// alone, keeps the post off.
         kept_off: Vec<ChannelType>,
         /// Linked chats the person never wrote on, so no post could be made
         /// there either.
@@ -151,6 +152,32 @@ impl Destination {
     /// (carnet#1949). Read before [`Self::into_dm`] takes the destination.
     pub(crate) fn held_off_a_dm(&self) -> bool {
         matches!(self, Self::App { held, unwritten, .. } if !held.is_empty() || !unwritten.is_empty())
+    }
+
+    /// This destination for a message whose words in the app suit the app
+    /// alone: once stored there it is not held for a chat, so it never follows
+    /// the person to the one they write on later (carnet#1949). Each DM whose
+    /// closed window rerouted it is reported for `purpose`, as
+    /// [`Self::into_dm`] does. An open DM and a withheld post are unchanged.
+    /// Built with its one caller, the announcement sweep.
+    #[cfg(feature = "client-admin-api")]
+    pub(crate) fn for_the_app_alone(self, tenant_id: TenantId, purpose: &str) -> Self {
+        match self {
+            Self::App {
+                held, mut kept_off, ..
+            } => {
+                for channel in &held {
+                    report_held(tenant_id, *channel, purpose, HELD_WINDOW_CLOSED);
+                }
+                kept_off.extend(held);
+                Self::App {
+                    held: Vec::new(),
+                    kept_off,
+                    unwritten: Vec::new(),
+                }
+            }
+            Self::Dm(_) | Self::Withheld => self,
+        }
     }
 
     /// Whether the person has a linked DM at all: open, held by its window, or

@@ -38,6 +38,7 @@ use super::connect;
 use super::held_follow;
 use super::identity_leak_notify::{emit_identity_leak, LeakContext};
 use super::intake;
+use super::legal_ask;
 use super::otp::apply_conversation_recipient;
 use super::outbound_persist::{persist_outbound_row, OutboundRowParams};
 use super::resume::{
@@ -567,6 +568,7 @@ async fn run_turn(dispatch: &PendingDispatch) -> TurnClose {
     // The held posts follow the answer and come before the intake question,
     // which stays the last thing the athlete is asked.
     held_follow::send_owed(dispatch, &channel_config, held_posts).await;
+    legal_ask::maybe_send(dispatch, &channel_config).await;
     maybe_send_intake_question(dispatch, &channel_config).await;
 
     // Held until here to serialize dispatches for the same conversation

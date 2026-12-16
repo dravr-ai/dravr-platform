@@ -47,6 +47,7 @@ use uuid::Uuid;
 
 use crate::common::{create_test_server_resources, create_test_user_with_plan};
 use crate::helpers::garmin_consent::give_garmin_ai_consent;
+use crate::legal_gate::{existing_owing_athlete, WEB_APP};
 use pierre_test_support::numbers::mentions_number;
 
 /// A provider whose terms let its data travel over every transport.
@@ -548,6 +549,68 @@ async fn a_result_built_on_a_nested_dispatch_still_says_the_reply_is_unchecked()
     assert!(mentions_number(&result.to_string(), "21.1"), "{result}");
     assert_eq!(result[NOTE]["reply_checked"], false, "{result}");
     assert_eq!(result[NOTE]["verify_with"], "verify_claim", "{result}");
+}
+
+/// An account that owes the Terms and is only asked for them learns it from
+/// the app it uses, which Dravr's own notices never reach (carnet#1081). The
+/// link is the web app's, never one minted for the person.
+#[tokio::test]
+async fn an_existing_account_owing_the_terms_is_told_so_through_the_callers_reply() {
+    // The default test config names no web app, so its link would be empty.
+    let mut context = (*server().await).clone();
+    let mut config = (*context.common.config).clone();
+    config.frontend_url = Some(WEB_APP.to_owned());
+    context.common.config = Arc::new(config);
+    let resources = Arc::new(context);
+    let owing = existing_owing_athlete(&resources, "notice").await;
+    let owing = Rider {
+        user_id: owing.user.id,
+        tenant: owing.tenant_id,
+        user: owing.user,
+    };
+    let accepted = athlete(&resources).await;
+    for rider in [&owing, &accepted] {
+        connect(&resources, rider, OPEN).await;
+    }
+
+    for (rider, caller_writes_reply, noted) in [
+        (&owing, true, true),
+        (&owing, false, false),
+        (&accepted, true, false),
+    ] {
+        let response = call(
+            &resources,
+            rider,
+            Transport::McpHttp,
+            caller_writes_reply,
+            "get_activities",
+            activities_args(),
+        )
+        .await;
+        assert!(response.success, "{:?}", response.error);
+        let result = response.result.unwrap();
+        assert!(result.to_string().contains("Riverside Loop"), "{result}");
+        let note = result.get("_legal_notice");
+        assert_eq!(
+            note.is_some(),
+            noted,
+            "bug: writes its own reply: {caller_writes_reply}: {result}"
+        );
+        if let Some(note) = note {
+            assert_eq!(
+                note["blocked"], false,
+                "bug: the note reads as a refusal: {note}"
+            );
+            assert_eq!(
+                note["accept_url"], WEB_APP,
+                "bug: the note does not name the web app itself: {note}"
+            );
+            assert!(
+                !note["accept_url"].to_string().contains("token"),
+                "bug: a link minted for the person left in a tool result: {note}"
+            );
+        }
+    }
 }
 
 // ============================================================================

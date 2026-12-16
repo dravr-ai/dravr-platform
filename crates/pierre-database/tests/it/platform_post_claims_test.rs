@@ -535,8 +535,9 @@ async fn a_lapsed_unposted_claim_is_retaken_by_one_of_two_racing_calls() {
 
 /// The routine engine's daily cap counts the posts the coach started, of any
 /// subject: never a routine about another athlete, an admin's announcement,
-/// the reminder of a silent spell, or the private answer to a question the
-/// athlete asked (`answer_privately`, carnet#2048), however many landed.
+/// the reminder of a silent spell, the private answer to a question the
+/// athlete asked (`answer_privately`, carnet#2048), or the ask to accept the
+/// Terms (carnet#1081), however many landed.
 #[tokio::test]
 async fn the_routine_cap_counts_only_the_posts_the_coach_started() {
     let db = create_test_db().await.unwrap();
@@ -550,6 +551,7 @@ async fn the_routine_cap_counts_only_the_posts_the_coach_started() {
         (PostPurpose::Announcement, PostPurpose::NO_SUBJECT),
         (PostPurpose::SilenceReminder, PostPurpose::NO_SUBJECT),
         (PostPurpose::AnswerPrivately, question.as_str()),
+        (PostPurpose::LegalAsk, PostPurpose::NO_SUBJECT),
         (PostPurpose::CheckIn, PostPurpose::NO_SUBJECT),
     ] {
         let purpose = purpose.as_str();

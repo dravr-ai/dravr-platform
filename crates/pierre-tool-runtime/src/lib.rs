@@ -131,6 +131,8 @@ pub mod headless_stream;
 pub mod implementations;
 /// The incomplete-window signal and its per-turn store (carnet#1481).
 pub mod incomplete_window;
+/// The note on a result whose caller owes the Terms and is only asked for them (carnet#1081).
+mod legal_notice;
 /// The missed-session check of one coached athlete, read for To handle and the morning brief (carnet#1792)
 #[cfg(feature = "tools-data")]
 pub mod missed_session_check;

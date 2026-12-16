@@ -28,17 +28,16 @@ use crate::protocol::provider_helpers::no_provider_refusal;
 use crate::protocol::provider_offer::{
     connections_page, external_no_provider_response, provider_offers, ConnectRoute,
 };
-use crate::protocol::trust_labels;
 use crate::protocol::types::{UniversalRequest, UniversalResponse};
 use crate::protocols::ProtocolError;
 use crate::read_subject::{platform_refusal, ReadSubject};
-use crate::reply_check;
 use crate::runtime::ToolRuntime;
 use crate::scopes::missing_scope;
 use crate::security::RuntimeTool;
 use crate::security::SecurityLabels;
 use crate::support_session;
 use crate::tool_access::CallerRole;
+use caller_notes::ServedCall;
 use dispatch_record::DispatchRecord;
 use dravr_barrage::Stream;
 use dravr_cageux::config::intelligence::IntelligenceConfig;
@@ -77,6 +76,8 @@ mod agent_records;
 pub mod agent_write;
 /// What a tool body hands its chokepoint: its effect, its held write, its state refusal.
 mod body_slots;
+/// What a caller that writes its own reply is told beside its result
+mod caller_notes;
 /// The writes the chokepoint holds for the turn's clean room (carnet#2041).
 mod clean_room;
 /// The usage row of a tool call an outside client made (carnet#1543).
@@ -1110,27 +1111,18 @@ impl UniversalExecutor {
             ai_scope::result_exposure(transport, group_chat),
             ai_view::consent_pointer(switch_in_reply, settings_link.as_deref()),
         );
-        // The caller writes its own reply from this result, and Dravr's claim
-        // checker never sees that reply. A result that served the athlete's
-        // data says so, in a field the caller reads (carnet#852). Served by
-        // this body or by a dispatch it made (`analyze_activity` reads through
-        // `get_activity_intelligence`): a nested call's own `serving_items`
-        // scope hides its reads from `served_items`, but it marks the
-        // provenance it inherits from this call. At the MCP and A2A entry
-        // points no derivation encloses the call, so that provenance is this
-        // call's own.
-        // The same caller is told how sensitive what it was served is, and how
-        // far to trust it, in a label its host reads (owl phase 1).
         if self.caller_writes_reply && !response.is_error {
-            if provenance.served_provider_data() {
-                reply_check::note_unchecked_reply(&mut universal);
-            }
-            trust_labels::attach(
+            caller_notes::attach(
+                &*self.resources,
+                parties.requester,
+                ServedCall {
+                    tool_name: &tool_name,
+                    data: call_data.as_ref(),
+                    provenance: &provenance,
+                },
                 &mut universal,
-                &tool_name,
-                call_data.as_ref(),
-                &provenance.source_classes(),
-            );
+            )
+            .await;
         }
 
         // What the backstop let through reaches the turn: a first-party-only

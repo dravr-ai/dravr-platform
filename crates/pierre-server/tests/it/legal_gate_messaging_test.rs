@@ -26,9 +26,11 @@ mod legal_gate_messaging_tests {
     use axum::http::StatusCode;
     use dravr_tronc::dates::Timestamp;
     use pierre_contremaitre::hosted_strings::{
-        KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_LEGAL_ACCEPT_REQUIRED,
+        KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_LEGAL_ACCEPT_INTRO,
+        KEY_HOSTED_LEGAL_ACCEPT_REQUIRED, KEY_HOSTED_LEGAL_ACCEPT_TITLE,
     };
     use pierre_contremaitre::legal_strings::{
+        KEY_HOSTED_LEGAL_ACCEPT_ASK_INTRO, KEY_HOSTED_LEGAL_ACCEPT_ASK_TITLE,
         KEY_HOSTED_LEGAL_ACCEPT_DONE_TITLE, KEY_LEGAL_CARD_BUTTON, KEY_LEGAL_CARD_GROUP,
         KEY_LEGAL_CARD_TITLE,
     };
@@ -38,10 +40,14 @@ mod legal_gate_messaging_tests {
     use pierre_core::html::escape_html_attribute;
     use pierre_core::models::groups::{GroupRespondMode, GroupRole};
     use pierre_core::models::messaging::{MessageContent, OutgoingMessage};
-    use pierre_core::models::{LegalAcceptanceSource, LegalAcceptanceSurface, UserStatus};
+    use pierre_core::models::{
+        LegalAcceptanceSource, LegalAcceptanceSurface, UserStatus, SUPPORTED_LOCALES,
+    };
     use pierre_database::backends::{CreateChannelLinkParams, MessagingRepository};
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
-    use pierre_middleware::provider_link_token::{mint_legal_accept_link_token, LEGAL_ACCEPT_PATH};
+    use pierre_middleware::provider_link_token::{
+        mint_legal_accept_link_token, LEGAL_ACCEPT_PATH, LEGAL_REFUSAL_LINK_LIFETIME,
+    };
     use serial_test::serial;
     use tokio::time::sleep;
     use uuid::Uuid;
@@ -51,7 +57,8 @@ mod legal_gate_messaging_tests {
     use crate::helpers::command_e2e::{CommandE2e, Member, RoomE2e, RouterLlm};
     use crate::legal_acceptance_test::{current_receipt, receipts};
     use crate::legal_gate::{
-        accepting_athlete, gate_under, owing_athlete, NOTICE_OPEN, NOTICE_OVER,
+        accepting_athlete, existing_owing_athlete, gate_under, owing_athlete, NOTICE_OPEN,
+        NOTICE_OVER,
     };
 
     async fn start() -> Arc<CommandE2e> {
@@ -274,6 +281,7 @@ mod legal_gate_messaging_tests {
             member.home_tenant.as_uuid(),
             "telegram",
             None,
+            LEGAL_REFUSAL_LINK_LIFETIME,
             &e2e.resources.auth.admin_jwt_secret,
         )
         .unwrap()
@@ -351,12 +359,62 @@ mod legal_gate_messaging_tests {
             "bug: a second post of the same page recorded again"
         );
 
+        // Nor does another link of theirs, which no burn has spent.
+        let (_, html) = agree(&e2e, &token_for(&e2e, &member), true).await;
+        assert!(
+            html.contains(&on_page(&e2e, KEY_HOSTED_LEGAL_ACCEPT_DONE_TITLE)),
+            "bug: an agreed account's unspent link does not say done: {html}"
+        );
+        assert_eq!(
+            receipts(&e2e.resources, member.user_id).await.len(),
+            1,
+            "bug: an unspent link recorded a second agreement"
+        );
+
         // The next turn reaches the agent.
         e2e.llm.set_turn_replies(&["Nice ride."]);
         e2e.send_dm(&member, "How was my ride?").await;
         assert!(
             e2e.wait_llm_turns(1).await,
             "bug: the agent does not answer once the Terms are accepted"
+        );
+    }
+
+    /// An account that is never refused reads an ask on the page, never that
+    /// it must agree before it can use Dravr.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn the_page_asks_an_existing_account_and_does_not_hold_it() {
+        let e2e = start().await;
+        let athlete = existing_owing_athlete(&e2e.resources, "messaging-page").await;
+        let strings = &e2e.resources.mcp.messaging_strings_registry;
+        for locale in SUPPORTED_LOCALES {
+            for (key, words) in [
+                (KEY_HOSTED_LEGAL_ACCEPT_ASK_TITLE, "Test ask heading"),
+                (KEY_HOSTED_LEGAL_ACCEPT_ASK_INTRO, "Test ask opening line"),
+                (KEY_HOSTED_LEGAL_ACCEPT_TITLE, "Test hold heading"),
+                (KEY_HOSTED_LEGAL_ACCEPT_INTRO, "Test hold opening line"),
+            ] {
+                strings.update(key, locale, words.to_owned(), String::new());
+            }
+        }
+        let member = Member {
+            user_id: athlete.user.id,
+            home_tenant: athlete.tenant_id,
+            channel_user_id: "91030".to_owned(),
+        };
+
+        let (status, html) = page(&e2e, &token_for(&e2e, &member)).await;
+        assert_eq!(status, StatusCode::OK, "bug: the page failed to open");
+        assert!(
+            html.contains("<h1>Test ask heading</h1>")
+                && html.contains("Test ask opening line")
+                && html.contains(r#"name="legal_accept""#),
+            "bug: an existing account is not asked with the box: {html}"
+        );
+        assert!(
+            !html.contains("Test hold"),
+            "bug: an existing account is told it must agree to continue: {html}"
         );
     }
 

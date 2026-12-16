@@ -16,7 +16,7 @@ use uuid::Uuid;
 /// the real, much shorter security window, so the short link only needs to outlive
 /// it. A user who taps after the JWT expires simply lands on the hosted error page
 /// (same as the long link today), never a dead `/r/<code>`.
-const SHORT_LINK_TTL_HOURS: i64 = 24;
+const SHORT_LINK_TTL: Elapsed = Elapsed::hours(24);
 
 /// Persistent code → URL mapping backing the URL shortener.
 ///
@@ -68,8 +68,22 @@ pub async fn shorten_url(
     tenant_id: &str,
     user_id: &str,
 ) -> String {
+    let life = SHORT_LINK_TTL;
+    shorten_url_outliving(repo, base_url, target_url, tenant_id, user_id, life).await
+}
+
+/// [`shorten_url`] for a target that opens for `target_life`, which the short
+/// link outlives whatever it is: it resolves for at least that long.
+pub async fn shorten_url_outliving(
+    repo: &dyn ShortLinkRepository,
+    base_url: &str,
+    target_url: &str,
+    tenant_id: &str,
+    user_id: &str,
+    target_life: Elapsed,
+) -> String {
     let code = Uuid::new_v4().simple().to_string();
-    let expires_at = Timestamp::now() + Elapsed::hours(SHORT_LINK_TTL_HOURS);
+    let expires_at = Timestamp::now() + target_life.max(SHORT_LINK_TTL);
     match repo
         .create_short_link(&code, target_url, tenant_id, user_id, expires_at)
         .await
@@ -167,3 +181,62 @@ macro_rules! impl_short_link_repository {
     };
 }
 pub(crate) use impl_short_link_repository;
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    /// Keeps when the last link it stored stops resolving.
+    #[derive(Default)]
+    struct LastExpiry(Mutex<Option<Timestamp>>);
+
+    #[async_trait]
+    impl ShortLinkRepository for LastExpiry {
+        async fn create_short_link(
+            &self,
+            _code: &str,
+            _target_url: &str,
+            _tenant_id: &str,
+            _user_id: &str,
+            expires_at: Timestamp,
+        ) -> AppResult<()> {
+            *self.0.lock().unwrap() = Some(expires_at);
+            Ok(())
+        }
+
+        async fn resolve_short_link(&self, _code: &str) -> AppResult<Option<String>> {
+            Ok(None)
+        }
+
+        async fn delete_expired_short_links(&self) -> AppResult<u64> {
+            Ok(0)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_short_link_outlives_what_it_points_at() {
+        let repo = LastExpiry::default();
+        for (target_life, shortest) in [
+            (Elapsed::days(7), Elapsed::days(7)),
+            (Elapsed::minutes(60), SHORT_LINK_TTL),
+        ] {
+            let before = Timestamp::now();
+            shorten_url_outliving(
+                &repo,
+                "https://d.test",
+                "https://t.test",
+                "t",
+                "u",
+                target_life,
+            )
+            .await;
+            let expires_at = repo.0.lock().unwrap().take().unwrap();
+            assert!(
+                expires_at >= before + shortest,
+                "bug: a short link died before its target or its own day: {expires_at}"
+            );
+        }
+    }
+}

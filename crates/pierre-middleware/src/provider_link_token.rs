@@ -79,6 +79,7 @@ mod legal_accept;
 pub use connect_session::{mint_connect_session_token, verify_connect_session_token};
 pub use legal_accept::{
     mint_legal_accept_link_token, verify_legal_accept_link_token, LEGAL_ACCEPT_PATH,
+    LEGAL_REFUSAL_LINK_LIFETIME,
 };
 
 /// Default TTL for provider-specific link-tokens (24 hours).

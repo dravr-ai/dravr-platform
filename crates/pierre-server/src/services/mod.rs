@@ -198,9 +198,17 @@ pub(crate) mod coach_routine;
 #[cfg(feature = "client-messaging")]
 pub(crate) mod baseline_nudge;
 
+/// The sweep every one-time announcement shares: each person told once, held
+/// for their quiet hours, counts only. Started only by an admin route, so it
+/// and its subjects are built with the admin API.
+#[cfg(all(feature = "client-messaging", feature = "client-admin-api"))]
+pub(crate) mod announcement;
+/// The one-time notice asking accounts that owe the Terms, and are never
+/// refused for them, to accept (carnet#1081).
+#[cfg(all(feature = "client-messaging", feature = "client-admin-api"))]
+pub(crate) mod legal_terms_announcement;
 /// The one-time notice that Dravr credits itself in the workout names it
-/// writes, swept over every user it concerns (carnet#2019). Started only by
-/// its admin route, so it is built with the admin API.
+/// writes (carnet#2019).
 #[cfg(all(feature = "client-messaging", feature = "client-admin-api"))]
 pub(crate) mod workout_credit_announcement;
 

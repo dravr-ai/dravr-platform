@@ -35,6 +35,7 @@ use pierre_contremaitre::hosted_strings::{
     KEY_HOSTED_LEGAL_ACCEPT_UPDATED_INTRO,
 };
 use pierre_contremaitre::legal_strings::{
+    KEY_HOSTED_LEGAL_ACCEPT_ASK_INTRO, KEY_HOSTED_LEGAL_ACCEPT_ASK_TITLE,
     KEY_HOSTED_LEGAL_ACCEPT_DONE_BODY, KEY_HOSTED_LEGAL_ACCEPT_DONE_TITLE,
 };
 use pierre_contremaitre::messaging_strings::{
@@ -162,6 +163,12 @@ pub(super) async fn legal_accept_submit(
             );
         }
     };
+    // Agreed already, here or elsewhere: nothing more to record. A link can
+    // outlive the memory of its use, so this and not the burn is what keeps a
+    // page posted again later from recording twice.
+    if !status.outstanding {
+        return render(strings, Some(&locale), &PageState::Done);
+    }
     let ticked = form.legal_accept.as_deref() == Some("yes");
     let input = LegalAcceptanceInput {
         terms_version: form.terms_version,
@@ -182,8 +189,7 @@ pub(super) async fn legal_accept_submit(
             },
         );
     }
-    let state =
-        spend_and_record(&resources, user.id, &form.token, &input, status.outstanding).await;
+    let state = spend_and_record(&resources, user.id, &form.token, &input).await;
     render(strings, Some(&locale), &state)
 }
 
@@ -194,16 +200,12 @@ async fn spend_and_record(
     user_id: Uuid,
     token: &str,
     input: &LegalAcceptanceInput,
-    outstanding: bool,
 ) -> PageState<'static> {
     if let Err(e) = burn_link(resources, token).await {
-        // A second post of the same page: done when the first one recorded.
+        // The account still owed the Terms when this post arrived, so the post
+        // that spent the link has not recorded them.
         warn!(user_id = %user_id, "Terms link reused: {e}");
-        return if outstanding {
-            PageState::Error(KEY_HOSTED_ERROR_LINK_ALREADY_OPENED)
-        } else {
-            PageState::Done
-        };
+        return PageState::Error(KEY_HOSTED_ERROR_LINK_ALREADY_OPENED);
     }
     record_from_page(resources, user_id, input).await
 }
@@ -300,7 +302,7 @@ fn render(
             status,
             missing_tick,
         } => (
-            text(KEY_HOSTED_LEGAL_ACCEPT_TITLE),
+            text(form_title(status)),
             form_html(strings, locale, token, status, *missing_tick),
         ),
         PageState::Done => (
@@ -332,6 +334,30 @@ fn render(
     .into_response()
 }
 
+/// The form's heading: an account that is never refused is asked, not told
+/// what must come before it continues.
+const fn form_title(status: &LegalStatus) -> &'static str {
+    if status.ask_only {
+        KEY_HOSTED_LEGAL_ACCEPT_ASK_TITLE
+    } else {
+        KEY_HOSTED_LEGAL_ACCEPT_TITLE
+    }
+}
+
+/// The form's opening line. An account that is never refused is asked, even
+/// one that accepted older versions: both other lines say it must agree to
+/// use Dravr. Any other account that accepted older versions is told they
+/// changed.
+const fn form_intro(status: &LegalStatus) -> &'static str {
+    if status.ask_only {
+        KEY_HOSTED_LEGAL_ACCEPT_ASK_INTRO
+    } else if status.accepted.is_some() {
+        KEY_HOSTED_LEGAL_ACCEPT_UPDATED_INTRO
+    } else {
+        KEY_HOSTED_LEGAL_ACCEPT_INTRO
+    }
+}
+
 /// The form: the intro, the box with the Terms and Privacy Policy links, and
 /// the token and versions it carries back.
 fn form_html(
@@ -356,12 +382,6 @@ fn form_html(
             &anchor(status.required.privacy_url, KEY_HOSTED_LEGAL_ACCEPT_PRIVACY),
         ],
     );
-    // An account that accepted older versions is told they changed.
-    let intro = if status.accepted.is_some() {
-        KEY_HOSTED_LEGAL_ACCEPT_UPDATED_INTRO
-    } else {
-        KEY_HOSTED_LEGAL_ACCEPT_INTRO
-    };
     let error = if missing_tick {
         format!(
             r#"<div class="alert alert-error" role="alert">{}</div>"#,
@@ -384,11 +404,61 @@ fn form_html(
             </div>
         </form>"#,
         action = LEGAL_ACCEPT_PATH,
-        title = text(KEY_HOSTED_LEGAL_ACCEPT_TITLE),
-        intro = text(intro),
+        title = text(form_title(status)),
+        intro = text(form_intro(status)),
         token = escape_html_attribute(token),
         terms = escape_html_attribute(status.required.terms_version),
         privacy = escape_html_attribute(status.required.privacy_version),
         submit = text(KEY_HOSTED_LEGAL_ACCEPT_SUBMIT),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use dravr_tronc::dates::Timestamp;
+    use pierre_core::models::{AccountOrigin, LegalAcceptance, LegalRequirement};
+
+    use super::*;
+
+    #[test]
+    fn only_an_account_that_can_be_refused_reads_that_it_must_agree() {
+        let older = LegalAcceptance {
+            terms_version: "2000-01-01".to_owned(),
+            privacy_version: "2000-01-01".to_owned(),
+            accepted_at: Timestamp::now(),
+        };
+        let ask = (
+            KEY_HOSTED_LEGAL_ACCEPT_ASK_TITLE,
+            KEY_HOSTED_LEGAL_ACCEPT_ASK_INTRO,
+        );
+        for (origin, accepted, words) in [
+            (AccountOrigin::Existing, None, ask),
+            (AccountOrigin::Existing, Some(&older), ask),
+            (
+                AccountOrigin::New,
+                None,
+                (KEY_HOSTED_LEGAL_ACCEPT_TITLE, KEY_HOSTED_LEGAL_ACCEPT_INTRO),
+            ),
+            (
+                AccountOrigin::New,
+                Some(&older),
+                (
+                    KEY_HOSTED_LEGAL_ACCEPT_TITLE,
+                    KEY_HOSTED_LEGAL_ACCEPT_UPDATED_INTRO,
+                ),
+            ),
+        ] {
+            let status = LegalStatus::under(
+                LegalRequirement::CURRENT,
+                accepted,
+                origin,
+                Timestamp::now(),
+            );
+            assert_eq!(
+                (form_title(&status), form_intro(&status)),
+                words,
+                "bug: the form's words do not fit the account: {status:?}"
+            );
+        }
+    }
 }

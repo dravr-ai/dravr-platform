@@ -62,6 +62,11 @@ pub enum PostPurpose {
     /// sent, so it is asked privately once however often the call repeats;
     /// the routine engine's daily cap and the landing reaction leave it out.
     AnswerPrivately,
+    /// The card asking an account that existed before the Terms were required
+    /// to accept them (carnet#1081). It follows a served direct message, at
+    /// most once a week, so the routine engine's daily cap leaves it out of
+    /// its count.
+    LegalAsk,
 }
 
 impl PostPurpose {
@@ -85,6 +90,7 @@ impl PostPurpose {
             Self::SilenceReminder => "silence_reminder",
             Self::BackfillComplete => "backfill_complete",
             Self::AnswerPrivately => "answer_privately",
+            Self::LegalAsk => "legal_ask",
         }
     }
 }

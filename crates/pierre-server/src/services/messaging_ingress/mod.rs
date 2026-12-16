@@ -19,6 +19,8 @@ mod connect;
 pub(crate) mod consent_ask;
 /// Platform-asked intake: profile type then the PAR-Q+, verbatim and strictly parsed.
 mod intake;
+/// The card asking an existing account to accept the Terms, after a DM's reply (carnet#1081).
+pub(crate) mod legal_ask;
 mod legal_card;
 /// Resolves a messaging channel's `SurfaceProfile` from the canot descriptor.
 pub mod surface;
