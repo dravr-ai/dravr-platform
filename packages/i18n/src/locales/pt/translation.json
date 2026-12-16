@@ -2361,6 +2361,7 @@
     "conversationLimitReached": "Limite de conversas atingido ({{current, number}}/{{limit, number}}). Elimina uma conversa existente para começar outra.",
     "dailyMessageLimitReached": "Limite diário de mensagens atingido ({{current, number}}/{{limit, number}}). Reinicia amanhã.",
     "dailyTokenLimitReached": "Limite diário de tokens atingido ({{current, number}}/{{limit, number}}). Reinicia amanhã.",
+    "monthlyReplyLimitReached": "Já usaste as tuas {{limit, number}} respostas deste período. Voltam a {{date}}.",
     "firebaseNotConfigured": "O início de sessão com Google não está configurado.",
     "forbidden": "Não tens permissão para fazer isso.",
     "generic": "O Dravr está temporariamente indisponível. A equipa foi notificada — tenta de novo em alguns minutos.",
@@ -3878,6 +3879,8 @@
       "reconnect_cta": "Ligar novamente"
     },
     "quota_exceeded": "Atingiste o limite de conversa do teu plano por agora. Ele repõe-se automaticamente — volta um pouco mais tarde.",
+    "monthly_replies_reached": "Já usaste as tuas {0} respostas deste período. Voltam a {1}. Comandos como /help e /plan continuam a funcionar. As tuas opções de plano: {2}",
+    "monthly_replies_pool_reached": "As respostas incluídas no plano do teu treinador humano esgotaram-se neste período. Voltam a {0}. Comandos como /help e /plan continuam a funcionar.",
     "quota_warning": "Nota: já usaste {0} de {1} do teu plano. O contador repõe-se a {2}.",
     "quota_burst": "Nota: ultrapassaste o limite de {1} do teu plano e continuas com a reserva. O contador repõe-se a {2}.",
     "archived_conversation_quota": "Esta conversa está arquivada e já tens {0} conversas abertas — o máximo do teu plano. Elimina uma na app para continuares aqui.",
@@ -4591,6 +4594,8 @@
     "enterprise": "Enterprise",
     "professional": "Professional",
     "starter": "Starter",
+    "athlete_plus": "Plus",
+    "athlete_pro": "Pro",
     "card": {
       "goalRace": "Prova-alvo",
       "approach": "Abordagem",
@@ -5053,6 +5058,9 @@
       "ending": "Um lembrete: o teu acesso à alfa do Dravr termina a {0}. Até lá, as minhas respostas não têm limite mensal, dentro de uma utilização razoável. Depois disso aplicam-se os limites habituais do teu plano e, se subscreveres, a oferta fundadora para quem testa a alfa é aplicada no pagamento, sem código para introduzir.",
       "ending_without_offer": "Um lembrete: o teu acesso à alfa do Dravr termina a {0}. Até lá, as minhas respostas não têm limite mensal, dentro de uma utilização razoável. Depois disso aplicam-se os limites habituais do teu plano.",
       "window_ending": "Um lembrete: a oferta fundadora para quem testa a alfa termina a {0}. Subscreve antes disso e ela é aplicada no pagamento, sem código para introduzir."
+    },
+    "reply_pool": {
+      "warning": "Tu e os atletas dos teus grupos já usaram {0} das {1} respostas do teu plano neste período. A contagem recomeça a {2}."
     }
   },
   "privately": {

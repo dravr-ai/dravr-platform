@@ -2361,6 +2361,7 @@
     "conversationLimitReached": "Limite de discussions atteinte ({{current, number}}/{{limit, number}}). Supprime une discussion existante pour en commencer une nouvelle.",
     "dailyMessageLimitReached": "Limite de messages quotidiens atteinte ({{current, number}}/{{limit, number}}). Réinitialisation demain.",
     "dailyTokenLimitReached": "Limite de jetons quotidiens atteinte ({{current, number}}/{{limit, number}}). Réinitialisation demain.",
+    "monthlyReplyLimitReached": "Tu as utilisé tes {{limit, number}} réponses pour cette période. Elles reviennent le {{date}}.",
     "firebaseNotConfigured": "La connexion Google n'est pas configurée.",
     "forbidden": "Tu n’as pas la permission de faire ça.",
     "generic": "Dravr est temporairement indisponible. L’équipe a été notifiée — réessaie dans quelques minutes.",
@@ -3878,6 +3879,8 @@
       "reconnect_cta": "Reconnecter"
     },
     "quota_exceeded": "Tu as atteint la limite de conversation de ton forfait pour le moment. Elle se réinitialise automatiquement — reviens un peu plus tard.",
+    "monthly_replies_reached": "Tu as utilisé tes {0} réponses pour cette période. Elles reviennent le {1}. Les commandes comme /help et /plan fonctionnent toujours. Tes options de forfait : {2}",
+    "monthly_replies_pool_reached": "Les réponses comprises dans le forfait de ton coach humain sont épuisées pour cette période. Elles reviennent le {0}. Les commandes comme /help et /plan fonctionnent toujours.",
     "quota_warning": "Petite note : tu as utilisé {0} de {1} sur ton forfait. Le compteur se réinitialise le {2}.",
     "quota_burst": "Petite note : tu as dépassé la limite de {1} de ton forfait — tu continues sur la réserve. Le compteur se réinitialise le {2}.",
     "archived_conversation_quota": "Cette conversation est archivée, et tu as déjà {0} conversations ouvertes — le maximum de ton forfait. Supprime-en une dans l'app pour continuer ici.",
@@ -4591,6 +4594,8 @@
     "enterprise": "Enterprise",
     "professional": "Professional",
     "starter": "Starter",
+    "athlete_plus": "Plus",
+    "athlete_pro": "Pro",
     "card": {
       "goalRace": "Course objectif",
       "approach": "Approche",
@@ -5053,6 +5058,9 @@
       "ending": "Petit rappel : ton accès à l’alpha Dravr se termine le {0}. D’ici là, mes réponses n’ont pas de plafond mensuel, dans les limites d’un usage raisonnable. Ensuite, les limites habituelles de ton forfait s’appliquent et, si tu t’abonnes, l’offre fondatrice des testeurs alpha s’applique au paiement, sans code à saisir.",
       "ending_without_offer": "Petit rappel : ton accès à l’alpha Dravr se termine le {0}. D’ici là, mes réponses n’ont pas de plafond mensuel, dans les limites d’un usage raisonnable. Ensuite, les limites habituelles de ton forfait s’appliquent.",
       "window_ending": "Petit rappel : l’offre fondatrice des testeurs alpha se termine le {0}. Abonne-toi avant cette date et elle s’applique au paiement, sans code à saisir."
+    },
+    "reply_pool": {
+      "warning": "Toi et les athlètes de tes groupes avez utilisé {0} des {1} réponses de ton forfait pour cette période. Le compte repart le {2}."
     }
   },
   "privately": {

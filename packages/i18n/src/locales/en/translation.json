@@ -2361,6 +2361,7 @@
     "conversationLimitReached": "Conversation limit reached ({{current, number}}/{{limit, number}}). Delete an existing conversation to start a new one.",
     "dailyMessageLimitReached": "Daily message limit reached ({{current, number}}/{{limit, number}}). Resets tomorrow.",
     "dailyTokenLimitReached": "Daily token limit reached ({{current, number}}/{{limit, number}}). Resets tomorrow.",
+    "monthlyReplyLimitReached": "You've used your {{limit, number}} replies for this period. They come back on {{date}}.",
     "firebaseNotConfigured": "Google Sign-In is not configured.",
     "forbidden": "You don't have permission to do that.",
     "generic": "Dravr is temporarily unavailable. The team has been notified — try again in a few minutes.",
@@ -3878,6 +3879,8 @@
       "reconnect_cta": "Reconnect"
     },
     "quota_exceeded": "You've reached your plan's chat limit for now. It resets automatically — check back a bit later.",
+    "monthly_replies_reached": "You've used your {0} replies for this period. They come back on {1}. Commands like /help and /plan still work. Your plan options: {2}",
+    "monthly_replies_pool_reached": "The replies included in your human coach's plan are used up for this period. They come back on {0}. Commands like /help and /plan still work.",
     "quota_warning": "Heads-up: you've used {0} of {1} on your plan. The counter resets on {2}.",
     "quota_burst": "Heads-up: you're past your plan's limit of {1} and running on reserve. The counter resets on {2}.",
     "archived_conversation_quota": "This conversation is archived, and you already have {0} conversations open — the maximum for your plan. Delete one in the app to continue here.",
@@ -4591,6 +4594,8 @@
     "enterprise": "Enterprise",
     "professional": "Professional",
     "starter": "Starter",
+    "athlete_plus": "Plus",
+    "athlete_pro": "Pro",
     "card": {
       "goalRace": "Goal race",
       "approach": "Approach",
@@ -5053,6 +5058,9 @@
       "ending": "A reminder: your Dravr alpha access ends on {0}. Until then my replies have no monthly cap, under fair use. After that your plan's usual limits apply, and if you subscribe, the founding offer for alpha testers is applied at checkout, with no code to type.",
       "ending_without_offer": "A reminder: your Dravr alpha access ends on {0}. Until then my replies have no monthly cap, under fair use. After that your plan's usual limits apply.",
       "window_ending": "A reminder: the founding offer for alpha testers ends on {0}. Subscribe before then and it is applied at checkout, with no code to type."
+    },
+    "reply_pool": {
+      "warning": "You and the athletes in your groups have used {0} of the {1} replies in your plan for this period. The count starts again on {2}."
     }
   },
   "privately": {

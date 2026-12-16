@@ -2361,6 +2361,7 @@
     "conversationLimitReached": "Unterhaltungslimit erreicht ({{current, number}}/{{limit, number}}). Lösche eine bestehende Unterhaltung, um eine neue zu beginnen.",
     "dailyMessageLimitReached": "Tageslimit für Nachrichten erreicht ({{current, number}}/{{limit, number}}). Zurücksetzung morgen.",
     "dailyTokenLimitReached": "Tageslimit für Token erreicht ({{current, number}}/{{limit, number}}). Zurücksetzung morgen.",
+    "monthlyReplyLimitReached": "Du hast deine {{limit, number}} Antworten für diesen Zeitraum verbraucht. Sie stehen am {{date}} wieder bereit.",
     "firebaseNotConfigured": "Google-Anmeldung ist nicht konfiguriert.",
     "forbidden": "Dafür fehlt dir die Berechtigung.",
     "generic": "Dravr ist vorübergehend nicht verfügbar. Das Team wurde benachrichtigt — versuch es in ein paar Minuten erneut.",
@@ -3878,6 +3879,8 @@
       "reconnect_cta": "Neu verbinden"
     },
     "quota_exceeded": "Du hast das Chat-Kontingent deines Tarifs vorerst erreicht. Es setzt sich automatisch zurück — schau etwas später wieder vorbei.",
+    "monthly_replies_reached": "Du hast deine {0} Antworten für diesen Zeitraum verbraucht. Sie stehen am {1} wieder bereit. Befehle wie /help und /plan funktionieren weiterhin. Deine Tarifoptionen: {2}",
+    "monthly_replies_pool_reached": "Die Antworten im Tarif deines menschlichen Coachs sind für diesen Zeitraum aufgebraucht. Sie stehen am {0} wieder bereit. Befehle wie /help und /plan funktionieren weiterhin.",
     "quota_warning": "Hinweis: Du hast {0} von {1} deines Tarifs verbraucht. Der Zähler wird am {2} zurückgesetzt.",
     "quota_burst": "Hinweis: Du hast das Limit von {1} deines Tarifs überschritten und nutzt die Reserve. Der Zähler wird am {2} zurückgesetzt.",
     "archived_conversation_quota": "Diese Unterhaltung ist archiviert, und du hast bereits {0} offene Unterhaltungen — das Maximum deines Tarifs. Lösche eine in der App, um hier weiterzumachen.",
@@ -4591,6 +4594,8 @@
     "enterprise": "Enterprise",
     "professional": "Professional",
     "starter": "Starter",
+    "athlete_plus": "Plus",
+    "athlete_pro": "Pro",
     "card": {
       "goalRace": "Zielwettkampf",
       "approach": "Ansatz",
@@ -5053,6 +5058,9 @@
       "ending": "Zur Erinnerung: Dein Zugang zur Dravr-Alpha endet am {0}. Bis dahin haben meine Antworten keine monatliche Obergrenze, im Rahmen einer fairen Nutzung. Danach gelten die üblichen Grenzen deines Tarifs, und wenn du ein Abo abschließt, wird das Gründerangebot für Alpha-Tester beim Bezahlen angewendet, ohne Code.",
       "ending_without_offer": "Zur Erinnerung: Dein Zugang zur Dravr-Alpha endet am {0}. Bis dahin haben meine Antworten keine monatliche Obergrenze, im Rahmen einer fairen Nutzung. Danach gelten die üblichen Grenzen deines Tarifs.",
       "window_ending": "Zur Erinnerung: Das Gründerangebot für Alpha-Tester endet am {0}. Schließ vorher ein Abo ab, dann wird es beim Bezahlen angewendet, ohne Code."
+    },
+    "reply_pool": {
+      "warning": "Du und die Athleten in deinen Gruppen habt {0} der {1} Antworten deines Tarifs für diesen Zeitraum verbraucht. Die Zählung beginnt am {2} von vorn."
     }
   },
   "privately": {
