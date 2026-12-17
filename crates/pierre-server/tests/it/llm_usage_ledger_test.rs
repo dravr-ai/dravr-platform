@@ -44,6 +44,8 @@ use pierre_services::agent_generation::{
     proposal_recorder, propose_agent, ConversationExcerpt, ExcerptLine, ExcerptRequest,
 };
 use pierre_services::chat_provider_factory::recover_if_due;
+use pierre_services::coach_roster::holds_coach_seat;
+use pierre_services::intake::{STATUS_NOT_APPLICABLE, STEP_PARQ};
 use pierre_services::llm_usage_recorder::{
     background_charge, usage_payer, LlmUsageSink, UsageRepoCallRecorder,
 };
@@ -423,9 +425,9 @@ async fn a_group_of_friends_is_no_coach_seat() {
 }
 
 /// The seat that pays for a coached athlete is the coach of the group they
-/// joined first among those that have one, by the one coach rule: the
-/// recorded human coach while they hold coach access, or an owner who
-/// coaches. A group of friends joined earlier is no seat.
+/// joined first among those whose coach holds coach access: the recorded
+/// human coach, or an owner who coaches, each with `manages_roster`. A group
+/// of friends joined earlier is no seat.
 #[tokio::test]
 async fn a_coached_athlete_is_charged_to_the_coach_of_the_group_joined_first() {
     let db = create_test_db().await.unwrap();
@@ -511,6 +513,107 @@ async fn a_coached_athlete_is_charged_to_the_coach_of_the_group_joined_first() {
         usage_payer(repos, athlete).await,
         Some(coach_owner),
         "bug: a group the athlete left no longer pays for them"
+    );
+}
+
+/// Whether `coach` holds the coach's seat in chat of `group`, in `tenant`, by
+/// the one rule.
+async fn coaches_in_chat(
+    repos: &RepositoryRegistry,
+    group: Uuid,
+    tenant: TenantId,
+    coach: Uuid,
+) -> bool {
+    let id = group.to_string();
+    let members = repos.groups.list_members(&id).await.unwrap();
+    let group = repos
+        .groups
+        .get_group(&id, tenant)
+        .await
+        .unwrap()
+        .expect("test setup bug: the group exists");
+    holds_coach_seat(repos, &group, &members, coach)
+        .await
+        .unwrap()
+}
+
+/// An owner who coaches the group's chat without coach access pays for no
+/// member (carnet#2160): one who said they coach others, and one who answered
+/// that they coach and do not train. Each member pays for themselves, and the
+/// owner still holds the seat in chat.
+#[tokio::test]
+async fn an_owner_who_coaches_without_coach_access_pays_for_no_member() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let (pending, pending_tenant, _) = seed_user(repos, "ledger-pending-coach").await;
+    repos.users.set_coaches_others(pending, true).await.unwrap();
+    let (coach_only, coach_only_tenant, _) = seed_user(repos, "ledger-coach-only").await;
+    repos
+        .user_onboarding
+        .set_onboarding_step(
+            &coach_only.to_string(),
+            STEP_PARQ,
+            STATUS_NOT_APPLICABLE,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+    for (owner, owner_tenant, how) in [
+        (pending, pending_tenant, "who said they coach others"),
+        (
+            coach_only,
+            coach_only_tenant,
+            "who coaches and does not train",
+        ),
+    ] {
+        let group = group_owned_by_coach(repos, owner, owner_tenant).await;
+        let (athlete, athlete_tenant, _) = seed_user(repos, "ledger-own-payer").await;
+        join_group(repos, group, athlete, athlete_tenant).await;
+        assert!(
+            coaches_in_chat(repos, group, owner_tenant, owner).await,
+            "test setup bug: the owner {how} does not coach the group in chat"
+        );
+
+        assert_eq!(
+            (
+                usage_payer(repos, athlete).await,
+                usage_payer(repos, owner).await
+            ),
+            (Some(athlete), Some(owner)),
+            "bug: an owner {how}, with no coach access, is charged for a member"
+        );
+    }
+}
+
+/// A group whose coach has no coach access gives way to the next group the
+/// athlete joined whose coach has it; once the first group's coach is granted
+/// access, that group pays again, as the one joined first.
+#[tokio::test]
+async fn a_group_whose_coach_has_no_access_gives_way_to_the_next_one_joined() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let (pending, pending_tenant, _) = seed_user(repos, "ledger-unpaid-owner").await;
+    repos.users.set_coaches_others(pending, true).await.unwrap();
+    let unpaid = group_owned_by_coach(repos, pending, pending_tenant).await;
+    let (human_coach, _) = seed_coach(repos, "ledger-paying-coach").await;
+    let coached = group_coached_by(repos, human_coach).await;
+    let (athlete, athlete_tenant, _) = seed_user(repos, "ledger-two-groups").await;
+    join_group(repos, unpaid, athlete, athlete_tenant).await;
+    join_group(repos, coached, athlete, athlete_tenant).await;
+
+    assert_eq!(
+        usage_payer(repos, athlete).await,
+        Some(human_coach),
+        "bug: the coach with access of the second group joined does not pay"
+    );
+
+    repos.users.set_manages_roster(pending, true).await.unwrap();
+    assert_eq!(
+        usage_payer(repos, athlete).await,
+        Some(pending),
+        "bug: a coach granted access does not pay for the group joined first"
     );
 }
 

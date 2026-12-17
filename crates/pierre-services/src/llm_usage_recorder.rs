@@ -71,11 +71,16 @@ impl LlmUsageSink {
 
 /// The user whose seat pays for `user_id`'s LLM usage (carnet#2025).
 ///
-/// The coach of the group they joined first among the active groups they are
-/// still a live member of that have one, by the one rule for who coaches a
-/// group ([`holds_coach_seat`](crate::coach_roster::holds_coach_seat)); with
-/// none, `user_id` themselves. Two groups joined at the same instant are
-/// taken in group id order.
+/// The coach of the group they joined first, among the active groups they
+/// are still a live member of, whose coach holds coach access
+/// (`manages_roster`, carnet#2160); with none, `user_id` themselves. A
+/// group's coach is its seat holder by the one rule for who coaches a group
+/// ([`holds_coach_seat`](crate::coach_roster::holds_coach_seat)): its
+/// recorded coach, else an owner who coaches. Coaching a group's chat takes
+/// no access, so an owner who said they coach others holds the seat without
+/// it; paying for the members does, and the coach seat bought through Stripe
+/// is what grants it. Two groups joined at the same instant are taken in
+/// group id order.
 ///
 /// `None` when it cannot be read: the row is written without a payer rather
 /// than charged to a guess, and the failure is logged.
@@ -91,11 +96,12 @@ pub async fn usage_payer(repos: &RepositoryRegistry, user_id: Uuid) -> Option<Uu
     }
 }
 
-/// The coach of the first group `user_id` joined that has one, among the
-/// active groups they are still a live member of.
+/// The coach of the first group `user_id` joined whose coach holds coach
+/// access, among the active groups they are still a live member of.
 ///
 /// One member list per group serves both the join instant and the seat rule,
-/// so a turn pays one read per group the user is in.
+/// so a turn pays one read per group the user is in, and one user read per
+/// group that has a coach.
 async fn coached_by_first(repos: &RepositoryRegistry, user_id: Uuid) -> AppResult<Option<Uuid>> {
     let mut joined = Vec::new();
     for membership in repos.groups.list_member_groups(user_id).await? {
@@ -115,11 +121,28 @@ async fn coached_by_first(repos: &RepositoryRegistry, user_id: Uuid) -> AppResul
         at.cmp(other_at).then_with(|| group.id.cmp(&other.id))
     });
     for (_, group, members) in joined {
-        if let Some(coach) = seat_holder(repos, &group, &members).await? {
+        let Some(coach) = seat_holder(repos, &group, &members).await? else {
+            continue;
+        };
+        if holds_paying_access(repos, coach).await? {
             return Ok(Some(coach));
         }
     }
     Ok(None)
+}
+
+/// Whether `coach` holds coach access (`manages_roster`): what makes a group's
+/// coach the one who pays for its members.
+///
+/// # Errors
+///
+/// Returns the repository error from the user lookup.
+async fn holds_paying_access(repos: &RepositoryRegistry, coach: Uuid) -> AppResult<bool> {
+    Ok(repos
+        .users
+        .get_global(coach)
+        .await?
+        .is_some_and(|user| user.manages_roster))
 }
 
 /// The attribution of background work of type `call_type` done for
