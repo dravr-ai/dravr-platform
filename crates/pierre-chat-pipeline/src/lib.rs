@@ -56,6 +56,8 @@ pub mod quota_policy;
 mod reconnect;
 pub mod recorders;
 pub(crate) mod recovery;
+/// A turn's monthly reply: its check, its count and the coach's warning (carnet#1062).
+mod reply_count;
 /// A stored reply's copies into its group's room history and connected chat (carnet#2140).
 pub mod room_copy;
 /// Relaying a web or mobile turn into its group's connected chat (carnet#1683, D2).
@@ -91,7 +93,9 @@ pub use hooks::{
 };
 pub use quota_policy::{check_pre_chat_quotas_scoped, settle_turn_notice, PreChatScope};
 pub use reconnect::ReconnectPrompt;
+pub use reply_count::{NearlySpentPool, PoolAlert};
 pub use stages::command_persistence::{CommandPersistence, PersistedCommandReply};
+pub use stages::guardrails::reports_an_emergency;
 pub use surface_profile::{
     BlockSupport, MessagingTransportCaps, ProgressiveSupport, ProseFormat, RenderCapabilities,
     SurfaceId, SurfaceProfile, SurfaceRequest, TurnBudget, A2A_TRANSPORT,
@@ -116,6 +120,7 @@ use guided::{resolve_guided_or_answer, GuidedOutcome, GuidedStageInputs};
 use hooks::StoredAs;
 use pierre_core::uuid_utils::parse_uuid;
 use recovery::RecoveryAndPostProcessInputs;
+use reply_count::{ReplyCounting, ReplyOrigin};
 use turn_frames::{
     answered_turn, dispatch_llm, recovered_and_post_processed, scoped_turn, BoxedStage,
 };
@@ -595,7 +600,6 @@ async fn answer_stored_turn(
     hooks: &PipelineHooks<'_>,
     msg_result: UserMessageResult,
 ) -> AppResult<TurnEnvelope> {
-    let database = ctx.repos.chat.as_ref();
     let user_message = msg_result.message;
     // Bound, for the turn, to the agent that answers it, with that agent's
     // long-lived session.
@@ -955,14 +959,22 @@ async fn answer_stored_turn(
     // A platform turn's tool rounds land now that its reply is admitted,
     // ahead of the reply drawn from them.
     tool_rounds.persist_held(hooks.stored_as).await;
-    let reply_write = stages::persistence::ReplyWrite::of_turn(hooks);
+    let counting = ReplyCounting::of(
+        ctx,
+        &input,
+        ReplyOrigin {
+            content: &result.content,
+            withheld: leak_replaced,
+            platform_written: post_processed.platform_written,
+        },
+    );
+    let reply_write = stages::persistence::ReplyWrite::of_turn(hooks, counting);
     let (assistant_message, updated_conversation) = science_notes
-        .told_once(stages::persistence::persist_assistant_response_about(
-            database,
+        .told_once(reply_count::store_reply(
+            ctx,
+            &input,
             &assistant_params,
             &reply_write,
-            input.conversation_tenant_id,
-            input.origin,
         ))
         .await?;
     // The room history and the connected chat get the reply too, once each,

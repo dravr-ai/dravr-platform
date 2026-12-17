@@ -27,6 +27,8 @@ use pierre_contremaitre::messaging_strings::{
 use pierre_core::errors::{AppError, AppResult};
 use pierre_services::analytics::hash_id;
 use pierre_services::conversation_forge::conversation_cap_reply;
+use pierre_services::passkey_enrolment::{app_url, plans_url};
+use pierre_services::reply_allowance::{reader_zone, spent_allowance_reply};
 use serde_json::Value;
 
 use super::addressing::{answer_reply_to, reply_recipient};
@@ -376,12 +378,23 @@ async fn send_quota_denial_reply(
         "messaging turn refused by quota/rate limit"
     );
     let strings = &dispatch.resources.mcp.messaging_strings_registry;
-    // The conversation cap is fixed, not a budget that refills: it gets its
-    // own words, never the "resets automatically" line.
-    let body = conversation_cap_reply(err, strings, &dispatch.locale).unwrap_or_else(|| {
-        let key = messaging_key_for_status(err.code).unwrap_or(KEY_QUOTA_EXCEEDED);
-        strings.get(key, &dispatch.locale)
-    });
+    // The conversation cap is fixed, not a budget that refills, and the
+    // monthly replies name their day and the plans: each gets its own words,
+    // never the "resets automatically" line.
+    let zone = reader_zone(
+        &dispatch.resources.common.repos,
+        dispatch.auth_result.user_id,
+    )
+    .await;
+    let body = conversation_cap_reply(err, strings, &dispatch.locale)
+        .or_else(|| {
+            let plans = plans_url(&app_url(&dispatch.resources.common.config));
+            spent_allowance_reply(err, strings, &dispatch.locale, &zone, &plans)
+        })
+        .unwrap_or_else(|| {
+            let key = messaging_key_for_status(err.code).unwrap_or(KEY_QUOTA_EXCEEDED);
+            strings.get(key, &dispatch.locale)
+        });
     send_plain_reply(dispatch, channel_config, &body).await;
 }
 

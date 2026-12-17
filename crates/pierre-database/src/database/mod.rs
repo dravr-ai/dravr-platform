@@ -171,6 +171,8 @@ pub mod provider_data;
 pub mod pushed_data;
 /// Recipe storage and management for nutrition planning
 pub mod recipes;
+/// Which stored replies drew on whose monthly allowance.
+pub mod reply_ledger;
 /// Repository trait definitions for focused database access
 pub mod repositories;
 /// Messaging turns the shutdown drain handed off, leased to one re-runner at a time

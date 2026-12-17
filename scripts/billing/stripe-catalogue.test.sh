@@ -81,7 +81,7 @@ OPTION = r"currency_options\[\w+\]\[(unit_amount|tax_behavior)\]"
 MARK = r"metadata\[\w+\]"
 FEATURES = (r"features\[(customer_update|invoice_history|payment_method_update)\]\[enabled\]|"
             r"features\[subscription_cancel\]\[(enabled|mode|proration_behavior)\]|"
-            r"features\[subscription_update\]\[(enabled|proration_behavior|default_allowed_updates\]\[\d+|products\]\[\d\]\[(product|prices\]\[\d+))\]")
+            r"features\[subscription_update\]\[(enabled|proration_behavior|default_allowed_updates\]\[\d+|schedule_at_period_end\]\[conditions\]\[\d\]\[type|products\]\[\d\]\[(product|prices\]\[\d+))\]")
 # resource: (path, id prefix, fields returned only when expanded, create parameters, update parameters)
 RESOURCES = {
     "products": ("/v1/products", "prod", [], "name|unit_label|active|" + MARK, "name|unit_label|active|" + MARK),
@@ -243,6 +243,11 @@ expect "each code redeems its own coupon" \
     "FOUNDINGCOACH=FOUNDINGCOACH HALFYEAR=HALFYEAR"
 expect "the endpoint sends the catalogue's events, to its URL, at its version" \
     "$(state -c '.webhook_endpoints[] | [.url, .api_version, (.enabled_events | sort)]')" "$(jq -c '[.webhook.url, .api_version, (.webhook.enabled_events | sort)]' "$CATALOGUE")"
+# A switch down applied at once credits money for replies already used, and one
+# from yearly to monthly starts a new month of them.
+expect "a switch to a cheaper or shorter plan waits for the paid period to end" \
+    "$(state '[.portal_configurations[0].features.subscription_update.schedule_at_period_end.conditions[].type] | sort | join(" ")')" \
+    "decreasing_item_amount shortening_interval"
 expect "the portal switches among the four athlete prices and no other" \
     "$(state '[.portal_configurations[0].features.subscription_update.products[].prices[]] as $p | [.prices[] | select(.id | IN($p[])) | .lookup_key] | sort | join(" ")')" \
     "athlete_plus_annual athlete_plus_monthly athlete_pro_annual athlete_pro_monthly"

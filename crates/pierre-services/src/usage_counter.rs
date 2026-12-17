@@ -21,6 +21,12 @@ use pierre_core::models::{TierQuotaConfig, UserTier};
 use pierre_database::database::repositories::UsageCounterRepository;
 use pierre_runtime_context::{AdminConfigLookup, ConfigLookupScope};
 
+/// The share of a limit, in percent, past which its holder is warned.
+pub(crate) const WARNING_THRESHOLD_KEY: &str = "usage_quotas.warning_threshold_percent";
+
+/// [`WARNING_THRESHOLD_KEY`] when no configuration answers.
+pub(crate) const DEFAULT_WARNING_THRESHOLD_PERCENT: i64 = 80;
+
 /// Result of a limit check against a usage counter
 #[derive(Debug, Clone, Serialize)]
 pub struct LimitCheckResult {
@@ -122,9 +128,9 @@ impl<'a> UsageCounterService<'a> {
             .unwrap_or_else(|| default_limit(counter_type, tier));
 
         let warning_pct = self
-            .read_config_i64("usage_quotas.warning_threshold_percent", scope)
+            .read_config_i64(WARNING_THRESHOLD_KEY, scope)
             .await?
-            .unwrap_or(80);
+            .unwrap_or(DEFAULT_WARNING_THRESHOLD_PERCENT);
 
         let burst_multiplier = self
             .read_config_f64("usage_quotas.burst_multiplier", scope)
@@ -194,9 +200,9 @@ impl<'a> UsageCounterService<'a> {
             .unwrap_or_else(|| default_limit(base_counter_type, tier));
 
         let warning_pct = self
-            .read_config_i64("usage_quotas.warning_threshold_percent", scope)
+            .read_config_i64(WARNING_THRESHOLD_KEY, scope)
             .await?
-            .unwrap_or(80);
+            .unwrap_or(DEFAULT_WARNING_THRESHOLD_PERCENT);
 
         let burst_multiplier = self
             .read_config_f64("usage_quotas.burst_multiplier", scope)
@@ -499,6 +505,10 @@ mod tests {
         let description = definitions
             .get(&key)
             .map_or("", |definition| definition.description.as_str());
+        // The sentence after the list says when Starter has another's cap.
+        let description = description
+            .rsplit_once(". ")
+            .map_or(description, |(list, _)| list);
         for tier in UserTier::ALL {
             let name = tier.display_name();
             let limit = default_limit("daily_tool_calls", &tier);

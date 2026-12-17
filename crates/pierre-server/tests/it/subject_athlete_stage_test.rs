@@ -486,6 +486,7 @@ impl Fixture {
                 role: CallerRole::default(),
                 served_outside: false,
                 usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
+                replies: None,
             },
             &web_profile(),
             &PipelineHooks::none(),

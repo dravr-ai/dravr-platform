@@ -59,7 +59,7 @@ impl TierQuotaConfig {
 
 /// Starter tier — free / evaluation usage limits.
 ///
-/// LIMITATION(registre#1062): `STARTER` has no monthly checked-reply cap, and its daily tool-call cap is checked on `/mcp` calls only, never by a chat turn's quota check.
+/// LIMITATION(registre#1062): `STARTER`'s daily tool-call cap is checked on `/mcp` calls only, never by a chat turn's quota check.
 pub const STARTER: TierQuotaConfig = TierQuotaConfig {
     daily_messages: 50,
     daily_tokens: 1_000_000,
@@ -68,7 +68,9 @@ pub const STARTER: TierQuotaConfig = TierQuotaConfig {
     max_messages_per_conversation: 100,
     max_messages_per_agent_per_day: 25,
     max_active_agents: 3,
-    daily_tool_calls: 200,
+    // Holds an account only once billing is open for it: before that it has
+    // the paid tiers' cap (`pierre_services::quota_policy::tool_call_tier`).
+    daily_tool_calls: 25,
     // Tool calls are capped per day only: the daily cap guards the shared
     // provider rate limits and the server, and a weekly cap under seven
     // days of it would only cut off a heavy week (carnet#2024 D7).

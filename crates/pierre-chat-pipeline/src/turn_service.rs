@@ -50,7 +50,6 @@ use pierre_core::transport::Transport;
 use pierre_llm::call_record::LlmCallRecorder;
 use pierre_llm::stage::LlmStage;
 use pierre_providers::ai_scope;
-use pierre_services::conversation_forge::reactivate_for_turn;
 use pierre_services::llm_usage_recorder::UsageRepoCallRecorder;
 use pierre_services::provider_notice::under_ai_consent;
 use pierre_tool_runtime::tool_access::CallerRole;
@@ -65,6 +64,7 @@ use crate::language::{resolve_turn_locale, LocaleClassifier};
 use crate::next_steps::{NextSteps, StepsAfter, StepsFor};
 use crate::quota_policy::{check_pre_chat_quotas_scoped, settle_quota_notice, PreChatScope};
 use crate::recorders::usage_sink;
+use crate::reply_count;
 use crate::room_copy::fan_out_to_group_transcript;
 use crate::room_relay::read_in_the_room;
 use crate::stages::agent_mention::resolve_agent_mention;
@@ -353,9 +353,9 @@ impl fmt::Debug for SlashRequest<'_> {
 ///
 /// The ladder, in order: measure the athlete's standing against their usage
 /// caps and refuse a hard breach; hand back a caller-served request; answer a
-/// slash command; bring an archived conversation back under the
-/// `max_active_conversations` cap, or refuse the turn; resolve the turn's
-/// locale from the athlete's own words;
+/// slash command; refuse a turn whose monthly replies are spent; bring an
+/// archived conversation back under the `max_active_conversations` cap, or
+/// refuse the turn; resolve the turn's locale from the athlete's own words;
 /// resolve the tenant's own model key; run the pipeline; record the usage the
 /// next turn's check will read.
 ///
@@ -541,22 +541,14 @@ async fn execute_turn(
         });
     }
 
-    // Not a command, so a coaching turn from the athlete is about to be
-    // written into this conversation: an archived thread takes its quota slot
-    // back first, or the turn is refused before anything is persisted. A
-    // command meets the same check in the command dispatcher, before its
-    // handler runs, when the command carries its thread on; a turn the
-    // platform composed never reactivates a thread.
-    if request.origin == TurnOrigin::Athlete {
-        reactivate_for_turn(
-            &ctx.repos,
-            ctx.admin_config.as_deref(),
-            &user_id_str,
-            request.conversation_tenant_id,
-            &request.conversation_id,
-        )
-        .await?;
-    }
+    // Not a command, so the turn wants a reply: refused here when the ones it
+    // would draw on are spent this month, so `/help` still works (carnet#1062).
+    let replies = Box::pin(reply_count::admit_into_thread(
+        ctx,
+        &request,
+        conversation.as_ref(),
+    ))
+    .await?;
 
     let mut ctx_for_turn = ctx.clone();
     let byo_provider =
@@ -646,6 +638,7 @@ async fn execute_turn(
         role: CallerRole::resolve(&ctx.repos, request.user_id).await,
         served_outside: outside,
         usage,
+        replies,
     };
 
     // Every tool the turn dispatches renders in the language the turn

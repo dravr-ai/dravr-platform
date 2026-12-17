@@ -60,6 +60,17 @@ impl SubscriptionStatus {
         matches!(self, Self::Trialing | Self::Active)
     }
 
+    /// True while an account on this subscription is on the tier it sells:
+    /// entitled, or `past_due`, the dunning grace window that keeps the tier.
+    ///
+    /// What the account gets by the billing period (its monthly replies, its
+    /// billed athletes) follows this and not [`Self::is_entitled`]: a card
+    /// that fails once does not move the period or shrink the plan.
+    #[must_use]
+    pub const fn keeps_tier(self) -> bool {
+        self.is_entitled() || matches!(self, Self::PastDue)
+    }
+
     /// True once the subscription has ended at the provider and can never bill
     /// again. Every other status still exists there: an unpaid or paused one is
     /// fixed or resumed, not replaced, and an `incomplete` one is waiting on a
@@ -229,6 +240,19 @@ mod tests {
             ALL.into_iter()
                 .all(|status| !(status.is_entitled() && status.ends_entitlement())),
             "bug: a status both grants the tier and ends it"
+        );
+        let keeping: Vec<SubscriptionStatus> = ALL
+            .into_iter()
+            .filter(|status| status.keeps_tier())
+            .collect();
+        assert_eq!(
+            keeping,
+            vec![
+                SubscriptionStatus::Trialing,
+                SubscriptionStatus::Active,
+                SubscriptionStatus::PastDue,
+            ],
+            "bug: dunning keeps the tier, and an incomplete checkout never had it"
         );
     }
 }

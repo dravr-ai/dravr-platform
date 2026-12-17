@@ -237,6 +237,7 @@ async fn recover(
         role: CallerRole::default(),
         served_outside: false,
         usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
+        replies: None,
     };
     let profile = SurfaceProfile::resolve(&SurfaceRequest {
         surface: SurfaceId::Web,

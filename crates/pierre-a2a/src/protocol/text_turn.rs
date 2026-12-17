@@ -22,9 +22,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use dravr_tronc::dates::Timestamp;
 use dravr_tronc::error::SERVER_ERROR_START;
 use pierre_core::errors::{AppError, ErrorCode};
-use pierre_core::models::TenantId;
+use pierre_core::models::{ConversationTurnId, TenantId};
+use pierre_database::repositories::ReplyVoid;
 use pierre_mcp_transport::tenant_isolation::{extract_tenant_context_internal, log_tenant_failure};
 use pierre_runtime_context::A2ACtx;
 use pierre_tool_runtime::runtime::ToolRuntime;
@@ -189,7 +191,7 @@ impl A2AServer {
             )));
         };
         coaching
-            .check_quota(tenant_id, principal.user_id)
+            .check_quota(tenant_id, principal.user_id, &content)
             .await
             .map_err(|e| Box::new(Self::coaching_refusal(&e, request_id)))?;
         let conversation_id = coaching
@@ -200,6 +202,7 @@ impl A2AServer {
         message.context_id = Some(conversation_id.clone()); // Safe: String ownership for the task record
         Ok(Some(AdmittedTextTurn {
             turn: CoachingTurn {
+                turn_id: ConversationTurnId::new(),
                 user_id: principal.user_id,
                 tenant_id,
                 conversation_id,
@@ -293,6 +296,10 @@ impl A2AServer {
     }
 
     /// Run an admitted turn to the outcome the task records.
+    ///
+    /// A reply the caller is never handed is not one of the athlete's monthly
+    /// replies: a turn that stored one and then ended any other way has its
+    /// count given back (carnet#1062).
     pub(super) async fn run_text_turn(
         ctx: &Arc<dyn A2ACtx>,
         task_id: &str,
@@ -303,13 +310,50 @@ impl A2AServer {
             slot,
             coaching,
         } = admitted;
-        match coaching
+        let turn_id = turn.turn_id;
+        let ended = coaching
             .run(turn, slot, Self::canceled_signal(ctx, task_id))
-            .await
-        {
+            .await;
+        let outcome = match ended {
+            // Canceled between the signal's last look and the reply.
+            Ok(_) if Self::is_over(ctx, task_id).await => SendOutcome::Canceled,
             Ok(reply) => SendOutcome::Coach(reply),
             Err(CoachingEnd::Canceled) => SendOutcome::Canceled,
             Err(CoachingEnd::Failed(reason)) => SendOutcome::Failure(SendFailure::text(reason)),
+        };
+        if !matches!(outcome, SendOutcome::Coach(_)) {
+            Self::give_the_reply_back(ctx, turn_id).await;
+        }
+        outcome
+    }
+
+    /// Stop counting the reply of `turn_id`, which the caller was not handed.
+    /// A failure is logged; the reply then stays counted.
+    async fn give_the_reply_back(ctx: &Arc<dyn A2ACtx>, turn_id: ConversationTurnId) {
+        if let Err(e) = ctx
+            .repos()
+            .reply_ledger
+            .void_reply(
+                turn_id.as_uuid(),
+                ReplyVoid::NotHandedOver,
+                Timestamp::now(),
+            )
+            .await
+        {
+            warn!(error = %e, turn_id = %turn_id, "A2A reply that was not handed over could not be taken off the monthly count");
+        }
+    }
+
+    /// Whether the task already stands in a terminal state, or is gone. A
+    /// read that failed says nothing about it.
+    async fn is_over(ctx: &Arc<dyn A2ACtx>, task_id: &str) -> bool {
+        match ctx.repos().a2a.get_task(task_id).await {
+            Ok(Some(task)) => task.status.is_terminal(),
+            Ok(None) => true,
+            Err(e) => {
+                warn!(error = %e, "A2A text turn could not re-read its task");
+                false
+            }
         }
     }
 
@@ -320,11 +364,8 @@ impl A2AServer {
         Box::pin(async move {
             loop {
                 time::sleep(CANCEL_POLL_INTERVAL).await;
-                match ctx.repos().a2a.get_task(&task_id).await {
-                    Ok(Some(task)) if !task.status.is_terminal() => {}
-                    Ok(_) => return,
-                    // A read that failed says nothing about the task.
-                    Err(e) => warn!(error = %e, "A2A text turn could not re-read its task"),
+                if Self::is_over(&ctx, &task_id).await {
+                    return;
                 }
             }
         })

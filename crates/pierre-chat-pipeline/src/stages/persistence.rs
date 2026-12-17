@@ -43,10 +43,13 @@
 use pierre_core::transport::{Transport, TransportPolicy};
 use pierre_database::database::repositories::ChatRepository;
 use pierre_database::database::{ConversationRecord, MessageRecord};
-use pierre_database::repositories::{CoachingGroupRepository, MemberReplay};
+use pierre_database::repositories::{
+    CoachingGroupRepository, CountedReply, MemberReplay, StoredReply,
+};
 use pierre_providers::ai_scope;
 
 use crate::hooks::{PipelineHooks, RecordedTurn};
+use crate::reply_count::ReplyCounting;
 use crate::room_copy::fan_out_to_group_transcript;
 
 mod replayable;
@@ -529,8 +532,9 @@ pub async fn persist_assistant_response(
     let write = ReplyWrite {
         members: CarriedReads::default(),
         recorded: None,
+        counting: None,
     };
-    let (message, conversation) =
+    let (message, conversation, _) =
         persist_assistant_response_about(database, params, &write, tenant_id, origin).await?;
     if origin == TurnOrigin::Athlete {
         fan_out_to_group_transcript(
@@ -546,31 +550,36 @@ pub async fn persist_assistant_response(
     Ok((message, conversation))
 }
 
-/// What a reply is written with: the member reads it carries, and the
+/// What a reply is written with: the member reads it carries, the
 /// recorded turn whose lease it is written behind, when the turn is one
-/// another run may take over (carnet#1352).
+/// another run may take over (carnet#1352), and the allowance it is counted
+/// against, when it is (carnet#1062).
 pub(crate) struct ReplyWrite<'a> {
     members: CarriedReads,
     recorded: Option<&'a dyn RecordedTurn>,
+    counting: Option<ReplyCounting<'a>>,
 }
 
 impl<'a> ReplyWrite<'a> {
     /// The running turn's reply: every member read it made
     /// ([`turn_reads`]), behind its recorded row's lease when it has one.
-    pub(crate) fn of_turn(hooks: &PipelineHooks<'a>) -> Self {
+    pub(crate) fn of_turn(hooks: &PipelineHooks<'a>, counting: Option<ReplyCounting<'a>>) -> Self {
         Self {
             members: turn_reads(),
             recorded: hooks.recorded,
+            counting,
         }
     }
 
     /// A reply the platform wrote for the running turn: it restates no
     /// member's data, so it carries no read, and it is stored behind the
-    /// turn's recorded row as the model's reply is (carnet#2141).
+    /// turn's recorded row as the model's reply is (carnet#2141). It draws on
+    /// no monthly allowance.
     pub(crate) fn of_platform(hooks: &PipelineHooks<'a>) -> Self {
         Self {
             members: CarriedReads::default(),
             recorded: hooks.recorded,
+            counting: None,
         }
     }
 
@@ -588,7 +597,9 @@ impl<'a> ReplyWrite<'a> {
 /// about them is not stored at all. A recorded turn's reply renews the row's
 /// lease in that same transaction ([`ChatRepository::add_fenced_message_about`]),
 /// so a run stalled past its lease that wakes after another run took the
-/// turn over stores nothing, and the athlete never gets two replies.
+/// turn over stores nothing, and the athlete never gets two replies. A
+/// counted reply's ledger row is in that transaction too, and how it counted
+/// is returned.
 ///
 /// The group's copies of the reply are the caller's to make
 /// ([`crate::room_copy::copy_reply`]).
@@ -603,27 +614,35 @@ pub(crate) async fn persist_assistant_response_about(
     write: &ReplyWrite<'_>,
     tenant_id: TenantId,
     origin: TurnOrigin,
-) -> AppResult<(MessageRecord, ConversationRecord)> {
+) -> AppResult<(MessageRecord, ConversationRecord, Option<CountedReply>)> {
     let members = &write.members;
-    let message = match write.recorded {
-        None => database.add_message_about(params, members).await?,
-        Some(turn) => {
-            let fenced = database
-                .add_fenced_message_about(params, members, &turn.reply_fence())
-                .await?;
-            let Some(message) = fenced else {
-                turn.lost_the_turn();
-                warn!(
-                    conversation_id = params.conversation_id,
-                    "another run took this turn over; storing no reply"
-                );
-                return Err(AppError::new(
-                    ErrorCode::ResourceLocked,
-                    "turn superseded by another run",
-                ));
-            };
-            message
+    let fence = write.recorded.map(RecordedTurn::reply_fence);
+    let uncounted = |message| StoredReply {
+        message,
+        counted: None,
+    };
+    let stored = match (&write.counting, &fence) {
+        (Some(counting), fence) => counting.store(params, members, fence.as_ref()).await?,
+        (None, None) => Some(uncounted(
+            database.add_message_about(params, members).await?,
+        )),
+        (None, Some(fence)) => database
+            .add_fenced_message_about(params, members, fence)
+            .await?
+            .map(uncounted),
+    };
+    let Some(StoredReply { message, counted }) = stored else {
+        if let Some(turn) = write.recorded {
+            turn.lost_the_turn();
         }
+        warn!(
+            conversation_id = params.conversation_id,
+            "another run took this turn over; storing no reply"
+        );
+        return Err(AppError::new(
+            ErrorCode::ResourceLocked,
+            "turn superseded by another run",
+        ));
     };
     if origin == TurnOrigin::Athlete && !app_reports_reading() {
         advance_read_marker(
@@ -641,7 +660,7 @@ pub(crate) async fn persist_assistant_response_about(
         .await?
         .ok_or_else(|| AppError::internal("Failed to get updated conversation"))?;
 
-    Ok((message, conversation))
+    Ok((message, conversation, counted))
 }
 
 #[cfg(test)]
@@ -865,6 +884,7 @@ mod tests {
             let write = ReplyWrite {
                 members: CarriedReads::default(),
                 recorded: Some(hold),
+                counting: None,
             };
             persist_assistant_response_about(
                 thread.chat(),
@@ -874,7 +894,7 @@ mod tests {
                 TurnOrigin::Athlete,
             )
             .await
-            .map(|(message, _)| message)
+            .map(|(message, ..)| message)
         }
 
         #[tokio::test]
@@ -941,6 +961,7 @@ mod tests {
                 role: CallerRole::default(),
                 served_outside: false,
                 usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
+                replies: None,
             }
         }
 

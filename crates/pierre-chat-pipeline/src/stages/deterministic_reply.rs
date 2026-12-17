@@ -200,7 +200,7 @@ pub async fn deliver(
     // that settles the turn after a cut finds this reply and makes the room
     // entry this one did not get to (carnet#2141).
     let write = ReplyWrite::of_platform(hooks);
-    let (assistant_message, updated_conversation) = persist_assistant_response_about(
+    let (assistant_message, updated_conversation, _) = persist_assistant_response_about(
         ctx.repos.chat.as_ref(),
         &assistant_params,
         &write,

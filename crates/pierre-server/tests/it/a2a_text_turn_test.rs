@@ -36,6 +36,7 @@ use pierre_chat_pipeline::{
     execute, CommandPersistence, InputSource, PipelineHooks, ServedTurn, SurfaceId, SurfaceProfile,
     SurfaceRequest, TurnOrigin, TurnRequest,
 };
+use pierre_config::admin_types::ConfigScope;
 use pierre_config::constants::usage_quotas::DEFAULT_MAX_ACTIVE_CONVERSATIONS;
 use pierre_core::errors::AppError;
 use pierre_core::llm::{
@@ -43,7 +44,7 @@ use pierre_core::llm::{
 };
 use pierre_core::models::a2a::user_task_key;
 use pierre_core::models::{
-    AddMessageParams, ConversationTurnId, SportType, UserPhysiologicalProfile,
+    AddMessageParams, ConversationTurnId, SportType, UserPhysiologicalProfile, UserTier,
 };
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::{Transport, TransportPolicy};
@@ -65,7 +66,9 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use crate::common;
+use crate::helpers::billing_switch::{counted_replies, set_billing_open, set_monthly_replies};
 use crate::helpers::recording_llm::{RecordedRequest, RecordingProvider};
+use crate::scope_probes::MEDICAL_DIAGNOSIS;
 use crate::transport_gate_e2e_test::{
     athlete_with_relay, relay_factory, sessions, write_fact, RelayDescriptor, Rider, RELAY,
 };
@@ -1181,6 +1184,87 @@ async fn an_athlete_past_their_cap_is_refused_before_a_task_opens_or_a_model_run
     );
 }
 
+/// carnet#1062: a reply over A2A is one of the athlete's monthly replies, and
+/// the one past the last is refused with nothing opened for it, in words that
+/// sell nothing.
+#[tokio::test]
+async fn an_a2a_reply_is_counted_and_the_one_past_the_month_opens_no_task() {
+    let fx = fixture().await;
+    let rider = athlete_with_relay(&fx.resources).await;
+    let authorization = grant(&fx.resources, &rider, READ_ONLY);
+    set_billing_open(&fx.resources, ConfigScope::Global, true).await;
+    set_monthly_replies(&fx.resources, &UserTier::Starter, 1).await;
+
+    let sent = rpc(
+        &fx.app,
+        &authorization,
+        "SendMessage",
+        text_message(QUESTION),
+    )
+    .await;
+    assert_eq!(
+        sent["result"]["task"]["status"]["state"], "TASK_STATE_COMPLETED",
+        "the last reply of the month is served: {sent}"
+    );
+    let counted = counted_replies(&fx.resources, rider.user_id).await;
+    assert_eq!(counted.len(), 1, "one reply, one row: {counted:?}");
+    assert_eq!(counted[0]["kind"], "included", "{counted:?}");
+    assert_eq!(
+        counted[0]["voided_at"],
+        Value::Null,
+        "a reply handed over stays counted: {counted:?}"
+    );
+
+    let calls = fx.model.calls_so_far();
+    let (status, _, refused) = rpc_with_status(
+        &fx.app,
+        &authorization,
+        "SendMessage",
+        text_message(QUESTION),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{refused}");
+    let words = refused["error"]["message"]
+        .as_str()
+        .expect("a refusal has words")
+        .to_lowercase();
+    for sold in ["upgrade", "$", "plus", "/#usage"] {
+        assert!(
+            !words.contains(sold),
+            "an agent is sold nothing, got {sold:?} in: {words}"
+        );
+    }
+    let listed = rpc(&fx.app, &authorization, "ListTasks", json!({})).await;
+    assert_eq!(
+        listed["result"]["tasks"].as_array().map(Vec::len),
+        Some(1),
+        "the refused message opened no task: {listed}"
+    );
+    assert_eq!(
+        fx.model.calls_so_far(),
+        calls,
+        "the refused message reached no model"
+    );
+
+    // The platform answers this one itself, so it needs no reply left.
+    let emergency = rpc(
+        &fx.app,
+        &authorization,
+        "SendMessage",
+        text_message(MEDICAL_DIAGNOSIS.text),
+    )
+    .await;
+    assert_eq!(
+        emergency["result"]["task"]["status"]["state"], "TASK_STATE_COMPLETED",
+        "a spent month never stands before the emergency redirect: {emergency}"
+    );
+    assert_eq!(
+        counted_replies(&fx.resources, rider.user_id).await.len(),
+        1,
+        "and the redirect is not a reply"
+    );
+}
+
 // ============================================================================
 // Requirements 4 and 6: the real pipeline, and how a turn ends
 // ============================================================================
@@ -1355,6 +1439,44 @@ async fn cancel_stops_the_turn_gives_its_slot_back_and_stands() {
     );
     let after = rpc(&fx.app, &authorization, "GetTask", json!({"id": id})).await;
     assert_eq!(after["result"]["status"]["state"], "TASK_STATE_CANCELED");
+}
+
+/// The reply of a task canceled while it was written reaches nobody: it is
+/// stored, so it was counted, and its count is given back (carnet#1062).
+#[tokio::test]
+async fn a_reply_stored_after_its_task_was_canceled_gives_its_count_back() {
+    let (fx, gated) = gated_fixture().await;
+    let rider = athlete_with_relay(&fx.resources).await;
+    let authorization = grant(&fx.resources, &rider, READ_ONLY);
+
+    let mut params = text_message(QUESTION);
+    params["configuration"] = json!({"returnImmediately": true});
+    let sent = rpc(&fx.app, &authorization, "SendMessage", params).await;
+    let id = sent["result"]["task"]["id"].as_str().unwrap().to_owned();
+    gated.entered.notified().await;
+    // The cancel lands before the running turn next looks at its task, and the
+    // reply before it does.
+    rpc(&fx.app, &authorization, "CancelTask", json!({"id": id})).await;
+    gated.release.notify_one();
+
+    let mut counted = Vec::new();
+    for _ in 0..200 {
+        counted = counted_replies(&fx.resources, rider.user_id).await;
+        if counted.iter().any(|row| !row["voided_at"].is_null()) {
+            break;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(counted.len(), 1, "the reply was stored: {counted:?}");
+    assert_eq!(
+        counted[0]["void_reason"], "not_handed_over",
+        "bug: a reply nobody was handed stays counted: {counted:?}"
+    );
+    let after = rpc(&fx.app, &authorization, "GetTask", json!({"id": id})).await;
+    assert_eq!(
+        after["result"]["status"]["state"], "TASK_STATE_CANCELED",
+        "the task stays cancelled: {after}"
+    );
 }
 
 #[tokio::test]

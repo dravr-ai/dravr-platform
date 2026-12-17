@@ -26,6 +26,7 @@ pub fn start_background_workers(resources: Arc<ServerContext>) {
         Arc::clone(&resources.common.repos.messaging),
         Arc::clone(&resources.common.repos.provider_connections),
         Arc::clone(&adapters),
+        Arc::clone(&resources.common.repos.reply_ledger),
     );
     info!("Messaging outbound retry worker started");
     resume::start_turn_resume_sweeper(resources, adapters);

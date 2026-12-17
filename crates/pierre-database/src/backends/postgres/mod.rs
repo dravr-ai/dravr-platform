@@ -173,6 +173,8 @@ pub mod provider_data;
 pub mod pushed_data;
 /// Recipe repository implementation (CRUD with nutrition caching)
 pub mod recipes;
+/// Which stored replies drew on whose monthly allowance.
+pub mod reply_ledger;
 /// Messaging turns the shutdown drain handed off, leased to one re-runner at a time
 pub mod resumable_turns;
 /// Endurance cached GPX `route_summaries` repository (Postgres)

@@ -1014,7 +1014,7 @@ pub fn register_usage_quotas<S: BuildHasher>(defs: &mut HashMap<String, Paramete
             key: "usage_quotas.daily_tool_call_limit".to_owned(),
             display_name: "Daily Tool Call Limit".to_owned(),
             description: format!(
-                "Maximum MCP tool calls a user can trigger per day. Unset, each tier's own cap applies: Starter {}, Athlete Plus {}, Athlete Pro {}, Professional {}, Enterprise {}",
+                "Maximum MCP tool calls a user can trigger per day. Unset, each tier's own cap applies: Starter {}, Athlete Plus {}, Athlete Pro {}, Professional {}, Enterprise {}. A Starter account has the Athlete Plus cap while billing is closed for it or a cohort lifts its limits",
                 tier_cap_text(STARTER.daily_tool_calls),
                 tier_cap_text(ATHLETE.daily_tool_calls),
                 tier_cap_text(ATHLETE.daily_tool_calls),
@@ -1029,7 +1029,7 @@ pub fn register_usage_quotas<S: BuildHasher>(defs: &mut HashMap<String, Paramete
             valid_range: Some(ParameterRange {
                 min: serde_json::json!(10),
                 max: serde_json::json!(5000),
-                step: Some(10.0),
+                step: Some(5.0),
             }),
             enum_options: None,
             units: Some("calls/day".to_owned()),

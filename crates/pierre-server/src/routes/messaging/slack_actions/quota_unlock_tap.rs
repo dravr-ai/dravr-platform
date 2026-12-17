@@ -12,8 +12,7 @@ use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::UserTier;
 use pierre_database::RepositoryRegistry;
 use pierre_middleware::mask_email;
-use pierre_services::admin_ops;
-use pierre_services::usage_counter;
+use pierre_services::{admin_ops, quota_policy, reply_allowance, usage_counter};
 use serde_json::{json, Value};
 use tracing::info;
 use uuid::Uuid;
@@ -186,6 +185,11 @@ async fn raise_to_enterprise(
 /// offers no button that would claim to unlock them. An override set to
 /// exactly the tier default cannot be told apart from it. A notice missing
 /// any of the three fields gets no button.
+///
+/// Two limits are not the tier's entry in that table. The monthly replies
+/// hold every tier but Enterprise, whatever number an admin gave them. And a
+/// Starter account the free plan does not limit yet runs on the paid tiers'
+/// tool-call cap ([`quota_policy::UNHELD_STARTER_TOOL_TIER`]).
 pub(super) fn raise_can_lift(fields: &HashMap<String, String>) -> bool {
     let (Some(counter), Some(limit), Some(tier)) = (
         fields.get("limit_type"),
@@ -198,8 +202,16 @@ pub(super) fn raise_can_lift(fields: &HashMap<String, String>) -> bool {
     ) else {
         return false;
     };
-    tier != UserTier::Enterprise
-        && limit == usage_counter::default_limit(counter, &tier)
+    if tier == UserTier::Enterprise {
+        return false;
+    }
+    if counter == reply_allowance::LIMIT_TYPE {
+        return true;
+    }
+    let held_as_a_paid_tier = tier == UserTier::Starter
+        && counter == "daily_tool_calls"
+        && limit == usage_counter::default_limit(counter, &quota_policy::UNHELD_STARTER_TOOL_TIER);
+    (held_as_a_paid_tier || limit == usage_counter::default_limit(counter, &tier))
         && usage_counter::default_limit(counter, &UserTier::Enterprise) == i64::MAX
 }
 
@@ -288,10 +300,38 @@ mod tests {
             ),
             (
                 "daily_tool_calls",
-                "200",
+                "25",
                 "starter",
                 true,
                 "tier-keyed, unbounded for Enterprise",
+            ),
+            (
+                "daily_tool_calls",
+                "2000",
+                "starter",
+                true,
+                "a Starter account the free plan does not limit yet",
+            ),
+            (
+                "daily_tool_calls",
+                "200",
+                "starter",
+                false,
+                "an override of the Starter cap",
+            ),
+            (
+                "monthly_replies",
+                "12",
+                "starter",
+                true,
+                "Enterprise has no monthly reply limit, whatever the number",
+            ),
+            (
+                "monthly_replies",
+                "640",
+                "enterprise",
+                false,
+                "an Enterprise account has none to lift",
             ),
             (
                 "weekly_tool_calls",

@@ -144,6 +144,9 @@ pub struct AuthRecovery {
     /// dropped provider and carries no link, so it stays on the ordinary path
     /// and post-processing, the identity withhold included, gets its say over it.
     pub owns_reply: bool,
+    /// Whether the reconnect copy took the whole reply, linked or not: a
+    /// blanked turn, which no model words answered.
+    pub replaced_reply: bool,
 }
 
 impl AuthRecovery {
@@ -152,6 +155,7 @@ impl AuthRecovery {
         Self {
             prompt: None,
             owns_reply: false,
+            replaced_reply: false,
         }
     }
 }
@@ -354,6 +358,7 @@ pub async fn apply_auth_recovery(
             text,
         }),
         owns_reply: replaces_reply,
+        replaced_reply: replaces_reply,
     }
 }
 
@@ -542,6 +547,7 @@ fn deliver_linkless_sentence(
     AuthRecovery {
         prompt: None,
         owns_reply: false,
+        replaced_reply: replaces_reply,
     }
 }
 

@@ -32,13 +32,13 @@
 //! ## Once per end date
 //!
 //! Each message is claimed in `platform_post_claims` under
-//! [`PostPurpose::Announcement`] and a subject naming its date
-//! (`cohort_end:alpha:<last day>`, `launch_window_end:<last day>`), in the
-//! member's home tenant. A message that landed keeps its claim, so the next
-//! run says nothing; an admin who moves the date owes the member a new one,
-//! under the new subject. A message that could be said nowhere (no words in
-//! the catalogue yet, no thread) gives its claim back, so the next run tries
-//! again.
+//! [`PostPurpose::Announcement`](pierre_core::models::PostPurpose) and a
+//! subject naming its date (`cohort_end:alpha:<last day>`,
+//! `launch_window_end:<last day>`), in the member's home tenant. A message
+//! that landed keeps its claim, so the next run says nothing; an admin who
+//! moves the date owes the member a new one, under the new subject. A message
+//! that could be said nowhere (no words in the catalogue yet, no thread) gives
+//! its claim back, so the next run tries again.
 //!
 //! ## Bounded
 //!
@@ -55,10 +55,7 @@ use pierre_contremaitre::messaging_strings::{
     KEY_PLATFORM_POST_COHORT_ENDING_WITHOUT_OFFER, KEY_PLATFORM_POST_COHORT_WINDOW_ENDING,
 };
 use pierre_core::errors::AppResult;
-use pierre_core::models::{
-    last_day_of, PostPurpose, User, UserCohort, UserCohortGrant, UserStatus,
-};
-use pierre_providers::ai_scope::Provenance;
+use pierre_core::models::{last_day_of, User, UserCohort, UserCohortGrant, UserStatus};
 use pierre_runtime_context::AdminConfigLookup;
 use pierre_services::admin_ops::{founding_discount, open_launch_window};
 use pierre_services::data_access_requests::written_date;
@@ -67,9 +64,8 @@ use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::AdapterResolver;
-use crate::services::post_delivery::{
-    say_to_one, Destination, PostAthlete, Said, POST_CLAIM_LEASE,
-};
+use crate::services::platform_notice::{tell_once, Notice, Told};
+use crate::services::post_delivery::PostAthlete;
 
 /// How long before an end its reminder is owed.
 pub(crate) const REMINDER_LEAD: Elapsed = Elapsed::days(14);
@@ -145,17 +141,6 @@ struct RunReport {
     failed: u32,
     /// Whether the run's budget ran out before every member was reached.
     cut_short: bool,
-}
-
-/// What telling one reminder came to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Told {
-    /// Stored, and its claim kept.
-    Sent,
-    /// An earlier run told it, or one running now holds its claim.
-    AlreadySent,
-    /// Nothing could be said, or the claim could not be taken (logged).
-    Failed,
 }
 
 impl RunReport {
@@ -395,18 +380,7 @@ fn in_good_standing(user: &User) -> bool {
     user.is_active && user.user_status == UserStatus::Active
 }
 
-/// What trying to claim one reminder came to.
-enum Claim {
-    /// Taken, under this token.
-    Taken(String),
-    /// An earlier run told it, or one running now holds it.
-    Held,
-    /// The claim could not be taken (logged).
-    Failed,
-}
-
-/// Tell `person` `reminder` once: claim it, say it, then keep the claim when
-/// it landed or give it back when it did not.
+/// Tell `person` `reminder`, once per end date.
 async fn tell(
     resources: &ServerContext,
     resolver: &dyn AdapterResolver,
@@ -414,131 +388,14 @@ async fn tell(
     reminder: Reminder,
     now: Timestamp,
 ) -> Told {
-    let subject = reminder.subject();
-    let token = match take_claim(resources, person, reminder, &subject, now).await {
-        Claim::Taken(token) => token,
-        Claim::Held => return Told::AlreadySent,
-        Claim::Failed => return Told::Failed,
-    };
-    if say(resources, resolver, person, reminder, now).await {
-        keep_claim(resources, person, &subject, &token, now).await;
-        info!(reminder = reminder.label(), user_id = %person.user_id, "Cohort reminder: said");
-        Told::Sent
-    } else {
-        give_claim_back(resources, person, reminder, &subject, &token).await;
-        Told::Failed
-    }
-}
-
-/// Claim `reminder` for `person` under `subject`.
-async fn take_claim(
-    resources: &ServerContext,
-    person: PostAthlete,
-    reminder: Reminder,
-    subject: &str,
-    now: Timestamp,
-) -> Claim {
-    match resources
-        .common
-        .repos
-        .platform_post_claims
-        .claim_platform_post_once(
-            person.tenant_id,
-            person.user_id,
-            PostPurpose::Announcement.as_str(),
-            subject,
-            now - POST_CLAIM_LEASE,
-            now,
-        )
-        .await
-    {
-        Ok(Some(token)) => Claim::Taken(token),
-        Ok(None) => Claim::Held,
-        Err(e) => {
-            warn!(error = %e, reminder = reminder.label(), user_id = %person.user_id, "Cohort reminder: the claim could not be taken");
-            Claim::Failed
-        }
-    }
-}
-
-/// Say `reminder` to `person`; whether it landed anywhere.
-async fn say(
-    resources: &ServerContext,
-    resolver: &dyn AdapterResolver,
-    person: PostAthlete,
-    reminder: Reminder,
-    now: Timestamp,
-) -> bool {
     let strings = &resources.mcp.messaging_strings_registry;
-    let text = |locale: &str| worded(strings, reminder, locale);
-    let provenance = Provenance::default();
-    let said = Said {
-        purpose: PostPurpose::Announcement,
-        provenance: &provenance,
+    let words = |locale: &str| worded(strings, reminder, locale);
+    let notice = Notice {
+        subject: &reminder.subject(),
+        label: reminder.label(),
+        words: &words,
     };
-    let destination = Destination::resolve(resources, person, now).await;
-    say_to_one(resources, resolver, person, destination, &text, said)
-        .await
-        .is_some()
-}
-
-/// Keep the claim of a reminder that landed, so no later run repeats it.
-async fn keep_claim(
-    resources: &ServerContext,
-    person: PostAthlete,
-    subject: &str,
-    token: &str,
-    now: Timestamp,
-) {
-    match resources
-        .common
-        .repos
-        .platform_post_claims
-        .mark_platform_post_posted(
-            person.tenant_id,
-            person.user_id,
-            PostPurpose::Announcement.as_str(),
-            subject,
-            token,
-            now,
-        )
-        .await
-    {
-        Ok(true) => {}
-        Ok(false) => {
-            warn!(user_id = %person.user_id, "Cohort reminder: the claim no longer held its row");
-        }
-        Err(e) => {
-            warn!(error = %e, user_id = %person.user_id, "Cohort reminder: marking it said failed");
-        }
-    }
-}
-
-/// Give back the claim of a reminder that could be said nowhere, so the next
-/// run tries again.
-async fn give_claim_back(
-    resources: &ServerContext,
-    person: PostAthlete,
-    reminder: Reminder,
-    subject: &str,
-    token: &str,
-) {
-    if let Err(e) = resources
-        .common
-        .repos
-        .platform_post_claims
-        .release_platform_post(
-            person.tenant_id,
-            person.user_id,
-            PostPurpose::Announcement.as_str(),
-            subject,
-            token,
-        )
-        .await
-    {
-        warn!(error = %e, user_id = %person.user_id, "Cohort reminder: giving the claim back failed");
-    }
-    warn!(reminder = reminder.label(), user_id = %person.user_id, "Cohort reminder: nothing could be said; the claim was given back");
+    tell_once(resources, resolver, person, notice, now).await
 }
 
 /// The reminder in `locale`, its day written out in that language; `None`

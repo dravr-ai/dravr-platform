@@ -111,6 +111,8 @@ export interface PlanView {
   included_athletes: number | null;
   /** What each athlete above the included ones costs a month. */
   extra_athlete: BillingAmounts | null;
+  /** What each of them adds to the plan's monthly replies; `null` for a plan that bills none. */
+  replies_per_extra_athlete: number | null;
 }
 
 /** `GET /api/billing/plans`: every tier, from Starter to Enterprise. */

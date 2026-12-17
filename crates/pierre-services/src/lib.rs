@@ -559,6 +559,13 @@ pub mod product_update_contacts;
 /// What's New by email: one Resend broadcast per segment (carnet#2017).
 pub mod whats_new_email;
 
+/// Whether billing is open for an account (carnet#1062).
+pub mod billing_switch;
+
+/// Whose monthly replies a turn draws on, how many are left, and the refusal
+/// once they are spent (carnet#1062).
+pub mod reply_allowance;
+
 /// The usage-cap policy shared by chat turns and direct `/mcp` tool
 /// calls — one ladder, one tier resolution, one bypass rule.
 pub mod quota_policy;

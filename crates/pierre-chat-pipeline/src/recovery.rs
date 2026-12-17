@@ -176,6 +176,7 @@ pub(crate) async fn run_recovery_and_post_process(
             pending_verdicts: Vec::new(),
             content_blocks: notice_alone(&result.envelope_days, units),
             leak_replaced: false,
+            platform_written: true,
             identity_leak: None,
             verdict_chips: Vec::new(),
             offers: ModelOffers::default(),
@@ -255,6 +256,7 @@ pub(crate) async fn run_recovery_and_post_process(
                 pending_verdicts: Vec::new(),
                 content_blocks: notice_alone(&result.envelope_days, notice_units),
                 leak_replaced: false,
+                platform_written: true,
                 identity_leak: None,
                 verdict_chips: Vec::new(),
                 offers: ModelOffers::default(),
@@ -299,7 +301,7 @@ pub(crate) async fn run_recovery_and_post_process(
     // notice's only reader.
     let envelope_days = mem::take(&mut result.envelope_days);
 
-    let post_processed = stages::post_process::post_process_assistant_reply(
+    let mut post_processed = stages::post_process::post_process_assistant_reply(
         stages::post_process::PostProcessInputs {
             ctx,
             input,
@@ -326,6 +328,9 @@ pub(crate) async fn run_recovery_and_post_process(
         hooks,
     )
     .await;
+    // The linkless reconnect sentence took the whole reply: still the
+    // platform's words, however they were shaped since.
+    post_processed.platform_written |= recovery.replaced_reply;
     // The response boundary withheld the reply (a canary hit, or an identity
     // break: the model answering as itself rather than the agent) and put the
     // canned string in its place. Every model-written reply reaches it: the

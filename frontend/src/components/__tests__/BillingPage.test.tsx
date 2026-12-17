@@ -57,6 +57,7 @@ const plan = (tier: string, label: string, usd: number | null) => ({
   extra_reply: null,
   included_athletes: null,
   extra_athlete: null,
+  replies_per_extra_athlete: null,
 });
 
 describe('BillingPage', () => {
@@ -157,6 +158,7 @@ describe('BillingPage', () => {
           extra_reply: { usd: 20, cad: 28, eur: 20 },
           included_athletes: 15,
           extra_athlete: { usd: 500, cad: 700, eur: 500 },
+          replies_per_extra_athlete: 40,
         },
       ],
       currency: 'cad',
@@ -225,6 +227,7 @@ describe('BillingPage', () => {
           extra_reply: { usd: 20, cad: 28, eur: 20 },
           included_athletes: 15,
           extra_athlete: { usd: 500, cad: 700, eur: 500 },
+          replies_per_extra_athlete: 40,
         },
       ],
       currency: 'cad',

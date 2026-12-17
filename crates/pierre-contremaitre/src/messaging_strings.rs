@@ -1205,6 +1205,26 @@ pub const KEY_RATE_LIMITED: &str = "messaging.rate_limited";
 /// is about request pacing rather than a consumed budget.
 pub const KEY_QUOTA_EXCEEDED: &str = "messaging.quota_exceeded";
 
+/// Key: the sender's own monthly replies are spent.
+///
+/// `{0}` = the limit, `{1}` = the day the count starts again, `{2}` = where
+/// the plans are. Distinct from [`KEY_QUOTA_EXCEEDED`], whose daily and weekly
+/// budgets no plan page raises today.
+pub const KEY_MONTHLY_REPLIES_REACHED: &str = "messaging.monthly_replies_reached";
+
+/// Key: the monthly replies of the plan the sender's human coach pays for are
+/// spent.
+///
+/// `{0}` = the day the count starts again. It names nothing to buy: the pool
+/// is the coach's.
+pub const KEY_MONTHLY_REPLIES_POOL_REACHED: &str = "messaging.monthly_replies_pool_reached";
+
+/// Key: a coach's reply pool is nearly spent, said to the coach once a period.
+///
+/// `{0}` = replies used, `{1}` = the pool, `{2}` = the day the count starts
+/// again.
+pub const KEY_REPLY_POOL_WARNING: &str = "platform_post.reply_pool.warning";
+
 /// Key: a chat quota is close, or the sender is inside its burst allowance.
 ///
 /// The soft counterpart to [`KEY_QUOTA_EXCEEDED`]: the turn ran and the reply

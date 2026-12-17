@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-use pierre_core::models::{AgentRuntimeContext, TurnOrigin, UnitSystem};
+use pierre_core::models::{AgentRuntimeContext, TurnOrigin, UnitSystem, SUPPORTED_LOCALES};
 use pierre_database::database::ConversationRecord;
 use pierre_providers::ai_scope;
 use pierre_services::prompt_leak;
@@ -25,7 +25,8 @@ use dravr_colleur::{
     RosterScope, StyleContract, StyleEditor, TextModel,
 };
 use pierre_contremaitre::messaging_strings::{
-    KEY_EMPTY_REPLY, KEY_PERSONA_ISOLATION_REDACTED, KEY_REPLY_WITHHELD,
+    MessagingStringsRegistry, KEY_EMPTY_REPLY, KEY_GUARDRAIL_BLOCKED_TOPIC,
+    KEY_PERSONA_ISOLATION_REDACTED, KEY_REPLY_WITHHELD, KEY_VERIFICATION_BLOCK_FALLBACK,
 };
 use pierre_core::narration::{
     scrub_internal_narration, scrub_ungrounded_data_appeals, IdentityLeakMatch,
@@ -79,6 +80,11 @@ pub(crate) struct PostProcessedReply {
     /// playbook advice capture — must skip the turn: a canned string holds
     /// nothing to learn, and the withheld original must never be ingested.
     pub leak_replaced: bool,
+    /// `true` when the platform wrote `content` in the model's place without
+    /// withholding anything: a Guardian denial, a reconnect message, a blocked
+    /// topic, the claim check's fallback. The athlete has their answer from
+    /// the platform, so it is no reply of the agent's to count (carnet#1062).
+    pub platform_written: bool,
     /// `Some` when the reply was withheld specifically because it identified
     /// as the underlying model/provider (a persona break), as opposed to a
     /// canary hit or an emptied scrub. Threaded onto
@@ -490,6 +496,7 @@ pub(crate) async fn post_process_assistant_reply(
             pending_verdicts: Vec::new(),
             content_blocks: notice_alone(),
             leak_replaced: true,
+            platform_written: false,
             identity_leak: None,
             verdict_chips: Vec::new(),
             offers: ModelOffers::default(),
@@ -519,6 +526,7 @@ pub(crate) async fn post_process_assistant_reply(
             pending_verdicts: Vec::new(),
             content_blocks: notice_alone(),
             leak_replaced: true,
+            platform_written: false,
             identity_leak: leak_report.identity_leak,
             verdict_chips: Vec::new(),
             offers: ModelOffers::default(),
@@ -585,6 +593,7 @@ pub(crate) async fn post_process_assistant_reply(
             pending_verdicts: Vec::new(),
             content_blocks: notice_alone(),
             leak_replaced: true,
+            platform_written: false,
             identity_leak: None,
             verdict_chips: Vec::new(),
             offers: ModelOffers::default(),
@@ -649,6 +658,11 @@ pub(crate) async fn post_process_assistant_reply(
         content = verified_content;
         (pending_verdicts, chips, provider_stop)
     };
+
+    // Read before the surface's own transform: whether the guardrails or the
+    // claim check put the platform's words in the reply's place.
+    let platform_written =
+        is_platform_fallback(&ctx.messaging_strings_registry, &content, &raw_content);
 
     // Stage 18: ResponsePostProcess hook.
     if let Some(post) = hooks.response_post_process {
@@ -722,6 +736,7 @@ pub(crate) async fn post_process_assistant_reply(
         pending_verdicts,
         content_blocks,
         leak_replaced: false,
+        platform_written,
         identity_leak: None,
         verdict_chips,
         offers: ModelOffers {
@@ -734,12 +749,26 @@ pub(crate) async fn post_process_assistant_reply(
     }
 }
 
+/// Whether `content` is one of the sentences a stage puts in the place of the
+/// model's `original` reply, in whichever language it chose.
+fn is_platform_fallback(strings: &MessagingStringsRegistry, content: &str, original: &str) -> bool {
+    content != original
+        && SUPPORTED_LOCALES.iter().any(|locale| {
+            [KEY_GUARDRAIL_BLOCKED_TOPIC, KEY_VERIFICATION_BLOCK_FALLBACK]
+                .into_iter()
+                .any(|key| content == strings.get(key, locale))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use dravr_colleur::StyleContract;
+    use pierre_contremaitre::messaging_strings::{
+        MessagingStringsRegistry, KEY_GUARDRAIL_BLOCKED_TOPIC, KEY_VERIFICATION_BLOCK_FALLBACK,
+    };
     use pierre_core::models::{PostPurpose, TurnOrigin};
 
-    use super::{for_platform_post, withholds_from_group_chat};
+    use super::{for_platform_post, is_platform_fallback, withholds_from_group_chat};
 
     // carnet#1170: only a group-chat reply drawn from members-only data is
     // withheld; the member's own direct message keeps it.
@@ -797,5 +826,32 @@ mod tests {
             "post-process bug: the answer to the athlete's re-asked question lost the \
              persona's block requirement"
         );
+    }
+
+    /// A reply a stage replaced whole is the platform's; one it only edited
+    /// is still the agent's.
+    #[test]
+    fn a_reply_swapped_for_a_fallback_is_the_platforms() {
+        let strings = MessagingStringsRegistry::new();
+        let reply = "212 W on average.";
+        for key in [KEY_GUARDRAIL_BLOCKED_TOPIC, KEY_VERIFICATION_BLOCK_FALLBACK] {
+            for locale in ["en", "fr"] {
+                let fallback = strings.get(key, locale);
+                assert!(
+                    !fallback.is_empty(),
+                    "the catalogue words {key} in {locale}"
+                );
+                assert!(
+                    is_platform_fallback(&strings, &fallback, reply),
+                    "{key} in {locale} is the platform's sentence"
+                );
+            }
+        }
+        for kept in [reply, "212 W on average. (checked)"] {
+            assert!(
+                !is_platform_fallback(&strings, kept, reply),
+                "{kept:?} is the agent's"
+            );
+        }
     }
 }

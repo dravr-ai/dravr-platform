@@ -4,43 +4,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-use pierre_config::cohorts::BILLING_OPEN_KEY;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::{Subscription, Tenant, TenantId, TenantPlan, UserTier};
 use pierre_database::views::{AuthRepos, UsageRepos};
 use pierre_database::RepositoryRegistry;
-use pierre_runtime_context::{AdminConfigLookup, ConfigLookupScope};
-use serde_json::{json, Value};
-use tracing::{error, info};
+use pierre_runtime_context::AdminConfigLookup;
+use pierre_services::billing_switch;
+use serde_json::json;
+use tracing::info;
 use uuid::Uuid;
-
-/// Whether `user_id` may buy a plan: `billing_launch.open`, the account's own
-/// override first, then the system-wide value. `None` is a visitor who is not
-/// signed in, who has only the system-wide one.
-///
-/// Only a stored `true` opens it. With no configuration service, no such
-/// parameter or a value that is not a boolean, billing stays closed.
-pub(crate) async fn billing_open(
-    config: Option<&dyn AdminConfigLookup>,
-    user_id: Option<Uuid>,
-) -> AppResult<bool> {
-    let Some(config) = config else {
-        error!("admin configuration is unavailable; billing stays closed");
-        return Ok(false);
-    };
-    let user = user_id.map(|id| id.to_string());
-    let scope = ConfigLookupScope {
-        user_id: user.as_deref(),
-        tenant_id: None,
-    };
-    match config.get_value(BILLING_OPEN_KEY, scope).await? {
-        Some(Value::Bool(open)) => Ok(open),
-        other => {
-            error!(value = ?other, "{BILLING_OPEN_KEY} is not a boolean; billing stays closed");
-            Ok(false)
-        }
-    }
-}
 
 /// Refuse a purchase while billing is closed to `user_id`.
 ///
@@ -50,7 +22,7 @@ pub(crate) async fn require_billing_open(
     config: Option<&dyn AdminConfigLookup>,
     user_id: Uuid,
 ) -> AppResult<()> {
-    if billing_open(config, Some(user_id)).await? {
+    if billing_switch::billing_open(config, Some(user_id)).await? {
         return Ok(());
     }
     let mut refusal = AppError::new(
@@ -266,8 +238,11 @@ pub(crate) async fn downgrade_to_starter(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use async_trait::async_trait;
+    use pierre_runtime_context::ConfigLookupScope;
+    use serde_json::Value;
+
+    use super::*;
 
     /// A config service that answers every read with one stored value, or
     /// fails it.

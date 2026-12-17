@@ -10,20 +10,18 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use dravr_tronc::dates::{CivilDate, Timestamp};
-use pierre_config::reply_allowance::{
-    default_launch_monthly, default_monthly, launch_monthly_key, monthly_key,
-};
 use pierre_core::billing::prices::{Amounts, BillingInterval, CataloguePrice, PriceBook};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{TierQuotaConfig, UserTier};
 use pierre_groups::strategies::tier::{tier_strategy_for, GroupAllowance};
 use pierre_middleware::extractors::AuthenticatedUser;
-use pierre_runtime_context::{AdminConfigLookup, BillingCtx, ConfigLookupScope, MiddlewareCtx};
+use pierre_runtime_context::{AdminConfigLookup, BillingCtx, MiddlewareCtx};
 use pierre_services::admin_ops::open_launch_window;
+use pierre_services::billing_switch::billing_open;
+use pierre_services::reply_allowance::plan_allowance;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::entitlement::billing_open;
 use crate::region::visitor_currency;
 
 /// What a plan costs each time it bills.
@@ -38,7 +36,8 @@ pub struct PlanPrice {
 /// One plan in the `GET /api/billing/plans` comparison catalogue.
 ///
 /// Every number is read from the one place that decides it, so the plan
-/// picker shows what is charged and enforced.
+/// picker shows what is charged and enforced, a signed-in caller's own
+/// overrides included.
 #[derive(Debug, Clone, Serialize)]
 pub struct PlanView {
     /// Tier slug, as [`UserTier::as_str`] spells it.
@@ -62,9 +61,10 @@ pub struct PlanView {
     /// Replies a month the plan carries; for the coach's plan, the pool its
     /// athletes share. `None` for a plan with no limit.
     pub monthly_replies: Option<i64>,
-    /// The replies a month it carries instead while the launch lasts
-    /// ([`PlansResponse::launch_ends_on`]); `None` for a plan the launch
-    /// gives nothing more, and once the launch is over.
+    /// The replies a month it carries instead when bought in the launch
+    /// window ([`PlansResponse::launch_ends_on`]); the free plan keeps it to
+    /// the end of the calendar month the window ends in. `None` for a plan
+    /// the launch gives nothing more, and once it no longer applies.
     pub launch_monthly_replies: Option<i64>,
     /// What one reply past the allowance costs, per currency. `None` for a
     /// plan that sells none.
@@ -74,6 +74,9 @@ pub struct PlanView {
     pub included_athletes: Option<usize>,
     /// What each athlete above the included ones costs a month, per currency.
     pub extra_athlete: Option<Amounts>,
+    /// What each of them adds to [`Self::monthly_replies`]. `None` for a plan
+    /// that bills none.
+    pub replies_per_extra_athlete: Option<i64>,
 }
 
 /// Container for `GET /api/billing/plans`.
@@ -93,42 +96,17 @@ pub struct PlansResponse {
     pub launch_ends_on: Option<CivilDate>,
 }
 
-/// The whole number `key` holds system-wide, or `default` when no
-/// configuration answers.
-async fn configured(
-    config: Option<&dyn AdminConfigLookup>,
-    key: &str,
-    default: i64,
-) -> AppResult<i64> {
-    let Some(config) = config else {
-        return Ok(default);
-    };
-    Ok(config
-        .get_value(key, ConfigLookupScope::global())
-        .await?
-        .and_then(|value| value.as_i64())
-        .unwrap_or(default))
-}
-
-/// The plan `tier` is, priced from `book`. `launching` says whether the
-/// launch's larger allowances are still given.
+/// The plan `tier` is, priced from `book`, with the replies it carries for
+/// `reader` if bought at `now` ([`plan_allowance`]).
 async fn plan_view(
     book: &PriceBook,
     config: Option<&dyn AdminConfigLookup>,
+    reader: Option<Uuid>,
     tier: &UserTier,
-    launching: bool,
+    now: Timestamp,
 ) -> AppResult<PlanView> {
     let caps = TierQuotaConfig::for_tier(tier);
-    let monthly_replies = match default_monthly(tier) {
-        Some(default) => Some(configured(config, &monthly_key(tier), default).await?),
-        None => None,
-    };
-    let launch_monthly_replies = match default_launch_monthly(tier) {
-        Some(default) if launching => {
-            Some(configured(config, &launch_monthly_key(tier), default).await?)
-        }
-        _ => None,
-    };
+    let replies = plan_allowance(config, reader, tier, now).await?;
     let included_athletes = match tier_strategy_for(tier.tenant_plan().as_str()).group_allowance() {
         GroupAllowance::BilledAbove(included) => Some(included),
         GroupAllowance::Capped(_) | GroupAllowance::Unlimited | GroupAllowance::Disabled => None,
@@ -149,11 +127,12 @@ async fn plan_view(
                 amounts: price.amounts.clone(),
             })
             .collect(),
-        monthly_replies,
-        launch_monthly_replies,
+        monthly_replies: replies.monthly,
+        launch_monthly_replies: replies.launch_monthly,
         extra_reply: book.extra_reply(tier).map(amounts),
         included_athletes,
         extra_athlete: included_athletes.and_then(|_| book.extra_athlete().map(amounts)),
+        replies_per_extra_athlete: included_athletes.and(replies.per_extra_athlete),
     })
 }
 
@@ -189,18 +168,19 @@ pub(crate) async fn plans<C: BillingCtx + MiddlewareCtx>(
     let book = resources.billing_provider().prices().await?;
     let config = resources.admin_config();
     let config = config.as_deref();
-    let launch_ends_on = open_launch_window(config, Timestamp::now()).await?;
+    let now = Timestamp::now();
+    let reader = visitor(caller)?;
 
     let mut plans = Vec::with_capacity(UserTier::ALL.len());
     for tier in &UserTier::ALL {
-        plans.push(plan_view(&book, config, tier, launch_ends_on.is_some()).await?);
+        plans.push(plan_view(&book, config, reader, tier, now).await?);
     }
     Ok(Json(PlansResponse {
-        open: billing_open(config, visitor(caller)?).await?,
+        open: billing_open(config, reader).await?,
         plans,
         currency: visitor_currency(&book, &headers).to_owned(),
         currencies: book.currencies.clone(),
-        launch_ends_on,
+        launch_ends_on: open_launch_window(config, now).await?,
     }))
 }
 

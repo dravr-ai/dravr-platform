@@ -11,7 +11,9 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use pierre_config::admin_types::ConfigScope;
 use pierre_config::cohorts::BILLING_WINDOW_END_KEY;
-use pierre_config::reply_allowance::{default_launch_monthly, default_monthly, monthly_key};
+use pierre_config::reply_allowance::{
+    default_launch_monthly, default_monthly, monthly_key, DEFAULT_EXTRA_ATHLETE, EXTRA_ATHLETE_KEY,
+};
 use pierre_core::billing::prices::PriceBook;
 use pierre_core::models::UserTier;
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -109,6 +111,15 @@ async fn what_a_coach_or_an_athlete_pays_past_the_plan_is_shown_where_it_applies
             coach,
             "bug: {tier}'s extra athlete"
         );
+        assert_eq!(
+            shown["replies_per_extra_athlete"],
+            if coach {
+                json!(DEFAULT_EXTRA_ATHLETE)
+            } else {
+                Value::Null
+            },
+            "bug: {tier}'s replies for each extra athlete"
+        );
     }
 }
 
@@ -129,12 +140,18 @@ async fn the_replies_shown_follow_admin_configuration() {
     }
 
     configure(&resources, &monthly_key(&UserTier::AthletePlus), json!(77)).await;
+    configure(&resources, EXTRA_ATHLETE_KEY, json!(55)).await;
     configure(&resources, BILLING_WINDOW_END_KEY, json!("2020-01-31")).await;
     let body = plans(&resources, None).await;
     assert_eq!(
         plan(&body, "athlete_plus")["monthly_replies"],
         77,
         "bug: the plan page shows another allowance than the one configured"
+    );
+    assert_eq!(
+        plan(&body, "professional")["replies_per_extra_athlete"],
+        55,
+        "bug: the plan page shows another pool than the one configured"
     );
     assert_eq!(body["launch_ends_on"], Value::Null);
     assert_eq!(

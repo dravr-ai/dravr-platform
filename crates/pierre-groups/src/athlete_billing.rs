@@ -14,7 +14,9 @@
 //! [`AthleteBilling`] owns the three steps so they cannot disagree: one
 //! count of the owner's active groups, read by both
 //! [`ensure_room`](AthleteBilling::ensure_room), the cap, and
-//! [`sync`](AthleteBilling::sync), the charge.
+//! [`sync`](AthleteBilling::sync), the charge. [`extra_athletes_on`] answers
+//! the same count for a subscription, for what else it buys: the coach's
+//! monthly reply pool grows with each athlete charged.
 
 use std::fmt;
 use std::sync::Arc;
@@ -99,9 +101,7 @@ impl AthleteBilling {
     ///
     /// Returns a database error if the count fails.
     async fn active_groups(&self, owner_id: Uuid, tenant_id: TenantId) -> AppResult<i64> {
-        self.groups
-            .count_groups_for_owner(owner_id, tenant_id)
-            .await
+        active_groups(self.groups.as_ref(), owner_id, tenant_id).await
     }
 
     /// Refuse a group creation `allowance` does not cover.
@@ -186,11 +186,13 @@ impl AthleteBilling {
     /// refuses the charge.
     pub async fn sync(&self, owner_id: Uuid, tenant_id: TenantId) -> AppResult<AthleteCharge> {
         let _guard = self.subscriptions.lock_billing(owner_id).await?;
-        let plan = self.tenants.get_by_id(tenant_id).await?.plan;
-        let held = self.active_groups(owner_id, tenant_id).await?;
-        let above_allowance = tier_strategy_for(&plan)
-            .group_allowance()
-            .billed_athletes(held);
+        let above_allowance = athletes_above_allowance(
+            self.groups.as_ref(),
+            self.tenants.as_ref(),
+            owner_id,
+            tenant_id,
+        )
+        .await?;
 
         let live = self
             .subscription(owner_id, tenant_id)
@@ -240,6 +242,54 @@ impl AthleteBilling {
                     && subscription.provider_subscription_id.is_some()
             }))
     }
+}
+
+/// The active groups `owner_id` holds on `tenant_id`.
+async fn active_groups(
+    groups: &dyn CoachingGroupRepository,
+    owner_id: Uuid,
+    tenant_id: TenantId,
+) -> AppResult<i64> {
+    groups.count_groups_for_owner(owner_id, tenant_id).await
+}
+
+/// The athletes `owner_id` coaches on `tenant_id` above what its plan
+/// includes; zero for a plan that charges for none.
+async fn athletes_above_allowance(
+    groups: &dyn CoachingGroupRepository,
+    tenants: &dyn TenantRepository,
+    owner_id: Uuid,
+    tenant_id: TenantId,
+) -> AppResult<u64> {
+    let plan = tenants.get_by_id(tenant_id).await?.plan;
+    let held = active_groups(groups, owner_id, tenant_id).await?;
+    Ok(tier_strategy_for(&plan)
+        .group_allowance()
+        .billed_athletes(held))
+}
+
+/// The athletes charged above the included allowance on `subscription`, the
+/// quantity [`AthleteBilling::sync`] sends for it: zero once the provider has
+/// stopped invoicing it, and for an athlete's own plan.
+///
+/// # Errors
+///
+/// Returns a database error if the plan or the count cannot be read.
+pub async fn extra_athletes_on(
+    groups: &dyn CoachingGroupRepository,
+    tenants: &dyn TenantRepository,
+    subscription: &Subscription,
+) -> AppResult<u64> {
+    if !still_billing(subscription.status) || !sold_to_a_coach(subscription) {
+        return Ok(0);
+    }
+    athletes_above_allowance(
+        groups,
+        tenants,
+        subscription.user_id,
+        subscription.tenant_id,
+    )
+    .await
 }
 
 /// Whether the provider still invoices a subscription in this status, so a

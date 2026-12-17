@@ -531,6 +531,9 @@ user_export_tables_sql!(
     // The phone's APNs token is a delivery address, never the person's data.
     "apns_devices" { rows: [text "user_id"], tenant: "tenant_id", except: ["token"], page: 50, key: [text "id"] },
     "usage_counters" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 500, key: [text "tenant_id", text "user_id", text "counter_key", text "period"] },
+    // The replies the athlete asked for. Whose allowance one drew on may be
+    // their coach's account, and the overage columns are billing plumbing.
+    "reply_ledger" { rows: [uuid "asker_user_id"], tenant: none, except: ["payer_user_id", "due_at", "attempts", "last_error", "sent_at"], page: 500, key: [text "turn_id"] },
     "subscriptions" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 20, key: [uuid "id"] },
     "user_llm_credentials_audit" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [text "id"] },
     // The names and dates of the athlete's keys; never the keys.

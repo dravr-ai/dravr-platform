@@ -202,6 +202,7 @@ def portal_view:
      payment_method_update: {enabled: .payment_method_update.enabled},
      subscription_cancel: (.subscription_cancel | {enabled, mode, proration_behavior}),
      subscription_update: (.subscription_update | {enabled, proration_behavior, default_allowed_updates: (.default_allowed_updates | sort),
+       schedule_at_period_end: ((.schedule_at_period_end.conditions // []) | map(.type) | sort),
        products: ((.products // []) | map({product, prices: (.prices | sort)}) | sort_by(.product))})})};
 
 def plan_portal($state; $ids; $catalogue):

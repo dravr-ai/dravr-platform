@@ -1132,6 +1132,7 @@ async fn test_a_composed_route_is_drawn_from_the_ids_a_chat_turn_carries() {
         role: CallerRole::default(),
         served_outside: false,
         usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
+        replies: None,
     };
     let block = json!({
         "type": "route",

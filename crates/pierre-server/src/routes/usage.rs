@@ -30,6 +30,7 @@ use pierre_runtime_context::{
     TenantMode,
 };
 use pierre_services::conversation_forge::max_active_conversations;
+use pierre_services::quota_policy::{self, QuotaPolicyInputs};
 use pierre_services::usage_counter::{LimitCheckResult, UsageCounterService};
 
 /// Usage status response containing all quota information
@@ -137,12 +138,35 @@ impl UsageRoutes {
             usage_svc.check_limit_for_tier(&tenant_id_str, &user_id_str, counter_type, &tier)
         };
 
+        // Tool calls are shown against the cap the ladder holds them to.
+        let tool_call_tier = quota_policy::tool_call_tier(
+            &QuotaPolicyInputs {
+                repos: resources.common.repos.as_ref(),
+                admin_config: resources
+                    .agent
+                    .admin_config
+                    .as_deref()
+                    .map(|c| -> &dyn AdminConfigLookup { c }),
+            },
+            auth.user_id,
+            &tier,
+        )
+        .await;
+        let check_tool_calls = |counter_type: &'static str| {
+            usage_svc.check_limit_for_tier(
+                &tenant_id_str,
+                &user_id_str,
+                counter_type,
+                &tool_call_tier,
+            )
+        };
+
         let daily_messages = check("daily_messages").await?;
         let daily_tokens = check("daily_tokens").await?;
-        let daily_tool_calls = check("daily_tool_calls").await?;
+        let daily_tool_calls = check_tool_calls("daily_tool_calls").await?;
         let weekly_messages = check("weekly_messages").await?;
         let weekly_tokens = check("weekly_tokens").await?;
-        let weekly_tool_calls = check("weekly_tool_calls").await?;
+        let weekly_tool_calls = check_tool_calls("weekly_tool_calls").await?;
 
         // Get resource counts for conversations and agents
         let conversation_count = resources

@@ -11,12 +11,16 @@
 mod messaging_quota_enforcement_tests {
     use crate::common::create_test_server_resources;
     use crate::helpers::axum_test::AxumTestRequest;
+    use crate::helpers::billing_switch::{set_billing_open, set_monthly_replies};
     use axum::http::StatusCode;
     use dravr_tronc::dates::Timestamp;
     use hmac::{Hmac, Mac};
-    use pierre_contremaitre::messaging_strings::{DEFAULT_LOCALE, KEY_QUOTA_EXCEEDED};
+    use pierre_config::admin_types::ConfigScope;
+    use pierre_contremaitre::messaging_strings::{
+        DEFAULT_LOCALE, KEY_MONTHLY_REPLIES_REACHED, KEY_QUOTA_EXCEEDED,
+    };
     use pierre_core::models::ConnectionType;
-    use pierre_core::models::{Tenant, TenantId, User, UserStatus};
+    use pierre_core::models::{Tenant, TenantId, User, UserStatus, UserTier};
     use pierre_database::backends::factory::DatabaseBackend;
     use pierre_database::backends::{
         CreateChannelLinkParams, MessagingRepository, UpsertChannelConfigParams,
@@ -302,6 +306,50 @@ mod messaging_quota_enforcement_tests {
         assert_eq!(
             chat_rows, 0,
             "a quota-refused turn must not persist any chat message"
+        );
+    }
+
+    /// carnet#1062: the month's replies spent is told as that, with the limit,
+    /// the day it starts again and where the plans are, not as a budget that
+    /// refills by itself.
+    #[tokio::test]
+    async fn a_spent_month_names_its_limit_its_day_and_the_plans() {
+        let resources = create_test_server_resources().await.unwrap();
+        set_billing_open(&resources, ConfigScope::Global, true).await;
+        set_monthly_replies(&resources, &UserTier::Starter, 0).await;
+        resources.mcp.messaging_strings_registry.update(
+            KEY_MONTHLY_REPLIES_REACHED,
+            DEFAULT_LOCALE,
+            "limit={0} day={1} plans={2}".to_owned(),
+            String::new(),
+        );
+        let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
+        let (user_id, tenant_id) = create_active_user(&resources, "month_spent@example.com").await;
+        let wa_secret = "wa_month_spent_secret";
+        setup_whatsapp_config(db, tenant_id, wa_secret).await;
+        let sender_id = "15550009002";
+        link_channel(db, tenant_id, user_id, sender_id).await;
+
+        let payload = whatsapp_text_payload(sender_id, "wamid.month_001", "coach, am I ready?");
+        let status = send_whatsapp_webhook(&resources, wa_secret, &payload).await;
+        assert_eq!(status, StatusCode::OK, "webhooks always ack");
+
+        let mut bodies = Vec::new();
+        for _ in 0..40 {
+            bodies = outbound_bodies(db, tenant_id, sender_id).await;
+            if !bodies.is_empty() {
+                break;
+            }
+            sleep(Duration::from_millis(500)).await;
+        }
+        let said = bodies.join("\n");
+        assert!(
+            said.contains("limit=0 day=") && said.ends_with("/#usage"),
+            "the refusal names the limit, the day and the plans, got: {bodies:?}"
+        );
+        assert!(
+            !said.contains("day= ") && !said.contains("{1}"),
+            "the day is written out, got: {bodies:?}"
         );
     }
 }

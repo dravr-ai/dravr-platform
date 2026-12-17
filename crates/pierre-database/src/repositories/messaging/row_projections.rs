@@ -122,6 +122,7 @@ macro_rules! row_projections {
                 "expires_at": stamp_column_opt(row, "expires_at")?,
                 "reauth_tenant_id": text_column_opt(row, "reauth_tenant_id")?,
                 "reauth_provider": text_column_opt(row, "reauth_provider")?,
+                "turn_id": text_column_opt(row, "turn_id")?,
             }))
         }
 

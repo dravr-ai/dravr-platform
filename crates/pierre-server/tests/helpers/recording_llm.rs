@@ -18,6 +18,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use futures_util::stream;
 use pierre_core::errors::AppError;
 use pierre_core::llm::{
@@ -44,6 +45,8 @@ pub(crate) struct RecordingProvider {
     /// Once the queue is empty, every call fails with this instead of
     /// answering the standing reply.
     failing: Mutex<Option<String>>,
+    /// Run to its end by the next call, once it has its answer.
+    meanwhile: Mutex<Option<BoxFuture<'static, ()>>>,
 }
 
 impl RecordingProvider {
@@ -54,7 +57,14 @@ impl RecordingProvider {
             queued: Mutex::new(VecDeque::new()),
             standing: Mutex::new(standing.to_owned()),
             failing: Mutex::new(None),
+            meanwhile: Mutex::new(None),
         }
+    }
+
+    /// Have `event` happen while the next call is being answered: it is over
+    /// when the turn reads the reply.
+    pub(crate) fn while_answering_next(&self, event: BoxFuture<'static, ()>) {
+        *self.meanwhile.lock().unwrap() = Some(event);
     }
 
     /// Replace the reply given once the queue is empty.
@@ -159,6 +169,10 @@ impl LlmProvider for RecordingProvider {
             return Err(AppError::internal(message));
         }
         let content = queued.unwrap_or_else(|| self.standing.lock().unwrap().clone());
+        let meanwhile = self.meanwhile.lock().unwrap().take();
+        if let Some(event) = meanwhile {
+            event.await;
+        }
         Ok(ChatResponse {
             replay_blocks: None,
             content,

@@ -1,5 +1,5 @@
 // ABOUTME: A chat row written with the member reads it carries, their origins and the conversation's touch, in one transaction
-// ABOUTME: The body behind ChatRepository::add_message, add_message_about, add_question and add_fenced_message_about, per backend
+// ABOUTME: The body behind ChatRepository's message writes and ReplyLedgerRepository::store_counted_reply, per backend
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -7,7 +7,9 @@
 /// Emit the message write for one backend type: the body behind
 /// [`ChatRepository::add_message`], [`ChatRepository::add_message_about`],
 /// [`ChatRepository::add_question`] and
-/// [`ChatRepository::add_fenced_message_about`].
+/// [`ChatRepository::add_fenced_message_about`], and behind
+/// [`ReplyLedgerRepository::store_counted_reply`], the one caller that passes
+/// a `count`.
 /// Invoked inside `impl_chat_repository!`, whose shell must `use` the
 /// statements it names unqualified.
 ///
@@ -15,6 +17,7 @@
 /// [`ChatRepository::add_message_about`]: super::chat::ChatRepository::add_message_about
 /// [`ChatRepository::add_question`]: super::chat::ChatRepository::add_question
 /// [`ChatRepository::add_fenced_message_about`]: super::chat::ChatRepository::add_fenced_message_about
+/// [`ReplyLedgerRepository::store_counted_reply`]: super::reply_ledger::ReplyLedgerRepository::store_counted_reply
 macro_rules! impl_chat_message_write {
     ($ty:ty, $ids:ident, $begin:literal) => {
         impl $ty {
@@ -26,13 +29,18 @@ macro_rules! impl_chat_message_write {
             /// Under a `chosen` id, a row already standing there is returned
             /// as it is and nothing is written: its reads and its touch
             /// landed with it (carnet#2136).
-            async fn insert_message(
+            ///
+            /// With a `count`, the reply's ledger row lands in the same
+            /// transaction: a reply is never stored uncounted, nor counted
+            /// unstored (carnet#1062).
+            pub(crate) async fn insert_chat_message(
                 &self,
                 chosen: Option<&str>,
                 params: &AddMessageParams<'_>,
                 carried: &CarriedReads,
                 fence: Option<&$crate::repositories::resumable_turns::ReplyFence<'_>>,
-            ) -> AppResult<Option<MessageRecord>> {
+                count: Option<&$crate::repositories::reply_ledger::ReplyCount>,
+            ) -> AppResult<Option<$crate::repositories::reply_ledger::StoredReply>> {
                 let id = chosen.map_or_else(|| Uuid::new_v4().to_string(), ToOwned::to_owned);
                 let now = Timestamp::now();
                 let tenant = params.tenant_id.to_string();
@@ -105,8 +113,11 @@ macro_rules! impl_chat_message_write {
                                 &id,
                             )
                             .await?;
-                        if stored.is_some() {
-                            return Ok(stored);
+                        if let Some(message) = stored {
+                            return Ok(Some($crate::repositories::reply_ledger::StoredReply {
+                                message,
+                                counted: None,
+                            }));
                         }
                     }
                     return Err(AppError::not_found(
@@ -167,11 +178,16 @@ macro_rules! impl_chat_message_write {
                         })?;
                 }
 
+                let counted = match count {
+                    Some(count) => Self::count_reply(&mut tx, count, &id, now).await?,
+                    None => None,
+                };
+
                 tx.commit()
                     .await
                     .map_err(|e| AppError::database(format!("Failed to add message: {e}")))?;
 
-                Ok(Some(MessageRecord {
+                let message = MessageRecord {
                     id,
                     conversation_id: params.conversation_id.to_owned(),
                     role: params.role.to_owned(),
@@ -188,6 +204,10 @@ macro_rules! impl_chat_message_write {
                     turn_attempted_write: params.turn_attempted_write,
                     answered_by: params.answered_by.as_ref().map(AnsweringAgent::recorded),
                     ai_consent_sources: params.ai_consent_sources.to_vec(),
+                };
+                Ok(Some($crate::repositories::reply_ledger::StoredReply {
+                    message,
+                    counted,
                 }))
             }
         }

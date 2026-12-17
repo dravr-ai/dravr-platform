@@ -312,6 +312,7 @@ fn turn(conversation_id: &str, user: Uuid, tenant: TenantId, is_direct_message: 
         role: CallerRole::default(),
         served_outside: false,
         usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
+        replies: None,
     }
 }
 

@@ -115,6 +115,7 @@ describe('shared billing domain', () => {
           extra_reply: null,
           included_athletes: null,
           extra_athlete: null,
+          replies_per_extra_athlete: null,
         },
       ],
       currency: 'usd',

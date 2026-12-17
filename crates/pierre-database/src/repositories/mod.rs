@@ -244,6 +244,8 @@ pub mod provider_purge;
 pub mod pushed_data;
 /// Repository traits for recipe persistence.
 pub mod recipes;
+/// `ReplyLedgerRepository`: which stored replies drew on whose monthly allowance.
+pub mod reply_ledger;
 /// Repository trait for messaging turns the shutdown drain handed off to another instance.
 pub mod resumable_turns;
 /// `RouteSummaryRepository`: cached GPX terrain + climbs JSON per activity
@@ -506,6 +508,10 @@ pub use provider_data::*;
 pub use provider_purge::ProviderPurge;
 pub use pushed_data::*;
 pub use recipes::*;
+pub use reply_ledger::{
+    CountedReply, ReplyCount, ReplyKind, ReplyLedgerRepository, ReplyMetering, ReplyVoid,
+    StoredReply,
+};
 pub use resumable_turns::*;
 pub use route_summaries::*;
 pub use routine_consent::{

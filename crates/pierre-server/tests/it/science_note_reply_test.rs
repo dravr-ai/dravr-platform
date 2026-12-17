@@ -354,6 +354,7 @@ async fn served_reply_in(
         role: CallerRole::resolve(&resources.common.repos, user_id).await,
         served_outside: false,
         usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
+        replies: None,
     };
     let profile = SurfaceProfile::resolve(&SurfaceRequest {
         surface: SurfaceId::Web,

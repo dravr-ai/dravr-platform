@@ -146,6 +146,7 @@ export async function setupBillingMocks(page: Page, opts: BillingMockOptions = {
             extra_reply: null,
             included_athletes: null,
             extra_athlete: null,
+            replies_per_extra_athlete: null,
           },
           {
             tier: 'athlete_plus',
@@ -164,6 +165,7 @@ export async function setupBillingMocks(page: Page, opts: BillingMockOptions = {
             extra_reply: { usd: 30, cad: 42, eur: 30 },
             included_athletes: null,
             extra_athlete: null,
+            replies_per_extra_athlete: null,
           },
           {
             tier: 'athlete_pro',
@@ -182,6 +184,7 @@ export async function setupBillingMocks(page: Page, opts: BillingMockOptions = {
             extra_reply: { usd: 20, cad: 28, eur: 20 },
             included_athletes: null,
             extra_athlete: null,
+            replies_per_extra_athlete: null,
           },
           {
             tier: 'professional',
@@ -197,6 +200,7 @@ export async function setupBillingMocks(page: Page, opts: BillingMockOptions = {
             extra_reply: { usd: 20, cad: 28, eur: 20 },
             included_athletes: 15,
             extra_athlete: { usd: 500, cad: 700, eur: 500 },
+            replies_per_extra_athlete: 40,
           },
           {
             tier: 'enterprise',
@@ -212,6 +216,7 @@ export async function setupBillingMocks(page: Page, opts: BillingMockOptions = {
             extra_reply: null,
             included_athletes: null,
             extra_athlete: null,
+            replies_per_extra_athlete: null,
           },
         ],
         currency: 'usd',

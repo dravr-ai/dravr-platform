@@ -22,10 +22,13 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use crate::mcp::resources::ServerContext;
-use dravr_tronc::dates::Zone;
+use dravr_tronc::dates::{Timestamp, Zone};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_runtime_context::{default_admin_config, resolve_tenant, AdminConfigLookup, TenantMode};
+use pierre_services::quota_policy::QuotaPolicyInputs;
+use pierre_services::usage_counter::LimitCheckResult;
+use pierre_services::{quota_policy, reply_allowance};
 
 /// Mount the user-profile routes on the supplied router.
 pub fn routes() -> Router<Arc<ServerContext>> {
@@ -96,7 +99,7 @@ async fn set_timezone(
 #[derive(Debug, Serialize)]
 pub struct QuotaCounter {
     /// Counter key — `daily_messages`, `daily_tokens`, `weekly_tokens`,
-    /// `daily_tool_calls`, etc.
+    /// `daily_tool_calls`, `monthly_replies`, etc.
     pub counter_type: String,
     /// Current value within the active period.
     pub current: i64,
@@ -111,12 +114,27 @@ pub struct QuotaCounter {
     pub resets_at: String,
 }
 
+impl QuotaCounter {
+    /// What `check` says of `counter_type`.
+    fn new(counter_type: &str, check: LimitCheckResult) -> Self {
+        Self {
+            counter_type: counter_type.to_owned(),
+            current: check.current,
+            limit: check.limit,
+            warning: check.warning,
+            burst_zone: check.burst_zone,
+            resets_at: check.resets_at,
+        }
+    }
+}
+
 /// `GET /api/users/me/quota` response.
 #[derive(Debug, Serialize)]
 pub struct MyQuotaResponse {
     /// Currently effective tier — drives the default caps below.
     pub tier: String,
-    /// Snapshots for every quota the chat write path checks.
+    /// Snapshots for every quota the chat write path checks. The account's
+    /// own monthly replies are there only while a limit holds them.
     pub counters: Vec<QuotaCounter>,
 }
 
@@ -164,19 +182,32 @@ async fn get_my_quota(
         "daily_conversations",
         "active_coaches",
     ];
-    let mut counters = Vec::with_capacity(counters_to_check.len());
+    let inputs = QuotaPolicyInputs {
+        repos: resources.common.repos.as_ref(),
+        admin_config: resources
+            .agent
+            .admin_config
+            .as_deref()
+            .map(|c| -> &dyn AdminConfigLookup { c }),
+    };
+    // Tool calls are shown against the cap the ladder holds them to.
+    let tool_call_tier = quota_policy::tool_call_tier(&inputs, auth.user_id, &user.tier).await;
+    let mut counters = Vec::with_capacity(counters_to_check.len() + 1);
     for counter_type in counters_to_check {
+        let tier = if counter_type == "daily_tool_calls" {
+            &tool_call_tier
+        } else {
+            &user.tier
+        };
         let check = usage_svc
-            .check_limit_for_tier(&tenant_id_str, &user_id_str, counter_type, &user.tier)
+            .check_limit_for_tier(&tenant_id_str, &user_id_str, counter_type, tier)
             .await?;
-        counters.push(QuotaCounter {
-            counter_type: counter_type.to_owned(),
-            current: check.current,
-            limit: check.limit,
-            warning: check.warning,
-            burst_zone: check.burst_zone,
-            resets_at: check.resets_at,
-        });
+        counters.push(QuotaCounter::new(counter_type, check));
+    }
+    if let Some(check) =
+        reply_allowance::own_allowance(&inputs, auth.user_id, Timestamp::now()).await?
+    {
+        counters.push(QuotaCounter::new(reply_allowance::LIMIT_TYPE, check));
     }
 
     Ok(Json(MyQuotaResponse {

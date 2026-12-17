@@ -75,6 +75,19 @@ fn scope_rail_reply(
     Some((rail, reply))
 }
 
+/// Whether [`answer_off_scope`] answers `message` with the emergency redirect,
+/// by the same rail it runs.
+///
+/// For the checks that come before a turn opens: a limit that would refuse the
+/// message refuses it before the stage that answers it.
+#[must_use]
+pub fn reports_an_emergency(ctx: &ChatPipelineContext, message: &str) -> bool {
+    ctx.harness_config_registry
+        .current_guardrails()
+        .classify_request(message)
+        == Some(ScopeRail::MedicalEmergency)
+}
+
 /// The turn so far, as [`answer_off_scope`] reads it.
 pub(crate) struct OffScopeTurn<'a> {
     /// Shared pipeline context.

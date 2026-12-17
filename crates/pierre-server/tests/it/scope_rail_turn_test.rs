@@ -236,6 +236,7 @@ async fn slack_turn(text: &str, locale: &str) -> ServedTurn {
         role: CallerRole::default(),
         served_outside: false,
         usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
+        replies: None,
     };
     let profile = SurfaceProfile::resolve(&messaging_surface_request(
         ChannelType::Slack,

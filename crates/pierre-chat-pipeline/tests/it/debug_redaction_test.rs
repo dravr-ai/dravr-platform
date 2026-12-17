@@ -258,6 +258,7 @@ fn a_turn_input_prints_the_size_of_the_message_never_its_text_or_the_room() {
         role: CallerRole::default(),
         served_outside: false,
         usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
+        replies: None,
     };
     let printed = printed_without(&input, &["sentinel-message-7f3a", "sentinel-room-7f3a"]);
     assert!(printed.starts_with("TurnInput"), "{printed}");

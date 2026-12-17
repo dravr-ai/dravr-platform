@@ -54,7 +54,7 @@ pub async fn founding_discount(
     }
     let percent_off = whole_number(
         config,
-        user_id,
+        Some(user_id),
         FOUNDING_PERCENT_OFF_KEY,
         DEFAULT_FOUNDING_PERCENT_OFF,
     )
@@ -64,7 +64,7 @@ pub async fn founding_discount(
     }
     let months = whole_number(
         config,
-        user_id,
+        Some(user_id),
         FOUNDING_MONTHS_KEY,
         DEFAULT_FOUNDING_MONTHS,
     )
@@ -75,20 +75,27 @@ pub async fn founding_discount(
     }))
 }
 
-/// `key` as it applies to `user_id`, or `default` when no configuration is
-/// wired or the parameter is unregistered.
-async fn whole_number<T: TryFrom<u64>>(
+/// `key` as it applies to `user_id`, their own override first.
+///
+/// Then the system-wide value, which alone answers for `None` (a visitor);
+/// `default` when no configuration is wired or the parameter is unregistered.
+///
+/// # Errors
+///
+/// Returns the configuration read's own error, and an internal error for a
+/// stored value that is not a whole number in range.
+pub(crate) async fn whole_number<T: TryFrom<u64>>(
     config: Option<&dyn AdminConfigLookup>,
-    user_id: Uuid,
+    user_id: Option<Uuid>,
     key: &str,
     default: T,
 ) -> AppResult<T> {
     let Some(config) = config else {
         return Ok(default);
     };
-    let user = user_id.to_string();
+    let user = user_id.map(|user_id| user_id.to_string());
     let scope = ConfigLookupScope {
-        user_id: Some(&user),
+        user_id: user.as_deref(),
         tenant_id: None,
     };
     let Some(value) = config.get_value(key, scope).await? else {

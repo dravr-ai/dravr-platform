@@ -60,24 +60,27 @@ mod pipeline {
     use std::time::Duration;
 
     use async_trait::async_trait;
+    use dravr_tronc::dates::Timestamp;
     use pierre_a2a::coaching::{
         CanceledSignal, CoachingEnd, CoachingSlot, CoachingTurn, CoachingTurns,
     };
     use pierre_chat_pipeline::suggestions::is_postback;
     use pierre_chat_pipeline::turn_stop::TurnStop;
     use pierre_chat_pipeline::{
-        check_pre_chat_quotas_scoped, execute, CommandPersistence, InputSource, PipelineHooks,
-        PreChatScope, ReplyBlock, ServedTurn, SurfaceId, SurfaceProfile, SurfaceRequest,
-        TurnOrigin, TurnRequest, A2A_TRANSPORT,
+        check_pre_chat_quotas_scoped, execute, reports_an_emergency, CommandPersistence,
+        InputSource, PipelineHooks, PreChatScope, ReplyBlock, ServedTurn, SurfaceId,
+        SurfaceProfile, SurfaceRequest, TurnOrigin, TurnRequest, A2A_TRANSPORT,
     };
     use pierre_core::errors::{AppError, AppResult, ErrorCode};
-    use pierre_core::models::{ConversationRecord, ConversationTurnId, TenantId};
+    use pierre_core::models::{ConversationRecord, TenantId};
     use pierre_core::transport::{Transport, TransportPolicy};
     use pierre_services::agent_selection::AgentSelectionSource;
     use pierre_services::conversation_forge::{
         forge_conversation, resolve_conversation_model, ForgeAgent, ForgeParams, SlotQuota,
     };
     use pierre_services::locale::resolve_user_locale;
+    use pierre_services::quota_policy::QuotaPolicyInputs;
+    use pierre_services::reply_allowance::{self, AskedTurn};
     use tokio::select;
     use tokio::sync::Semaphore;
     use tracing::{error, warn};
@@ -234,7 +237,12 @@ mod pipeline {
             is_postback(text)
         }
 
-        async fn check_quota(&self, tenant_id: TenantId, user_id: Uuid) -> AppResult<()> {
+        async fn check_quota(
+            &self,
+            tenant_id: TenantId,
+            user_id: Uuid,
+            text: &str,
+        ) -> AppResult<()> {
             let ctx = self.resources.chat_pipeline_context();
             check_pre_chat_quotas_scoped(
                 &ctx,
@@ -244,6 +252,24 @@ mod pipeline {
                     conversation_id: None,
                     agent_id: None,
                 },
+            )
+            .await?;
+            // The turn is admitted against the same allowance again; asked
+            // here, a spent one opens no task and no conversation.
+            reply_allowance::admit(
+                &QuotaPolicyInputs {
+                    repos: ctx.repos.as_ref(),
+                    admin_config: ctx.admin_config.as_deref(),
+                },
+                &AskedTurn {
+                    asker: user_id,
+                    tenant_id,
+                    // An A2A thread is the athlete's own, never a group's.
+                    group: None,
+                    turn_id: None,
+                    platform_answers: reports_an_emergency(&ctx, text),
+                },
+                Timestamp::now(),
             )
             .await
             .map(|_| ())
@@ -326,7 +352,7 @@ mod pipeline {
                 // The athlete's agent speaks for them, and the thread is theirs.
                 origin: TurnOrigin::Athlete,
                 input_source: InputSource::Typed,
-                turn_id: ConversationTurnId::new(),
+                turn_id: turn.turn_id,
                 ambient_context: None,
                 quote: None,
                 channel_type: CHANNEL,

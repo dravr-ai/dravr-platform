@@ -11,7 +11,6 @@ repository = "https://github.com/dravr-ai/dravr-platform"
 publish = false
 
 [dependencies]
-pierre-config = { version = "0.3.0", path = "../pierre-config" }
 pierre-core = { version = "0.3.0", path = "../pierre-core", features = ["billing"] }
 pierre-database = { version = "0.3.0", path = "../pierre-database" }
 pierre-groups = { version = "0.3.0", path = "../pierre-groups" }

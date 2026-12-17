@@ -20,6 +20,10 @@
 //!   entry is a reconnect notice for that provider connection, sent only while
 //!   the connection is still `needs_reauth`. Once the athlete reconnects (or
 //!   the connection is revoked or removed) the entry is cancelled.
+//!
+//! A reply whose every message is dead-lettered never reached the athlete, so
+//! giving one up also asks the reply ledger to stop counting it
+//! (carnet#1062).
 
 use std::fmt;
 use std::str::FromStr;
@@ -34,6 +38,7 @@ use pierre_core::errors::AppError;
 use pierre_core::models::messaging::{ChannelConfig, ChannelType};
 use pierre_core::models::{ConnectionStatus, TenantId};
 use pierre_database::backends::{MessagingRepository, ProviderConnectionRepository};
+use pierre_database::repositories::ReplyLedgerRepository;
 use serde_json::Value;
 use tokio::time::sleep;
 use tracing::{debug, error, info, warn};
@@ -65,6 +70,8 @@ pub struct OutboundRetryContext<'a> {
     pub connections: &'a dyn ProviderConnectionRepository,
     /// Builds the adapter an entry is re-sent through.
     pub adapters: &'a dyn ChannelAdapterFactory,
+    /// Where a reply that reached nobody stops being counted.
+    pub replies: &'a dyn ReplyLedgerRepository,
 }
 
 impl fmt::Debug for OutboundRetryContext<'_> {
@@ -82,6 +89,7 @@ pub fn start_outbound_worker(
     messaging: Arc<dyn MessagingRepository>,
     connections: Arc<dyn ProviderConnectionRepository>,
     adapters: Arc<dyn ChannelAdapterFactory>,
+    replies: Arc<dyn ReplyLedgerRepository>,
 ) {
     tokio::spawn(async move {
         info!("Messaging outbound retry worker started");
@@ -90,6 +98,7 @@ pub fn start_outbound_worker(
                 messaging: messaging.as_ref(),
                 connections: connections.as_ref(),
                 adapters: adapters.as_ref(),
+                replies: replies.as_ref(),
             };
             if let Err(e) = process_pending_batch(ctx).await {
                 error!(error = %e, "Outbound retry worker batch failed");
@@ -154,13 +163,12 @@ struct EntryFields<'a> {
     tenant_id_str: &'a str,
     payload_str: &'a str,
     attempt_count: i64,
-    /// Conversation-turn correlation identifier persisted on the queue row.
-    /// Threaded into the retry `send_raw` call so the resulting
-    /// [`DeliveryReceipt`] keeps the same turn id as the original send.
+    /// The conversation turn the entry's logged message answers. Threaded
+    /// into the retry `send_raw` call so the resulting [`DeliveryReceipt`]
+    /// keeps the same turn id as the original send, and into the ledger void
+    /// of a reply given up on.
     ///
-    /// Malformed or missing values fall back to the nil UUID sentinel —
-    /// the same one the `turn_id` DB column defaults to for rows that
-    /// predate turn-id threading.
+    /// The nil UUID for an entry with no logged message.
     turn_id: CanotTurnId,
     /// Last instant the payload may be sent, when it carries an expiring link.
     expires_at: Option<Timestamp>,
@@ -287,7 +295,6 @@ async fn sendability(
 /// longer flagged is cancelled, and one whose connection state cannot be read
 /// is left for the next poll. Returns whether to attempt delivery.
 async fn still_sendable(ctx: OutboundRetryContext<'_>, fields: &EntryFields<'_>) -> bool {
-    let db = ctx.messaging;
     match sendability(ctx.connections, fields).await {
         Sendability::Due => true,
         Sendability::Unknown => false,
@@ -298,7 +305,7 @@ async fn still_sendable(ctx: OutboundRetryContext<'_>, fields: &EntryFields<'_>)
                 attempts = fields.attempt_count,
                 "Outbound retry: the link in the entry expires before it could be delivered; giving up"
             );
-            dead_letter(db, fields.entry_id, fields.attempt_count).await;
+            dead_letter(ctx, fields, next_attempt(fields)).await;
             false
         }
         Sendability::Moot => {
@@ -308,7 +315,7 @@ async fn still_sendable(ctx: OutboundRetryContext<'_>, fields: &EntryFields<'_>)
                 "Outbound retry: the connection a reconnect notice was about is no longer flagged; cancelled"
             );
             settle_outbound(
-                db,
+                ctx.messaging,
                 fields.entry_id,
                 STATUS_CANCELLED,
                 i32::try_from(fields.attempt_count).unwrap_or(i32::MAX),
@@ -323,7 +330,6 @@ async fn still_sendable(ctx: OutboundRetryContext<'_>, fields: &EntryFields<'_>)
 /// Process a single outbound queue entry: check it may still go out, load
 /// config, construct adapter, attempt delivery
 async fn process_single_entry(ctx: OutboundRetryContext<'_>, entry: &Value) {
-    let db = ctx.messaging;
     let fields = parse_entry_fields(entry);
 
     if !still_sendable(ctx, &fields).await {
@@ -336,7 +342,7 @@ async fn process_single_entry(ctx: OutboundRetryContext<'_>, entry: &Value) {
             channel_type = %fields.channel_type_str,
             "Unknown channel type in outbound queue, dead-lettering"
         );
-        dead_letter(db, fields.entry_id, fields.attempt_count).await;
+        dead_letter(ctx, &fields, next_attempt(&fields)).await;
         return;
     };
 
@@ -346,7 +352,7 @@ async fn process_single_entry(ctx: OutboundRetryContext<'_>, entry: &Value) {
             tenant_id = %fields.tenant_id_str,
             "Invalid tenant_id in outbound queue entry, dead-lettering"
         );
-        dead_letter(db, fields.entry_id, fields.attempt_count).await;
+        dead_letter(ctx, &fields, next_attempt(&fields)).await;
         return;
     };
 
@@ -354,7 +360,7 @@ async fn process_single_entry(ctx: OutboundRetryContext<'_>, entry: &Value) {
         return;
     };
 
-    attempt_delivery(db, &prepared.0, &prepared.1, &prepared.2, &fields).await;
+    attempt_delivery(ctx, &prepared.0, &prepared.1, &prepared.2, &fields).await;
 }
 
 /// Load config, create adapter, and parse payload for delivery
@@ -366,14 +372,7 @@ async fn prepare_delivery(
     tenant_id: TenantId,
     channel_type: ChannelType,
 ) -> Option<(Arc<dyn MessagingChannel>, Value, ChannelConfig)> {
-    let config = load_entry_config(
-        ctx.messaging,
-        fields.entry_id,
-        tenant_id,
-        fields.channel_type_str,
-        fields.attempt_count,
-    )
-    .await?;
+    let config = load_entry_config(ctx, fields, tenant_id).await?;
 
     let adapter = match ctx.adapters.build(channel_type, &config) {
         Ok(adapter) => adapter,
@@ -403,21 +402,23 @@ async fn prepare_delivery(
 
 /// Load the channel config for an outbound entry, dead-lettering if not found
 async fn load_entry_config(
-    db: &dyn MessagingRepository,
-    entry_id: Claimed<'_>,
+    ctx: OutboundRetryContext<'_>,
+    fields: &EntryFields<'_>,
     tenant_id: TenantId,
-    channel_type_str: &str,
-    attempt_count: i64,
 ) -> Option<Value> {
-    match db.get_channel_config(tenant_id, channel_type_str).await {
+    match ctx
+        .messaging
+        .get_channel_config(tenant_id, fields.channel_type_str)
+        .await
+    {
         Ok(Some(cfg)) => Some(cfg),
         Ok(None) => {
             warn!(
-                entry_id = %entry_id,
-                channel = %channel_type_str,
+                entry_id = %fields.entry_id,
+                channel = %fields.channel_type_str,
                 "No channel config found, dead-lettering"
             );
-            dead_letter(db, entry_id, attempt_count).await;
+            dead_letter(ctx, fields, next_attempt(fields)).await;
             None
         }
         Err(e) => {
@@ -429,7 +430,7 @@ async fn load_entry_config(
 
 /// Attempt delivery via the channel adapter, handling success and retry on failure
 async fn attempt_delivery(
-    db: &dyn MessagingRepository,
+    ctx: OutboundRetryContext<'_>,
     adapter: &Arc<dyn MessagingChannel>,
     payload: &Value,
     channel_config: &ChannelConfig,
@@ -441,7 +442,7 @@ async fn attempt_delivery(
     {
         Ok(receipt) => {
             let channel_msg_id = receipt.channel_message_id.as_deref().unwrap_or("");
-            record_successful_delivery(db, fields, channel_msg_id).await;
+            record_successful_delivery(ctx.messaging, fields, channel_msg_id).await;
         }
         Err(e) => {
             warn!(
@@ -450,14 +451,7 @@ async fn attempt_delivery(
                 attempt = fields.attempt_count + 1,
                 "Outbound delivery failed"
             );
-            handle_retry_decision(
-                db,
-                fields.entry_id,
-                fields.attempt_count,
-                fields.tenant_id_str,
-                fields.channel_type_str,
-            )
-            .await;
+            handle_retry_decision(ctx, fields).await;
         }
     }
 }
@@ -496,42 +490,43 @@ async fn record_successful_delivery(
 
 /// Apply retry backoff or dead-letter based on attempt count.
 ///
-/// `tenant_id` is the raw tenant id from the queue row; on dead-letter it is
+/// The raw tenant id from the queue row is, on dead-letter,
 /// emitted inline on the operational `messaging.error` notify event, which the
 /// analytics sink hashes into the tenant-scoped `distinct_id`.
-async fn handle_retry_decision(
-    db: &dyn MessagingRepository,
-    entry_id: Claimed<'_>,
-    attempt_count: i64,
-    tenant_id: &str,
-    channel_type: &str,
-) {
-    let update = compute_retry_update(i32::try_from(attempt_count).unwrap_or(i32::MAX));
+async fn handle_retry_decision(ctx: OutboundRetryContext<'_>, fields: &EntryFields<'_>) {
+    let update = compute_retry_update(i32::try_from(fields.attempt_count).unwrap_or(i32::MAX));
     match update.decision {
         RetryDecision::Retry {
             next_retry_at,
             ref status,
         } => {
             let retry_at = next_retry_at.to_rfc3339();
-            settle_outbound(db, entry_id, status, update.attempt_count, Some(&retry_at)).await;
+            settle_outbound(
+                ctx.messaging,
+                fields.entry_id,
+                status,
+                update.attempt_count,
+                Some(&retry_at),
+            )
+            .await;
         }
         RetryDecision::DeadLetter => {
             // `channel` is the triage label on the dravr-outbound-dead-lettered
             // log metric (dravr-chantier infra/environments/dev/turn_loss_monitoring.tf).
             warn!(
-                entry_id = %entry_id,
-                channel = %channel_type,
+                entry_id = %fields.entry_id,
+                channel = %fields.channel_type_str,
                 "All retries exhausted, moving to dead-letter queue"
             );
             info!(
                 target: "notify",
                 event = "messaging.error",
-                tenant_id = %tenant_id,
-                channel = %channel_type,
+                tenant_id = %fields.tenant_id_str,
+                channel = %fields.channel_type_str,
                 error_type = "dead_lettered",
                 "outbound message dead-lettered"
             );
-            settle_outbound(db, entry_id, STATUS_DEAD_LETTER, update.attempt_count, None).await;
+            dead_letter(ctx, fields, update.attempt_count).await;
         }
     }
 }
@@ -539,14 +534,15 @@ async fn handle_retry_decision(
 /// Record a claimed entry's settled status, releasing its lease. A write the
 /// fence refused means this pass's lease lapsed and another pass holds the
 /// entry now; one that failed leaves the entry to be claimed again once its
-/// lease ends. Both are logged, neither stops the pass.
+/// lease ends. Both are logged, neither stops the pass. Returns whether the
+/// status was recorded.
 async fn settle_outbound(
     db: &dyn MessagingRepository,
     entry: Claimed<'_>,
     status: &str,
     attempt_count: i32,
     next_retry_at: Option<&str>,
-) {
+) -> bool {
     match db
         .update_outbound_status(
             entry.id,
@@ -557,29 +553,64 @@ async fn settle_outbound(
         )
         .await
     {
-        Ok(true) => {}
-        Ok(false) => warn!(
-            entry_id = %entry,
-            status,
-            "outbound entry's lease lapsed before its status was recorded; another pass holds it"
-        ),
-        Err(e) => warn!(
-            entry_id = %entry,
-            status,
-            error = %e,
-            "outbound entry's status could not be recorded; it is claimed again once its lease ends"
-        ),
+        Ok(true) => true,
+        Ok(false) => {
+            warn!(
+                entry_id = %entry,
+                status,
+                "outbound entry's lease lapsed before its status was recorded; another pass holds it"
+            );
+            false
+        }
+        Err(e) => {
+            warn!(
+                entry_id = %entry,
+                status,
+                error = %e,
+                "outbound entry's status could not be recorded; it is claimed again once its lease ends"
+            );
+            false
+        }
     }
 }
 
-/// Move an entry to the dead-letter queue
-async fn dead_letter(db: &dyn MessagingRepository, entry_id: Claimed<'_>, attempt_count: i64) {
-    settle_outbound(
-        db,
-        entry_id,
+/// The attempt count an entry given up on this pass is recorded with.
+fn next_attempt(fields: &EntryFields<'_>) -> i32 {
+    i32::try_from(fields.attempt_count + 1).unwrap_or(i32::MAX)
+}
+
+/// Move an entry to the dead-letter queue, and stop counting the reply it
+/// carried when no other message of it landed or still may.
+///
+/// Only once the status is recorded: the ledger reads the queue to tell
+/// whether the whole reply was lost. A void that fails is logged; the reply
+/// then stays counted.
+async fn dead_letter(ctx: OutboundRetryContext<'_>, fields: &EntryFields<'_>, attempt_count: i32) {
+    let recorded = settle_outbound(
+        ctx.messaging,
+        fields.entry_id,
         STATUS_DEAD_LETTER,
-        i32::try_from(attempt_count + 1).unwrap_or(i32::MAX),
+        attempt_count,
         None,
     )
     .await;
+    if !recorded || fields.turn_id.as_uuid().is_nil() {
+        return;
+    }
+    match ctx
+        .replies
+        .void_dead_lettered_reply(fields.turn_id.as_uuid(), Timestamp::now())
+        .await
+    {
+        Ok(true) => info!(
+            turn_id = %fields.turn_id,
+            "the reply reached nobody; its monthly count was given back"
+        ),
+        Ok(false) => {}
+        Err(e) => warn!(
+            turn_id = %fields.turn_id,
+            error = %e,
+            "a reply that reached nobody could not be taken off its monthly count"
+        ),
+    }
 }

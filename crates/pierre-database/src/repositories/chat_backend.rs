@@ -336,8 +336,9 @@ macro_rules! impl_chat_repository {
                 params: &AddMessageParams<'_>,
                 carried: &CarriedReads,
             ) -> AppResult<MessageRecord> {
-                self.insert_message(None, params, carried, None)
+                self.insert_chat_message(None, params, carried, None, None)
                     .await?
+                    .map(|stored| stored.message)
                     .ok_or_else(|| AppError::internal("an unfenced message write wrote nothing"))
             }
 
@@ -347,8 +348,9 @@ macro_rules! impl_chat_repository {
                 params: &AddMessageParams<'_>,
                 carried: &CarriedReads,
             ) -> AppResult<MessageRecord> {
-                self.insert_message(Some(id), params, carried, None)
+                self.insert_chat_message(Some(id), params, carried, None, None)
                     .await?
+                    .map(|stored| stored.message)
                     .ok_or_else(|| AppError::internal("an unfenced message write wrote nothing"))
             }
 
@@ -358,8 +360,10 @@ macro_rules! impl_chat_repository {
                 carried: &CarriedReads,
                 fence: &$crate::repositories::resumable_turns::ReplyFence<'_>,
             ) -> AppResult<Option<MessageRecord>> {
-                self.insert_message(fence.reply_id, params, carried, Some(fence))
-                    .await
+                Ok(self
+                    .insert_chat_message(fence.reply_id, params, carried, Some(fence), None)
+                    .await?
+                    .map(|stored| stored.message))
             }
 
             async fn get_messages(

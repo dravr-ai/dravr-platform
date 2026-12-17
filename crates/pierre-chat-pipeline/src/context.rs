@@ -26,7 +26,7 @@ use pierre_services::user_routines::RoutineScheduler;
 use pierre_tool_runtime::registry::ToolRegistry;
 use pierre_tool_runtime::runtime::ToolRuntime;
 
-use crate::{stages, McpBridgeProvider};
+use crate::{stages, McpBridgeProvider, PoolAlert};
 
 /// Shared state for every chat pipeline stage.
 ///
@@ -141,6 +141,10 @@ pub struct ChatPipelineContext {
     /// engine is installed, where the routine is still written with its next
     /// firing and the engine's reconcile queues its wake.
     pub routine_scheduler: Option<Arc<dyn RoutineScheduler>>,
+    /// Tells a coach their monthly reply pool runs low (carnet#1062). `None`
+    /// in a build without messaging or before the engine is installed, where
+    /// the next counted reply past the warning share tells them instead.
+    pub pool_alert: Option<Arc<dyn PoolAlert>>,
 }
 
 impl fmt::Debug for ChatPipelineContext {
@@ -184,6 +188,7 @@ impl fmt::Debug for ChatPipelineContext {
         debug.field("viz_schemas", &self.viz_schemas);
         debug.field("memory_extraction_prompt", &self.memory_extraction_prompt);
         debug.field("routine_scheduler", &self.routine_scheduler.is_some());
+        debug.field("pool_alert", &self.pool_alert.is_some());
         debug.finish_non_exhaustive()
     }
 }

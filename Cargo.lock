@@ -4909,7 +4909,6 @@ dependencies = [
  "async-trait",
  "axum",
  "dravr-tronc",
- "pierre-config",
  "pierre-core",
  "pierre-database",
  "pierre-groups",

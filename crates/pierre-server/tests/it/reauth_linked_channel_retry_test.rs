@@ -378,6 +378,7 @@ impl Fixture {
             messaging: repos.messaging.as_ref(),
             connections: repos.provider_connections.as_ref(),
             adapters: &self.worker,
+            replies: repos.reply_ledger.as_ref(),
         })
         .await
         .unwrap();

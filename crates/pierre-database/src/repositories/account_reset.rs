@@ -394,6 +394,7 @@ pub const RESET_KEEP: &[(&str, &str)] = &[
     ("oauth_host_profile_claims", "the Host Profile claims seen under the account's OAuth client grants, which stay with the grants"),
     ("audit_events", "the admin audit trail, the record of this reset included"),
     ("usage_counters", "quota metering: a reset is not a new quota"),
+    ("reply_ledger", "the monthly reply count, the account's as payer and as asker: a reset is not a new allowance"),
     ("llm_usage", "the LLM cost ledger"),
     ("subscriptions", "billing state: the provider keeps billing whatever the reset does"),
     ("archive_erasures", "the account delete's erasure outbox; a reset erases the account's imported history and uploads itself, before its wipe, and queues nothing here"),

@@ -31,10 +31,11 @@
 //!
 //! [`BILLING_WINDOW_END_KEY`] (`billing_launch.window_end`): the last day of
 //! the billing launch window, read in Montreal, the day the founding offer for
-//! alpha testers ends. Every alpha member is reminded in their agent thread 14
+//! alpha testers ends and the last day a period takes the launch's monthly
+//! replies. Every alpha member is reminded in their agent thread 14
 //! days before it. Default [`DEFAULT_BILLING_WINDOW_END`]. A date only: the
-//! window always ends. Grouped under the cohort category: the alpha reminder
-//! and the founding offer read it.
+//! window always ends. Grouped under the cohort category: the alpha reminder,
+//! the founding offer and the monthly replies read it.
 //!
 //! [`FOUNDING_PERCENT_OFF_KEY`] (`billing_launch.founding_percent_off`) and
 //! [`FOUNDING_MONTHS_KEY`] (`billing_launch.founding_months`): what that offer
@@ -43,8 +44,10 @@
 //! a `--user` override changes it for one account.
 //!
 //! [`BILLING_OPEN_KEY`] (`billing_launch.open`): whether an account may buy a
-//! plan. Closed until it is set, and read per athlete: a `--user` override
-//! opens billing for one account before everyone. Grouped beside the launch
+//! plan, and whether its plan's monthly replies
+//! ([`crate::reply_allowance`]) and the free plan's tool calls limit it.
+//! Closed until it is set, and read per account: a `--user` override opens
+//! billing for one account before everyone. Grouped beside the launch
 //! window's end.
 
 use std::collections::HashMap;
@@ -105,7 +108,8 @@ pub const DEFAULT_FOUNDING_MONTHS: u32 = 12;
 /// The longest founding offer an admin may set, in months.
 const MAX_FOUNDING_MONTHS: u32 = 60;
 
-/// Whether an account may buy a plan; `false` until an admin opens it.
+/// Whether an account may buy a plan and is held to its plan's replies;
+/// `false` until an admin opens it.
 pub const BILLING_OPEN_KEY: &str = "billing_launch.open";
 
 /// The parameter holding `cohort`'s default end date.
@@ -238,7 +242,8 @@ pub fn register_cohorts<S: BuildHasher>(defs: &mut HashMap<String, ParameterDefi
             display_name: "End of the Billing Launch Window".to_owned(),
             description: "The last day of the billing launch window, YYYY-MM-DD read in \
                           Montreal: the founding offer for alpha testers ends with it, and no \
-                          checkout started after that day carries it. Every \
+                          checkout started after that day carries it. The launch's larger \
+                          monthly reply allowances end with it too. Every \
                           alpha member, ended memberships included, is reminded in their agent \
                           thread 14 days before. Moving it owes each member a new reminder. \
                           Read system-wide only."
@@ -262,9 +267,12 @@ pub fn register_cohorts<S: BuildHasher>(defs: &mut HashMap<String, ParameterDefi
             key: BILLING_OPEN_KEY.to_owned(),
             display_name: "Billing Open".to_owned(),
             description: "Whether an account may buy a plan. While it is off, every checkout is \
-                          refused; subscriptions that already exist are untouched. Resolved per \
-                          account: user, then system-wide; a tenant row is not read. Open it for \
-                          one account with --user before opening it for everyone."
+                          refused, subscriptions that already exist are untouched, replies are \
+                          recorded and limit nobody, and the free plan's daily tool calls are \
+                          those of a paid plan. A coach's switch decides for the athletes their \
+                          plan pays for. Resolved per account: user, then system-wide; a tenant \
+                          row is not read. Open it for one account with --user before opening it \
+                          for everyone."
                 .to_owned(),
             category: CATEGORY.to_owned(),
             data_type: ConfigDataType::Boolean,

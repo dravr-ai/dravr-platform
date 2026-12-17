@@ -131,6 +131,7 @@ async fn map_of_the_run(f: &Fixture, conversation: &str, seat: TurnSeat) -> Rout
         role: CallerRole::default(),
         served_outside: false,
         usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
+        replies: None,
     };
     let block = json!({
         "type": "route",

@@ -8,6 +8,7 @@
 #![allow(missing_docs)]
 
 use crate::common;
+use crate::helpers::billing_switch::set_billing_open;
 
 use std::sync::Arc;
 
@@ -15,6 +16,7 @@ use axum::body::{to_bytes, Body};
 use axum::http::header::AUTHORIZATION;
 use axum::http::{Request, StatusCode};
 use common::{create_test_server_resources, create_test_user_with_plan};
+use pierre_config::admin_types::ConfigScope;
 use pierre_core::models::UserTier;
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -90,4 +92,53 @@ async fn usage_status_and_my_quota_agree_on_a_professional_users_limits() {
     assert_eq!(status["daily"]["messages"]["limit"], 500);
     assert_eq!(status["daily"]["tokens"]["limit"], 10_000_000);
     assert_eq!(status["daily"]["tool_calls"]["limit"], 2_000);
+}
+
+/// A Starter account is shown the limits that hold it: before billing opens,
+/// the paid tiers' tool calls and no reply limit; after, the free plan's.
+#[tokio::test]
+async fn a_starter_is_shown_the_free_plans_limits_once_billing_opens() {
+    let resources = create_test_server_resources().await.unwrap();
+    let (user_id, user, tenant_id) = create_test_user_with_plan(
+        &resources.agent.database,
+        "starter-usage@example.com",
+        "starter",
+    )
+    .await
+    .unwrap();
+    let token = resources
+        .auth
+        .auth_manager
+        .generate_token_with_tenant(
+            &user,
+            &resources.auth.jwks_manager,
+            Some(tenant_id.to_string()),
+        )
+        .unwrap();
+    let user_id = user_id.to_string();
+
+    for (open, tool_calls) in [(false, 2_000), (true, 25)] {
+        set_billing_open(&resources, ConfigScope::User(&user_id), open).await;
+        let status = get_json(&resources, "/api/usage/status", &token).await;
+        let quota = get_json(&resources, "/api/users/me/quota", &token).await;
+        assert_eq!(
+            quota_limit(&quota, "daily_tool_calls"),
+            tool_calls,
+            "billing open: {open}"
+        );
+        assert_eq!(
+            status["daily"]["tool_calls"]["limit"], tool_calls,
+            "billing open: {open}"
+        );
+        let replies = quota["counters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|counter| counter["counter_type"] == "monthly_replies");
+        assert_eq!(
+            replies.map(|counter| counter["current"].as_i64()),
+            open.then_some(Some(0)),
+            "the reply count is shown only while it limits them: {quota}"
+        );
+    }
 }

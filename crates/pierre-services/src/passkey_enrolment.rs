@@ -83,6 +83,9 @@ pub const ENROL_CHECK_PATH: &str = "/oauth2/passkey/enrol/check";
 /// (carnet#1833): the hash names a pane, never a section inside one.
 const SETTINGS_SECTION: &str = "/#settings/account";
 
+/// The web app's Usage tab: the athlete's plan, and the plans they can take.
+const PLANS_TAB: &str = "/#usage";
+
 /// The web app's origin, where every link to it starts: the configured
 /// `frontend_url`, or the server's own `base_url` when none is set (one
 /// origin serving both), without a trailing slash.
@@ -102,6 +105,13 @@ pub fn app_url(config: &ServerConfig) -> String {
 #[must_use]
 pub fn account_settings_url(app: &str) -> String {
     format!("{}{SETTINGS_SECTION}", app.trim_end_matches('/'))
+}
+
+/// The web app's plans under `app` ([`app_url`]): where an athlete sees what
+/// each plan includes and changes theirs.
+#[must_use]
+pub fn plans_url(app: &str) -> String {
+    format!("{}{PLANS_TAB}", app.trim_end_matches('/'))
 }
 
 /// What a binding of a removal proof starts with: the proof removes the

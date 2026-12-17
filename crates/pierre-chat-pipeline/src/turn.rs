@@ -15,6 +15,7 @@ use pierre_core::models::{
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::TransportPolicy;
 use pierre_database::database::{ConversationRecord, MessageRecord};
+use pierre_services::reply_allowance::ReplyStanding;
 use pierre_tool_runtime::tool_access::CallerRole;
 
 use crate::envelope::QuotaState;
@@ -173,6 +174,12 @@ pub struct TurnInput {
     /// by [`crate::turn_service::execute`], so every row the turn writes, its
     /// side calls' and its learning job's included, says the same.
     pub usage: UsageAttribution,
+    /// Whose monthly allowance the turn's reply draws on, and where it stood
+    /// when the turn was admitted (carnet#1062). Settled by
+    /// [`crate::turn_service::execute`]; the reply's write reads it. `None`
+    /// for a turn the platform started, which draws on nobody's. Boxed: every
+    /// stage holds the input, and only the write reads this.
+    pub replies: Option<Box<ReplyStanding>>,
 }
 
 // The athlete's message and the room transcript are athlete text: only the
@@ -198,6 +205,7 @@ impl fmt::Debug for TurnInput {
             .field("role", &self.role)
             .field("served_outside", &self.served_outside)
             .field("usage", &self.usage)
+            .field("replies", &self.replies)
             .finish()
     }
 }
@@ -275,6 +283,7 @@ mod tests {
             role: CallerRole::default(),
             served_outside,
             usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
+            replies: None,
         }
     }
 

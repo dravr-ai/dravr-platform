@@ -315,6 +315,18 @@ impl RoutineEngine {
         }
     }
 
+    /// The composition root, while it is up.
+    #[cfg(feature = "client-chat")]
+    pub(crate) fn resources(&self) -> Option<Arc<ServerContext>> {
+        self.ctx.upgrade()
+    }
+
+    /// What resolves a DM's channel to its adapter.
+    #[cfg(feature = "client-chat")]
+    pub(crate) fn resolver(&self) -> &dyn AdapterResolver {
+        self.resolver.as_ref()
+    }
+
     /// Run the wake at `now`.
     ///
     /// # Errors

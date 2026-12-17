@@ -474,6 +474,7 @@ impl ServerContext {
         use crate::config::admin::AdminConfigService;
         #[cfg(feature = "client-messaging")]
         use crate::services::routine_engine::RoutineEngine;
+        use pierre_chat_pipeline::PoolAlert;
         use pierre_services::user_routines::RoutineScheduler;
         use pierre_tool_runtime::runtime::ToolRuntime;
         let tool_runtime: Arc<dyn ToolRuntime> = Arc::<Self>::clone(self);
@@ -513,6 +514,14 @@ impl ServerContext {
             .map(|engine| -> Arc<dyn RoutineScheduler> { Arc::<RoutineEngine>::clone(engine) });
         #[cfg(not(feature = "client-messaging"))]
         let routine_scheduler: Option<Arc<dyn RoutineScheduler>> = None;
+        #[cfg(feature = "client-messaging")]
+        let pool_alert = self
+            .mcp
+            .routines
+            .get()
+            .map(|engine| -> Arc<dyn PoolAlert> { Arc::<RoutineEngine>::clone(engine) });
+        #[cfg(not(feature = "client-messaging"))]
+        let pool_alert: Option<Arc<dyn PoolAlert>> = None;
         pierre_chat_pipeline::ChatPipelineContext {
             repos: self.common.repos.clone(),
             data: self.data(),
@@ -548,6 +557,7 @@ impl ServerContext {
             memory_extraction_prompt: self.memory_extraction_prompt(),
             mcp_bridge,
             routine_scheduler,
+            pool_alert,
         }
     }
 

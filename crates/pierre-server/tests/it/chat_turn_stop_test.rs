@@ -54,6 +54,7 @@ use common::{
     create_test_server_resources_with_chat_provider_and_tools, create_test_tenant,
 };
 use helpers::axum_test::AxumTestRequest;
+use helpers::billing_switch::counted_replies;
 use helpers::drained_turn::{
     wait_for_a_tracked_turn, wait_for_turns_to_finish, HangingProvider, ParkedProvider,
 };
@@ -610,6 +611,11 @@ async fn a_stopped_turn_is_counted_against_the_caps() {
         "the one model call that finished before the stop is charged in full"
     );
     assert_eq!(fx.counter("weekly_tokens").await, spent);
+    assert_eq!(
+        counted_replies(&fx.resources, fx.user.id).await,
+        Vec::<Value>::new(),
+        "a stopped turn has no reply, so it spends none of the month's"
+    );
 }
 
 /// The stream the athlete is still holding ends on `done`, carrying the

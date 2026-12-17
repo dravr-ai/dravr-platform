@@ -481,6 +481,7 @@ mod roster_overview_tests {
             role: CallerRole::resolve(&resources.common.repos, coach.user).await,
             served_outside: false,
             usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
+            replies: None,
         };
         let ctx = resources.chat_pipeline_context();
         ai_scope::serve_over(

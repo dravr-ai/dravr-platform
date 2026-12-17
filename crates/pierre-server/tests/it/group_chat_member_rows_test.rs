@@ -485,6 +485,7 @@ mod turns {
                 role: CallerRole::resolve(self.repos(), self.coach.id).await,
                 served_outside: false,
                 usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
+                replies: None,
             };
             ai_scope::serve_over(
                 Transport::WebApp,

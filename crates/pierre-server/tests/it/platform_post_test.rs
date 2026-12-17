@@ -571,6 +571,7 @@ async fn an_athletes_tool_round_is_written_as_it_lands_stamped_with_what_it_read
         role: CallerRole::default(),
         served_outside: false,
         usage: UsageAttribution::for_turn(TurnOrigin::Athlete, None, false),
+        replies: None,
     };
     let profile = SurfaceProfile::resolve(&SurfaceRequest {
         surface: SurfaceId::Web,

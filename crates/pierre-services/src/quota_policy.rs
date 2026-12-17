@@ -22,14 +22,27 @@
 //! surface decides only which *extra* counters it adds: per-conversation and
 //! per-agent caps for a chat turn, the tool-call ladder for an `/mcp` call.
 //!
-//! The cohort lift (carnet#2026) is the only exemption. An active `staff`
+//! The monthly reply allowance (carnet#1062) is not on this ladder: whose it
+//! is depends on the group the turn runs in, and a slash command must work
+//! with none left, so [`crate::reply_allowance`] checks it once the turn is
+//! known not to be a command. It refuses through this module's own
+//! [`refuse_spent_allowance`] and takes its exemptions from the same lift.
+//!
+//! The cohort lift (carnet#2026) is the only exemption here. An active `staff`
 //! membership skips every cap on every surface: it is the on-call exemption,
 //! granted per account by an admin. An active `alpha` membership whose own
 //! requests cost the platform less than the fair-use ceiling
 //! (`fair_use.monthly_cost_ceiling_usd`) this UTC month skips only the reply
 //! and message caps — `daily_messages`, `conversation_messages`,
-//! `daily_coach_messages`; the token caps and the tool-call ladder still apply
-//! to it. Memberships live in `user_cohorts`, so every exemption shows in the
+//! `daily_coach_messages`, the monthly replies; the token caps and the
+//! tool-call ladder still apply to it.
+//!
+//! The free plan's daily tool calls are part of the plans billing sells, so
+//! they hold an account only once billing is open for it and no cohort lifts
+//! it. Until then a Starter account has the cap every paid tier has, which
+//! only stops a runaway loop ([`tool_call_tier`]).
+//!
+//! Memberships live in `user_cohorts`, so every exemption shows in the
 //! admin console, and no environment variable exempts anyone. The admin role
 //! exempts nothing on any surface: `/mcp` used to exempt admins and chat never
 //! did, which meant the same account refused at two different points
@@ -63,6 +76,7 @@ use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::analytics;
+use crate::billing_switch;
 use crate::usage_counter::{LimitCheckResult, UsageCounterService};
 
 /// Optional scope hint passed through so conversation- and agent-keyed caps
@@ -250,6 +264,51 @@ async fn fair_use_ceiling_usd(config: Option<&dyn AdminConfigLookup>) -> f64 {
     }
 }
 
+/// Whether a cohort membership lifts `user_id`'s monthly replies at `now`:
+/// staff always, alpha under the fair-use ceiling.
+pub(crate) async fn lifts_replies(
+    inputs: &QuotaPolicyInputs<'_>,
+    user_id: Uuid,
+    now: Timestamp,
+) -> bool {
+    cohort_lift(inputs, user_id, now).await != CohortLift::Nothing
+}
+
+/// The tier whose tool-call caps a Starter account has while the free plan
+/// does not limit it.
+pub const UNHELD_STARTER_TOOL_TIER: UserTier = UserTier::AthletePlus;
+
+/// The tier whose tool-call caps hold `user_id`.
+///
+/// Their own, except for a Starter account the free plan does not limit yet:
+/// a cohort lifts it, or billing is closed for it. That one has the paid
+/// tiers' caps.
+pub async fn tool_call_tier(
+    inputs: &QuotaPolicyInputs<'_>,
+    user_id: Uuid,
+    tier: &UserTier,
+) -> UserTier {
+    let lift = cohort_lift(inputs, user_id, Timestamp::now()).await;
+    tool_call_tier_under(inputs, user_id, tier, lift).await
+}
+
+/// [`tool_call_tier`] when the account's lift is already read.
+async fn tool_call_tier_under(
+    inputs: &QuotaPolicyInputs<'_>,
+    user_id: Uuid,
+    tier: &UserTier,
+    lift: CohortLift,
+) -> UserTier {
+    let own_caps_hold = *tier != UserTier::Starter
+        || (lift == CohortLift::Nothing
+            && billing_switch::limits_apply(inputs.admin_config, user_id).await);
+    if own_caps_hold {
+        tier.clone()
+    } else {
+        UNHELD_STARTER_TOOL_TIER
+    }
+}
+
 /// Record that an alpha account's requests reached the fair-use ceiling this
 /// month, so its tier's reply caps apply again.
 ///
@@ -336,6 +395,34 @@ fn refuse_if_at_limit(
         counter_type,
         check,
     )))
+}
+
+/// Refuse a request whose allowance `check` shows spent, reporting it as
+/// every refused cap is.
+///
+/// `payer` is whose allowance it is: the notice names them, since its button
+/// raises the account it names.
+///
+/// # Errors
+///
+/// Returns [`AppError::quota_exceeded`] naming `limit_type` at the limit.
+pub(crate) async fn refuse_spent_allowance(
+    repos: &RepositoryRegistry,
+    tenant_id: TenantId,
+    payer: Uuid,
+    limit_type: &'static str,
+    check: &LimitCheckResult,
+    surface: &QuotaSurface<'_>,
+) -> AppResult<()> {
+    match refuse_if_at_limit(limit_type, check) {
+        Ok(()) => Ok(()),
+        Err(LadderStop::Failed(error)) => Err(error),
+        Err(LadderStop::Cap(breach)) => {
+            let subject = resolve_quota_subject(repos, payer).await;
+            report_limit_reached(tenant_id, payer, &subject, surface, &breach);
+            Err(breach.into_error())
+        }
+    }
 }
 
 /// Check every cap that applies to this request and report where the athlete
@@ -485,7 +572,8 @@ async fn run_ladder(
             }
         }
         QuotaSurface::McpToolCall => {
-            check_tool_call_ladder(&usage_svc, &tenant_str, &user_str, tier).await?;
+            let held_to = tool_call_tier_under(inputs, user_id, tier, lift).await;
+            check_tool_call_ladder(&usage_svc, &tenant_str, &user_str, &held_to).await?;
         }
     }
 
@@ -617,13 +705,16 @@ fn report_warning(
 mod tests {
     use std::collections::HashMap;
 
-    use pierre_core::errors::ErrorCode;
+    use async_trait::async_trait;
+    use pierre_config::cohorts::BILLING_OPEN_KEY;
+    use pierre_core::errors::{AppResult, ErrorCode};
     use pierre_core::models::UserTier;
     use pierre_core::usage_log;
-    use pierre_runtime_context::default_admin_config;
+    use pierre_runtime_context::{default_admin_config, AdminConfigLookup, ConfigLookupScope};
     use pierre_test_support::db::create_test_db;
     use pierre_test_support::log_capture::{capture_notify, capture_target, drain};
     use pierre_test_support::server::create_test_user;
+    use serde_json::Value;
     use uuid::Uuid;
 
     use super::{
@@ -631,6 +722,28 @@ mod tests {
         select_usage_warning, BreachedCap, LadderStop, LimitCheckResult, PreChatScope,
         QuotaPolicyInputs, QuotaSurface, TenantId, UsageCounterService,
     };
+
+    /// Admin configuration that opens billing and knows nothing else.
+    struct BillingOpen;
+
+    #[async_trait]
+    impl AdminConfigLookup for BillingOpen {
+        async fn get_value(
+            &self,
+            key: &str,
+            _scope: ConfigLookupScope<'_>,
+        ) -> AppResult<Option<Value>> {
+            Ok((key == BILLING_OPEN_KEY).then_some(Value::Bool(true)))
+        }
+
+        async fn get_override_value(
+            &self,
+            _key: &str,
+            _scope: ConfigLookupScope<'_>,
+        ) -> AppResult<Option<Value>> {
+            Ok(None)
+        }
+    }
 
     const RESETS_AT: &str = "2099-01-01T00:00:00Z";
 
@@ -802,28 +915,29 @@ mod tests {
         let repos = db.repositories();
         let tenant_id = TenantId::from_uuid(Uuid::new_v4());
         let tenant = tenant_id.to_string();
-        let inputs = QuotaPolicyInputs {
-            repos,
-            admin_config: None,
-        };
         let usage = UsageCounterService::new(repos.usage_counters.as_ref(), default_admin_config());
+        let open: &dyn AdminConfigLookup = &BillingOpen;
 
         let (events, _guard) = capture_notify();
         // No tier caps tool calls by the week: a week spent at the daily cap
         // every day passes, and only the daily burst (1.5 x the daily cap:
-        // Starter 300, Professional 3000) refuses, once the day's count reaches it.
-        for (tier, daily, weekly, refused_on) in [
-            (UserTier::Starter, 200, 1_400, None),
-            (UserTier::Starter, 300, 1_400, Some("daily_tool_calls")),
-            (UserTier::Professional, 2_000, 14_000, None),
-            (
-                UserTier::Professional,
-                3_000,
-                14_000,
-                Some("daily_tool_calls"),
-            ),
-            (UserTier::Enterprise, 3_000, 21_000, None),
+        // Starter 37, every paid tier 3000) refuses, once the day's count
+        // reaches it. The free plan's cap holds only once billing is open.
+        let refused = Some("daily_tool_calls");
+        for (tier, billing_open, daily, weekly, refused_on) in [
+            (UserTier::Starter, true, 36, 175, None),
+            (UserTier::Starter, true, 37, 175, refused),
+            (UserTier::Starter, false, 2_000, 14_000, None),
+            (UserTier::Starter, false, 3_000, 14_000, refused),
+            (UserTier::AthletePlus, true, 2_000, 14_000, None),
+            (UserTier::Professional, true, 2_000, 14_000, None),
+            (UserTier::Professional, true, 3_000, 14_000, refused),
+            (UserTier::Enterprise, true, 3_000, 21_000, None),
         ] {
+            let inputs = QuotaPolicyInputs {
+                repos,
+                admin_config: billing_open.then_some(open),
+            };
             let mut athlete = create_test_user(&format!("{}@quota.test", Uuid::new_v4()), None);
             athlete.tier = tier.clone();
             let user_id = repos.users.create(&athlete).await.expect("user row");

@@ -68,7 +68,12 @@
       "invoice_history": { "enabled": true },
       "payment_method_update": { "enabled": true },
       "subscription_cancel": { "enabled": true, "mode": "at_period_end", "proration_behavior": "none" },
-      "subscription_update": { "enabled": true, "default_allowed_updates": ["price"], "proration_behavior": "always_invoice" }
+      "subscription_update": {
+        "enabled": true,
+        "default_allowed_updates": ["price"],
+        "proration_behavior": "always_invoice",
+        "schedule_at_period_end": { "conditions": [{ "type": "decreasing_item_amount" }, { "type": "shortening_interval" }] }
+      }
     },
     "switchable_products": ["athlete_plus", "athlete_pro"]
   },

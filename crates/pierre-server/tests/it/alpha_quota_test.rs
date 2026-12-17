@@ -494,8 +494,9 @@ async fn alpha_never_lifts_the_tool_call_cap() {
     };
     let (user_id, tenant_id) = athlete(repos).await;
     join(repos, user_id, UserCohort::Alpha, Some(at(FAR_FUTURE))).await;
-    // Starter allows 200 daily tool calls with a 1.5x burst.
-    spend_counter(repos, tenant_id, user_id, "daily_tool_calls", 300).await;
+    // The free plan's cap is lifted with the replies; the paid tiers' 2000 a
+    // day, with a 1.5x burst, still stops a runaway loop.
+    spend_counter(repos, tenant_id, user_id, "daily_tool_calls", 3_000).await;
 
     assert_eq!(
         refused_on(check_quotas(&inputs, tenant_id, user_id, &QuotaSurface::McpToolCall).await),
@@ -522,7 +523,7 @@ async fn staff_passes_the_token_and_tool_call_caps_on_both_doors() {
         STARTER.weekly_tokens,
     )
     .await;
-    spend_counter(repos, tenant_id, user_id, "daily_tool_calls", 300).await;
+    spend_counter(repos, tenant_id, user_id, "daily_tool_calls", 3_000).await;
 
     let outcome = check_quotas(&inputs, tenant_id, user_id, &chat_turn()).await;
     assert!(

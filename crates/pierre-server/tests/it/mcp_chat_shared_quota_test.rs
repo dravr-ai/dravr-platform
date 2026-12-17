@@ -24,6 +24,7 @@
 #[cfg(feature = "client-chat")]
 mod shared_quota_tests {
     use crate::common;
+    use crate::helpers::billing_switch::set_billing_open;
     use anyhow::Result;
     use axum::body::{to_bytes, Body};
     use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
@@ -31,6 +32,7 @@ mod shared_quota_tests {
     use dravr_tronc::dates::{Elapsed, Timestamp};
     use dravr_tronc::mcp::tool::ToolContext;
     use pierre_chat_pipeline::quota_policy::{check_pre_chat_quotas_scoped, PreChatScope};
+    use pierre_config::admin_types::ConfigScope;
     use pierre_core::errors::ErrorCode;
     use pierre_core::models::{TenantId, STARTER};
     use pierre_core::permissions::scopes::OAuthScope;
@@ -428,11 +430,12 @@ mod shared_quota_tests {
     #[tokio::test]
     async fn spent_tool_quota_reaches_the_mcp_client_as_data_in_content() -> Result<()> {
         let (resources, user_id, tenant_id) = setup().await?;
+        set_billing_open(&resources, ConfigScope::User(&user_id.to_string()), true).await;
         #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
         let hard_limit = (STARTER.daily_tool_calls as f64 * BURST_MULTIPLIER) as i64;
         assert_eq!(
-            hard_limit, 300,
-            "Starter allows 200 daily tool calls with a 1.5x burst"
+            hard_limit, 37,
+            "Starter allows 25 daily tool calls with a 1.5x burst"
         );
         set_counter(
             &resources,

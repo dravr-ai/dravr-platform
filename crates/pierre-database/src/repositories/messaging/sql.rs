@@ -219,12 +219,18 @@ pub(crate) const ENQUEUE_OUTBOUND_SQL: &str = r"
             VALUES ($1, $2, $3, $4, $5, $6, 'pending', 0, $7, $7, $8, $9, $10)
             ";
 
-/// The outbound-queue projection both pending reads return.
+/// The outbound-queue projection a claim returns. `turn_id` is the turn the
+/// entry's logged message answers: the message log keeps it, the queue does
+/// not. The message is found by the entry's own foreign key and not by
+/// tenant: a room's reply is logged under the athlete's tenant and queued
+/// under the bot's.
 macro_rules! outbound_columns {
     () => {
         "id, message_id, tenant_id, user_id, channel_type, payload, status, \
          attempt_count, next_retry_at, created_at, updated_at, expires_at, \
-         reauth_tenant_id, reauth_provider"
+         reauth_tenant_id, reauth_provider, \
+         (SELECT m.correlation_id FROM messaging_messages m \
+          WHERE m.id = messaging_outbound_queue.message_id) AS turn_id"
     };
 }
 

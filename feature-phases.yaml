@@ -36,7 +36,7 @@ features:
     review_by: 2026-11-30
   - name: billing-checkout-closed
     surface: crates/pierre-config/src/cohorts.rs
-    current: POST /api/billing/checkout answers 403 with details.reason billing_closed while the admin config key billing_launch.open is false, its default. The key resolves per account then system-wide, so pierre-cli config set billing_launch.open true --user opens checkout for one account before everyone. Only new purchases are gated; the portal, the invoices and the provider webhook keep serving subscriptions that already exist (carnet#1062)
+    current: POST /api/billing/checkout answers 403 with details.reason billing_closed while the admin config key billing_launch.open is false, its default. The key resolves per account then system-wide, so pierre-cli config set billing_launch.open true --user opens checkout for one account before everyone. Only new purchases are gated; the portal, the invoices and the provider webhook keep serving subscriptions that already exist. The same key holds the monthly reply allowances and the free plan's 25 daily tool calls - while it is false for the account that pays, each reply is written to reply_ledger with kind lifted and nobody is refused (carnet#1062)
     advance_when: the sign-up to invoice run passes for an account opened with --user, at which point an admin sets billing_launch.open true system-wide
     review_by: 2027-01-31
   - name: persona-notification-policy

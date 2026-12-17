@@ -242,6 +242,15 @@ pub(crate) mod routine_gates;
 #[cfg(feature = "client-messaging")]
 pub(crate) mod silence_reminder;
 
+/// A message the platform words itself and says once to one person
+/// (carnet#2026).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod platform_notice;
+
+/// Tells a coach their monthly reply pool is nearly spent (carnet#1062).
+#[cfg(all(feature = "client-chat", feature = "client-messaging"))]
+pub(crate) mod reply_pool_alert;
+
 /// The alpha testers' reminders, 14 days before their access and the
 /// founding offer end (carnet#2026).
 #[cfg(feature = "client-messaging")]

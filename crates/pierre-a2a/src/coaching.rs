@@ -18,7 +18,7 @@ use std::pin::Pin;
 
 use async_trait::async_trait;
 use pierre_core::errors::AppResult;
-use pierre_core::models::TenantId;
+use pierre_core::models::{ConversationTurnId, TenantId};
 use pierre_core::permissions::impersonation::CallerCredential;
 use pierre_core::permissions::scopes::OAuthScope;
 use uuid::Uuid;
@@ -47,6 +47,9 @@ impl fmt::Debug for CoachingSlot {
 
 /// One coaching turn the protocol admitted.
 pub struct CoachingTurn {
+    /// The turn's id. The protocol mints it, since it is the side that knows
+    /// whether the reply was handed over, and the reply is counted under it.
+    pub turn_id: ConversationTurnId,
     /// The athlete the token acts for.
     pub user_id: Uuid,
     /// The tenant the token's grant was authorized in.
@@ -67,6 +70,7 @@ pub struct CoachingTurn {
 impl fmt::Debug for CoachingTurn {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CoachingTurn")
+            .field("turn_id", &self.turn_id)
             .field("user_id", &self.user_id)
             .field("tenant_id", &self.tenant_id)
             .field("conversation_id", &self.conversation_id)
@@ -100,12 +104,14 @@ pub trait CoachingTurns: Send + Sync {
     /// would resolve to a command rather than read as a question.
     fn is_postback(&self, text: &str) -> bool;
 
-    /// Refuse an athlete past their usage caps before a task opens.
+    /// Refuse an athlete past their usage caps or their monthly replies
+    /// before a task opens. `text` is what they sent: one reporting an
+    /// emergency needs no reply left.
     ///
     /// # Errors
     ///
     /// The quota refusal, or the repository error reading the counters.
-    async fn check_quota(&self, tenant_id: TenantId, user_id: Uuid) -> AppResult<()>;
+    async fn check_quota(&self, tenant_id: TenantId, user_id: Uuid, text: &str) -> AppResult<()>;
 
     /// The conversation a `contextId` names for this athlete in this tenant,
     /// or one opened under an id the client chose that no conversation holds.
