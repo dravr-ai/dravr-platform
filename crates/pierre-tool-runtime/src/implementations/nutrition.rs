@@ -815,7 +815,7 @@ impl McpTool<dyn ToolRuntime> for GetFoodDetailsTool {
         let schema = object_schema(properties, Some(vec!["fdc_id".to_owned()]));
         answers_with::<FoodDetailsResult>(tool_definition(
             "get_food_details",
-            "Get detailed nutritional information for a specific food item",
+            "Get a food's full nutrients from its search_food id",
             schema,
             annotations("Get food details", Effect::ReadOnly, Reach::OpenWorld),
         ))

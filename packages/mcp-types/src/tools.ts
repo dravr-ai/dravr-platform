@@ -634,7 +634,7 @@ export interface GetDataFreshnessParams {
 
 
 /**
- * Get detailed nutritional information for a specific food item
+ * Get a food's full nutrients from its search_food id
  */
 export interface GetFoodDetailsParams {
 

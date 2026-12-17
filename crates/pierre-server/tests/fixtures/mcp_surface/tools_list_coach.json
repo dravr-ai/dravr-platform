@@ -11789,7 +11789,7 @@
     },
     {
       "name": "get_food_details",
-      "description": "Get detailed nutritional information for a specific food item",
+      "description": "Get a food's full nutrients from its search_food id",
       "inputSchema": {
         "properties": {
           "fdc_id": {
@@ -11912,7 +11912,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:34d0c678904c19ba794ee5845026257637f57ad9855b38720661a5d316cda865"
+          "def_hash": "sha256:995190b747de3d8107a5f0ef61332f1d98981ff9306f9445885ab1626c76f62f"
         }
       }
     },
