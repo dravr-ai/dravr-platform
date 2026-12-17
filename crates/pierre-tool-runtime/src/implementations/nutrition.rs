@@ -921,7 +921,7 @@ impl McpTool<dyn ToolRuntime> for AnalyzeMealNutritionTool {
         let schema = object_schema(properties, Some(vec!["ingredients".to_owned()]));
         answers_with::<AnalyzeMealNutritionResult>(tool_definition(
             "analyze_meal_nutrition",
-            "Analyze the nutrition of an athlete's meal from its ingredients",
+            "Analyze a meal's nutrition from search_food ids and grams",
             schema,
             annotations("Analyze meal nutrition", Effect::ReadOnly, Reach::OpenWorld),
         ))

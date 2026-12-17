@@ -55,7 +55,7 @@ export interface AnalyzeGoalFeasibilityParams {
 
 
 /**
- * Analyze the nutrition of an athlete's meal from its ingredients
+ * Analyze a meal's nutrition from search_food ids and grams
  */
 export interface AnalyzeMealNutritionParams {
 

@@ -847,7 +847,7 @@
     },
     {
       "name": "analyze_meal_nutrition",
-      "description": "Analyze the nutrition of an athlete's meal from its ingredients",
+      "description": "Analyze a meal's nutrition from search_food ids and grams",
       "inputSchema": {
         "properties": {
           "ingredients": {
@@ -972,7 +972,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:b63af88b52fd362d923f59af4e87375bf82b136d1716fe8af1306b8a6515e90b"
+          "def_hash": "sha256:84a832cc7719343c6518b50b6558022e278027b9bd89ad11ca433e56c98695b9"
         }
       }
     },
