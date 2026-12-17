@@ -33,6 +33,7 @@ use pierre_core::models::{
     ConversationTurnId, InsertLlmUsage, PostPurpose, TenantId, TurnSummary, UsageAttribution,
 };
 use pierre_core::permissions::scopes::OAuthScope;
+use pierre_core::permissions::UserRole;
 use pierre_core::transport::Transport;
 use pierre_database::backends::factory::{Database, DatabaseBackend};
 use pierre_database::RepositoryRegistry;
@@ -614,6 +615,47 @@ async fn a_group_whose_coach_has_no_access_gives_way_to_the_next_one_joined() {
         usage_payer(repos, athlete).await,
         Some(pending),
         "bug: a coach granted access does not pay for the group joined first"
+    );
+}
+
+/// A platform admin attached as a group's coach holds its seat in chat by
+/// their role, yet pays for no member without `manages_roster`: paying takes
+/// the flag itself, not the role that also opens a roster (carnet#2160).
+#[tokio::test]
+async fn an_admin_attached_as_coach_without_manages_roster_pays_for_no_member() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let (admin, _, _) = seed_user(repos, "ledger-admin-coach").await;
+    let mut user = repos
+        .users
+        .get_global(admin)
+        .await
+        .unwrap()
+        .expect("test setup bug: the admin was just created");
+    user.role = UserRole::Admin;
+    repos.users.update(&user).await.unwrap();
+    let (owner, owner_tenant, _) = seed_user(repos, "ledger-admin-club-owner").await;
+    let group = seed_group(repos, owner, owner_tenant, "Admin's club").await;
+    join_as_owner(repos, group, owner, owner_tenant).await;
+    assert!(
+        repos
+            .groups
+            .set_group_coach_user(&group.to_string(), Some(admin), owner_tenant)
+            .await
+            .unwrap(),
+        "test setup bug: the admin is attached to the group as its coach"
+    );
+    let (athlete, athlete_tenant, _) = seed_user(repos, "ledger-admin-coached").await;
+    join_group(repos, group, athlete, athlete_tenant).await;
+    assert!(
+        coaches_in_chat(repos, group, owner_tenant, admin).await,
+        "test setup bug: the admin does not coach the group in chat"
+    );
+
+    assert_eq!(
+        usage_payer(repos, athlete).await,
+        Some(athlete),
+        "bug: a platform admin without manages_roster is charged for a member"
     );
 }
 

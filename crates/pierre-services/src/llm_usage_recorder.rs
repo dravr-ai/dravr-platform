@@ -76,11 +76,13 @@ impl LlmUsageSink {
 /// (`manages_roster`, carnet#2160); with none, `user_id` themselves. A
 /// group's coach is its seat holder by the one rule for who coaches a group
 /// ([`holds_coach_seat`](crate::coach_roster::holds_coach_seat)): its
-/// recorded coach, else an owner who coaches. Coaching a group's chat takes
-/// no access, so an owner who said they coach others holds the seat without
-/// it; paying for the members does, and the coach seat bought through Stripe
-/// is what grants it. Two groups joined at the same instant are taken in
-/// group id order.
+/// recorded coach, else an owner who coaches. That seat does not take
+/// `manages_roster`: an owner who said they coach others, or that they
+/// coach and do not train, holds it without the flag, and so does a
+/// platform admin attached as the group's coach
+/// ([`User::holds_coach_access`](pierre_core::models::User::holds_coach_access)).
+/// Without the flag, neither pays for the members. Two groups joined at the
+/// same instant are taken in group id order.
 ///
 /// `None` when it cannot be read: the row is written without a payer rather
 /// than charged to a guess, and the failure is logged.

@@ -288,9 +288,9 @@ pub struct UsageAttribution {
     /// athlete or a coach sent.
     pub purpose: Option<&'static str>,
     /// The user whose seat pays: the coach of the group the user joined first
-    /// among their live memberships whose group has one, else the user
-    /// themselves; `None` for a call made for no user (the health probe) or
-    /// whose payer could not be read.
+    /// among their live memberships whose coach holds coach access
+    /// (`manages_roster`), else the user themselves; `None` for a call made
+    /// for no user (the health probe) or whose payer could not be read.
     pub payer_user_id: Option<Uuid>,
     /// The call ran on the user's or their tenant's own provider key, so the
     /// platform did not pay for it.
