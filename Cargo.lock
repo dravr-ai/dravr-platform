@@ -2064,9 +2064,9 @@ dependencies = [
 
 [[package]]
 name = "embacle"
-version = "0.49.2"
+version = "0.50.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78f6fd32bf0c08fa6204ef910f15b1d3b30d4ca8ab332bbf35d571df84d4879a"
+checksum = "14d15638e72745d5dc2f789809dec0eb9bae23ba8ec444cdb40f892714fc158b"
 dependencies = [
  "agent-client-protocol-schema",
  "async-trait",
@@ -2087,9 +2087,9 @@ dependencies = [
 
 [[package]]
 name = "embacle-tool-host"
-version = "0.49.2"
+version = "0.50.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5d69cc6c7632431aa6d2515c6a599445fd1adc14bef6a3466c8c1dfe5cfb01a"
+checksum = "fd40a2ea5bcc21508c6fb36ce007e7624afbf704420d1dabd059b9472e5b6c32"
 dependencies = [
  "async-trait",
  "axum",
