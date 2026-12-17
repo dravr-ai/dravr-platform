@@ -123,21 +123,37 @@ jobs:
           echo "registry=${REGISTRY}" >> "$GITHUB_OUTPUT"
 
       # The later of this file's date and the satellite's. A tag keeps the date of
-      # its release, and an older one here must not undo a newer release's.
+      # its release, and an older one here must not undo a newer release's. A ref
+      # cut before the satellite had one (v0.8.1 and older) builds on this one.
       - name: Choose the apt security epoch
         id: apt
         run: |
           set -euo pipefail
-          SATELLITE="$(sed -n 's/^ARG APT_SECURITY_EPOCH=//p' sciotte/Dockerfile)"
-          for date in "${APT_SECURITY_EPOCH}" "${SATELLITE}"; do
-            if ! [[ "${date}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
-              echo "::error::not an apt security epoch: '${date}'"
+          if ! [[ "${APT_SECURITY_EPOCH}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+            echo "::error::not an apt security epoch: '${APT_SECURITY_EPOCH}'"
+            exit 1
+          fi
+          # Every `ARG APT_SECURITY_EPOCH=` line, in any stage, must carry a date
+          # (CR, quotes and a trailing comment aside): one this step cannot read
+          # might be newer than this file's, so it fails rather than undo it. A
+          # bare `ARG APT_SECURITY_EPOCH` only brings a global one into a stage.
+          LINES="$(tr -d '\r' < sciotte/Dockerfile | grep -iE '^[[:space:]]*ARG[[:space:]]+APT_SECURITY_EPOCH=' || true)"
+          SATELLITE=""
+          while IFS= read -r LINE; do
+            [ -n "${LINE}" ] || continue
+            DATE="$(sed -nE "s/^[[:space:]]*ARG[[:space:]]+APT_SECURITY_EPOCH=[\"']?([0-9]{4}-[0-9]{2}-[0-9]{2})[\"']?([[:space:]].*)?$/\1/p" <<< "${LINE}")"
+            if [ -z "${DATE}" ]; then
+              echo "::error::the satellite's Dockerfile has an apt security epoch this step cannot read: '${LINE}'"
               exit 1
             fi
-          done
+            if [[ "${DATE}" > "${SATELLITE}" ]]; then SATELLITE="${DATE}"; fi
+          done <<< "${LINES}"
+          if [ -z "${SATELLITE}" ]; then
+            echo "::notice::the satellite's Dockerfile has no APT_SECURITY_EPOCH; building on ${APT_SECURITY_EPOCH}"
+          fi
           EPOCH="$(printf '%s\n' "${APT_SECURITY_EPOCH}" "${SATELLITE}" | sort | tail -n 1)"
           echo "epoch=${EPOCH}" >> "$GITHUB_OUTPUT"
-          echo "apt security epoch ${EPOCH} (here ${APT_SECURITY_EPOCH}, satellite ${SATELLITE})"
+          echo "apt security epoch ${EPOCH} (here ${APT_SECURITY_EPOCH}, satellite ${SATELLITE:-none})"
 
       - name: Build and push the session-read image
         id: build

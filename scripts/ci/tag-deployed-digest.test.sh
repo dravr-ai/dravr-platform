@@ -40,6 +40,11 @@ fail() { printf '  FAIL %s\n' "$1"; FAILURES=$(( FAILURES + 1 )); }
 # SDK's {tag, version} resource names; `tags add` moves a tag the way the SDK
 # does (delete if present, then create). FAIL_LIST and FAIL_ADD_TAG inject the
 # refusals the script must not swallow; LIST_OVERRIDE replaces the listing.
+# The workflow step logs in with `gcloud auth configure-docker`, which the stub
+# records in DOCKER_LOGINS, and moves `latest` with `docker buildx imagetools
+# create`, one manifest write: the docker stub keeps the same file, honours
+# FAIL_ADD_TAG too, and refuses a host nobody logged in to. `gcloud tags add`
+# refuses `latest`, which must never go through its delete-then-create.
 # ---------------------------------------------------------------------------
 BIN="${WORK}/bin"; mkdir -p "${BIN}"
 cat > "${BIN}/gcloud" <<'SH'
@@ -61,17 +66,39 @@ case "$1 $2 $3 $4" in
     [ "${src_pkg}" = "${dest_pkg}" ] || { echo "ERROR: Image ${src_pkg} does not match image ${dest_pkg}" >&2; exit 1; }
     [ "${tag}" != "${FAIL_ADD_TAG:-}" ] \
       || { echo "ERROR: (gcloud.artifacts.docker.tags.add) PERMISSION_DENIED on ${tag}" >&2; exit 1; }
+    [ "${tag}" != latest ] || { echo "unexpected tags add of latest, which moves in one docker write: $*" >&2; exit 2; }
     awk -F '\t' -v pkg="${dest_pkg}" -v tag="${tag}" '!($1 == pkg && $2 == tag)' "${REGISTRY_STATE}" > "${REGISTRY_STATE}.next"
     printf '%s\t%s\t%s\n' "${dest_pkg}" "${tag}" "${digest}" >> "${REGISTRY_STATE}.next"
     mv "${REGISTRY_STATE}.next" "${REGISTRY_STATE}"
+    ;;
+  "auth configure-docker "*)
+    [ "$#" -eq 4 ] && [ "$4" = "--quiet" ] || { echo "unexpected configure-docker call: $*" >&2; exit 2; }
+    echo "$3" >> "${DOCKER_LOGINS}"
     ;;
   *) echo "unexpected gcloud call: $*" >&2; exit 2 ;;
 esac
 SH
 chmod +x "${BIN}/gcloud"
+cat > "${BIN}/docker" <<'SH'
+#!/usr/bin/env bash
+echo "docker $*" >> "${GCLOUD_LOG}"
+[ "$#" -eq 7 ] && [ "$1 $2 $3 $4 $5" = "buildx imagetools create --prefer-index=false --tag" ] \
+  || { echo "unexpected docker call: $*" >&2; exit 2; }
+src_pkg="${7%@*}"; digest="${7##*@}"; dest_pkg="${6%:*}"; tag="${6##*:}"
+[ "${src_pkg}" != "$7" ] || { echo "ERROR: $7 is not digest-pinned" >&2; exit 1; }
+[ "${src_pkg}" = "${dest_pkg}" ] || { echo "ERROR: copying ${src_pkg} into ${dest_pkg}" >&2; exit 1; }
+grep -qxF -- "${dest_pkg%%/*}" "${DOCKER_LOGINS}" \
+  || { echo "ERROR: failed to push ${6}: unauthorized (no docker login to ${dest_pkg%%/*})" >&2; exit 1; }
+[ "${tag}" != "${FAIL_ADD_TAG:-}" ] || { echo "ERROR: failed to push ${6}: denied" >&2; exit 1; }
+awk -F '\t' -v pkg="${dest_pkg}" -v tag="${tag}" '!($1 == pkg && $2 == tag)' "${REGISTRY_STATE}" > "${REGISTRY_STATE}.next"
+printf '%s\t%s\t%s\n' "${dest_pkg}" "${tag}" "${digest}" >> "${REGISTRY_STATE}.next"
+mv "${REGISTRY_STATE}.next" "${REGISTRY_STATE}"
+SH
+chmod +x "${BIN}/docker"
 
 STATE="${WORK}/registry.tsv"
 GCLOUD_LOG="${WORK}/gcloud.log"
+DOCKER_LOGINS="${WORK}/docker-logins"
 REG="northamerica-northeast1-docker.pkg.dev/dravr-artifacts/dravr-images"
 SERVER="${REG}/server"
 FRONTEND="${REG}/frontend"
@@ -92,9 +119,9 @@ run_cmd() {  # run_cmd [VAR=value ...] -- <command...>
   local vars=()
   while [ "$1" != "--" ]; do vars+=("$1"); shift; done
   shift
-  : > "${GCLOUD_LOG}"
+  : > "${GCLOUD_LOG}"; : > "${DOCKER_LOGINS}"
   set +e
-  OUT=$(env PATH="${BIN}:${PATH}" GCLOUD_LOG="${GCLOUD_LOG}" REGISTRY_STATE="${STATE}" ${vars[@]+"${vars[@]}"} "$@" 2>&1)
+  OUT=$(env PATH="${BIN}:${PATH}" GCLOUD_LOG="${GCLOUD_LOG}" REGISTRY_STATE="${STATE}" DOCKER_LOGINS="${DOCKER_LOGINS}" ${vars[@]+"${vars[@]}"} "$@" 2>&1)
   RC=$?
   set -e
 }
@@ -363,6 +390,24 @@ run_cmd SERVER_IMAGE="${SERVER}@${D2}" FRONTEND_IMAGE="" FAIL_ADD_TAG=deployed-d
   bash -e -o pipefail "${WORK}/publish-step.sh"
 check "a refused N-1 tag fails the step" 1 "::error::could not tag the outgoing"
 check_tag "  ...and latest is not moved past the failure" "${SERVER}" latest "${D1}"
+
+# The move of `latest` is one manifest write: refused, it fails the step and
+# leaves `latest` on the digest it named, never without one.
+registry "${SERVER}" deployed-dev "${D1}" "${SERVER}" latest "${D1}"
+run_cmd SERVER_IMAGE="${SERVER}@${D2}" FRONTEND_IMAGE="" FAIL_ADD_TAG=latest -- \
+  bash -e -o pipefail "${WORK}/publish-step.sh"
+check "a refused latest fails the step" 1 "failed to push ${SERVER}:latest"
+check_tag "  ...and latest still names the digest it named" "${SERVER}" latest "${D1}"
+check_tag "  ...after deployed-dev moved to N" "${SERVER}" deployed-dev "${D2}"
+
+# Each image logs in to its own registry host before its `latest` moves.
+OTHER_FRONTEND="us-docker.pkg.dev/dravr-artifacts/dravr-images/frontend"
+registry "${SERVER}" deployed-dev "${D1}" "${OTHER_FRONTEND}" deployed-dev "${F1}"
+run_cmd SERVER_IMAGE="${SERVER}@${D2}" FRONTEND_IMAGE="${OTHER_FRONTEND}@${F2}" -- \
+  bash -e -o pipefail "${WORK}/publish-step.sh"
+check "server and frontend on two registry hosts" 0 "Tagging ${OTHER_FRONTEND}@${F2} as ${OTHER_FRONTEND}:latest"
+check_tag "  ...server latest on N" "${SERVER}" latest "${D2}"
+check_tag "  ...frontend latest on N" "${OTHER_FRONTEND}" latest "${F2}"
 
 echo "tag-deployed-digest: deploy-satellite-cloud-run.yml tag-deployed, as the runner runs it"
 registry "${REG}/sciotte" deployed-dev "${D1}" "${REG}/sciotte" v0.9.0 "${D1}"

@@ -1112,7 +1112,11 @@ jobs:
         #
         # `latest` moves here too, not at build time: `latest` (named by
         # terraform.tfvars) must name a digest that passed its Trivy gate and
-        # rolled out, which only a deployed one has.
+        # rolled out, which only a deployed one has. It moves in one manifest
+        # write, as the satellite images' do: `gcloud artifacts docker tags add`
+        # deletes a tag before it re-creates it, and a failure between the two
+        # would leave the package without `latest`. The deployed- tags keep
+        # gcloud, whose delete-then-create makes the script's writes repeatable.
         env:
           SERVER_IMAGE: ${{ needs.publish-server.outputs.image }}
           FRONTEND_IMAGE: ${{ needs.publish-frontend.outputs.image }}
@@ -1125,7 +1129,9 @@ jobs:
             ./scripts/ci/tag-deployed-digest.sh --image "${IMAGE}" --env dev
             PACKAGE="${IMAGE%@*}"
             echo "Tagging ${IMAGE} as ${PACKAGE}:latest"
-            gcloud artifacts docker tags add "${IMAGE}" "${PACKAGE}:latest" --quiet
+            gcloud auth configure-docker "${IMAGE%%/*}" --quiet
+            # A carbon copy: `latest` names the very digest that deployed.
+            docker buildx imagetools create --prefer-index=false --tag "${PACKAGE}:latest" "${IMAGE}"
           done
 
   # ---------------------------------------------------------------------------
