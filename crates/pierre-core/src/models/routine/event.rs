@@ -1,4 +1,4 @@
-// ABOUTME: Which landed activities fire an event routine: an optional sport family and a shortest moving time
+// ABOUTME: Which landed activities fire an event routine: an optional sport family and a shortest length
 // ABOUTME: Validated on the way in and on the way back from a row, so a stored filter is always one a person could ask for
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -7,10 +7,10 @@
 //! The activity filter of a routine that fires when an activity lands
 //! (carnet#1793, carnet#1795).
 //!
-//! A filter is deliberately small: the sport family and how long the athlete
-//! moved. An empty one lets every activity through. It is stored inside the
-//! routine's settings as `{"sport":"cycling","min_minutes":90}`, each key
-//! left out when unset.
+//! A filter is deliberately small: the sport family and how long the activity
+//! counts for, the time its training load is scored on. An empty one lets
+//! every activity through. It is stored inside the routine's settings as
+//! `{"sport":"cycling","min_minutes":90}`, each key left out when unset.
 
 use std::ops::RangeInclusive;
 
@@ -60,8 +60,8 @@ impl From<ActivityFilter> for StoredFilter {
 }
 
 impl ActivityFilter {
-    /// The filter letting through activities of `sport`'s family that the
-    /// athlete moved at least `min_minutes` in; `None` leaves that side open.
+    /// The filter letting through activities of `sport`'s family that count
+    /// for at least `min_minutes`; `None` leaves that side open.
     ///
     /// # Errors
     ///
@@ -87,23 +87,24 @@ impl ActivityFilter {
         self.sport
     }
 
-    /// The shortest moving time it lets through, in minutes; `None` for any.
+    /// The shortest activity it lets through, in minutes; `None` for any.
     #[must_use]
     pub const fn min_minutes(self) -> Option<u32> {
         self.min_minutes
     }
 
-    /// Whether an activity of `sport` the athlete moved `moving` in fires the
-    /// routine. The sport is read by its family, so a trail run is a run and
-    /// a trainer ride a ride.
+    /// Whether an activity of `sport` that `lasted` so long fires the routine:
+    /// the moving time of a ride or a road run, the whole time of any other,
+    /// as its training load counts it. The sport is read by its family, so a
+    /// trail run is a run and a trainer ride a ride.
     #[must_use]
-    pub fn matches(self, sport: &SportType, moving: Elapsed) -> bool {
+    pub fn matches(self, sport: &SportType, lasted: Elapsed) -> bool {
         let sport_passes = self
             .sport
             .is_none_or(|family| SportFamily::of(sport) == family);
         let long_enough = self
             .min_minutes
-            .is_none_or(|min| moving >= Elapsed::minutes(i64::from(min)));
+            .is_none_or(|min| lasted >= Elapsed::minutes(i64::from(min)));
         sport_passes && long_enough
     }
 }

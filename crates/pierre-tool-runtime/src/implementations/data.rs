@@ -459,7 +459,6 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
                         pinned: provider_pinned.then_some(provider_name.as_str()),
                         sport_type: sport_type_filter.as_deref(),
                         detail: CachedDetail {
-                            repos: context.resources.repos(),
                             tenant_id,
                             window_start: detail_window_start,
                             serving: &provider_name,
@@ -1044,9 +1043,9 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
                 terms: Some(context.resources.provider_registry().as_ref()),
             };
             // One read of the served rows, on every served list: their stored
-            // details and their places (carnet#1484).
+            // details, their places (carnet#1484) and their training stress.
             let mut served_rows = stored_served_rows(
-                context.resources.repos(),
+                &context.resources,
                 context.resources.provider_registry().as_ref(),
                 tenant_id,
                 context.user_id,
@@ -1124,7 +1123,7 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
                 pagination: Some(&pagination),
                 analysis_type,
                 backfill_temps: &backfill_temps,
-                places: &served_rows.places,
+                served: &served_rows,
                 user_timezone,
                 locale: user_locale,
                 window,

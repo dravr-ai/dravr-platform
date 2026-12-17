@@ -4,7 +4,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-use super::activity_power::{self, PowerReading};
+use super::activity_insights::{
+    ftp_unavailable_reason, generate_activity_insights, piece_insights,
+};
+use super::activity_session::StoredRows;
 use crate::activity_fetch::StaleReason;
 use crate::implementations::analytics::output::{
     ActivityIntelligence, ActivityIntelligenceResult, ActivityPerformanceMetrics,
@@ -25,17 +28,14 @@ use crate::protocol::{
 };
 use crate::protocols::ProtocolError;
 use dravr_cageux::config::intelligence::AlgorithmConfig;
-use dravr_cageux::key_session::HARD_INTENSITY_FACTOR;
-use dravr_cageux::physiological_constants::business_thresholds::{
-    ACHIEVEMENT_DISTANCE_THRESHOLD_KM, ACHIEVEMENT_ELEVATION_THRESHOLD_M,
-};
-use dravr_cageux::zones::{HrIntensity, HrZones};
+use dravr_cageux::zones::HrZones;
 use pierre_config::constants::units::METERS_PER_KM;
 use pierre_core::errors::{AppResult, ErrorCode};
 use pierre_core::models::zones::{athlete_hr_zones, HrZonesUnavailable};
 use pierre_core::models::{Activity, TenantId};
 use pierre_core::untrusted::{display_line, ACTIVITY_NAME_MAX_CHARS};
 use pierre_core::uuid_utils::parse_user_id_for_protocol;
+use pierre_fitness_compute::read_power;
 use pierre_formatters::OutputFormat;
 use pierre_providers::core::FitnessProvider;
 use pierre_providers::deduplication::{merge_duplicates, DedupConfig};
@@ -64,91 +64,6 @@ struct Grading {
 
 /// How many of the connection's recent workouts a missed activity id lists.
 const MISSED_ID_RECENT_LIMIT: usize = 5;
-
-/// Why a session's power is not read against a threshold.
-const FTP_UNAVAILABLE: &str = "the athlete's FTP is not saved (set_physiology), so no intensity \
-                               factor or TSS is read against it; any shown are the provider's \
-                               own; never assume one";
-
-/// Generate insights and recommendations from activity data
-///
-/// The session's intensity is graded from its power when it was read against
-/// the athlete's FTP: an intensity factor of cageux's
-/// [`HARD_INTENSITY_FACTOR`] or more is a high-intensity effort. Otherwise
-/// its average heart rate is read against the athlete's own zones: zone 4 or
-/// above is one. Without either, power and heart rate are reported but not
-/// graded.
-fn generate_activity_insights(
-    activity: &Activity,
-    power: &PowerReading,
-    hr_zones: Option<&HrZones>,
-) -> (Vec<String>, Vec<&'static str>) {
-    let mut insights = Vec::new();
-    let mut recommendations = Vec::new();
-
-    // Analyze distance
-    if let Some(distance) = activity.distance_meters() {
-        let km = distance / METERS_PER_KM;
-        insights.push(format!("Activity covered {km:.2} km"));
-        if km > ACHIEVEMENT_DISTANCE_THRESHOLD_KM {
-            recommendations.push("Great long-distance effort! Ensure proper recovery time");
-        }
-    }
-
-    // Analyze elevation
-    if let Some(elevation) = activity.elevation_gain() {
-        insights.push(format!("Total elevation gain: {elevation:.0} meters"));
-        if elevation > ACHIEVEMENT_ELEVATION_THRESHOLD_M {
-            recommendations.push("Significant elevation - consider targeted hill training");
-        }
-    }
-
-    // Analyze heart rate
-    let average_heart_rate = activity.average_heart_rate();
-    if let Some(avg_hr) = average_heart_rate {
-        insights.push(format!("Average heart rate: {avg_hr} bpm"));
-    }
-    let hard_by_heart_rate = average_heart_rate.is_some_and(|avg_hr| {
-        let bpm = u16::try_from(avg_hr).unwrap_or(u16::MAX);
-        hr_zones.is_some_and(|zones| zones.intensity(bpm) >= HrIntensity::Hard)
-    });
-
-    // Analyze power
-    if let Some(watts) = power.average_power {
-        insights.push(format!("Average power: {watts} W"));
-    }
-    if let Some(watts) = power.normalized_power {
-        insights.push(format!("Normalized power: {watts:.0} W"));
-    }
-    // Against the saved FTP when there is one; the provider's own otherwise.
-    let read_against = power.ftp_watts.map_or_else(
-        || ", as the provider recorded it".to_owned(),
-        |ftp| format!(" against the saved FTP of {ftp} W"),
-    );
-    if let Some(factor) = power.intensity_factor {
-        insights.push(format!("Intensity factor: {factor:.2}{read_against}"));
-    }
-    if let Some(tss) = power.training_stress_score {
-        insights.push(format!("Training stress score: {tss:.0}{read_against}"));
-    }
-
-    // Power read against the saved FTP grades the effort; heart rate
-    // otherwise, never a provider's figure read against its own FTP.
-    let hard = power
-        .intensity_factor
-        .filter(|_| power.ftp_watts.is_some())
-        .map_or(hard_by_heart_rate, |factor| factor >= HARD_INTENSITY_FACTOR);
-    if hard {
-        recommendations.push("High-intensity effort detected - monitor recovery");
-    }
-
-    // Analyze calories
-    if let Some(calories) = activity.calories() {
-        insights.push(format!("Calories burned: {calories}"));
-    }
-
-    (insights, recommendations)
-}
 
 /// Build intelligence response metadata
 ///
@@ -192,17 +107,22 @@ fn create_intelligence_response(
     tenant_id: Option<String>,
     grading: &Grading,
 ) -> (ActivityIntelligenceResult, HashMap<String, Value>) {
-    let power = activity_power::read_power(activity, grading.ftp_watts, &grading.algorithms);
-    let (insights, recommendations) =
+    let power = read_power(activity, grading.ftp_watts, &grading.algorithms);
+    let (mut insights, recommendations) =
         generate_activity_insights(activity, &power, grading.hr_zones.as_ref().ok());
+    insights.extend(piece_insights(
+        activity,
+        power.training_stress_score,
+        grading.ftp_watts,
+        &grading.algorithms,
+    ));
     // The reason is carried only when there was a heart rate to grade.
     let hr_zones_unavailable = activity
         .average_heart_rate()
         .and_then(|_| grading.hr_zones.as_ref().err())
         .map(HrZonesUnavailable::reason);
     // Likewise only when there was power to read against an FTP.
-    let ftp_unavailable =
-        (power.has_power() && power.ftp_watts.is_none()).then(|| FTP_UNAVAILABLE.to_owned());
+    let ftp_unavailable = ftp_unavailable_reason(activity, &power, grading.ftp_watts);
 
     let summary = format!(
         "{:?} activity completed. {} insights generated.",
@@ -253,7 +173,7 @@ fn create_intelligence_response(
 
 /// The activity an analysis is asked for, whose it is, and the provider it is
 /// read from as the athlete knows it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 struct Asked<'req> {
     /// The provider's id for the activity.
     activity_id: &'req str,
@@ -267,6 +187,9 @@ struct Asked<'req> {
     /// when they are not read at all (the provider's terms keep them from
     /// this caller).
     context: Option<ContextLimits<'req>>,
+    /// The athlete's stored rows, which hold the other pieces of a session
+    /// the activity is one piece of; `None` for a request naming no tenant.
+    stored: Option<StoredRows<'req>>,
 }
 
 /// Fetch activity and create intelligence response
@@ -298,6 +221,7 @@ async fn fetch_and_analyze_activity(
         tenant_id,
         source,
         context,
+        stored,
     } = asked;
     let tenant_id = tenant_id.map(str::to_owned);
     let target = reader.as_deref().unwrap_or(provider);
@@ -311,6 +235,10 @@ async fn fetch_and_analyze_activity(
     let (fetched, provider_context) = tokio::join!(target.get_activity(activity_id), context_read);
     match fetched {
         Ok(activity) => {
+            let activity = match stored {
+                Some(stored) => stored.whole_session(activity).await,
+                None => activity,
+            };
             let (mut analysis, metadata) =
                 create_intelligence_response(&activity, activity_id, user_uuid, tenant_id, grading);
             analysis.provider_context = provider_context;
@@ -515,7 +443,8 @@ pub(crate) fn handle_get_activity_intelligence(
                         let store = Reader::new(&runtime, user_uuid, tenant.as_deref());
                         let recent =
                             activities_or_stored(store, provider.as_ref(), MISSED_ID_RECENT_LIMIT);
-                        fetch_and_analyze_activity(
+                        // Boxed: the read carries the activity and the rows around it.
+                        Box::pin(fetch_and_analyze_activity(
                             provider.as_ref(),
                             reader,
                             Asked {
@@ -527,11 +456,12 @@ pub(crate) fn handle_get_activity_intelligence(
                                     time: CONTEXT_READ_BUDGET,
                                     budget: context_budget.as_ref(),
                                 }),
+                                stored: StoredRows::of(&runtime, user_uuid, tenant.as_deref()),
                             },
                             &grading,
                             output_format,
                             recent,
-                        )
+                        ))
                         .await
                         .unwrap_or_else(|e| last_known::failed_read(&e))
                     }
@@ -627,6 +557,15 @@ impl CachedRead<'_> {
             .await
             .ok()
             .flatten();
+        let stored = StoredRows::of(
+            &executor.resources,
+            self.user_uuid,
+            self.tenant_id.as_deref(),
+        );
+        let activity = match stored {
+            Some(stored) => stored.whole_session(activity).await,
+            None => activity,
+        };
         let (analysis, metadata) = create_intelligence_response(
             &activity,
             self.activity_id,
@@ -712,10 +651,12 @@ mod tests {
     use dravr_tronc::dates::{Elapsed, Timestamp};
     use pierre_core::errors::{AppError, AppResult};
     use pierre_core::models::{ActivityBuilder, Athlete, SportType};
+    use pierre_fitness_compute::PowerReading;
     use pierre_providers::core::{ActivityQueryParams, OAuth2Credentials, ProviderConfig};
     use pierre_providers::pagination::{CursorPage, PaginationParams};
     use pierre_providers::CoreFitnessProvider;
 
+    use super::super::activity_insights::{FTP_IS_THE_BIKES, FTP_UNAVAILABLE};
     use super::*;
 
     fn run_at(avg_hr: u32) -> Activity {
@@ -1016,6 +957,89 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_run_its_provider_scored_is_never_read_against_the_saved_cycling_ftp() {
+        // 231 W over the bike's 250 W would be IF 0.92, a hard effort.
+        let run = ActivityBuilder::new("g", "Run", SportType::Run, Timestamp::now(), 3600, "g")
+            .normalized_power(231)
+            .intensity_factor(0.70)
+            .training_stress_score(49.0)
+            .build();
+        let analysis = analyse(&run, &grading(no_zones(), Some(250)));
+        let intelligence = &analysis.intelligence;
+        for line in [
+            "Intensity factor: 0.70, as the provider recorded it",
+            "Training stress score: 49, as the provider recorded it",
+        ] {
+            assert!(
+                intelligence.insights.iter().any(|insight| insight == line),
+                "bug: no {line:?} in {:?}",
+                intelligence.insights
+            );
+        }
+        assert!(
+            !intelligence
+                .recommendations
+                .iter()
+                .any(|r| r == HIGH_INTENSITY),
+            "bug: a run graded hard on the bike's FTP"
+        );
+        assert_eq!(
+            intelligence.ftp_unavailable.as_deref(),
+            Some(FTP_IS_THE_BIKES),
+            "bug: the reply must say the saved FTP is not the run's, not that none is saved"
+        );
+    }
+
+    #[test]
+    fn a_ride_in_pieces_says_what_its_tss_sums() {
+        let start = Timestamp::now() - Elapsed::hours(5);
+        let piece = |id: &str, minute: i64, minutes: u64, watts: u32| {
+            let at = start + Elapsed::minutes(minute);
+            ActivityBuilder::new(id, "Ride", SportType::Ride, at, minutes * 60, "g")
+                .normalized_power(watts)
+                .build()
+        };
+        let mut ride = piece("hard", 0, 65, 280);
+        ride.extend_with_piece(&piece("easy", 66, 60, 150));
+        let analysis = analyse(&ride, &grading(no_zones(), Some(250)));
+        let insights = &analysis.intelligence.insights;
+        for line in [
+            "Intensity factor: 0.91 against the saved FTP of 250 W",
+            "Training stress score: 172 against the saved FTP of 250 W",
+            "Recorded in 2 pieces, each scored on its own and summed",
+            "Piece 1: 65 min, normalized power 280 W, training stress score 136",
+            "Piece 2: 60 min, normalized power 150 W, training stress score 36",
+        ] {
+            assert!(
+                insights.iter().any(|insight| insight == line),
+                "bug: no {line:?} in {insights:?}"
+            );
+        }
+        assert_eq!(
+            analysis.performance_metrics.normalized_power, None,
+            "bug: one piece's power passed for the ride's"
+        );
+
+        // A recording of the whole ride gave it a TSS no piece recorded: the
+        // pieces are named, and the number is not called their sum.
+        let whole = ActivityBuilder::new("w", "Ride", SportType::Ride, start, 126 * 60, "w")
+            .training_stress_score(150.0)
+            .build();
+        ride.fill_missing_from(&whole);
+        let unsaved = analyse(&ride, &grading(no_zones(), None)).intelligence;
+        for line in [
+            "Training stress score: 150, over the whole session",
+            "Recorded in 2 pieces",
+        ] {
+            assert!(
+                unsaved.insights.iter().any(|insight| insight == line),
+                "bug: no {line:?} in {:?}",
+                unsaved.insights
+            );
+        }
+    }
+
     /// A connection whose by-id read always misses, listing a Garmin
     /// auto-split: a 2-minute warm-up piece and the 58-minute session it
     /// belongs to, back to back, warm-up first (newest first).
@@ -1119,6 +1143,7 @@ mod tests {
                 tenant_id: None,
                 source: "Garmin",
                 context: None,
+                stored: None,
             },
             &grading(no_zones(), None),
             OutputFormat::Json,

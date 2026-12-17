@@ -34,7 +34,7 @@ use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ACTIVITY_LANDED_LI
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{
     Activity, ActivityBuilder, AddMessageParams, CheckInCadence, ReactionChoice, SportType,
-    TenantId, User, SUPPORTED_LOCALES,
+    TenantId, User, UserPhysiologicalProfile, SUPPORTED_LOCALES,
 };
 use pierre_core::transport::TransportPolicy;
 use pierre_mcp_server::config::admin::UpdateConfigContext;
@@ -89,7 +89,7 @@ impl Fixture {
             "Ride",
             session.sport.clone(),
             session.start,
-            u64::try_from(session.moving.num_seconds()).unwrap_or(3_600),
+            u64::try_from(session.lasted.num_seconds()).unwrap_or(3_600),
             &session.provider,
         )
         .distance_meters(30_000.0)
@@ -184,7 +184,7 @@ fn landed(id: &str, provider: &str, start: Timestamp) -> LandedSession {
         activity_id: id.to_owned(),
         start,
         sport: SportType::Ride,
-        moving: Elapsed::hours(1),
+        lasted: Elapsed::hours(1),
         first_in_store: false,
         found: start + Elapsed::hours(1),
     }
@@ -1176,7 +1176,7 @@ async fn stored_ride(
         .await
         .unwrap();
     LandedSession {
-        moving: Elapsed::minutes(minutes),
+        lasted: Elapsed::minutes(minutes),
         found: start + Elapsed::minutes(minutes),
         ..landed(id, "strava", start)
     }
@@ -1260,6 +1260,118 @@ async fn only_key_sessions_get_a_reaction_unless_the_athlete_asks_otherwise() {
         asked_for(&fx, quiet).is_empty(),
         "bug: a reaction turn ran with reactions off"
     );
+}
+
+/// carnet#2117: the athlete's usual session lasts by the rule the landed one is
+/// held to. Three hikes of two hours their watch had moving 50 minutes are a
+/// usual two hours, so an 80-minute ride is not long against them; a usual 50
+/// minutes would make it one.
+#[tokio::test]
+async fn a_usual_hike_lasts_its_total_time_for_the_ride_held_against_it() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let now = noon_today();
+    let (user_id, tenant_id, _) = athlete(&fx).await;
+    let repos = &fx.resources.common.repos;
+    repos
+        .reaction_preferences
+        .set_reactions(user_id, ReactionChoice::Key)
+        .await
+        .unwrap();
+    let hikes: Vec<_> = [3, 5, 7]
+        .map(|days| {
+            let start = now - Elapsed::days(days);
+            let id = format!("hike-{days}");
+            ActivityBuilder::new(id, "Hike", SportType::Hike, start, 7_200, "strava")
+                .moving_time_seconds(3_000)
+                .build()
+        })
+        .into();
+    repos
+        .activity_cache
+        .upsert_activities(user_id, &tenant_id, "strava", &hikes)
+        .await
+        .unwrap();
+
+    let ride = stored_ride(
+        &fx,
+        (user_id, tenant_id),
+        "ride",
+        now - Elapsed::hours(3),
+        80,
+    )
+    .await;
+    assert_eq!(
+        fx.engine.land(user_id, tenant_id, ride, now).await.reaction,
+        Landed::Skipped(SkipReason::NotKey),
+        "bug: the usual session was read off the hikes' moving time"
+    );
+}
+
+/// carnet#2117: a landed ride is as hard as its power is against the FTP the
+/// athlete saved, the one its analysis and their training load read it
+/// against, not as its provider scored it. An hour at 231 W the provider put
+/// at an intensity factor of 0.70 is 0.92 against a saved 250 W: a key
+/// session, and the figure the reaction quotes. Without a saved FTP it is the
+/// provider's endurance ride, and no key session.
+#[tokio::test]
+async fn a_ride_hard_against_the_saved_ftp_is_key_whatever_its_provider_scored() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let repos = &fx.resources.common.repos;
+    let now = noon_today();
+    let start = now - Elapsed::hours(3);
+    let workout = ActivityBuilder::new("hour", "Ride", SportType::Ride, start, 3_600, "strava")
+        .normalized_power(231)
+        .intensity_factor(0.70)
+        .training_stress_score(49.0)
+        .build();
+
+    for (ftp_watts, key) in [(None, false), (Some(250), true)] {
+        let (user_id, tenant_id, _) = athlete(&fx).await;
+        repos
+            .reaction_preferences
+            .set_reactions(user_id, ReactionChoice::Key)
+            .await
+            .unwrap();
+        let mut profile = UserPhysiologicalProfile::new(user_id, SportType::Ride);
+        profile.ftp_watts = ftp_watts;
+        repos
+            .user_physiological_profile
+            .upsert_user_physiological_profile(tenant_id, user_id, &profile)
+            .await
+            .unwrap();
+        repos
+            .activity_cache
+            .upsert_activities(user_id, &tenant_id, "strava", slice::from_ref(&workout))
+            .await
+            .unwrap();
+
+        let reaction = fx
+            .engine
+            .land(user_id, tenant_id, landed("hour", "strava", start), now)
+            .await
+            .reaction;
+
+        let asked = asked_for(&fx, user_id);
+        if key {
+            assert!(
+                matches!(reaction, Landed::Posted(..)),
+                "bug: a ride hard against the saved FTP got no reaction: {reaction:?}"
+            );
+            assert!(
+                asked[0].prompt.contains("key session: hard")
+                    && asked[0].prompt.contains("intensity factor 0.92"),
+                "bug: the reaction was not given the ride read against the saved FTP: {}",
+                asked[0].prompt
+            );
+        } else {
+            assert_eq!(
+                reaction,
+                Landed::Skipped(SkipReason::NotKey),
+                "bug: the provider's endurance ride was a key session with no FTP saved"
+            );
+            assert!(asked.is_empty(), "bug: a reaction turn ran: {asked:?}");
+        }
+    }
 }
 
 /// carnet#2022: the light reaction reads the workout as a tool would, under

@@ -13,6 +13,7 @@
 //! Garmin Connect, etc.), with their consent, and returns activities.
 
 use async_trait::async_trait;
+use dravr_cageux::models::sport_alias::resolve_sport_type;
 use dravr_sciotte::client::{ClientError, SciotteClient};
 use dravr_sciotte::models::{
     Activity as SciotteActivity, ActivityComment as SciotteComment, ActivityParams, AthleteId,
@@ -552,13 +553,10 @@ fn roster_athlete(profile: AthleteProfile, athlete: &AthleteId) -> AppResult<Ath
 
 /// Direct session-read → cageux `SportType` conversion.
 ///
-/// Both enums share variant names (the session-read enum mirrors cageux's canonical set),
-/// so a 1:1 match is bulletproof; the previous round-trip via `display_name()` →
-/// `from_internal_string()` was lossy because `display_name` returns
-/// human-readable Title-Case-with-spaces ("Cross-Country Skiing") while
-/// `from_internal_string` expects the `snake_case` serde form
-/// ("`cross_country_skiing`"), so every non-trivial variant fell through to
-/// `Other(<display_name>)` and broke filter / serialization.
+/// The two enums share their variants, so each maps to its namesake. A name the
+/// session read has no variant for is read through the shared aliases, as the
+/// API providers read theirs: a Handcycle is a ride on both. One nobody knows
+/// stays itself.
 ///
 /// `pub` because it is the one Garmin type-key table: the Garmin API's push
 /// ingest reads Garmin's activity types through it too, so one activity
@@ -601,7 +599,9 @@ pub fn convert_sport_type(s: &SciotteSportType) -> SportType {
         SciotteSportType::Golf => SportType::Golf,
         SciotteSportType::Skateboarding => SportType::Skateboarding,
         SciotteSportType::InlineSkating => SportType::InlineSkating,
-        SciotteSportType::Other(s) => SportType::Other(s.clone()),
+        SciotteSportType::Other(s) => {
+            resolve_sport_type(s).unwrap_or_else(|| SportType::Other(s.clone()))
+        }
     }
 }
 

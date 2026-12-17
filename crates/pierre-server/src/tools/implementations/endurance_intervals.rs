@@ -171,7 +171,11 @@ impl McpTool<dyn ToolRuntime> for ExportIntervalsTool {
                 // external caller (carnet#769).
                 .filter(ai_scope::admit_profile);
             let ftp_watts = physiology.as_ref().and_then(|p| p.ftp_watts);
-            let intervals = build_intervals(&activity, ftp_watts);
+            let intervals = build_intervals(
+                &activity,
+                ftp_watts,
+                &context.resources.cageux_config().algorithms,
+            );
             let payload = serde_json::to_value(&intervals)
                 .map_err(|e| AppError::internal(format!("serialize intervals: {e}")))?;
             Ok(ToolResult::ok(payload))

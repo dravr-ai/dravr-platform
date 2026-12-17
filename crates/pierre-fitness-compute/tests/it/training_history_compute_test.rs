@@ -721,3 +721,63 @@ fn a_session_without_training_stress_opens_no_history_day() {
         "bug: a zero-TSS session opened a history day and moved the load"
     );
 }
+
+#[test]
+fn a_days_load_scores_a_ride_on_the_saved_ftp_over_its_providers_tss() {
+    // An hour at a normalized power of 231 W a day. The provider scored each
+    // 49 TSS against its own 330 W; against the athlete's 250 W it is
+    // 0.924² x 100 = 85.4, 85 (carnet#2117).
+    let sessions = |sport: &SportType| -> Vec<Activity> {
+        (0..100)
+            .map(|d| {
+                let start = Timestamp::parse_from_rfc3339("2026-01-01T06:00:00Z").unwrap()
+                    + Elapsed::days(d);
+                ActivityBuilder::new(
+                    format!("session{d}"),
+                    "Session",
+                    sport.clone(),
+                    start,
+                    3_600,
+                    "synthetic",
+                )
+                .normalized_power(231)
+                .ftp(330)
+                .training_stress_score(49.0)
+                .build()
+            })
+            .collect()
+    };
+    let saved = AthleteInputs {
+        ftp_watts: Some(250.0),
+        ..AthleteInputs::default()
+    };
+    for (sport, inputs, tss, what) in [
+        (SportType::Ride, saved, 85.0, "a ride, the FTP saved"),
+        (
+            SportType::Ride,
+            AthleteInputs::default(),
+            49.0,
+            "a ride, no FTP saved",
+        ),
+        (SportType::Run, saved, 49.0, "a run, the bike's FTP saved"),
+    ] {
+        let rows =
+            compute_training_history(&sessions(&sport), inputs, day(72), day(99), &algos(), None)
+                .expect("training-load series");
+        assert_eq!(rows.len(), 28, "{what}");
+        for row in &rows {
+            // A constant load reads itself in CTL and ATL.
+            for (figure, value) in [
+                ("daily_load", row.daily_load),
+                ("ctl", row.ctl),
+                ("atl", row.atl),
+            ] {
+                assert!(
+                    (value - tss).abs() < 1e-6,
+                    "bug: {what}: {figure} on {} is {value}, not {tss}",
+                    row.date
+                );
+            }
+        }
+    }
+}

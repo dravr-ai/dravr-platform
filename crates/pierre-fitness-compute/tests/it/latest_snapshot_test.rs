@@ -7,6 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use dravr_cageux::config::intelligence::AlgorithmConfig;
 use dravr_cageux::models::activity::{Activity, ActivityBuilder, TimeSeriesData};
 use dravr_cageux::models::sport::SportType;
 use dravr_cageux::zones::HrZones;
@@ -48,7 +49,7 @@ fn synthetic_activity(spec: SyntheticActivity<'_>) -> Activity {
     let mut builder = ActivityBuilder::new(
         spec.id.to_owned(),
         format!("Test {}", spec.id),
-        SportType::Run,
+        SportType::Ride,
         Timestamp::now() - Elapsed::days(spec.days_ago),
         spec.duration_seconds,
         "synthetic".to_owned(),
@@ -126,7 +127,7 @@ fn flat_hr_stream(seconds: usize, bpm: u32) -> TimeSeriesData {
 
 #[test]
 fn empty_input_yields_empty_snapshot_with_clamped_window() {
-    let snap = build_latest_snapshot(&[], 9999, None, no_zones());
+    let snap = build_latest_snapshot(&[], 9999, None, &AlgorithmConfig::default(), no_zones());
     assert_eq!(snap.activity_count, 0);
     assert_eq!(snap.activities.len(), 0);
     assert!(snap.avg_intensity_factor.is_none());
@@ -138,7 +139,13 @@ fn empty_input_yields_empty_snapshot_with_clamped_window() {
 #[test]
 fn intensity_factor_uses_normalized_power_over_ftp() {
     let activity = typical_run("a1", 1, Some(200));
-    let snap = build_latest_snapshot(&[activity], 7, Some(250), no_zones());
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        Some(250),
+        &AlgorithmConfig::default(),
+        no_zones(),
+    );
     assert_eq!(snap.activity_count, 1);
     let metrics = snap.activities[0].metrics;
     let intensity = metrics.intensity_factor.expect("intensity factor present");
@@ -160,7 +167,13 @@ fn variability_index_is_normalized_over_average_power() {
         normalized_power: Some(200),
         streams: None,
     });
-    let snap = build_latest_snapshot(&[activity], 7, None, no_zones());
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        None,
+        &AlgorithmConfig::default(),
+        no_zones(),
+    );
     let vi = snap.activities[0]
         .metrics
         .variability_index
@@ -174,7 +187,13 @@ fn variability_index_is_normalized_over_average_power() {
 #[test]
 fn efficiency_factor_uses_avg_hr() {
     let activity = typical_run("ef-1", 1, Some(200));
-    let snap = build_latest_snapshot(&[activity], 7, None, no_zones());
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        None,
+        &AlgorithmConfig::default(),
+        no_zones(),
+    );
     let ef = snap.activities[0]
         .metrics
         .efficiency_factor
@@ -188,7 +207,13 @@ fn efficiency_factor_uses_avg_hr() {
 #[test]
 fn missing_ftp_skips_intensity_factor_and_does_not_substitute() {
     let activity = typical_run("no-ftp", 1, Some(200));
-    let snap = build_latest_snapshot(&[activity], 7, None, no_zones());
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        None,
+        &AlgorithmConfig::default(),
+        no_zones(),
+    );
     assert!(
         snap.activities[0].metrics.intensity_factor.is_none(),
         "no FTP must not produce a virtual IF"
@@ -208,7 +233,13 @@ fn missing_power_stream_skips_normalized_power_metrics() {
         normalized_power: None,
         streams: None,
     });
-    let snap = build_latest_snapshot(&[activity], 7, Some(250), no_zones());
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        Some(250),
+        &AlgorithmConfig::default(),
+        no_zones(),
+    );
     let metrics = snap.activities[0].metrics;
     assert!(metrics.intensity_factor.is_none());
     assert!(metrics.efficiency_factor.is_none());
@@ -229,7 +260,13 @@ fn zone_distribution_buckets_against_user_zones() {
         normalized_power: None,
         streams: Some(flat_hr_stream(300, bpm)),
     });
-    let snap = build_latest_snapshot(&[activity], 7, None, Ok(&zones));
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        None,
+        &AlgorithmConfig::default(),
+        Ok(&zones),
+    );
     let zd = snap.activities[0]
         .zone_distribution
         .expect("zone distribution present");
@@ -271,7 +308,13 @@ fn zone_6_time_is_counted_for_an_athlete_whose_tier_has_one() {
         normalized_power: None,
         streams: Some(flat_hr_stream(60, 205)),
     });
-    let snap = build_latest_snapshot(&[in_zone_6, past_max], 7, None, Ok(&zones));
+    let snap = build_latest_snapshot(
+        &[in_zone_6, past_max],
+        7,
+        None,
+        &AlgorithmConfig::default(),
+        Ok(&zones),
+    );
     let aggregate = snap.aggregated_zone_distribution.expect("aggregate");
     assert_eq!(aggregate.z6_seconds, 120);
     assert_eq!(aggregate.z5_seconds, 0);
@@ -295,7 +338,13 @@ fn without_the_athletes_zones_there_is_no_distribution_and_the_reason_says_why()
         resting_hr: true,
         max_hr: false,
     };
-    let snap = build_latest_snapshot(&[activity], 7, None, Err(&missing));
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        None,
+        &AlgorithmConfig::default(),
+        Err(&missing),
+    );
     assert!(snap.activities[0].zone_distribution.is_none());
     assert!(snap.aggregated_zone_distribution.is_none());
     assert_eq!(
@@ -336,7 +385,13 @@ fn zone_distribution_credits_no_zone_for_a_heart_rate_gap() {
         normalized_power: None,
         streams: Some(with_gaps(flat_hr_stream(300, bpm), 10)),
     });
-    let snap = build_latest_snapshot(&[activity], 7, None, Ok(&zones));
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        None,
+        &AlgorithmConfig::default(),
+        Ok(&zones),
+    );
     let zd = snap.activities[0]
         .zone_distribution
         .expect("zone distribution present");
@@ -365,7 +420,13 @@ fn a_stream_without_a_time_axis_has_no_zone_distribution() {
         normalized_power: None,
         streams: Some(streams),
     });
-    let snap = build_latest_snapshot(&[activity], 7, None, Ok(&zones));
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        None,
+        &AlgorithmConfig::default(),
+        Ok(&zones),
+    );
     assert!(
         snap.activities[0].zone_distribution.is_none(),
         "sample indices must never be credited as seconds of zone time"
@@ -385,7 +446,13 @@ fn a_stream_of_only_gaps_has_no_zone_distribution() {
         normalized_power: None,
         streams: Some(with_gaps(flat_hr_stream(60, 135), 1)),
     });
-    let snap = build_latest_snapshot(&[activity], 7, None, Ok(&zones));
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        None,
+        &AlgorithmConfig::default(),
+        Ok(&zones),
+    );
     assert!(snap.activities[0].zone_distribution.is_none());
 }
 
@@ -404,7 +471,13 @@ fn stream_normalized_power_excludes_power_gaps() {
         normalized_power: None,
         streams: Some(with_gaps(flat_power_stream(1800, 200), 4)),
     });
-    let snap = build_latest_snapshot(&[activity], 7, Some(250), no_zones());
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        Some(250),
+        &AlgorithmConfig::default(),
+        no_zones(),
+    );
     let metrics = snap.activities[0].metrics;
     let intensity = metrics.intensity_factor.expect("intensity factor present");
     assert!((intensity - 0.8).abs() < 1e-9, "IF {intensity}");
@@ -449,7 +522,13 @@ fn decoupling_excludes_heart_rate_gaps() {
         normalized_power: None,
         streams: Some(streams),
     });
-    let snap = build_latest_snapshot(&[activity], 7, None, no_zones());
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        None,
+        &AlgorithmConfig::default(),
+        no_zones(),
+    );
     let decoupling = snap.activities[0]
         .metrics
         .decoupling_pct
@@ -471,7 +550,13 @@ fn normalized_power_falls_back_to_stream_when_field_absent() {
         normalized_power: None,
         streams: Some(stream),
     });
-    let snap = build_latest_snapshot(&[activity], 7, Some(250), no_zones());
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        Some(250),
+        &AlgorithmConfig::default(),
+        no_zones(),
+    );
     let metrics = snap.activities[0].metrics;
     let intensity = metrics.intensity_factor.expect("intensity factor present");
     assert!(
@@ -484,7 +569,13 @@ fn normalized_power_falls_back_to_stream_when_field_absent() {
 fn activities_outside_window_are_excluded() {
     let recent = typical_run("recent", 1, Some(200));
     let stale = typical_run("stale", 30, Some(200));
-    let snap = build_latest_snapshot(&[recent, stale], 7, Some(250), no_zones());
+    let snap = build_latest_snapshot(
+        &[recent, stale],
+        7,
+        Some(250),
+        &AlgorithmConfig::default(),
+        no_zones(),
+    );
     assert_eq!(snap.activity_count, 1);
     assert_eq!(snap.activities[0].activity_id, "recent");
 }
@@ -511,7 +602,13 @@ fn aggregate_means_use_only_contributing_activities() {
         normalized_power: None,
         streams: None,
     });
-    let snap = build_latest_snapshot(&[with_ftp, no_power], 7, Some(250), no_zones());
+    let snap = build_latest_snapshot(
+        &[with_ftp, no_power],
+        7,
+        Some(250),
+        &AlgorithmConfig::default(),
+        no_zones(),
+    );
     assert_eq!(snap.activity_count, 2);
     let avg_if = snap.avg_intensity_factor.expect("at least one contributor");
     assert!((avg_if - 0.88).abs() < 1e-9, "got {avg_if}");
@@ -521,7 +618,13 @@ fn aggregate_means_use_only_contributing_activities() {
 fn ftp_zero_does_not_produce_nan_intensity_factor() {
     // ftp=0 must be rejected, not divide normalized power by zero.
     let activity = typical_run("zero-ftp", 1, Some(200));
-    let snap = build_latest_snapshot(&[activity], 7, Some(0), no_zones());
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        Some(0),
+        &AlgorithmConfig::default(),
+        no_zones(),
+    );
     assert!(snap.activities[0].metrics.intensity_factor.is_none());
     assert!(snap.avg_intensity_factor.is_none());
 }
@@ -538,7 +641,13 @@ fn zero_avg_hr_does_not_produce_nan_efficiency_factor() {
         normalized_power: Some(200),
         streams: None,
     });
-    let snap = build_latest_snapshot(&[activity], 7, None, no_zones());
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        None,
+        &AlgorithmConfig::default(),
+        no_zones(),
+    );
     assert!(snap.activities[0].metrics.efficiency_factor.is_none());
 }
 
@@ -554,7 +663,13 @@ fn zero_avg_power_does_not_produce_nan_variability_index() {
         normalized_power: Some(200),
         streams: None,
     });
-    let snap = build_latest_snapshot(&[activity], 7, None, no_zones());
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        None,
+        &AlgorithmConfig::default(),
+        no_zones(),
+    );
     assert!(snap.activities[0].metrics.variability_index.is_none());
 }
 
@@ -576,7 +691,13 @@ fn nonfinite_distance_does_not_poison_window_total() {
     .average_power(180)
     .normalized_power(200)
     .build();
-    let snap = build_latest_snapshot(&[activity], 7, Some(250), no_zones());
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        Some(250),
+        &AlgorithmConfig::default(),
+        no_zones(),
+    );
     assert!(
         snap.total_distance_meters.is_finite(),
         "NaN distance must be discarded, not propagated into the window total — got {}",
@@ -603,7 +724,13 @@ fn snapshot_window_total_stays_finite_for_degenerate_activity() {
         normalized_power: None,
         streams: None,
     });
-    let snap = build_latest_snapshot(&[activity], 7, Some(250), no_zones());
+    let snap = build_latest_snapshot(
+        &[activity],
+        7,
+        Some(250),
+        &AlgorithmConfig::default(),
+        no_zones(),
+    );
     let row = &snap.activities[0];
     assert!(row.metrics.intensity_factor.is_none());
     assert!(row.metrics.efficiency_factor.is_none());

@@ -150,7 +150,7 @@ impl Desk {
             "Workout",
             session.sport.clone(),
             session.start,
-            u64::try_from(session.moving.num_seconds()).unwrap_or(3_600),
+            u64::try_from(session.lasted.num_seconds()).unwrap_or(3_600),
             &session.provider,
         )
         .build();
@@ -290,8 +290,8 @@ fn asked_of(voice: &RecordingPost, user_id: Uuid) -> Vec<Asked> {
         .collect()
 }
 
-/// A landing of `id` on strava: a workout of `sport` the athlete moved
-/// `minutes` in, started an hour before `now` and found at `now`, in a store
+/// A landing of `id` on strava: a workout of `sport` that lasted
+/// `minutes`, started an hour before `now` and found at `now`, in a store
 /// that already held their data.
 fn landed(id: &str, sport: SportType, minutes: i64, now: Timestamp) -> LandedSession {
     LandedSession {
@@ -299,7 +299,7 @@ fn landed(id: &str, sport: SportType, minutes: i64, now: Timestamp) -> LandedSes
         activity_id: id.to_owned(),
         start: now - Elapsed::hours(1),
         sport,
-        moving: Elapsed::minutes(minutes),
+        lasted: Elapsed::minutes(minutes),
         first_in_store: false,
         found: now,
     }
@@ -610,7 +610,7 @@ async fn a_post_that_read_the_workout_swallows_its_reaction() {
         (found + Elapsed::seconds(5), true),
     ] {
         let (user_id, tenant_id, _) = desk.athlete().await;
-        // Started an hour ago, 45 minutes moving: it ended a quarter of an hour ago.
+        // Started an hour ago and lasted 45 minutes: it ended a quarter of an hour ago.
         let session = LandedSession {
             found,
             ..landed("covered", SportType::Run, 45, now)
@@ -647,9 +647,9 @@ async fn a_post_that_read_the_workout_swallows_its_reaction() {
 async fn a_post_that_could_not_read_the_workout_leaves_its_reaction() {
     let desk = posting_desk().await;
     let now = noon_today();
-    // Each run started an hour ago and was found now; its moving minutes say
-    // when it ended.
-    for (moving, purpose, claimed, why) in [
+    // Each run started an hour ago and was found now; the minutes it lasted
+    // say when it ended.
+    for (lasted, purpose, claimed, why) in [
         // Ended thirteen minutes ago; the check-in ran before the watch synced.
         (
             47,
@@ -690,7 +690,7 @@ async fn a_post_that_could_not_read_the_workout_leaves_its_reaction() {
             .land(
                 user_id,
                 tenant_id,
-                landed("late", SportType::Run, moving, now),
+                landed("late", SportType::Run, lasted, now),
                 now,
             )
             .await;

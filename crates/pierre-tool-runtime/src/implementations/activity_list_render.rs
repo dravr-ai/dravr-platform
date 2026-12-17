@@ -38,6 +38,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::hash::BuildHasher;
 
+use crate::implementations::activity_summary::session_power;
 use dravr_tronc::dates::civil_clock::LOCAL_MINUTE;
 use dravr_tronc::dates::civil_clock::{
     clock_date, format_civil_day, format_local_stamp, local_date, relative_day, relative_day_label,
@@ -219,9 +220,10 @@ pub fn format_activities_as_list<S: BuildHasher>(
         // figures that the tool loop, the pre-loaded window and the athlete
         // all read, so a power figure absent here reaches the coach from no
         // activity read (carnet#2092). A 0 W reading is no power meter.
-        let average_power = activity.average_power().filter(|watts| *watts > 0);
-        let normalized_power = activity.normalized_power().filter(|watts| *watts > 0);
-        match (average_power, normalized_power) {
+        // A session recorded in pieces has no power of its own to show.
+        let (average, normalized) = session_power(activity);
+        let metered = |watts: &u32| *watts > 0;
+        match (average.filter(metered), normalized.filter(metered)) {
             (Some(avg), Some(np)) => {
                 let _ = write!(extras, " - {avg} W avg, NP {np} W");
             }

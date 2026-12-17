@@ -23,14 +23,18 @@
 //! place from (carnet#1679).
 //!
 //! `get_activities` reads every served list's cached rows once
-//! ([`stored_served_rows`]): the same read yields the stored details and each
-//! row's place, rendered by [`served_place`] (carnet#1484, slice 6).
+//! ([`stored_served_rows`]): the same read yields the stored details, each
+//! row's place, rendered by [`served_place`] (carnet#1484, slice 6), and the
+//! training stress each session counts for in the athlete's load
+//! (carnet#2117).
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::slice;
+use std::sync::Arc;
 
 use dravr_arpenteur::track::RouteTrack;
+use dravr_barrage::Stream;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::ai_policy::ProviderTerms;
 use pierre_core::errors::AppResult;
@@ -41,6 +45,7 @@ use pierre_database::repositories::{
     ActivityDetail, CachedActivityRow, CachedRowCursor, CachedRowsQuery,
 };
 use pierre_database::RepositoryRegistry;
+use pierre_fitness_compute::SessionStress;
 use pierre_providers::ai_scope;
 use pierre_providers::backend_resolver::mirror_backend_for;
 use pierre_services::activity_track::{self, RouteRead};
@@ -50,6 +55,10 @@ use pierre_services::training_history_read::history_store_keys;
 use serde_json::{Map, Value};
 use tracing::{debug, warn};
 use uuid::Uuid;
+
+use crate::context::scoped_read_subject;
+use crate::implementations::stored_physiology::stored_athlete_inputs;
+use crate::runtime::ToolRuntime;
 
 /// Minutes a stored detail read that carried no detail-only field answers
 /// the row before the detail is read again.
@@ -380,32 +389,42 @@ pub struct ServedRows {
     pub details: HashMap<(String, String), Activity>,
     /// Each served activity's place, from the row it was served from.
     pub places: HashMap<(String, String), PlaceRef>,
+    /// Each served session's training stress, as the athlete's training load
+    /// counts it; a session the load leaves out has none.
+    pub stress: HashMap<(String, String), SessionStress>,
 }
 
 impl ServedRows {
-    /// Keep each place on the activity a detail read put in its summary's
-    /// stead, position for position.
+    /// Keep each place and each stress on the activity a detail read put in
+    /// its summary's stead, position for position.
     ///
     /// A read of a session's row that its grant answered returns the grant's
     /// activity, named for the grant's provider ([`answered_key`]); the row
-    /// it details, and so its place, is the summary's.
+    /// it details, and so its place and its stress, is the summary's.
     pub fn follow_details(&mut self, summaries: &[Activity], detailed: &[Activity]) {
         for (summary, detail) in summaries.iter().zip(detailed) {
             if summary.provider() == detail.provider() || summary.id() != detail.id() {
                 continue;
             }
-            let listed = (summary.provider().to_owned(), summary.id().to_owned());
+            let listed = row_key(summary);
             if let Some(place) = self.places.get(&listed).cloned() {
-                self.places
-                    .entry((detail.provider().to_owned(), detail.id().to_owned()))
-                    .or_insert(place);
+                self.places.entry(row_key(detail)).or_insert(place);
+            }
+            if let Some(stress) = self.stress.get(&listed).copied() {
+                self.stress.entry(row_key(detail)).or_insert(stress);
             }
         }
     }
 }
 
+/// The key an activity's entry in [`ServedRows`] is under.
+fn row_key(activity: &Activity) -> (String, String) {
+    (activity.provider().to_owned(), activity.id().to_owned())
+}
+
 /// Read the cached rows of `served`, a list `serving` served, in one read:
-/// every copy of each served activity and no other row.
+/// every copy of each served activity and no other row. Each session's
+/// training stress comes with them ([`served_stress`]).
 ///
 /// The read is narrowed to the served ids and to their starts a day either
 /// side, the slack covering copies whose recorded starts differ. It takes
@@ -417,30 +436,26 @@ impl ServedRows {
 /// fails is logged and answers nothing stored: every activity is then read
 /// from its provider and served with no place, as if nothing were stored.
 pub async fn stored_served_rows(
-    repos: &RepositoryRegistry,
+    runtime: &Arc<dyn ToolRuntime>,
     policies: &dyn ProviderTerms,
     tenant_id: TenantId,
     user_id: Uuid,
     serving: &str,
     served: &[Activity],
 ) -> ServedRows {
-    let rows = match served_rows(repos, tenant_id, user_id, served).await {
-        Ok(rows) => rows,
-        Err(e) => {
+    let rows = served_rows(runtime.repos(), tenant_id, user_id, served)
+        .await
+        .unwrap_or_else(|e| {
             warn!(error = %e, "reading the served rows' stored details failed; reading from the provider");
-            return ServedRows::default();
-        }
-    };
+            Vec::new()
+        });
     // Per activity, the row whose place it is served with: the one under the
     // key the list read it from, else the one stored first.
     let mut ranked: HashMap<(String, String), (PlaceRank, PlaceRef)> = HashMap::new();
     let mut detailed = Vec::new();
     for row in rows {
         if let Some(place) = row.place.clone() {
-            let key = (
-                row.activity.provider().to_owned(),
-                row.activity.id().to_owned(),
-            );
+            let key = row_key(&row.activity);
             let rank = PlaceRank {
                 listed: row.provider == listed_key(serving, row.activity.provider()),
                 stored_at: row.stored_at,
@@ -467,12 +482,72 @@ pub async fn stored_served_rows(
         ai_scope::tallied(async { ai_scope::filter_activities(policies, detailed) }).await;
     let details = kept
         .into_iter()
-        .map(|activity| {
-            let key = (activity.provider().to_owned(), activity.id().to_owned());
-            (key, activity)
-        })
+        .map(|activity| (row_key(&activity), activity))
         .collect();
-    ServedRows { details, places }
+    let stress = served_stress(runtime, tenant_id, user_id, served, &details).await;
+    ServedRows {
+        details,
+        places,
+        stress,
+    }
+}
+
+/// What each session of `served` counts for in the athlete's training load,
+/// against the thresholds saved in this tenant ([`stored_athlete_inputs`]).
+///
+/// The load scores the stored copy of a session: its detail filled in when
+/// `details` holds it, and otherwise what the list read brought, which is
+/// what the store keeps. A session recorded in pieces is scored piece by
+/// piece, as the list merged it. Thresholds that cannot be read are logged
+/// and score nothing: no session is scored as if the athlete had saved none.
+///
+/// Nothing is scored for a reader who may not read the thresholds through
+/// this list, since a ride's power over its intensity factor gives the FTP: a
+/// coach reading an athlete, whose activities a group's peer sharing covers
+/// and whose physiology it does not, and an outside client whose grant holds
+/// no training load. The activity analysis and the training load tool serve
+/// the coach that figure under what they declare.
+async fn served_stress(
+    runtime: &Arc<dyn ToolRuntime>,
+    tenant_id: TenantId,
+    user_id: Uuid,
+    served: &[Activity],
+    details: &HashMap<(String, String), Activity>,
+) -> HashMap<(String, String), SessionStress> {
+    let reads_thresholds =
+        scoped_read_subject().is_none() && ai_scope::holds_stream(Stream::TrainingLoad);
+    if served.is_empty() || !reads_thresholds {
+        return HashMap::new();
+    }
+    let tenant = tenant_id.to_string();
+    let inputs = match stored_athlete_inputs(runtime, Some(&tenant), user_id).await {
+        Ok(inputs) => inputs,
+        Err(e) => {
+            warn!(error = %e, "reading the saved thresholds failed; listing the activities without their training stress");
+            return HashMap::new();
+        }
+    };
+    let config = runtime.cageux_config();
+    served
+        .iter()
+        .filter_map(|listed| {
+            let key = row_key(listed);
+            let stored = details
+                .get(&key)
+                .filter(|_| listed.pieces().is_empty())
+                .map(|detail| {
+                    let mut stored = detail.clone();
+                    stored.fill_missing_from(listed);
+                    stored
+                });
+            SessionStress::of(
+                stored.as_ref().unwrap_or(listed),
+                inputs,
+                &config.algorithms,
+            )
+            .map(|stress| (key, stress))
+        })
+        .collect()
 }
 
 /// Which of two rows of one activity gives its place.

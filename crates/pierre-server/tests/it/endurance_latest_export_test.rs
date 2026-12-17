@@ -11,6 +11,7 @@ use crate::common;
 
 use std::sync::Arc;
 
+use dravr_cageux::config::intelligence::AlgorithmConfig;
 use dravr_cageux::zones::HrZones;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::config::profiles::FitnessLevel;
@@ -50,11 +51,11 @@ async fn make_test_db() -> Database {
     db
 }
 
-fn synthetic_run(id: &str, days_ago: i64, np: u32, avg_hr: u32) -> Activity {
+fn synthetic_ride(id: &str, days_ago: i64, np: u32, avg_hr: u32) -> Activity {
     ActivityBuilder::new(
         id.to_owned(),
         format!("synthetic {id}"),
-        SportType::Run,
+        SportType::Ride,
         Timestamp::now() - Elapsed::days(days_ago),
         3600,
         "synthetic".to_owned(),
@@ -104,11 +105,11 @@ fn make_profile(
 #[tokio::test]
 async fn latest_snapshot_returns_endurance_conformant_json() {
     let acts = vec![
-        synthetic_run("a1", 1, 200, 150),
-        synthetic_run("a2", 2, 210, 155),
+        synthetic_ride("a1", 1, 200, 150),
+        synthetic_ride("a2", 2, 210, 155),
     ];
     let zones = athlete_zones();
-    let snap = build_latest_snapshot(&acts, 7, Some(250), Ok(&zones));
+    let snap = build_latest_snapshot(&acts, 7, Some(250), &AlgorithmConfig::default(), Ok(&zones));
     let json = serde_json::to_value(&snap).expect("serialize snapshot");
 
     // Endurance JSON shape — these keys are the contract surface.
@@ -144,7 +145,7 @@ async fn latest_snapshot_returns_endurance_conformant_json() {
 #[tokio::test]
 async fn empty_window_returns_200_with_zero_activities() {
     let zones = athlete_zones();
-    let snap = build_latest_snapshot(&[], 7, Some(250), Ok(&zones));
+    let snap = build_latest_snapshot(&[], 7, Some(250), &AlgorithmConfig::default(), Ok(&zones));
     assert_eq!(snap.activity_count, 0);
     assert!(snap.activities.is_empty());
     assert!(snap.avg_intensity_factor.is_none());
@@ -245,7 +246,7 @@ async fn profile_round_trips_endurance_fields() {
 #[tokio::test]
 async fn snapshot_with_zero_activities_does_not_panic_when_zones_supplied() {
     let zones = HrZones::karvonen_tiered(42.0, 55, 190).unwrap();
-    let snap = build_latest_snapshot(&[], 7, Some(250), Ok(&zones));
+    let snap = build_latest_snapshot(&[], 7, Some(250), &AlgorithmConfig::default(), Ok(&zones));
     assert!(snap.aggregated_zone_distribution.is_none());
 }
 

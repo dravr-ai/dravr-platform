@@ -944,6 +944,7 @@ mod routine_repository_custom_test;
 mod routine_unknown_rows_test;
 mod rs256_integration_test;
 mod rsa_key_persistence_test;
+mod saved_ftp_load_test;
 mod schema_completeness_test;
 mod schema_parity_test;
 mod science_note_reply_test;

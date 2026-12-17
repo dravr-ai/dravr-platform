@@ -41,7 +41,7 @@ export type RoutineSport = 'running' | 'cycling' | 'swimming';
 /** Which activities run an `activity` routine: both null is every one. */
 export interface RoutineEvent {
   sport: RoutineSport | null;
-  /** The shortest activity, in minutes moved, 10 to 600. */
+  /** The shortest activity, 10 to 600 minutes: moving time for a ride or a road run, total time for any other. */
   min_minutes: number | null;
 }
 

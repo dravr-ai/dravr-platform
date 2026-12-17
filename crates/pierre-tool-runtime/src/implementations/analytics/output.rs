@@ -759,26 +759,30 @@ pub struct ActivityPerformanceMetrics {
     pub max_heart_rate: Option<u32>,
     /// Energy in kilocalories, as the provider estimated it.
     pub calories: Option<u32>,
-    /// Mean power in watts; absent without a power meter.
+    /// Mean power in watts; absent without a power meter, and for a session
+    /// recorded in pieces, whose insights give each piece's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub average_power: Option<u32>,
     /// Normalized power in watts: the provider's figure, else computed from
-    /// the power stream; absent without power.
+    /// the power stream; absent without power, and for a session recorded in
+    /// pieces, whose insights give each piece's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normalized_power: Option<f64>,
-    /// The FTP saved on the athlete's profile, which `intensity_factor` and
-    /// `training_stress_score` read the power against, even when the
-    /// provider recorded its own. Absent without power or without a saved
-    /// FTP (`intelligence.ftp_unavailable` says so).
+    /// The FTP saved on the athlete's profile, the bike's, when
+    /// `intensity_factor` and `training_stress_score` read a ride's power
+    /// against it, even when the provider recorded its own. Absent without
+    /// power, without a saved FTP, for another sport
+    /// (`intelligence.ftp_unavailable` says which), and for a ride whose
+    /// average power alone leaves the provider's TSS standing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ftp_watts: Option<u32>,
     /// Normalized power (average power without it) over `ftp_watts`. Without
-    /// a saved FTP, the provider's own when it records one.
+    /// `ftp_watts`, the provider's own when it records one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intensity_factor: Option<f64>,
-    /// Training stress score: the power against `ftp_watts` over the
-    /// session's duration. Without a saved FTP, the provider's own when it
-    /// records one.
+    /// Training stress score: the power against `ftp_watts` over the time
+    /// spent moving. Without `ftp_watts`, the provider's own when it records
+    /// one. A session recorded in pieces has their sum.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub training_stress_score: Option<f64>,
 }
@@ -806,8 +810,9 @@ pub struct ActivityIntelligence {
     /// zones (or the session carried no heart rate).
     pub hr_zones_unavailable: Option<String>,
     /// Why the session's power was not read against a threshold: no FTP is
-    /// saved for the athlete. Null when it was read against their FTP (or
-    /// the session carried no power).
+    /// saved for the athlete, or the sport is not cycling, whose FTP the
+    /// saved one is. Null when it can be read against their FTP (or the
+    /// session carried no power).
     pub ftp_unavailable: Option<String>,
 }
 

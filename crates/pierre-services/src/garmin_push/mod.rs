@@ -72,6 +72,8 @@ mod consent;
 mod health;
 /// Pure conversions from push records to Dravr's models.
 mod mapping;
+/// The power and riding time of an activity, read off its samples.
+mod power;
 /// The shapes of the records Garmin pushes.
 mod wire;
 

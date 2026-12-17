@@ -56,6 +56,28 @@ const SEGMENT_EFFORTS_KEY: &str = "segment_efforts";
 /// overview, which [`detail_json`] never hands the model.
 const ROUTE_OVERVIEW_KEY: &str = "summary_polyline";
 
+/// The serialized [`Activity`] key holding the recordings a session sums,
+/// which [`detail_json`] never hands the model.
+const PIECES_KEY: &str = "pieces";
+
+/// The key of a row's TSS: the provider's on a serialized [`Activity`], the
+/// one training load counts on a listed row.
+pub(crate) const STRESS_SCORE_KEY: &str = "training_stress_score";
+
+/// The key of a row's intensity factor, as [`STRESS_SCORE_KEY`] is of its TSS.
+pub(crate) const INTENSITY_FACTOR_KEY: &str = "intensity_factor";
+
+/// What a provider scored a session with: its figures and the FTP behind them.
+const PROVIDER_STRESS_KEYS: [&str; 3] = [STRESS_SCORE_KEY, INTENSITY_FACTOR_KEY, "ftp"];
+
+/// The power figures of a serialized [`Activity`].
+const POWER_KEYS: [&str; 4] = [
+    "average_power",
+    "max_power",
+    "normalized_power",
+    "power_zones",
+];
+
 /// The serialized [`Activity`] key holding its per-sample streams.
 const STREAMS_KEY: &str = "time_series_data";
 
@@ -143,7 +165,8 @@ pub struct ActivitySummary {
     /// Average cadence (rpm for cycling, spm for running).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub average_cadence: Option<u32>,
-    /// Average power output in watts (cycling / rowing / running power meters).
+    /// Average power output in watts (cycling / rowing / running power
+    /// meters). `None` for a session recorded in pieces ([`session_power`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub average_power: Option<u32>,
     /// Normalized Power in watts, as the provider computed it over the ride's
@@ -172,11 +195,6 @@ pub struct ActivitySummary {
     /// the recovery record, not the activity).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f32>,
-    /// Endurance Intensity Factor — `normalized_power / ftp` (Coggan).
-    /// Populated by the Endurance latest-snapshot pipeline; `None` for
-    /// activities without a power stream or for users without an FTP.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub intensity_factor: Option<f64>,
     /// Endurance Efficiency Factor — `normalized_power / average_heart_rate`.
     /// `None` when either input is missing.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -230,8 +248,8 @@ impl From<&Activity> for ActivitySummary {
             max_heart_rate: activity.max_heart_rate(),
             calories: activity.calories(),
             average_cadence: activity.average_cadence(),
-            average_power: activity.average_power(),
-            normalized_power: activity.normalized_power(),
+            average_power: session_power(activity).0,
+            normalized_power: session_power(activity).1,
             suffer_score: activity.suffer_score(),
             perceived_exertion: activity.perceived_exertion(),
             feel: activity.feel(),
@@ -239,12 +257,25 @@ impl From<&Activity> for ActivitySummary {
             // Endurance metrics are derived in the latest_snapshot pipeline,
             // not at the per-activity summary boundary. Keep them None here
             // so the JSON shape is stable for non-Section-11 callers.
-            intensity_factor: None,
             efficiency_factor: None,
             variability_index: None,
             decoupling_pct: None,
             zone_distribution: None,
         }
+    }
+}
+
+/// The average and the normalized power `activity` is shown with, in watts.
+///
+/// Neither for a session a device recorded in pieces
+/// ([`Activity::power_is_the_sessions`]): what the row carries is one piece's
+/// power, beside the whole session's distance and duration. Its intensity
+/// factor and TSS are the whole session's.
+pub(crate) fn session_power(activity: &Activity) -> (Option<u32>, Option<u32>) {
+    if activity.power_is_the_sessions() {
+        (activity.average_power(), activity.normalized_power())
+    } else {
+        (None, None)
     }
 }
 
@@ -286,6 +317,16 @@ pub fn summary_json(summaries: &[ActivitySummary]) -> serde_json::Result<Value> 
 /// track, never as the provider sent it. Where the activity took place stays:
 /// its start coordinates, city, region and country.
 ///
+/// So are the recordings a session in pieces sums (`pieces`): each is a whole
+/// activity again, with its own title, note and place, and the row already is
+/// their session. What each piece was is the activity analysis's to say.
+///
+/// So are the TSS, the intensity factor and the FTP the provider recorded:
+/// it scores a session against a threshold of its own, and the athlete's
+/// training load may count another number. The list writes the one the load
+/// counts in their place. A session in pieces carries no power either
+/// ([`session_power`]).
+///
 /// Each row's `provider` names the service the athlete connected
 /// ([`backend_resolver::activity_origin`]): a row a mirror backend read carries the backend's
 /// own stamp, which the athlete never chose and the model must not repeat.
@@ -304,6 +345,15 @@ pub fn detail_json(activities: &[Activity]) -> serde_json::Result<Value> {
             fence_athlete_only(row, ai_scope::withholds_athlete_only_fields());
             neutralize_segment_names(row);
             row.remove(ROUTE_OVERVIEW_KEY);
+            row.remove(PIECES_KEY);
+            for key in PROVIDER_STRESS_KEYS {
+                row.remove(key);
+            }
+            if !activity.power_is_the_sessions() {
+                for key in POWER_KEYS {
+                    row.remove(key);
+                }
+            }
             if let Some(Value::Object(streams)) = row.get_mut(STREAMS_KEY) {
                 streams.remove(GPS_TRACK_KEY);
             }

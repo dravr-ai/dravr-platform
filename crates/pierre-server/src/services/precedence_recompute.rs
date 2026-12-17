@@ -1,4 +1,4 @@
-// ABOUTME: Recomputes every athlete's training-history rollup once after the rule their workouts merge by changed
+// ABOUTME: Recomputes every athlete's training-history rollup once after the rule their workouts merge or score by changed
 // ABOUTME: A worker-ledger pass compares the stored precedence generation with this build's and recomputes when it is older
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -15,21 +15,29 @@
 //! computed before the rule changed keeps the old copy's load until it is
 //! recomputed; a capture only re-warms its default window.
 //!
-//! So the rule carries a generation, [`PRECEDENCE_GENERATION`], bumped by
-//! every change to which copies make one workout, how they rank or what the
-//! session takes from them — the change itself and its
-//! rollback alike. A
-//! pass on [`spawn_periodic`] (once across instances, through the worker
-//! ledger) reads the generation the stored rollups were computed under from
-//! `system_settings`; when it is older than this build's (or none is
-//! stored) it recomputes every stored day of every
-//! athlete holding one (`recompute_stored_history`) and then records this
-//! build's generation, so later passes read one setting and stop. An athlete
-//! whose recompute fails leaves the generation unrecorded, and the next pass
-//! tries every athlete again: a recompute is idempotent. An athlete with
-//! nothing to recompute from (every connection gone and nothing uploaded or
-//! imported, or every connection to reconnect with no workout cached) is
-//! skipped and never holds the generation back.
+//! How a session is scored is dravr-cageux's rule, and which number stands
+//! for its training stress is a precedence of the same kind: a day computed
+//! before it changed keeps the old score.
+//!
+//! So both rules carry one generation, [`PRECEDENCE_GENERATION`], bumped by
+//! every change to which copies make one workout, how they rank, what the
+//! session takes from them or which TSS stands for it — the change itself and
+//! its rollback alike. A pass on [`spawn_periodic`] (once across instances,
+//! through the worker ledger) reads the generation the stored rollups were
+//! computed under from `system_settings`; when it is older than this build's
+//! (or none is stored) it recomputes every stored day of every athlete
+//! holding one (`recompute_stored_history`) and then records this build's
+//! generation, so later passes read one setting and stop. An athlete whose
+//! recompute fails leaves the generation unrecorded, and the next pass tries
+//! every athlete again: a recompute is idempotent. An athlete with nothing to
+//! recompute from (every connection gone and nothing uploaded or imported, or
+//! every connection to reconnect with no workout cached) is skipped and never
+//! holds the generation back.
+//!
+//! A recompute reaches back `MAX_BACKFILL_DAYS`, a year: an older stored day
+//! keeps its score. Like every compute, it clears a day the stored workouts no
+//! longer stand behind, every day of it for an athlete whose live connection
+//! has no workout cached.
 //!
 //! A newer generation stored stands: a rollout runs the old revision beside
 //! the new one, and the old one must not recompute every history back.
@@ -63,7 +71,8 @@ pub const TICK_INTERVAL: Duration = Duration::from_mins(30);
 /// computed under.
 pub const GENERATION_SETTING_KEY: &str = "derived.precedence_generation";
 
-/// The generation of the precedence rule this build merges workouts by.
+/// The generation of the precedence rules this build merges workouts and
+/// scores their training stress by.
 ///
 /// 1: Athlete Data Consolidation S3 — the recording service's own copy of a
 /// workout stands over Strava's unless the athlete edited it on Strava
@@ -82,7 +91,16 @@ pub const GENERATION_SETTING_KEY: &str = "derived.precedence_generation";
 /// 4: a Strava ride cached with the watts Strava estimated without a power
 /// meter reads without them (carnet#2105), so its session no longer takes
 /// the estimate as measured power: a day scored on it is scored again.
-pub const PRECEDENCE_GENERATION: u32 = 4;
+///
+/// 5: which TSS stands for a session (carnet#2117), as its analysis reads it.
+/// A ride's normalized power against the FTP the athlete saved stands over the
+/// TSS its provider recorded. A ride, and a run on the road, a track or a
+/// treadmill, is scored over the time spent moving, whatever rule scores it
+/// but the athlete's own rating; any other session over its total time. A
+/// run's power is never read against the bike's FTP. A session recorded in
+/// pieces is the sum of its pieces. A day holding any of these is scored
+/// again.
+pub const PRECEDENCE_GENERATION: u32 = 5;
 
 /// What one pass did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

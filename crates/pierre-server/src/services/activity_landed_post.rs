@@ -37,7 +37,7 @@
 //! 5. No other unprompted post covered the workout already ([`covered`]).
 //! 6. The workout is stored and the athlete's provider terms and AI consents
 //!    let the agent read it; under the default choice, key sessions only, it
-//!    is a key session ([`pierre_services::key_session`]). A skip by the
+//!    is a key session ([`dravr_cageux::key_session`]). A skip by the
 //!    choice is reported as `coach.activity_landed_skipped`.
 //! 7. The gates every unprompted post passes: silence, quiet hours, a
 //!    conversation where it would land, a rest after withheld turns. Any of
@@ -60,6 +60,7 @@
 //! athlete's door first, then the DM they last wrote from while its window is
 //! open, otherwise the app's thread.
 
+use dravr_cageux::key_session::KeyReason;
 use dravr_tronc::dates::civil_clock::resolve_zone;
 use dravr_tronc::dates::civil_clock::LOCAL_MINUTE;
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
@@ -69,7 +70,6 @@ use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ACTIVITY_LANDED_LI
 use pierre_core::errors::AppResult;
 use pierre_core::models::{PostPurpose, UserStatus};
 use pierre_runtime_context::{AdminConfigLookup, ConfigLookupScope};
-use pierre_services::key_session::KeyReason;
 use pierre_services::live_activities::LandedSession;
 use pierre_services::personal_thread::find_personal_thread;
 use pierre_services::units::resolve_user_units;
@@ -473,7 +473,7 @@ pub(crate) async fn covered(
     session: &LandedSession,
     now: Timestamp,
 ) -> AppResult<bool> {
-    let ended = session.start + session.moving;
+    let ended = session.start + session.lasted;
     let since = ended.max(session.found - FOUND_BY_ITS_FETCH);
     let purposes = resources
         .common

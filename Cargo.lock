@@ -1673,8 +1673,8 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
 name = "dravr-arpenteur"
-version = "0.3.0"
-source = "git+https://github.com/dravr-ai/dravr-arpenteur.git?tag=v0.3.0#c92431494c258abd7e79f906cdaea18feb7a435b"
+version = "0.3.1"
+source = "git+https://github.com/dravr-ai/dravr-arpenteur.git?tag=v0.3.1#cd13f9bc5b82e79439ac46120e8b1fc4240bed01"
 dependencies = [
  "dravr-cageux",
  "dravr-tronc",
@@ -1693,8 +1693,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-barrage"
-version = "0.40.0"
-source = "git+https://github.com/dravr-ai/dravr-barrage.git?tag=v0.40.0#d18ab5adc42a80335fb24305365b8fdde57b1246"
+version = "0.40.1"
+source = "git+https://github.com/dravr-ai/dravr-barrage.git?tag=v0.40.1#408f3ccb32faac399c79506c52bd92c4a26ca56c"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1739,8 +1739,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-cageux"
-version = "0.65.0"
-source = "git+https://github.com/dravr-ai/dravr-cageux.git?tag=v0.65.0#5a142e827f92eac52e186b6dfbc6887549c17434"
+version = "0.66.0"
+source = "git+https://github.com/dravr-ai/dravr-cageux.git?tag=v0.66.0#e467bb663ee4d70f7b9f5908528322d146b188f0"
 dependencies = [
  "async-trait",
  "dravr-tronc",
@@ -1783,8 +1783,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-colleur"
-version = "0.5.0"
-source = "git+https://github.com/dravr-ai/dravr-colleur.git?tag=v0.5.0#e97426858f96b58e69e36c55ebfe3f410af37f77"
+version = "0.5.1"
+source = "git+https://github.com/dravr-ai/dravr-colleur.git?tag=v0.5.1#f1f0a20bbb76174106a30668bc02cb87d9f945a8"
 dependencies = [
  "async-trait",
  "dravr-cageux",
@@ -1822,8 +1822,8 @@ source = "git+https://github.com/dravr-ai/dravr-contremaitre.git?rev=dab98f654ea
 
 [[package]]
 name = "dravr-enforme"
-version = "0.26.5"
-source = "git+https://github.com/dravr-ai/dravr-enforme.git?tag=v0.26.5#6a25607abef90e088a426668932f8f396c89037a"
+version = "0.26.6"
+source = "git+https://github.com/dravr-ai/dravr-enforme.git?tag=v0.26.6#ebed97b0f6b4b43bd7a0ae88582d8a428b0a2530"
 dependencies = [
  "async-trait",
  "base64 0.22.1",

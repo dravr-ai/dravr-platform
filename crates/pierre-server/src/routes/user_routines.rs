@@ -196,7 +196,8 @@ impl RoutineSport {
 pub struct RoutineEvent {
     /// The sport; `null` for any.
     pub sport: Option<RoutineSport>,
-    /// The shortest activity, in minutes the athlete moved; `null` for any.
+    /// The shortest activity, in minutes: moving time for a ride or a road
+    /// run, total time for any other; `null` for any.
     pub min_minutes: Option<u32>,
 }
 

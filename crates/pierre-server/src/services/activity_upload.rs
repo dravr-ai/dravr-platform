@@ -138,7 +138,7 @@ pub async fn upload_activity_file(
         FitActivityFile::parse(&decoding).map(|file| {
             let sha = file_sha256(&decoding);
             let base = originals.upload_record_base(&tenant_id, user_id, &sha)?;
-            let sessions = file.activities(|index| upload_activity_id(&base, index), UPLOAD);
+            let sessions = file_sessions(&file, |index| upload_activity_id(&base, index));
             let series = upload_session_series(&file, 0..file.session_count());
             Ok::<_, AppError>((sessions, series, sha, base))
         })
@@ -312,6 +312,20 @@ async fn finish_file_delete(
         .await
 }
 
+/// The activities of `file`'s sessions, each with the moving time its device
+/// wrote (`total_moving_time`), which the file's own activities leave out.
+fn file_sessions(file: &FitActivityFile, id_of: impl Fn(usize) -> String) -> Vec<Activity> {
+    file.session_builders(id_of, "", UPLOAD)
+        .into_iter()
+        .enumerate()
+        .map(|(index, session)| {
+            session
+                .moving_time_seconds_opt(file.session_moving_seconds(index))
+                .build()
+        })
+        .collect()
+}
+
 /// The copy of `session` the athlete already holds in this tenant, if any:
 /// the same session from an earlier upload of the same file `sha` (under its
 /// keyed id, or under the digest id a file uploaded before keyed ids gave
@@ -413,6 +427,33 @@ async fn forget_cached_lists(runtime: &Arc<dyn ToolRuntime>, tenant_id: TenantId
 mod tests {
     use super::*;
     use pierre_core::models::{ActivityBuilder, SportType};
+    use pierre_test_support::fit::FitWorkout;
+
+    #[test]
+    fn an_uploaded_ride_carries_the_moving_time_its_device_wrote() {
+        let start = Timestamp::parse_from_rfc3339("2026-10-01T07:00:00Z").unwrap();
+        let stored = |workout: FitWorkout| {
+            let file = FitActivityFile::parse(&workout.encode()).unwrap();
+            file_sessions(&file, |index| format!("file-{index}"))
+        };
+        let ride = FitWorkout::ride(start, 600);
+        let sessions = stored(ride.with_moving_time(480));
+        assert_eq!(sessions.len(), 1, "one session in the file");
+        assert_eq!(sessions[0].id(), "file-0", "bug: the session's id");
+        assert_eq!(
+            (
+                sessions[0].duration_seconds(),
+                sessions[0].moving_time_seconds()
+            ),
+            (600, Some(480)),
+            "bug: the file's moving time dropped"
+        );
+        assert_eq!(
+            stored(ride)[0].moving_time_seconds(),
+            None,
+            "bug: a moving time no device wrote"
+        );
+    }
 
     fn ride(id: &str, provider: &str, minutes_later: i64, distance: f64) -> Activity {
         let start = Timestamp::parse_from_rfc3339("2026-10-01T07:00:00Z")

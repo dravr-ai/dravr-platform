@@ -243,6 +243,7 @@ fn fit_run(start: Timestamp) -> FitWorkout {
         with_position: true,
         fix_lost: None,
         with_power: false,
+        moving_seconds: None,
     }
 }
 

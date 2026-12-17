@@ -113,7 +113,7 @@ fn landing_of(activity: &Activity) -> LandedSession {
         activity_id: activity.id().to_owned(),
         start: activity.start_date(),
         sport: SportType::Ride,
-        moving: Elapsed::hours(2),
+        lasted: Elapsed::hours(2),
         first_in_store: false,
         found: activity.start_date() + Elapsed::hours(1),
     }

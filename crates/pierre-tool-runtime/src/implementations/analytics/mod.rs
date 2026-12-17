@@ -149,9 +149,9 @@ impl McpTool<dyn ToolRuntime> for AnalyzeTrainingLoadTool {
         let schema = object_schema_with_format(properties, None);
         answers_with::<Formatted<TrainingLoadResult>>(task_capable(tool_definition(
             "analyze_training_load",
-            "Analyze training load from per-activity TSS (the provider's, else estimated from \
-             power vs the FTP saved with set_physiology, heart rate vs the saved threshold heart \
-             rate, or pace or duration). Returns CTL (fitness), ATL (fatigue) and TSB (form), \
+            "Analyze training load from per-activity TSS (a ride's power vs the FTP saved with \
+             set_physiology, else the provider's, else power, heart rate vs the saved threshold \
+             heart rate, pace or duration). Returns CTL (fitness), ATL (fatigue) and TSB (form), \
              form as a percentage of CTL with its band, weekly TSS totals and a taper reading.",
             schema,
             annotations(
@@ -368,7 +368,7 @@ impl McpTool<dyn ToolRuntime> for AnalyzeActivityTool {
         let schema = object_schema_with_format(properties, Some(vec!["activity_id".to_owned()]));
         answers_with::<Formatted<ActivityIntelligenceResult>>(task_capable(tool_definition(
             "analyze_activity",
-            "Analyze a single activity: a short summary with insights and recommendations, plus its metrics (distance, duration, elevation, heart rate, calories; power: NP, and IF and TSS against the saved FTP). An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.",
+            "Analyze a single activity: a short summary with insights and recommendations, plus its metrics (distance, duration, elevation, heart rate, calories; power: NP, and a ride's IF and TSS vs the saved FTP). An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.",
             schema,
             annotations("Analyze activity", Effect::ReadOnly, Reach::AthleteAccount),
         )))
@@ -471,7 +471,7 @@ impl McpTool<dyn ToolRuntime> for GetActivityIntelligenceTool {
         answers_with::<Formatted<ActivityIntelligenceResult>>(task_capable(tool_definition(
             "get_activity_intelligence",
             "Get insights and recommendations for one activity from its distance, elevation, \
-             heart rate, calories and power (NP; IF and TSS against the saved FTP), with its \
+             heart rate, calories and power (NP; a ride's IF and TSS vs the saved FTP), with its \
              metrics. An unknown ID analyzes the most recent activity instead and says so under \
              `auto_selected`. `provider_context`: the provider's zones and best efforts, not \
              Dravr's.",

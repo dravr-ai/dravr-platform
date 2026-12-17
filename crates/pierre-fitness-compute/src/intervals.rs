@@ -19,10 +19,13 @@
 //! covering the whole activity so agents can still compare apples to
 //! apples against multi-lap sessions.
 
+use dravr_cageux::config::intelligence::AlgorithmConfig;
 use dravr_cageux::models::activity::{Activity, Lap, TimeSeriesData};
 use dravr_cageux::visitor::{DecouplingDetector, NormalizedPowerCalculator, TimeSeriesExt};
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use serde::{Deserialize, Serialize};
+
+use crate::power_reading::{read_power, PowerReading};
 
 /// One row in `intervals.json` representing a single lap or interval.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -50,7 +53,10 @@ pub struct IntervalRow {
     /// Normalized power (Coggan, 30s rolling EMA^4) over this interval.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub normalized_power: Option<f64>,
-    /// Intensity factor (`NP / FTP`). `None` when FTP missing or no power.
+    /// Intensity factor: a ride's power over the saved FTP. A row covering
+    /// the whole activity carries the provider's own when the saved FTP does
+    /// not read it. `None` otherwise: no power, no FTP saved, or a sport the
+    /// bike's FTP does not read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub intensity_factor: Option<f64>,
     /// Aerobic decoupling percentage over this interval. `None` when fewer
@@ -74,18 +80,24 @@ pub struct IntervalsExport {
 
 /// Build the intervals payload for one activity.
 ///
-/// `ftp_watts` is the user's FTP. When `None`, the per-interval intensity
-/// factor is `None`.
+/// `ftp_watts` is the user's FTP, the bike's, and `algorithms` the server's.
+/// An interval's power is read against it only when the activity's is
+/// ([`read_power`]), so a run's laps never show a factor its analysis does not.
 #[must_use]
-pub fn build_intervals(activity: &Activity, ftp_watts: Option<u32>) -> IntervalsExport {
+pub fn build_intervals(
+    activity: &Activity,
+    ftp_watts: Option<u32>,
+    algorithms: &AlgorithmConfig,
+) -> IntervalsExport {
+    let power = read_power(activity, ftp_watts, algorithms);
     let sport = format!("{:?}", activity.sport_type()).to_ascii_lowercase();
     let activity_id = activity.id().to_owned();
     let base_start = activity.start_date();
     let stream = activity.time_series_data();
 
     let intervals: Vec<IntervalRow> = match activity.laps() {
-        Some(laps) if !laps.is_empty() => rows_from_laps(base_start, laps, stream, ftp_watts),
-        _ => vec![build_row_from_whole_activity(activity, stream, ftp_watts)],
+        Some(laps) if !laps.is_empty() => rows_from_laps(base_start, laps, stream, power.ftp_watts),
+        _ => vec![build_row_from_whole_activity(activity, stream, &power)],
     };
 
     IntervalsExport {
@@ -163,28 +175,20 @@ fn build_row_from_lap(
 fn build_row_from_whole_activity(
     activity: &Activity,
     stream: Option<&TimeSeriesData>,
-    ftp_watts: Option<u32>,
+    power: &PowerReading,
 ) -> IntervalRow {
-    let normalized_power = activity
-        .normalized_power()
-        .map(f64::from)
-        .or_else(|| stream.and_then(np_for_window));
     let decoupling_pct = stream.and_then(decoupling_for_window);
-    let intensity_factor = match (normalized_power, ftp_watts) {
-        (Some(np), Some(ftp)) if ftp > 0 => Some(np / f64::from(ftp)),
-        _ => None,
-    };
     IntervalRow {
         index: 1,
         start_time: activity.start_date(),
         distance_meters: activity.distance_meters().unwrap_or(0.0),
         elapsed_seconds: activity.duration_seconds(),
-        moving_seconds: None,
+        moving_seconds: activity.moving_time_seconds(),
         elevation_gain_meters: activity.elevation_gain(),
         avg_hr: activity.average_heart_rate(),
         avg_power: activity.average_power(),
-        normalized_power,
-        intensity_factor,
+        normalized_power: power.normalized_power,
+        intensity_factor: power.intensity_factor,
         decoupling_pct,
     }
 }

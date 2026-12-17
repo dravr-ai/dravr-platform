@@ -18,11 +18,15 @@
 //! ([`SessionRead::provenance`]).
 //!
 //! The same read says whether the workout is a key session
-//! ([`pierre_services::key_session`]): its usual session from the athlete's
-//! other workouts of the last four weeks, its intensity factor against their
-//! FTP, the duration their plan held for the day, and its aerobic decoupling
-//! when its samples are stored.
+//! ([`dravr_cageux::key_session`]): its usual session from the athlete's
+//! other workouts of the last four weeks, its intensity factor (a ride's
+//! against their saved FTP, ahead of the one its provider recorded), the
+//! duration their plan held for the day, and its aerobic decoupling when its
+//! samples are stored.
 
+use dravr_cageux::key_session::{
+    key_session, session_seconds, usual_session_seconds, KeyReason, SessionContext,
+};
 use dravr_cageux::metrics::MetricsCalculator;
 use dravr_cageux::visitor::{DecouplingDetector, TimeSeriesExt};
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
@@ -31,9 +35,6 @@ use pierre_core::models::{Activity, SportType, UnitSystem};
 use pierre_core::transport::Transport;
 use pierre_providers::ai_scope::{self, Provenance};
 use pierre_providers::deduplication::{merge_duplicates, DedupConfig};
-use pierre_services::key_session::{
-    key_session, session_seconds, usual_session_seconds, KeyReason, SessionContext,
-};
 use pierre_services::live_activities::LandedSession;
 use pierre_services::notification_text;
 use pierre_services::plan_card::{try_load_plan_weeks_between, PlanSpan};
@@ -56,7 +57,8 @@ pub(crate) struct SessionRead {
     pub activity: Activity,
     /// Why it is a key session; `None` when it is not one.
     pub key: Option<KeyReason>,
-    /// Its intensity factor against the athlete's FTP, when both are known.
+    /// Its intensity factor, when known: a ride's power against the athlete's
+    /// saved FTP, ahead of the one its provider recorded.
     pub intensity_factor: Option<f64>,
     /// What the read touched, stamped on the post it feeds.
     pub provenance: Provenance,
@@ -162,8 +164,9 @@ fn is_landed(activity: &Activity, session: &LandedSession) -> bool {
     activity.provider() == session.provider && activity.id() == session.activity_id
 }
 
-/// The workout's intensity factor against the athlete's FTP, when their
-/// profile holds one the agent may read (logged when unreadable).
+/// The workout's intensity factor as dravr-cageux reads it with the FTP of the
+/// athlete's profile; `None` when the agent may read no profile (logged when
+/// unreadable).
 async fn intensity_factor(
     resources: &ServerContext,
     athlete: PostAthlete,
@@ -267,12 +270,23 @@ async fn decoupling(
     detector.decoupling_percentage()
 }
 
+/// The duration the athlete is shown, in seconds: the moving time, else the
+/// elapsed time. It differs from [`session_seconds`] on purpose. The athlete
+/// reads it as their own app shows it, and it matches the pace beside it, which
+/// is over the moving time. Whether the session is long is judged by
+/// cageux's rule, which counts the moving time only for a ride or a road run.
+fn shown_seconds(activity: &Activity) -> f64 {
+    activity
+        .moving_time_seconds()
+        .unwrap_or_else(|| activity.duration_seconds()) as f64
+}
+
 /// The workout in one line for the athlete, in `locale` and `units`: sport,
 /// duration, distance, pace for a run or power for a ride, heart rate.
 pub(crate) fn worded_line(activity: &Activity, locale: &str, units: UnitSystem) -> String {
     let mut parts = vec![
         localized_sport_name(activity.sport_type(), locale),
-        duration_text(session_seconds(activity)),
+        duration_text(shown_seconds(activity)),
     ];
     if let Some(metres) = activity.distance_meters().filter(|metres| *metres > 0.0) {
         parts.push(distance_text(metres, units, locale));
@@ -357,7 +371,7 @@ pub(crate) fn facts(read: &SessionRead, locale: &str, units: UnitSystem) -> Stri
         localized_sport_name(activity.sport_type(), locale),
         format!(
             "duration {}",
-            duration_text::clock(session_seconds(activity) as u64)
+            duration_text::clock(shown_seconds(activity) as u64)
         ),
     ];
     if let Some(metres) = activity.distance_meters().filter(|metres| *metres > 0.0) {
@@ -389,7 +403,49 @@ pub(crate) fn facts(read: &SessionRead, locale: &str, units: UnitSystem) -> Stri
 
 #[cfg(test)]
 mod tests {
+    use dravr_cageux::models::ActivityBuilder;
+
     use super::*;
+
+    /// A 2 h hike the watch had moving 50 minutes.
+    fn slow_hike() -> Activity {
+        ActivityBuilder::new(
+            "hike".to_owned(),
+            "Hike".to_owned(),
+            SportType::Hike,
+            Timestamp::now(),
+            2 * 3_600,
+            "garmin".to_owned(),
+        )
+        .moving_time_seconds(50 * 60)
+        .build()
+    }
+
+    #[test]
+    fn a_long_hike_is_key_by_its_total_time_and_shows_its_moving_time() {
+        let hike = slow_hike();
+        assert_eq!(
+            key_session(&hike, &SessionContext::default()),
+            Some(KeyReason::Long),
+            "bug: a 2 h hike with a short moving time was not announced as a key session"
+        );
+        let line = worded_line(&hike, "en", UnitSystem::Metric);
+        assert!(
+            line.contains("50 min") && !line.contains("2 h"),
+            "bug: the athlete must be shown the moving time their app shows, got {line}"
+        );
+        let read = SessionRead {
+            activity: hike,
+            key: Some(KeyReason::Long),
+            intensity_factor: None,
+            provenance: Provenance::default(),
+        };
+        let told = facts(&read, "en", UnitSystem::Metric);
+        assert!(
+            told.contains("duration 0:50:00") && told.contains("key session: long"),
+            "bug: the model must be told the moving time the athlete reads, got {told}"
+        );
+    }
 
     #[test]
     fn durations_read_in_minutes_then_hours() {

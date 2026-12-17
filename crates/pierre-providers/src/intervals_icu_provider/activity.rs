@@ -323,6 +323,11 @@ mod tests {
             ("Ride", SportType::Ride),
             ("VirtualRide", SportType::VirtualRide),
             ("EBikeRide", SportType::EbikeRide),
+            ("EMountainBikeRide", SportType::EbikeRide),
+            ("TrackRide", SportType::Ride),
+            ("Cyclocross", SportType::GravelRide),
+            ("Handcycle", SportType::Ride),
+            ("Velomobile", SportType::Ride),
             ("TrailRun", SportType::TrailRunning),
             ("VirtualRun", SportType::VirtualRun),
             ("Hike", SportType::Hike),
@@ -344,12 +349,12 @@ mod tests {
         assert_eq!(
             (
                 recorded_as(Some("cycling")),
-                recorded_as(Some("Velomobile")),
+                recorded_as(Some("Badminton")),
                 recorded_as(None),
             ),
             (
                 SportType::Ride,
-                SportType::Other("Velomobile".to_owned()),
+                SportType::Other("Badminton".to_owned()),
                 SportType::Workout,
             ),
             "bug: an aliased label, an unknown one or no type read as the wrong sport"

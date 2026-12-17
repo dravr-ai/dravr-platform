@@ -26,14 +26,15 @@
 //! push of them has landed: a batch retried after a newer one leaves the
 //! newer values standing.
 //!
-//! The activity's power is derived from its samples (`with_power`), so the
-//! row carries it whichever push brings them: the details' samples, a long
-//! activity's file, or — for a summary that arrives without either, as a
-//! re-send after them does — the samples already stored. Samples that land
-//! after a newer summary (a retried details batch, a file) amend the standing
-//! row in place (`LiveActivityStore::amend`) rather than going through the receipt
-//! guard that would refuse them, so a ride never keeps its samples and loses
-//! its power.
+//! The activity's power and moving time are derived from its samples
+//! (`with_sample_figures`), so the row carries them whichever push brings
+//! them: the details' samples, a long activity's file, or — for a summary
+//! that arrives without either, as a re-send after them does — the samples
+//! already stored. Samples that land after a newer summary (a retried details
+//! batch, a file) amend the standing row in place
+//! (`LiveActivityStore::amend`) rather than going through the receipt guard
+//! that would refuse them, so a ride never keeps its samples and loses its
+//! power.
 
 use pierre_core::constants::oauth_providers::GARMIN;
 use pierre_core::errors::AppResult;
@@ -47,8 +48,9 @@ use serde_json::Value;
 use tracing::{debug, info, warn};
 
 use super::mapping::{
-    activity_from_summary, laps_from_details, streams_from_samples, with_power, DETAILS_MAX_SECONDS,
+    activity_from_summary, laps_from_details, streams_from_samples, DETAILS_MAX_SECONDS,
 };
+use super::power::with_sample_figures;
 use super::wire::{ActivityDetailsRecord, ActivityFileRecord, ActivitySummary};
 use super::{records_as, ActivityFile, BatchOutcome, OwnerBatch, Retry};
 
@@ -141,8 +143,8 @@ async fn stored_streams(
         .await
 }
 
-/// `activities`: each summary upserts its cached row, with the power of the
-/// samples already stored for it.
+/// `activities`: each summary upserts its cached row, with the power and the
+/// moving time of the samples already stored for it.
 pub(super) async fn write_summaries(
     batch: &OwnerBatch<'_>,
     records: Vec<Value>,
@@ -153,7 +155,7 @@ pub(super) async fn write_summaries(
         match activity_from_summary(None, summary) {
             Ok(activity) => {
                 let activity = match stored_streams(batch, activity.id()).await? {
-                    Some(streams) => with_power(activity, &streams)?,
+                    Some(streams) => with_sample_figures(activity, &streams)?,
                     None => activity,
                 };
                 if upsert(batch, &activity, &mut outcome).await? {
@@ -198,16 +200,16 @@ pub(super) async fn write_details(
         let duration = i64::try_from(activity.duration_seconds()).unwrap_or(i64::MAX);
         let streams = streams_from_samples(start, &record.samples);
         let activity = match &streams {
-            Some(streams) => with_power(activity, streams)?,
+            Some(streams) => with_sample_figures(activity, streams)?,
             None => activity,
         };
         // A later summary of the activity may already stand; the laps and
         // samples below are still this push's, and the samples keep their own
-        // receipt order, so the standing summary takes their power in place.
+        // receipt order, so the standing summary takes their figures in place.
         // The record counts as stored for what it brought.
         if !upsert(batch, &activity, &mut outcome).await? {
             if let Some(streams) = &streams {
-                amend_power(batch, activity.id(), streams).await?;
+                amend_from_samples(batch, activity.id(), streams).await?;
             }
         }
         if let Some(laps) = laps_from_details(start, duration, &record.laps, &record.samples) {
@@ -432,16 +434,16 @@ async fn store_file(batch: &OwnerBatch<'_>, activity_id: &str, bytes: Vec<u8>) -
         store_laps(batch, activity_id, laps).await?;
     }
     // Its summary came first (a file waits for it) and carried no power.
-    amend_power(batch, activity_id, &streams).await?;
+    amend_from_samples(batch, activity_id, &streams).await?;
     // All landed: the kept copy has served its purpose.
     drop_kept().await
 }
 
 /// Give the owner's standing activity `activity_id`, its store record and its
-/// cached row alike, the power of `streams`, leaving its receipt as it is:
-/// its own push carried no samples (a summary never does), so the power is
-/// the samples' to add whenever they land.
-async fn amend_power(
+/// cached row alike, the power and the moving time of `streams`, leaving its
+/// receipt as it is: its own push carried no samples (a summary never does),
+/// so those are the samples' to add whenever they land.
+async fn amend_from_samples(
     batch: &OwnerBatch<'_>,
     activity_id: &str,
     streams: &TimeSeriesData,
@@ -459,7 +461,7 @@ async fn amend_power(
     else {
         return Ok(());
     };
-    let amended = with_power(activity, streams)?;
+    let amended = with_sample_figures(activity, streams)?;
     batch
         .live
         .amend(batch.owner.user_id, batch.owner.tenant_id, GARMIN, &amended)

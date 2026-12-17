@@ -7,16 +7,21 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use dravr_cageux::config::intelligence::AlgorithmConfig;
 use dravr_cageux::models::activity::{Activity, ActivityBuilder, Lap, TimeSeriesData};
 use dravr_cageux::models::sport::SportType;
 use dravr_tronc::dates::Timestamp;
+use pierre_core::models::zones::HrZonesUnavailable;
 use pierre_fitness_compute::intervals::build_intervals;
+use pierre_fitness_compute::latest_snapshot::build_latest_snapshot;
+use pierre_fitness_compute::read_power;
+use std::slice;
 
 fn synthetic_activity_with_laps(laps: Vec<Lap>) -> Activity {
     ActivityBuilder::new(
         "act-1".to_owned(),
-        "Test Run".to_owned(),
-        SportType::Run,
+        "Test Ride".to_owned(),
+        SportType::Ride,
         Timestamp::parse_from_rfc3339("2026-04-01T12:00:00Z").unwrap(),
         3600,
         "synthetic".to_owned(),
@@ -53,7 +58,7 @@ fn intervals_returns_one_row_per_lap() {
         lap(3, 1000.0, 340, 175, 260),
     ];
     let activity = synthetic_activity_with_laps(laps);
-    let export = build_intervals(&activity, Some(280));
+    let export = build_intervals(&activity, Some(280), &AlgorithmConfig::default());
     assert_eq!(export.interval_count, 3);
     assert_eq!(export.intervals.len(), 3);
     assert_eq!(export.intervals[0].avg_hr, Some(150));
@@ -64,8 +69,8 @@ fn intervals_returns_one_row_per_lap() {
 fn intervals_synthesises_one_row_when_no_laps() {
     let activity = ActivityBuilder::new(
         "lone".to_owned(),
-        "No Laps Run".to_owned(),
-        SportType::Run,
+        "No Laps Ride".to_owned(),
+        SportType::Ride,
         Timestamp::parse_from_rfc3339("2026-04-01T12:00:00Z").unwrap(),
         3600,
         "synthetic".to_owned(),
@@ -75,7 +80,7 @@ fn intervals_synthesises_one_row_when_no_laps() {
     .average_power(210)
     .normalized_power(220)
     .build();
-    let export = build_intervals(&activity, Some(250));
+    let export = build_intervals(&activity, Some(250), &AlgorithmConfig::default());
     assert_eq!(export.interval_count, 1);
     let row = &export.intervals[0];
     assert_eq!(row.index, 1);
@@ -131,7 +136,7 @@ fn activity_with_stream(laps: Vec<Lap>, stream: TimeSeriesData) -> Activity {
     ActivityBuilder::new(
         "act-laps".to_owned(),
         "Interval Session".to_owned(),
-        SportType::Run,
+        SportType::Ride,
         Timestamp::parse_from_rfc3339("2026-04-01T12:00:00Z").unwrap(),
         180,
         "synthetic".to_owned(),
@@ -150,7 +155,7 @@ fn intervals_compute_stream_metrics_over_each_lap_window() {
         lap(3, 300.0, 60, 170, 300),
     ];
     let activity = activity_with_stream(laps, three_lap_stream());
-    let export = build_intervals(&activity, Some(250));
+    let export = build_intervals(&activity, Some(250), &AlgorithmConfig::default());
     assert_eq!(export.intervals.len(), 3);
 
     let np = |index: usize| export.intervals[index].normalized_power.unwrap();
@@ -218,7 +223,7 @@ fn intervals_leave_stream_metrics_absent_for_a_lap_with_no_samples() {
     };
     let laps = vec![lap(1, 300.0, 60, 140, 100), lap(2, 300.0, 60, 150, 180)];
     let activity = activity_with_stream(laps, stream);
-    let export = build_intervals(&activity, Some(250));
+    let export = build_intervals(&activity, Some(250), &AlgorithmConfig::default());
 
     let rows = &export.intervals;
     assert!((rows[0].normalized_power.unwrap() - 100.0).abs() < 1e-6);
@@ -237,6 +242,102 @@ fn intervals_leave_stream_metrics_absent_for_a_lap_with_no_samples() {
 #[test]
 fn intervals_intensity_factor_none_when_ftp_missing() {
     let activity = synthetic_activity_with_laps(vec![lap(1, 1000.0, 360, 150, 200)]);
-    let export = build_intervals(&activity, None);
+    let export = build_intervals(&activity, None, &AlgorithmConfig::default());
     assert!(export.intervals[0].intensity_factor.is_none());
+}
+
+/// Four minutes of `sport` at 260 W in two laps, with what its provider
+/// recorded of its intensity.
+fn powered_laps(sport: SportType, recorded: Option<f32>) -> Activity {
+    let lap = |index| Lap {
+        id: None,
+        index,
+        distance_meters: 400.0,
+        elapsed_time_seconds: 120,
+        moving_time_seconds: Some(120),
+        elevation_gain_meters: None,
+        average_speed_mps: None,
+        max_speed_mps: None,
+        average_heart_rate: None,
+        max_heart_rate: None,
+        average_cadence: None,
+        average_power: Some(260),
+    };
+    ActivityBuilder::new("p", "Session", sport, Timestamp::now(), 240, "garmin")
+        .normalized_power(260)
+        .intensity_factor_opt(recorded)
+        .training_stress_score_opt(recorded.map(|_| 5.0))
+        .laps(vec![lap(1), lap(2)])
+        .time_series_data(TimeSeriesData {
+            timestamps: (0..240).collect(),
+            heart_rate: None,
+            power: Some(vec![Some(260); 240]),
+            cadence: None,
+            speed: None,
+            altitude: None,
+            temperature: None,
+            gps_coordinates: None,
+            distance: None,
+            grade_smooth: None,
+            moving: None,
+        })
+        .build()
+}
+
+#[test]
+fn a_session_shows_one_intensity_factor_in_its_snapshot_its_laps_and_its_analysis() {
+    let algorithms = AlgorithmConfig::default();
+    let no_zones = HrZonesUnavailable::NoProfile;
+    for (what, activity, session, laps) in [
+        (
+            "a ride on the saved 250 W",
+            powered_laps(SportType::Ride, Some(0.80)),
+            Some(1.04),
+            Some(1.04),
+        ),
+        (
+            "a run its provider scored",
+            powered_laps(SportType::Run, Some(0.80)),
+            Some(0.80),
+            None,
+        ),
+        (
+            "a run nothing scored",
+            powered_laps(SportType::Run, None),
+            None,
+            None,
+        ),
+    ] {
+        let same = |read: Option<f64>, expected: Option<f64>| match (read, expected) {
+            (Some(read), Some(expected)) => (read - expected).abs() < 1e-6,
+            (read, expected) => read == expected,
+        };
+        let analysed = read_power(&activity, Some(250), &algorithms).intensity_factor;
+        assert!(
+            same(analysed, session),
+            "{what}: the analysis: {analysed:?}"
+        );
+        let snapshot = build_latest_snapshot(
+            slice::from_ref(&activity),
+            7,
+            Some(250),
+            &algorithms,
+            Err(&no_zones),
+        );
+        let in_snapshot = snapshot.activities[0].metrics.intensity_factor;
+        assert!(
+            same(in_snapshot, session),
+            "{what}: the snapshot: {in_snapshot:?}"
+        );
+        let export = build_intervals(&activity, Some(250), &algorithms);
+        assert_eq!(export.intervals.len(), 2, "{what}");
+        for row in &export.intervals {
+            assert!(
+                same(row.intensity_factor, laps),
+                "{what}: lap {}: {:?}",
+                row.index,
+                row.intensity_factor
+            );
+        }
+    }
 }

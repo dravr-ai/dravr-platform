@@ -20,8 +20,8 @@
 //! uses: it recuts the zones from the new anchors and recomputes the stored
 //! training history only when the numbers load is scored against moved. That
 //! per-athlete comparison is the recompute a promotion owes; the precedence
-//! generation (`PRECEDENCE_GENERATION`) versions the merge rule for every
-//! athlete at once, and no rule changes here.
+//! generation (`PRECEDENCE_GENERATION`) versions the merge and scoring rules
+//! for every athlete at once, and no rule changes here.
 
 use std::sync::Arc;
 

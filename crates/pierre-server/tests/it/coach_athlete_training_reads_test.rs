@@ -21,16 +21,24 @@
 //! The suite reuses Phase 1's fixture: twelve uploaded runs of the athlete's,
 //! one of the coach's, the coached group and the coach's thread.
 
+use std::slice;
 use std::time::Duration as StdDuration;
 
-use dravr_tronc::dates::{Elapsed, Timestamp};
+use dravr_barrage::Preset;
+use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
+use pierre_auth::oauth2_server::authorization_details::{
+    parse_authorization_details, preset_defaults, resolve, ResolvedDetails,
+};
+use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
 use pierre_cache::{CacheKey, CacheResource};
 use pierre_core::models::{
-    Athlete, CarriedRead, ConnectionType, DataSource, DeviceType, SportType, TimeSeriesData,
-    UserOAuthToken, UserPhysiologicalProfile,
+    ActivityBuilder, Athlete, CarriedRead, ConnectionType, DataSource, DeviceType, SportType,
+    TimeSeriesData, UserOAuthToken, UserPhysiologicalProfile,
 };
 use pierre_database::repositories::{ActivityStreamsWrite, StreamOrigin};
+use pierre_mcp_server::tools::runtime_adapter::into_runtime;
 use pierre_providers::ai_scope::{self, Provenance};
+use pierre_tool_runtime::activity_detail_store::stored_served_rows;
 use pierre_tool_runtime::protocols::ProtocolError;
 use pierre_tool_runtime::read_subject::DataClass;
 use secrecy::SecretString;
@@ -617,6 +625,120 @@ async fn a_coachs_window_read_carries_no_reconnect_offer_for_the_athletes_dead_c
             && thread["reconnect_required"]["provider_slug"].is_null(),
         "bug: a coach's read keeps the note and drops the mint's backend: {thread}"
     );
+}
+
+/// The ceiling of an outside client's grant of `details`.
+fn grant(details: &ResolvedDetails) -> GrantCeiling {
+    let frozen = details.freeze(Timestamp::now(), &Zone::utc()).unwrap().0;
+    GrantCeiling::of_details("tenant", "grant", &frozen, &Zone::utc()).unwrap()
+}
+
+/// A ride's power over its intensity factor is the athlete's saved FTP
+/// (carnet#2117). So the list carries the TSS and the factor the load counts
+/// to the athlete, and to an outside client they granted their training load.
+/// A coach, whom a group's peer sharing lets read the athlete's activities and
+/// not their physiology, and a client granted their workouts alone, read
+/// neither, and not the provider's in their place.
+#[tokio::test]
+async fn the_lists_tss_is_read_only_by_who_may_read_the_thresholds_behind_it() {
+    const MCP: &str = "https://mcp.example.test/mcp";
+    let (f, _) = world().await;
+    let ride = ActivityBuilder::new(
+        "athlete-ride-1",
+        "Ride",
+        SportType::Ride,
+        Timestamp::now() - Elapsed::days(1),
+        3_600,
+        UPLOAD,
+    )
+    .normalized_power(231)
+    .ftp(330)
+    .intensity_factor(0.70)
+    .training_stress_score(49.0)
+    .build();
+    f.repos()
+        .activity_cache
+        .upsert_activities(
+            f.athlete.id,
+            &f.athlete.tenant,
+            UPLOAD,
+            slice::from_ref(&ride),
+        )
+        .await
+        .unwrap();
+    let training_coach = preset_defaults(Preset::TrainingCoach, MCP);
+    let outside = f.mcp_executor().with_ceiling(Some(grant(&training_coach)));
+    // 231 W over the saved 248 W, for an hour.
+    let counted = (Some(json!(87.0)), Some(json!(0.931)));
+    for (reader, executor, caller, expected) in [
+        ("the athlete", &f.own_executor(), f.athlete, counted.clone()),
+        ("a client granted the load", &outside, f.athlete, counted),
+        (
+            "the athlete's coach",
+            &f.thread_executor(),
+            f.coach,
+            (None, None),
+        ),
+    ] {
+        let listed = ok(
+            f.call(executor, caller, "get_activities", json!({ "limit": 50 }))
+                .await,
+            "get_activities",
+        );
+        let row = listed["activities"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["id"] == "athlete-ride-1"))
+            .unwrap_or_else(|| panic!("{reader}: the ride is not listed: {listed}"));
+        assert_eq!(
+            (
+                row.get("training_stress_score").cloned(),
+                row.get("intensity_factor").cloned()
+            ),
+            expected,
+            "bug: {reader}: {row}"
+        );
+        assert_eq!(row["normalized_power"], json!(231), "{reader}: {row}");
+    }
+
+    // A one-off question is the grant that can name the workouts and not the
+    // load. Its one use is the dispatcher's to spend, so the list's own read
+    // is made under it here.
+    let runtime = into_runtime(&f.res);
+    for (streams, scored) in [
+        (vec!["workout.summary"], false),
+        (vec!["workout.summary", "training.load.summary"], true),
+    ] {
+        let named: Vec<Value> = streams.iter().map(|name| json!({ "name": name })).collect();
+        let question = json!([
+            {"type": "https://pdpp.dev/data-access", "source": {"id": MCP},
+             "selection_preset": "one_off_question", "streams": named},
+        ]);
+        let question = resolve(
+            &parse_authorization_details(&question.to_string())
+                .unwrap()
+                .data_access
+                .unwrap(),
+            &[MCP],
+        )
+        .unwrap();
+        let served = ai_scope::under_grant(
+            Some(grant(&question)),
+            stored_served_rows(
+                &runtime,
+                runtime.provider_registry().as_ref(),
+                f.athlete.tenant,
+                f.athlete.id,
+                UPLOAD,
+                slice::from_ref(&ride),
+            ),
+        )
+        .await;
+        assert_eq!(
+            !served.stress.is_empty(),
+            scored,
+            "bug: a grant of {streams:?} reads the wrong figures"
+        );
+    }
 }
 
 #[tokio::test]

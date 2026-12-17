@@ -14,7 +14,7 @@
 
 
 /**
- * Analyze a single activity: a short summary with insights and recommendations, plus its metrics (distance, duration, elevation, heart rate, calories; power: NP, and IF and TSS against the saved FTP). An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.
+ * Analyze a single activity: a short summary with insights and recommendations, plus its metrics (distance, duration, elevation, heart rate, calories; power: NP, and a ride's IF and TSS vs the saved FTP). An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.
  */
 export interface AnalyzeActivityParams {
 
@@ -113,7 +113,7 @@ export interface AnalyzeSleepQualityParams {
 
 
 /**
- * Analyze training load from per-activity TSS (the provider's, else estimated from power vs the FTP saved with set_physiology, heart rate vs the saved threshold heart rate, or pace or duration). Returns CTL (fitness), ATL (fatigue) and TSB (form), form as a percentage of CTL with its band, weekly TSS totals and a taper reading.
+ * Analyze training load from per-activity TSS (a ride's power vs the FTP saved with set_physiology, else the provider's, else power, heart rate vs the saved threshold heart rate, pace or duration). Returns CTL (fitness), ATL (fatigue) and TSB (form), form as a percentage of CTL with its band, weekly TSS totals and a taper reading.
  */
 export interface AnalyzeTrainingLoadParams {
 
@@ -579,7 +579,7 @@ export interface GetActivitiesParams {
 
 
 /**
- * Get insights and recommendations for one activity from its distance, elevation, heart rate, calories and power (NP; IF and TSS against the saved FTP), with its metrics. An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.
+ * Get insights and recommendations for one activity from its distance, elevation, heart rate, calories and power (NP; a ride's IF and TSS vs the saved FTP), with its metrics. An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.
  */
 export interface GetActivityIntelligenceParams {
 
@@ -1831,7 +1831,7 @@ export interface SetGoalParams {
 
 
 /**
- * Save the athlete's physiological measurements: FTP, threshold pace, max, resting and threshold heart rate, lactate threshold, VO2 max, VDOT, weight, age, sex, critical power, W′, critical speed and D′, and per-sport anchors. A VDOT comes from a race and is saved with its day, never from a VO2 max. Training load is scored against what is saved here (power against the FTP, heart rate against the threshold heart rate). Fields left out keep their stored values. The result is the profile re-read after the write.
+ * Save the athlete's physiological measurements: FTP, threshold pace, max, resting and threshold heart rate, lactate threshold, VO2 max, VDOT, weight, age, sex, critical power, W′, critical speed and D′, and per-sport anchors. A VDOT comes from a race and is saved with its day, never from a VO2 max. Training load is scored against what is saved here (a ride's power against the FTP, heart rate against its threshold). Fields left out keep their stored values. The result is the profile re-read after the write.
  */
 export interface SetPhysiologyParams {
 

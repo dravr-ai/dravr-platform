@@ -31,6 +31,14 @@ pub use training_history_compute::{
     MAX_BACKFILL_DAYS as TH_MAX_BACKFILL_DAYS,
 };
 
+/// A session's power against the saved FTP, the one reading every surface shares.
+pub mod power_reading;
+pub use power_reading::{read_power, PowerReading};
+
+/// One session's training stress as training load counts it.
+pub mod session_stress;
+pub use session_stress::SessionStress;
+
 /// Endurance Phase 3 intervals.json builder (`export_intervals`).
 pub mod intervals;
 pub use intervals::{build_intervals, IntervalRow, IntervalsExport};

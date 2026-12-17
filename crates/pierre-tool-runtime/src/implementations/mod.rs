@@ -48,13 +48,8 @@
 ))]
 pub(crate) mod handler_bridge;
 
-/// The athlete's saved thresholds (`tools-analytics`, `tools-sleep`,
-/// `tools-groups`).
-#[cfg(any(
-    feature = "tools-sleep",
-    feature = "tools-analytics",
-    feature = "tools-groups"
-))]
+/// The athlete's saved thresholds, which every surface that scores a session
+/// or reads its heart rate against zones takes from here.
 pub mod stored_physiology;
 
 /// Admin-only tools (`tools-admin` feature).
@@ -273,6 +268,10 @@ pub mod activity_summary;
 /// (`tools-data` feature).
 #[cfg(feature = "tools-data")]
 pub mod activity_list_render;
+/// The rows `get_activities` serves, summaries and details alike
+/// (`tools-data` feature).
+#[cfg(feature = "tools-data")]
+mod activity_rows;
 /// Localized sport nouns and self-report words for the activity rows, five-locale tables.
 pub mod sport_labels;
 

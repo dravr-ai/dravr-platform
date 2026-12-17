@@ -91,7 +91,9 @@ pub const fn warmup_days(ctl_window_days: i64) -> i64 {
 /// the same day score each session against the same numbers.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct AthleteInputs {
-    /// Functional Threshold Power (watts) for power-based TSS.
+    /// Functional Threshold Power (watts), the bike's: a ride's normalized
+    /// power against it stands over the TSS the provider recorded, and no
+    /// other sport's power is read against it.
     pub ftp_watts: Option<f64>,
     /// Lactate Threshold Heart Rate (bpm) for heart-rate TSS, read on the
     /// heart-rate reserve with [`Self::resting_hr`].

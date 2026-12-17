@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "analyze_activity",
-      "description": "Analyze a single activity: a short summary with insights and recommendations, plus its metrics (distance, duration, elevation, heart rate, calories; power: NP, and IF and TSS against the saved FTP). An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.",
+      "description": "Analyze a single activity: a short summary with insights and recommendations, plus its metrics (distance, duration, elevation, heart rate, calories; power: NP, and a ride's IF and TSS vs the saved FTP). An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.",
       "inputSchema": {
         "properties": {
           "activity_id": {
@@ -33,7 +33,7 @@
             "description": "The analysis itself — the part a language model may write.\n\n`Deserialize` because it is parsed back OUT of a model's reply: the client\nLLM is asked for this shape, and an answer that does not fit is wrapped\nrather than passed through. Before that, whatever the model emitted became\nthe tool's answer unchecked, which is a contract no schema could state.",
             "properties": {
               "ftp_unavailable": {
-                "description": "Why the session's power was not read against a threshold: no FTP is\nsaved for the athlete. Null when it was read against their FTP (or\nthe session carried no power).",
+                "description": "Why the session's power was not read against a threshold: no FTP is\nsaved for the athlete, or the sport is not cycling, whose FTP the\nsaved one is. Null when it can be read against their FTP (or the\nsession carried no power).",
                 "type": [
                   "string",
                   "null"
@@ -147,7 +147,7 @@
                 ]
               },
               "average_power": {
-                "description": "Mean power in watts; absent without a power meter.",
+                "description": "Mean power in watts; absent without a power meter, and for a session\nrecorded in pieces, whose insights give each piece's.",
                 "format": "uint32",
                 "minimum": 0,
                 "type": [
@@ -189,7 +189,7 @@
                 ]
               },
               "ftp_watts": {
-                "description": "The FTP saved on the athlete's profile, which `intensity_factor` and\n`training_stress_score` read the power against, even when the\nprovider recorded its own. Absent without power or without a saved\nFTP (`intelligence.ftp_unavailable` says so).",
+                "description": "The FTP saved on the athlete's profile, the bike's, when\n`intensity_factor` and `training_stress_score` read a ride's power\nagainst it, even when the provider recorded its own. Absent without\npower, without a saved FTP, for another sport\n(`intelligence.ftp_unavailable` says which), and for a ride whose\naverage power alone leaves the provider's TSS standing.",
                 "format": "uint32",
                 "minimum": 0,
                 "type": [
@@ -198,7 +198,7 @@
                 ]
               },
               "intensity_factor": {
-                "description": "Normalized power (average power without it) over `ftp_watts`. Without\na saved FTP, the provider's own when it records one.",
+                "description": "Normalized power (average power without it) over `ftp_watts`. Without\n`ftp_watts`, the provider's own when it records one.",
                 "format": "double",
                 "type": [
                   "number",
@@ -215,7 +215,7 @@
                 ]
               },
               "normalized_power": {
-                "description": "Normalized power in watts: the provider's figure, else computed from\nthe power stream; absent without power.",
+                "description": "Normalized power in watts: the provider's figure, else computed from\nthe power stream; absent without power, and for a session recorded in\npieces, whose insights give each piece's.",
                 "format": "double",
                 "type": [
                   "number",
@@ -223,7 +223,7 @@
                 ]
               },
               "training_stress_score": {
-                "description": "Training stress score: the power against `ftp_watts` over the\nsession's duration. Without a saved FTP, the provider's own when it\nrecords one.",
+                "description": "Training stress score: the power against `ftp_watts` over the time\nspent moving. Without `ftp_watts`, the provider's own when it records\none. A session recorded in pieces has their sum.",
                 "format": "double",
                 "type": [
                   "number",
@@ -591,7 +591,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:11e964357912e3fd11e3d3017544149ee1e126a3ab43adf695df21d69fb64073"
+          "def_hash": "sha256:8f2de35e9772f109db59f1b0db8166037d2c3f634594afd4df0c440e0d391c29"
         }
       }
     },
@@ -1633,7 +1633,7 @@
     },
     {
       "name": "analyze_training_load",
-      "description": "Analyze training load from per-activity TSS (the provider's, else estimated from power vs the FTP saved with set_physiology, heart rate vs the saved threshold heart rate, or pace or duration). Returns CTL (fitness), ATL (fatigue) and TSB (form), form as a percentage of CTL with its band, weekly TSS totals and a taper reading.",
+      "description": "Analyze training load from per-activity TSS (a ride's power vs the FTP saved with set_physiology, else the provider's, else power, heart rate vs the saved threshold heart rate, pace or duration). Returns CTL (fitness), ATL (fatigue) and TSB (form), form as a percentage of CTL with its band, weekly TSS totals and a taper reading.",
       "inputSchema": {
         "properties": {
           "athlete": {
@@ -2135,7 +2135,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:f7c4a80c797b30b7c3c6922371f4e78c83bd232538fbdc7432668d7b72ecb0b4"
+          "def_hash": "sha256:debf2e6d68ac7e765782a96bbffc54ab22d6e73650cf63297cf2f23f3d72dfc0"
         }
       }
     },
@@ -7220,7 +7220,7 @@
                 "type": "integer"
               },
               "intensity_factor": {
-                "description": "Intensity factor (`NP / FTP`). `None` when FTP missing or no power.",
+                "description": "Intensity factor: a ride's power over the saved FTP. A row covering\nthe whole activity carries the provider's own when the saved FTP does\nnot read it. `None` otherwise: no power, no FTP saved, or a sport the\nbike's FTP does not read.",
                 "format": "double",
                 "type": [
                   "number",
@@ -7367,7 +7367,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:2a26178a98fc9b255881506b38d72712a2a95becdc358156aab059aae83b88a1"
+          "def_hash": "sha256:d61ec53653ba236851d5609e61ae3db9f6499b618c1e65db8b0083b2968586cf"
         }
       }
     },
@@ -7410,7 +7410,7 @@
                 ]
               },
               "intensity_factor": {
-                "description": "Intensity Factor — `normalized_power / ftp` (Coggan).\n`None` when the activity has no power stream or the user has no FTP.",
+                "description": "Intensity Factor: a ride's power over the saved FTP (Coggan), else\nthe provider's own when it recorded one. `None` without either: no\npower, no FTP saved, or a sport the bike's FTP does not read.",
                 "format": "double",
                 "type": [
                   "number",
@@ -7746,7 +7746,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:f3b9fcfdd970d839efc45e27c6afe15fa068ae8213e77a1e6b29e5e73dfba16b"
+          "def_hash": "sha256:442ab491edc68721e988ddc8f6e39e44f44f8cd950513c07a8910eae715ed051"
         }
       }
     },
@@ -10138,7 +10138,7 @@
     },
     {
       "name": "get_activity_intelligence",
-      "description": "Get insights and recommendations for one activity from its distance, elevation, heart rate, calories and power (NP; IF and TSS against the saved FTP), with its metrics. An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.",
+      "description": "Get insights and recommendations for one activity from its distance, elevation, heart rate, calories and power (NP; a ride's IF and TSS vs the saved FTP), with its metrics. An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.",
       "inputSchema": {
         "properties": {
           "activity_id": {
@@ -10169,7 +10169,7 @@
             "description": "The analysis itself — the part a language model may write.\n\n`Deserialize` because it is parsed back OUT of a model's reply: the client\nLLM is asked for this shape, and an answer that does not fit is wrapped\nrather than passed through. Before that, whatever the model emitted became\nthe tool's answer unchecked, which is a contract no schema could state.",
             "properties": {
               "ftp_unavailable": {
-                "description": "Why the session's power was not read against a threshold: no FTP is\nsaved for the athlete. Null when it was read against their FTP (or\nthe session carried no power).",
+                "description": "Why the session's power was not read against a threshold: no FTP is\nsaved for the athlete, or the sport is not cycling, whose FTP the\nsaved one is. Null when it can be read against their FTP (or the\nsession carried no power).",
                 "type": [
                   "string",
                   "null"
@@ -10283,7 +10283,7 @@
                 ]
               },
               "average_power": {
-                "description": "Mean power in watts; absent without a power meter.",
+                "description": "Mean power in watts; absent without a power meter, and for a session\nrecorded in pieces, whose insights give each piece's.",
                 "format": "uint32",
                 "minimum": 0,
                 "type": [
@@ -10325,7 +10325,7 @@
                 ]
               },
               "ftp_watts": {
-                "description": "The FTP saved on the athlete's profile, which `intensity_factor` and\n`training_stress_score` read the power against, even when the\nprovider recorded its own. Absent without power or without a saved\nFTP (`intelligence.ftp_unavailable` says so).",
+                "description": "The FTP saved on the athlete's profile, the bike's, when\n`intensity_factor` and `training_stress_score` read a ride's power\nagainst it, even when the provider recorded its own. Absent without\npower, without a saved FTP, for another sport\n(`intelligence.ftp_unavailable` says which), and for a ride whose\naverage power alone leaves the provider's TSS standing.",
                 "format": "uint32",
                 "minimum": 0,
                 "type": [
@@ -10334,7 +10334,7 @@
                 ]
               },
               "intensity_factor": {
-                "description": "Normalized power (average power without it) over `ftp_watts`. Without\na saved FTP, the provider's own when it records one.",
+                "description": "Normalized power (average power without it) over `ftp_watts`. Without\n`ftp_watts`, the provider's own when it records one.",
                 "format": "double",
                 "type": [
                   "number",
@@ -10351,7 +10351,7 @@
                 ]
               },
               "normalized_power": {
-                "description": "Normalized power in watts: the provider's figure, else computed from\nthe power stream; absent without power.",
+                "description": "Normalized power in watts: the provider's figure, else computed from\nthe power stream; absent without power, and for a session recorded in\npieces, whose insights give each piece's.",
                 "format": "double",
                 "type": [
                   "number",
@@ -10359,7 +10359,7 @@
                 ]
               },
               "training_stress_score": {
-                "description": "Training stress score: the power against `ftp_watts` over the\nsession's duration. Without a saved FTP, the provider's own when it\nrecords one.",
+                "description": "Training stress score: the power against `ftp_watts` over the time\nspent moving. Without `ftp_watts`, the provider's own when it records\none. A session recorded in pieces has their sum.",
                 "format": "double",
                 "type": [
                   "number",
@@ -10727,7 +10727,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:952a6711c80b6fd6f897f3e742f0a4733d44fac8813f3a9fcd295d733464f9ed"
+          "def_hash": "sha256:07dc519976fc76157477a385ff472faad638d60a3726dee9708a9a3bbde8c73b"
         }
       }
     },
@@ -24543,7 +24543,7 @@
                 "type": "array"
               },
               "event_min_minutes": {
-                "description": "The shortest activity that fires it, in minutes moved; absent for any\nand for a scheduled routine.",
+                "description": "The shortest activity that fires it, in minutes: moving time for a\nride or a road run, total time for any other; absent for any and for a\nscheduled routine.",
                 "format": "uint32",
                 "minimum": 0,
                 "type": [
@@ -24770,7 +24770,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:58b95d5fae842df48c1c15e3bac9e0032c9148febb714b484454076727021a03"
+          "def_hash": "sha256:2f04f676aee96ba2df827463cf10e963bb962eb74ec91322dc7f6693e3936f7a"
         }
       }
     },
@@ -34726,7 +34726,7 @@
     },
     {
       "name": "set_physiology",
-      "description": "Save the athlete's physiological measurements: FTP, threshold pace, max, resting and threshold heart rate, lactate threshold, VO2 max, VDOT, weight, age, sex, critical power, W′, critical speed and D′, and per-sport anchors. A VDOT comes from a race and is saved with its day, never from a VO2 max. Training load is scored against what is saved here (power against the FTP, heart rate against the threshold heart rate). Fields left out keep their stored values. The result is the profile re-read after the write.",
+      "description": "Save the athlete's physiological measurements: FTP, threshold pace, max, resting and threshold heart rate, lactate threshold, VO2 max, VDOT, weight, age, sex, critical power, W′, critical speed and D′, and per-sport anchors. A VDOT comes from a race and is saved with its day, never from a VO2 max. Training load is scored against what is saved here (a ride's power against the FTP, heart rate against its threshold). Fields left out keep their stored values. The result is the profile re-read after the write.",
       "inputSchema": {
         "properties": {
           "age": {
@@ -36226,7 +36226,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:402e468e5bd7b5167c20060affa717b365d8d06c5e3a9fc9def31c938a25729e"
+          "def_hash": "sha256:f7e388a7c4e9eae0aa95e8ab5b20861fe10063f2c04f00432efa829953eb97a7"
         }
       }
     },
@@ -36451,7 +36451,7 @@
             "type": "array"
           },
           "event_min_minutes": {
-            "description": "The shortest activity that fires it, in minutes moved; absent for any\nand for a scheduled routine.",
+            "description": "The shortest activity that fires it, in minutes: moving time for a\nride or a road run, total time for any other; absent for any and for a\nscheduled routine.",
             "format": "uint32",
             "minimum": 0,
             "type": [
@@ -36587,7 +36587,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:26fdc9413bd64aa98cc0c2ec1e33e3065a1275f24b2e8d9d67ed007b4811f9c9"
+          "def_hash": "sha256:bd23ff8c524766ab349a306a5bf4afeb773e6e12c667b733418b99d0b12db1f8"
         }
       }
     },

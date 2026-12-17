@@ -65,6 +65,9 @@ pub struct FitWorkout {
     /// Whether its samples carry power, as a power meter records it
     /// ([`power`]).
     pub with_power: bool,
+    /// The moving time its session names (`total_moving_time`), seconds;
+    /// `None` for a device that writes none.
+    pub moving_seconds: Option<u32>,
 }
 
 impl FitWorkout {
@@ -78,6 +81,16 @@ impl FitWorkout {
             with_position: true,
             fix_lost: None,
             with_power: false,
+            moving_seconds: None,
+        }
+    }
+
+    /// The same workout, its session naming `seconds` of moving time.
+    #[must_use]
+    pub const fn with_moving_time(self, seconds: u32) -> Self {
+        Self {
+            moving_seconds: Some(seconds),
+            ..self
         }
     }
 
@@ -351,6 +364,9 @@ fn session(data: &mut Vec<u8>, workout: &FitWorkout) {
         (17, 1, UINT8),
         (26, 2, UINT16),
     ]);
+    if workout.moving_seconds.is_some() {
+        fields.push((59, 4, UINT32));
+    }
     define(data, 3, 18, &fields);
     let (elapsed, distance, avg, max) = totals(workout);
     data.push(3);
@@ -369,6 +385,9 @@ fn session(data: &mut Vec<u8>, workout: &FitWorkout) {
     data.push(avg);
     data.push(max);
     data.extend_from_slice(&1_u16.to_le_bytes());
+    if let Some(moving) = workout.moving_seconds {
+        data.extend_from_slice(&scaled_u32(f64::from(moving), 1000.0).to_le_bytes());
+    }
 }
 
 /// `activity`: one session.

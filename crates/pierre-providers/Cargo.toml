@@ -17,7 +17,7 @@ provider-garmin = ["dep:dravr-cageux"]
 provider-terra = []
 provider-whoop = []
 provider-coros = []
-provider-sciotte = ["dep:dravr-sciotte"]
+provider-sciotte = ["dep:dravr-sciotte", "dep:dravr-cageux"]
 provider-intervals-icu = ["dep:dravr-cageux"]
 provider-wahoo = ["dep:base64", "dep:dravr-cageux"]
 all-providers = [
@@ -62,7 +62,8 @@ ring = "0.17"
 hex = "0.4"
 # Wahoo plan uploads travel as a base64 data URI (`plan[file]`).
 base64 = { version = "0.22", optional = true }
-# Power-zone bounds the Wahoo plan file states as fractions of FTP, and the
+# The sport aliases a provider's activity labels are read through, the
+# power-zone bounds the Wahoo plan file states as fractions of FTP, and the
 # neutral step classes the Wahoo and Garmin calendars share.
 dravr-cageux = { workspace = true, optional = true }
 # The one activity FIT decoder (an athlete's uploaded workout, the samples Wahoo

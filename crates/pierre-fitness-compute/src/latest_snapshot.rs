@@ -22,12 +22,15 @@
 //! as `None`, in line with the Endurance deterministic-output rule
 //! that forbids virtual math.
 
+use dravr_cageux::config::intelligence::AlgorithmConfig;
 use dravr_cageux::models::activity::Activity;
-use dravr_cageux::visitor::{DecouplingDetector, NormalizedPowerCalculator, TimeSeriesExt};
+use dravr_cageux::visitor::{DecouplingDetector, TimeSeriesExt};
 use dravr_cageux::zones::HrZones;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::models::zones::{HrZonesUnavailable, ZoneDistribution};
 use serde::{Deserialize, Serialize};
+
+use crate::power_reading::read_power;
 
 /// Default analysis window when the caller does not supply one.
 pub const DEFAULT_WINDOW_DAYS: u32 = 7;
@@ -42,8 +45,9 @@ pub const MAX_WINDOW_DAYS: u32 = 365;
 /// sensor data emits `None` rather than a synthesised estimate.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ActivitySection11Metrics {
-    /// Intensity Factor — `normalized_power / ftp` (Coggan).
-    /// `None` when the activity has no power stream or the user has no FTP.
+    /// Intensity Factor: a ride's power over the saved FTP (Coggan), else
+    /// the provider's own when it recorded one. `None` without either: no
+    /// power, no FTP saved, or a sport the bike's FTP does not read.
     pub intensity_factor: Option<f64>,
     /// Efficiency Factor — `normalized_power / average_heart_rate`.
     /// `None` when either input is missing.
@@ -140,13 +144,15 @@ pub struct LatestSnapshot {
 /// per-activity zone distribution and the aggregate, and says why in
 /// [`LatestSnapshot::zone_distribution_unavailable`].
 ///
-/// `ftp_watts` is the user's Functional Threshold Power; `None` skips
-/// intensity-factor computation for every activity.
+/// `ftp_watts` is the user's Functional Threshold Power, the bike's, and
+/// `algorithms` the server's: each activity's intensity factor is the one its
+/// analysis shows ([`read_power`]).
 #[must_use]
 pub fn build_latest_snapshot(
     activities: &[Activity],
     window_days: u32,
     ftp_watts: Option<u32>,
+    algorithms: &AlgorithmConfig,
     hr_zones: Result<&HrZones, &HrZonesUnavailable>,
 ) -> LatestSnapshot {
     let window_days = window_days.clamp(1, MAX_WINDOW_DAYS);
@@ -180,7 +186,7 @@ pub fn build_latest_snapshot(
     let mut any_zones = false;
 
     for activity in filtered {
-        let metrics = compute_activity_metrics(activity, ftp_watts);
+        let metrics = compute_activity_metrics(activity, ftp_watts, algorithms);
         let zone_distribution = hr_zones
             .ok()
             .and_then(|zones| compute_zone_distribution(activity, zones));
@@ -280,21 +286,13 @@ fn sum_zone_distributions(a: &ZoneDistribution, b: &ZoneDistribution) -> ZoneDis
 fn compute_activity_metrics(
     activity: &Activity,
     ftp_watts: Option<u32>,
+    algorithms: &AlgorithmConfig,
 ) -> ActivitySection11Metrics {
     let avg_hr = activity.average_heart_rate();
-    let avg_power = activity.average_power();
-
-    let normalized_power = activity
-        .normalized_power()
-        .map(f64::from)
-        .or_else(|| compute_normalized_power(activity))
-        .and_then(finite)
-        .filter(|np| *np > 0.0);
-
-    let intensity_factor = match (normalized_power, ftp_watts) {
-        (Some(np), Some(ftp)) if ftp > 0 => finite(np / f64::from(ftp)),
-        _ => None,
-    };
+    let power = read_power(activity, ftp_watts, algorithms);
+    let avg_power = power.average_power;
+    let normalized_power = power.normalized_power.and_then(finite);
+    let intensity_factor = power.intensity_factor.and_then(finite);
 
     let efficiency_factor = match (normalized_power, avg_hr) {
         (Some(np), Some(hr)) if hr > 0 => finite(np / f64::from(hr)),
@@ -314,13 +312,6 @@ fn compute_activity_metrics(
         variability_index,
         decoupling_pct,
     }
-}
-
-fn compute_normalized_power(activity: &Activity) -> Option<f64> {
-    let stream = activity.time_series_data()?;
-    let mut np_calc = NormalizedPowerCalculator::default();
-    stream.accept(&mut np_calc);
-    np_calc.normalized_power()
 }
 
 fn compute_decoupling(activity: &Activity) -> Option<f64> {

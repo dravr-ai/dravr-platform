@@ -18,6 +18,7 @@
 #![allow(missing_docs)]
 
 use crate::common;
+use dravr_cageux::config::intelligence::AlgorithmConfig;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::models::zones::HrZonesUnavailable;
 use pierre_core::models::{Activity, ActivityBuilder, SportType, TenantId};
@@ -104,6 +105,7 @@ async fn a_garmin_rides_np_populates_if_ef_and_vi() {
         &[activity],
         7,
         Some(250),
+        &AlgorithmConfig::default(),
         Err(&HrZonesUnavailable::NoProfile),
     );
 

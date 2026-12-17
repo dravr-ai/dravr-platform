@@ -22,7 +22,7 @@ fn create_test_activity(
     let mut builder = ActivityBuilder::new(
         format!("test_{}", date.epoch_seconds()),
         "Test Activity",
-        SportType::Run,
+        SportType::Ride,
         date,
         u64::from(duration_seconds),
         "test",

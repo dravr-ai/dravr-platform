@@ -1105,7 +1105,7 @@ impl McpTool<dyn ToolRuntime> for SetPhysiologyTool {
         };
         answers_with::<SetPhysiologyResult>(tool_definition(
             "set_physiology",
-            "Save the athlete's physiological measurements: FTP, threshold pace, max, resting and threshold heart rate, lactate threshold, VO2 max, VDOT, weight, age, sex, critical power, W′, critical speed and D′, and per-sport anchors. A VDOT comes from a race and is saved with its day, never from a VO2 max. Training load is scored against what is saved here (power against the FTP, heart rate against the threshold heart rate). Fields left out keep their stored values. The result is the profile re-read after the write.",
+            "Save the athlete's physiological measurements: FTP, threshold pace, max, resting and threshold heart rate, lactate threshold, VO2 max, VDOT, weight, age, sex, critical power, W′, critical speed and D′, and per-sport anchors. A VDOT comes from a race and is saved with its day, never from a VO2 max. Training load is scored against what is saved here (a ride's power against the FTP, heart rate against its threshold). Fields left out keep their stored values. The result is the profile re-read after the write.",
             schema,
             annotations("Set physiology", Effect::AdditiveWrite, Reach::Internal),
         ))

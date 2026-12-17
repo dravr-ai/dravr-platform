@@ -707,8 +707,8 @@ mod tests {
             "bug: a type the shared vocabulary knows did not read through it"
         );
         assert_eq!(
-            sport_of_type(Some("Velomobile")),
-            SportType::Other("Velomobile".to_owned()),
+            sport_of_type(Some("Badminton")),
+            SportType::Other("Badminton".to_owned()),
             "bug: a type no table knows must stay its own label"
         );
         assert_eq!(

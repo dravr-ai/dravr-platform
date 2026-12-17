@@ -36,6 +36,7 @@ mod provider_401_requires_reauth_test;
 #[cfg(all(feature = "provider-strava", feature = "provider-whoop"))]
 mod provider_base_url_override_test;
 mod request_budget_test;
+mod running_sport_names_test;
 #[cfg(feature = "provider-sciotte")]
 mod sciotte_coros_provider_test;
 #[cfg(feature = "provider-sciotte")]

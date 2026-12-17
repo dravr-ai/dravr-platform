@@ -16,6 +16,7 @@
 use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
+use dravr_cageux::riding_time;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{Activity, SportType, TenantId};
@@ -52,9 +53,10 @@ pub struct LandedSession {
     pub start: Timestamp,
     /// The workout's sport, as its source names it.
     pub sport: SportType,
-    /// How long the athlete moved: the moving time its source reports, or
-    /// the workout's whole duration when it reports none.
-    pub moving: Elapsed,
+    /// How long it counts for, the time it is scored on
+    /// ([`riding_time::riding_seconds`]): the moving time of a ride or a road
+    /// run, the whole time of any other.
+    pub lasted: Elapsed,
     /// The store held nothing before this write: the athlete's first data.
     pub first_in_store: bool,
     /// When the platform learned of the workout: the instant of the write
@@ -65,7 +67,7 @@ pub struct LandedSession {
 /// A [`LandedSession`] as the landing ledger carries it (carnet#1352).
 ///
 /// The landing is recorded before the write returns and run later, so it is
-/// kept as JSON, its start and moving time as epoch and duration milliseconds.
+/// kept as JSON, its start and length as epoch and duration milliseconds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LandingRecord {
     /// The live source key the write was made under.
@@ -76,8 +78,10 @@ pub struct LandingRecord {
     pub start_ms: i64,
     /// The workout's sport, as its source names it.
     pub sport: SportType,
-    /// How long the athlete moved, in milliseconds.
-    pub moving_ms: i64,
+    /// How long it counts for, in milliseconds, under the key every record in
+    /// the ledger carries.
+    #[serde(rename = "moving_ms")]
+    pub lasted_ms: i64,
     /// The store held nothing before the write: the athlete's first data.
     pub first_in_store: bool,
     /// When the write landed it, unix milliseconds. Absent from a record
@@ -93,7 +97,7 @@ impl From<&LandedSession> for LandingRecord {
             activity_id: session.activity_id.clone(),
             start_ms: session.start.epoch_millis(),
             sport: session.sport.clone(),
-            moving_ms: session.moving.num_milliseconds(),
+            lasted_ms: session.lasted.num_milliseconds(),
             first_in_store: session.first_in_store,
             found_ms: Some(session.found.epoch_millis()),
         }
@@ -125,7 +129,7 @@ impl TryFrom<LandingRecord> for LandedSession {
             activity_id: record.activity_id,
             start,
             sport: record.sport,
-            moving: Elapsed::milliseconds(record.moving_ms),
+            lasted: Elapsed::milliseconds(record.lasted_ms),
             first_in_store: record.first_in_store,
             found,
         })
@@ -460,15 +464,13 @@ pub fn landed_session(
             .find(|group| group.fragment_ids.iter().any(|id| id == candidate.id()))
             .is_none_or(|group| !group.fragment_ids.iter().any(|id| member_held(id)))
     })?;
-    let moving_seconds = landed
-        .moving_time_seconds()
-        .unwrap_or_else(|| landed.duration_seconds());
+    let lasted_seconds = riding_time::riding_seconds(landed);
     Some(LandedSession {
         provider: provider.to_owned(),
         activity_id: landed.id().to_owned(),
         start: landed.start_date(),
         sport: landed.sport_type().clone(),
-        moving: Elapsed::seconds(i64::try_from(moving_seconds).unwrap_or(i64::MAX)),
+        lasted: Elapsed::seconds(i64::try_from(lasted_seconds).unwrap_or(i64::MAX)),
         first_in_store: held_before.is_none(),
         found,
     })
@@ -498,11 +500,15 @@ mod tests {
             activity_id: "920002".to_owned(),
             start: Timestamp::from_epoch_millis(1_764_000_123_456).unwrap(),
             sport: SportType::Run,
-            moving: Elapsed::milliseconds(3_725_250),
+            lasted: Elapsed::milliseconds(3_725_250),
             first_in_store: true,
             found: Timestamp::from_epoch_millis(1_764_007_400_000).unwrap(),
         };
         let json = serde_json::to_string(&LandingRecord::from(&session)).unwrap();
+        assert!(
+            json.contains(r#""moving_ms":3725250"#),
+            "bug: the key of a length already in the ledger moved, got {json}"
+        );
         let record: LandingRecord = serde_json::from_str(&json).unwrap();
         assert_eq!(
             LandedSession::try_from(record).unwrap(),
@@ -518,7 +524,7 @@ mod tests {
             activity_id: "1".to_owned(),
             start_ms: i64::MAX,
             sport: SportType::Ride,
-            moving_ms: 0,
+            lasted_ms: 0,
             first_in_store: false,
             found_ms: None,
         };
@@ -679,12 +685,40 @@ mod tests {
                 activity_id: "s2".to_owned(),
                 start: next.start_date(),
                 sport: SportType::Ride,
-                moving: Elapsed::hours(1),
+                lasted: Elapsed::hours(1),
                 first_in_store: false,
                 found: noon(),
             }),
             "bug: a distinct ride after the newest held must land, named with its source"
         );
+    }
+
+    #[test]
+    fn a_landed_session_lasts_the_time_its_sport_is_scored_on() {
+        // carnet#2117: two hours out of which the watch saw 50 minutes moving.
+        for (sport, lasted) in [
+            (SportType::Hike, Elapsed::hours(2)),
+            (SportType::Ride, Elapsed::minutes(50)),
+        ] {
+            let held = ride("g1", "garmin", noon() - Elapsed::hours(24));
+            let next = ActivityBuilder::new("s2", "Out", sport, noon(), 7_200, "strava")
+                .moving_time_seconds(3_000)
+                .build();
+            let landed = land(
+                "strava",
+                &[&next],
+                true,
+                Some(held.start_date()),
+                &[&held, &next],
+            )
+            .unwrap();
+            assert_eq!(
+                landed.lasted,
+                lasted,
+                "bug: a routine about long activities reads the wrong length of a {:?}",
+                next.sport_type()
+            );
+        }
     }
 
     #[test]

@@ -148,7 +148,7 @@ fn test_analytics_tool_schemas() {
 
     assert_eq!(
         analyze_activity.description,
-        "Analyze a single activity: a short summary with insights and recommendations, plus its metrics (distance, duration, elevation, heart rate, calories; power: NP, and IF and TSS against the saved FTP). An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's."
+        "Analyze a single activity: a short summary with insights and recommendations, plus its metrics (distance, duration, elevation, heart rate, calories; power: NP, and a ride's IF and TSS vs the saved FTP). An unknown ID analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's."
     );
 
     // Check required parameters: the activity is required; the provider is not,

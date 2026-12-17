@@ -242,8 +242,9 @@ pub struct RoutineView {
     /// The sport of the activities that fire it; absent for any sport and
     /// for a scheduled routine.
     pub event_sport: Option<SportFamily>,
-    /// The shortest activity that fires it, in minutes moved; absent for any
-    /// and for a scheduled routine.
+    /// The shortest activity that fires it, in minutes: moving time for a
+    /// ride or a road run, total time for any other; absent for any and for a
+    /// scheduled routine.
     pub event_min_minutes: Option<u32>,
     /// What a routine built with Dravr runs, in its owner's words; absent
     /// for a built-in.

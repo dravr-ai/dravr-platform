@@ -37,7 +37,7 @@ use dravr_barrage::Stream;
 use dravr_tronc::dates::{CivilDate, Timestamp};
 use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
 use pierre_core::models::Activity;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tracing::warn;
 
 use super::{flag, UNFILTERED};
@@ -179,19 +179,31 @@ fn placeless(activity: &Activity) -> Option<Activity> {
         .inspect_err(|e| warn!("An activity's route could not be stripped; dropping it: {e}"))
         .ok()?;
     if let Some(fields) = value.as_object_mut() {
-        for field in PLACING_FIELDS {
-            fields.remove(field);
-        }
-        if let Some(series) = fields
-            .get_mut("time_series_data")
-            .and_then(Value::as_object_mut)
-        {
-            series.remove("gps_coordinates");
-        }
+        strip_places(fields);
     }
     serde_json::from_value(value)
         .inspect_err(|e| warn!("An activity's route could not be stripped; dropping it: {e}"))
         .ok()
+}
+
+/// Remove what places a serialized activity from its `fields`, and from those
+/// of each recording it sums (`pieces`), which are whole activities again.
+fn strip_places(fields: &mut Map<String, Value>) {
+    for field in PLACING_FIELDS {
+        fields.remove(field);
+    }
+    if let Some(series) = fields
+        .get_mut("time_series_data")
+        .and_then(Value::as_object_mut)
+    {
+        series.remove("gps_coordinates");
+    }
+    if let Some(pieces) = fields.get_mut("pieces").and_then(Value::as_array_mut) {
+        pieces
+            .iter_mut()
+            .filter_map(Value::as_object_mut)
+            .for_each(strip_places);
+    }
 }
 
 /// Run `fut` counting the rows its readers serve under a ceiling: its output
@@ -395,6 +407,36 @@ mod tests {
             placeless.segment_efforts().is_none(),
             "bug: a preset grant read segment efforts, whose names place the session"
         );
+    }
+
+    #[tokio::test]
+    async fn a_grant_without_routes_reads_the_pieces_of_a_session_without_their_place() {
+        use dravr_tronc::dates::Elapsed;
+        use pierre_core::models::{ActivityBuilder, SportType};
+        let start = Timestamp::now() - Elapsed::hours(4);
+        let piece = |id: &str, at: Timestamp| {
+            ActivityBuilder::new(id, "Ride", SportType::Ride, at, 3_600, "garmin")
+                .start_latitude(45.5)
+                .start_longitude(-73.6)
+                .city("Montreal".to_owned())
+                .build()
+        };
+        let mut ride = piece("a", start);
+        ride.extend_with_piece(&piece("b", start + Elapsed::minutes(61)));
+        let served = under_grant(Some(ceiling(start)), async { without_route(vec![ride]) }).await;
+        let pieces = served[0].pieces();
+        assert_eq!(pieces.len(), 2, "the session keeps its pieces");
+        for piece in pieces {
+            assert_eq!(
+                (
+                    piece.start_latitude(),
+                    piece.start_longitude(),
+                    piece.city()
+                ),
+                (None, None, None),
+                "bug: a preset grant read where a piece of a session started"
+            );
+        }
     }
 
     #[tokio::test]

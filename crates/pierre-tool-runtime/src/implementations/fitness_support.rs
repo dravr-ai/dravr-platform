@@ -20,14 +20,14 @@
 //! `build_activities_success_response`, etc.) are `pub(crate)` so the same
 //! tool modules can call them directly.
 
-use crate::activity_detail_store::{served_place, stored_served_rows};
+use crate::activity_detail_store::{stored_served_rows, ServedRows};
 use crate::activity_query::{sport_matches, ServedList};
 use crate::implementations::activities_output::ActivitiesPayload;
 use crate::implementations::activity_detail_promotion::{
     effective_mode, promote_to_detail, DetailPlan, Promoted,
 };
 use crate::implementations::activity_list_render::format_activities_as_list;
-use crate::implementations::activity_summary::{detail_json, summary_json, ActivitySummary};
+use crate::implementations::activity_rows::prepare_activity_data;
 use crate::implementations::data_helpers::{
     activity_coverage, pagination_has_more, read_completeness, AskedWindow, WindowCount,
 };
@@ -40,16 +40,13 @@ use dravr_cageux::physiological_constants::api_limits::{
     CLAUDE_CONTEXT_TOKENS, CONTEXT_WARNING_THRESHOLD_PERCENT, TOKENS_PER_ACTIVITY_DETAILED,
     TOKENS_PER_ACTIVITY_SUMMARY, USABLE_CONTEXT_TOKENS,
 };
-use dravr_tronc::dates::civil_clock::parse_zone;
-use dravr_tronc::dates::civil_clock::zoned_rfc3339;
 use dravr_tronc::dates::Timestamp;
 use pierre_cache::{Cache, CacheKey, CacheResource};
 use pierre_core::ai_policy::ProviderTerms;
 use pierre_core::config::fitness::{DETAIL_WINDOW_DAYS, EXPLICIT_DETAIL_CAP};
 use pierre_core::json_value::to_value_as_written;
 use pierre_core::models::coverage::Completeness;
-use pierre_core::models::{Activity, PlaceRef, SportType, TenantId};
-use pierre_database::RepositoryRegistry;
+use pierre_core::models::{Activity, SportType, TenantId};
 use pierre_formatters::{format_output, OutputFormat};
 use pierre_providers::ai_scope;
 use pierre_providers::deduplication::FragmentReport;
@@ -58,7 +55,6 @@ use serde::Serialize;
 use serde_json::{to_value, Value};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
-use std::slice;
 use std::sync::Arc;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -470,7 +466,6 @@ pub(crate) struct CachedActivitiesParams<'a> {
 
 /// Where a cached list's recent window finds its stored details.
 pub(crate) struct CachedDetail<'a> {
-    pub repos: &'a RepositoryRegistry,
     pub tenant_id: TenantId,
     pub window_start: Timestamp,
     /// The provider key the list was read under.
@@ -483,13 +478,14 @@ pub(crate) struct CachedDetail<'a> {
 /// never reaches a hit (`response_cache_eligible`). `None` when a recent row
 /// has no stored detail yet: the hit is then a miss, and the live read
 /// details it (D1, every activity of the last 14 days). The same read of the
-/// served rows gives each activity's place.
+/// served rows gives each activity's place and training stress.
 async fn detail_cached_list(
+    runtime: &Arc<dyn ToolRuntime>,
     detail: &CachedDetail<'_>,
     policies: &dyn ProviderTerms,
     user_id: Uuid,
     activities: &[Activity],
-) -> Option<(Promoted, HashMap<(String, String), PlaceRef>)> {
+) -> Option<(Promoted, ServedRows)> {
     let plan = DetailPlan {
         window_start: detail.window_start,
         explicit_cap: None,
@@ -498,7 +494,7 @@ async fn detail_cached_list(
         terms: Some(policies),
     };
     let served = stored_served_rows(
-        detail.repos,
+        runtime,
         policies,
         detail.tenant_id,
         user_id,
@@ -516,7 +512,7 @@ async fn detail_cached_list(
         info!("Cache hit holds a recent activity with no stored detail; reading live");
         return None;
     }
-    Some((promoted, served.places))
+    Some((promoted, served))
 }
 
 /// Try to get activities from cache
@@ -546,7 +542,8 @@ pub(crate) async fn try_get_cached_activities(
         let fetched = served.len();
         sorted_activities.truncate(params.limit);
 
-        let (promoted, places) = detail_cached_list(
+        let (promoted, served_rows) = detail_cached_list(
+            params.runtime,
             &params.detail,
             params.policies,
             params.user_uuid,
@@ -613,7 +610,7 @@ pub(crate) async fn try_get_cached_activities(
             pagination: Some(&pagination),
             analysis_type: params.analysis_type,
             backfill_temps: &backfill_temps,
-            places: &places,
+            served: &served_rows,
             user_timezone: params.user_timezone,
             locale: params.locale,
             window,
@@ -800,103 +797,6 @@ fn build_activities_metadata(
     map
 }
 
-/// Prepare activity data for response based on mode (summary or detailed)
-/// Returns the JSON value and mode string, or error message string if serialization fails
-///
-/// `backfill_temps` is consulted when the provider didn't surface ambient
-/// temperature; values fill `ActivitySummary::temperature` so the JSON
-/// payload mirrors the inline activity-list rendering. Every row of every
-/// shape whose activity has a place in `places` carries it as `place`
-/// ([`served_place`]).
-fn prepare_activity_data(
-    activities: &[Activity],
-    mode: &str,
-    detailed_ids: &HashSet<String>,
-    backfill_temps: &HashMap<String, f32>,
-    places: &HashMap<(String, String), PlaceRef>,
-    user_timezone: Option<&str>,
-) -> Result<(Value, &'static str), String> {
-    let (mut value, mode_used) = activity_rows(
-        activities,
-        mode,
-        detailed_ids,
-        backfill_temps,
-        user_timezone,
-    )?;
-    if let Some(rows) = value.as_array_mut() {
-        for (row, activity) in rows.iter_mut().zip(activities) {
-            let key = (activity.provider().to_owned(), activity.id().to_owned());
-            if let (Some(place), Some(map)) = (places.get(&key), row.as_object_mut()) {
-                map.insert("place".to_owned(), served_place(place));
-            }
-        }
-    }
-    Ok((value, mode_used))
-}
-
-/// The rows [`prepare_activity_data`] serves, before their places.
-fn activity_rows(
-    activities: &[Activity],
-    mode: &str,
-    detailed_ids: &HashSet<String>,
-    backfill_temps: &HashMap<String, f32>,
-    user_timezone: Option<&str>,
-) -> Result<(Value, &'static str), String> {
-    let tz = parse_zone(user_timezone);
-    if mode == "summary" {
-        // Activities carry UTC start_date; localize for display without
-        // touching the timezone-stable UTC. A detailed row renders in full,
-        // every other row as its summary.
-        let rows = activities
-            .iter()
-            .map(|a| {
-                let mut row = if detailed_ids.contains(a.id()) {
-                    detail_json(slice::from_ref(a))
-                        .map_err(|e| format!("Failed to serialize activities: {e}"))?
-                        .as_array_mut()
-                        .and_then(Vec::pop)
-                        .unwrap_or(Value::Null)
-                } else {
-                    let mut summary = ActivitySummary::from(a);
-                    if summary.temperature.is_none() {
-                        summary.temperature = backfill_temps.get(a.id()).copied();
-                    }
-                    summary_json(slice::from_ref(&summary))
-                        .map_err(|e| format!("Failed to serialize activity summaries: {e}"))?
-                        .as_array_mut()
-                        .and_then(Vec::pop)
-                        .unwrap_or(Value::Null)
-                };
-                if let (Some(tz), Some(map)) = (tz.as_ref(), row.as_object_mut()) {
-                    map.insert(
-                        "start_date_local".to_owned(),
-                        Value::String(zoned_rfc3339(a.start_date(), tz)),
-                    );
-                }
-                Ok(row)
-            })
-            .collect::<Result<Vec<Value>, String>>()?;
-        Ok((Value::Array(rows), "summary"))
-    } else {
-        // Detail mode serializes the `Activity` (UTC `start_date`, athlete text
-        // fenced by `detail_json`), with `start_date_local` per element when
-        // the user has a timezone on file.
-        let mut value =
-            detail_json(activities).map_err(|e| format!("Failed to serialize activities: {e}"))?;
-        if let (Some(tz), Some(arr)) = (tz, value.as_array_mut()) {
-            for (obj, activity) in arr.iter_mut().zip(activities.iter()) {
-                if let Some(map) = obj.as_object_mut() {
-                    map.insert(
-                        "start_date_local".to_owned(),
-                        Value::String(zoned_rfc3339(activity.start_date(), &tz)),
-                    );
-                }
-            }
-        }
-        Ok((value, "detailed"))
-    }
-}
-
 /// Parameters for building an activities success response
 pub(crate) struct ActivitiesResponseParams<'a> {
     pub activities: &'a [Activity],
@@ -915,9 +815,9 @@ pub(crate) struct ActivitiesResponseParams<'a> {
     /// Empty when backfill is disabled or no candidates qualified
     /// (no GPS, no start time, or temp already present on the row).
     pub backfill_temps: &'a HashMap<String, f32>,
-    /// Each served activity's place, keyed by its provider and id
-    /// (`activity_detail_store::stored_served_rows`).
-    pub places: &'a HashMap<(String, String), PlaceRef>,
+    /// Each served activity's place and training stress, keyed by its provider
+    /// and id (`activity_detail_store::stored_served_rows`).
+    pub served: &'a ServedRows,
     /// User's IANA timezone (e.g. `"America/Toronto"`), when on file. Used to
     /// render `ActivitySummary::start_date_local` so the LLM displays start
     /// times in the user's local time rather than raw UTC. `None` → UTC only.
@@ -961,7 +861,7 @@ pub(crate) fn build_activities_success_response(
         pagination,
         analysis_type,
         backfill_temps,
-        places,
+        served,
         user_timezone,
         locale,
         window,
@@ -976,7 +876,7 @@ pub(crate) fn build_activities_success_response(
         mode,
         detailed_ids,
         backfill_temps,
-        places,
+        served,
         user_timezone.as_deref(),
     ) {
         Ok(result) => result,
@@ -1080,96 +980,5 @@ pub(crate) fn build_activities_success_response(
         result: to_value_as_written(&payload).ok(),
         error: None,
         metadata: Some(metadata),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::{HashMap, HashSet};
-
-    use dravr_tronc::dates::Timestamp;
-    use pierre_core::models::{Activity, ActivityBuilder, PlaceRef, SportType};
-    use serde_json::{json, Value};
-
-    use super::prepare_activity_data;
-
-    fn ride(id: &str) -> Activity {
-        ActivityBuilder::new(
-            id,
-            "Ride",
-            SportType::Ride,
-            Timestamp::now(),
-            3_600,
-            "strava",
-        )
-        .build()
-    }
-
-    fn placed(activities: &[Activity]) -> HashMap<(String, String), PlaceRef> {
-        activities
-            .iter()
-            .map(|a| {
-                (
-                    (a.provider().to_owned(), a.id().to_owned()),
-                    PlaceRef {
-                        id: format!("place-of-{}", a.id()),
-                        name: Some("Gai-Luron".to_owned()),
-                        athlete_named: true,
-                    },
-                )
-            })
-            .collect()
-    }
-
-    fn places_of(rows: &Value) -> Vec<Value> {
-        rows.as_array()
-            .expect("rows are a list")
-            .iter()
-            .map(|row| row["place"].clone())
-            .collect()
-    }
-
-    /// Every row shape carries its place: a summary row and a detailed row
-    /// in one summary list, and every row of a detail-mode list.
-    #[test]
-    fn every_row_shape_carries_its_place() {
-        let activities = [ride("summary-row"), ride("detailed-row")];
-        let places = placed(&activities);
-        let detailed = HashSet::from(["detailed-row".to_owned()]);
-        let expected = vec![
-            json!({ "id": "place-of-summary-row", "name": "Gai-Luron" }),
-            json!({ "id": "place-of-detailed-row", "name": "Gai-Luron" }),
-        ];
-
-        for mode in ["summary", "detailed"] {
-            let (rows, _) =
-                prepare_activity_data(&activities, mode, &detailed, &HashMap::new(), &places, None)
-                    .expect("the rows serialize");
-            assert_eq!(
-                places_of(&rows),
-                expected,
-                "bug: a {mode} list lost a row's place: {rows}"
-            );
-        }
-    }
-
-    /// A row whose activity has no place carries no `place` key, never a
-    /// null one.
-    #[test]
-    fn a_row_with_no_place_carries_none() {
-        let activities = [ride("unplaced")];
-        let (rows, _) = prepare_activity_data(
-            &activities,
-            "summary",
-            &HashSet::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            None,
-        )
-        .expect("the rows serialize");
-        assert!(
-            rows[0].get("place").is_none(),
-            "bug: a row with no place was given a place key: {rows}"
-        );
     }
 }

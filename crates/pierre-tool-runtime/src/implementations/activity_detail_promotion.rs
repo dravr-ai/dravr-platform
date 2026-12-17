@@ -111,10 +111,8 @@ pub(crate) async fn promote_to_detail(
         }
         let key = (activity.provider().to_owned(), activity.id().to_owned());
         if let Some(held) = stored.get(&key) {
-            let mut detail = held.clone();
-            detail.fill_missing_from(activity);
             detailed_ids.insert(activity.id().to_owned());
-            activities.push(detail);
+            activities.push(detailed(activity, held.clone()));
             continue;
         }
         let Some(provider) = provider.filter(|_| !requests_spent && reads < plan.read_budget)
@@ -128,14 +126,10 @@ pub(crate) async fn promote_to_detail(
         // the same item is never counted twice.
         let (read, _) = ai_scope::tallied(provider.get_activity_detailed(activity.id())).await;
         match read {
-            // The summary may carry fields the merge took from another
-            // recording of the session; the detail row keeps its own values
-            // and gains those.
-            Ok(mut detail) => {
+            Ok(detail) => {
                 fresh.push((activity.provider().to_owned(), detail.clone()));
-                detail.fill_missing_from(activity);
                 detailed_ids.insert(activity.id().to_owned());
-                activities.push(detail);
+                activities.push(detailed(activity, detail));
             }
             Err(err) => {
                 requests_spent = err.code == ErrorCode::ExternalRateLimited;
@@ -154,6 +148,29 @@ pub(crate) async fn promote_to_detail(
         fresh,
         detailed_ids,
     }
+}
+
+/// `detail`, read of the recording `listed` is named for, as the session
+/// `listed` is.
+///
+/// The merge may have given the summary fields of another recording: the
+/// detail keeps its own values and gains those. A session a device recorded
+/// in pieces is named for one of them, and its detail is that piece's alone:
+/// the other pieces are added to it ([`Activity::extend_with_piece`]), so the
+/// row keeps the whole session's distance and duration.
+fn detailed(listed: &Activity, mut detail: Activity) -> Activity {
+    let (own, others): (Vec<&Activity>, Vec<&Activity>) = listed
+        .pieces()
+        .iter()
+        .partition(|piece| piece.id() == listed.id());
+    if let [own] = own[..] {
+        detail.fill_missing_from(own);
+        for piece in others {
+            detail.extend_with_piece(piece);
+        }
+    }
+    detail.fill_missing_from(listed);
+    detail
 }
 
 /// The mode a served list reports: `detailed` when every row carries its
@@ -176,6 +193,7 @@ pub(crate) fn effective_mode<'m>(
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::slice;
     use std::sync::Mutex;
 
     use async_trait::async_trait;
@@ -342,6 +360,50 @@ mod tests {
             vec!["a1", "a2", "a3"],
             "bug: every activity is returned"
         );
+    }
+
+    /// A ride its device recorded in pieces keeps the whole ride's distance,
+    /// duration and pieces when the detail of one of them is read, and gains
+    /// what that detail alone carries.
+    #[tokio::test]
+    async fn a_ride_in_pieces_keeps_its_whole_distance_with_its_detail() {
+        let start = Timestamp::now() - Elapsed::days(1);
+        let piece = |id: &str, after: i64, watts: u32| {
+            ActivityBuilder::new(
+                id,
+                "Ride",
+                SportType::Ride,
+                start + Elapsed::minutes(after),
+                3_600,
+                PROVIDER,
+            )
+            .distance_meters(30_000.0)
+            .normalized_power(watts)
+        };
+        let mut ride = piece("second", 61, 200).build();
+        ride.extend_with_piece(&piece("first", 0, 250).build());
+        let held = piece("second", 61, 200).device_name("Edge 1040").build();
+        let stored = HashMap::from([((PROVIDER.to_owned(), "second".to_owned()), held)]);
+
+        let served = promote_to_detail(None, slice::from_ref(&ride), &plan(None, 0), &stored).await;
+
+        let row = &served.activities[0];
+        assert_eq!(
+            row.device_name(),
+            Some("Edge 1040"),
+            "bug: the detail was not read"
+        );
+        assert_eq!(
+            (
+                row.start_date(),
+                row.duration_seconds(),
+                row.distance_meters()
+            ),
+            (start, 121 * 60, Some(60_000.0)),
+            "bug: one piece's figures passed for the ride's"
+        );
+        let pieces: Vec<&str> = ids(row.pieces());
+        assert_eq!(pieces, ["first", "second"], "bug: the pieces were lost");
     }
 
     const PROVIDERS: &[&str] = &[PROVIDER];

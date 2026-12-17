@@ -117,6 +117,21 @@ async fn fetch_window_activities(
     Ok(sessions)
 }
 
+/// `snapshot` as the current call may read it: without its intensity factors
+/// for an outside client whose grant holds no training load.
+///
+/// A ride's power over its intensity factor is the FTP it was read against,
+/// which is why the activity list carries no factor there either.
+fn served(mut snapshot: LatestSnapshot) -> LatestSnapshot {
+    if !ai_scope::holds_stream(Stream::TrainingLoad) {
+        snapshot.avg_intensity_factor = None;
+        for row in &mut snapshot.activities {
+            row.metrics.intensity_factor = None;
+        }
+    }
+    snapshot
+}
+
 /// `export_latest_snapshot` — IF / EF / VI / decoupling / zone-distribution
 /// snapshot for the user's most recent training window.
 #[derive(Debug)]
@@ -192,9 +207,15 @@ impl McpTool<dyn ToolRuntime> for ExportLatestSnapshotTool {
                 .filter(ai_scope::admit_profile);
             let ftp_watts = physiology.as_ref().and_then(|p| p.ftp_watts);
             let hr_zones = athlete_hr_zones(physiology.as_ref());
-            let snapshot = build_latest_snapshot(&activities, window, ftp_watts, hr_zones.as_ref());
+            let snapshot = build_latest_snapshot(
+                &activities,
+                window,
+                ftp_watts,
+                &context.resources.cageux_config().algorithms,
+                hr_zones.as_ref(),
+            );
 
-            let payload = serde_json::to_value(&snapshot)
+            let payload = serde_json::to_value(served(snapshot))
                 .map_err(|e| AppError::internal(format!("serialize latest snapshot: {e}")))?;
             Ok(ToolResult::ok(payload))
         }
@@ -428,3 +449,82 @@ pierre_tool_runtime::declare_security!(
         ],
     ),
 );
+
+#[cfg(test)]
+mod tests {
+    use dravr_cageux::config::intelligence::AlgorithmConfig;
+    use dravr_tronc::dates::Zone;
+    use pierre_auth::oauth2_server::authorization_details::{parse_authorization_details, resolve};
+    use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
+    use pierre_core::models::zones::HrZonesUnavailable;
+    use pierre_core::models::{ActivityBuilder, SportType};
+    use serde_json::json;
+
+    use super::*;
+
+    /// The ceiling of a one-off question that names `streams`.
+    fn question(streams: &[&str]) -> GrantCeiling {
+        const MCP: &str = "https://mcp.example.test/mcp";
+        let named: Vec<Value> = streams.iter().map(|name| json!({ "name": name })).collect();
+        let asked = json!([
+            {"type": "https://pdpp.dev/data-access", "source": {"id": MCP},
+             "selection_preset": "one_off_question", "streams": named},
+        ]);
+        let details = resolve(
+            &parse_authorization_details(&asked.to_string())
+                .unwrap()
+                .data_access
+                .unwrap(),
+            &[MCP],
+        )
+        .unwrap();
+        let frozen = details.freeze(Timestamp::now(), &Zone::utc()).unwrap().0;
+        GrantCeiling::of_details("tenant", "grant", &frozen, &Zone::utc()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_grant_without_training_load_reads_no_intensity_factor() {
+        let ride = ActivityBuilder::new(
+            "ride",
+            "Ride",
+            SportType::Ride,
+            Timestamp::now(),
+            3_600,
+            "strava",
+        )
+        .average_power(210)
+        .normalized_power(231)
+        .build();
+        let snapshot = build_latest_snapshot(
+            &[ride],
+            DEFAULT_WINDOW_DAYS,
+            Some(250),
+            &AlgorithmConfig::default(),
+            Err(&HrZonesUnavailable::NoProfile),
+        );
+        for (streams, shown) in [
+            (&["workout.summary"][..], false),
+            (&["workout.summary", "training.load.summary"][..], true),
+        ] {
+            let read =
+                ai_scope::under_grant(Some(question(streams)), async { served(snapshot.clone()) })
+                    .await;
+            assert_eq!(
+                (
+                    read.avg_intensity_factor.is_some(),
+                    read.activities[0].metrics.intensity_factor.is_some()
+                ),
+                (shown, shown),
+                "bug: a grant of {streams:?} and the factor that gives the saved FTP"
+            );
+            assert!(
+                read.activities[0].metrics.variability_index.is_some(),
+                "bug: a grant of {streams:?} lost a figure no threshold is behind"
+            );
+        }
+        assert!(
+            served(snapshot).avg_intensity_factor.is_some(),
+            "bug: the athlete's own read lost its factor"
+        );
+    }
+}

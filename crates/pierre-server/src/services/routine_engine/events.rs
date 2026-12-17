@@ -377,7 +377,7 @@ impl RoutineEngine {
                 && routine
                     .trigger
                     .and_then(RoutineTrigger::filter)
-                    .is_some_and(|filter| filter.matches(&session.sport, session.moving))
+                    .is_some_and(|filter| filter.matches(&session.sport, session.lasted))
         };
         let due: Vec<&Routine> = routines.iter().filter(fires).collect();
         if due.is_empty() {
@@ -853,7 +853,7 @@ fn fires_about(routine: &Routine, athlete: Uuid, session: &LandedSession) -> boo
         && routine
             .trigger
             .and_then(RoutineTrigger::filter)
-            .is_some_and(|filter| filter.matches(&session.sport, session.moving))
+            .is_some_and(|filter| filter.matches(&session.sport, session.lasted))
 }
 
 /// The two claims a coach's firing runs under: on the activity, then on the
