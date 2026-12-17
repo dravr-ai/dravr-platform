@@ -134,6 +134,9 @@ pub async fn handle_device_page(Query(query): Query<DevicePageQuery>) -> Html<St
 }
 
 /// `POST /admin/device/approve-web` — sign in as an admin and approve/deny.
+///
+/// LIMITATION(registre#2161): `handle_device_approve_web` takes a password only — no Google sign-in.
+/// An admin whose account holds `FEDERATED_ONLY_PASSWORD_HASH` has no password that verifies.
 pub async fn handle_device_approve_web(
     State(context): State<Arc<AdminApiContext>>,
     peer: PeerAddress,
