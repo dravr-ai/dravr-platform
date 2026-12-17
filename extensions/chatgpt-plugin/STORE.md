@@ -121,10 +121,17 @@ only Business and Enterprise/Edu. What cost time on 2026-12-15 and 16:
 
 ## Blockers before submitting
 
-1. **Organization / developer identity verification** in the OpenAI dashboard.
-2. **Tool subset decision**: the server publishes every athlete tool, writes included
-   (`set_physiology`, `save_training_plan`, `push_training_plan`, `disconnect_provider`, deletes).
-   Decide whether ChatGPT sees all of them or a read-mostly subset before review scans the tools.
-3. **Domain challenge token not set**: the route is deployed, but `/.well-known/openai-apps-challenge`
-   answers 404 on `mcp.dravr.ai` until `OPENAI_APPS_CHALLENGE_TOKEN` is set, in the deploy, to the
-   token the portal issues.
+They run in this order, because each step needs the one before it:
+
+1. **Organization verification** (Individual or Business) at
+   platform.openai.com/settings/organization/general. On 2026-12-17 the portal asked for a default
+   payment method before it would start.
+2. **Upload** the ZIP at platform.openai.com/plugins under the verified developer identity. The
+   ChatGPT-side plugin at chatgpt.com/plugins is the test install only: it has no domain step.
+3. **Domain challenge**: the portal shows the token in the MCP **Connect** step of the uploaded draft.
+   The route is deployed, but `/.well-known/openai-apps-challenge` answers 404 on `mcp.dravr.ai`
+   until `OPENAI_APPS_CHALLENGE_TOKEN` is set, in the deploy, to that token.
+
+Decided: ChatGPT sees every athlete tool the server publishes, writes included (JF, 2026-12-17).
+Planned submission: 2026-12-18. Regenerate the reviewer's data the day before (`imports` replaced on
+2026-12-17: 73 workouts, the latest the day before).
