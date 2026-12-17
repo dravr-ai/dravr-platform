@@ -45,6 +45,13 @@ permissions:
 # record for debugging (carnet#1116).
 env:
   DOCKER_BUILD_RECORD_RETENTION_DAYS: 7
+  # Bump this when the Trivy gate below refuses the image over a Debian package
+  # with a fix: the new date reruns the image's cached apt layer. The satellite's
+  # Dockerfile carries one too, but a change there ships only with a release of
+  # both satellites. Chromium moves with it: check its major version first, as
+  # that Dockerfile asks.
+  # 2026-12-16: shadow 1:4.17.5-0+deb13u1 (CVE-2026-150246, HIGH), with the server image.
+  APT_SECURITY_EPOCH: "2026-12-16"
 
 jobs:
   publish-sciotte:
@@ -120,6 +127,23 @@ jobs:
           echo "sciotte_tags=${SCIOTTE_TAGS}" >> "$GITHUB_OUTPUT"
           echo "registry=${REGISTRY}" >> "$GITHUB_OUTPUT"
 
+      # The later of this file's date and the satellite's. A tag keeps the date of
+      # its release, and an older one here must not undo a newer release's.
+      - name: Choose the apt security epoch
+        id: apt
+        run: |
+          set -euo pipefail
+          SATELLITE="$(sed -n 's/^ARG APT_SECURITY_EPOCH=//p' sciotte/Dockerfile)"
+          for date in "${APT_SECURITY_EPOCH}" "${SATELLITE}"; do
+            if ! [[ "${date}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+              echo "::error::not an apt security epoch: '${date}'"
+              exit 1
+            fi
+          done
+          EPOCH="$(printf '%s\n' "${APT_SECURITY_EPOCH}" "${SATELLITE}" | sort | tail -n 1)"
+          echo "epoch=${EPOCH}" >> "$GITHUB_OUTPUT"
+          echo "apt security epoch ${EPOCH} (here ${APT_SECURITY_EPOCH}, satellite ${SATELLITE})"
+
       - name: Build and push the session-read image
         id: build
         uses: docker/build-push-action@v7
@@ -128,6 +152,8 @@ jobs:
           file: sciotte/Dockerfile
           push: true
           tags: ${{ steps.tags.outputs.sciotte_tags }}
+          build-args: |
+            APT_SECURITY_EPOCH=${{ steps.apt.outputs.epoch }}
           # Registry-backed buildx cache, mirroring the server image job (the
           # GHA cache export flaked and is capped/evicted). It lives in its own
           # sciotte-cache package, never in sciotte: the retention policy's
