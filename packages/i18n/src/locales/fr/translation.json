@@ -6393,7 +6393,11 @@
       "signedInAs": "Connecté en tant que {{email}}",
       "version": "Version {{version}}",
       "briefWithheld": "Retenue {{when}} : une vérification a relevé un point qu’elle n’a pas pu confirmer",
-      "languageHint": "Dravr suit la langue de ton iPhone. Ton agent te répond aussi dans cette langue."
+      "languageHint": "Dravr suit la langue de ton iPhone. Ton agent te répond aussi dans cette langue.",
+      "trains": "Je m'entraîne aussi",
+      "trainsHint": "Ton plan, ta journée et ton check-in s'affichent alors dans « Moi ».",
+      "answerYes": "Oui",
+      "answerNo": "Non"
     },
     "errors": {
       "rateLimited": "Trop de demandes d'un coup. Réessaie dans un instant.",
@@ -6494,6 +6498,8 @@
     "coach": {
       "tabToday": "Aujourd'hui",
       "tabAthletes": "Athlètes",
+      "tabMe": "Moi",
+      "waiting": "Quelque chose t'attend",
       "openProfile": "Profil et réglages",
       "today": {
         "athletes_one": "{{count}} athlète",
@@ -6520,6 +6526,8 @@
         "decisionFailed": "Ta réponse n'a pas pu être envoyée. Réessaie."
       },
       "athletes": {
+        "all": "Tous tes athlètes",
+        "unreadRow": "Messages non lus",
         "notSharing": "Ne partage pas avec toi",
         "loadMore": "Afficher plus",
         "empty": "Tu n'as pas encore d'athlète dans tes groupes.",
