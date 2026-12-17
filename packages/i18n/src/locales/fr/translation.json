@@ -3881,6 +3881,7 @@
     "quota_exceeded": "Tu as atteint la limite de conversation de ton forfait pour le moment. Elle se réinitialise automatiquement — reviens un peu plus tard.",
     "monthly_replies_reached": "Tu as utilisé tes {0} réponses pour cette période. Elles reviennent le {1}. Les commandes comme /help et /plan fonctionnent toujours. Tes options de forfait : {2}",
     "monthly_replies_pool_reached": "Les réponses comprises dans le forfait de ton coach humain sont épuisées pour cette période. Elles reviennent le {0}. Les commandes comme /help et /plan fonctionnent toujours.",
+    "monthly_extras_cap_reached": "Tu as atteint le plafond mensuel de {0} réponses supplémentaires que tu as fixé. Il repart le {1}. Les commandes comme /help et /plan fonctionnent toujours. Pour relever ton plafond : {2}",
     "quota_warning": "Petite note : tu as utilisé {0} de {1} sur ton forfait. Le compteur se réinitialise le {2}.",
     "quota_burst": "Petite note : tu as dépassé la limite de {1} de ton forfait — tu continues sur la réserve. Le compteur se réinitialise le {2}.",
     "archived_conversation_quota": "Cette conversation est archivée, et tu as déjà {0} conversations ouvertes — le maximum de ton forfait. Supprime-en une dans l'app pour continuer ici.",
@@ -5060,7 +5061,8 @@
       "window_ending": "Petit rappel : l’offre fondatrice des testeurs alpha se termine le {0}. Abonne-toi avant cette date et elle s’applique au paiement, sans code à saisir."
     },
     "reply_pool": {
-      "warning": "Toi et les athlètes de tes groupes avez utilisé {0} des {1} réponses de ton forfait pour cette période. Le compte repart le {2}."
+      "warning": "Toi et les athlètes de tes groupes avez utilisé {0} des {1} réponses de ton forfait pour cette période. Le compte repart le {2}.",
+      "warning_extras": "Toi et les athlètes de tes groupes avez utilisé {0} des {1} réponses de ton forfait pour cette période. Le compte repart le {2}. Les réponses au-delà sont facturées comme réponses supplémentaires ; tu peux leur fixer un plafond mensuel : {3}"
     }
   },
   "privately": {

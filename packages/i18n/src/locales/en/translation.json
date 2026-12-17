@@ -3881,6 +3881,7 @@
     "quota_exceeded": "You've reached your plan's chat limit for now. It resets automatically — check back a bit later.",
     "monthly_replies_reached": "You've used your {0} replies for this period. They come back on {1}. Commands like /help and /plan still work. Your plan options: {2}",
     "monthly_replies_pool_reached": "The replies included in your human coach's plan are used up for this period. They come back on {0}. Commands like /help and /plan still work.",
+    "monthly_extras_cap_reached": "You've reached the monthly cap of {0} extra replies you set. It starts again on {1}. Commands like /help and /plan still work. To raise your cap: {2}",
     "quota_warning": "Heads-up: you've used {0} of {1} on your plan. The counter resets on {2}.",
     "quota_burst": "Heads-up: you're past your plan's limit of {1} and running on reserve. The counter resets on {2}.",
     "archived_conversation_quota": "This conversation is archived, and you already have {0} conversations open — the maximum for your plan. Delete one in the app to continue here.",
@@ -5060,7 +5061,8 @@
       "window_ending": "A reminder: the founding offer for alpha testers ends on {0}. Subscribe before then and it is applied at checkout, with no code to type."
     },
     "reply_pool": {
-      "warning": "You and the athletes in your groups have used {0} of the {1} replies in your plan for this period. The count starts again on {2}."
+      "warning": "You and the athletes in your groups have used {0} of the {1} replies in your plan for this period. The count starts again on {2}.",
+      "warning_extras": "You and the athletes in your groups have used {0} of the {1} replies in your plan for this period. The count starts again on {2}. Replies past them are billed as extra replies; you can set a monthly cap on them: {3}"
     }
   },
   "privately": {

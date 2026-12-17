@@ -3881,6 +3881,7 @@
     "quota_exceeded": "Has alcanzado el límite de conversación de tu plan por ahora. Se reinicia automáticamente — vuelve un poco más tarde.",
     "monthly_replies_reached": "Has usado tus {0} respuestas de este período. Vuelven el {1}. Los comandos como /help y /plan siguen funcionando. Tus opciones de plan: {2}",
     "monthly_replies_pool_reached": "Las respuestas incluidas en el plan de tu coach humano se han agotado para este período. Vuelven el {0}. Los comandos como /help y /plan siguen funcionando.",
+    "monthly_extras_cap_reached": "Has alcanzado el límite mensual de {0} respuestas adicionales que fijaste. Vuelve a empezar el {1}. Los comandos como /help y /plan siguen funcionando. Para subir tu límite: {2}",
     "quota_warning": "Aviso: has usado {0} de {1} de tu plan. El contador se reinicia el {2}.",
     "quota_burst": "Aviso: has superado el límite de {1} de tu plan y sigues con la reserva. El contador se reinicia el {2}.",
     "archived_conversation_quota": "Esta conversación está archivada y ya tienes {0} conversaciones abiertas — el máximo de tu plan. Elimina una en la app para continuar aquí.",
@@ -5060,7 +5061,8 @@
       "window_ending": "Un recordatorio: la oferta fundadora para quienes prueban la alfa termina el {0}. Suscríbete antes y se aplica al pagar, sin código que escribir."
     },
     "reply_pool": {
-      "warning": "Tú y los atletas de tus grupos habéis usado {0} de las {1} respuestas de tu plan para este período. La cuenta vuelve a empezar el {2}."
+      "warning": "Tú y los atletas de tus grupos habéis usado {0} de las {1} respuestas de tu plan para este período. La cuenta vuelve a empezar el {2}.",
+      "warning_extras": "Tú y los atletas de tus grupos habéis usado {0} de las {1} respuestas de tu plan para este período. La cuenta vuelve a empezar el {2}. Las respuestas que pasen de ahí se facturan como respuestas adicionales; puedes fijarles un límite mensual: {3}"
     }
   },
   "privately": {

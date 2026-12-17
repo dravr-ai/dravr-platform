@@ -3881,6 +3881,7 @@
     "quota_exceeded": "Du hast das Chat-Kontingent deines Tarifs vorerst erreicht. Es setzt sich automatisch zurück — schau etwas später wieder vorbei.",
     "monthly_replies_reached": "Du hast deine {0} Antworten für diesen Zeitraum verbraucht. Sie stehen am {1} wieder bereit. Befehle wie /help und /plan funktionieren weiterhin. Deine Tarifoptionen: {2}",
     "monthly_replies_pool_reached": "Die Antworten im Tarif deines menschlichen Coachs sind für diesen Zeitraum aufgebraucht. Sie stehen am {0} wieder bereit. Befehle wie /help und /plan funktionieren weiterhin.",
+    "monthly_extras_cap_reached": "Du hast das monatliche Limit von {0} zusätzlichen Antworten erreicht, das du festgelegt hast. Es beginnt am {1} von vorn. Befehle wie /help und /plan funktionieren weiterhin. Um dein Limit zu erhöhen: {2}",
     "quota_warning": "Hinweis: Du hast {0} von {1} deines Tarifs verbraucht. Der Zähler wird am {2} zurückgesetzt.",
     "quota_burst": "Hinweis: Du hast das Limit von {1} deines Tarifs überschritten und nutzt die Reserve. Der Zähler wird am {2} zurückgesetzt.",
     "archived_conversation_quota": "Diese Unterhaltung ist archiviert, und du hast bereits {0} offene Unterhaltungen — das Maximum deines Tarifs. Lösche eine in der App, um hier weiterzumachen.",
@@ -5060,7 +5061,8 @@
       "window_ending": "Zur Erinnerung: Das Gründerangebot für Alpha-Tester endet am {0}. Schließ vorher ein Abo ab, dann wird es beim Bezahlen angewendet, ohne Code."
     },
     "reply_pool": {
-      "warning": "Du und die Athleten in deinen Gruppen habt {0} der {1} Antworten deines Tarifs für diesen Zeitraum verbraucht. Die Zählung beginnt am {2} von vorn."
+      "warning": "Du und die Athleten in deinen Gruppen habt {0} der {1} Antworten deines Tarifs für diesen Zeitraum verbraucht. Die Zählung beginnt am {2} von vorn.",
+      "warning_extras": "Du und die Athleten in deinen Gruppen habt {0} der {1} Antworten deines Tarifs für diesen Zeitraum verbraucht. Die Zählung beginnt am {2} von vorn. Antworten darüber hinaus werden als zusätzliche Antworten berechnet; du kannst dafür ein monatliches Limit festlegen: {3}"
     }
   },
   "privately": {

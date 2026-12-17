@@ -831,6 +831,7 @@ messaging.memory.predicate.train_on
 messaging.memory.predicate.training_for
 messaging.memory.predicate.unavailable
 messaging.memory.predicate.working_toward
+messaging.monthly_extras_cap_reached
 messaging.monthly_replies_pool_reached
 messaging.monthly_replies_reached
 messaging.name_place.activity_has_no_route
@@ -1202,6 +1203,7 @@ platform_post.morning_brief.not_sharing
 platform_post.morning_brief.prompt
 platform_post.morning_brief.unreadable
 platform_post.reply_pool.warning
+platform_post.reply_pool.warning_extras
 platform_post.routine.athlete_event_prompt
 platform_post.routine.athlete_prompt
 platform_post.routine.custom_prompt
