@@ -321,6 +321,78 @@ describe('useOnboardingState — an invite link records the athlete role', () =>
   });
 });
 
+describe("useOnboardingState — the role answer is the server's `trains` at once (carnet#2060)", () => {
+  const NEW_COACH = {
+    needs_provider_connection: true,
+    coaches_others: true,
+    chosen_channel: null,
+    steps: [],
+    trains: null,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionUser = SESSION_USER;
+    localStorage.clear();
+    client.clear();
+  });
+
+  it('caches `trains: false` for « I coach others » alone, and reads the status again once the rows land', async () => {
+    getOnboardingStatus.mockResolvedValue(NEW_COACH);
+    const pending: (() => void)[] = [];
+    setOnboardingStep.mockImplementation(() => new Promise<void>((resolve) => pending.push(resolve)));
+    const { result } = renderHook(() => useOnboardingState(), { wrapper });
+    await waitFor(() => expect(getOnboardingStatus).toHaveBeenCalledTimes(1));
+
+    act(() => result.current.completeProfileType({ trains: false }));
+
+    const cached = client.getQueryData<{ trains: boolean | null }>(QUERY_KEYS.user.onboardingStatus());
+    expect(cached?.trains).toBe(false);
+    expect(setOnboardingStep).toHaveBeenCalledWith('parq', 'not_applicable');
+    expect(setOnboardingStep).toHaveBeenCalledWith('about_you', 'not_applicable');
+    // The role row waits for the waivers: a read between them finds no answer, never `true`.
+    expect(setOnboardingStep).not.toHaveBeenCalledWith('profile_type', 'complete');
+    expect(getOnboardingStatus).toHaveBeenCalledTimes(1);
+
+    await act(async () => pending.splice(0).forEach((land) => land()));
+    await waitFor(() => expect(setOnboardingStep).toHaveBeenCalledWith('profile_type', 'complete'));
+    expect(getOnboardingStatus).toHaveBeenCalledTimes(1);
+
+    await act(async () => pending.splice(0).forEach((land) => land()));
+    await waitFor(() => expect(getOnboardingStatus).toHaveBeenCalledTimes(2));
+  });
+
+  it('records no role while a waiver failed, and keeps the cached `trains: false`', async () => {
+    getOnboardingStatus.mockResolvedValue(NEW_COACH);
+    setOnboardingStep.mockImplementation((stepId: string) =>
+      stepId === 'parq' ? Promise.reject(new Error('offline')) : Promise.resolve(),
+    );
+    const { result } = renderHook(() => useOnboardingState(), { wrapper });
+    await waitFor(() => expect(getOnboardingStatus).toHaveBeenCalledTimes(1));
+
+    await act(async () => result.current.completeProfileType({ trains: false }));
+
+    expect(setOnboardingStep).toHaveBeenCalledWith('about_you', 'not_applicable');
+    expect(setOnboardingStep).not.toHaveBeenCalledWith('profile_type', 'complete');
+    expect(client.getQueryData<{ trains: boolean | null }>(QUERY_KEYS.user.onboardingStatus())?.trains).toBe(false);
+    expect(getOnboardingStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('caches `trains: true` for a coach who trains too, with no athlete step waived', async () => {
+    getOnboardingStatus.mockResolvedValue(NEW_COACH);
+    setOnboardingStep.mockResolvedValue(undefined);
+    const { result } = renderHook(() => useOnboardingState(), { wrapper });
+    await waitFor(() => expect(getOnboardingStatus).toHaveBeenCalled());
+
+    act(() => result.current.completeProfileType({ trains: true }));
+
+    expect(client.getQueryData<{ trains: boolean | null }>(QUERY_KEYS.user.onboardingStatus())?.trains).toBe(true);
+    expect(setOnboardingStep).not.toHaveBeenCalledWith('parq', 'not_applicable');
+    expect(setOnboardingStep).toHaveBeenCalledWith('profile_type', 'complete');
+    expect(result.current.ctx.athleteStepsWaived).toBe(false);
+  });
+});
+
 describe('useOnboardingState — the usage-analytics question (carnet#1366)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -387,6 +459,7 @@ describe('useOnboardingState — the coach path: seat, group, invite', () => {
       { step_id: 'about_you', status: 'not_applicable' },
       { step_id: 'parq', status: 'not_applicable' },
     ],
+    trains: false,
   };
 
   beforeEach(() => {

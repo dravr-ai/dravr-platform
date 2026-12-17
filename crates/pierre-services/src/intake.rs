@@ -442,9 +442,11 @@ pub async fn record_steps<R>(
 where
     R: UserOnboardingRepository + ?Sized,
 {
-    repo.set_onboarding_step(user_id, STEP_PROFILE_TYPE, persona_status, None, tenant_id)
-        .await?;
+    // The PAR-Q row first: it carries a coach-only answer, so a read between
+    // the two finds no role or `trains: false`, never `true` (carnet#2060).
     repo.set_onboarding_step(user_id, STEP_PARQ, parq_status, None, tenant_id)
+        .await?;
+    repo.set_onboarding_step(user_id, STEP_PROFILE_TYPE, persona_status, None, tenant_id)
         .await
 }
 
@@ -490,6 +492,28 @@ pub fn athlete_steps_waived(steps: &[OnboardingStepRecord]) -> bool {
     steps
         .iter()
         .any(|step| waives_athlete_steps(&step.step_id, &step.status))
+}
+
+/// Whether this person trains, from the role answer on the durable step rows:
+/// the one rule every client reads, served on `GET /api/me/onboarding-status`.
+///
+/// - `Some(false)`: they coach others and do not train
+///   ([`athlete_steps_waived`]), as answered on any surface.
+/// - `Some(true)`: the role question is answered ([`STEP_PROFILE_TYPE`]
+///   `complete`) and the athlete steps are theirs: an athlete, or a coach
+///   who trains too.
+/// - `None`: the answer is not recorded yet (the question unanswered or
+///   put off), so nobody can say. A client treats it as training: nothing
+///   is taken away on a guess.
+#[must_use]
+pub fn trains(steps: &[OnboardingStepRecord]) -> Option<bool> {
+    if athlete_steps_waived(steps) {
+        return Some(false);
+    }
+    steps
+        .iter()
+        .any(|step| step.step_id == STEP_PROFILE_TYPE && step.status == STATUS_COMPLETE)
+        .then_some(true)
 }
 
 /// Whether writing `status` to `step_id` is the coach-only answer.
@@ -807,6 +831,57 @@ mod tests {
             STEP_PROFILE_TYPE,
             STATUS_NOT_APPLICABLE
         ));
+    }
+
+    #[test]
+    fn a_coach_who_does_not_train_reads_false_whatever_else_is_recorded() {
+        assert_eq!(
+            trains(&[
+                step(STEP_PROFILE_TYPE, STATUS_COMPLETE),
+                step(STEP_ABOUT_YOU, STATUS_NOT_APPLICABLE),
+                step(STEP_PARQ, STATUS_NOT_APPLICABLE),
+            ]),
+            Some(false),
+            "bug: an answered role hid the coach-only answer beside it"
+        );
+        // The chat intake marks the PAR-Q alone.
+        assert_eq!(
+            trains(&[step(STEP_PARQ, STATUS_NOT_APPLICABLE)]),
+            Some(false),
+            "bug: the chat intake's coach-only answer is not read"
+        );
+    }
+
+    #[test]
+    fn an_answered_role_with_the_athlete_steps_kept_reads_true() {
+        assert_eq!(
+            trains(&[step(STEP_PROFILE_TYPE, STATUS_COMPLETE)]),
+            Some(true),
+            "bug: an answered role with no step waived is not read as training"
+        );
+        assert_eq!(
+            trains(&[
+                step(STEP_PROFILE_TYPE, STATUS_COMPLETE),
+                step(STEP_PARQ, STATUS_SKIPPED),
+            ]),
+            Some(true),
+            "bug: a PAR-Q put off is read as a coach who does not train"
+        );
+    }
+
+    #[test]
+    fn an_unanswered_role_reads_unknown_never_a_guess() {
+        assert_eq!(trains(&[]), None, "bug: no step row is read as an answer");
+        assert_eq!(
+            trains(&[step(STEP_PROFILE_TYPE, STATUS_SKIPPED)]),
+            None,
+            "bug: a role question put off is read as an answer"
+        );
+        assert_eq!(
+            trains(&[step(STEP_PARQ, STATUS_COMPLETE)]),
+            None,
+            "bug: an answered PAR-Q is read as the role answer"
+        );
     }
 
     #[test]

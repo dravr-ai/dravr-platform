@@ -44,7 +44,7 @@ use pierre_runtime_context::{resolve_tenant, TenantMode};
 use pierre_services::intake::{self, INTAKE_TOPICS};
 use pierre_services::invitation::STEP_COACH_SEAT;
 use pierre_services::locale::resolve_user_locale;
-use pierre_services::{about_you, athlete_state, onboarding_gate, parq};
+use pierre_services::{about_you, athlete_state, coach_sharing, onboarding_gate, parq};
 
 /// Response body for `GET /api/me/onboarding-status`.
 ///
@@ -76,6 +76,23 @@ pub struct OnboardingStatusResponse {
     /// steps as settled by the invitation. Read from the seat step's server
     /// row, which only a redeemed coach-seat invitation writes.
     pub settled_by_invite: bool,
+    /// Whether this person trains ([`intake::trains`]), the one answer every
+    /// client reads in place of deriving it from `steps` (carnet#2060):
+    /// `false` for a coach who answered that they coach others and do not
+    /// train, `true` once the role question is answered otherwise, `null`
+    /// while the answer is not recorded or the steps could not be read. Always
+    /// serialised, `null` included. A client treats `null` as training:
+    /// nothing is taken away on a guess.
+    pub trains: Option<bool>,
+    /// Whether this person owns their plan (carnet#1864): no human coach
+    /// receives their training in any group ([`coach_sharing::self_coached`]).
+    /// `false` while they share with a group's coach who holds coach access,
+    /// whether or not that coach has written any of it; `null` when their
+    /// groups or that access could not be read. A coach is never their own
+    /// coach: the groups they coach leave it `true`. A client treats `null`
+    /// as coached: the self-coached « Mon plan » shell is never opened on a
+    /// guess. Says nothing of whether they train ([`Self::trains`]).
+    pub self_coached: Option<bool>,
 }
 
 /// A single onboarding step's persisted status, for the client progress model.
@@ -153,6 +170,19 @@ async fn pillar_coverage(
     .map_or((0, false), |coverage| (coverage.covered, coverage.complete))
 }
 
+/// Whether `user_id` owns their plan, for the status read: best-effort like
+/// the rest of it, never a guess. An unreadable lookup is unknown (`None`),
+/// not "nobody coaches them".
+async fn self_coached(resources: &ServerContext, user_id: uuid::Uuid) -> Option<bool> {
+    coach_sharing::self_coached(&resources.common.repos, user_id)
+        .await
+        .inspect_err(
+            |e| warn!(user_id = %user_id, error = %e, "onboarding status: coach sharing unreadable"),
+        )
+        .ok()
+        .map(|alone| alone.is_some())
+}
+
 /// `GET /api/me/onboarding-status`
 ///
 /// First-party only (carnet#1982): pillar coverage is read from the agent's
@@ -193,14 +223,19 @@ pub async fn handle_self_get(
         pillar_coverage(&resources, active_tenant, auth.user_id).await;
 
     // Durable per-step onboarding state. Best-effort like pillar coverage: a read
-    // error degrades to "no persisted steps" rather than failing the routing gate.
-    let mut step_records = resources
+    // error degrades to "no persisted steps" rather than failing the routing gate,
+    // and to an unknown `trains`, never a guess either way.
+    let step_read = resources
         .common
         .repos
         .user_onboarding
         .get_onboarding_steps(&auth.user_id.to_string())
-        .await
-        .unwrap_or_default();
+        .await;
+    let trains = step_read
+        .as_ref()
+        .ok()
+        .and_then(|steps| intake::trains(steps));
+    let mut step_records = step_read.unwrap_or_default();
     // A connected athlete is past the connect step for good, so disconnecting
     // later never restarts the wizard (carnet#1341). Only a real connection
     // records it: an import still queued may fail, and that athlete still has
@@ -241,6 +276,8 @@ pub async fn handle_self_get(
         .await
         .unwrap_or(false);
 
+    let self_coached = self_coached(&resources, auth.user_id).await;
+
     Ok((
         StatusCode::OK,
         Json(OnboardingStatusResponse {
@@ -252,6 +289,8 @@ pub async fn handle_self_get(
             chosen_channel,
             coaches_others,
             settled_by_invite,
+            trains,
+            self_coached,
         }),
     )
         .into_response())

@@ -14,7 +14,7 @@ import { useAuth } from './useAuth';
 import { useOnboardingStatus } from './useOnboardingStatus';
 import {
   ATHLETE_STEP_IDS,
-  athleteStepsWaived as serverAthleteStepsWaived,
+  STEP_NOT_APPLICABLE,
   isConnectProviderRecorded,
   isConnectProviderSkipped,
   isServerStepComplete,
@@ -204,7 +204,9 @@ export function useOnboardingState({ invitedAsAthlete = false }: OnboardingArriv
     coachProposalDoneLocal || isServerStepComplete(serverSteps, 'coach_proposal');
   const parqDone = parqDoneLocal || isServerStepComplete(serverSteps, 'parq');
   const skippedProvider = skippedProviderLocal || isConnectProviderSkipped(serverSteps);
-  const athleteStepsWaived = athleteStepsWaivedLocal || serverAthleteStepsWaived(serverSteps);
+  // The server decides whether this person trains (carnet#2060); only its
+  // `false` waives the athlete steps, never a missing answer.
+  const athleteStepsWaived = athleteStepsWaivedLocal || onboardingStatus?.trains === false;
   const coachGroupDone = coachGroupDoneLocal || isServerStepComplete(serverSteps, 'coach_group');
   // The seat step's server row exists only where a coach-seat invitation
   // settled the seat before sign-in, so that coach never meets the step.
@@ -244,27 +246,56 @@ export function useOnboardingState({ invitedAsAthlete = false }: OnboardingArriv
 
   // Durability best-effort: the localStorage flag already advanced the flow, so a
   // failed server write is non-fatal (mirrors the coaching-persona write). The
-  // server record is read on the user's next session / other device.
-  const persistStep = useCallback(
+  // server record is read on the user's next session / other device. Resolves
+  // whether the row landed.
+  const writeStep = useCallback(
     (stepId: string, status: 'complete' | 'skipped' | 'not_applicable') => {
       recordStepInCache(stepId, status);
-      void userApi.setOnboardingStep(stepId, status).catch(() => {});
+      return userApi.setOnboardingStep(stepId, status).then(
+        () => true,
+        () => false,
+      );
     },
     [recordStepInCache],
   );
+  const persistStep = useCallback(
+    (stepId: string, status: 'complete' | 'skipped' | 'not_applicable') => {
+      void writeStep(stepId, status);
+    },
+    [writeStep],
+  );
 
+  // The role answer is what the server's `trains` is read from, so the cached
+  // status carries the answer at once, and is read again once the rows have
+  // landed: a status read racing the writes cannot leave a stale `trains`.
+  // The role row goes only after every waiver landed: a read before them finds
+  // no answer (`trains: null`), one after them `false`, never `true` for a
+  // coach who does not train. A waiver that fails leaves the role unrecorded
+  // and the cached answer in place, so the question is asked again elsewhere
+  // rather than the server reading them as training.
   const completeProfileType = useCallback(
     ({ trains }: { trains: boolean }) => {
       if (!trains) {
         if (athleteStepsWaivedKey) localStorage.setItem(athleteStepsWaivedKey, '1');
         setAthleteStepsWaivedLocal(true);
-        for (const stepId of ATHLETE_STEP_IDS) persistStep(stepId, 'not_applicable');
       }
       if (profileTypeKey) localStorage.setItem(profileTypeKey, '1');
       setProfileTypeChosenLocal(true);
-      persistStep('profile_type', 'complete');
+      queryClient.setQueryData<OnboardingStatusResponse>(
+        QUERY_KEYS.user.onboardingStatus(),
+        (cached) => cached && { ...cached, trains },
+      );
+      const role = () => writeStep('profile_type', 'complete');
+      const written = trains
+        ? role()
+        : Promise.all(ATHLETE_STEP_IDS.map((stepId) => writeStep(stepId, STEP_NOT_APPLICABLE))).then((landed) =>
+            landed.every(Boolean) ? role() : false,
+          );
+      void written.then((landed) => {
+        if (landed) void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.user.onboardingStatus() });
+      });
     },
-    [athleteStepsWaivedKey, profileTypeKey, persistStep],
+    [athleteStepsWaivedKey, profileTypeKey, writeStep, queryClient],
   );
 
   // The session's user is what App boots analytics on, so a yes starts

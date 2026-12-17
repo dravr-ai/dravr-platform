@@ -773,6 +773,7 @@ mod onboarding_gate_test;
 mod onboarding_parq_locale_test;
 mod onboarding_state_cas_test;
 mod onboarding_step_endpoint_test;
+mod onboarding_trains_test;
 mod one_season_plan_migration_test;
 mod one_zone_model_tools_test;
 mod originals_bundle_test;

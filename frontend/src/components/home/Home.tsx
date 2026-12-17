@@ -66,7 +66,7 @@ function HomePlan({
   const plan = useTrainingPlan();
   const home = useHomePreferences();
   const onboarding = useOnboardingStatus();
-  const healthFirst = onboarding.data !== undefined && healthCheckOutstanding(onboarding.data.steps);
+  const healthFirst = onboarding.data !== undefined && healthCheckOutstanding(onboarding.data);
   const buildPlan = () => {
     const draft = () => onOpenChatDraft(t('home.plan.buildDraft'));
     if (healthFirst) {

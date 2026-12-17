@@ -84,8 +84,8 @@ export interface OnboardingContext {
    * The user coaches others and does not train themselves, so the athlete
    * steps (the PAR-Q, and the about-you answers Home asks for) are not part
    * of their journey — neither asked nor shown on the progress bar. Durable
-   * as `not_applicable` step rows (see `athleteStepsWaived`), which the chat
-   * intake writes too.
+   * as `not_applicable` step rows, which the chat intake writes too; the
+   * server reads them into `trains: false` (carnet#2060).
    */
   athleteStepsWaived: boolean;
   /**
@@ -428,25 +428,18 @@ export const STEP_NOT_APPLICABLE = 'not_applicable';
 export const ATHLETE_STEP_IDS: readonly PersistedStepId[] = ['about_you', 'parq'];
 
 /**
- * Whether the server records the athlete steps as not part of this user's
- * journey — a coach who does not train, as answered on any surface. The wizard
- * marks both athlete steps; the chat intake marks `parq`, so any one suffices.
- */
-export function athleteStepsWaived(steps: PersistedOnboardingStep[] | undefined): boolean {
-  return (steps ?? []).some(
-    (s) => ATHLETE_STEP_IDS.includes(s.step_id as PersistedStepId) && s.status === STEP_NOT_APPLICABLE,
-  );
-}
-
-/**
  * Whether the PAR-Q is still to answer: no `complete` row — put off at the
- * third screen, or never asked — and the athlete steps not waived. Home's
- * « Construire mon plan » opens the health-check sheet first while this holds
- * (carnet#1530); the agent's plan tools do not read it.
+ * third screen, or never asked — and the person trains. Home's « Construire
+ * mon plan » opens the health-check sheet first while this holds
+ * (carnet#1530); the agent's plan tools do not read it. Whether they train is
+ * the server's `trains` (carnet#2060): only `false` spares the screen, so an
+ * answer not recorded yet (`null`) keeps it.
  */
-export function healthCheckOutstanding(steps: PersistedOnboardingStep[] | undefined): boolean {
-  if (athleteStepsWaived(steps)) return false;
-  return !(steps ?? []).some((s) => s.step_id === 'parq' && s.status === 'complete');
+export function healthCheckOutstanding(
+  status: { steps: PersistedOnboardingStep[]; trains: boolean | null } | undefined,
+): boolean {
+  if (status?.trains === false) return false;
+  return !(status?.steps ?? []).some((s) => s.step_id === 'parq' && s.status === 'complete');
 }
 
 /**

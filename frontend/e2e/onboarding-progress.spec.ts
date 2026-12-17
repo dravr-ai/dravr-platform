@@ -55,6 +55,7 @@ const ATHLETE = {
     steps: [{ step_id: 'profile_type', status: 'complete' }],
     chosen_channel: null,
     coaches_others: false,
+    trains: true,
   },
 };
 
@@ -68,6 +69,7 @@ const COACH = {
     ],
     chosen_channel: null,
     coaches_others: true,
+    trains: false,
   },
 };
 

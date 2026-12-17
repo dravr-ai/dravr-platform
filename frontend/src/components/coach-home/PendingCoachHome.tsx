@@ -39,7 +39,7 @@ interface PendingCoachHomeProps {
   /** Dashboard route navigator, `tab[/subview]`. */
   onNavigate: (route: string) => void;
   /**
-   * The coach trains too (`coachTrainsToo`): the switch to their own Home
+   * The coach trains too (the server's `trains`, carnet#2060): the switch to their own Home
    * leads the header. A coach who does not train has no other Home to go to.
    */
   trains: boolean;

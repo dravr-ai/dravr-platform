@@ -256,8 +256,9 @@ export async function setupCoachSeatMocks(page: Page, options: SeatMockOptions =
   await setupDashboardMocks(page, { role: 'user', skipProvidersRoute: true, managesRoster });
 
   await page.route('**/api/providers', (route) => route.fulfill(json(coachPlatforms)));
-  // Onboarded, the group step behind them: the room is where they landed. A
-  // coach who does not train has the athlete steps waived (carnet#1529).
+  // Onboarded, the role answered and the group step behind them: the room is
+  // where they landed. A coach who does not train has the athlete steps waived
+  // (carnet#1529).
   const waived = trains
     ? []
     : [
@@ -268,8 +269,15 @@ export async function setupCoachSeatMocks(page: Page, options: SeatMockOptions =
     route.fulfill(
       json({
         ...ONBOARDED_STATUS,
-        steps: [...ONBOARDED_STATUS.steps, { step_id: 'coach_group', status: 'complete' }, ...waived],
+        steps: [
+          ...ONBOARDED_STATUS.steps,
+          { step_id: 'profile_type', status: 'complete' },
+          { step_id: 'coach_group', status: 'complete' },
+          ...waived,
+        ],
         coaches_others: coachesOthers,
+        // What the server reads those rows into (carnet#2060).
+        trains,
       }),
     ),
   );

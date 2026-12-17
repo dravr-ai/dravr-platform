@@ -50,6 +50,7 @@ async function setupNewCoach(page: Page, { trainingPeaksCoach = false } = {}) {
         : [],
       chosen_channel: null,
       coaches_others: rolePicked,
+      trains: rolePicked ? false : null,
     }),
   );
   await page.route('**/api/user/coaching-role', async (route) => {

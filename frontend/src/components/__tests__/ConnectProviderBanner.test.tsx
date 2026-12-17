@@ -145,6 +145,7 @@ describe('ConnectProviderBanner — connect', () => {
     providers(providerStatus({ provider: 'strava', display_name: 'Strava', connected: false }));
     api.getOnboardingStatus.mockResolvedValue({
       steps: [{ step_id: 'about_you', status: 'not_applicable' }],
+      trains: false,
     });
     const { settled } = renderBanner('connect');
 

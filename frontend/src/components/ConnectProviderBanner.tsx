@@ -8,7 +8,6 @@ import { formatList } from '@pierre/chat-utils';
 import { CONNECTIONS_ROUTE } from '../constants/surfaceLayout';
 import { useProviderConnection } from '../hooks/useHome';
 import { useOnboardingStatus } from '../hooks/useOnboardingStatus';
-import { athleteStepsWaived } from '@pierre/shared-constants/onboarding';
 import { Button, ALERT_TONE } from './ui';
 
 /**
@@ -51,7 +50,7 @@ export function ConnectProviderBanner({ kind, onNavigate }: ConnectProviderBanne
       <ReconnectStrip names={providers.needsReconnect} onNavigate={onNavigate} />
     ) : null;
   }
-  if (providers.connected || athleteStepsWaived(onboardingStatus?.steps)) {
+  if (providers.connected || onboardingStatus?.trains === false) {
     return null;
   }
   return <ConnectNudge onNavigate={onNavigate} />;

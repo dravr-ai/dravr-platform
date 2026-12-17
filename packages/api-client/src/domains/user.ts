@@ -126,6 +126,25 @@ export interface OnboardingStatusResponse {
    * Absent from an older server, which reads as false.
    */
   settled_by_invite?: boolean;
+  /**
+   * Whether this person trains, decided on the server (carnet#2060): `false`
+   * for a coach who answered that they coach others and do not train, `true`
+   * once the role question is answered otherwise, `null` while the answer is
+   * not recorded or could not be read. Read `null` as training: nothing is
+   * taken away on a guess.
+   * No client derives it from `steps`.
+   */
+  trains: boolean | null;
+  /**
+   * Whether this person owns their plan (carnet#1864): no human coach
+   * receives their training in any group. `false` while they share with a
+   * group's coach who holds coach access, whether or not that coach has
+   * written any of it; `null` when their groups or that access could not be
+   * read; read `null` as coached. A coach is never their own coach: the
+   * groups they coach leave it `true`. Says nothing of whether they train
+   * (`trains`).
+   */
+  self_coached: boolean | null;
 }
 
 /**

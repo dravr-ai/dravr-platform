@@ -6,7 +6,6 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  athleteStepsWaived,
   currentOnboardingStep,
   healthCheckOutstanding,
   isConnectProviderRecorded,
@@ -801,15 +800,20 @@ describe('isConnectProviderSkipped — « Continuer sans connecter » is saved',
 
 describe('healthCheckOutstanding — « Construire mon plan » asks the PAR-Q first', () => {
   it('holds while the PAR-Q has no complete row: put off, or never asked', () => {
-    expect(healthCheckOutstanding([{ step_id: 'parq', status: 'skipped' }])).toBe(true);
-    expect(healthCheckOutstanding([])).toBe(true);
+    expect(healthCheckOutstanding({ steps: [{ step_id: 'parq', status: 'skipped' }], trains: true })).toBe(true);
+    expect(healthCheckOutstanding({ steps: [], trains: true })).toBe(true);
     expect(healthCheckOutstanding(undefined)).toBe(true);
   });
 
   it('opens once the PAR-Q is answered, and never holds a coach who does not train', () => {
-    expect(healthCheckOutstanding([{ step_id: 'parq', status: 'complete' }])).toBe(false);
-    expect(healthCheckOutstanding([{ step_id: 'parq', status: 'not_applicable' }])).toBe(false);
-    expect(healthCheckOutstanding([{ step_id: 'about_you', status: 'not_applicable' }])).toBe(false);
+    expect(healthCheckOutstanding({ steps: [{ step_id: 'parq', status: 'complete' }], trains: true })).toBe(false);
+    expect(
+      healthCheckOutstanding({ steps: [{ step_id: 'parq', status: 'not_applicable' }], trains: false }),
+    ).toBe(false);
+  });
+
+  it('keeps the screen while the answer is not recorded: nothing is taken away on a guess', () => {
+    expect(healthCheckOutstanding({ steps: [], trains: null })).toBe(true);
   });
 });
 
@@ -983,18 +987,7 @@ describe('coach who does not train — athlete steps leave the journey', () => {
   });
 });
 
-describe('athleteStepsWaived — durable coach-only record', () => {
-  it('is true when either athlete step is recorded not_applicable', () => {
-    expect(athleteStepsWaived([{ step_id: 'parq', status: 'not_applicable' }])).toBe(true);
-    expect(athleteStepsWaived([{ step_id: 'about_you', status: 'not_applicable' }])).toBe(true);
-  });
-
-  it('is false for skipped athlete steps, other steps, and no record', () => {
-    expect(athleteStepsWaived([{ step_id: 'parq', status: 'skipped' }])).toBe(false);
-    expect(athleteStepsWaived([{ step_id: 'profile_type', status: 'not_applicable' }])).toBe(false);
-    expect(athleteStepsWaived(undefined)).toBe(false);
-  });
-
+describe('not_applicable — the durable coach-only record', () => {
   it('is not a completion: a not_applicable step never reads done', () => {
     expect(isServerStepComplete([{ step_id: 'parq', status: 'not_applicable' }], 'parq')).toBe(false);
   });
