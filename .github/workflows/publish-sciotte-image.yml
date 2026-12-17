@@ -116,15 +116,10 @@ jobs:
         run: |
           REGISTRY="${{ vars.GCP_ARTIFACTS_REGISTRY_URL }}"
           SHORT_SHA="${{ steps.sha.outputs.short_sha }}"
-          REF="${{ inputs.sciotte_ref }}"
 
-          SCIOTTE_TAGS="${REGISTRY}/sciotte:${SHORT_SHA},${REGISTRY}/sciotte:latest"
-          # A version-tag ref also gets a version-named image tag
-          if [[ "${REF}" == v*.*.* ]]; then
-            SCIOTTE_TAGS="${SCIOTTE_TAGS},${REGISTRY}/sciotte:${REF}"
-          fi
-
-          echo "sciotte_tags=${SCIOTTE_TAGS}" >> "$GITHUB_OUTPUT"
+          # The SHA alone: `latest` and a release's version tag move after the
+          # Trivy gate, in "Name the scanned image".
+          echo "sciotte_tags=${REGISTRY}/sciotte:${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "registry=${REGISTRY}" >> "$GITHUB_OUTPUT"
 
       # The later of this file's date and the satellite's. A tag keeps the date of
@@ -207,6 +202,25 @@ jobs:
             --scanners vuln --exit-code 1 \
             "${{ steps.tags.outputs.registry }}/sciotte@${{ steps.build.outputs.digest }}"
 
+      # `latest` is what the deploy and terraform run, so it must never name an
+      # image the gate refused. One manifest write per tag: `gcloud artifacts
+      # docker tags add` deletes a tag before it re-creates it, and a failure
+      # between the two leaves the package without `latest`.
+      - name: Name the scanned image
+        env:
+          PACKAGE: ${{ steps.tags.outputs.registry }}/sciotte
+          DIGEST: ${{ steps.build.outputs.digest }}
+          REF: ${{ inputs.sciotte_ref }}
+        run: |
+          set -euo pipefail
+          TAGS=(--tag "${PACKAGE}:latest")
+          # A version-tag ref also gets a version-named image tag
+          if [[ "${REF}" == v*.*.* ]]; then
+            TAGS+=(--tag "${PACKAGE}:${REF}")
+          fi
+          # A carbon copy: the deploy compares the digest behind `latest`.
+          docker buildx imagetools create --prefer-index=false "${TAGS[@]}" "${PACKAGE}@${DIGEST}"
+
       - name: Upload Trivy results
         uses: github/codeql-action/upload-sarif@v4
         if: always() && steps.build.outcome == 'success'
@@ -217,4 +231,4 @@ jobs:
       - name: Output the session-read image digest
         run: |
           echo "Published: ${{ steps.tags.outputs.registry }}/sciotte@${{ steps.build.outputs.digest }}"
-          echo "Tags: ${{ steps.tags.outputs.sciotte_tags }}"
+          echo "Pushed as: ${{ steps.tags.outputs.sciotte_tags }}"

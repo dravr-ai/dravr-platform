@@ -110,15 +110,10 @@ jobs:
         run: |
           REGISTRY="${{ vars.GCP_ARTIFACTS_REGISTRY_URL }}"
           SHORT_SHA="${{ steps.sha.outputs.short_sha }}"
-          REF="${{ inputs.photograveur_ref }}"
 
-          PHOTOGRAVEUR_TAGS="${REGISTRY}/photograveur:${SHORT_SHA},${REGISTRY}/photograveur:latest"
-          # A version-tag ref also gets a version-named image tag
-          if [[ "${REF}" == v*.*.* ]]; then
-            PHOTOGRAVEUR_TAGS="${PHOTOGRAVEUR_TAGS},${REGISTRY}/photograveur:${REF}"
-          fi
-
-          echo "photograveur_tags=${PHOTOGRAVEUR_TAGS}" >> "$GITHUB_OUTPUT"
+          # The SHA alone: `latest` and a release's version tag move after the
+          # Trivy gate, in "Name the scanned image".
+          echo "photograveur_tags=${REGISTRY}/photograveur:${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "registry=${REGISTRY}" >> "$GITHUB_OUTPUT"
 
       - name: Build and push photograveur image
@@ -182,6 +177,25 @@ jobs:
             --scanners vuln --exit-code 1 \
             "${{ steps.tags.outputs.registry }}/photograveur@${{ steps.build.outputs.digest }}"
 
+      # `latest` is what the deploy and terraform run, so it must never name an
+      # image the gate refused. One manifest write per tag: `gcloud artifacts
+      # docker tags add` deletes a tag before it re-creates it, and a failure
+      # between the two leaves the package without `latest`.
+      - name: Name the scanned image
+        env:
+          PACKAGE: ${{ steps.tags.outputs.registry }}/photograveur
+          DIGEST: ${{ steps.build.outputs.digest }}
+          REF: ${{ inputs.photograveur_ref }}
+        run: |
+          set -euo pipefail
+          TAGS=(--tag "${PACKAGE}:latest")
+          # A version-tag ref also gets a version-named image tag
+          if [[ "${REF}" == v*.*.* ]]; then
+            TAGS+=(--tag "${PACKAGE}:${REF}")
+          fi
+          # A carbon copy: the deploy compares the digest behind `latest`.
+          docker buildx imagetools create --prefer-index=false "${TAGS[@]}" "${PACKAGE}@${DIGEST}"
+
       - name: Upload Trivy results
         uses: github/codeql-action/upload-sarif@v4
         if: always() && steps.build.outcome == 'success'
@@ -192,4 +206,4 @@ jobs:
       - name: Output photograveur image digest
         run: |
           echo "Published: ${{ steps.tags.outputs.registry }}/photograveur@${{ steps.build.outputs.digest }}"
-          echo "Tags: ${{ steps.tags.outputs.photograveur_tags }}"
+          echo "Pushed as: ${{ steps.tags.outputs.photograveur_tags }}"
