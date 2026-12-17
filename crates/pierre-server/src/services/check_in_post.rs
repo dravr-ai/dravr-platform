@@ -26,6 +26,10 @@
 //! (carnet#1855) — from a widget or a notification before the slot — is not
 //! asked again that day: their answer already had its proposal.
 //!
+//! A coach who turned their own training off (carnet#2150) is not checked in
+//! on either: the check-in reads their own training, and they said they have
+//! none. Their cadence is kept, so turning training back on resumes it.
+//!
 //! An account with no data yet — no activity and no sleep or recovery source
 //! (carnet#1099) — is not checked in on: a check-in reads the athlete's own
 //! data, and with none to read its reply could only be withheld. A plan is
@@ -79,6 +83,7 @@ use pierre_contremaitre::use_case_catalogue::Predicate;
 use pierre_core::errors::AppResult;
 use pierre_core::models::{CheckInCadence, PostPurpose, TenantId};
 use pierre_services::athlete_state::AthleteState;
+use pierre_services::intake;
 use pierre_services::stored_health::{self, SourceFilter};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -100,6 +105,9 @@ pub(crate) enum CheckInRun {
     Withheld(PostSurface),
     /// The athlete's cadence is `off`, or they never chose one.
     Off,
+    /// They coach others and said they do not train: the check-in reads a
+    /// training they have none of. Their cadence is kept for when they do.
+    NotTraining,
     /// The athlete has no data for a check-in to read yet.
     NoData,
     /// Nothing the check-in reads arrived since the last one landed
@@ -161,8 +169,8 @@ pub(crate) async fn run_check_in(
 }
 
 /// Why the day's check-in asks nothing of `athlete`, if it does not: they
-/// already answered it with a tap, have no data for it to read yet, or have
-/// nothing new since the last one.
+/// said they do not train, already answered it with a tap, have no data for
+/// it to read yet, or have nothing new since the last one.
 async fn nothing_to_ask(
     resources: &ServerContext,
     athlete: PostAthlete,
@@ -170,7 +178,12 @@ async fn nothing_to_ask(
     zone: &Zone,
     now: Timestamp,
 ) -> Option<CheckInRun> {
-    let (run, why) = if answered_on(resources, athlete, zone.date_at(now)).await {
+    let (run, why) = if does_not_train(resources, athlete).await {
+        (
+            CheckInRun::NotTraining,
+            "they coach others and do not train",
+        )
+    } else if answered_on(resources, athlete, zone.date_at(now)).await {
         (CheckInRun::Answered, "the athlete already answered today's")
     } else if !has_data(resources, athlete.user_id, athlete.tenant_id, now).await {
         (
@@ -184,6 +197,25 @@ async fn nothing_to_ask(
     };
     debug!(cadence = cadence.as_str(), "Check-in skipped: {why}");
     Some(run)
+}
+
+/// Whether `athlete` said they coach others and do not train
+/// ([`intake::trains`] reads `false`). Unreadable step rows read as training
+/// (logged): a skip must be sure.
+async fn does_not_train(resources: &ServerContext, athlete: PostAthlete) -> bool {
+    match resources
+        .common
+        .repos
+        .user_onboarding
+        .get_onboarding_steps(&athlete.user_id.to_string())
+        .await
+    {
+        Ok(steps) => intake::trains(&steps) == Some(false),
+        Err(e) => {
+            warn!(error = %e, "Check-in: whether the athlete trains is unreadable");
+            false
+        }
+    }
 }
 
 /// Whether the athlete has nothing new for the check-in to read since the

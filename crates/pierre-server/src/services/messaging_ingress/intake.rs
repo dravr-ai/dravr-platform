@@ -783,7 +783,9 @@ pub(super) struct PendingQuestionParams<'a> {
 ///
 /// Owns the whole decision, derived from the ledger alone:
 /// - no intake on the conversation, or a group → `None`
-/// - `probed` empty → the intake has never opened → ask the opener
+/// - `probed` empty → the intake has never opened → ask its first question
+///   ([`IntakeTopic::first`]: the role, or the PAR-Q+ once the role is
+///   answered)
 /// - `probed` non-empty → a coached turn ran while a question was outstanding,
 ///   which is only reachable because [`try_handle_intake`] declined it, and
 ///   mid-intake it declines exactly one thing: a message that did not parse as
@@ -826,7 +828,22 @@ pub(super) async fn try_build_pending_question(
     }
 
     let Some(awaiting) = IntakeTopic::awaiting(&state.probed) else {
-        // Nothing asked yet: open with the first question.
+        // Nothing asked yet: open with the first question, past the role
+        // when it is already answered. Unreadable steps ask nothing this
+        // turn; the next turn chooses again.
+        let steps = match resources
+            .common
+            .repos
+            .user_onboarding
+            .get_onboarding_steps(&user_id.to_string())
+            .await
+        {
+            Ok(steps) => steps,
+            Err(e) => {
+                warn!(error = %e, "intake: the onboarding steps are unreadable; asking nothing this turn");
+                return None;
+            }
+        };
         return deliver(DeliverArgs {
             resources,
             tenant_id,
@@ -836,7 +853,7 @@ pub(super) async fn try_build_pending_question(
             locale,
             state,
             raw_state,
-            topic: IntakeTopic::Persona,
+            topic: IntakeTopic::first(&steps),
             is_retry: false,
         })
         .await;

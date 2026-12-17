@@ -85,13 +85,26 @@ pub const STATUS_SKIPPED: &str = "skipped";
 /// Step status meaning the step is not part of this person's journey.
 ///
 /// Written for the athlete-only steps (`about_you`, `parq`) when someone says
-/// they coach others and do not train themselves. Distinct from
+/// they coach others and do not train themselves, and on the « I train too »
+/// setting's own row (`own_training`). Distinct from
 /// [`STATUS_SKIPPED`] on purpose: a skipped screen was offered and declined, a
 /// not-applicable one was never theirs to answer — and every surface reads it
 /// to keep the athlete questions, and the pillar walk, away from that coach.
 pub const STATUS_NOT_APPLICABLE: &str = "not_applicable";
 /// Step id for the about-you answers, shared with the web wizard.
 pub(crate) const STEP_ABOUT_YOU: &str = "about_you";
+/// Step id of the coach-only answer the « I train too » setting records
+/// ([`crate::trains_setting::set_trains`]), always [`STATUS_NOT_APPLICABLE`].
+///
+/// Server-only: no client writes it (`PUT /api/me/onboarding/steps` knows no
+/// such step), and [`athlete_steps_waived`] reads it beside the waivers on
+/// the athlete steps. The wizard and the chat intake record a coach who does
+/// not train on those steps' own rows, where nothing was answered yet. The
+/// setting changes an answer given long after, when `about_you` and `parq`
+/// may both hold one: a row of its own means turning training off never
+/// overwrites either, so on again finds them as they were, and an answer
+/// landing at the same moment is never written over.
+pub(crate) const STEP_OWN_TRAINING: &str = "own_training";
 /// Step id for the check-in cadence answer, shared with the web and mobile
 /// onboarding step.
 pub const STEP_CHECK_IN: &str = "check_in";
@@ -205,14 +218,35 @@ impl IntakeTopic {
 
     /// The next topic to ask, given the ledger.
     ///
-    /// The first topic nobody has answered yet — which is the first one absent
-    /// from the ledger, since a topic is recorded when it is *delivered*, and a
-    /// delivered question is either answered or ends the intake.
+    /// The first topic after the last one delivered that nobody has been asked
+    /// yet: a topic is recorded when it is *delivered*, a delivered question is
+    /// either answered or ends the intake, and topics go in order. An intake
+    /// that opened past the role question ([`Self::first`]) never comes back to
+    /// it.
     #[must_use]
     pub fn next(probed: &[TopicSlug]) -> Option<Self> {
+        let after = Self::awaiting(probed)
+            .and_then(|last| INTAKE_TOPICS.iter().position(|topic| *topic == last))
+            .map_or(0, |at| at + 1);
         INTAKE_TOPICS
             .into_iter()
+            .skip(after)
             .find(|topic| topic.attempts(probed) == 0)
+    }
+
+    /// The topic an intake opens with: the role question, or the first PAR-Q+
+    /// question once the role is answered ([`STEP_PROFILE_TYPE`] `complete`),
+    /// on another surface or by the « I train too » setting.
+    ///
+    /// Asking the role again would let a coach who trains answer « athlete »
+    /// and lose the record that they coach others.
+    #[must_use]
+    pub fn first(steps: &[OnboardingStepRecord]) -> Self {
+        if answered(steps, STEP_PROFILE_TYPE) {
+            Self::HeartCondition
+        } else {
+            Self::Persona
+        }
     }
 
     /// The topic the athlete's current message is answering: the last one
@@ -474,11 +508,13 @@ where
 /// False once either surface has recorded both steps — answered or skipped. A
 /// skipped step counts: the athlete already declined once, and re-opening the
 /// screen every time they start a conversation is how a safety feature becomes
-/// something people learn to dismiss.
+/// something people learn to dismiss. False too once the role is recorded
+/// beside the coach-only answer ([`athlete_steps_waived`]): the PAR-Q is not
+/// theirs, whether or not its own row says so.
 #[must_use]
 pub fn is_outstanding(steps: &[OnboardingStepRecord]) -> bool {
     let recorded = |id: &str| steps.iter().any(|step| step.step_id == id);
-    !(recorded(STEP_PROFILE_TYPE) && recorded(STEP_PARQ))
+    !(recorded(STEP_PROFILE_TYPE) && (recorded(STEP_PARQ) || athlete_steps_waived(steps)))
 }
 
 /// Whether this person said they coach others and do not train themselves.
@@ -486,7 +522,8 @@ pub fn is_outstanding(steps: &[OnboardingStepRecord]) -> bool {
 /// Read from the durable step rows, which every surface writes: any
 /// athlete-only step marked [`STATUS_NOT_APPLICABLE`] means the athlete
 /// questions are not theirs. The chat intake marks `parq`; the wizard marks
-/// both `about_you` and `parq`.
+/// both `about_you` and `parq`; the « I train too » setting marks its own
+/// row, `own_training`.
 #[must_use]
 pub fn athlete_steps_waived(steps: &[OnboardingStepRecord]) -> bool {
     steps
@@ -510,15 +547,20 @@ pub fn trains(steps: &[OnboardingStepRecord]) -> Option<bool> {
     if athlete_steps_waived(steps) {
         return Some(false);
     }
+    answered(steps, STEP_PROFILE_TYPE).then_some(true)
+}
+
+/// Whether the person answered `step_id`: its row reads [`STATUS_COMPLETE`].
+pub(crate) fn answered(steps: &[OnboardingStepRecord], step_id: &str) -> bool {
     steps
         .iter()
-        .any(|step| step.step_id == STEP_PROFILE_TYPE && step.status == STATUS_COMPLETE)
-        .then_some(true)
+        .any(|step| step.step_id == step_id && step.status == STATUS_COMPLETE)
 }
 
 /// Whether writing `status` to `step_id` is the coach-only answer.
 fn waives_athlete_steps(step_id: &str, status: &str) -> bool {
-    (step_id == STEP_PARQ || step_id == STEP_ABOUT_YOU) && status == STATUS_NOT_APPLICABLE
+    [STEP_PARQ, STEP_ABOUT_YOU, STEP_OWN_TRAINING].contains(&step_id)
+        && status == STATUS_NOT_APPLICABLE
 }
 
 /// Release the athlete's agent signup picked for a coach who does not train.
@@ -529,11 +571,14 @@ fn waives_athlete_steps(step_id: &str, status: &str) -> bool {
 /// write is a no-op. The agent their groups answer with is the group's own,
 /// untouched.
 ///
-/// The selection is cleared rather than pointed at the roster agent: their
-/// own thread resolves it from the answer at every turn
-/// ([`crate::default_agent::own_thread_default`]), so an answer that changes
-/// later — a reset, then "I train" — moves them back to an athlete's agent
-/// with nothing left behind to undo.
+/// The selection is cleared rather than pointed at the roster agent: a thread
+/// of their own bound without one resolves its agent from the answer
+/// ([`crate::conversation_forge::selected_or_system_agent`]) — the messaging
+/// DM at every turn, an in-app thread when it is forged — so an answer that
+/// changes later reads the new answer's agent, with no selection left behind
+/// to undo. An in-app thread already bound keeps its agent until something
+/// rebinds it: the « I train too » setting rebinds their own thread and their
+/// plan thread ([`crate::trains_setting::set_trains`]).
 ///
 /// The answer is the person's, like the step rows, while the selection is per
 /// membership: every membership is cleared, not only the tenant the answer
@@ -731,6 +776,8 @@ pub async fn join_onboarding_team(
 
 #[cfg(test)]
 mod tests {
+    use std::slice;
+
     use super::*;
 
     fn step(step_id: &str, status: &str) -> OnboardingStepRecord {
@@ -881,6 +928,86 @@ mod tests {
             trains(&[step(STEP_PARQ, STATUS_COMPLETE)]),
             None,
             "bug: an answered PAR-Q is read as the role answer"
+        );
+    }
+
+    /// Which rows leave the PAR-Q to be asked: no row at all, never a skip,
+    /// and never beside the coach-only answer.
+    #[test]
+    fn a_coach_who_trains_owes_the_screen_until_they_answer_it() {
+        let role = step(STEP_PROFILE_TYPE, STATUS_COMPLETE);
+        assert!(
+            is_outstanding(slice::from_ref(&role)),
+            "bug: with no PAR-Q row the chat intake asks nothing"
+        );
+        assert!(
+            !is_outstanding(&[role.clone(), step(STEP_PARQ, STATUS_SKIPPED)]),
+            "bug: a screen recorded as skipped is asked again in chat"
+        );
+        assert!(
+            !is_outstanding(&[role.clone(), step(STEP_PARQ, STATUS_COMPLETE)]),
+            "bug: an answered screen is asked again"
+        );
+        assert!(
+            !is_outstanding(&[role, step(STEP_OWN_TRAINING, STATUS_NOT_APPLICABLE)]),
+            "bug: a coach who turned their training off is asked the PAR-Q in chat"
+        );
+    }
+
+    /// An answered role opens the intake on the PAR-Q+, and the walk goes on
+    /// from there without coming back to the role question.
+    #[test]
+    fn an_answered_role_opens_on_the_health_screen_and_never_asks_it_again() {
+        assert_eq!(
+            IntakeTopic::first(&[]),
+            IntakeTopic::Persona,
+            "bug: an intake with no role on record skips the role question"
+        );
+        assert_eq!(
+            IntakeTopic::first(&[step(STEP_PROFILE_TYPE, STATUS_SKIPPED)]),
+            IntakeTopic::Persona,
+            "bug: a role put off reads as answered"
+        );
+        assert_eq!(
+            IntakeTopic::first(&[step(STEP_PROFILE_TYPE, STATUS_COMPLETE)]),
+            IntakeTopic::HeartCondition,
+            "bug: an answered role is asked again"
+        );
+        let opened_on_the_screen = [IntakeTopic::HeartCondition.slug()];
+        assert_eq!(
+            IntakeTopic::next(&opened_on_the_screen),
+            Some(IntakeTopic::ChestPain),
+            "bug: the walk went back to the role question it skipped"
+        );
+        let asked_twice = [IntakeTopic::Persona.slug(), IntakeTopic::Persona.slug()];
+        assert_eq!(
+            IntakeTopic::next(&asked_twice),
+            Some(IntakeTopic::HeartCondition),
+            "bug: a role question asked again is not followed by the screen"
+        );
+    }
+
+    /// The setting's own row is the whole coach-only answer, and only as
+    /// not applicable.
+    #[test]
+    fn the_settings_own_row_reads_as_a_coach_who_does_not_train() {
+        let role = step(STEP_PROFILE_TYPE, STATUS_COMPLETE);
+        let about_you = step(STEP_ABOUT_YOU, STATUS_COMPLETE);
+        let parq = step(STEP_PARQ, STATUS_COMPLETE);
+        assert_eq!(
+            trains(&[
+                role.clone(),
+                about_you,
+                parq,
+                step(STEP_OWN_TRAINING, STATUS_NOT_APPLICABLE),
+            ]),
+            Some(false),
+            "bug: answered athlete steps hide the setting's coach-only answer"
+        );
+        assert_eq!(
+            trains(&[role, step(STEP_OWN_TRAINING, STATUS_COMPLETE)]),
+            Some(true),
+            "bug: the setting's row read as the coach-only answer in another status"
         );
     }
 

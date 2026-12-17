@@ -179,19 +179,21 @@ pub async fn coaches_group(
     })
 }
 
-/// Whether the account coaches: the roster grant (`manages_roster`), or the
-/// coach-only answer recorded at onboarding (it coaches and does not train).
+/// Whether the account coaches: the roster grant (`manages_roster`), the
+/// answer that they coach others (`coaches_others`, held before any access is
+/// granted, whether or not they train), or the coach-only answer recorded at
+/// onboarding. The one rule behind the seat and the « I train too » setting.
 ///
 /// # Errors
 ///
 /// Returns the repository error from the user or onboarding lookup.
-async fn account_coaches(repos: &RepositoryRegistry, user_id: Uuid) -> AppResult<bool> {
+pub(crate) async fn account_coaches(repos: &RepositoryRegistry, user_id: Uuid) -> AppResult<bool> {
     let grant = repos
         .users
         .get_global(user_id)
         .await?
         .is_some_and(|user| user.manages_roster);
-    if grant {
+    if grant || repos.users.coaches_others(user_id).await? {
         return Ok(true);
     }
     let steps = repos

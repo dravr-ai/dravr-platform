@@ -90,6 +90,16 @@ pub trait UserOnboardingRepository: Send + Sync {
         tenant_id: Option<&str>,
     ) -> AppResult<()>;
 
+    /// Delete a step's row while it still holds `status`, so the step is
+    /// pending again. A row holding any other status stays as it is: the
+    /// answer a concurrent write put there is never the one deleted.
+    async fn clear_onboarding_step(
+        &self,
+        user_id: &str,
+        step_id: &str,
+        status: &str,
+    ) -> AppResult<()>;
+
     /// Every recorded step state for a user (rows exist only for reached steps).
     async fn get_onboarding_steps(&self, user_id: &str) -> AppResult<Vec<OnboardingStepRecord>>;
 
@@ -267,6 +277,11 @@ pub(crate) const UPSERT_ONBOARDING_STEP_SQL: &str = r"
                 updated_at = CURRENT_TIMESTAMP
             ";
 
+/// Delete one step's row while it holds the given status. Every column it
+/// compares is `TEXT` on both engines, so one statement serves both.
+pub(crate) const CLEAR_ONBOARDING_STEP_SQL: &str =
+    "DELETE FROM user_onboarding WHERE user_id = $1 AND step_id = $2 AND status = $3";
+
 /// Read every recorded step for a user. Scoped by `user_id` alone, which is the
 /// trait's documented isolation boundary. `updated_at` is `TEXT` on `SQLite`
 /// and `TIMESTAMPTZ` on Postgres, so it is read cast to text on both and
@@ -399,6 +414,25 @@ macro_rules! impl_user_onboarding_repository {
                     .await
                     .map_err(|e| {
                         AppError::database(format!("Failed to upsert user_onboarding: {e}"))
+                    })?;
+
+                Ok(())
+            }
+
+            async fn clear_onboarding_step(
+                &self,
+                user_id: &str,
+                step_id: &str,
+                status: &str,
+            ) -> AppResult<()> {
+                sqlx::query(CLEAR_ONBOARDING_STEP_SQL)
+                    .bind(user_id)
+                    .bind(step_id)
+                    .bind(status)
+                    .execute(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to clear user_onboarding: {e}"))
                     })?;
 
                 Ok(())

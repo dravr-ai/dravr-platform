@@ -87,6 +87,57 @@ async fn user_onboarding_step_roundtrip_and_upsert() {
     );
 }
 
+/// A step is cleared only while it holds the status named, for the user
+/// named: an answer written over it, another step and another user stay.
+#[tokio::test]
+async fn clearing_a_step_deletes_it_only_while_it_holds_that_status() {
+    common::init_server_config();
+    let database = common::create_test_database().await.expect("test db");
+    let onboarding = &database.repositories().user_onboarding;
+    let (user_id, _user) = common::create_test_user(&database)
+        .await
+        .expect("test user");
+    let uid = user_id.to_string();
+    let other = Uuid::new_v4().to_string();
+    for (user, step, status) in [
+        (&uid, "about_you", "not_applicable"),
+        (&uid, "parq", "complete"),
+        (&other, "about_you", "not_applicable"),
+    ] {
+        onboarding
+            .set_onboarding_step(user, step, status, None, None)
+            .await
+            .expect("seed a step");
+    }
+
+    for step in ["about_you", "parq", "profile_type"] {
+        onboarding
+            .clear_onboarding_step(&uid, step, "not_applicable")
+            .await
+            .expect("a step with no such row is no error");
+    }
+
+    let left = onboarding.get_onboarding_steps(&uid).await.expect("steps");
+    let left: Vec<_> = left
+        .iter()
+        .map(|step| (step.step_id.as_str(), step.status.as_str()))
+        .collect();
+    assert_eq!(
+        left,
+        [("parq", "complete")],
+        "bug: the waiver stayed, or the answered step went with it"
+    );
+    assert_eq!(
+        onboarding
+            .get_onboarding_steps(&other)
+            .await
+            .expect("the other user's steps")
+            .len(),
+        1,
+        "bug: another user's step was cleared"
+    );
+}
+
 #[tokio::test]
 async fn user_onboarding_steps_are_scoped_per_user() {
     common::init_server_config();

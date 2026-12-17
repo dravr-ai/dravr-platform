@@ -1,5 +1,5 @@
-// ABOUTME: HTTP boundary for the onboarding-status check — single cheap call frontends use to gate routing
-// ABOUTME: Returns {needs_provider_connection: bool} based on services::onboarding_gate as source of truth
+// ABOUTME: HTTP boundary for onboarding: the status clients gate routing on, the step rows, the PAR-Q and the coach's setting
+// ABOUTME: Thin over pierre_services (onboarding_gate, intake, trains_setting), which hold every rule it serves
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -10,9 +10,11 @@
 //!   `{needs_provider_connection: bool}`. Web and mobile clients call this
 //!   right after login to decide whether to render the onboarding screen or
 //!   route to the main UI.
+//! - `PUT /api/me/trains` — a coach's « I train too » setting, which serves
+//!   back the `trains` the status carries.
 //!
-//! Logic lives in [`pierre_services::onboarding_gate`]; this module is the
-//! thin HTTP boundary.
+//! Logic lives in [`pierre_services::onboarding_gate`], [`intake`] and
+//! [`trains_setting`]; this module is the thin HTTP boundary.
 
 use std::sync::Arc;
 
@@ -44,7 +46,9 @@ use pierre_runtime_context::{resolve_tenant, TenantMode};
 use pierre_services::intake::{self, INTAKE_TOPICS};
 use pierre_services::invitation::STEP_COACH_SEAT;
 use pierre_services::locale::resolve_user_locale;
-use pierre_services::{about_you, athlete_state, coach_sharing, onboarding_gate, parq};
+use pierre_services::{
+    about_you, athlete_state, coach_sharing, onboarding_gate, parq, trains_setting,
+};
 
 /// Response body for `GET /api/me/onboarding-status`.
 ///
@@ -93,6 +97,21 @@ pub struct OnboardingStatusResponse {
     /// as coached: the self-coached « Mon plan » shell is never opened on a
     /// guess. Says nothing of whether they train ([`Self::trains`]).
     pub self_coached: Option<bool>,
+}
+
+/// Request body for `PUT /api/me/trains`.
+#[derive(Debug, Deserialize)]
+pub struct SetTrainsRequest {
+    /// Whether the coach trains too.
+    pub trains: bool,
+}
+
+/// Response body for `PUT /api/me/trains`.
+#[derive(Debug, Serialize)]
+pub struct TrainsResponse {
+    /// The answer as the server now reads it, the same field as
+    /// [`OnboardingStatusResponse::trains`].
+    pub trains: Option<bool>,
 }
 
 /// A single onboarding step's persisted status, for the client progress model.
@@ -294,6 +313,46 @@ pub async fn handle_self_get(
         }),
     )
         .into_response())
+}
+
+/// `PUT /api/me/trains` — set whether a coach trains too (carnet#2150).
+///
+/// The setting behind the app's « Je m'entraîne aussi »: the rule, the step
+/// rows it writes and what stays asked are [`trains_setting::set_trains`]'s.
+/// It is a setting and no onboarding step, so it reports no funnel event.
+///
+/// First-party only, as the health screen it puts back is
+/// ([`handle_parq_post`]). Refused before anything is read.
+///
+/// # Errors
+///
+/// Returns `AppError` when authentication fails or a read or write fails;
+/// `PermissionDenied` for an outside credential, and for an account that
+/// coaches nobody, which carries `details.reason`
+/// [`trains_setting::NOT_A_COACH`].
+pub async fn handle_trains_put(
+    State(resources): State<Arc<ServerContext>>,
+    auth: AuthenticatedUser,
+    Json(req): Json<SetTrainsRequest>,
+) -> Result<Response, AppError> {
+    if ai_scope::served_outside(auth.acts_for_outside_client()) {
+        return Err(AppError::new(
+            ErrorCode::PermissionDenied,
+            "Whether a coach trains is set only in Dravr, never by outside AI apps.",
+        ));
+    }
+    let tenant_id = resolve_tenant(&resources, &auth, TenantMode::Optional)
+        .await?
+        .map(|tenant| tenant.to_string());
+    let trains = trains_setting::set_trains(
+        &resources.common.repos,
+        auth.user_id,
+        tenant_id.as_deref(),
+        req.trains,
+    )
+    .await?;
+    info!(user_id = %auth.user_id, trains = req.trains, "Coach training setting updated");
+    Ok((StatusCode::OK, Json(TrainsResponse { trains })).into_response())
 }
 
 /// A PAR-Q+ question for the structured medical-safety screen.
@@ -752,6 +811,7 @@ impl OnboardingRoutes {
         let router = Router::new()
             .route("/api/me/onboarding-status", get(handle_self_get))
             .route("/api/me/onboarding/steps/{step_id}", put(handle_step_put))
+            .route("/api/me/trains", put(handle_trains_put))
             .route("/api/me/parq", get(handle_parq_get).post(handle_parq_post))
             .route("/api/me/about-you", post(handle_about_you_post));
         // Getting started reads the first-run flows the chat pipeline records.

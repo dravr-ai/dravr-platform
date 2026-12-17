@@ -489,9 +489,10 @@ impl RoutineEngine {
                         skipped = Some(SkipCause::NothingNew);
                         WakeOutcome::Skipped
                     }
-                    CheckInRun::Off | CheckInRun::Answered | CheckInRun::AlreadyClaimed => {
-                        WakeOutcome::Skipped
-                    }
+                    CheckInRun::Off
+                    | CheckInRun::NotTraining
+                    | CheckInRun::Answered
+                    | CheckInRun::AlreadyClaimed => WakeOutcome::Skipped,
                 }
             }
             RoutineKind::MorningBrief => {

@@ -777,6 +777,28 @@ async fn test_parity_user_onboarding() {
             "{backend}: updated_at is the engine clock at the write, in UTC: {written}"
         );
 
+        // Clearing deletes the step holding the named status, and no other.
+        for step in ["profile_type", "messaging_channel"] {
+            repos
+                .user_onboarding
+                .clear_onboarding_step(&uid, step, "skipped")
+                .await
+                .unwrap_or_else(|e| panic!("{backend}: clear {step} must succeed: {e}"));
+        }
+        let left: Vec<String> = repos
+            .user_onboarding
+            .get_onboarding_steps(&uid)
+            .await
+            .unwrap_or_else(|e| panic!("{backend}: get after clear must not error: {e}"))
+            .into_iter()
+            .map(|step| step.step_id)
+            .collect();
+        assert_eq!(
+            left,
+            ["messaging_channel"],
+            "bug: {backend}: the skipped step stayed, or the completed one was cleared with it"
+        );
+
         // Isolation: a different user_id (never inserted) sees none of these rows.
         let other_user = Uuid::new_v4().to_string();
         let other = repos

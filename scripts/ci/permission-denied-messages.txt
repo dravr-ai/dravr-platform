@@ -133,6 +133,7 @@ crates/pierre-server/src/routes/messaging/linking/oauth_link.rs:This link was st
 crates/pierre-server/src/routes/messaging/slack_actions/ops_card.rs:A tier is raised only by an active admin
 crates/pierre-server/src/routes/messaging/slack_actions/ops_card.rs:Coach access is decided only by an active admin
 crates/pierre-server/src/routes/onboarding.rs:The athlete's health screen is answered only in Dravr, never by outside AI apps.
+crates/pierre-server/src/routes/onboarding.rs:Whether a coach trains is set only in Dravr, never by outside AI apps.
 crates/pierre-server/src/routes/whats_new.rs:What's New reaches every tenant: a token scoped to one tenant cannot manage it
 crates/pierre-server/src/services/archive_import/upload.rs:This origin may not upload
 crates/pierre-server/src/services/memory_facts.rs:The athlete's agent's memory is changed only in Dravr, never by outside AI apps.
@@ -150,6 +151,7 @@ crates/pierre-services/src/coached_athlete.rs:{athlete} has stopped sharing thei
 crates/pierre-services/src/group_coach_claim.rs:Only the group's owner, with coach access, can become its coach
 crates/pierre-services/src/group_invite_hold.rs:This coach link is not for your account.
 crates/pierre-services/src/passkey_enrolment.rs:Removing an active passkey needs a confirmation with one of your passkeys
+crates/pierre-services/src/trains_setting.rs:Only a coach can say whether they also train
 crates/pierre-tool-runtime/src/context.rs:Admin privileges required for this operation
 crates/pierre-tool-runtime/src/context.rs:Tenant context required for this operation
 crates/pierre-tool-runtime/src/implementations/admin_support.rs:A support session through an assistant runs over MCP or A2A only; in Dravr's own app, use the admin console

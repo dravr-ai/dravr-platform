@@ -353,6 +353,36 @@ mod group_coach_seat_tests {
         );
     }
 
+    /// A coach whose access is not granted yet, and who trains, owns the group
+    /// onboarding made: having answered that they coach others makes them its
+    /// coach, so turning their own training on keeps them in the seat
+    /// (carnet#2150).
+    #[tokio::test]
+    #[serial]
+    async fn a_coach_who_trains_and_owns_their_group_is_talked_to_as_its_coach() {
+        let (resources, requests) = harness().await;
+        let (coach, tenant) = create_user(&resources, "seat-coach-who-trains@example.com").await;
+        resources
+            .common
+            .repos
+            .users
+            .set_coaches_others(coach.id, true)
+            .await
+            .unwrap();
+        let group_id = create_group(&resources, tenant, coach.id, None, &[]).await;
+
+        let prompts = group_turn_prompts(&resources, &requests, &coach, group_id).await;
+
+        assert!(
+            prompts.contains(COACH_SEAT_MARKER),
+            "bug: a coach who trains lost the seat of the group they own"
+        );
+        assert!(
+            !prompts.contains(OWN_PROVIDERS_MARKER),
+            "bug: the coach's own connected providers reached their group's turn"
+        );
+    }
+
     /// A seat is a role in one group: the same coach-only account, joined as an
     /// athlete in someone else's group, is that turn's subject as usual.
     #[tokio::test]

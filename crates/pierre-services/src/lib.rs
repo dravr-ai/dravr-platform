@@ -354,6 +354,9 @@ pub mod personas;
 /// reaches the athlete verbatim instead of paraphrased.
 pub mod intake;
 
+/// A coach's « I train too » setting: the one write behind `PUT /api/me/trains`.
+pub mod trains_setting;
+
 /// Ending a guided walk, the one way: retired by compare-and-set, its profile
 /// window closed, whether it ran out of questions or the athlete stopped it.
 pub mod walk_end;

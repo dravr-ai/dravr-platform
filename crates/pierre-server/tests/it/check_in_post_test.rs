@@ -38,6 +38,7 @@ use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::services::platform_post::{PostAccess, PostSurface};
 use pierre_mcp_server::services::routine_engine::{HoldReason, RoutineEngine, WakeOutcome};
 use pierre_mcp_server::services::routine_waker::Wake;
+use pierre_services::trains_setting;
 use uuid::Uuid;
 
 use crate::messaging_fixtures;
@@ -972,6 +973,63 @@ async fn an_athlete_who_answered_today_is_not_checked_in_on_again() {
         asked_for(&fx, user_id).len(),
         1,
         "Tuesday is asked as usual"
+    );
+}
+
+/// A coach who turned their own training off (carnet#2150) is not checked in
+/// on: the check-in reads a training they said they have none of. Their
+/// cadence is kept, so turning it back on resumes the check-in next morning.
+#[tokio::test]
+async fn a_coach_who_does_not_train_is_not_checked_in_on_until_they_do() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let (user_id, _) = athlete(&fx, Some(CheckInCadence::Daily), None).await;
+    let repos = &fx.resources.common.repos;
+    repos.users.set_coaches_others(user_id, true).await.unwrap();
+    assert_eq!(
+        trains_setting::set_trains(repos, user_id, None, false)
+            .await
+            .unwrap(),
+        Some(false),
+        "test setup bug: the coach still trains"
+    );
+
+    let monday = fx.run(at(0, 0, 0), at(0, 12, 0)).await;
+    assert_eq!(
+        monday.len(),
+        1,
+        "bug: Monday's slot did not run once: {monday:?}"
+    );
+    assert_eq!(
+        monday[0].1,
+        WakeOutcome::Skipped,
+        "bug: a coach who does not train was checked in on"
+    );
+    assert!(
+        asked_for(&fx, user_id).is_empty(),
+        "bug: a check-in was asked of a coach who does not train"
+    );
+
+    assert_eq!(
+        trains_setting::set_trains(repos, user_id, None, true)
+            .await
+            .unwrap(),
+        Some(true),
+        "test setup bug: the coach does not train again"
+    );
+    let tuesday = fx.run_to(at(1, 12, 0)).await;
+    assert_eq!(
+        tuesday.len(),
+        1,
+        "bug: Tuesday's slot did not run once: {tuesday:?}"
+    );
+    assert!(
+        matches!(tuesday[0].1, WakeOutcome::Posted(_)),
+        "bug: the cadence did not resume once they train: {tuesday:?}"
+    );
+    assert_eq!(
+        asked_for(&fx, user_id).len(),
+        1,
+        "bug: training again did not bring the check-in back"
     );
 }
 

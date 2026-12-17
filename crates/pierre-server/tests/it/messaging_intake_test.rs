@@ -464,6 +464,24 @@ mod intake_tests {
             .unwrap_or(0)
     }
 
+    /// The intake's ledger: the slug of each question delivered, in order.
+    async fn probed(resources: &ServerContext, user_id: Uuid) -> Vec<String> {
+        let Some(raw) = onboarding_state(resources, user_id).await else {
+            return Vec::new();
+        };
+        let state: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        if state.get("flow").and_then(serde_json::Value::as_str) != Some("intake") {
+            return Vec::new();
+        }
+        let Some(probed) = state["probed"].as_array() else {
+            return Vec::new();
+        };
+        probed
+            .iter()
+            .filter_map(|slug| slug.as_str().map(str::to_owned))
+            .collect()
+    }
+
     /// The guided flow the conversation currently carries, if any is active.
     async fn active_flow(resources: &ServerContext, user_id: Uuid) -> Option<String> {
         let raw = onboarding_state(resources, user_id).await?;
@@ -1168,6 +1186,67 @@ mod intake_tests {
             probed_count(&resources, user_id).await,
             0,
             "an intake question in a group would publish a medical screen to the room"
+        );
+    }
+
+    /// A coach who turned their own training on has the role on record: a
+    /// chat app opens the intake on the PAR-Q+ and never asks the role again,
+    /// so an answer « athlete » there cannot take the coach's side away
+    /// (carnet#2150).
+    #[tokio::test]
+    #[serial]
+    async fn an_answered_role_opens_the_intake_on_the_health_screen() {
+        let mock = MockLlm::new();
+        let calls = mock.counter();
+        let resources = create_test_server_resources_with_llm(Arc::new(mock))
+            .await
+            .unwrap();
+
+        let (user_id, tenant_id) =
+            create_user_with_own_tenant(&resources, "intake_role_known@example.com").await;
+        let repos = &resources.common.repos;
+        repos.users.set_coaches_others(user_id, true).await.unwrap();
+        repos
+            .user_onboarding
+            .set_onboarding_step(
+                &user_id.to_string(),
+                "profile_type",
+                "complete",
+                None,
+                Some(&tenant_id.to_string()),
+            )
+            .await
+            .unwrap();
+        link_channel(&resources, tenant_id, user_id, "88").await;
+
+        send_turn(&resources, 8801, 88, "Bonjour", false).await;
+        assert!(
+            wait_for_turns(&calls, 1).await,
+            "bug: the coach's first message was not answered"
+        );
+        assert!(
+            wait_for_probes(&resources, user_id, 1).await,
+            "bug: the intake did not open for a PAR-Q never answered"
+        );
+        assert_eq!(
+            probed(&resources, user_id).await,
+            ["intake:heart_condition"],
+            "bug: the intake asked the role again instead of the PAR-Q+"
+        );
+
+        send_turn(&resources, 8802, 88, "2", false).await;
+        assert!(
+            wait_for_probes(&resources, user_id, 2).await,
+            "bug: the first PAR-Q+ answer was not followed by the next question"
+        );
+        assert_eq!(
+            probed(&resources, user_id).await,
+            ["intake:heart_condition", "intake:chest_pain"],
+            "bug: the walk went back to the role question it skipped"
+        );
+        assert!(
+            coaches_others(&resources, user_id).await,
+            "bug: the coach's side was taken away"
         );
     }
 }

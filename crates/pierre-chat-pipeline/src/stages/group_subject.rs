@@ -291,9 +291,10 @@ pub(crate) async fn writes_as_coach(
 ///
 /// The seat is the group's recorded human coach while they hold coach access
 /// (a coach whose access was taken back is a member here), or its owner when
-/// the owner is a coach: one holding `manages_roster`, or one who said at
-/// onboarding that they coach and do not train. A plain athlete who created a
-/// group with friends owns it too, and stays its subject.
+/// the owner is a coach: one holding `manages_roster`, one who answered that
+/// they coach others, or one who said at onboarding that they coach and do
+/// not train. A plain athlete who created a group with friends owns it too,
+/// and stays its subject.
 ///
 /// Every lookup failure degrades to `None` — the sender stays the subject,
 /// which is what every turn did before this stage existed.
