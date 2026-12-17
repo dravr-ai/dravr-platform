@@ -93,7 +93,11 @@ FROM public.ecr.aws/docker/library/alpine:3.23
 # that Trivy reports against libcrypto3 and libssl3 3.5.9-r1. Gated the
 # 2026-12-02 dev deploys of 207825e83 and 2c614e217, which touched no frontend
 # Docker file.
-ARG APK_SECURITY_EPOCH=2026-12-02
+# busybox 1.37.0-r32 closes CVE-2026-38754, a HIGH heap overflow in
+# ifsbreakup() that Trivy reports against busybox, busybox-binsh and ssl_client
+# 1.37.0-r31. Gated the 2026-12-17 dev deploy of 786c1acc1, which touched no
+# frontend Docker file.
+ARG APK_SECURITY_EPOCH=2026-12-17
 
 # nginx (patched, fixes CVE-2026-9256) + gettext for envsubst (the official nginx
 # image bundled envsubst; plain alpine does not). apk upgrade patches the rest of
