@@ -47,6 +47,7 @@ mod harness_memory_repository_test;
 mod home_preferences_test;
 mod impersonation_test;
 mod last_active_admin_guard_test;
+mod llm_account_outages_test;
 mod member_tenants_test;
 mod oauth2_server_repository_test;
 mod oauth_child_grant_race_test;

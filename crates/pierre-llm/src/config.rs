@@ -756,6 +756,26 @@ impl LlmModelConfig {
     }
 }
 
+/// The variable holding the credential a kind's first account authenticates
+/// with, so its outages are kept under that account. `None` for a kind with no
+/// key of its own here (Copilot's ACP and SDK runners, a local endpoint, the
+/// router), whose outages stay in this process.
+pub(crate) const fn account_env_key(kind: LlmProviderType) -> Option<&'static str> {
+    match kind.construction() {
+        ProviderConstruction::HttpApi(HttpProvider::Anthropic) => Some("ANTHROPIC_API_KEY"),
+        ProviderConstruction::HttpApi(HttpProvider::Gemini) => Some("GEMINI_API_KEY"),
+        ProviderConstruction::HttpApi(HttpProvider::Groq) => Some("GROQ_API_KEY"),
+        ProviderConstruction::HttpApi(HttpProvider::Cohere) => Some("COHERE_API_KEY"),
+        ProviderConstruction::HttpApi(HttpProvider::OpenRouter) => Some("OPENROUTER_API_KEY"),
+        ProviderConstruction::OpenAiApi => Some("OPENAI_API_KEY"),
+        ProviderConstruction::Cli(runner_type) => credential_env_key(runner_type),
+        ProviderConstruction::HttpApi(HttpProvider::Local)
+        | ProviderConstruction::CopilotHeadless
+        | ProviderConstruction::CopilotSdk
+        | ProviderConstruction::Router => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ChainEntry, LlmChain, LlmModelConfig, LlmProviderType, RETIRED_CHAIN_ENV_VARS};

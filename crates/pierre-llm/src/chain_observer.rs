@@ -26,10 +26,11 @@
 //! the tail chain the headless tool loop re-runs against must not count a
 //! Cohere failure as a primary failure.
 
-use embacle::types::RunnerError;
+use embacle::types::{ErrorKind, RunnerError};
 use embacle::{Attempt, FallbackObserver, FallthroughReason, Tier, QUOTA_COOLDOWN_SKIP};
 use tracing::{info, warn};
 
+use crate::account_ledger::{says_account_is_out, AccountLedger};
 use crate::chain_guard::{ChainGuard, CircuitTransition, CHAIN_GUARD};
 use crate::served_tier::{record_reached_tier, record_served_tier, ServedTier};
 
@@ -44,6 +45,9 @@ pub(crate) struct ChainObserver {
     /// By position, whether that tier spends the Copilot GitHub token — the
     /// only tiers a low budget may pass over.
     copilot_tiers: Vec<bool>,
+    /// Where a tier whose account is out is recorded, and closed once it
+    /// answers again.
+    ledger: AccountLedger,
 }
 
 impl ChainObserver {
@@ -51,19 +55,21 @@ impl ChainObserver {
     /// records on [`CHAIN_GUARD`]. `copilot_tiers` says, by position, which
     /// tiers spend the Copilot GitHub token.
     #[must_use]
-    pub(crate) fn guarded(copilot_tiers: Vec<bool>) -> Self {
+    pub(crate) fn guarded(copilot_tiers: Vec<bool>, ledger: AccountLedger) -> Self {
         Self {
             guard: Some(&CHAIN_GUARD),
             copilot_tiers,
+            ledger,
         }
     }
 
     /// The observer for a tail chain: reports every hop, touches no guard.
     #[must_use]
-    pub(crate) const fn unguarded() -> Self {
+    pub(crate) const fn unguarded(ledger: AccountLedger) -> Self {
         Self {
             guard: None,
             copilot_tiers: Vec::new(),
+            ledger,
         }
     }
 
@@ -123,26 +129,42 @@ impl ChainObserver {
         );
     }
 
-    /// `from` failed with a fault the chain moves past. A primary fault counts
-    /// on the breaker, and the transition that opens the circuit is announced.
-    fn note_provider_fault(&self, from: Tier<'_>, to: Tier<'_>, error: &RunnerError) {
-        if let Some(guard) = self.guard_for(from) {
-            if matches!(guard.record_primary_failure(), CircuitTransition::Opened) {
-                info!(
-                    target: "notify",
-                    event = "llm.circuit_opened",
-                    provider = from.provider.name(),
-                    reason = ?error.kind,
-                    "Chain circuit opened after consecutive primary failures"
-                );
-            }
+    /// Count a primary fault on the breaker, and announce the transition that
+    /// opens the circuit.
+    fn count_failure(&self, from: Tier<'_>, error: &RunnerError) {
+        let Some(guard) = self.guard_for(from) else {
+            return;
+        };
+        if matches!(guard.record_primary_failure(), CircuitTransition::Opened) {
+            info!(
+                target: "notify",
+                event = "llm.circuit_opened",
+                provider = from.provider.name(),
+                reason = ?error.kind,
+                "Chain circuit opened after consecutive primary failures"
+            );
         }
+    }
+
+    /// `from` failed with a fault the chain moves past, counted on the breaker
+    /// ([`Self::count_failure`]). An account that is out is the ledger's to
+    /// announce, once, and the cooldown already passes it over: its refusals
+    /// are logged here, and neither count on the breaker, which would open
+    /// again at each re-ask, nor emit a fallback event.
+    fn note_provider_fault(&self, from: Tier<'_>, to: Tier<'_>, error: &RunnerError) {
+        let account_out = error.kind == ErrorKind::RateLimit && says_account_is_out(&error.message);
         warn!(
             from = from.provider.name(),
             to = to.provider.name(),
             error = %error,
             "LLM tier failed with a provider fault; falling back"
         );
+        if account_out {
+            self.ledger
+                .note_refused(from.provider.name(), &error.message);
+            return;
+        }
+        self.count_failure(from, error);
         info!(
             target: "notify",
             event = "embacle.fallback_triggered",
@@ -198,6 +220,7 @@ impl FallbackObserver for ChainObserver {
     }
 
     fn on_success(&self, tier: Tier<'_>) {
+        self.ledger.note_answered(tier.provider.name());
         // Tell the caller who answered: the chain's own name is its head, so
         // without this a fallback is logged and costed as the primary.
         record_served_tier(ServedTier {
@@ -221,6 +244,10 @@ impl FallbackObserver for ChainObserver {
     }
 
     fn on_exhausted(&self, last: Tier<'_>, error: &RunnerError) {
+        if error.kind == ErrorKind::RateLimit {
+            self.ledger
+                .note_refused(last.provider.name(), &error.message);
+        }
         warn!(
             tier = last.provider.name(),
             position = last.position,

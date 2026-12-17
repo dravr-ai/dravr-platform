@@ -14,6 +14,7 @@
 
 mod chain_assembly_test;
 mod chain_cooldown_skip_notify_test;
+mod chain_empty_account_test;
 mod chain_guard_lock;
 mod chain_tier_probe_test;
 mod claim_judge_test;

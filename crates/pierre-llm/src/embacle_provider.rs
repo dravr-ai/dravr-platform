@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use std::collections::HashMap;
 use std::env;
 use std::fmt;
 use std::mem;
@@ -27,6 +28,7 @@ use embacle::{
 };
 use futures_util::StreamExt;
 use pierre_core::http_client::llm_inner_client;
+use pierre_core::models::llm_account::llm_account_key;
 use tracing::field::Empty;
 use tracing::{info, info_span, warn, Instrument, Span};
 
@@ -34,9 +36,12 @@ use super::{
     ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, TokenUsage,
     ToolStreamEvent, ToolTurnStream,
 };
+use crate::account_ledger::AccountLedger;
 use crate::chain_guard::copilot_headroom_checker;
 use crate::chain_observer::ChainObserver;
-use crate::config::{ChainEntry, HttpProvider, LlmProviderType, ProviderConstruction};
+use crate::config::{
+    account_env_key, ChainEntry, HttpProvider, LlmProviderType, ProviderConstruction,
+};
 use crate::errors::AppError;
 use crate::http_env;
 use crate::provider::ChatProvider;
@@ -86,6 +91,8 @@ pub struct EmbacleProvider {
     /// [`Self::of_kind`]). The chain guard reads it to know which tiers spend
     /// the Copilot GitHub token; a runner of no kind spends none it measures.
     kind: Option<LlmProviderType>,
+    /// The key this runner's account is known by ([`Self::on_account`]).
+    account: Option<String>,
     /// The model each background stage runs on when this is the platform's
     /// head provider ([`ChatProvider::from_chain`]); empty for any other
     /// provider, a tenant's own key included.
@@ -100,6 +107,8 @@ pub struct EmbacleProvider {
     /// [`crate::tier_bench`]), shared exactly as `cooldowns` is. `None` when
     /// built outside [`Self::chain`].
     bench: Option<TierBench>,
+    /// Which of the chain's accounts are out, shared like `bench`.
+    ledger: Option<AccountLedger>,
 }
 
 impl EmbacleProvider {
@@ -129,7 +138,22 @@ impl EmbacleProvider {
             ProviderConstruction::Router => Self::build_router(model_override).await,
             ProviderConstruction::OpenAiApi => Ok(Self::build_openai_api(model_override).await),
         };
-        built.map(|provider| provider.of_kind(kind))
+        built.map(|provider| {
+            let provider = provider.of_kind(kind);
+            match account_env_key(kind).and_then(|key| env::var(key).ok()) {
+                Some(credential) => provider.on_account(&credential),
+                None => provider,
+            }
+        })
+    }
+
+    /// Name the account this runner authenticates as, by its credential: what
+    /// its outages are saved under ([`crate::account_ledger`]). Only a digest
+    /// is kept. A blank credential names none.
+    #[must_use]
+    pub fn on_account(mut self, credential: &str) -> Self {
+        self.account = (!credential.trim().is_empty()).then(|| llm_account_key(credential));
+        self
     }
 
     /// Record the provider kind this runner is, which decides whether a
@@ -218,9 +242,11 @@ impl EmbacleProvider {
             cached_display_name: display_name,
             fallback_tail: None,
             kind: None,
+            account: None,
             stage_models: StageModels::inherit_all(),
             cooldowns: None,
             bench: None,
+            ledger: None,
         }
     }
 
@@ -253,11 +279,17 @@ impl EmbacleProvider {
             .iter()
             .map(Self::spends_copilot_github_token)
             .collect();
+        let accounts: HashMap<_, _> = tiers
+            .iter()
+            .filter_map(|tier| Some((tier.head.name(), tier.account.clone()?)))
+            .collect();
+        let ledger = AccountLedger::new(cooldowns.clone(), accounts);
         Self::chain_observed(
             tiers,
-            ChainObserver::guarded(copilot_tiers),
+            ChainObserver::guarded(copilot_tiers, ledger.clone()),
             cooldowns,
             TierBench::default(),
+            ledger,
         )
     }
 
@@ -266,6 +298,7 @@ impl EmbacleProvider {
         observer: ChainObserver,
         cooldowns: QuotaCooldowns,
         bench: TierBench,
+        ledger: AccountLedger,
     ) -> Result<Self, AppError> {
         if tiers.len() <= 1 {
             let mut last = tiers.pop().ok_or_else(|| {
@@ -273,6 +306,7 @@ impl EmbacleProvider {
             })?;
             last.cooldowns = Some(cooldowns);
             last.bench = Some(bench);
+            last.ledger = Some(ledger);
             return Ok(last);
         }
 
@@ -288,9 +322,10 @@ impl EmbacleProvider {
         let head = tiers.remove(0);
         let tail = Self::chain_observed(
             tiers,
-            ChainObserver::unguarded(),
+            ChainObserver::unguarded(ledger.clone()),
             cooldowns.clone(),
             bench.clone(),
+            ledger.clone(),
         )?;
 
         Ok(Self {
@@ -301,9 +336,11 @@ impl EmbacleProvider {
             cached_display_name: head.cached_display_name,
             fallback_tail: Some(Box::new(ChatProvider::Embacle(tail))),
             kind: head.kind,
+            account: head.account,
             stage_models: head.stage_models,
             cooldowns: Some(cooldowns),
             bench: Some(bench),
+            ledger: Some(ledger),
         })
     }
 
@@ -322,6 +359,12 @@ impl EmbacleProvider {
     /// [`Self::chain`].
     pub(crate) const fn tier_bench(&self) -> Option<&TierBench> {
         self.bench.as_ref()
+    }
+
+    /// The account ledger this provider's chain shares, when it was built by
+    /// [`Self::chain`].
+    pub(crate) const fn account_ledger(&self) -> Option<&AccountLedger> {
+        self.ledger.as_ref()
     }
 
     /// The chain minus its head, when this provider is a chain.
@@ -353,8 +396,10 @@ impl EmbacleProvider {
             fallback_tail: None,
             kind: self.kind,
             stage_models: self.stage_models.clone(),
+            account: self.account.clone(),
             cooldowns: self.cooldowns.clone(),
             bench: self.bench.clone(),
+            ledger: self.ledger.clone(),
         }
     }
 
@@ -404,17 +449,17 @@ impl EmbacleProvider {
             }
             match cli_runner_config(runner_type, entry.account_model(position + 1)) {
                 Ok(config) => {
-                    let runner = Self::cli_runner(runner_type, config.with_env(key, token));
+                    let runner = Self::cli_runner(runner_type, config.with_env(key, token.clone()));
                     let tier = PooledTier::new(runner, position);
                     info!(
                         runner = %runner_type,
                         account = tier.name(),
                         "Pooled a further account as a chain tier"
                     );
-                    accounts.push(Self::from_runner(
-                        Box::new(tier),
-                        runner_display_name(runner_type),
-                    ));
+                    accounts.push(
+                        Self::from_runner(Box::new(tier), runner_display_name(runner_type))
+                            .on_account(&token),
+                    );
                 }
                 Err(err) => warn!(
                     runner = %runner_type,
@@ -594,6 +639,8 @@ impl EmbacleProvider {
             stage_models: StageModels::inherit_all(),
             cooldowns: None,
             bench: None,
+            account: None,
+            ledger: None,
         }
     }
 
@@ -686,6 +733,8 @@ impl EmbacleProvider {
             stage_models: StageModels::inherit_all(),
             cooldowns: None,
             bench: None,
+            account: None,
+            ledger: None,
         })
     }
 
@@ -755,6 +804,8 @@ impl fmt::Debug for EmbacleProvider {
             .field("stage_models", &self.stage_models)
             .field("cooldowns", &self.cooldowns)
             .field("bench", &self.bench)
+            .field("account", &self.account)
+            .field("ledger", &self.ledger)
             .finish()
     }
 }

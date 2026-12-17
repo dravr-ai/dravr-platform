@@ -105,6 +105,7 @@ pub(crate) fn anthropic_pooled_accounts(entry: &ChainEntry) -> Vec<EmbacleProvid
         .enumerate()
         .skip(1)
         .map(|(position, config)| {
+            let credential = config.api_key.clone();
             let tier = PooledTier::new(
                 anthropic_provider(anthropic_config(config, entry.account_model(position + 1))),
                 position,
@@ -117,6 +118,7 @@ pub(crate) fn anthropic_pooled_accounts(entry: &ChainEntry) -> Vec<EmbacleProvid
             // key: an HTTP account starts no process (carnet#1352).
             EmbacleProvider::from_runner(Box::new(tier), ANTHROPIC_DISPLAY_NAME)
                 .of_kind(LlmProviderType::Anthropic)
+                .on_account(&credential)
         })
         .collect()
 }

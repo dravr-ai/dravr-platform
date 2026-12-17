@@ -58,6 +58,8 @@ pub mod gear;
 pub mod guided_window;
 mod health;
 mod invitation;
+/// One outage of one LLM account, shared by every instance (carnet#2152)
+pub mod llm_account;
 /// Measured-vs-estimated provenance carried by a physiological value.
 pub mod measurement;
 /// Where one person is told about one room: the app, its chat app, or both (carnet#1860)

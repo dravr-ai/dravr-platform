@@ -12,10 +12,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::env;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use async_trait::async_trait;
+use pierre_core::errors::AppError;
+use pierre_core::models::llm_account::{llm_account_key, LlmAccountOutage};
+use pierre_llm::account_ledger::AccountOutageStore;
 use pierre_llm::config::{ChainEntry, LlmChain, LlmProviderType};
-use pierre_llm::{EmbacleProvider, LlmProvider};
+use pierre_llm::{ChatProvider, EmbacleProvider, LlmProvider, QuotaCooldowns};
+use tokio::runtime::Runtime;
 
 /// The tests in this file share process environment; each holds this for its
 /// whole body, so they run one at a time.
@@ -26,7 +31,7 @@ fn exclusive() -> MutexGuard<'static, ()> {
 }
 
 /// Every variable this test touches, cleared before and after.
-const VARS: [&str; 9] = [
+const VARS: [&str; 13] = [
     "CLAUDE_CODE_OAUTH_TOKEN_2",
     "CLAUDE_CODE_OAUTH_TOKEN_3",
     "CLAUDE_CODE_OAUTH_TOKEN_4",
@@ -36,6 +41,10 @@ const VARS: [&str; 9] = [
     "ANTHROPIC_API_KEY_3",
     "ANTHROPIC_EFFORT",
     "ANTHROPIC_DEFAULT_MODEL",
+    "GROQ_API_KEY",
+    "COHERE_API_KEY",
+    "OPENROUTER_API_KEY",
+    "GEMINI_API_KEY",
 ];
 
 fn clear() {
@@ -203,5 +212,67 @@ fn a_cli_account_entry_puts_that_account_on_its_own_model() {
         .map(|account| (account.name(), account.default_model()))
         .collect();
     assert_eq!(models, [("claude-code#2", "haiku")]);
+    clear();
+}
+
+/// A store in which the account of one credential is out.
+struct OneOut(&'static str);
+
+#[async_trait]
+impl AccountOutageStore for OneOut {
+    async fn open_outages(&self) -> Result<Vec<LlmAccountOutage>, AppError> {
+        Ok(vec![LlmAccountOutage {
+            account: llm_account_key(self.0),
+            provider: "saved-by-another-revision".to_owned(),
+            reason: "spent_credit".to_owned(),
+            emptied_at_ms: 1_000,
+            last_refused_at_ms: 1_000,
+            resets_at_ms: None,
+            next_check_at_ms: 2_000,
+        }])
+    }
+
+    async fn note_empty(&self, _outage: &LlmAccountOutage) -> Result<bool, AppError> {
+        Ok(false)
+    }
+
+    async fn note_recovered(
+        &self,
+        _account: &str,
+        _recovered_at_ms: i64,
+        _asked_at_ms: i64,
+    ) -> Result<Option<LlmAccountOutage>, AppError> {
+        Ok(None)
+    }
+}
+
+/// An outage saved under a key is found again by the tier that key builds,
+/// whichever HTTP provider it belongs to (carnet#2152).
+#[test]
+fn an_http_tier_is_known_by_the_key_it_authenticates_with() {
+    let _env = exclusive();
+    clear();
+    let runtime = Runtime::new().expect("a runtime");
+    for (kind, var, key) in [
+        (LlmProviderType::Anthropic, "ANTHROPIC_API_KEY", "sk-ant-1"),
+        (LlmProviderType::Groq, "GROQ_API_KEY", "gsk-1"),
+        (LlmProviderType::Cohere, "COHERE_API_KEY", "co-1"),
+        (LlmProviderType::OpenRouter, "OPENROUTER_API_KEY", "sk-or-1"),
+        (LlmProviderType::Gemini, "GEMINI_API_KEY", "gm-1"),
+    ] {
+        set(var, key);
+        let known = runtime.block_on(async {
+            let tier = EmbacleProvider::from_provider_type(kind, Some("a-model"))
+                .await
+                .expect("the tier builds on its key");
+            let chain = EmbacleProvider::chain(vec![tier], QuotaCooldowns::default())
+                .expect("a chain of one");
+            ChatProvider::Embacle(chain)
+                .load_account_outages(Arc::new(OneOut(key)))
+                .await
+                .expect("the store reads")
+        });
+        assert_eq!(known, 1, "{kind:?} is not known by {var}");
+    }
     clear();
 }

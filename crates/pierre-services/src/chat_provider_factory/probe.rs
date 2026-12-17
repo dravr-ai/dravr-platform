@@ -27,13 +27,14 @@ use pierre_core::errors::AppError;
 use pierre_llm::call_record::{complete_recorded, LlmCallRecorder};
 use pierre_llm::chain_guard::{copilot_headroom_checker, RateLimitTransition, CHAIN_GUARD};
 use pierre_llm::config::LlmChain;
-use pierre_llm::health::{BootVerdict, LlmHealthState, LlmHealthStatus, TierProbe};
+use pierre_llm::health::{BootVerdict, LlmHealthState, LlmHealthStatus};
 use pierre_llm::tier_bench::{probe_request, BENCH_REPROBE_INTERVAL};
 use pierre_llm::ChatProvider;
 use tokio::time;
 use tracing::{debug, error, info, warn};
 
 use super::probe_ledger::{probe_recorder, HEALTH_PROBE_CALL_TYPE};
+use super::tier_report::{log_skipped_tier, log_tier_probe, log_tier_reprobe};
 use crate::llm_usage_recorder::LlmUsageSink;
 
 /// Environment variable controlling the periodic LLM probe interval.
@@ -351,11 +352,7 @@ async fn run_boot_probe(
         log_tier_probe(probe, provider.is_tier_benched(probe.provider));
     }
     for skipped in &boot.skipped {
-        info!(
-            tier = skipped.provider,
-            position = skipped.position,
-            "LLM chain tier not probed at boot; it starts in the first turn that reaches it"
-        );
+        log_skipped_tier(skipped);
     }
     match boot.verdict() {
         BootVerdict::Healthy { served_by } => {
@@ -486,88 +483,6 @@ async fn run_recovery_tick(
             recorder.as_ref(),
         )
         .await;
-    }
-}
-
-/// A benched tier that answers again is an `info!`; one that stays dead is a
-/// `debug!`, since its bench was already reported once.
-fn log_tier_reprobe(probe: &TierProbe) {
-    match &probe.outcome {
-        Ok(served_by) => info!(
-            tier = probe.provider,
-            position = probe.position,
-            served_by,
-            "LLM chain tier answers the probe again; back in the chain"
-        ),
-        Err(error) => debug!(
-            tier = probe.provider,
-            position = probe.position,
-            error,
-            "LLM chain tier still cannot answer the probe; stays benched"
-        ),
-    }
-}
-
-/// A healthy tier is an `info!` naming who answered. One that failed its
-/// probe is reported with the `llm.tier_unhealthy` notify event and a log
-/// line that says whether it was `benched` (see [`log_failed_tier`]).
-fn log_tier_probe(probe: &TierProbe, benched: bool) {
-    match &probe.outcome {
-        Ok(served_by) => info!(
-            tier = probe.provider,
-            position = probe.position,
-            served_by,
-            "LLM chain tier healthy"
-        ),
-        Err(error) => {
-            log_failed_tier(probe, error, benched);
-            info!(
-                target: "notify",
-                event = "llm.tier_unhealthy",
-                provider = probe.provider,
-                position = probe.position,
-                error = error,
-                "LLM chain tier failed its startup probe"
-            );
-        }
-    }
-}
-
-/// The log line for a tier that failed its startup probe.
-///
-/// A tier that failed with a provider fault stays in the chain, which falls
-/// through it on that fault: a `warn!`, as a slow cold start must not page on
-/// every instance start. A benched tier rejected the probe itself and is
-/// passed over until it answers: a `warn!` behind the head, and an `error!`,
-/// which pages, for the head, since every turn is then served by a fallback.
-fn log_failed_tier(probe: &TierProbe, error: &str, benched: bool) {
-    if !benched {
-        warn!(
-            tier = probe.provider,
-            position = probe.position,
-            error,
-            "LLM chain tier failed its startup probe; the chain is shallower than configured"
-        );
-        return;
-    }
-    log_benched_tier(probe, error);
-}
-
-fn log_benched_tier(probe: &TierProbe, error: &str) {
-    if probe.position == 0 {
-        error!(
-            tier = probe.provider,
-            position = probe.position,
-            error,
-            "LLM chain tier failed its startup probe; it is the head, benched: later tiers serve every turn until it answers"
-        );
-    } else {
-        warn!(
-            tier = probe.provider,
-            position = probe.position,
-            error,
-            "LLM chain tier failed its startup probe; benched, the chain is shallower than configured"
-        );
     }
 }
 

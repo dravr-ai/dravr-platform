@@ -99,8 +99,12 @@ pub(crate) async fn run_api_turn(
     }
     let outcome = run_api_tool_loop(params, llm_messages).await;
     fold_native_rounds(llm_messages);
-    if let Err(ApiLoopError::Head { error, .. }) = &outcome {
-        start_cooldown_on_quota_refusal(params.provider, error);
+    match &outcome {
+        Ok(_) => params.provider.note_head_answered(),
+        Err(ApiLoopError::Head { error, .. }) => {
+            start_cooldown_on_quota_refusal(params.provider, error);
+        }
+        Err(ApiLoopError::Other(_)) => {}
     }
     if params.provider.fallback_tail().is_none() {
         return outcome.map_err(ApiLoopError::into_error);
@@ -139,8 +143,9 @@ pub(crate) async fn run_headless_turn(
         return run_on_tail(params, tail, llm_messages, None).await;
     }
     let outcome = run_headless_tool_loop(params, llm_messages).await;
-    if let Err(err) = &outcome {
-        start_cooldown_on_quota_refusal(params.provider, err);
+    match &outcome {
+        Ok(_) => params.provider.note_head_answered(),
+        Err(err) => start_cooldown_on_quota_refusal(params.provider, err),
     }
     match HeadlessRoute::of(outcome, params.provider.name()) {
         HeadlessRoute::Serve(result) => Ok(*result),
@@ -187,14 +192,14 @@ fn tail_past_cooling_head(provider: &ChatProvider) -> Option<&ChatProvider> {
 /// subscription window, a 429, an HTTP 402 credit exhaustion — reaches the
 /// platform as, and the athlete's own budget never does (the ingress gate
 /// refuses that before dispatch). The window is the book's own, as it is for
-/// every chain over it. A provider not built as a chain has no book.
+/// every chain over it, and longer for an account that is out
+/// ([`ChatProvider::note_head_quota_refusal`]). A provider not built as a
+/// chain has no book.
 fn start_cooldown_on_quota_refusal(provider: &ChatProvider, error: &AppError) {
     if error.code != ErrorCode::ExternalRateLimited {
         return;
     }
-    if let Some(book) = provider.quota_cooldowns() {
-        book.start(provider.name());
-    }
+    provider.note_head_quota_refusal(error);
 }
 
 /// Re-run a turn the chain's head could not finish against the chain's tail.

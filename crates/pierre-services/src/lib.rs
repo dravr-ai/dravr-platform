@@ -313,6 +313,8 @@ pub mod workouts;
 #[cfg(feature = "health-sync")]
 pub mod sciotte_health_reader;
 
+/// Which LLM accounts are empty, shared by every instance through the database
+pub mod llm_account_outages;
 /// The `llm_usage` recorder every LLM call writes its usage row through
 pub mod llm_usage_recorder;
 /// Memory extraction: Tier 2 background distillation of user facts from finished turns

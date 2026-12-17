@@ -30,6 +30,8 @@ pub use pierre_core::llm::{
     ToolTurnStream,
 };
 
+/// Which of a chain's LLM accounts are out, and until when, across instances
+pub mod account_ledger;
 /// What one recorded LLM call is, its sink, and the recorded completion
 pub mod call_record;
 /// Process-wide guard state for the runtime fallback chain
@@ -55,6 +57,8 @@ mod model_check;
 pub mod prompts;
 /// Unified LLM provider selector
 mod provider;
+/// The account ledger as a provider's callers use it
+mod provider_accounts;
 /// Why a provider stopped generating: complete, truncated or filtered
 pub mod provider_stop;
 /// Where the quota router keeps its state: shared Redis, or this process

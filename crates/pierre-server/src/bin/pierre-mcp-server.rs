@@ -64,6 +64,7 @@ use pierre_services::channel_adapters::ConfigChannelAdapters;
 use pierre_services::chat_provider_factory::{
     record_tier_checks, run_boot_llm_probe, spawn_periodic_llm_probe,
 };
+use pierre_services::llm_account_outages::load_account_outages;
 use pierre_services::llm_usage_recorder::LlmUsageSink;
 use pierre_services::server_lifecycle;
 use secrecy::ExposeSecret;
@@ -698,11 +699,18 @@ async fn run_boot_steps_before_bind(resources: &ServerContext) {
 /// and recovery from an `Unhealthy` boot runs in the turn gate. A failure
 /// refuses turns, never the Cloud Run startup probe, which hits `/health`.
 ///
+/// The accounts the database says are empty are read first, so the probe
+/// leaves them alone until their next check (carnet#2152).
+///
 /// Skipped for in-memory (test) servers, whose providers are test doubles.
 async fn probe_llm_before_bind(resources: &ServerContext) {
     if resources.common.config.database.url.is_memory() {
         info!("In-memory (test) database detected — skipping LLM health probe (headless)");
         return;
+    }
+    if let Some(provider) = resources.common.chat_provider.as_ref() {
+        let outages = Arc::clone(&resources.common.repos.llm_account_outages);
+        load_account_outages(provider, outages).await;
     }
     run_boot_llm_probe(
         &resources.common.config.llm_chain,

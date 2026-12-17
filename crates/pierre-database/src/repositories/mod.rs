@@ -178,6 +178,8 @@ pub mod legal_acceptance;
 pub(crate) mod link_token_consume;
 /// How each backend stores a list-of-strings column.
 pub(crate) mod list_columns;
+/// Repository trait, statements and shared body for LLM account outages.
+pub mod llm_account_outages;
 /// Shared statements and body for tenant and user LLM provider credentials.
 pub mod llm_credentials;
 /// Shared statements, row decode and body for the LLM usage rows both backends serve.
@@ -478,6 +480,7 @@ pub use import_tombstones::{
     ImportTombstoneRepository, TombstoneKind,
 };
 pub use legal_acceptance::{LegalAcceptanceRepository, LegalStanding};
+pub use llm_account_outages::LlmAccountOutageRepository;
 pub use mcp_tasks::*;
 pub use memory_extraction_jobs::*;
 pub use messaging::*;

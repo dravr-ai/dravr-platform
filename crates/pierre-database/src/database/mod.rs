@@ -114,6 +114,8 @@ pub mod impersonation;
 pub mod import_tombstones;
 /// Each person's terms and privacy acceptance and its receipts (`SQLite`)
 pub mod legal_acceptance;
+/// When each LLM account ran out and came back (`SQLite`)
+pub mod llm_account_outages;
 /// LLM credential management and admin config overrides
 pub mod llm_credentials;
 /// LLM usage tracking for cost analysis and quota enforcement

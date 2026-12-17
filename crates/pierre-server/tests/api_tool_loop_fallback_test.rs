@@ -101,6 +101,9 @@ const TURN_MCP_SERVER: &str = PLATFORM_MCP_SERVER_NAME;
 enum Step {
     /// An HTTP 402 credit exhaustion, as embacle maps it.
     CreditSpent,
+    /// An HTTP 429 asking for a slower pace: a quota refusal from an account
+    /// that is not out, so it cools for the book's own window.
+    TooFast,
     /// An HTTP 503 from the provider: a provider fault that is not a quota
     /// refusal, so the turn falls to the tail but no cooldown starts.
     Unavailable,
@@ -254,6 +257,12 @@ impl EmbacleLlmProvider for ScriptedApi {
                 return Err(RunnerError::rate_limit(
                     self.name,
                     "credit balance exhausted: Your credit balance is too low",
+                ))
+            }
+            Step::TooFast => {
+                return Err(RunnerError::rate_limit(
+                    self.name,
+                    "429 Too Many Requests: rate limit exceeded",
                 ))
             }
             Step::Unavailable => {
@@ -1520,7 +1529,7 @@ async fn wait_out(book: &QuotaCooldowns, tier: &str) {
 async fn an_api_head_refused_on_quota_is_skipped_until_its_cooldown_ends() {
     let head = ScriptedApi::new(
         "anthropic",
-        vec![Step::CreditSpent, Step::Answers("Le crédit est revenu.")],
+        vec![Step::TooFast, Step::Answers("Le quota est revenu.")],
     );
     let tail = ScriptedSdk::new();
     let book = QuotaCooldowns::new(TEST_COOLDOWN);
@@ -1534,7 +1543,7 @@ async fn an_api_head_refused_on_quota_is_skipped_until_its_cooldown_ends() {
     assert_eq!(first.content, TAIL_ANSWER, "turn 1 is served by the tail");
     assert!(
         book.is_cooling("anthropic"),
-        "the head's 402 started its cooldown in the chain's book"
+        "the head's 429 started its cooldown in the chain's book"
     );
 
     let (second, _) = turns.run(&chain).await;
@@ -1553,11 +1562,32 @@ async fn an_api_head_refused_on_quota_is_skipped_until_its_cooldown_ends() {
         2,
         "after the window the head is asked again"
     );
-    assert_eq!(third.content, "Le crédit est revenu.");
+    assert_eq!(third.content, "Le quota est revenu.");
     assert_eq!(
         tail.conversed.lock().unwrap().len(),
         2,
         "the recovered head served turn 3 itself"
+    );
+}
+
+/// (h) An API head whose credit is spent is passed over for longer than the
+/// book's own window: asking it again that soon would only repeat the refusal.
+#[tokio::test]
+async fn an_api_head_out_of_credit_outlasts_the_books_own_window() {
+    let head = ScriptedApi::new("anthropic", vec![Step::CreditSpent]);
+    let tail = ScriptedSdk::new();
+    let book = QuotaCooldowns::new(TEST_COOLDOWN);
+    let chain = ChatProvider::Embacle(
+        EmbacleProvider::chain(vec![api_tier(&head), sdk_tier(&tail)], book.clone()).unwrap(),
+    );
+
+    let (served, _) = TurnContext::new().await.run(&chain).await;
+
+    assert_eq!(served.content, TAIL_ANSWER, "the tail serves the turn");
+    let left = book.remaining("anthropic").expect("the head is cooling");
+    assert!(
+        left > TEST_COOLDOWN,
+        "an empty account is asked again within the hour, not in {left:?}"
     );
 }
 

@@ -13,6 +13,7 @@
 use std::time::Instant;
 
 use pierre_core::errors::AppError;
+use pierre_llm::account_ledger::account_is_out;
 use pierre_llm::call_record::{emit_call_record_with_text, CallRecordInputs};
 use pierre_llm::served_tier::ServedTier;
 use pierre_llm::{ChatMessage, ChatProvider, ChatResponseWithTools, MessageRole};
@@ -300,7 +301,8 @@ fn text<'block>(block: &'block Value, key: &str) -> Option<&'block str> {
 ///   by the tier-quota alert and labelled with the tier named in it
 ///   (`LLM provider rate limited or out of quota: anthropic#2: …`);
 /// - the notify event is the one the chain's observer writes, so a head that
-///   fails every tool turn is visible to the chain-fallthrough alert.
+///   fails every tool turn is visible to the chain-fallthrough alert. An
+///   account that is out emits none: `llm.account_empty` announced it once.
 ///
 /// `tool_loop` names the loop that failed (`api`, `headless`).
 pub(crate) fn note_tool_loop_fallback(
@@ -318,6 +320,9 @@ pub(crate) fn note_tool_loop_fallback(
         error = %error.message,
         "fallback: tool loop head failed, re-running the turn on the chain's tail"
     );
+    if account_is_out(error) {
+        return;
+    }
     info!(
         target: "notify",
         event = "embacle.fallback_triggered",
@@ -358,11 +363,95 @@ pub(crate) fn note_tool_loop_cooldown_skip(
 
 #[cfg(test)]
 mod tests {
-    use pierre_llm::TokenUsage;
+    use async_trait::async_trait;
+    use embacle::types::{
+        ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider as EmbacleLlmProvider,
+        RunnerError,
+    };
+    use pierre_core::errors::ErrorCode;
+    use pierre_llm::{EmbacleProvider, TokenUsage};
     use pierre_test_support::log_capture::capture_events_while;
     use serde_json::json;
 
     use super::*;
+
+    /// A tier that is never asked: the hop's lines read only its name.
+    struct Named(&'static str);
+
+    #[async_trait]
+    impl EmbacleLlmProvider for Named {
+        fn name(&self) -> &'static str {
+            self.0
+        }
+
+        fn display_name(&self) -> &str {
+            self.0
+        }
+
+        fn capabilities(&self) -> LlmCapabilities {
+            LlmCapabilities::SYSTEM_MESSAGES
+        }
+
+        fn default_model(&self) -> &str {
+            self.0
+        }
+
+        fn available_models(&self) -> &[String] {
+            &[]
+        }
+
+        async fn complete(&self, _request: &ChatRequest) -> Result<ChatResponse, RunnerError> {
+            Err(RunnerError::internal("not asked in this test"))
+        }
+
+        async fn complete_stream(&self, _request: &ChatRequest) -> Result<ChatStream, RunnerError> {
+            Err(RunnerError::internal("not asked in this test"))
+        }
+
+        async fn health_check(&self) -> Result<bool, RunnerError> {
+            Ok(true)
+        }
+    }
+
+    /// A head that fails a tool turn pages the chain-fallthrough alert; one
+    /// whose account is out was announced by `llm.account_empty`, so its hop
+    /// is logged and not announced again (carnet#2152).
+    #[test]
+    fn a_hop_past_an_empty_account_is_logged_and_not_announced() {
+        let tier =
+            |name| ChatProvider::Embacle(EmbacleProvider::from_runner(Box::new(Named(name)), name));
+        let (head, tail) = (tier("anthropic"), tier("anthropic#2"));
+        let hop = |error: &AppError| {
+            let ((), events) = capture_events_while(|| {
+                note_tool_loop_fallback(&head, &tail, error, "api");
+            });
+            let logged = events
+                .iter()
+                .filter(|event| event.message().is_some_and(|m| m.starts_with("fallback: ")))
+                .count();
+            let announced = events
+                .iter()
+                .filter(|event| event.field("event") == Some("embacle.fallback_triggered"))
+                .count();
+            (logged, announced)
+        };
+        assert_eq!(
+            hop(&AppError::new(
+                ErrorCode::ExternalRateLimited,
+                "LLM provider rate limited or out of quota: anthropic: 429 Too Many Requests",
+            )),
+            (1, 1),
+            "a pace limit is logged and announced"
+        );
+        assert_eq!(
+            hop(&AppError::new(
+                ErrorCode::ExternalRateLimited,
+                "LLM provider rate limited or out of quota: anthropic: Your credit balance is too low",
+            )),
+            (1, 0),
+            "an empty account is logged only"
+        );
+    }
 
     /// An iteration re-asked on a cheaper model is logged under that model
     /// and the tier that answered, with its sequence and cache split, rather

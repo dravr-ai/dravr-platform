@@ -118,6 +118,8 @@ pub mod impersonation;
 pub mod import_tombstones;
 /// Each person's terms and privacy acceptance and its receipts (Postgres)
 pub mod legal_acceptance;
+/// When each LLM account ran out and came back (Postgres)
+pub mod llm_account_outages;
 /// LLM credential repository implementation
 pub mod llm_credentials;
 /// LLM usage tracking repository implementation

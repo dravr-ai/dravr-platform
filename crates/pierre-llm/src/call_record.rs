@@ -32,6 +32,7 @@ use pierre_core::llm::{
 use pierre_core::tokens::{estimate_chat_tokens, estimate_prompt_tokens};
 use tracing::info;
 
+use crate::account_ledger::account_is_out;
 use crate::served_tier::observe_served_tier;
 
 /// Decide the `(prompt_tokens, completion_tokens, estimated)` triple for one
@@ -326,7 +327,10 @@ pub async fn emit_call_record_with_text(
 /// ([`is_rejected_before_usage`]) billed nothing: an estimated row for it
 /// invented $0.139 a call while the chain's head had no credit (carnet#2083).
 /// It is still announced (`ok = false`, no tokens) and logged, so a failing
-/// tier stays visible; only the cost row is not written.
+/// tier stays visible; only the cost row is not written. An account that is
+/// out ([`account_is_out`]) is logged only, or every re-ask would post the same
+/// failure: `llm.account_empty` announces a platform account once, and a
+/// tenant's own key is that tenant's to refill, told by the error they get.
 pub async fn emit_failed_call_record(
     inputs: CallRecordInputs<'_>,
     error: &AppError,
@@ -339,6 +343,9 @@ pub async fn emit_failed_call_record(
             error_code = ?error.code,
             "LLM call refused by the provider before any usage: no cost row written"
         );
+        if account_is_out(error) {
+            return;
+        }
         emit_call_record_with_text(
             CallRecordInputs {
                 recorder: None,
@@ -629,6 +636,26 @@ mod tests {
                 "bug: a refused call is announced as having spent its prompt"
             );
         }
+    }
+
+    /// An account that is out is announced once, by `llm.account_empty`: the
+    /// call it refused is logged, with no failed-call event and no row
+    /// (carnet#2152).
+    #[tokio::test]
+    async fn a_call_an_empty_account_refused_is_not_announced_as_failed() {
+        let spent = AppError::new(
+            ErrorCode::ExternalRateLimited,
+            "LLM provider rate limited or out of quota: anthropic: Your credit balance is too low",
+        );
+        let (rows, events) = failed_with(&spent).await;
+        assert!(
+            rows.is_empty(),
+            "bug: an empty account's refusal wrote a cost row: {rows:?}"
+        );
+        assert!(
+            events.is_empty(),
+            "bug: an empty account's refusal is announced as a failed call: {events:?}"
+        );
     }
 
     /// A call that failed after its prompt went out — a timeout, a vendor

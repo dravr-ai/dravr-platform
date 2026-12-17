@@ -79,15 +79,26 @@ pub struct TierProbe {
     pub outcome: Result<String, String>,
 }
 
-/// A tier the boot probe did not ask, because serving it starts a process
-/// ([`crate::EmbacleProvider::probes_at_boot`]). It starts in the first turn
-/// that reaches it.
+/// Why the boot probe did not ask a tier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipReason {
+    /// Serving it starts a process ([`crate::EmbacleProvider::probes_at_boot`]).
+    /// It starts in the first turn that reaches it.
+    StartsAProcess,
+    /// Its account is known to be out and is not due to be asked again
+    /// ([`crate::account_ledger`]).
+    AccountEmpty,
+}
+
+/// A tier the boot probe did not ask.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedTier {
     /// The tier's provider name.
     pub provider: &'static str,
     /// Zero-based position in the chain; `0` is the primary.
     pub position: usize,
+    /// Why it was not asked.
+    pub reason: SkipReason,
 }
 
 /// What the boot probe found: every tier it asked, and every tier it left for
@@ -123,7 +134,8 @@ impl BootProbe {
     ///
     /// `Unhealthy` refuses every turn, so it is reached only when nothing was
     /// left unasked: a tier the probe skipped may well serve, and the turn
-    /// that reaches it finds out inside a request.
+    /// that reaches it finds out inside a request. A tier skipped because its
+    /// account is empty is not one of those.
     #[must_use]
     pub fn verdict(&self) -> BootVerdict {
         if let Some(served_by) = self
@@ -135,7 +147,8 @@ impl BootProbe {
                 served_by: served_by.clone(),
             };
         }
-        if !self.skipped.is_empty() || self.probed.is_empty() {
+        let may_serve = |tier: &SkippedTier| tier.reason == SkipReason::StartsAProcess;
+        if self.skipped.iter().any(may_serve) || self.probed.is_empty() {
             return BootVerdict::Unknown;
         }
         let error = self
@@ -354,7 +367,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use super::{BootProbe, BootVerdict, LlmHealthState, SkippedTier, TierProbe};
+    use super::{BootProbe, BootVerdict, LlmHealthState, SkipReason, SkippedTier, TierProbe};
 
     const EVERY: Duration = Duration::from_mins(5);
 
@@ -412,6 +425,7 @@ mod tests {
             skipped: vec![SkippedTier {
                 provider: "copilot_sdk",
                 position: 1,
+                reason: SkipReason::StartsAProcess,
             }],
         };
         assert_eq!(
@@ -449,6 +463,7 @@ mod tests {
             skipped: vec![SkippedTier {
                 provider: "copilot_sdk",
                 position: 1,
+                reason: SkipReason::StartsAProcess,
             }],
         };
         assert_eq!(
@@ -460,6 +475,25 @@ mod tests {
             BootProbe::default().verdict(),
             BootVerdict::Unknown,
             "a boot that probed nothing leaves the verdict unknown"
+        );
+    }
+
+    #[test]
+    fn an_empty_account_left_alone_is_not_a_tier_that_may_serve() {
+        let boot = BootProbe {
+            probed: vec![probe("gemini", 1, Err("overloaded"))],
+            skipped: vec![SkippedTier {
+                provider: "anthropic",
+                position: 0,
+                reason: SkipReason::AccountEmpty,
+            }],
+        };
+        let BootVerdict::Unhealthy { error } = boot.verdict() else {
+            panic!("the only tier that could serve was asked and failed");
+        };
+        assert!(
+            error.contains("gemini: overloaded"),
+            "the unhealthy error names the tier that failed: {error}"
         );
     }
 }

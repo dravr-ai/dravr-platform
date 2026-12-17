@@ -35,7 +35,7 @@ use futures_util::future;
 use pierre_core::llm::is_llm_provider_fault;
 use std::fmt;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::time;
 use tracing::{error, info, warn};
 
@@ -45,8 +45,8 @@ use super::{
 };
 use crate::call_record::{complete_recorded, LlmCallRecorder};
 use crate::config::{LlmChain, LlmProviderType};
-use crate::errors::AppError;
-use crate::health::{BootProbe, SkippedTier, TierProbe};
+use crate::errors::{AppError, ErrorCode};
+use crate::health::{BootProbe, SkipReason, SkippedTier, TierProbe};
 use crate::model_check::validate_model_for_provider;
 use crate::served_tier::observe_reached_tier;
 use crate::stage::{LlmStage, StageModels};
@@ -442,7 +442,8 @@ impl ChatProvider {
     /// starts a process ([`EmbacleProvider::probes_at_boot`]) is not asked
     /// and is reported as skipped: it starts inside the first turn that
     /// reaches it, never before the listener binds (carnet#1352). A provider
-    /// that is not a chain is its own only tier.
+    /// that is not a chain is its own only tier. An account known to be out
+    /// and not due yet is skipped too ([`Self::load_account_outages`]).
     ///
     /// Each tier gets `per_tier`; one that runs past it failed with a
     /// timeout. Dead means the tier rejected "ping" with an error the chain
@@ -464,15 +465,26 @@ impl ChatProvider {
         let mut boot = BootProbe::default();
         let mut asked = Vec::new();
         for (position, tier) in self.boot_tiers().into_iter().enumerate() {
-            if tier.probes_at_boot() {
-                asked.push((position, tier));
+            let skip = if !tier.probes_at_boot() {
+                Some(SkipReason::StartsAProcess)
+            } else if self
+                .account_ledger()
+                .is_some_and(|ledger| ledger.is_passed_over(tier.name()))
+            {
+                Some(SkipReason::AccountEmpty)
             } else {
-                boot.skipped.push(SkippedTier {
+                None
+            };
+            match skip {
+                None => asked.push((position, tier)),
+                Some(reason) => boot.skipped.push(SkippedTier {
                     provider: tier.name(),
                     position,
-                });
+                    reason,
+                }),
             }
         }
+        let asked_at = SystemTime::now();
         let answers = future::join_all(asked.iter().map(|(_, tier)| async move {
             time::timeout(per_tier, tier.answer_alone(&probe_request(), recorder))
                 .await
@@ -488,6 +500,8 @@ impl ChatProvider {
             if let Some(reason) = answer.death() {
                 self.bench_tier(tier.name(), &reason);
             }
+            self.note_account_answer(tier.name(), &answer, asked_at)
+                .await;
             boot.probed.push(TierProbe {
                 provider: tier.name(),
                 position: *position,
@@ -512,6 +526,26 @@ impl ChatProvider {
             Ok(response) if response.content.trim().is_empty() => ProbeAnswer::Empty,
             Ok(response) => ProbeAnswer::Answered(response.model),
             Err(error) => ProbeAnswer::Failed(error),
+        }
+    }
+
+    /// Record what the answer to a probe sent at `asked_at` says about
+    /// `tier`'s account.
+    async fn note_account_answer(
+        &self,
+        tier: &'static str,
+        answer: &ProbeAnswer,
+        asked_at: SystemTime,
+    ) {
+        let Some(ledger) = self.account_ledger() else {
+            return;
+        };
+        match answer {
+            ProbeAnswer::Answered(_) => ledger.answered(tier, asked_at).await,
+            ProbeAnswer::Failed(error) if error.code == ErrorCode::ExternalRateLimited => {
+                ledger.refused(tier, &error.message).await;
+            }
+            ProbeAnswer::Empty | ProbeAnswer::Failed(_) => {}
         }
     }
 
@@ -930,6 +964,7 @@ impl LlmProvider for ChatProvider {
     /// the hops end with the chain.
     async fn complete(&self, request: &ChatRequest) -> Result<ChatResponse, AppError> {
         let (outcome, reached) = observe_reached_tier(self.inner().complete(request)).await;
+        self.note_lone_tier(&outcome);
         let Err(error) = &outcome else {
             return outcome;
         };
@@ -944,6 +979,7 @@ impl LlmProvider for ChatProvider {
     /// made again.
     async fn complete_stream(&self, request: &ChatRequest) -> Result<ChatStream, AppError> {
         let (outcome, reached) = observe_reached_tier(self.inner().complete_stream(request)).await;
+        self.note_lone_tier(&outcome);
         let Err(error) = &outcome else {
             return outcome;
         };

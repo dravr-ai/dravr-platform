@@ -29,7 +29,7 @@ use embacle::types::{
     RunnerError,
 };
 use pierre_llm::config::LlmProviderType;
-use pierre_llm::health::{BootVerdict, SkippedTier, TierProbe};
+use pierre_llm::health::{BootVerdict, SkipReason, SkippedTier, TierProbe};
 use pierre_llm::tier_bench::probe_request;
 use pierre_llm::{ChatProvider, EmbacleProvider, QuotaCooldowns};
 use tokio::time::sleep;
@@ -282,10 +282,12 @@ async fn the_boot_probe_never_asks_a_tier_that_starts_a_process() {
             SkippedTier {
                 provider: "copilot_sdk",
                 position: 1,
+                reason: SkipReason::StartsAProcess,
             },
             SkippedTier {
                 provider: "claude_code",
                 position: 2,
+                reason: SkipReason::StartsAProcess,
             },
         ],
         "both process-spawning tiers are skipped at their positions"
@@ -338,6 +340,7 @@ async fn the_boot_probe_skips_a_tier_of_no_kind() {
         [SkippedTier {
             provider: "claude_code#2",
             position: 1,
+            reason: SkipReason::StartsAProcess,
         }],
         "a tier of no kind is skipped, not asked"
     );

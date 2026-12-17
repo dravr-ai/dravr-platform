@@ -25,6 +25,7 @@ use tracing::info;
 
 mod probe;
 mod probe_ledger;
+mod tier_report;
 
 pub use probe::{
     recover_if_due, run_boot_llm_probe, should_skip_probe, spawn_periodic_llm_probe,
