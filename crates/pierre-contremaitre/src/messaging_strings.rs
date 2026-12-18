@@ -1362,12 +1362,21 @@ pub const KEY_PROVIDER_RECONNECT_CTA: &str = "messaging.provider.reconnect_cta";
 pub const KEY_STATUS_HEADER: &str = "commands.status.header";
 /// Key: `/status` when the user has zero provider connections.
 pub const KEY_STATUS_PROVIDERS_NONE: &str = "commands.status.providers_none";
-/// Key: `/status` providers label. `{0}` = comma-separated provider list.
+/// Key: `/status` data sources line. `{0}` = the providers' brand names,
+/// comma-separated.
 pub const KEY_STATUS_PROVIDERS_LABEL: &str = "commands.status.providers_label";
-/// Key: `/status` groups label. `{0}` = group count (integer).
+/// Key: `/status` groups line. `{0}` = the names of the groups the user is
+/// in, comma-separated.
 pub const KEY_STATUS_GROUPS_LABEL: &str = "commands.status.groups_label";
-/// Key: `/status` channel label. `{0}` = channel type ("telegram", "slack", …).
-pub const KEY_STATUS_CHANNEL_LABEL: &str = "commands.status.channel_label";
+/// Key: `/status` groups line when the user is in no group.
+pub const KEY_STATUS_GROUPS_NONE: &str = "commands.status.groups_none";
+/// Key: `/status` line naming the messaging app the user writes from. `{0}` =
+/// the app's own name ("Telegram", "Slack", …).
+pub const KEY_STATUS_WRITING_FROM: &str = "commands.status.writing_from";
+/// Key: `/status` line when the user writes from the Dravr iOS app.
+pub const KEY_STATUS_WRITING_FROM_APP: &str = "commands.status.writing_from_app";
+/// Key: `/status` line when the user writes from Dravr on the web.
+pub const KEY_STATUS_WRITING_FROM_WEB: &str = "commands.status.writing_from_web";
 
 // ── /help command keys ────────────────────────────────────────────────────
 
@@ -1560,12 +1569,10 @@ pub const KEY_WALK_PARKED_OFFER: &str = "commands.walk_parked.offer";
 pub const KEY_WALK_PARKED_ACCEPT: &str = "commands.walk_parked.accept";
 /// Key: `/reset` note appended when the reset ended an in-progress profile walk.
 pub const KEY_RESET_WALK_INTERRUPTED: &str = "commands.reset.walk_interrupted";
-/// Key: the word a freshly opened conversation is named after.
-///
-/// Sits before its date and time. Shared with the clients' own "+" button,
-/// which stamps the same shape; the server needs it for a thread it forges
-/// itself.
-pub const KEY_NEW_CONVERSATION_TITLE_PREFIX: &str = "chat.newConversationTitlePrefix";
+/// Key: the name of a conversation nobody has named yet — no title typed, no
+/// room, no agent named for it — until the athlete's first words in it name
+/// it. No format placeholders.
+pub const KEY_NEW_CONVERSATION_TITLE: &str = "chat.newConversationTitle";
 /// Key: the note on the 2026-11-21 training-load change, appended once to the
 /// next reply whose tools show the athlete's CTL, ATL or form (carnet#1718).
 /// No format placeholders.

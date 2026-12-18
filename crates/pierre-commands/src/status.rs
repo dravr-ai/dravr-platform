@@ -1,5 +1,5 @@
 // ABOUTME: Handlers for /status and /me commands showing account overview
-// ABOUTME: Returns connected providers, active agent, and group membership
+// ABOUTME: Data sources and groups by the names a person knows them by, and where they are writing from
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -7,15 +7,18 @@
 use async_trait::async_trait;
 use dravr_canot::commands::CommandResponse;
 use pierre_core::errors::AppError;
+use pierre_core::models::messaging::channel_display_name;
+use pierre_core::models::{CHANNEL_TYPE_MOBILE, CHANNEL_TYPE_WEB};
 use pierre_providers::backend_resolver;
 use pierre_providers::registry::{global_registry, ProviderRegistry};
 
-#[cfg(feature = "tools-groups")]
-use pierre_contremaitre::messaging_strings::KEY_STATUS_GROUPS_LABEL;
 use pierre_contremaitre::messaging_strings::{
-    KEY_STATUS_CHANNEL_LABEL, KEY_STATUS_HEADER, KEY_STATUS_PROVIDERS_LABEL,
-    KEY_STATUS_PROVIDERS_NONE,
+    MessagingStringsRegistry, KEY_STATUS_HEADER, KEY_STATUS_PROVIDERS_LABEL,
+    KEY_STATUS_PROVIDERS_NONE, KEY_STATUS_WRITING_FROM, KEY_STATUS_WRITING_FROM_APP,
+    KEY_STATUS_WRITING_FROM_WEB,
 };
+#[cfg(feature = "tools-groups")]
+use pierre_contremaitre::messaging_strings::{KEY_STATUS_GROUPS_LABEL, KEY_STATUS_GROUPS_NONE};
 
 use crate::{CommandHandler, PlatformCommandContext};
 
@@ -58,13 +61,57 @@ impl CommandHandler for StatusHandler {
                 .list_groups_for_user(ctx.user_id)
                 .await
                 .unwrap_or_default();
-            let count = groups.len().to_string();
-            text.push_str(&reg.render(KEY_STATUS_GROUPS_LABEL, locale, &[&count]));
+            let names = groups.iter().map(|group| group.name.as_str());
+            text.push_str(&groups_line(reg, locale, names));
         }
 
-        text.push_str(&reg.render(KEY_STATUS_CHANNEL_LABEL, locale, &[&ctx.channel_type]));
+        if let Some(line) = writing_from_line(reg, locale, &ctx.channel_type) {
+            text.push_str(&line);
+        }
 
         Ok(CommandResponse::text(text))
+    }
+}
+
+/// The groups line: the names of the groups the person is in, in the order
+/// the store lists them, or the line saying they are in none. Names rather
+/// than a count, which tells a person nothing they can act on and reads as a
+/// fault at "0". The reply is delivered privately even when typed in a room
+/// (the command is `personal`), so the names reach no one but their owner.
+#[cfg(feature = "tools-groups")]
+fn groups_line<'name>(
+    reg: &MessagingStringsRegistry,
+    locale: &str,
+    names: impl Iterator<Item = &'name str>,
+) -> String {
+    let joined: String = names
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
+    if joined.is_empty() {
+        reg.render(KEY_STATUS_GROUPS_NONE, locale, &[])
+    } else {
+        reg.render(KEY_STATUS_GROUPS_LABEL, locale, &[&joined])
+    }
+}
+
+/// Where the person is writing from, in words: the Dravr app, Dravr on the
+/// web, or a messaging app by the name its own canot descriptor gives it
+/// ("Telegram"). `None` for a surface with no name a person would know (an
+/// API key's thread, or a channel this build did not compile): the line is
+/// left out rather than printing the stored `channel_type`, which is a wire
+/// word and never copy.
+fn writing_from_line(
+    reg: &MessagingStringsRegistry,
+    locale: &str,
+    channel_type: &str,
+) -> Option<String> {
+    match channel_type {
+        CHANNEL_TYPE_MOBILE => Some(reg.render(KEY_STATUS_WRITING_FROM_APP, locale, &[])),
+        CHANNEL_TYPE_WEB => Some(reg.render(KEY_STATUS_WRITING_FROM_WEB, locale, &[])),
+        slug => channel_display_name(slug)
+            .map(|name| reg.render(KEY_STATUS_WRITING_FROM, locale, &[name])),
     }
 }
 
@@ -90,12 +137,104 @@ fn provider_names<'key>(
 
 #[cfg(test)]
 mod tests {
+    use pierre_contremaitre::messaging_strings::{
+        MessagingStringsRegistry, KEY_STATUS_WRITING_FROM, KEY_STATUS_WRITING_FROM_APP,
+        KEY_STATUS_WRITING_FROM_WEB,
+    };
     use pierre_core::constants::oauth::providers::{
         GARMIN, SCIOTTE, SCIOTTE_GARMIN, SCIOTTE_TRAININGPEAKS, STRAVA,
     };
+    use pierre_core::models::{
+        CHANNEL_TYPE_API, CHANNEL_TYPE_MOBILE, CHANNEL_TYPE_WEB, SUPPORTED_LOCALES,
+    };
     use pierre_providers::registry::ProviderRegistry;
 
-    use super::provider_names;
+    use super::{provider_names, writing_from_line};
+
+    #[test]
+    fn the_app_and_the_web_are_named_in_words_in_every_locale() {
+        let reg = MessagingStringsRegistry::new();
+        for locale in SUPPORTED_LOCALES {
+            let app = writing_from_line(&reg, locale, CHANNEL_TYPE_MOBILE)
+                .expect("bug: the app is a surface a person knows");
+            let web = writing_from_line(&reg, locale, CHANNEL_TYPE_WEB)
+                .expect("bug: the web is a surface a person knows");
+            // The wording is contremaitre's to change: the line is checked
+            // against the surface's own key, never against a literal of it.
+            for (line, slug, key) in [
+                (&app, CHANNEL_TYPE_MOBILE, KEY_STATUS_WRITING_FROM_APP),
+                (&web, CHANNEL_TYPE_WEB, KEY_STATUS_WRITING_FROM_WEB),
+            ] {
+                assert!(
+                    !line.trim().is_empty(),
+                    "bug: {locale} has no words for the {slug} surface"
+                );
+                assert_eq!(
+                    *line,
+                    reg.render(key, locale, &[]),
+                    "bug: {locale} words the {slug} surface with another surface's line"
+                );
+                assert_ne!(
+                    *line,
+                    reg.render(KEY_STATUS_WRITING_FROM, locale, &[slug]),
+                    "bug: {locale} prints the wire word {slug} as the surface"
+                );
+            }
+            assert_ne!(app, web, "bug: {locale} words the app and the web alike");
+        }
+    }
+
+    #[test]
+    fn a_surface_with_no_name_a_person_knows_gets_no_line() {
+        let reg = MessagingStringsRegistry::new();
+        for slug in [CHANNEL_TYPE_API, "mystery"] {
+            assert_eq!(
+                writing_from_line(&reg, "en", slug),
+                None,
+                "bug: /status printed the wire word {slug}"
+            );
+        }
+    }
+
+    #[cfg(feature = "tools-groups")]
+    #[test]
+    fn the_groups_line_names_each_group_and_skips_a_blank_name() {
+        use pierre_contremaitre::messaging_strings::KEY_STATUS_GROUPS_LABEL;
+
+        let reg = MessagingStringsRegistry::new();
+        let line = super::groups_line(&reg, "en", ["Trail Club", "  ", "Ultra Squad"].into_iter());
+        assert!(
+            line.contains("Trail Club, Ultra Squad"),
+            "bug: the groups line does not name the groups: {line:?}"
+        );
+        assert_eq!(
+            line,
+            reg.render(KEY_STATUS_GROUPS_LABEL, "en", &["Trail Club, Ultra Squad"]),
+            "bug: the groups line is not the catalogue's"
+        );
+    }
+
+    #[cfg(feature = "tools-groups")]
+    #[test]
+    fn no_group_reads_as_words_rather_than_a_zero() {
+        use std::iter;
+
+        use pierre_contremaitre::messaging_strings::KEY_STATUS_GROUPS_NONE;
+
+        let reg = MessagingStringsRegistry::new();
+        for locale in SUPPORTED_LOCALES {
+            let line = super::groups_line(&reg, locale, iter::empty());
+            assert_eq!(
+                line,
+                reg.render(KEY_STATUS_GROUPS_NONE, locale, &[]),
+                "bug: {locale} has no line for a person in no group"
+            );
+            assert!(
+                !line.trim().is_empty() && !line.contains('0'),
+                "bug: {locale} words no group as a count: {line:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_storage_key_is_shown_by_its_brand_name() {

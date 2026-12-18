@@ -6,9 +6,7 @@
 
 use dravr_tronc::dates::{CivilDate, Timestamp};
 use photograveur::{resolve_all, Locale};
-use pierre_chat_pipeline::stages::viz_blocks::strip_markers;
 use pierre_contremaitre::messaging_strings::MessagingStringsRegistry;
-use pierre_core::models::messaging::rich_text::{parse_markdown, render_plain};
 use pierre_core::models::{
     is_turn_marker_block, AiConsentOffer, CheckInCard, ConversationParticipant, ConversationRecord,
     InputSource, ParticipantRole, PersistedReplyBlock, RoomQuote, ACTIONS_BLOCK_TYPE,
@@ -203,34 +201,6 @@ fn decode_actions_entry(entry: Value) -> Option<MessageActionsResponse> {
     }
 }
 
-/// Longest preview a list row carries, in characters.
-const PREVIEW_CHARS: usize = 120;
-
-/// Shape the newest row's content into a one-line preview.
-///
-/// Visual markers go (a `⟦viz:0⟧` is a bug in a list row), inline formatting
-/// is read and dropped, whitespace runs collapse to one space so a markdown
-/// reply reads as one line, and the result is cut at [`PREVIEW_CHARS`]
-/// characters — a boundary that never splits a multi-byte character.
-///
-/// The formatting has to go rather than survive: a list row is drawn as plain
-/// text on both clients, with no markdown renderer behind it, so a `**bold**`
-/// heading in a reply reached the athlete as visible asterisks. Read with
-/// canot's own markdown parser and rendered with its plain-text renderer, so
-/// this is the same grammar every channel already speaks.
-#[must_use]
-pub fn preview_text(content_head: &str) -> String {
-    let stripped = render_plain(&parse_markdown(&strip_markers(content_head)));
-    let mut preview = String::with_capacity(stripped.len().min(PREVIEW_CHARS * 4));
-    for word in stripped.split_whitespace() {
-        if !preview.is_empty() {
-            preview.push(' ');
-        }
-        preview.push_str(word);
-    }
-    preview.chars().take(PREVIEW_CHARS).collect()
-}
-
 /// Parse the stored spec array, logging and yielding `None` on malformed JSON.
 fn parse_stored_specs(raw: &str) -> Option<Vec<Value>> {
     serde_json::from_str(raw)
@@ -254,7 +224,8 @@ fn encode_blocks(blocks: &[photograveur::RenderBlock]) -> Option<String> {
 pub struct CreateConversationRequest {
     /// Conversation title. Omitted or blank, the server names the thread the
     /// way every forged thread is named: the group's name, else the agent's
-    /// title, else a dated stamp in the caller's language.
+    /// title, else the untitled name in the caller's language until their
+    /// first words in the thread name it.
     #[serde(default)]
     pub title: Option<String>,
     /// Model recorded on the conversation (optional, defaults to the model
@@ -894,9 +865,10 @@ pub struct MessageResponse {
     pub quote: Option<RoomQuoteResponse>,
     /// The card of the athlete's tap answer to the day's check-in
     /// (carnet#1855), on the `user` row the answer posted: the answer, its
-    /// day, and until when it can be changed. Absent on every other row.
+    /// day, until when it can be changed, and whether the human coach was
+    /// told of it. Absent on every other row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub check_in: Option<CheckInCard>,
+    pub check_in: Option<CheckInCardResponse>,
     /// Creation timestamp
     pub created_at: String,
     /// On an assistant row: whether its turn was blocked by the Guardian, or
@@ -920,6 +892,26 @@ pub struct MessageResponse {
     /// then heads the reply with the thread's agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered_by_title: Option<String>,
+}
+
+/// A check-in card as a thread read serves it: the card stored on the row,
+/// and whether the athlete's human coach was told of the answer.
+///
+/// The telling is read from the answer when the row is served, never from
+/// the row: the card is written before the coach is alerted, so its stored
+/// blocks cannot hold it, and an alert lands on the answer at most once a
+/// day, whichever edit of the card is on screen.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CheckInCardResponse {
+    /// The stored card: its answer, day and edit window.
+    #[serde(flatten)]
+    pub card: CheckInCard,
+    /// Whether the athlete's human coach was told of this answer: a pain, an
+    /// illness or a declared pause, sent at once and once a day to each coach
+    /// the athlete shares their training with. `false` while nobody was
+    /// told, for an athlete with no such coach, and when the answer could not
+    /// be read.
+    pub coach_alerted: bool,
 }
 
 /// An athlete's group-room message, quoted by their coach.

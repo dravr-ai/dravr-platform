@@ -693,8 +693,8 @@ export function useChatThread({
   const createConversation = useMutation<{ id: string }, Error, NewThreadOptions | void>({
     // The host decides what a new thread is: Home's first one opens the
     // athlete's personal thread; every other one, here and on Home, the server
-    // creates and names — after its agent when one is attached, else for the
-    // moment it starts in the viewer's language; a rename replaces that.
+    // creates and names — after its agent when one is attached, else after
+    // the viewer's first words in it; a rename replaces that.
     mutationFn: (options) => openThread({ athlete_speaks_first: options?.athleteSpeaksFirst || undefined }),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.chat.conversations() });

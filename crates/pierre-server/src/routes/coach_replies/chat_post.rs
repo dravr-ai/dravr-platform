@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use pierre_chat_pipeline::thread_title::preview_text;
 use pierre_contremaitre::messaging_strings::{MessagingStringsRegistry, KEY_GROUP_REPLY_CORRECTED};
 use pierre_core::models::{CoachReply, CoachingGroup, TenantId};
 use pierre_database::RepositoryRegistry;
@@ -17,7 +18,6 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
-use crate::routes::chat::preview_text;
 use crate::services::group_chat_poster::ServerGroupChatPoster;
 
 /// Post `outcome`'s correction into its group's bound chat; `true` when

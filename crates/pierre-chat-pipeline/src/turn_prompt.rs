@@ -1,5 +1,5 @@
 // ABOUTME: Stage 2 of a turn: store the prompt it answers, then refuse it while the LLM is down
-// ABOUTME: Also names the message the turn answers, which every tool it dispatches reads as TURN_ASK
+// ABOUTME: Also names the message the turn answers (TURN_ASK), and an untitled thread after the athlete's first words
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -18,6 +18,7 @@ use crate::recorders::usage_sink;
 use crate::room_relay;
 use crate::stages::persistence::{asked_privately, load_stored_question, resolve_turn_prompt};
 use crate::surface_profile::SurfaceProfile;
+use crate::thread_title::name_after_first_words;
 use crate::turn::{TurnInput, UserMessageResult};
 use crate::turn_stop;
 
@@ -34,6 +35,12 @@ use crate::turn_stop;
 /// resumed turn never shows the athlete's question twice (carnet#1352). A run
 /// cut before it recorded the question leaves the next one to store it again,
 /// which writes nothing twice, and to post it (carnet#2136).
+///
+/// An athlete's words stored here name the thread they were written in when
+/// nobody has named it yet ([`name_after_first_words`]): the stage every
+/// surface's turn passes through, so a thread opened in the app, on the web or
+/// from a messaging chat is named the same way. A prompt the platform composed
+/// is not the athlete's words and names nothing.
 ///
 /// # Errors
 ///
@@ -55,9 +62,18 @@ pub(crate) async fn store_turn_prompt(
     let (groups, channel) = (ctx.repos.groups.as_ref(), profile.surface.wire_channel());
     let msg_result = resolve_turn_prompt(ctx.repos.chat.as_ref(), groups, input, channel).await?;
     turn_stop::question_stored(hooks, &msg_result.message);
-    // A member's post in the app reaches the group's connected chat as soon
-    // as it is stored, ahead of the agent's reply (carnet#1683).
     if input.origin.persists_user_row() {
+        name_after_first_words(
+            ctx.repos.chat.as_ref(),
+            &ctx.messaging_strings_registry,
+            &msg_result.conversation,
+            &input.user_id,
+            input.conversation_tenant_id,
+            &msg_result.message.content,
+        )
+        .await;
+        // A member's post in the app reaches the group's connected chat as
+        // soon as it is stored, ahead of the agent's reply (carnet#1683).
         let relay = room_relay::question_relay(
             ctx,
             profile.surface,

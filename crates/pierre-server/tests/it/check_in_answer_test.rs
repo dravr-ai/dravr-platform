@@ -210,6 +210,19 @@ async fn thread(fx: &Fixture, who: &Athlete, conversation_id: &str) -> Vec<Value
     body["messages"].as_array().unwrap().clone()
 }
 
+/// The card `body`'s answer posted, as `who`'s thread serves it.
+async fn card_of(fx: &Fixture, who: &Athlete, body: &Value) -> Value {
+    let conversation_id = body["conversation_id"]
+        .as_str()
+        .expect("the answer's thread");
+    let message_id = body["message_id"].as_str().expect("the answer's card");
+    thread(fx, who, conversation_id)
+        .await
+        .into_iter()
+        .find(|row| row["id"] == message_id)
+        .expect("the card's row is in the thread")
+}
+
 /// A tap answer posts its card into the athlete's own thread — the answer in
 /// their words, with the card a client draws — and the agent proposes the
 /// day in the same thread, read-only, from the self-coached instruction.
@@ -265,6 +278,10 @@ async fn a_tap_answer_posts_its_card_then_the_agents_proposal() {
     assert_eq!(
         card["check_in"]["editable_until"], body["editable_until"],
         "bug: card['check_in']['editable_until'] read back wrong"
+    );
+    assert_eq!(
+        card["check_in"]["coach_alerted"], false,
+        "bug: the card of an athlete with no coach says a coach was told"
     );
     assert!(
         card.get("scene_blocks").is_none(),
@@ -536,6 +553,13 @@ async fn pain_or_illness_tells_the_sharing_human_coach_once() {
         body["coach_alerted"], true,
         "bug: body['coach_alerted'] read back wrong"
     );
+    // The card was written before the coach was told; the thread still
+    // serves it as told.
+    assert_eq!(
+        card_of(&fx, &who, &body).await["check_in"]["coach_alerted"],
+        true,
+        "bug: the card in the athlete's thread does not say the coach was told"
+    );
 
     let notices = coach_notices(&fx, &coach, &coach_room).await;
     assert_eq!(notices.len(), 1, "{notices:?}");
@@ -566,6 +590,11 @@ async fn pain_or_illness_tells_the_sharing_human_coach_once() {
         coach_notices(&fx, &coach, &coach_room).await.len(),
         1,
         "the coach is told once a day"
+    );
+    assert_eq!(
+        card_of(&fx, &who, &body).await["check_in"]["coach_alerted"],
+        true,
+        "bug: a change rewrote the card and lost that the coach was told today"
     );
     // Told once already today, so the change's proposal still says the coach
     // was told and decides.
@@ -671,6 +700,11 @@ async fn a_light_answer_tells_no_coach() {
     assert_eq!(
         body["coach_alerted"], false,
         "bug: body['coach_alerted'] read back wrong"
+    );
+    assert_eq!(
+        card_of(&fx, &who, &body).await["check_in"]["coach_alerted"],
+        false,
+        "bug: the card of an answer that told nobody says the coach was told"
     );
     assert_eq!(
         coach_notices(&fx, &coach, &room).await,

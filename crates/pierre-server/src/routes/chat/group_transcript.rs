@@ -32,6 +32,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use crate::mcp::resources::ServerContext;
+use pierre_chat_pipeline::thread_title::preview_text;
 use pierre_core::errors::AppError;
 use pierre_core::models::groups::{RoomEntryBody, RoomTranscriptEntry, TranscriptOrigin};
 use pierre_core::uuid_utils::parse_uuid;
@@ -41,7 +42,6 @@ use pierre_tool_runtime::derived_content;
 use uuid::Uuid;
 
 use super::common::{get_tenant_id, served_outside, verify_group_membership};
-use super::dto::preview_text;
 
 /// Default number of transcript entries returned when the caller names none.
 const DEFAULT_TRANSCRIPT_LIMIT: i64 = 50;

@@ -70,6 +70,7 @@ pub mod suggestions;
 mod supervised;
 pub mod surface_profile;
 pub(crate) mod team_offer;
+pub mod thread_title;
 mod tool_budget;
 pub mod turn;
 mod turn_frames;

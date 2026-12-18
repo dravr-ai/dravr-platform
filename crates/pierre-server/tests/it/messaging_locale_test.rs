@@ -26,7 +26,7 @@ use pierre_contremaitre::messaging_strings::{
     MessagingStringsRegistry, DEFAULT_LOCALE, KEY_AGENT_ASSIGN_FORBIDDEN,
     KEY_AGENT_SCOPE_CARVE_OUT_NUTRITION, KEY_AGENT_SCOPE_CARVE_OUT_RECIPES, KEY_CAPABILITY_REFUSAL,
     KEY_GROUP_LIST_EMPTY, KEY_HELP_FOOTER, KEY_SCOPE_REFUSAL, KEY_SLASH_ANSWERED_PRIVATELY,
-    KEY_STATUS_CHANNEL_LABEL, KEY_STATUS_HEADER, KEY_STATUS_PROVIDERS_NONE,
+    KEY_STATUS_GROUPS_NONE, KEY_STATUS_HEADER, KEY_STATUS_PROVIDERS_NONE, KEY_STATUS_WRITING_FROM,
 };
 use pierre_core::errors::ErrorCode;
 use pierre_core::models::{Tenant, TenantId, User, UserStatus};
@@ -74,7 +74,8 @@ fn registry_has_five_compiled_locales_for_hot_keys() {
     let hot_keys = [
         KEY_STATUS_HEADER,
         KEY_STATUS_PROVIDERS_NONE,
-        KEY_STATUS_CHANNEL_LABEL,
+        KEY_STATUS_GROUPS_NONE,
+        KEY_STATUS_WRITING_FROM,
         KEY_HELP_FOOTER,
         KEY_GROUP_LIST_EMPTY,
         KEY_AGENT_ASSIGN_FORBIDDEN,
@@ -292,24 +293,43 @@ async fn status_handler_renders_french_by_default() {
         "expected FR header, got: {}",
         response.text
     );
-    // The line is read from the catalogue: this test checks that French reaches
-    // the handler, and the copy's wording is contremaitre's to change. It has to
-    // differ from the English line, or a reply that fell back to English would
-    // still carry it.
-    let reg = MessagingStringsRegistry::new();
-    let no_providers = reg.render(KEY_STATUS_PROVIDERS_NONE, "fr", &[]);
+    assert_status_in_words(&resources, "fr", &response.text);
+}
+
+/// What `/status` says to an athlete with nothing connected, in no group,
+/// writing from Telegram: each line in `locale`'s words, the chat app by the
+/// name its own descriptor gives it, and never the stored wire word.
+///
+/// The lines are read from the catalogue, whose wording is contremaitre's to
+/// change; they prove the locale only while it words them apart from another
+/// locale, which the helper checks first.
+fn assert_status_in_words(resources: &ServerContext, locale: &str, text: &str) {
+    let reg = &resources.mcp.messaging_strings_registry;
+    let other = if locale == DEFAULT_LOCALE {
+        "en"
+    } else {
+        DEFAULT_LOCALE
+    };
     assert_ne!(
-        no_providers,
-        reg.render(KEY_STATUS_PROVIDERS_NONE, "en", &[]),
-        "bug: the catalogue gives FR and EN the same no-provider line, so this test \
-         cannot tell French from English"
+        reg.render(KEY_STATUS_PROVIDERS_NONE, locale, &[]),
+        reg.render(KEY_STATUS_PROVIDERS_NONE, other, &[]),
+        "bug: the catalogue gives {locale} and {other} the same no-provider line, so this test \
+         cannot tell them apart"
     );
+    for line in [
+        reg.render(KEY_STATUS_PROVIDERS_NONE, locale, &[]),
+        reg.render(KEY_STATUS_GROUPS_NONE, locale, &[]),
+        reg.render(KEY_STATUS_WRITING_FROM, locale, &["Telegram"]),
+    ] {
+        assert!(
+            !line.trim().is_empty() && text.contains(&line),
+            "bug: /status in {locale} lacks {line:?}: {text}"
+        );
+    }
     assert!(
-        response.text.contains(&no_providers),
-        "bug: the FR status reply does not carry the FR no-provider line {no_providers:?}, got: {}",
-        response.text
+        !text.contains("telegram"),
+        "bug: /status in {locale} printed the channel's wire word: {text}"
     );
-    assert!(response.text.contains("Canal : telegram"));
 }
 
 /// `/status` switches to English when `ctx.locale == "en"`.
@@ -341,20 +361,7 @@ async fn status_handler_switches_to_english_when_locale_set() {
         "expected EN header, got: {}",
         response.text
     );
-    let reg = MessagingStringsRegistry::new();
-    let no_providers = reg.render(KEY_STATUS_PROVIDERS_NONE, "en", &[]);
-    assert_ne!(
-        no_providers,
-        reg.render(KEY_STATUS_PROVIDERS_NONE, DEFAULT_LOCALE, &[]),
-        "bug: the catalogue gives EN the default locale's no-provider line, so this test \
-         cannot tell English from a locale that never reached the handler"
-    );
-    assert!(
-        response.text.contains(&no_providers),
-        "bug: the EN status reply does not carry the EN no-provider line {no_providers:?}, got: {}",
-        response.text
-    );
-    assert!(response.text.contains("Channel: telegram"));
+    assert_status_in_words(&resources, "en", &response.text);
 }
 
 /// `users.locale` round-trip: `update_locale` persists and `get_global` returns it.

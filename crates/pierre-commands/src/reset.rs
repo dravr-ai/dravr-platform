@@ -6,16 +6,13 @@
 
 use async_trait::async_trait;
 use dravr_canot::commands::CommandResponse;
-use dravr_tronc::dates::Timestamp;
-use pierre_contremaitre::messaging_strings::{
-    KEY_NEW_CONVERSATION_TITLE_PREFIX, KEY_RESET_CONFIRM, KEY_RESET_WALK_INTERRUPTED,
-};
+use pierre_contremaitre::messaging_strings::{KEY_RESET_CONFIRM, KEY_RESET_WALK_INTERRUPTED};
 use pierre_core::errors::AppError;
 use pierre_core::models::{ConversationRecord, OnboardingState, CHANNEL_TYPE_API};
 use pierre_services::agent_selection::AgentSelectionSource;
 use pierre_services::conversation_forge::{
-    conversation_cap_reply, dated_title, forge_conversation, repoint_messaging_session, ForgeAgent,
-    ForgeParams, SlotQuota,
+    conversation_cap_reply, forge_conversation, repoint_messaging_session, untitled_title,
+    ForgeAgent, ForgeParams, SlotQuota,
 };
 use pierre_services::personal_thread::{open_topic, TopicOpening};
 use tracing::{info, warn};
@@ -75,9 +72,10 @@ impl CommandHandler for ResetHandler {
             OnboardingState::from_column(previous.onboarding_state.as_deref()).is_some();
 
         // The fresh thread names itself after its room or its agent, like
-        // every forged thread; the dated stamp only when it has neither.
-        // Carrying the old title forward left the list with rows an athlete
-        // could not tell apart.
+        // every forged thread; the untitled name only when it has neither,
+        // until the athlete's first words in it name it. Carrying the old
+        // title forward left the list with rows an athlete could not tell
+        // apart.
         let in_app = matches!(ctx.channel_type.as_str(), "web" | "mobile");
         // A thread a messaging chat writes into is forged on that chat's
         // channel through a reset typed anywhere, the app included: the fresh
@@ -103,19 +101,7 @@ impl CommandHandler for ResetHandler {
                 previous.channel_type.clone()
             }
         };
-        let timezone = repos
-            .users
-            .get_global(ctx.user_id)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|user| user.timezone);
-        let title_fallback = dated_title(
-            &reg.render(KEY_NEW_CONVERSATION_TITLE_PREFIX, locale, &[]),
-            locale,
-            timezone.as_deref(),
-            Timestamp::now(),
-        );
+        let title_fallback = untitled_title(reg, locale);
 
         // A reset is a swap: the thread being left is archived and stops
         // holding a quota slot, the fresh one takes it. Archiving first is

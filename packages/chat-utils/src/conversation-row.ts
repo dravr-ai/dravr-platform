@@ -268,11 +268,10 @@ export function previewFor(
  * app does it: the clock time today, the weekday within the last week, and
  * the date beyond that — with the year only once it is not this one.
  *
- * The clock is always 24-hour `HH:mm`, whatever the locale, so the row agrees
- * with the dated title the server stamps on a thread with nothing to be named
- * after; the weekday and the month are spelled by `Intl` in `locale`. `now`
- * is injectable so a test can pin the buckets. An unparseable stamp yields an
- * empty string rather than `Invalid Date` in a row.
+ * The clock is always 24-hour `HH:mm`, whatever the locale; the weekday and
+ * the month are spelled by `Intl` in `locale`. `now` is injectable so a test
+ * can pin the buckets. An unparseable stamp yields an empty string rather than
+ * `Invalid Date` in a row.
  */
 export function formatListTimestamp(iso: string, locale: string, now: Date = new Date()): string {
   const date = new Date(iso);

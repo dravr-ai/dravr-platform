@@ -18,7 +18,7 @@
 pub mod archive_import;
 /// Work this service delivers to itself through Cloud Tasks: task creation and delivery tokens.
 pub mod cloud_tasks;
-/// The dated title a new conversation falls back to when nothing else names it.
+/// The untitled name a new conversation falls back to when nothing else names it.
 #[cfg(any(
     feature = "client-chat",
     feature = "client-messaging",

@@ -92,8 +92,7 @@ pub fn plan_change(previous: Option<&[PlanWeek]>, published: &[PlanWeek]) -> Opt
 }
 
 /// One day as the room post names it: the weekday, then the short date —
-/// photograveur's, the one conversation titles and chart axes write — in
-/// `locale`.
+/// photograveur's, the one chart axes write — in `locale`.
 fn day_label(date: CivilDate, locale: &str) -> String {
     format!(
         "{} {}",

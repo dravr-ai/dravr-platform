@@ -14,7 +14,7 @@
 //! already holds when it scrolls back. History lists the thread's topics, each
 //! titled with the athlete's first words in it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::{
@@ -29,9 +29,11 @@ use crate::mcp::resources::ServerContext;
 use crate::services::turn_runner::turn_watchdog;
 use crate::services::visual_attribution::reply_attribution;
 use dravr_tronc::dates::Timestamp;
+use pierre_chat_pipeline::thread_title::preview_text;
 use pierre_chat_pipeline::turn_stop::{awaiting_question, recent_rows};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{Agent, AnsweredBy, ConversationRecord, MessageRecord, TenantId};
+use pierre_core::uuid_utils;
 use pierre_database::repositories::{ChatRepository, ReadableReads};
 use pierre_database::RepositoryRegistry;
 use pierre_middleware::AuthenticatedUser;
@@ -40,13 +42,14 @@ use pierre_services::locale::resolve_user_locale;
 use pierre_services::transcript_reading::{screen_reads, TranscriptRoom};
 use pierre_tool_runtime::derived_content;
 use tracing::warn;
+use uuid::Uuid;
 
 use super::common::{
     conversation_not_found, get_tenant_id, refuse_foreign_thread, refuse_unshared_subject,
 };
 use super::dto::{
-    preview_text, resolve_stored_blocks, AwaitingReply, MessageFeedbackEntry, MessageResponse,
-    MessagesListResponse, TopicResponse, TopicsListResponse,
+    resolve_stored_blocks, AwaitingReply, CheckInCardResponse, MessageFeedbackEntry,
+    MessageResponse, MessagesListResponse, TopicResponse, TopicsListResponse,
 };
 #[cfg(feature = "client-notifications")]
 use super::read_marker::clear_thread_notifications;
@@ -164,6 +167,7 @@ pub(super) async fn get_messages(
         &messages,
     )
     .await;
+    let coach_told = check_in_cards_told(&resources.common.repos, &conversation, &messages).await;
 
     let registry = &resources.mcp.messaging_strings_registry;
     let messages_list: Vec<MessageResponse> = messages
@@ -177,7 +181,10 @@ pub(super) async fn get_messages(
                 attribution.as_deref(),
             );
             let quote = quotes.quote_of(&m);
-            let check_in = m.check_in_card();
+            let check_in = m.check_in_card().map(|card| CheckInCardResponse {
+                coach_alerted: coach_told.contains(&m.id),
+                card,
+            });
             MessageResponse {
                 id: m.id,
                 role: m.role,
@@ -351,6 +358,75 @@ pub(super) async fn list_topics(
         .collect();
 
     Ok((StatusCode::OK, Json(TopicsListResponse { topics })).into_response())
+}
+
+/// The ids of the rows in `messages` whose check-in card stands for an answer
+/// the athlete's human coach was told of (carnet#1855).
+///
+/// Read from the answer when the rows are served, as an answering agent's
+/// title is: the card is posted before the coach is alerted, so the row
+/// cannot carry it. The card is posted into its athlete's own thread, so the
+/// answer is looked up as the thread owner's, in the thread's tenant, and it
+/// counts only for the row it records as its card. A card whose answer
+/// cannot be read reads as not told, and is logged.
+async fn check_in_cards_told(
+    repos: &RepositoryRegistry,
+    conversation: &ConversationRecord,
+    messages: &[MessageRecord],
+) -> HashSet<String> {
+    let mut told = HashSet::new();
+    let cards: Vec<(&str, String)> = messages
+        .iter()
+        .filter_map(|m| {
+            m.check_in_card()
+                .map(|card| (m.id.as_str(), card.answer_id))
+        })
+        .collect();
+    if cards.is_empty() {
+        return told;
+    }
+    let (Ok(owner), Ok(tenant)) = (
+        uuid_utils::parse_uuid(&conversation.user_id),
+        TenantId::parse_str(&conversation.tenant_id),
+    ) else {
+        warn!(conversation_id = %conversation.id, "check-in cards: the thread's owner or tenant does not parse; none reads as told");
+        return told;
+    };
+    for (row_id, answer_id) in cards {
+        if check_in_card_told(repos, tenant, owner, row_id, &answer_id).await {
+            told.insert(row_id.to_owned());
+        }
+    }
+    told
+}
+
+/// Whether the human coach was told of `owner`'s answer `answer_id`, as the
+/// card on row `row_id` shows it: the answer is stamped as told and records
+/// this row as its card. An answer id that does not parse, or an answer that
+/// cannot be read, reads as not told, and is logged.
+async fn check_in_card_told(
+    repos: &RepositoryRegistry,
+    tenant: TenantId,
+    owner: Uuid,
+    row_id: &str,
+    answer_id: &str,
+) -> bool {
+    let Ok(answer) = uuid_utils::parse_uuid(answer_id) else {
+        warn!(
+            message_id = row_id,
+            "check-in card names an answer id that does not parse"
+        );
+        return false;
+    };
+    match repos.check_in_answers.answer(tenant, owner, answer).await {
+        Ok(found) => found.is_some_and(|stored| {
+            stored.coach_alerted_at.is_some() && stored.message_id.as_deref() == Some(row_id)
+        }),
+        Err(e) => {
+            warn!(error = %e, message_id = row_id, "check-in card's answer unreadable; read as not told");
+            false
+        }
+    }
 }
 
 /// An answering agent as a row names it: its id and the tenant it was

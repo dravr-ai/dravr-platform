@@ -52,6 +52,7 @@ use std::fmt;
 
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp, Zone};
 use pierre_chat_pipeline::hooks::{ClosingCard, ReplyAdmission, StoredAs, ToolOffer};
+use pierre_chat_pipeline::thread_title::preview_text;
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{PostPurpose, TenantId};
 use pierre_core::transport::TransportPolicy;
@@ -66,7 +67,6 @@ use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
-use crate::routes::chat::preview_text;
 use crate::services::adapter_resolver::AdapterResolver;
 use crate::services::backfill_delivery::{ChannelDelivery, InAppDelivery, ResolvedRoute};
 use crate::services::conversation_title::fresh_title_fallback;

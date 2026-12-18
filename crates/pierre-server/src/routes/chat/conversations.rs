@@ -20,6 +20,7 @@ use crate::mcp::resources::ServerContext;
 use crate::services::conversation_title::fresh_title_fallback;
 use pierre_auth::auth::AuthResult;
 use pierre_chat_pipeline::agent_welcome::{post_agent_welcome, WelcomeTarget};
+use pierre_chat_pipeline::thread_title::preview_text;
 use pierre_chat_pipeline::SurfaceId;
 use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::models::{ConversationRecord, ConversationSummary, TenantId, CHANNEL_TYPE_API};
@@ -43,7 +44,6 @@ use super::common::{
     outside_credential_may_use, refuse_foreign_thread, refuse_unserved_thread_by_id,
     refuse_unshared_subject, served_outside, verify_group_membership,
 };
-use super::dto::preview_text;
 use super::dto::{
     ConversationListResponse, ConversationResponse, ConversationSummaryResponse,
     CreateConversationRequest, LastMessageResponse, ListConversationsQuery,
@@ -181,19 +181,20 @@ pub(super) async fn create_for(
     }
 
     // A title the caller typed wins; otherwise the thread is named the way a
-    // forged one is — the group, the agent, or the dated stamp — so the row
-    // both clients print says who it is with from its first moment.
+    // forged one is — the group, the agent, or the untitled name until the
+    // athlete's first words name it — so the row both clients print says who
+    // or what it is about from its first moment.
     let title = match request.title.as_deref().map(str::trim) {
         Some(typed) if !typed.is_empty() => typed.to_owned(),
         _ => {
-            let stamp = fresh_title_fallback(resources, &user_id_str).await;
+            let untitled = fresh_title_fallback(resources, &user_id_str).await;
             counterpart_title(
                 &resources.common.repos,
                 tenant_id,
                 &user_id_str,
                 request.group_id.as_deref(),
                 request.agent_id.as_deref(),
-                &stamp,
+                &untitled,
             )
             .await
         }
@@ -206,7 +207,8 @@ pub(super) async fn create_for(
     // starters it offers resolve against that agent. A room created without
     // one stays unbound: who answers there is the group's agent. The title
     // above still follows what the caller named, so two threads bound by
-    // default keep their dated stamps apart in a list.
+    // default are named by the athlete's first words in each, which tell them
+    // apart in a list where the agent's name would not.
     let agent_id = match (request.agent_id.as_deref(), request.group_id.as_deref()) {
         (Some(named), _) => Some(named.to_owned()),
         (None, None) => {

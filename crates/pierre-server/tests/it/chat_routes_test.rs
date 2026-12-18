@@ -10,16 +10,21 @@
 use crate::common;
 use crate::helpers;
 
-use common::{create_test_server_resources, create_test_user, create_test_user_with_plan};
+use common::{
+    create_test_server_resources, create_test_server_resources_with_llm, create_test_tenant,
+    create_test_user, create_test_user_with_plan, spawn_chat_server, TestLlmProvider,
+};
 use helpers::axum_test::AxumTestRequest;
 use pierre_config::constants::usage_quotas::DEFAULT_MAX_ACTIVE_CONVERSATIONS;
-use pierre_contremaitre::messaging_strings::{DEFAULT_LOCALE, KEY_NEW_CONVERSATION_TITLE_PREFIX};
+use pierre_contremaitre::messaging_strings::{DEFAULT_LOCALE, KEY_NEW_CONVERSATION_TITLE};
 use pierre_core::models::agents::{AgentCategory, AgentVisibility, CreateSystemAgentRequest};
 use pierre_mcp_server::routes::chat::{ChatRoutes, ConversationListResponse, ConversationResponse};
 
 use axum::http::StatusCode;
-use dravr_tronc::dates::{Timestamp, Zone};
-use serde_json::json;
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
+use reqwest::Client;
+use serde_json::{json, Value};
+use std::sync::Arc;
 
 // ============================================================================
 // Test Helpers
@@ -93,7 +98,7 @@ async fn test_create_conversation_without_agent_defaults_to_none() {
 }
 
 /// A client that sends no title gets one the way every forged thread does:
-/// the agent's title when one is attached, else the dated stamp in the
+/// the agent's title when one is attached, else the untitled name in the
 /// caller's language. The clients stopped inventing their own so the stored
 /// title is the one both of them print.
 #[tokio::test]
@@ -128,10 +133,14 @@ async fn test_create_conversation_without_title_is_named_by_the_server() {
         )
         .await
         .unwrap();
-    let prefix = resources.mcp.messaging_strings_registry.render(
-        KEY_NEW_CONVERSATION_TITLE_PREFIX,
+    let untitled = resources.mcp.messaging_strings_registry.render(
+        KEY_NEW_CONVERSATION_TITLE,
         DEFAULT_LOCALE,
         &[],
+    );
+    assert!(
+        !untitled.trim().is_empty(),
+        "the catalogue names an untitled thread"
     );
     let router = ChatRoutes::routes(resources);
 
@@ -154,10 +163,9 @@ async fn test_create_conversation_without_title_is_named_by_the_server() {
         .await;
     assert_eq!(without_agent.status_code(), StatusCode::CREATED);
     let conv: ConversationResponse = without_agent.json();
-    assert!(
-        conv.title.starts_with(&format!("{prefix} ")),
-        "a thread with nothing to be named after takes the dated stamp: {:?}",
-        conv.title
+    assert_eq!(
+        conv.title, untitled,
+        "a thread with nothing to be named after takes the untitled name"
     );
 
     let typed = AxumTestRequest::post("/api/chat/conversations")
@@ -173,60 +181,91 @@ async fn test_create_conversation_without_title_is_named_by_the_server() {
     );
 }
 
-/// The dated stamp is written in the athlete's language and on their wall
-/// clock: a French athlete in UTC+14 reads `Discussion <day> <mois> <HH:MM>`
-/// in Kiritimati time, never the English month on the server's UTC clock.
-#[tokio::test]
-async fn test_dated_title_reads_in_the_athletes_language_and_timezone() {
-    const ZONE: &str = "Pacific/Kiritimati";
-    const FRENCH_MONTHS: [&str; 12] = [
-        "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.",
-        "déc.",
-    ];
-    let resources = create_test_server_resources().await.unwrap();
-    let (user_id, user, _tenant_id) =
-        create_test_user_with_plan(&resources.agent.database, "fr-tz@example.com", "starter")
-            .await
-            .unwrap();
-    let users = resources.common.repos.users.clone();
-    users.update_locale(user_id, "fr").await.unwrap();
-    users.set_timezone(user_id, ZONE).await.unwrap();
-    let token = resources
-        .auth
-        .auth_manager
-        .generate_token(&user, &resources.auth.jwks_manager)
+/// An untitled thread reads in the athlete's language, and their first words
+/// in it name it: a French athlete's "+" reads « Nouvelle discussion » until
+/// they write, then what they wrote, as one plain line. Driven through the
+/// real send route, so the turn's own stage does the naming.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_untitled_thread_is_named_by_the_athletes_first_words() {
+    let resources = create_test_server_resources_with_llm(Arc::new(
+        TestLlmProvider::with_response("Réduis le volume, garde l'intensité.".to_owned()),
+    ))
+    .await
+    .unwrap();
+    let base_url = spawn_chat_server(&resources).await;
+    let (user, token) = create_test_tenant(&resources, "first-words@example.com")
+        .await
         .unwrap();
-    let prefix = resources.mcp.messaging_strings_registry.render(
-        KEY_NEW_CONVERSATION_TITLE_PREFIX,
-        "fr",
-        &[],
+    resources
+        .common
+        .repos
+        .users
+        .update_locale(user.id, "fr")
+        .await
+        .unwrap();
+    let untitled =
+        resources
+            .mcp
+            .messaging_strings_registry
+            .render(KEY_NEW_CONVERSATION_TITLE, "fr", &[]);
+    let english =
+        resources
+            .mcp
+            .messaging_strings_registry
+            .render(KEY_NEW_CONVERSATION_TITLE, "en", &[]);
+    assert_ne!(
+        untitled, english,
+        "test setup bug: the catalogue names an untitled thread alike in French and English, \
+         so this test cannot tell them apart"
     );
-    assert_eq!(prefix, "Discussion");
-    let router = ChatRoutes::routes(resources);
+    let client = Client::builder().no_gzip().build().unwrap();
+    let bearer = format!("Bearer {token}");
 
-    let zone: Zone = ZONE.parse().unwrap();
-    let local = |at: Timestamp| {
-        let at = zone.civil_at(at);
-        let month = FRENCH_MONTHS[usize::try_from(at.date().month() - 1).unwrap()];
-        format!(
-            "Discussion {} {month} {}",
-            at.date().day(),
-            at.format("%H:%M").unwrap()
-        )
-    };
-    let before = local(Timestamp::now());
-    let response = AxumTestRequest::post("/api/chat/conversations")
-        .header("authorization", &format!("Bearer {token}"))
+    let created: Value = client
+        .post(format!("{base_url}/api/chat/conversations"))
+        .header(AUTHORIZATION, &bearer)
+        .header(CONTENT_TYPE, "application/json")
         .json(&json!({}))
-        .send(router)
-        .await;
-    let after = local(Timestamp::now());
-    assert_eq!(response.status_code(), StatusCode::CREATED);
-    let conv: ConversationResponse = response.json();
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        created["title"], untitled,
+        "bug: an untitled thread is not named in the athlete's language: {created}"
+    );
+    let conversation = created["id"].as_str().unwrap();
+
+    let sent = client
+        .post(format!(
+            "{base_url}/api/chat/conversations/{conversation}/messages"
+        ))
+        .header(AUTHORIZATION, &bearer)
+        .header(CONTENT_TYPE, "application/json")
+        .json(&json!({ "content": "Comment **affûter**\navant l'UTMB ?" }))
+        .send()
+        .await
+        .unwrap();
     assert!(
-        conv.title == before || conv.title == after,
-        "expected {before:?} (or {after:?} across a minute boundary), got {:?}",
-        conv.title
+        sent.status().is_success(),
+        "bug: the turn answered {}",
+        sent.status()
+    );
+
+    let read: Value = client
+        .get(format!("{base_url}/api/chat/conversations/{conversation}"))
+        .header(AUTHORIZATION, &bearer)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        read["title"], "Comment affûter avant l'UTMB ?",
+        "bug: the athlete's first words did not name the untitled thread: {read}"
     );
 }
 
@@ -490,7 +529,7 @@ async fn test_create_conversation_refuses_the_thread_past_the_default_cap() {
         .send(router.clone())
         .await;
     assert_eq!(refused.status_code(), StatusCode::TOO_MANY_REQUESTS);
-    let body: serde_json::Value = refused.json();
+    let body: Value = refused.json();
     assert_eq!(body["code"], "QuotaExceeded", "{body}");
     assert_eq!(
         body["details"]["limit_type"], "max_active_conversations",

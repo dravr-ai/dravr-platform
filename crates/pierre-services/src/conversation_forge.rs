@@ -16,8 +16,9 @@
 //!
 //! The title rule ([`counterpart_title`]) is public on its own because the
 //! REST create route names a thread the same way without running the rest of
-//! the ceremony: the room's name, else the bound agent's title, else a dated
-//! stamp. The stored title is what every list row and thread header prints,
+//! the ceremony: the room's name, else the bound agent's title, else the
+//! untitled name ([`untitled_title`]) until the athlete's first words in it
+//! name it. The stored title is what every list row and thread header prints,
 //! on both clients, so it has to be meaningful the moment the row exists.
 //!
 //! Everything here is a repository call, which is why it can live below both
@@ -25,19 +26,18 @@
 
 use std::fmt;
 
-use dravr_tronc::dates::civil_clock::resolve_zone;
-use dravr_tronc::dates::Timestamp;
-use photograveur::Locale;
 use pierre_config::constants::usage_quotas::{
     DEFAULT_MAX_ACTIVE_CONVERSATIONS, UNLIMITED_CONVERSATIONS,
 };
 use pierre_contremaitre::messaging_strings::{
-    MessagingStringsRegistry, KEY_ARCHIVED_CONVERSATION_QUOTA, KEY_NEW_CONVERSATION_TITLE_PREFIX,
+    MessagingStringsRegistry, KEY_ARCHIVED_CONVERSATION_QUOTA, KEY_NEW_CONVERSATION_TITLE,
     KEY_RESET_QUOTA,
 };
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::agents::Agent;
-use pierre_core::models::{ConversationRecord, CoverageMap, GuidedFlow, OnboardingState, TenantId};
+use pierre_core::models::{
+    ConversationRecord, CoverageMap, GuidedFlow, OnboardingState, TenantId, SUPPORTED_LOCALES,
+};
 use pierre_core::usage_log::{self, LimitHit};
 use pierre_core::uuid_utils;
 use pierre_database::repositories::{
@@ -99,8 +99,9 @@ pub struct ForgeParams<'a> {
     /// never the caller's own, or every later turn reads an empty thread.
     pub tenant_id: TenantId,
     /// What the row is called when it has neither a room nor an agent to be
-    /// named after — the dated stamp in the surface's language. See
-    /// [`counterpart_title`] for the rule that runs first.
+    /// named after — the untitled name in the athlete's language
+    /// ([`untitled_title`]). See [`counterpart_title`] for the rule that runs
+    /// first.
     pub title_fallback: &'a str,
     /// Model recorded on the thread — the one asked for, else the model the
     /// chain's head runs, as [`resolve_conversation_model`] picks it.
@@ -914,39 +915,46 @@ pub async fn repoint_messaging_session(
     Ok(true)
 }
 
-/// The title a conversation falls back to when it has neither a room nor an
-/// agent to be named after.
+/// The name a conversation carries while nobody has named it: no title
+/// typed, no room and no agent to be named after.
 ///
-/// The moment it started, in the reader's language and on their wall clock:
-/// the localized prefix, the short date in `locale`'s month names and order,
-/// the 24-hour time in `timezone` — `Chat Sep 16 14:03`, `Discussion 16 sept.
-/// 14:03`. An athlete with no stored timezone reads UTC, the zone every other
-/// civil-time reader falls back to. The one dated form for every surface: the
-/// messaging forge, `/reset` and the REST create route all stamp it, and no
-/// client invents its own. A thread must not inherit the title of the thread
-/// it replaced: `/reset` three times would otherwise leave three identically
-/// named rows in the list with nothing to tell them apart.
-///
-/// The short date is photograveur's — the formatter that writes chart axis
-/// ticks in the same five locales — so a title and a chart never disagree on
-/// how a month is abbreviated.
+/// It is the catalogue's "New chat", in `locale`, and only until the athlete
+/// speaks: their first words in the thread become its title
+/// (`pierre_chat_pipeline::thread_title::name_after_first_words`), so two such
+/// threads read apart in a list by what they are about rather than by the
+/// minute they were opened. The one untitled name for every surface: the
+/// messaging forge, `/reset` and the REST create route all write it, and no
+/// client invents its own.
 #[must_use]
-pub fn dated_title(prefix: &str, locale: &str, timezone: Option<&str>, now: Timestamp) -> String {
-    let local = resolve_zone(timezone).civil_at(now);
-    let date = Locale::from_tag(locale).format_date(&local.date().to_string());
-    format!(
-        "{prefix} {date} {:02}:{:02}",
-        local.time().hour(),
-        local.time().minute()
-    )
+pub fn untitled_title(strings: &MessagingStringsRegistry, locale: &str) -> String {
+    strings.render(KEY_NEW_CONVERSATION_TITLE, locale, &[])
 }
 
-/// The [`dated_title`] a thread forged for `user_id` now falls back to, in
-/// their stored language and on their stored timezone.
+/// Whether `title` is still the untitled name ([`untitled_title`]), in any of
+/// the catalogue's languages.
+///
+/// Read against every language, not the athlete's current one: a thread
+/// opened before the athlete changed their language is still unnamed. A title
+/// anyone set, the athlete's own rename included, is not the untitled name
+/// unless it spells it exactly. The rule restamping an agent's title
+/// (`restamp_agent_title`) reads a stored title the same way: a title still
+/// reading as the rule's own output is the rule's to change. The comparison
+/// is with the catalogue's current wording, so a thread opened under an
+/// earlier wording of the untitled name keeps it until the athlete renames it.
+#[must_use]
+pub fn is_untitled(strings: &MessagingStringsRegistry, title: &str) -> bool {
+    SUPPORTED_LOCALES
+        .iter()
+        .filter_map(|locale| strings.get_exact(KEY_NEW_CONVERSATION_TITLE, locale))
+        .any(|name| name == title)
+}
+
+/// The [`untitled_title`] a thread forged for `user_id` now falls back to, in
+/// their stored language.
 ///
 /// A user whose row cannot be read, or whose id does not parse, reads the
-/// default language on UTC: the title is a fallback, and a thread is still
-/// forged with it.
+/// default language: the title is a fallback, and a thread is still forged
+/// with it.
 pub async fn fresh_title_fallback(
     repos: &RepositoryRegistry,
     strings: &MessagingStringsRegistry,
@@ -956,14 +964,7 @@ pub async fn fresh_title_fallback(
         Ok(id) => repos.users.get_global(id).await.ok().flatten(),
         Err(_) => None,
     };
-    let locale = user_locale(user.as_ref());
-    let prefix = strings.render(KEY_NEW_CONVERSATION_TITLE_PREFIX, &locale, &[]);
-    dated_title(
-        &prefix,
-        &locale,
-        user.as_ref().and_then(|u| u.timezone.as_deref()),
-        Timestamp::now(),
-    )
+    untitled_title(strings, &user_locale(user.as_ref()))
 }
 
 #[cfg(test)]
@@ -973,43 +974,42 @@ mod tests {
 
     use super::*;
 
-    /// 2026-10-01T05:28Z — 01:28 in Toronto, 14:28 in Tokyo.
-    fn at() -> Timestamp {
-        Timestamp::parse_from_rfc3339("2026-10-01T05:28:00Z").unwrap()
-    }
-
     #[test]
-    fn dated_title_writes_the_month_in_the_athletes_language() {
-        assert_eq!(
-            dated_title("Discussion", "fr", Some("America/Toronto"), at()),
-            "Discussion 1 oct. 01:28"
-        );
-        assert_eq!(
-            dated_title("Chat", "en", Some("Asia/Tokyo"), at()),
-            "Chat Oct 1 14:28"
-        );
-        assert_eq!(
-            dated_title("Gespräch", "de-DE", Some("Europe/Berlin"), at()),
-            "Gespräch 1 Okt. 07:28"
-        );
-    }
-
-    #[test]
-    fn dated_title_crosses_the_date_line_on_the_athletes_clock() {
-        // Still 30 September on the west coast while UTC is in October.
-        assert_eq!(
-            dated_title("Discussion", "fr", Some("America/Vancouver"), at()),
-            "Discussion 30 sept. 22:28"
+    fn the_untitled_name_is_read_back_in_every_language() {
+        let strings = MessagingStringsRegistry::new();
+        for locale in SUPPORTED_LOCALES {
+            let name = untitled_title(&strings, locale);
+            assert!(
+                !name.trim().is_empty(),
+                "bug: {locale} has no name for an untitled thread"
+            );
+            assert!(
+                is_untitled(&strings, &name),
+                "bug: {locale}'s untitled name {name:?} does not read back as untitled"
+            );
+        }
+        assert_ne!(
+            untitled_title(&strings, "fr"),
+            untitled_title(&strings, "en"),
+            "bug: French fell back to another language's untitled name"
         );
     }
 
     #[test]
-    fn dated_title_without_a_usable_timezone_reads_utc() {
-        assert_eq!(dated_title("Chat", "en", None, at()), "Chat Oct 1 05:28");
-        assert_eq!(
-            dated_title("Chat", "en", Some("Not/AZone"), at()),
-            "Chat Oct 1 05:28"
-        );
+    fn a_title_anyone_set_is_not_the_untitled_name() {
+        let strings = MessagingStringsRegistry::new();
+        for title in [
+            "Agent Marathon",
+            "Bloc hivernal",
+            "Chat Oct 1 05:28",
+            "",
+            "How should I taper for UTMB?",
+        ] {
+            assert!(
+                !is_untitled(&strings, title),
+                "bug: {title:?} read as untitled and would be renamed"
+            );
+        }
     }
 
     /// A conversation-cap refusal is logged with who, the cap and the count
