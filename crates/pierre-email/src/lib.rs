@@ -93,7 +93,8 @@ impl ResendEmailService {
     /// The caller names the HTTP client, as dravr-tronc's `ResendClient`
     /// asks its own caller to: the server hands it the shared API connection
     /// pool. Resend's own endpoint is dravr-tronc's;
-    /// [`Self::try_with_api_origin`] points a test at a stand-in instead.
+    /// [`Self::try_with_api_origin`] points it at a stand-in instead, which a
+    /// test or a local run's `RESEND_API_ORIGIN` names.
     ///
     /// # Errors
     ///

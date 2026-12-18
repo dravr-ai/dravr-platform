@@ -936,9 +936,9 @@ pub(crate) fn test_server_config_with_weather(origin: &str) -> ServerConfig {
 /// Overpass instances, and the Resend credentials.
 ///
 /// The email service a context builds from Resend credentials sends on the
-/// server's shared HTTP client, to a host fixed inside dravr-tronc. A test
-/// context builds none; a test that needs one puts [`offline_email_service`]
-/// on.
+/// server's shared HTTP client, to the Resend origin its configuration names.
+/// A test context builds none; a test that needs one puts
+/// [`offline_email_service`] on.
 fn refuse_what_leaves_the_machine(config: &mut ServerConfig) {
     refuse_unnamed_provider_endpoints(config);
     refuse_real_weather_origin(config);
@@ -946,10 +946,11 @@ fn refuse_what_leaves_the_machine(config: &mut ServerConfig) {
     refuse_real_resend(config);
 }
 
-/// Take the Resend key out of `config` unless the test aimed What's New's
-/// Resend calls at a loopback stand-in (carnet#2017), which sends with it.
-/// Where the key stays, the transactional sender goes: that email service
-/// would send to the host fixed inside dravr-tronc, and needs both.
+/// Take the Resend key out of `config` unless the test aimed its Resend calls
+/// at a loopback stand-in (carnet#2017), which sends with it. Where the key
+/// stays, the transactional sender goes, so that a What's New suite's
+/// stand-in records only What's New: the transactional email service, which
+/// needs both, would send to the same stand-in.
 fn refuse_real_resend(config: &mut ServerConfig) {
     let origin = &config.product_updates_email.resend_api_origin;
     if !origin.is_empty() && !leaves_the_machine(origin) {

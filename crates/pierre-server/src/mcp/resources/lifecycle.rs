@@ -102,6 +102,7 @@ use pierre_core::billing::dummy::DummyProvider;
 use pierre_core::constants::oauth_providers;
 use pierre_core::errors::AppResult;
 use pierre_core::http_client::api_inner_client;
+use pierre_core::redaction;
 use pierre_database::backends::factory::Database;
 #[cfg(feature = "client-notifications")]
 use pierre_database::backends::factory::DatabaseBackend;
@@ -814,6 +815,11 @@ impl ServerContext {
     /// (non-empty creds + not CI); this just constructs the service or logs why
     /// it was skipped, keeping `new` free of the branching.
     fn build_email_service(config: &ServerConfig) -> Option<Arc<ResendEmailService>> {
+        // Said first: What's New and its contacts follow it too, sender or not.
+        let stand_in = config.product_updates_email.stand_in_origin();
+        if let Some(origin) = stand_in {
+            warn!(origin = %redaction::redact_url(origin), "RESEND_API_ORIGIN set: every Resend call goes there, not to Resend");
+        }
         let Some((api_key, from_email)) = config.outbound_email_credentials() else {
             if config.is_ci_mode() {
                 info!("CI mode active — outbound Resend email disabled (no transactional email will be sent)");
@@ -824,11 +830,11 @@ impl ServerContext {
             }
             return None;
         };
-        ResendEmailService::try_new(
-            api_inner_client().clone(),
-            api_key.to_owned(),
-            from_email.to_owned(),
-        )
+        stand_in
+            .map_or_else(
+                || ResendEmailService::try_new(api_inner_client().clone(), api_key.to_owned(), from_email.to_owned()),
+                |origin| ResendEmailService::try_with_api_origin(api_inner_client().clone(), api_key.to_owned(), from_email.to_owned(), origin),
+            )
             .inspect(|_| info!("Resend email service configured"))
             .inspect_err(|e| {
                 warn!(error = %e, "Resend email service not built — transactional email will be skipped");

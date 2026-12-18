@@ -13,6 +13,7 @@
 //! | `RESEND_PRODUCT_UPDATES_SEGMENTS` | [`ProductUpdatesEmailConfig::segments`], JSON |
 //! | `RESEND_PRODUCT_UPDATES_WEEKLY_TOPIC` | [`ProductUpdatesEmailConfig::weekly_topic`] |
 //! | `PRODUCT_UPDATES_MAILING_ADDRESS` | [`ProductUpdatesEmailConfig::mailing_address`] |
+//! | `RESEND_API_ORIGIN` | [`ProductUpdatesEmailConfig::resend_api_origin`]; unset, blank or only slashes is Resend's own |
 //!
 //! The Resend API key is the server's own `RESEND_API_KEY`, and the webhook's
 //! signing secret `RESEND_WEBHOOK_SECRET` lives with the other webhook
@@ -42,6 +43,10 @@ use tracing::warn;
 /// Where every Resend call goes in a deployment.
 pub const RESEND_API_ORIGIN: &str = "https://api.resend.com";
 
+/// The variable that sends every Resend call to a stand-in instead: a scheme
+/// and authority, such as `http://127.0.0.1:4010`. Nothing deployed sets it.
+const RESEND_API_ORIGIN_VAR: &str = "RESEND_API_ORIGIN";
+
 /// What What's New by email is sent with.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProductUpdatesEmailConfig {
@@ -55,8 +60,10 @@ pub struct ProductUpdatesEmailConfig {
     pub weekly_topic: Option<String>,
     /// The sender's postal address, which the footer names.
     pub mailing_address: Option<String>,
-    /// Where Resend calls go: Resend's own API in every deployment, which
-    /// [`Self::from_env`] always sets; a test points it at a local stand-in.
+    /// Where every Resend call goes, What's New, its contacts and the
+    /// transactional email alike: Resend's own API unless `RESEND_API_ORIGIN`
+    /// names a stand-in that records them (a local run, carnet#1062), or a
+    /// test points it at one.
     pub resend_api_origin: String,
 }
 
@@ -86,9 +93,25 @@ impl ProductUpdatesEmailConfig {
                 .map_or_else(BTreeMap::new, |raw| parse_segments(&raw)),
             weekly_topic: non_blank("RESEND_PRODUCT_UPDATES_WEEKLY_TOPIC"),
             mailing_address: non_blank("PRODUCT_UPDATES_MAILING_ADDRESS"),
-            resend_api_origin: RESEND_API_ORIGIN.to_owned(),
+            resend_api_origin: origin_from(non_blank(RESEND_API_ORIGIN_VAR)),
         }
     }
+
+    /// The stand-in Resend calls go to instead of Resend's own API, when one
+    /// is configured.
+    #[must_use]
+    pub fn stand_in_origin(&self) -> Option<&str> {
+        (self.resend_api_origin != RESEND_API_ORIGIN).then_some(self.resend_api_origin.as_str())
+    }
+}
+
+/// The Resend origin `configured` names, without trailing slashes, or
+/// Resend's own when it names none.
+fn origin_from(configured: Option<String>) -> String {
+    configured
+        .map(|origin| origin.trim_end_matches('/').to_owned())
+        .filter(|origin| !origin.is_empty())
+        .unwrap_or_else(|| RESEND_API_ORIGIN.to_owned())
 }
 
 /// The value of `name`, or `None` when it is unset or blank.
@@ -109,7 +132,47 @@ fn parse_segments(raw: &str) -> BTreeMap<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_segments;
+    use super::{origin_from, parse_segments, ProductUpdatesEmailConfig, RESEND_API_ORIGIN};
+
+    #[test]
+    fn resend_is_called_unless_a_stand_in_is_configured() {
+        let own = ProductUpdatesEmailConfig {
+            resend_api_origin: origin_from(None),
+            ..ProductUpdatesEmailConfig::default()
+        };
+        assert_eq!(
+            own.resend_api_origin, RESEND_API_ORIGIN,
+            "bug: no origin set is not Resend's"
+        );
+        assert_eq!(
+            own.stand_in_origin(),
+            None,
+            "bug: Resend's own origin read as a stand-in"
+        );
+        let stand_in = ProductUpdatesEmailConfig {
+            resend_api_origin: origin_from(Some("http://127.0.0.1:4010".to_owned())),
+            ..ProductUpdatesEmailConfig::default()
+        };
+        assert_eq!(
+            stand_in.stand_in_origin(),
+            Some("http://127.0.0.1:4010"),
+            "bug: a configured stand-in was not used"
+        );
+        assert_eq!(
+            origin_from(Some("/".to_owned())),
+            RESEND_API_ORIGIN,
+            "bug: an origin of only slashes named a stand-in"
+        );
+        let slashed = ProductUpdatesEmailConfig {
+            resend_api_origin: origin_from(Some(format!("{RESEND_API_ORIGIN}/"))),
+            ..ProductUpdatesEmailConfig::default()
+        };
+        assert_eq!(
+            slashed.stand_in_origin(),
+            None,
+            "bug: Resend's own origin with a trailing slash read as a stand-in"
+        );
+    }
 
     #[test]
     fn segments_parse_from_a_json_object_and_nothing_else() {

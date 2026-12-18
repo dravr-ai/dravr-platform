@@ -284,6 +284,11 @@ export GARMIN_REDIRECT_URI=http://localhost:8081/api/oauth/callback/garmin
 # contact.topics.updated); unset, every delivery is refused with 401, and a
 # publish with send_email is refused too, since no unsubscribe would be heard.
 # export RESEND_API_KEY="re_..."
+# Every Resend call (transactional email, What's New, its contacts) goes to
+# Resend's own API. RESEND_API_ORIGIN, a scheme and authority, sends them all
+# to a stand-in that records each one instead; the server warns at boot.
+# Nothing deployed sets it; leave it unset.
+# export RESEND_API_ORIGIN="http://127.0.0.1:4010"
 # export RESEND_PRODUCT_UPDATES_FROM="Dravr <news@dravr.ai>"
 # export RESEND_PRODUCT_UPDATES_REPLY_TO="hello@dravr.ai"
 # export RESEND_PRODUCT_UPDATES_SEGMENTS='{"fr":"…","en":"…"}'

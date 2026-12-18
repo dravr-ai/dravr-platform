@@ -19,6 +19,7 @@ use pierre_config::environment::{
     ChannelCredentials, ChatToolSettings, ExternalServicesConfig, SciotteServiceConfig,
     ServerConfig, ServerTimeouts, WebhookSecrets,
 };
+use pierre_config::product_updates_email::{ProductUpdatesEmailConfig, RESEND_API_ORIGIN};
 use pierre_core::config::fitness::{FitnessConfig, WeatherApiConfig};
 use secrecy::{ExposeSecret, SecretString};
 
@@ -189,6 +190,7 @@ fn startup_captures_the_sciotte_service_and_admin_settings() {
     assert_overpass_origin_read_at_startup();
     assert_own_overpass_read_at_startup();
     assert_google_calendar_base_read_at_startup();
+    assert_resend_origin_read_at_startup();
     assert_weather_configuration_read_at_startup();
 
     for key in [
@@ -432,6 +434,32 @@ fn assert_google_calendar_base_read_at_startup() {
         "bug: the exported GOOGLE_CALENDAR_API_BASE was not read"
     );
     env::remove_var("GOOGLE_CALENDAR_API_BASE");
+}
+
+/// No Resend origin is Resend's own; a blank one, or one of only slashes, is
+/// Resend's own too, and an exported stand-in is read (carnet#1062).
+fn assert_resend_origin_read_at_startup() {
+    env::remove_var("RESEND_API_ORIGIN");
+    assert_eq!(
+        ProductUpdatesEmailConfig::from_env().stand_in_origin(),
+        None,
+        "bug: an unset RESEND_API_ORIGIN named a stand-in"
+    );
+    for blank in ["", " ", "/"] {
+        env::set_var("RESEND_API_ORIGIN", blank);
+        assert_eq!(
+            ProductUpdatesEmailConfig::from_env().resend_api_origin,
+            RESEND_API_ORIGIN,
+            "bug: RESEND_API_ORIGIN={blank:?} named a stand-in"
+        );
+    }
+    env::set_var("RESEND_API_ORIGIN", "http://127.0.0.1:4010/");
+    assert_eq!(
+        ProductUpdatesEmailConfig::from_env().stand_in_origin(),
+        Some("http://127.0.0.1:4010"),
+        "bug: the exported RESEND_API_ORIGIN was not read"
+    );
+    env::remove_var("RESEND_API_ORIGIN");
 }
 
 /// Dravr's own Overpass instance (carnet#1940): no URL is none, a blank or

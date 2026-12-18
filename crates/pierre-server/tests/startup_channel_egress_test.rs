@@ -1689,9 +1689,9 @@ struct OnlyIn {
 /// names no base.
 ///
 /// dravr-tronc's `ResendClient` sends to Resend. The transactional sender
-/// builds it bare (its host is fixed inside dravr-tronc), and the What's New
-/// contacts and mailer build it at the origin the server configuration
-/// names, which only a test points at a loopback stand-in.
+/// builds it bare on Resend's own origin, or at the stand-in the server
+/// configuration names; the What's New contacts and mailer build it at the
+/// configuration's origin. Only a test or `RESEND_API_ORIGIN` names one.
 ///
 /// The check reads lines, not syntax: a constructor reached through a
 /// renamed import (`use … as`), split from its type by a line break, or
@@ -1811,9 +1811,9 @@ const SANCTIONED_CALLS: [OnlyIn; 19] = [
         instead: "`ops_slack::client`, which takes the origin the context's adapter factory names",
     },
     OnlyIn {
-        // The transactional sender (Resend's own host, and the loopback
-        // stand-in a suite that reads the sent email points it at), and the
-        // What's New contacts and mailer.
+        // The transactional sender (Resend's own host, and the stand-in
+        // `RESEND_API_ORIGIN` or a suite that reads the sent email names),
+        // and the What's New contacts and mailer.
         calls: &[
             concat!("ResendClient::", "new"),
             concat!("ResendClient::", "with_api_origin"),
