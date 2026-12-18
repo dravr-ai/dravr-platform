@@ -5,6 +5,9 @@
 // ABOUTME: The offline case is the one that used to read back to athletes as a wrong password
 
 import { describe, it, expect } from 'vitest';
+import { formatDate } from '@pierre/chat-utils';
+import i18next from 'i18next';
+import en from '../../i18n/src/locales/en/translation.json';
 import {
   isInvalidSignupCode,
   isCoachInviteNotForAccount,
@@ -14,6 +17,7 @@ import {
   describeQuotaRefusal,
   describeSignInFailure,
   refusalReason,
+  refusalAction,
   signInAnswerLost,
   accountStatusRefusal,
   refusalCode,
@@ -120,6 +124,20 @@ describe('classifyApiError', () => {
       { online: true },
     );
     expect(c.quota).toEqual({ limit_type: 'daily_messages', current: 50, limit: 50 });
+  });
+
+  it('hands a monthly replies refusal\'s pool and extra replies on untouched, for the screen that words them', () => {
+    const details = {
+      limit_type: 'monthly_replies',
+      current: 400,
+      limit: 400,
+      resets_at: '2027-01-14T00:00:00Z',
+      coach_pool: true,
+      extra_replies: { state: 'live', cap: 50, used: 50, resets_at: '2027-01-14T00:00:00Z' },
+    };
+    expect(classifyApiError(responded(429, { code: 'QuotaExceeded', details }), { online: true }).quota).toEqual(
+      details,
+    );
   });
 
   it('leaves quota unset on every other kind', () => {
@@ -242,6 +260,75 @@ describe('describeApiError', () => {
     ).toBe(`${API_ERROR_KEYS.quota}(0/9)`);
   });
 
+  it('words the monthly replies by their limit and the day they come back, in the reader\'s language', () => {
+    // Midday UTC, so the day is the 14th in every zone a test runner sits in.
+    const resetsAt = '2027-01-14T12:00:00Z';
+    const spent = responded(429, {
+      code: 'QuotaExceeded',
+      details: { limit_type: 'monthly_replies', current: 60, limit: 60, resets_at: resetsAt },
+    });
+    const said: Array<[string, Record<string, string | number> | undefined]> = [];
+    const capture = (key: string, params?: Record<string, string | number>) => {
+      said.push([key, params]);
+      return key;
+    };
+
+    expect(describeQuotaRefusal(spent, capture, 'fr')).toBe('errors.monthlyReplyLimitReached');
+    const [, params] = said[0];
+    // A number, for the catalogue's `{{limit, number}}`; the day in French.
+    expect(params?.limit).toBe(60);
+    expect(params?.date).toBe(formatDate(resetsAt, 'fr'));
+    expect(params?.date).toContain('janv.');
+    // describeApiError reads the same sentence, with the language it was given.
+    expect(describeApiError(spent, { t: capture, fallbackKey: 'x.y', language: 'fr' })).toBe(
+      'errors.monthlyReplyLimitReached',
+    );
+    expect(said[1][1]?.date).toBe(params?.date);
+  });
+
+  it('reads the monthly replies sentence through the real English catalogue', () => {
+    const english = i18next.createInstance();
+    void english.init({
+      lng: 'en',
+      resources: { en: { translation: en } },
+      initAsync: false,
+      interpolation: { escapeValue: false },
+    });
+    const spent = responded(429, {
+      code: 'QuotaExceeded',
+      details: { limit_type: 'monthly_replies', current: 1200, limit: 1200, resets_at: '2027-01-14T12:00:00Z' },
+    });
+    expect(describeQuotaRefusal(spent, (key, params) => english.t(key, params ?? {}), 'en')).toBe(
+      "You've used your 1,200 replies for this period. They come back on Jan 14, 2027.",
+    );
+  });
+
+  it('reads the monthly replies as the generic limit when the refusal names no day', () => {
+    const withParams = (key: string, params?: Record<string, string | number>) =>
+      params ? `${key}(${params.current}/${params.limit}${params.date === undefined ? '' : ` ${params.date}`})` : key;
+    // The refusal constructor accepts an empty instant, and a day that does
+    // not parse must not read "back on Invalid Date".
+    for (const resetsAt of [undefined, '', 'next month', 42]) {
+      const spent = responded(429, {
+        details: { limit_type: 'monthly_replies', current: 60, limit: 60, resets_at: resetsAt },
+      });
+      expect(describeQuotaRefusal(spent, withParams, 'en'), String(resetsAt)).toBe(`${API_ERROR_KEYS.quota}(60/60)`);
+    }
+  });
+
+  it('spells the day in the device locale when no language is given', () => {
+    const resetsAt = '2027-01-14T12:00:00Z';
+    const said: Array<Record<string, string | number> | undefined> = [];
+    describeQuotaRefusal(
+      responded(429, { details: { limit_type: 'monthly_replies', current: 5, limit: 5, resets_at: resetsAt } }),
+      (key, params) => {
+        said.push(params);
+        return key;
+      },
+    );
+    expect(said[0]?.date).toBe(formatDate(resetsAt, new Intl.DateTimeFormat().resolvedOptions().locale));
+  });
+
   it('gives a role refusal the sentence naming what was refused', () => {
     // The server stopped replacing this with one constant, so the athlete
     // reads the actual reason. A refusal that cannot say what it refused is
@@ -321,6 +408,24 @@ describe('accountStatusRefusal', () => {
     expect(accountStatusRefusal({ response: { status: 401, data: { code: 'LegalAcceptanceRequired' } } })).toBeNull();
     expect(accountStatusRefusal(new Error('Network Error'))).toBeNull();
     expect(accountStatusRefusal(null)).toBeNull();
+  });
+});
+
+describe('refusalAction', () => {
+  it('reads the action a refusal names in details.action', () => {
+    const err = responded(409, {
+      code: 'ResourceAlreadyExists',
+      message: 'Resource already exists',
+      details: { action: 'open_billing_portal' },
+    });
+    expect(refusalAction(err)).toBe('open_billing_portal');
+  });
+
+  it('is undefined when the refusal names none, or never reached a server', () => {
+    expect(refusalAction(responded(409, { details: { reason: 'own_connection' } }))).toBeUndefined();
+    expect(refusalAction(responded(409, { details: { action: 7 } }))).toBeUndefined();
+    expect(refusalAction(new Error('Network Error'))).toBeUndefined();
+    expect(refusalAction(null)).toBeUndefined();
   });
 });
 

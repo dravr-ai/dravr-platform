@@ -36,10 +36,6 @@ pub enum FeatureKey {
     /// Claude Desktop / Cursor). Disabled by default while the surface is
     /// being stabilized; admins flip on per-tenant or per-user.
     ApiTokens,
-    /// "Current Plan" / upgrade card on the Billing (now "Usage") screen.
-    /// Disabled by default until paid plans go live; admins flip on once a
-    /// tenant is wired to a billing provider.
-    BillingHeader,
     /// Calendar sources: the athlete's own Google calendars Dravr reads when it
     /// plans — the Agendas pane's « Dravr lit », « Ce que voit Dravr » and the
     /// 14-day summary in their turns (carnet#2035). Disabled by default while
@@ -75,7 +71,6 @@ impl FeatureKey {
     /// All known flags, in stable order for admin UI rendering.
     pub const ALL: &'static [Self] = &[
         Self::ApiTokens,
-        Self::BillingHeader,
         Self::CalendarSources,
         Self::PersonaNotificationPolicy,
         Self::ProviderExposureNotice,
@@ -89,7 +84,6 @@ impl FeatureKey {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::ApiTokens => "api_tokens",
-            Self::BillingHeader => "billing_header",
             Self::CalendarSources => "calendar_sources",
             Self::PersonaNotificationPolicy => "persona_notification_policy",
             Self::ProviderExposureNotice => "provider_exposure_notice",
@@ -104,7 +98,6 @@ impl FeatureKey {
     pub const fn default_enabled(self) -> bool {
         match self {
             Self::ApiTokens
-            | Self::BillingHeader
             | Self::CalendarSources
             | Self::PersonaNotificationPolicy
             | Self::ProviderExposureNotice
@@ -119,9 +112,6 @@ impl FeatureKey {
         match self {
             Self::ApiTokens => {
                 "Show the MCP tokens (Claude Desktop / Cursor) and API keys (your own scripts) tabs in user Settings."
-            }
-            Self::BillingHeader => {
-                "Show the Current Plan / upgrade card on the Usage screen."
             }
             Self::CalendarSources => {
                 "Let the athlete connect their Google calendars, show « Ce que voit Dravr » in Agendas, and give their turns the 14-day calendar summary."
@@ -167,7 +157,6 @@ impl FromStr for FeatureKey {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "api_tokens" => Ok(Self::ApiTokens),
-            "billing_header" => Ok(Self::BillingHeader),
             "calendar_sources" => Ok(Self::CalendarSources),
             "persona_notification_policy" => Ok(Self::PersonaNotificationPolicy),
             "provider_exposure_notice" => Ok(Self::ProviderExposureNotice),

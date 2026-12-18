@@ -209,12 +209,42 @@ export async function applyTestStubs(page: Page) {
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-        flags: { api_tokens: true, billing_header: true },
+        flags: { api_tokens: true },
         known: [
           { key: 'api_tokens', description: 'API Tokens tab', default_enabled: false },
-          { key: 'billing_header', description: 'Billing header card', default_enabled: false },
         ],
       }),
+    });
+  });
+  // Billing is open (the server's billing_launch.open), so the rail offers
+  // Usage as it does once paid plans launch. A spec that needs the catalogue
+  // or the closed switch routes this after the stubs (billing-mocks.ts), and
+  // Playwright answers with the route registered last.
+  await page.route('**/api/billing/plans', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ open: true, plans: [], currency: 'usd', currencies: ['usd'], launch_ends_on: null }),
+    });
+  });
+  // The same gate reads the account's subscription on every page load. None
+  // unless a spec says so: the server's 404, which the api-client reads as no
+  // subscription. Unmocked, the dev server's 401 would sign the athlete out.
+  await page.route('**/api/billing/subscription', async (route) => {
+    await route.fulfill({
+      status: 404,
+      contentType: 'application/json',
+      body: JSON.stringify({ code: 'ResourceNotFound', message: 'Subscription not found', timestamp: '2026-01-01T00:00:00Z' }),
+    });
+  });
+  // The plan step is read once per signed-in load and asked before the app.
+  // Unless a spec asks for it, the account has already chosen: the app opens
+  // as it did before the step existed.
+  await page.route('**/api/billing/plan-step', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ask: false, reason: 'chose_starter', chosen: 'starter' }),
     });
   });
   await page.route('**/api/admin/users/*/features', async (route) => {

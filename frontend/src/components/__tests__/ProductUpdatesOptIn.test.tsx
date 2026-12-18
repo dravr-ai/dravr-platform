@@ -14,7 +14,6 @@ import { LEGAL_ACCEPTANCE_EN, OPEN_SIGNUP_CONFIG } from '../../test/legalFixture
 
 const gate = vi.hoisted(() => ({ open: true }))
 vi.mock('../../constants/features', () => ({
-  BILLING_ENABLED: false,
   get WHATS_NEW_SIGNUP_OPT_IN() {
     return gate.open
   },

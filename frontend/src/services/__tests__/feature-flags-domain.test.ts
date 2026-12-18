@@ -31,10 +31,10 @@ function featureFlagsApiOver(data: MeFeaturesResponse) {
 }
 
 const serverResponse: MeFeaturesResponse = {
-  flags: { api_tokens: true, billing_header: false },
+  flags: { api_tokens: true, calendar_sources: false },
   known: [
     { key: 'api_tokens', description: 'API Tokens settings tab', default_enabled: false },
-    { key: 'billing_header', description: 'Billing header entry point', default_enabled: false },
+    { key: 'calendar_sources', description: 'Calendar sources', default_enabled: false },
   ],
 }
 
@@ -46,7 +46,7 @@ describe('shared featureFlags domain', () => {
 
     expect(urls).toEqual(['/api/me/features'])
     expect(response.flags.api_tokens).toBe(true)
-    expect(response.flags.billing_header).toBe(false)
+    expect(response.flags.calendar_sources).toBe(false)
   })
 
   it('returns the known-flag registry alongside the map', async () => {
@@ -63,7 +63,6 @@ describe('shared featureFlags domain', () => {
   it('layers server values over the compile defaults', () => {
     expect(mergeFeatureFlags({ api_tokens: true })).toEqual({
       api_tokens: true,
-      billing_header: false,
       calendar_sources: false,
       route_km_markers: false,
       whats_new: false,
@@ -75,18 +74,17 @@ describe('shared featureFlags domain', () => {
     // can never reveal a gated surface.
     expect(mergeFeatureFlags(undefined)).toEqual({
       api_tokens: false,
-      billing_header: false,
       calendar_sources: false,
       route_km_markers: false,
       whats_new: false,
     })
     expect(FALLBACK_FEATURE_FLAGS.api_tokens).toBe(false)
-    expect(FALLBACK_FEATURE_FLAGS.billing_header).toBe(false)
+    expect(FALLBACK_FEATURE_FLAGS.calendar_sources).toBe(false)
   })
 
   it('exposes the backend storage strings as FEATURE_KEYS', () => {
     expect(FEATURE_KEYS.apiTokens).toBe('api_tokens')
-    expect(FEATURE_KEYS.billingHeader).toBe('billing_header')
+    expect(FEATURE_KEYS.calendarSources).toBe('calendar_sources')
     expect(FEATURE_KEYS.routeKmMarkers).toBe('route_km_markers')
     expect(FEATURE_KEYS.whatsNew).toBe('whats_new')
   })

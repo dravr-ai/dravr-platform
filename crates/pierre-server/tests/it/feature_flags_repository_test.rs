@@ -145,7 +145,7 @@ async fn tenant_default_clear_is_idempotent() {
         .feature_flags
         .set_tenant_default(
             tenant_id.as_uuid(),
-            FeatureKey::BillingHeader,
+            FeatureKey::CalendarSources,
             true,
             Some(admin_id),
         )
@@ -155,7 +155,7 @@ async fn tenant_default_clear_is_idempotent() {
     assert!(
         repos
             .feature_flags
-            .clear_tenant_default(tenant_id.as_uuid(), FeatureKey::BillingHeader)
+            .clear_tenant_default(tenant_id.as_uuid(), FeatureKey::CalendarSources)
             .await
             .unwrap(),
         "first clear returns true"
@@ -163,7 +163,7 @@ async fn tenant_default_clear_is_idempotent() {
     assert!(
         !repos
             .feature_flags
-            .clear_tenant_default(tenant_id.as_uuid(), FeatureKey::BillingHeader)
+            .clear_tenant_default(tenant_id.as_uuid(), FeatureKey::CalendarSources)
             .await
             .unwrap(),
         "second clear returns false (idempotent)"
@@ -248,7 +248,7 @@ async fn resolve_tenant_default_beats_compile_default() {
         .await
         .unwrap();
     assert!(*resolved.get(&FeatureKey::ApiTokens).unwrap());
-    assert!(!*resolved.get(&FeatureKey::BillingHeader).unwrap());
+    assert!(!*resolved.get(&FeatureKey::CalendarSources).unwrap());
 }
 
 #[tokio::test]

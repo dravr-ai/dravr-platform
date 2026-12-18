@@ -2,7 +2,7 @@
 // ABOUTME: Mounts the real Dashboard at each declared route and the real chat renderer on each declared block
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, act, within } from '@testing-library/react';
+import { render, screen, act, within, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReplyBlock } from '@pierre/shared-types';
 import { SURFACE_CAPABILITIES, USER_SURFACES } from '@pierre/shared-constants';
@@ -65,17 +65,12 @@ vi.mock('../components/BillingPage', () => ({ default: () => <div data-testid="s
 vi.mock('../components/whats-new/WhatsNewPage', () => ({ default: () => <div data-testid="surface-whats-new" /> }));
 vi.mock('../components/UserManagement', () => ({ default: () => <div data-testid="surface-users" /> }));
 
-// Usage is the registry's one build-gated row (on BILLING_ENABLED): the gate
-// ships false, and the surface must exist behind it for the day it opens. The
-// registry is checked whole with the gate open; the closed state has its own
-// test below. Which state a build ships in is not decided here: this mock
-// stands in for the constant, and billingGate.test.ts evaluates the real one.
-const gate = vi.hoisted(() => ({ billing: true }));
-vi.mock('../constants/features', () => ({
-  get BILLING_ENABLED() {
-    return gate.billing;
-  },
-}));
+// Usage is the registry's one runtime-gated row: useBillingSurface offers it
+// while the server's billing switch is on (`open` on GET /api/billing/plans) or
+// to an account that holds a subscription. The registry is checked whole with
+// billing open; the closed states have their own tests below. The real hook
+// reads these two answers; useBillingSurface.test.tsx tests it alone.
+const gate = vi.hoisted(() => ({ open: true, subscribed: false }));
 
 vi.mock('../components/dashboard/index', () => ({
   ConversationList: () => null,
@@ -98,6 +93,11 @@ vi.mock('../hooks/useAuth', () => ({
 vi.mock('../services/api', () => ({
   // Read by the shared hook bindings at import; this spec asserts nothing they fetch.
   featureFlagsApi: {},
+  // The Usage gate's two reads (useBillingSurface).
+  billingApi: {
+    getPlans: async () => ({ open: gate.open, plans: [], currency: 'usd', currencies: ['usd'], launch_ends_on: null }),
+    getSubscription: async () => (gate.subscribed ? { id: 'sub-1', status: 'active' } : null),
+  },
   // The consent switch reads the account's answer and the provider cards' names.
   oauthApi: {
     getAiConsent: async () => false,
@@ -255,7 +255,8 @@ const BLOCK_CASES: Record<string, { blocks: ReplyBlock[]; shows: () => void }> =
 describe('surface parity — web', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    gate.billing = true;
+    gate.open = true;
+    gate.subscribed = false;
   });
 
   it('declares at least the primary destinations', () => {
@@ -329,15 +330,16 @@ describe('surface parity — web', () => {
     expect(chat?.blocks.length).toBeGreaterThanOrEqual(8);
   });
 
-  it('serves usage only behind the billing gate, which ships closed', async () => {
-    // The registry declares `usage`, gated on BILLING_ENABLED. This is the
-    // build that ships (billingGate.test.ts pins that the real constant
-    // defaults closed): no rail button, and the deep link mounts nothing.
-    // Every other labelled surface is still offered.
-    gate.billing = false;
+  it('serves usage only behind the billing gate: closed, with no subscription, it is not offered', async () => {
+    // The registry declares `usage`, gated at runtime. With the server's
+    // switch off and no subscription on the account: no rail button, and the
+    // deep link goes home once the gate answers. Every other labelled surface
+    // is still offered.
+    gate.open = false;
 
     await renderDashboardAt('usage', 'user');
 
+    await waitFor(() => expect(window.location.hash).toBe('#home'));
     expect(screen.queryByTestId(SERVED_BY.usage)).not.toBeInTheDocument();
     const offered = within(screen.getByRole('list'))
       .getAllByRole('button')
@@ -345,6 +347,19 @@ describe('surface parity — web', () => {
     expect(offered).toEqual(
       USER_SURFACES.filter((s) => s.webNav !== null && s.id !== 'usage').map((s) => s.webNav),
     );
+  });
+
+  it('serves usage to an account that holds a subscription while billing is closed', async () => {
+    // A subscriber keeps their plan page whatever the switch says: the portal
+    // and the invoices still serve the plan they pay for.
+    gate.open = false;
+    gate.subscribed = true;
+
+    await renderDashboardAt('usage', 'user');
+
+    expect(await screen.findByTestId(SERVED_BY.usage)).toBeInTheDocument();
+    expect(window.location.hash).toBe('#usage');
+    expect(within(screen.getByRole('list')).getByRole('button', { name: 'Usage' })).toBeInTheDocument();
   });
 
   it('reads the web chat capability row, the consent switch included', () => {
@@ -367,6 +382,8 @@ describe('surface parity — web', () => {
     expect(labelled.length).toBeGreaterThanOrEqual(5);
 
     await renderDashboardAt('', 'user');
+    // Usage joins the rail once the billing gate has answered.
+    await within(screen.getByRole('list')).findByRole('button', { name: 'Usage' });
     const rail = screen.getByRole('list');
     const offered = within(rail)
       .getAllByRole('button')

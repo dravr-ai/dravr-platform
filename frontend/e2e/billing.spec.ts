@@ -77,10 +77,14 @@ test.describe('Billing - Starter fallback (no subscription on file)', () => {
     await expect(page.getByRole('heading', { name: 'Pro', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Professional', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Enterprise', exact: true })).toBeVisible();
-    // Feature rows sourced from the plans endpoint.
-    await expect(page.getByText('Messages / day', { exact: false }).first()).toBeVisible();
-    await expect(page.getByText('$9.99/mo')).toBeVisible();
-    await expect(page.getByText('$79.00/mo')).toBeVisible();
+    // Allowances sourced from the plans endpoint: the launch replies until the window's last day.
+    await expect(page.getByText('150 replies a month until Mar 31, 2027')).toBeVisible();
+    await expect(page.getByText('15 athletes included')).toBeVisible();
+    await expect(page.getByText('$9.99 / month')).toBeVisible();
+    await expect(page.getByText('$79.00 / month')).toBeVisible();
+    // Plus and Pro are sold by the year too.
+    await page.getByRole('button', { name: 'Yearly' }).click();
+    await expect(page.getByText('$79.99 / year')).toBeVisible();
     // Starter is the current plan → its card shows a Current-plan button.
     await expect(page.getByRole('button', { name: 'Current plan' })).toBeVisible();
   });

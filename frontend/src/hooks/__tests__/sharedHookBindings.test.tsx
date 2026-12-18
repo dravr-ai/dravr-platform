@@ -17,7 +17,7 @@ const { groupsApi, notificationsApi, featureFlagsApi, chatApi } = vi.hoisted(() 
   },
   notificationsApi: { getUnreadCount: vi.fn().mockResolvedValue({ unread_count: 3 }) },
   featureFlagsApi: {
-    getMyFeatures: vi.fn().mockResolvedValue({ flags: { billing_header: true }, known: [] }),
+    getMyFeatures: vi.fn().mockResolvedValue({ flags: { calendar_sources: true }, known: [] }),
   },
   chatApi: { listCommands: vi.fn().mockResolvedValue([]) },
 }));
@@ -73,7 +73,7 @@ describe('web bindings of the shared hooks', () => {
 
     const { result } = renderHook(() => useFeatureFlags(), { wrapper });
 
-    await waitFor(() => expect(result.current.flags[FEATURE_KEYS.billingHeader]).toBe(true));
+    await waitFor(() => expect(result.current.flags[FEATURE_KEYS.calendarSources]).toBe(true));
     expect(result.current.flags[FEATURE_KEYS.apiTokens]).toBe(false);
   });
 

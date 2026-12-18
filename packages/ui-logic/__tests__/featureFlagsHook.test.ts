@@ -35,7 +35,6 @@ describe('createFeatureFlagsHook', () => {
     expect(result.current.isLoading).toBe(true);
     expect(result.current.flags).toEqual({
       api_tokens: false,
-      billing_header: false,
       calendar_sources: false,
       route_km_markers: false,
       whats_new: false,
@@ -43,7 +42,7 @@ describe('createFeatureFlagsHook', () => {
   });
 
   it('reads the flags under the shared self key, fresh for five minutes', async () => {
-    getMyFeatures.mockResolvedValue({ flags: { api_tokens: true, billing_header: true }, known: [] });
+    getMyFeatures.mockResolvedValue({ flags: { api_tokens: true, calendar_sources: true }, known: [] });
     const { client, wrapper } = setup();
 
     const { result } = renderHook(() => useFeatureFlags(), { wrapper });
@@ -55,10 +54,10 @@ describe('createFeatureFlagsHook', () => {
 
   it('surfaces the server values and the known-flag registry once they land', async () => {
     getMyFeatures.mockResolvedValue({
-      flags: { api_tokens: true, billing_header: true },
+      flags: { api_tokens: true, calendar_sources: true },
       known: [
         { key: 'api_tokens', description: 'Personal MCP bearer tokens', default_enabled: false },
-        { key: 'billing_header', description: 'Billing header', default_enabled: false },
+        { key: 'calendar_sources', description: 'Calendar sources', default_enabled: false },
       ],
     });
     const { wrapper } = setup();
@@ -66,8 +65,8 @@ describe('createFeatureFlagsHook', () => {
     const { result } = renderHook(() => useFeatureFlags(), { wrapper });
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
-    expect(result.current.flags[FEATURE_KEYS.billingHeader]).toBe(true);
-    expect(result.current.known.map((flag) => flag.key)).toEqual(['api_tokens', 'billing_header']);
+    expect(result.current.flags[FEATURE_KEYS.calendarSources]).toBe(true);
+    expect(result.current.known.map((flag) => flag.key)).toEqual(['api_tokens', 'calendar_sources']);
   });
 
   it('layers a partial server answer over the compile defaults', async () => {
@@ -78,7 +77,7 @@ describe('createFeatureFlagsHook', () => {
 
     await waitFor(() => expect(result.current.flags[FEATURE_KEYS.apiTokens]).toBe(true));
     // The key the server omitted still has the compile default, not undefined.
-    expect(result.current.flags[FEATURE_KEYS.billingHeader]).toBe(false);
+    expect(result.current.flags[FEATURE_KEYS.calendarSources]).toBe(false);
   });
 
   it('resolves a failed request to the off defaults, never to an open gate', async () => {
@@ -90,7 +89,6 @@ describe('createFeatureFlagsHook', () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(result.current.flags).toEqual({
       api_tokens: false,
-      billing_header: false,
       calendar_sources: false,
       route_km_markers: false,
       whats_new: false,

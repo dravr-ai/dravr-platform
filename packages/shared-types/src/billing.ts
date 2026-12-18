@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The billing shapes the web app reads — subscription, invoices, plan catalogue, quota snapshot, checkout/portal
+// ABOUTME: The billing shapes the web app reads — subscription, invoices, plan catalogue, quota snapshot, checkout/portal, plan step
 // ABOUTME: Mirrors pierre_routes_billing::billing and pierre_server::routes::user_profile's quota response
+
+import type { UserStatus } from './auth.js';
 
 /** A plan tier slug, as the server's `UserTier::as_str` spells it. */
 export type PlanTier =
@@ -222,4 +224,45 @@ export interface ExtraRepliesView {
 export interface ExtraRepliesChoice {
   enabled: boolean;
   monthly_cap: number | null;
+}
+
+/**
+ * Why the plan step does not ask an account, as `PlanStepSkip` in
+ * pierre-services spells it.
+ */
+export type BillingPlanStepSkip =
+  | 'billing_closed'
+  | 'admin'
+  | 'email_held'
+  | 'chose_starter'
+  | 'invited'
+  | 'cohort'
+  | 'live_subscription'
+  | 'tier_override';
+
+/** The one plan chosen at the plan step: a paid plan is bought through checkout. */
+export type BillingPlanStepChoice = 'starter';
+
+/** `GET /api/billing/plan-step`: whether the account is asked to choose a plan now. */
+export interface BillingPlanStep {
+  /** Whether the account is asked to choose a plan now. */
+  ask: boolean;
+  /** Why it is not asked; `null` when it is. */
+  reason: BillingPlanStepSkip | null;
+  /** `starter` once the account chose the free plan here; `null` until then. A paid plan is read from the subscription. */
+  chosen: BillingPlanStepChoice | null;
+}
+
+/**
+ * The answer to `PUT /api/billing/plan-step`: the step as chosen, and the
+ * account's approval status. Choosing activates nothing: a pending account
+ * goes on waiting for its review or its address confirmation.
+ */
+export interface BillingPlanStepResult extends BillingPlanStep {
+  user_status: UserStatus;
+}
+
+/** `PUT /api/billing/plan-step` body; the server refuses any other field. */
+export interface BillingPlanStepRequest {
+  choice: BillingPlanStepChoice;
 }

@@ -66,7 +66,7 @@ vi.mock('../../hooks/useUsageStatus', () => ({
 // Default: API Tokens flag enabled so existing assertions still find the tab.
 // A test that arms another flag sets it on `featureFlags.current` and puts the
 // default back after itself.
-const DEFAULT_FLAGS: Record<string, boolean> = { api_tokens: true, billing_header: false };
+const DEFAULT_FLAGS: Record<string, boolean> = { api_tokens: true };
 const featureFlags = vi.hoisted(() => ({ current: {} as Record<string, boolean> }));
 featureFlags.current = DEFAULT_FLAGS;
 vi.mock('../../hooks/useFeatureFlags', () => ({
@@ -78,7 +78,6 @@ vi.mock('../../hooks/useFeatureFlags', () => ({
   }),
   FEATURE_KEYS: {
     apiTokens: 'api_tokens',
-    billingHeader: 'billing_header',
     whatsNew: 'whats_new',
   },
 }));

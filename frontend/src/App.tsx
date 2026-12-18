@@ -4,7 +4,7 @@
 // ABOUTME: Root of the web app: reads the links a page load arrives on (OAuth return, invitation, confirmation, signup)
 // ABOUTME: Gates on authentication and account status, then renders onboarding or the dashboard inside the app providers
 
-import { lazy, Suspense, useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect, useReducer } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import Login from './components/Login';
 import Register from './components/Register';
@@ -35,6 +35,9 @@ import { useOnboardingState } from './hooks/useOnboardingState';
 import { useHeldGroupInvite } from './hooks/useHeldGroupInvite';
 import { useIdleWatch } from './hooks/useIdleWatch';
 import { useApiRefusalSurface } from './hooks/useApiRefusalSurface';
+import { usePlanStepGate } from './hooks/usePlanStepGate';
+import { BILLING_RETURN_PATH } from './constants/billingReturn';
+import { USAGE_ROUTE } from './constants/surfaceLayout';
 import { useLanguageSwitcher, useTranslation } from '@pierre/i18n';
 import { hasAdminRole } from '@pierre/shared-types';
 import { importTombstoneFromReturn } from '@pierre/ui-logic';
@@ -53,6 +56,13 @@ const InviteCard = lazy(() => import('./components/InviteCard'));
 // carries the data export and the account deletion, kept out of the entry.
 const LegalAcceptanceGate = lazy(() => import('./components/LegalAcceptanceGate'));
 const LegalAcceptanceNotice = lazy(() => import('./components/LegalAcceptanceNotice'));
+const PlanStep = lazy(() => import('./components/billing/PlanStep').then((m) => ({ default: m.PlanStep })));
+const PlanStepUnavailable = lazy(() =>
+  import('./components/billing/PlanStep').then((m) => ({ default: m.PlanStepUnavailable })),
+);
+const PaymentConfirming = lazy(() =>
+  import('./components/billing/PaymentConfirming').then((m) => ({ default: m.PaymentConfirming })),
+);
 
 /**
  * Check if the current URL has OAuth callback parameters
@@ -194,6 +204,15 @@ function AppContent() {
     if (inviteCardOpen && !isLoading && cardUnservable) dismissInviteCard();
   }, [inviteCardOpen, isLoading, cardUnservable]);
   const onboarding = useOnboardingState({ invitedAsAthlete: heldInvite.invitedAsAthlete });
+  // The plan step and the return from Checkout (carnet#1062), read once the
+  // legal gate is behind the account: a Pending account owing the Terms is
+  // refused the read, and a refusal would stand for the whole load.
+  const planStepGate = usePlanStepGate(
+    isAuthenticated && !legalGateStatus(user, impersonation.isImpersonating) ? user : null,
+    impersonation.isImpersonating,
+  );
+  // Leaving the payment's confirmation rewrites the URL: draw again from it.
+  const [, rereadLocation] = useReducer((reads: number) => reads + 1, 0);
 
   // Boot/teardown PostHog analytics in lockstep with the user's
   // analytics_consent flag. Default is opt-out so this is a no-op
@@ -448,6 +467,42 @@ function AppContent() {
     );
   }
   const noticedLegal = legalNoticeStatus(user, impersonation.isImpersonating);
+
+  // The plan step (carnet#1062): asked of a Pending or an Active account the
+  // server asks, before approval and before onboarding; the return from a
+  // paid Checkout waits for the payment's webhook first.
+  if (planStepGate.kind === 'loading') return null;
+  if (planStepGate.kind === 'confirming') {
+    return (
+      <Suspense fallback={null}>
+        <PaymentConfirming
+          onDone={(activated) => {
+            // A newly opened account starts its onboarding; a plan change returns to Usage.
+            window.history.replaceState(null, '', activated ? '/' : `/#${USAGE_ROUTE}`);
+            rereadLocation();
+          }}
+        />
+      </Suspense>
+    );
+  }
+  if (planStepGate.kind === 'ask') {
+    return (
+      <Suspense fallback={null}>
+        <PlanStep />
+      </Suspense>
+    );
+  }
+  if (planStepGate.kind === 'failed') {
+    return (
+      <Suspense fallback={null}>
+        <PlanStepUnavailable onRetry={planStepGate.retry} />
+      </Suspense>
+    );
+  }
+  // Checkout and the portal return to /billing, which is the Usage tab.
+  if (window.location.pathname === BILLING_RETURN_PATH) {
+    window.history.replaceState(null, '', `/${window.location.search}#${USAGE_ROUTE}`);
+  }
 
   // Authenticated but pending approval
   if (user?.user_status === 'pending') {

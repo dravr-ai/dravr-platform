@@ -40,6 +40,7 @@ import {
   useComposerDraft,
   useTurnTrail,
   writeComposerDraft,
+  type ReplyLimitCardModel,
   type UsePrivateLaneResult,
 } from '@pierre/ui-logic';
 import { replySceneBlocks, type MessagesResponse } from '@pierre/api-client';
@@ -70,6 +71,7 @@ import { usePrivateLane } from '../../hooks/usePrivateLane';
 import { useErrorToast } from '../ui';
 import { useMessageFeedback } from './useMessageFeedback';
 import { useOAuthCompletion } from './useOAuthCompletion';
+import { useReplyLimitCard } from './useReplyLimitCard';
 import { useReplyTabMark } from '../../hooks/useReplyTabMark';
 import type { Message, MessageFeedback, MessageMetadata, OAuthNotification, PendingComposerAction } from './types';
 
@@ -241,6 +243,8 @@ export interface ChatThreadState {
   retryMessage: (messageId: string) => Promise<void>;
   /** The error line under the transcript. */
   shownError: string | null;
+  /** The card drawn in place of that line when the turn was refused at the monthly replies. */
+  replyLimitCard: ReplyLimitCardModel | null;
   dismissError: () => void;
   /** Re-send a failed turn the server never stored; absent when no retry is worth offering. */
   retryFailedTurn: (() => void) | undefined;
@@ -510,6 +514,7 @@ export function useChatThread({
     retryableTurn !== null && lostReading.kind === 'waiting' ? lostReading.note.retryText : shownError;
 
   const feedback = useMessageFeedback(selectedConversation, messagesData, setErrorMessage);
+  const { card: replyLimitCard, report: reportReplyLimit } = useReplyLimitCard(selectedConversation, shownError);
 
   // Claim verdicts attached to messages in the selected conversation.
   // Re-read when a turn completes, so a reply that was verified surfaces its
@@ -974,8 +979,9 @@ export function useChatThread({
         finishTrail(null);
         // Worded from the shared catalogue by the failure's stable code, in the
         // athlete's language — never the server's English description.
-        const note = describeTurnFailure(error, { t, online: navigator.onLine });
+        const note = describeTurnFailure(error, { t, online: navigator.onLine, language });
         setErrorMessage(note);
+        reportReplyLimit(selectedConversation, error, note);
         queryClient.invalidateQueries({ queryKey: conversationKey });
         // A starter tap is recorded before the reply, so a failed reply can
         // still have finished a first-run flow.
@@ -997,7 +1003,7 @@ export function useChatThread({
             heldIds,
             note: {
               text: note,
-              retryText: describeTurnFailure(error, { t, online: navigator.onLine, retryOffered: true }),
+              retryText: describeTurnFailure(error, { t, online: navigator.onLine, retryOffered: true, language }),
               question: tempUserMessage,
               sent: { content, options },
               retryable: isTurnFailureRetryable(error, { online: navigator.onLine }),
@@ -1016,7 +1022,7 @@ export function useChatThread({
     // neither `onDone` nor `onError` has no trail left to show.
     finishTrail(null);
     usageStatus.invalidate();
-  }, [selectedConversation, turnInFlight, queryClient, usageStatus, onSelectConversation, t, roomGroupId, showsReplyModel, beginTrail, trailProse, trailRetract, trailProgress, finishTrail, markReplyLanded]);
+  }, [selectedConversation, turnInFlight, queryClient, usageStatus, onSelectConversation, t, language, reportReplyLimit, roomGroupId, showsReplyModel, beginTrail, trailProse, trailRetract, trailProgress, finishTrail, markReplyLanded]);
 
   /**
    * Send one turn to the coach's private lane (carnet#1249): the work thread
@@ -1097,13 +1103,14 @@ export function useChatThread({
       return;
     }
     if (outcome.kind === 'failed') {
-      setErrorMessage(
-        privateSendFailureText(outcome.error, {
-          t,
-          athleteName: laneAthleteName,
-          online: navigator.onLine,
-        }),
-      );
+      const note = privateSendFailureText(outcome.error, {
+        t,
+        athleteName: laneAthleteName,
+        online: navigator.onLine,
+        language,
+      });
+      setErrorMessage(note);
+      if (typedIn) reportReplyLimit(typedIn, outcome.error, note);
       // Nothing was stored: the coach's typed words go back where they typed
       // them — that room's composer, even if another thread is open now —
       // unless they have already started something else there.
@@ -1111,7 +1118,7 @@ export function useChatThread({
         writeComposerDraft(draftOwner, typedIn, held => (held.text.trim() ? held : { text: content, seeded: false }));
       }
     }
-  }, [turnInFlight, laneAvailable, sendToLane, laneAthleteName, usageStatus, t, queryClient, showsReplyModel, beginTrail, trailProse, trailRetract, trailProgress, finishTrail, markReplyLanded, selectedConversation, draftOwner]);
+  }, [turnInFlight, laneAvailable, sendToLane, laneAthleteName, usageStatus, t, language, reportReplyLimit, queryClient, showsReplyModel, beginTrail, trailProse, trailRetract, trailProgress, finishTrail, markReplyLanded, selectedConversation, draftOwner]);
 
   /**
    * Stop the turn that is streaming.
@@ -1315,6 +1322,7 @@ export function useChatThread({
     sendPrivateTurn,
     retryMessage,
     shownError: displayedError,
+    replyLimitCard,
     dismissError,
     retryFailedTurn: retryableTurn !== null ? retryFailedTurn : undefined,
     oauthNotification: oauth.notification,

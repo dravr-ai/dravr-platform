@@ -483,6 +483,10 @@ export const ENDPOINTS = {
     INVOICES: '/api/billing/invoices',
     /** Every plan, with what it costs and includes; needs no session */
     PLANS: '/api/billing/plans',
+    /** Where the caller's extra replies stand (GET), and their opt-in and monthly cap (PUT) */
+    EXTRA_REPLIES: '/api/billing/extra-replies',
+    /** Whether the caller is asked to choose a plan (GET), and choosing the free one (PUT) */
+    PLAN_STEP: '/api/billing/plan-step',
     /** The effective tier and every quota counter the chat write path checks */
     MY_QUOTA: '/api/users/me/quota',
   },

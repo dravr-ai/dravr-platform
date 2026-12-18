@@ -19,17 +19,15 @@ const billing = vi.hoisted(() => ({
   startCheckout: vi.fn(),
   openPortal: vi.fn(),
   resumePlan: vi.fn(),
+  getExtraReplies: vi.fn(),
+  setExtraReplies: vi.fn(),
 }));
+const athlete = vi.hoisted(() => ({ getOwnCohort: vi.fn() }));
 
-vi.mock('../../services/api', () => ({ billingApi: billing }));
-const auth = vi.hoisted(() => ({ tier: 'professional' as string | undefined }));
+vi.mock('../../services/api', () => ({ billingApi: billing, athleteApi: athlete }));
+const auth = vi.hoisted(() => ({ tier: 'professional' as string | undefined, status: undefined as string | undefined }));
 vi.mock('../../hooks/useAuth', () => ({
-  useAuth: () => ({ user: { id: 'user-1', email: 'a@b.c', role: 'user', tier: auth.tier } }),
-}));
-const features = vi.hoisted(() => ({ billingHeader: true }));
-vi.mock('../../hooks/useFeatureFlags', () => ({
-  useFeatureFlags: () => ({ flags: { billing_header: features.billingHeader }, known: [], isLoading: false, isError: false }),
-  FEATURE_KEYS: { apiTokens: 'api_tokens', billingHeader: 'billing_header' },
+  useAuth: () => ({ user: { id: 'user-1', email: 'a@b.c', role: 'user', tier: auth.tier, user_status: auth.status } }),
 }));
 
 function renderPage() {
@@ -63,7 +61,7 @@ describe('BillingPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     auth.tier = 'professional';
-    features.billingHeader = true;
+    auth.status = undefined;
     billing.getSubscription.mockResolvedValue({
       id: 'sub-1',
       tenant_id: 't-1',
@@ -98,6 +96,18 @@ describe('BillingPage', () => {
       ],
     });
     billing.getPlans.mockResolvedValue({ open: true, plans: [], currency: 'usd', currencies: ['usd'], launch_ends_on: null });
+    billing.getExtraReplies.mockResolvedValue({
+      state: 'unavailable',
+      unavailable_reason: 'plan_sells_none',
+      automatic: false,
+      enabled: false,
+      monthly_cap: null,
+      cap_required: false,
+      used: null,
+      resets_at: null,
+      unit_price: null,
+    });
+    athlete.getOwnCohort.mockResolvedValue({ cohort: null, until: null, active: false, founding_offer: false });
   });
 
   it('writes the period end, the quota counts and the invoice in French', async () => {
@@ -168,12 +178,11 @@ describe('BillingPage', () => {
     try {
       renderPage();
 
-      expect(await screen.findByText('Messages / jour')).toBeInTheDocument();
-      expect(screen.getByText('Jetons / jour')).toBeInTheDocument();
-      expect(screen.getByText('Agents')).toBeInTheDocument();
-      expect(screen.getByText("Appels d'outils / jour")).toBeInTheDocument();
+      // The launch is over, so the plan's own monthly replies.
+      expect(await screen.findByText(/^1\s500 réponses par mois$/)).toBeInTheDocument();
+      expect(screen.getByText(/^15 athlètes inclus$/)).toBeInTheDocument();
       // The monthly amount in the visitor's currency, as the price list has it.
-      expect(screen.getByText(/^109,00\s\$CA\/mois$/)).toBeInTheDocument();
+      expect(screen.getByText(/^109,00\s\$CA \/ mois$/)).toBeInTheDocument();
       expect(await screen.findByText('Jetons par jour')).toBeInTheDocument();
       expect(await screen.findByText('Payée')).toBeInTheDocument();
       expect(screen.getByText('Non')).toBeInTheDocument();
@@ -183,7 +192,7 @@ describe('BillingPage', () => {
         ),
       ).toBeInTheDocument();
       expect(screen.getAllByText('Paiement en retard').length).toBeGreaterThan(0);
-      expect(screen.queryByText('Messages / day')).not.toBeInTheDocument();
+      expect(screen.queryByText(/replies a month/)).not.toBeInTheDocument();
       expect(screen.queryByText(/daily tokens/i)).not.toBeInTheDocument();
       expect(screen.queryByText(/didn.t go through/)).not.toBeInTheDocument();
     } finally {
@@ -204,8 +213,7 @@ describe('BillingPage', () => {
     expect(badge.className).not.toContain(BADGE_TONE.success.tone);
   });
 
-  it('says a plan card checkout was refused when the header card is hidden', async () => {
-    features.billingHeader = false;
+  it('says a plan card checkout was refused, outside the header card', async () => {
     auth.tier = 'starter';
     billing.getSubscription.mockResolvedValue(null);
     billing.getMyQuota.mockResolvedValue({ tier: 'starter', counters: [] });
@@ -247,7 +255,9 @@ describe('BillingPage', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: i18n.t('shell.billingUpgrade') }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Paid plans are not open for this account');
+    // The athlete's language, not the server's English.
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('billing.plans.closed'));
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Paid plans are not open for this account');
   });
 
   it('buys an athlete plan monthly, in the currency its price is shown in', async () => {
@@ -264,7 +274,7 @@ describe('BillingPage', () => {
     billing.startCheckout.mockReturnValue(new Promise(() => {}));
     renderPage();
 
-    expect(await screen.findByText('CA$13.99/mo')).toBeInTheDocument();
+    expect(await screen.findByText('CA$13.99 / month')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: i18n.t('shell.billingUpgrade') }));
     await waitFor(() =>
       expect(billing.startCheckout).toHaveBeenCalledWith(
@@ -281,7 +291,6 @@ describe('BillingPage', () => {
     billing.getSubscription.mockResolvedValue({ ...held, status, plan_tier: 'athlete_plus' });
     billing.getMyQuota.mockResolvedValue({ tier: status === 'active' ? 'athlete_plus' : 'starter', counters: [] });
     auth.tier = 'starter';
-    features.billingHeader = false;
     billing.getPlans.mockResolvedValue({
       open: true,
       plans: [plan('starter', 'Starter', null), plan('athlete_plus', 'Plus', 999), plan('athlete_pro', 'Pro', 2499)],
@@ -323,7 +332,7 @@ describe('BillingPage', () => {
     await waitFor(() => expect(billing.getPlans).toHaveBeenCalled());
     if (shown) {
       // Someone who pays already can still change plan.
-      expect(await screen.findByText('$24.99/mo')).toBeInTheDocument();
+      expect(await screen.findByText('$24.99 / month')).toBeInTheDocument();
     } else {
       await waitFor(() => expect(screen.queryByText(i18n.t('shell.billingPlans'))).not.toBeInTheDocument());
       expect(screen.queryByText(/24\.99/)).not.toBeInTheDocument();
@@ -345,7 +354,7 @@ describe('BillingPage', () => {
     });
     renderPage();
 
-    expect(await screen.findByText('$79.00/mo')).toBeInTheDocument();
+    expect(await screen.findByText('$79.00 / month')).toBeInTheDocument();
     // Pro's, and neither the coach card's nor the header's.
     await waitFor(() => expect(screen.getAllByRole('button', { name: /upgrade/i })).toHaveLength(1));
   });
@@ -363,13 +372,76 @@ describe('BillingPage', () => {
     renderPage();
 
     // A subscriber keeps seeing the plans while billing is closed.
-    expect(await screen.findByText('$24.99/mo')).toBeInTheDocument();
+    expect(await screen.findByText('$24.99 / month')).toBeInTheDocument();
     for (const upgrade of screen.getAllByRole('button', { name: /upgrade/i })) {
       expect(upgrade).toBeDisabled();
     }
     // It says the read failed, not that a subscriber is on the free plan.
     expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('app.somethingWentWrongRetry'));
     expect(screen.queryByText(i18n.t('shell.billingNoSubscription'))).not.toBeInTheDocument();
+  });
+
+  it('says the founding offer to an account that carries it', async () => {
+    auth.tier = 'starter';
+    billing.getSubscription.mockResolvedValue(null);
+    billing.getMyQuota.mockResolvedValue({ tier: 'starter', counters: [] });
+    billing.getPlans.mockResolvedValue({
+      open: true,
+      plans: [plan('starter', 'Starter', null), plan('athlete_plus', 'Plus', 999)],
+      currency: 'usd',
+      currencies: ['usd'],
+      launch_ends_on: null,
+    });
+    athlete.getOwnCohort.mockResolvedValue({ cohort: 'alpha', until: null, active: true, founding_offer: true });
+    renderPage();
+
+    expect(await screen.findByText(i18n.t('billing.plans.foundingOffer'))).toBeInTheDocument();
+  });
+
+  it('bills the period picked on the cards, and monthly a plan not sold by the year', async () => {
+    auth.tier = 'starter';
+    billing.getSubscription.mockResolvedValue(null);
+    billing.getMyQuota.mockResolvedValue({ tier: 'starter', counters: [] });
+    const yearly = plan('athlete_plus', 'Plus', 999);
+    yearly.prices.push({ interval: 'year', amounts: { usd: 9990, cad: 13990 } });
+    billing.getPlans.mockResolvedValue({
+      open: true,
+      plans: [plan('starter', 'Starter', null), yearly, plan('professional', 'Coach', 7900)],
+      currency: 'usd',
+      currencies: ['usd', 'cad'],
+      launch_ends_on: null,
+    });
+    billing.startCheckout.mockReturnValue(new Promise(() => {}));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('billing.plans.yearly') }));
+    fireEvent.change(screen.getByLabelText(i18n.t('billing.plans.currencyLabel')), { target: { value: 'cad' } });
+    // The header's upgrade is the coach plan, sold by the month only.
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('shell.billingUpgradeProfessional') }));
+
+    await waitFor(() =>
+      expect(billing.startCheckout).toHaveBeenCalledWith(
+        expect.objectContaining({ tier: 'professional', interval: 'month', currency: 'cad' }),
+      ),
+    );
+  });
+
+  it('shows the extra-replies card with where they stand', async () => {
+    renderPage();
+
+    expect(
+      await screen.findByText(i18n.t('billing.extras.unavailable.plan_sells_none')),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: i18n.t('billing.extras.title') })).toBeInTheDocument();
+  });
+
+  it('reads no extra replies for an account that is not active', async () => {
+    auth.status = 'pending';
+    renderPage();
+
+    expect(await screen.findByText('Feb 15, 2026')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: i18n.t('billing.extras.title') })).not.toBeInTheDocument();
+    expect(billing.getExtraReplies).not.toHaveBeenCalled();
   });
 
   it('offers to resume a paused plan, and no other', async () => {
@@ -390,8 +462,7 @@ describe('BillingPage', () => {
     expect(billing.openPortal).not.toHaveBeenCalled();
   });
 
-  it.each(['paused', 'past_due'])('sends a resume left %s to the portal, with the header card hidden too', async (status) => {
-    features.billingHeader = false;
+  it.each(['paused', 'past_due'])('sends a resume left %s to the portal', async (status) => {
     const active = await billing.getSubscription();
     billing.getSubscription.mockResolvedValue({ ...active, status: 'paused' });
     billing.resumePlan.mockResolvedValue({ status });

@@ -409,7 +409,7 @@ pub(crate) enum TenantCommand {
         #[arg(long)]
         email: String,
 
-        /// Feature key (e.g. `api_tokens`, `billing_header`)
+        /// Feature key (e.g. `api_tokens`, `calendar_sources`)
         #[arg(long)]
         key: String,
 

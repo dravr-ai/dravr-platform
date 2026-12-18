@@ -21,6 +21,7 @@ import { useInfoToast, useSuccessToast, useErrorToast } from '../ui';
 import MessageList, { type TranscriptPrivateLane } from './MessageList';
 import MessageInput, { type ComposerPrivateLane } from './MessageInput';
 import UsageWarningBanner from './UsageWarningBanner';
+import ReplyLimitCard from './ReplyLimitCard';
 import VerdictDrawer, { type VerdictSource } from './VerdictDrawer';
 import PlanThreadOpenDraft from './PlanThreadOpenDraft';
 import { usePlanThreadDraft } from '../../hooks/useCoachPlan';
@@ -340,6 +341,11 @@ export default function ChatThread({
             awaitingSince={thread.awaitingSince}
             turnTrails={thread.turnTrails}
             errorMessage={thread.shownError}
+            errorCard={
+              thread.replyLimitCard ? (
+                <ReplyLimitCard card={thread.replyLimitCard} onDismiss={thread.dismissError} />
+              ) : null
+            }
             oauthNotification={thread.oauthNotification}
             onDismissError={thread.dismissError}
             onRetryError={thread.retryFailedTurn}

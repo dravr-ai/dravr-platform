@@ -6,6 +6,7 @@
 
 import { test, expect } from '@playwright/test';
 import {
+  APP_SHELL_TIMEOUT_MS,
   applyTestStubs,
   ONBOARDED_STATUS,
   signInThroughHostedPage,
@@ -343,6 +344,8 @@ async function loginAndNavigateToSettings(
 
   // Wait for dashboard to load
   await expect(page.locator(SIGN_IN_BUTTON)).not.toBeVisible({ timeout: 10000 });
+  // The shell, not just the login gone: the plan-step read draws nothing while it waits.
+  await page.locator('main').first().waitFor({ timeout: APP_SHELL_TIMEOUT_MS });
 
   // Click the gear icon (Settings) in the bottom-left profile bar
   const settingsGear = page.getByRole('button', { name: 'Settings', exact: true });
@@ -397,6 +400,8 @@ test.describe('Settings Page - User Mode', () => {
     await page.goto('/');
     await signInThroughHostedPage(page);
     await expect(page.locator(SIGN_IN_BUTTON)).not.toBeVisible({ timeout: 10000 });
+    // The shell, not just the login gone: the plan-step read draws nothing while it waits.
+    await page.locator('main').first().waitFor({ timeout: APP_SHELL_TIMEOUT_MS });
     await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
 
     const units = page.getByTestId('units-settings');
@@ -1351,6 +1356,8 @@ test.describe('Settings Page - User Profile Bar Navigation', () => {
     await signInThroughHostedPage(page);
 
     await expect(page.locator(SIGN_IN_BUTTON)).not.toBeVisible({ timeout: 10000 });
+    // The shell, not just the login gone: the plan-step read draws nothing while it waits.
+    await page.locator('main').first().waitFor({ timeout: APP_SHELL_TIMEOUT_MS });
 
     // Look for the user profile bar at bottom of sidebar and click it
     const userProfileBar = page.locator('button:has-text("Web Test")');
@@ -1369,6 +1376,8 @@ test.describe('Settings Page - User Profile Bar Navigation', () => {
     await signInThroughHostedPage(page);
 
     await expect(page.locator(SIGN_IN_BUTTON)).not.toBeVisible({ timeout: 10000 });
+    // The shell, not just the login gone: the plan-step read draws nothing while it waits.
+    await page.locator('main').first().waitFor({ timeout: APP_SHELL_TIMEOUT_MS });
 
     // Look for the user profile bar and click it — navigates to user settings for all users
     const userProfileBar = page.locator('button:has-text("Admin User")');
@@ -1389,6 +1398,8 @@ async function loginAndNavigateToAdminSettings(page: import('@playwright/test').
 
   // Wait for dashboard to load
   await expect(page.locator(SIGN_IN_BUTTON)).not.toBeVisible({ timeout: 10000 });
+  // The shell, not just the login gone: the plan-step read draws nothing while it waits.
+  await page.locator('main').first().waitFor({ timeout: APP_SHELL_TIMEOUT_MS });
 
   // Navigate to admin settings via Platform Settings sidebar tab
   await page.getByRole('button', { name: 'Platform Settings', exact: true }).click();

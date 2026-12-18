@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The mocked billing API — subscription, quota, invoices, plans — the billing spec and the design sweep share
+// ABOUTME: The mocked billing API — subscription, quota, invoices, plans, extra replies — the billing spec and the design sweep share
 // ABOUTME: One payload per state (Starter fallback, a live subscription, a payment problem) so a capture and an assertion see the same page
 
 import type { Page, Route } from '@playwright/test';
@@ -122,6 +122,25 @@ export async function setupBillingMocks(page: Page, opts: BillingMockOptions = {
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({ invoices: [] }),
+    });
+  });
+
+  // A Starter account: its plan sells no extra replies.
+  await page.route('**/api/billing/extra-replies', async (route: Route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        state: 'unavailable',
+        unavailable_reason: 'no_plan',
+        automatic: false,
+        enabled: false,
+        monthly_cap: null,
+        cap_required: false,
+        used: null,
+        resets_at: null,
+        unit_price: null,
+      }),
     });
   });
 

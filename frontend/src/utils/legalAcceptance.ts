@@ -11,6 +11,7 @@ import {
   type LegalStatus,
   type User,
 } from '@pierre/shared-types';
+import { refusalAction } from '@pierre/ui-logic';
 
 /** The acceptance a ticked box records for `requirement`, read in `locale`. */
 export function legalAcceptanceOf(requirement: LegalRequirement, locale: string): LegalAcceptanceInput {
@@ -28,9 +29,7 @@ export function legalAcceptanceOf(requirement: LegalRequirement, locale: string)
  * the versions re-read from the server.
  */
 export function isLegalAcceptanceRefusal(err: unknown): boolean {
-  const details = (err as { response?: { data?: { details?: { action?: unknown } } } } | null)
-    ?.response?.data?.details;
-  return details?.action === LEGAL_ACCEPTANCE_ACTION;
+  return refusalAction(err) === LEGAL_ACCEPTANCE_ACTION;
 }
 
 /**

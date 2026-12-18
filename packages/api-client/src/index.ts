@@ -287,8 +287,13 @@ import { createWhatsNewApi } from './domains/whatsNew';
 export { createBillingApi } from './domains/billing';
 export type {
   BillingApi,
+  BillingPlanStep,
+  BillingPlanStepChoice,
+  BillingPlanStepResult,
   CheckoutRequest,
   CheckoutResponse,
+  ExtraRepliesChoice,
+  ExtraRepliesView,
   InvoicesResponse,
   MyQuotaResponse,
   PlansResponse,

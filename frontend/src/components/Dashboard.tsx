@@ -19,6 +19,7 @@ import { useFeedbackUnread } from "../hooks/useFeedbackUnread";
 import { useIsMobile, useIsTablet } from "../hooks/useBreakpoint";
 import { useComposerFocused } from "../hooks/useComposerFocused";
 import { useOnboardingStatus } from "../hooks/useOnboardingStatus";
+import { useBillingSurface } from "../hooks/useBillingSurface";
 import {
   useConversationScope,
   usePersonalConversation,
@@ -103,31 +104,26 @@ const MOVED_TABS: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
- * Tabs behind a feature gate this build has off. The render switch draws
- * `billing` and `usage` only when `BILLING_ENABLED`, so with the gate off a
- * typed or bookmarked `#billing` would select a tab nothing draws: a blank
- * pane under an empty page heading.
- */
-const GATED_TABS: ReadonlySet<string> = new Set(
-  BILLING_ENABLED ? [] : ["billing", "usage"],
-);
-
-/**
  * Whether `tab` is nothing the switch draws, outside the caller's role, or
  * gated off. `servesPlan` is whether the caller has an own plan: the « Plan »
  * tab is the athlete's, so a coach who does not train and the admin console
- * have none, and `#plan` takes them to their default.
+ * have none, and `#plan` takes them to their default. `usageClosed` is
+ * whether the Usage gate has answered closed (`useBillingSurface`): a typed
+ * or bookmarked `#usage` would otherwise select a tab nothing draws, a blank
+ * pane under an empty page heading. While the gate still reads, `#usage` is
+ * held rather than sent away on a guess.
  */
 function isUnservedTab(
   tab: string,
   isAdminUser: boolean,
   servesPlan: boolean,
+  usageClosed: boolean,
 ): boolean {
   return (
     !DRAWN_TABS.has(tab) ||
     (!isAdminUser && ADMIN_ONLY_TABS.has(tab)) ||
     (tab === "plan" && !servesPlan) ||
-    GATED_TABS.has(tab)
+    (tab === "usage" && usageClosed)
   );
 }
 
@@ -205,7 +201,6 @@ const PlanPage = lazy(() =>
     ([page]) => page,
   ),
 );
-import { BILLING_ENABLED } from "../constants/features";
 import { ADMIN_ONLY_TABS } from "../constants/adminTabs";
 import { PAGE_GUTTER_CLASS, layoutForRoute } from "../constants/surfaceLayout";
 import { groupBySection } from "../utils/sidebarSections";
@@ -339,6 +334,11 @@ export default function Dashboard({
   // app. While a coach's status reads, the switch above holds, so the tab is
   // offered rather than taken away on a guess.
   const servesPlan = !isAdminUser && (!coachShaped || coachSwitch);
+  // « Usage », the athlete's plan page: offered once paid plans open, or to
+  // an account that already holds a subscription (carnet#1062). The admin
+  // console has none.
+  const billingSurface = useBillingSurface(!isAdminUser);
+  const usageClosed = billingSurface.settled && !billingSurface.shown;
   // Initialize from URL hash so deep links (#users, #agents, …) survive
   // page reloads and bookmarks. Falls back to role default.
   // Route = `tab[/subview]` encoded in the URL hash (e.g. #groups/<id>,
@@ -357,7 +357,12 @@ export default function Dashboard({
   // `applyRoute`, so gating only there would leave the very path a user takes
   // wide open.
   const initialFallback = isAdminUser ? "users" : "home";
-  const initialTab = isUnservedTab(initialTabSeg, isAdminUser, servesPlan)
+  const initialTab = isUnservedTab(
+    initialTabSeg,
+    isAdminUser,
+    servesPlan,
+    usageClosed,
+  )
     ? initialFallback
     : initialTabSeg || initialFallback;
   const [activeTab, setActiveTab] = useState<string>(initialTab);
@@ -646,7 +651,7 @@ export default function Dashboard({
       // 403s), so nothing leaked — but the pane still rendered its filter chrome
       // and then retried the 403 on a loop. Resolve an out-of-role tab back to
       // the role's own default instead of mounting a surface it cannot use.
-      const tab = isUnservedTab(requested, isAdminUser, servesPlan)
+      const tab = isUnservedTab(requested, isAdminUser, servesPlan, usageClosed)
         ? fallback
         : requested;
       // A rewritten hash typed while the fallback tab is already active changes
@@ -705,7 +710,7 @@ export default function Dashboard({
       );
       setFeedbackAbout(tab === FEEDBACK_TAB ? parseFeedbackAbout(sub) : null);
     },
-    [isAdminUser, servesPlan],
+    [isAdminUser, servesPlan, usageClosed],
   );
 
   // React to back/forward and external hash edits.
@@ -751,15 +756,18 @@ export default function Dashboard({
   // the guard before the shell's `return`).
   // The same holds for « Plan »: a pending coach reads as an athlete until
   // their status answers, and one who does not train has no plan to show.
+  // And for « Usage »: a deep link held while the billing gate read goes to
+  // the default once the gate answers closed.
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (
       (!isAdminUser && ADMIN_ONLY_TABS.has(activeTab)) ||
-      (activeTab === "plan" && !servesPlan)
+      (activeTab === "plan" && !servesPlan) ||
+      (activeTab === "usage" && usageClosed)
     ) {
       applyRoute(window.location.hash.replace(/^#/, ""));
     }
-  }, [isAdminUser, servesPlan, activeTab, applyRoute]);
+  }, [isAdminUser, servesPlan, usageClosed, activeTab, applyRoute]);
 
   // Close user menu when clicking outside
   useEffect(() => {
@@ -1081,32 +1089,28 @@ export default function Dashboard({
           </svg>
         ),
       },
-      // Billing is gated out of the first release (see constants/features).
-      ...(BILLING_ENABLED
-        ? [
-            {
-              id: "billing",
-              name: "Billing",
-              section: "Platform",
-              icon: (
-                <svg
-                  className="w-5 h-5"
-                  aria-hidden="true"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M3 10h18M7 15h2m-2 4h2m4-4h6m-6 4h6M5 5h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2z"
-                  />
-                </svg>
-              ),
-            },
-          ]
-        : []),
+      // The LLM-usage export, for reconciling an invoice: no paid plan behind it.
+      {
+        id: "billing",
+        name: "Billing",
+        section: "Platform",
+        icon: (
+          <svg
+            className="w-5 h-5"
+            aria-hidden="true"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M3 10h18M7 15h2m-2 4h2m4-4h6m-6 4h6M5 5h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2z"
+            />
+          </svg>
+        ),
+      },
       {
         id: "harness-config",
         name: "Harness Config",
@@ -1280,8 +1284,8 @@ export default function Dashboard({
       // Notifications are not a destination of the rail: the bell at the top
       // right of Home, Groups and Discover carries the unread count and opens
       // them in a sheet (carnet#820). `#notifications` still renders the page.
-      // Usage renders the billing surface; gated out of the first release.
-      ...(BILLING_ENABLED
+      // Usage renders the billing surface, once billing opens (useBillingSurface).
+      ...(billingSurface.shown
         ? [
             {
               id: "usage",
@@ -1306,7 +1310,14 @@ export default function Dashboard({
           ]
         : []),
     ],
-    [managesRoster, servesPlan, unreadGroupsCount, unreadPersonalCount, t],
+    [
+      managesRoster,
+      servesPlan,
+      billingSurface.shown,
+      unreadGroupsCount,
+      unreadPersonalCount,
+      t,
+    ],
   );
 
   // For admin users, use sidebar tabs
@@ -1926,7 +1937,7 @@ export default function Dashboard({
               <AnalyticsTab />
             </Suspense>
           )}
-          {BILLING_ENABLED && activeTab === "billing" && (
+          {activeTab === "billing" && (
             <Suspense
               fallback={
                 <div className="flex justify-center py-8">
@@ -1937,7 +1948,12 @@ export default function Dashboard({
               <BillingTab />
             </Suspense>
           )}
-          {BILLING_ENABLED && activeTab === "usage" && (
+          {activeTab === "usage" && !billingSurface.settled && (
+            <div className="flex justify-center py-8">
+              <div className="pierre-spinner"></div>
+            </div>
+          )}
+          {activeTab === "usage" && billingSurface.shown && (
             <Suspense
               fallback={
                 <div className="flex justify-center py-8">

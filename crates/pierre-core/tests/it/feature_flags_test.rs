@@ -25,7 +25,6 @@ fn all_constant_matches_variants() {
     from_all.sort_unstable();
     let mut expected = vec![
         "api_tokens",
-        "billing_header",
         "calendar_sources",
         "persona_notification_policy",
         "provider_exposure_notice",
@@ -55,7 +54,7 @@ fn unknown_key_errors() {
 #[test]
 fn display_matches_as_str() {
     assert_eq!(FeatureKey::ApiTokens.to_string(), "api_tokens");
-    assert_eq!(FeatureKey::BillingHeader.to_string(), "billing_header");
+    assert_eq!(FeatureKey::CalendarSources.to_string(), "calendar_sources");
     assert_eq!(
         FeatureKey::PersonaNotificationPolicy.to_string(),
         "persona_notification_policy"
@@ -66,6 +65,6 @@ fn display_matches_as_str() {
 fn serde_uses_snake_case() {
     let json = serde_json::to_string(&FeatureKey::ApiTokens).unwrap();
     assert_eq!(json, "\"api_tokens\"");
-    let back: FeatureKey = serde_json::from_str("\"billing_header\"").unwrap();
-    assert_eq!(back, FeatureKey::BillingHeader);
+    let back: FeatureKey = serde_json::from_str("\"calendar_sources\"").unwrap();
+    assert_eq!(back, FeatureKey::CalendarSources);
 }

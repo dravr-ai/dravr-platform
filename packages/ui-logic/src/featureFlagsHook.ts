@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: React Query hook for the calling user's feature flag map, bound to the web's flags API
-// ABOUTME: Gates surfaces like the MCP tokens and API keys settings rows and the Billing header on the web
+// ABOUTME: Gates surfaces like the MCP tokens and API keys settings rows on the web
 
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';

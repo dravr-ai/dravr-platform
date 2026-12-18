@@ -5,6 +5,7 @@
 // ABOUTME: One classifier, so an offline device never reads back as a rejected password
 
 import { LEGAL_ACCEPTANCE_REQUIRED_CODE } from '@pierre/api-client';
+import { formatDate } from '@pierre/chat-utils';
 import { providerBrand, sciotteTargetForBackend } from '@pierre/shared-constants';
 import type { UserStatus } from '@pierre/shared-types';
 
@@ -68,11 +69,20 @@ export interface ClassifiedApiError {
  */
 export type ApiErrorTranslate = (key: string, params?: Record<string, string | number>) => string;
 
-/** What the server says when a caller is over one of its usage limits. */
+/**
+ * What the server says when a caller is over one of its usage limits.
+ *
+ * A refusal at the monthly replies carries more than these — `coach_pool`
+ * when the spent allowance is the coach's pool, `extra_replies` when the
+ * payer's extra replies sell — and {@link classifyApiError} hands the whole
+ * object on untouched, so a screen that words those reads them there.
+ */
 interface QuotaDetails {
   limit_type?: string;
   current?: number;
   limit?: number;
+  /** When the counted window starts again (RFC 3339); may be empty. */
+  resets_at?: unknown;
   /**
    * Why the limit applies here, when the server narrows it: a conversation-cap
    * refusal for a turn into an archived thread names `conversation_archived`,
@@ -85,10 +95,18 @@ interface QuotaDetails {
   step?: unknown;
   /** The step target a coach editor refusal is about, as written. */
   target?: unknown;
+  /** What the server says the client should do instead, e.g. `open_billing_portal`. */
+  action?: unknown;
 }
 
 /** The `details.reason` of a cap refusal for a turn into an archived thread. */
 const ARCHIVED_CONVERSATION_REASON = 'conversation_archived';
+
+/**
+ * The `limit_type` of a refusal at the plan's monthly replies
+ * (`pierre_services::reply_allowance::LIMIT_TYPE`).
+ */
+export const MONTHLY_REPLIES_LIMIT_TYPE = 'monthly_replies';
 
 /**
  * The error shape this module reads, duck-typed rather than imported.
@@ -209,6 +227,17 @@ export function classifyApiError(
 export function refusalReason(err: unknown): string | undefined {
   const reason = (err as AxiosShape | null | undefined)?.response?.data?.details?.reason;
   return typeof reason === 'string' ? reason : undefined;
+}
+
+/**
+ * The action a refusal names in its `details.action`, when it names one: what
+ * the server tells the client to do instead (re-read and accept the legal
+ * versions, open the billing portal). Read here, beside {@link refusalReason},
+ * instead of unwrapping axios in each screen.
+ */
+export function refusalAction(err: unknown): string | undefined {
+  const action = (err as AxiosShape | null | undefined)?.response?.data?.details?.action;
+  return typeof action === 'string' ? action : undefined;
 }
 
 /** Statuses a hop in front of the API answers when it gave up waiting. */
@@ -401,8 +430,14 @@ export const API_ERROR_KEYS: Record<ApiErrorKind, string> = {
  * "resets tomorrow" are different instructions — so the generic quota key is
  * the fallback, not the answer.
  */
-export function quotaKey(quota: QuotaDetails): string {
+function quotaKey(quota: QuotaDetails): string {
   switch (quota.limit_type) {
+    // Its sentence names the day the replies come back, so without a day
+    // it reads as the generic limit rather than "back on Invalid Date".
+    case MONTHLY_REPLIES_LIMIT_TYPE:
+      return resetInstant(quota.resets_at) === null
+        ? API_ERROR_KEYS.quota
+        : 'errors.monthlyReplyLimitReached';
     case 'max_active_conversations':
       return quota.reason === ARCHIVED_CONVERSATION_REASON
         ? 'errors.archivedConversationLimitReached'
@@ -416,6 +451,38 @@ export function quotaKey(quota: QuotaDetails): string {
     default:
       return API_ERROR_KEYS.quota;
   }
+}
+
+/**
+ * `resetsAt` when it is an instant a date can be read from, else `null` —
+ * `AppError::quota_exceeded` accepts an empty instant, and a refusal may name
+ * none at all.
+ */
+export function resetInstant(resetsAt: unknown): string | null {
+  if (typeof resetsAt !== 'string' || resetsAt === '') return null;
+  return Number.isNaN(Date.parse(resetsAt)) ? null : resetsAt;
+}
+
+/**
+ * The sentence for the limit `quota` names, translated with its own numbers:
+ * the counts every quota sentence takes, and the day the monthly replies come
+ * back, in the reader's `language` and own timezone — the day the server's
+ * own reply names. Without a `language` the device's locale spells the day.
+ *
+ * The one wording of a quota refusal: an HTTP refusal and a chat turn's
+ * `failed` frame both reach it, so the two carriers never word one limit
+ * differently.
+ */
+export function describeQuota(quota: QuotaDetails, t: ApiErrorTranslate, language?: string): string {
+  const params: Record<string, string | number> = {
+    current: quota.current ?? 0,
+    limit: quota.limit ?? 0,
+  };
+  const resetsAt = resetInstant(quota.resets_at);
+  if (quota.limit_type === MONTHLY_REPLIES_LIMIT_TYPE && resetsAt !== null) {
+    params.date = formatDate(resetsAt, language ?? new Intl.DateTimeFormat().resolvedOptions().locale);
+  }
+  return t(quotaKey(quota), params);
 }
 
 /**
@@ -450,13 +517,13 @@ export function prefersServerDetail(kind: ApiErrorKind): boolean {
  */
 export function describeApiError(
   err: unknown,
-  opts: { online?: boolean; t: ApiErrorTranslate; fallbackKey: string },
+  opts: { online?: boolean; t: ApiErrorTranslate; fallbackKey: string; language?: string },
 ): string {
   const { kind, detail } = classifyApiError(err, { online: opts.online });
   if (kind === 'offline' || kind === 'network' || kind === 'timeout' || kind === 'server') {
     return opts.t(API_ERROR_KEYS[kind]);
   }
-  const quotaSentence = describeQuotaRefusal(err, opts.t);
+  const quotaSentence = describeQuotaRefusal(err, opts.t, opts.language);
   if (quotaSentence !== undefined) {
     return quotaSentence;
   }
@@ -480,15 +547,16 @@ export function describeApiError(
  * message, so a turn refused at a cap speaks the athlete's language on both
  * clients rather than printing the server's English.
  */
-export function describeQuotaRefusal(err: unknown, t: ApiErrorTranslate): string | undefined {
+export function describeQuotaRefusal(
+  err: unknown,
+  t: ApiErrorTranslate,
+  language?: string,
+): string | undefined {
   const { quota } = classifyApiError(err);
   if (quota?.limit_type === undefined) {
     return undefined;
   }
-  return t(quotaKey(quota), {
-    current: quota.current ?? 0,
-    limit: quota.limit ?? 0,
-  });
+  return describeQuota(quota, t, language);
 }
 
 /**

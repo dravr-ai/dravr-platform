@@ -95,12 +95,10 @@ where
         .route("/api/billing/subscription", get(get_subscription::<C>))
         .route("/api/billing/invoices", get(list_invoices::<C>))
         .route("/api/billing/plans", get(plans::<C>))
-        // LIMITATION(registre#1062): /api/billing/extra-replies has no caller in this tree until the plans page reads and sets it
         .route(
             "/api/billing/extra-replies",
             get(get_extra_replies::<C>).put(put_extra_replies::<C>),
         )
-        // LIMITATION(registre#1062): /api/billing/plan-step has no caller in this tree until the web's plan step reads and sets it
         .route(
             "/api/billing/plan-step",
             get(get_plan_step::<C>).put(put_plan_step::<C>),

@@ -123,9 +123,10 @@ export const USER_SURFACES: readonly UserSurface[] = [
     blocks: NO_BLOCKS,
   },
   {
-    // Plan and usage, gated on BILLING_ENABLED, which ships false for the
-    // first release: the build that ships offers neither the rail button nor
-    // the deep link.
+    // Plan and usage, gated at runtime (useBillingSurface on web): offered
+    // once the server's billing_launch.open switch is on, or to an account
+    // that holds a subscription. Closed, neither the rail button nor the deep
+    // link serves it.
     id: 'usage',
     label: 'Usage',
     web: 'usage',

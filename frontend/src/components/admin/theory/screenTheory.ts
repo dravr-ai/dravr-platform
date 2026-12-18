@@ -555,7 +555,7 @@ export const SCREEN_THEORY: Readonly<Record<string, ScreenTheory>> = {
   billing: {
     question: "Can I download LLM usage rows to reconcile an invoice?",
     theory:
-      "The tab exists only in a build made with VITE_BILLING_ENABLED=true, off by default because billing is outside the first release. The export is platform-wide, so the server allows it to admins only.",
+      "The tab is shown to every admin: it exports LLM usage rows and has nothing to do with paid plans, so the billing launch switch does not gate it. The export is platform-wide, so the server allows it to admins only.",
     computation: [
       "Export: the newest N llm_usage rows made in the chosen month (UTC, from the 1st 00:00 to the next month's 1st), across every tenant, leaving out turn summaries and MCP tool rows, N from 1 to 10,000 (default 1,000), as CSV.",
       "A month that is not YYYY-MM is refused. A month with more than N calls exports only its newest N.",

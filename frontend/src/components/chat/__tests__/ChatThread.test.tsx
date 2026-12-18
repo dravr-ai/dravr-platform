@@ -10,6 +10,8 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { i18n } from '@pierre/i18n';
+import { TurnFailedError } from '@pierre/api-client';
+import { MONTHLY_REPLIES_LIMIT_TYPE } from '@pierre/ui-logic';
 import type {
   CoachingGroup,
   DraftState,
@@ -61,6 +63,10 @@ const viewer = vi.hoisted(() => ({ role: 'user' as UserRole }));
 vi.mock('../../../hooks/useAuth', () => ({
   useAuth: () => ({ user: { id: 'viewer-1', role: viewer.role } }),
 }));
+// The Usage page is offered, so a reply-limit card may sell; its own suite pins the gate.
+vi.mock('../../../hooks/useBillingSurface', () => ({
+  useBillingSurface: () => ({ shown: true, settled: true }),
+}));
 vi.mock('../../../hooks/useUsageStatus', () => ({
   useUsageStatus: () => ({
     level: 'none',
@@ -91,6 +97,26 @@ function heldTurn() {
       }),
   );
   return { finish: (turn: unknown) => finish(turn) };
+}
+
+/** A turn the server refuses through the stream's `failed` frame. */
+function failingTurn(error: unknown) {
+  sendTurn.mockImplementationOnce(
+    (_id: string, _content: string, options: { onError?: (error: unknown) => void }) => {
+      options.onError?.(error);
+      return Promise.resolve();
+    },
+  );
+}
+
+/** A refusal at the monthly replies, as the server's `failed` frame carries it. */
+function monthlyRefusal(extra: Record<string, unknown> = {}): TurnFailedError {
+  return new TurnFailedError(
+    'Monthly replies used',
+    'QuotaExceeded',
+    { limit_type: MONTHLY_REPLIES_LIMIT_TYPE, current: 100, limit: 100, resets_at: '2027-02-01T12:00:00Z', ...extra },
+    429,
+  );
 }
 
 function turnEnding(content: string) {
@@ -197,6 +223,67 @@ describe('ChatThread', () => {
     });
     expect(await screen.findByText('Your week: 42 km, all easy.')).toBeInTheDocument();
     expect(openThread).not.toHaveBeenCalled();
+  });
+
+  it('draws the reply-limit card in place of the failure line, and a turn that lands takes it down', async () => {
+    failingTurn(monthlyRefusal());
+    const user = userEvent.setup();
+    renderThread({ initial: CONVERSATION_ID, openThread });
+
+    await screen.findByText('Hi, ready when you are.');
+    await user.type(composer(), 'One more question');
+    await user.click(screen.getByRole('button', { name: i18n.t('chat.sendMessageAria') }));
+
+    const card = await screen.findByTestId('reply-limit-card');
+    expect(card).toHaveAttribute('data-kind', 'own');
+    expect(card).toHaveTextContent(i18n.t('billing.limitCard.title', { limit: 100 }));
+    expect(screen.getByRole('button', { name: i18n.t('billing.limitCard.upgrade') })).toBeInTheDocument();
+    expect(screen.queryByTestId('turn-error')).not.toBeInTheDocument();
+
+    // Commands still answer: the next turn lands and the card goes.
+    const turn = heldTurn();
+    await user.type(composer(), '/help');
+    await user.click(screen.getByRole('button', { name: i18n.t('chat.sendMessageAria') }));
+    await act(async () => {
+      turn.finish(turnEnding('Here is what I can do.'));
+    });
+    expect(await screen.findByText('Here is what I can do.')).toBeInTheDocument();
+    expect(screen.queryByTestId('reply-limit-card')).not.toBeInTheDocument();
+  });
+
+  it('keeps the reply-limit card to the thread the turn was refused in', async () => {
+    getConversations.mockResolvedValue({
+      conversations: [
+        { id: CONVERSATION_ID, title: 'Half marathon', agent_id: null },
+        { id: 'conv-2', title: 'Recovery', agent_id: null },
+      ],
+      total: 2,
+    });
+    failingTurn(monthlyRefusal());
+    const user = userEvent.setup();
+    renderThread({ initial: CONVERSATION_ID, openThread, switchTo: ['conv-2'] });
+
+    await screen.findByText('Hi, ready when you are.');
+    await user.type(composer(), 'One more question');
+    await user.click(screen.getByRole('button', { name: i18n.t('chat.sendMessageAria') }));
+    await screen.findByTestId('reply-limit-card');
+
+    await user.click(screen.getByRole('button', { name: 'open conv-2' }));
+    await waitFor(() => expect(screen.getByTestId('host-conversation')).toHaveTextContent('conv-2'));
+    expect(screen.queryByTestId('reply-limit-card')).not.toBeInTheDocument();
+  });
+
+  it('keeps the plain failure line for every other refusal', async () => {
+    failingTurn(new TurnFailedError('Daily cap', 'QuotaExceeded', { limit_type: 'daily_messages', current: 50, limit: 50 }, 429));
+    const user = userEvent.setup();
+    renderThread({ initial: CONVERSATION_ID, openThread });
+
+    await screen.findByText('Hi, ready when you are.');
+    await user.type(composer(), 'One more question');
+    await user.click(screen.getByRole('button', { name: i18n.t('chat.sendMessageAria') }));
+
+    expect(await screen.findByTestId('turn-error')).toBeInTheDocument();
+    expect(screen.queryByTestId('reply-limit-card')).not.toBeInTheDocument();
   });
 
   it("disables the composer on an outside app's thread, and says where to reply", async () => {
@@ -606,6 +693,23 @@ describe("ChatThread in a coach's own threads", () => {
         i18n.t('humanCoach.groupRoom.composerPlaceholder', { group: 'Tri — longue distance' }),
       ),
     );
+  });
+
+  it("names the coach's pool in a member's room and offers nothing to buy", async () => {
+    getGroup.mockResolvedValue(group('coach-other'));
+    failingTurn(monthlyRefusal({ coach_pool: true }));
+    const user = userEvent.setup();
+    renderThread({ initial: ROOM_ID, openThread });
+
+    await waitFor(() => expect(getGroup).toHaveBeenCalledWith(GROUP_ID));
+    await user.type(composer(), 'How was my swim?');
+    await user.click(screen.getByRole('button', { name: i18n.t('chat.sendMessageAria') }));
+
+    const card = await screen.findByTestId('reply-limit-card');
+    expect(card).toHaveAttribute('data-kind', 'pool');
+    expect(card).toHaveTextContent(i18n.t('humanCoach.billing.poolReached', { date: 'Feb 1, 2027' }));
+    expect(screen.queryByTestId('reply-limit-card-action')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('reply-limit-card-extras')).not.toBeInTheDocument();
   });
 
   describe('beside the athlete workspace (carnet#1816)', () => {

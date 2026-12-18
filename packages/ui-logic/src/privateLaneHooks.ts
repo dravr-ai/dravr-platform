@@ -208,14 +208,14 @@ function isQuoteRefusal(error: unknown): boolean {
  */
 export function privateSendFailureText(
   error: unknown,
-  context: { t: Translate; athleteName: string; online?: boolean },
+  context: { t: Translate; athleteName: string; online?: boolean; language?: string },
 ): string {
-  const { t, athleteName, online } = context;
+  const { t, athleteName, online, language } = context;
   if (isQuoteRefusal(error)) return t(PRIVATE_LANE_KEYS.quoteUnavailable);
   if (refusalReason(error) === COACH_SHARING_REVOKED) {
     return t(PLAN_DRAFT_KEYS.consentRevoked, { name: athleteName });
   }
-  return describeTurnFailure(error, { t, online });
+  return describeTurnFailure(error, { t, online, language });
 }
 
 /** Each row once, the first occurrence kept. */

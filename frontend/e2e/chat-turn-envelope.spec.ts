@@ -913,6 +913,48 @@ test.describe('Chat - one transport for every turn', () => {
     expect(boxWidth).toBeLessThan(columnWidth - 40);
   });
 
+  test('a turn refused at the monthly replies draws the reply-limit card, which leads to the plans', async ({ page }) => {
+    await setupChatMocks(page);
+    await page.route('**/api/chat/conversations/*/messages', async (route, request) => {
+      if (request.method() !== 'POST') {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/event-stream',
+        body: `event: failed\ndata: ${JSON.stringify({
+          error: 'Monthly reply limit reached.',
+          code: 'QuotaExceeded',
+          status: 429,
+          details: {
+            limit_type: 'monthly_replies',
+            current: 1500,
+            limit: 1500,
+            resets_at: '2027-02-01T12:00:00Z',
+            extra_replies: { state: 'off', cap: null, used: null, resets_at: null },
+          },
+        })}\n\n`,
+      });
+    });
+
+    await loginToDashboard(page);
+    await openConversation(page);
+    await composeAndSend(page, 'And next week?');
+
+    // The card stands where the failure line would, in place of it.
+    const card = page.getByTestId('reply-limit-card');
+    await expect(card).toBeVisible({ timeout: 10000 });
+    await expect(card).toContainText("You've used your 1,500 replies for this period");
+    await expect(card).toContainText('They come back on Feb 1, 2027.');
+    await expect(page.getByTestId('turn-error')).toHaveCount(0);
+    await expect(page.getByText('And next week?')).toBeVisible();
+
+    await expect(card.getByRole('button', { name: 'Turn on extra replies' })).toBeVisible();
+    await card.getByRole('button', { name: 'See the plans' }).click();
+    await expect(page).toHaveURL(/#usage$/);
+  });
+
   test('retry drops the answered turn and re-sends the question, with no composer round-trip', async ({
     page,
   }) => {

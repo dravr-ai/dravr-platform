@@ -8,8 +8,8 @@ import { TurnFailedError, TurnIdleAbortedError, TurnQueuedError } from '@pierre/
 import {
   API_ERROR_KEYS,
   classifyApiError,
+  describeQuota,
   describeQuotaRefusal,
-  quotaKey,
   type ApiErrorTranslate,
 } from './apiError';
 
@@ -62,6 +62,8 @@ interface QuotaDetails {
   limit?: unknown;
   /** Why the cap applies here — `conversation_archived` for an archived thread. */
   reason?: unknown;
+  /** When the counted window starts again; the monthly replies' sentence names its day. */
+  resets_at?: unknown;
 }
 
 function asQuota(details: unknown): QuotaDetails | null {
@@ -69,24 +71,33 @@ function asQuota(details: unknown): QuotaDetails | null {
 }
 
 /**
- * The sentence for a server code, with the quota's own counts when it gave
- * them, or `null` for a code {@link TURN_CODE_KEYS} does not word — the
- * caller then words the failure by its status (`NoProviderConnected` and
- * `AccountSuspended` are 403 refusals, not server faults).
+ * The sentence for a server code, with the quota's own counts and reset day
+ * when it gave them, or `null` for a code {@link TURN_CODE_KEYS} does not
+ * word — the caller then words the failure by its status
+ * (`NoProviderConnected` and `AccountSuspended` are 403 refusals, not server
+ * faults).
  */
 function describeCode(
   code: string | null | undefined,
   details: unknown,
   t: ApiErrorTranslate,
+  language: string | undefined,
 ): string | null {
   if (!code) return null;
   if (code === 'QuotaExceeded') {
     const quota = asQuota(details);
     if (typeof quota?.limit_type === 'string') {
-      return t(quotaKey({ limit_type: quota.limit_type, reason: quota.reason }), {
-        current: typeof quota.current === 'number' ? quota.current : 0,
-        limit: typeof quota.limit === 'number' ? quota.limit : 0,
-      });
+      return describeQuota(
+        {
+          limit_type: quota.limit_type,
+          reason: quota.reason,
+          current: typeof quota.current === 'number' ? quota.current : undefined,
+          limit: typeof quota.limit === 'number' ? quota.limit : undefined,
+          resets_at: quota.resets_at,
+        },
+        t,
+        language,
+      );
     }
     return t('chat.messageError');
   }
@@ -110,10 +121,13 @@ function describeCode(
  * sentence that ends by telling the athlete to try again is then worded
  * without that instruction ({@link RETRY_OFFERED_KEYS}), so the button is the
  * one offer. Leave it unset wherever no button is drawn.
+ *
+ * `language` spells the day a monthly-replies refusal names; the device's
+ * locale spells it when it is left out.
  */
 export function describeTurnFailure(
   err: unknown,
-  opts: { online?: boolean; t: ApiErrorTranslate; retryOffered?: boolean },
+  opts: { online?: boolean; t: ApiErrorTranslate; retryOffered?: boolean; language?: string },
 ): string {
   const t: ApiErrorTranslate = opts.retryOffered
     ? (key, params) => opts.t(RETRY_OFFERED_KEYS[key] ?? key, params)
@@ -121,17 +135,19 @@ export function describeTurnFailure(
   if (err instanceof TurnIdleAbortedError) return t('chat.turnIdleAborted');
   if (err instanceof TurnQueuedError) return err.message || t(TURN_UNWORDED_KEY);
   if (err instanceof TurnFailedError) {
-    return describeCode(err.code, err.details, t) ?? t(TURN_UNWORDED_KEY);
+    return describeCode(err.code, err.details, t, opts.language) ?? t(TURN_UNWORDED_KEY);
   }
 
   const refusal = (err as { response?: { data?: { code?: unknown; details?: unknown } } } | null)
     ?.response?.data;
   const coded =
-    typeof refusal?.code === 'string' ? describeCode(refusal.code, refusal.details, t) : null;
+    typeof refusal?.code === 'string'
+      ? describeCode(refusal.code, refusal.details, t, opts.language)
+      : null;
   if (coded !== null) return coded;
 
   const { kind, status } = classifyApiError(err, { online: opts.online });
-  const quotaSentence = describeQuotaRefusal(err, t);
+  const quotaSentence = describeQuotaRefusal(err, t, opts.language);
   if (kind === 'quota' && quotaSentence !== undefined) return quotaSentence;
   if (kind === 'quota') return t('chat.messageError');
   // A 503 with no code is the same outage a coded one is.

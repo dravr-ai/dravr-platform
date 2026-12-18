@@ -167,15 +167,12 @@ export type { NotificationDestination } from './notification-routing';
 // Memory fact kinds (the server's FactKind wire values and their label keys)
 export { MEMORY_KIND_LABEL_KEY, memoryFactCountLabel } from './memory';
 
-// Billing vocabulary both plan pages print (tier names, plan rows, quota
+// Billing vocabulary both plan pages print (tier names, the quote price, quota
 // counters and provider statuses as corpus keys, and the subscription statuses
 // that ask the athlete to fix their payment)
 export {
   PLAN_TIER_LABEL_KEY,
   planTierLabelKey,
-  PLAN_LIMIT_ROWS,
-  PLAN_PER_MONTH_KEY,
-  PLAN_UNLIMITED_KEY,
   PLAN_CUSTOM_PRICE_KEY,
   quotaCounterLabelKey,
   subscriptionStatusLabelKey,

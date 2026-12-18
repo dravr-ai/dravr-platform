@@ -11,6 +11,7 @@ import {
   TurnQueuedError,
   TurnRequestError,
 } from '@pierre/api-client';
+import { formatDate } from '@pierre/chat-utils';
 import i18next from 'i18next';
 import fr from '../../i18n/src/locales/fr/translation.json';
 import { describeTurnFailure, isTurnFailureRetryable } from '../src/turnFailure';
@@ -95,6 +96,41 @@ describe('describeTurnFailure', () => {
     });
     expect(describeTurnFailure(refused, { t: frenchT })).toBe(expected);
     expect(isTurnFailureRetryable(midStream)).toBe(false);
+  });
+
+  it('names the spent monthly replies and the day they come back, on either side of the stream', () => {
+    // Midday UTC, so the day is the 14th in every zone a test runner sits in.
+    const resetsAt = '2027-01-14T12:00:00Z';
+    const details = { limit_type: 'monthly_replies', current: 1200, limit: 1200, resets_at: resetsAt };
+    const expected = frenchT('errors.monthlyReplyLimitReached', {
+      limit: 1200,
+      date: formatDate(resetsAt, 'fr'),
+    });
+    expect(expected).toContain('1\u202f200');
+    expect(expected).toContain('janv.');
+    const midStream = new TurnFailedError('monthly_replies quota exceeded', 'QuotaExceeded', details, 429);
+    expect(describeTurnFailure(midStream, { t: frenchT, language: 'fr' })).toBe(expected);
+    const refused = new TurnRequestError('monthly_replies quota exceeded', 429, {
+      code: 'QuotaExceeded',
+      message: 'monthly_replies quota exceeded',
+      details,
+    });
+    expect(describeTurnFailure(refused, { t: frenchT, language: 'fr' })).toBe(expected);
+    expect(isTurnFailureRetryable(midStream)).toBe(false);
+  });
+
+  it('reads the monthly replies as the generic limit when the failed frame names no day', () => {
+    for (const resetsAt of [undefined, '', 'next month']) {
+      const failed = new TurnFailedError('quota exceeded', 'QuotaExceeded', {
+        limit_type: 'monthly_replies',
+        current: 60,
+        limit: 60,
+        resets_at: resetsAt,
+      });
+      expect(describeTurnFailure(failed, { t: frenchT, language: 'fr' }), String(resetsAt)).toBe(
+        frenchT('errors.usageQuotaReached', { current: 60, limit: 60 }),
+      );
+    }
   });
 
   it('keeps the idle stop its own guidance', () => {

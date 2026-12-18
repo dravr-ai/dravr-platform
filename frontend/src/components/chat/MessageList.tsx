@@ -101,6 +101,11 @@ interface MessageListProps {
   /** Each finished reply's trail this session, keyed by the reply's id; folded above it. */
   turnTrails?: ReadonlyMap<string, TurnTrail>;
   errorMessage: string | null;
+  /**
+   * Drawn in place of the error line while one shows: a failure with its own
+   * card, such as a turn refused at the monthly replies.
+   */
+  errorCard?: ReactNode;
   oauthNotification: OAuthNotification | null;
   onDismissError: () => void;
   /** Re-send the question the failed turn left in the thread; absent when there is none to re-send. */
@@ -181,6 +186,7 @@ export default function MessageList({
   awaitingSince = null,
   turnTrails,
   errorMessage,
+  errorCard = null,
   oauthNotification,
   onDismissError,
   onRetryError,
@@ -484,8 +490,15 @@ export default function MessageList({
         </MessageBubble>
       )}
 
+      {/* A failure with its own card, in the agent's voice where the line would be */}
+      {errorMessage && !isStreaming && errorCard !== null && (
+        <MessageBubble side="assistant" authorLabel={author} avatar={<CoachAvatar label={author} />}>
+          {errorCard}
+        </MessageBubble>
+      )}
+
       {/* Error message display */}
-      {errorMessage && !isStreaming && (
+      {errorMessage && !isStreaming && errorCard === null && (
         <MessageBubble side="assistant" authorLabel={author} avatar={<CoachAvatar label={author} />}>
           <div className={`${ALERT_TONE.error.tone} w-fit max-w-full rounded-lg border px-3 py-2`} data-testid="turn-error-box">
             <p className="text-sm" data-testid="turn-error">{errorMessage}</p>

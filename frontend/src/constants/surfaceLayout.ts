@@ -81,3 +81,9 @@ export function layoutForRoute(route: string): SurfaceLayout {
  * depended on which door they came through.
  */
 export const CONNECTIONS_ROUTE = settingsPaneWebRoute('connections');
+
+/**
+ * Where the athlete's plan page lives: the « Usage » tab, which the
+ * dashboard follows from the hash like every in-app route.
+ */
+export const USAGE_ROUTE = 'usage';

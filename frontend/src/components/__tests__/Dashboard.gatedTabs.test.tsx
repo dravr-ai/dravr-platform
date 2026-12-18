@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: A deep link to a tab whose feature gate is off lands on the role default, never a blank pane
-// ABOUTME: With billing gated off, #billing and #usage would otherwise draw nothing under an empty heading
+// ABOUTME: The admin console's billing routes: #billing opens the LLM-usage export with no switch, #usage is not the console's
+// ABOUTME: A deep link to a tab the console does not serve lands on Users, never a blank pane under an empty heading
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, act, waitFor } from '@testing-library/react';
@@ -22,6 +22,10 @@ vi.mock('../../hooks/useNotifications', () => ({
 
 vi.mock('../UserManagement', () => ({
   default: () => <div data-testid="users-tab">Users surface</div>,
+}));
+
+vi.mock('../BillingTab', () => ({
+  default: () => <div data-testid="billing-tab">LLM usage export</div>,
 }));
 
 vi.mock('../ConnectProviderBanner', () => ({
@@ -54,14 +58,26 @@ function renderDashboard() {
   );
 }
 
-describe('Dashboard gated tabs', () => {
+describe('Dashboard billing routes in the admin console', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.history.replaceState(null, '', '/');
   });
 
-  it.each(['#billing', '#usage'])('resolves a %s deep link to Users and names the page', async (hash) => {
-    window.history.replaceState(null, '', `/${hash}`);
+  it('opens the #billing LLM-usage export for an admin, with no billing switch', async () => {
+    window.history.replaceState(null, '', '/#billing');
+
+    await act(async () => {
+      renderDashboard();
+    });
+
+    expect(await screen.findByTestId('billing-tab')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Billing');
+    expect(window.location.hash).toBe('#billing');
+  });
+
+  it('resolves a #usage deep link to Users and names the page: the console has no Usage surface', async () => {
+    window.history.replaceState(null, '', '/#usage');
 
     await act(async () => {
       renderDashboard();
@@ -72,14 +88,14 @@ describe('Dashboard gated tabs', () => {
     await waitFor(() => expect(window.location.hash).toBe('#users'));
   });
 
-  it('resolves a #billing hash typed after load to Users', async () => {
+  it('resolves a #usage hash typed after load to Users', async () => {
     await act(async () => {
       renderDashboard();
     });
     expect(await screen.findByTestId('users-tab')).toBeInTheDocument();
 
     await act(async () => {
-      window.location.hash = '#billing';
+      window.location.hash = '#usage';
     });
 
     await waitFor(() => expect(window.location.hash).toBe('#users'));

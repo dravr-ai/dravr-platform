@@ -7,6 +7,19 @@
 import { test, expect } from '@playwright/test';
 import { SIGN_IN_BUTTON, signInThroughHostedPage, waitForLoginScreen } from './test-helpers';
 
+// Every account here has settled its plan step (carnet#1062): the gate opens
+// on the page these tests are about. Unmocked, the dev server's 401 on the
+// step's read would sign the account out.
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/billing/plan-step', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ask: false, reason: 'chose_starter', chosen: 'starter' }),
+    });
+  });
+});
+
 // Helper to mock a pending user login that results in pending approval page
 async function loginAsPendingUser(page: import('@playwright/test').Page) {
   // Mock the hosted sign-in's code exchange to return a pending user

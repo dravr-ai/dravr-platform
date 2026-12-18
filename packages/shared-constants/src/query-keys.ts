@@ -588,6 +588,10 @@ export const QUERY_KEYS = {
     invoices: () => ['billing', 'invoices'] as const,
     quota: () => ['billing', 'quota'] as const,
     plans: () => ['billing', 'plans'] as const,
+    /** Where the caller's extra replies stand; a `PUT` answers the same view. */
+    extraReplies: () => ['billing', 'extra-replies'] as const,
+    /** Whether the caller is asked to choose a plan. */
+    planStep: () => ['billing', 'plan-step'] as const,
   },
 
   // ==================== USAGE QUOTAS ====================

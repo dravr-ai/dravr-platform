@@ -68,6 +68,7 @@ export {
   describeSignInFailure,
   type SignInFailure,
   refusalReason,
+  refusalAction,
   signInAnswerLost,
   INVALID_SIGNUP_CODE_REASON,
   isInvalidSignupCode,
@@ -78,8 +79,16 @@ export {
   refusalProvider,
   providerAuthRefusalKey,
   apiErrorStatus,
+  MONTHLY_REPLIES_LIMIT_TYPE,
 } from './apiError';
 export { describeTurnFailure, isTurnFailureRetryable } from './turnFailure';
+// A turn refused at the monthly replies, read into the in-thread card
+export {
+  type ReplyLimitCardModel,
+  type ReplyLimitExtras,
+  type ReplyLimitKind,
+  replyLimitCard,
+} from './replyLimit';
 
 // Self-serve account deletion: the confirmation rule and the refusal wording.
 export {

@@ -16,9 +16,6 @@ import pt from '../../i18n/src/locales/pt/translation.json';
 import {
   INVOICE_STATUS_LABEL_KEY,
   PAYMENT_PROBLEM_STATUSES,
-  PLAN_LIMIT_ROWS,
-  PLAN_PER_MONTH_KEY,
-  PLAN_UNLIMITED_KEY,
   PLAN_CUSTOM_PRICE_KEY,
   PLAN_TIER_LABEL_KEY,
   PORTAL_SWITCHABLE_TIERS,
@@ -59,6 +56,8 @@ describe('plan tier labels', () => {
   it('names one key per tier, in the plan namespace', () => {
     expect(PLAN_TIER_LABEL_KEY).toEqual({
       starter: 'plan.starter',
+      athlete_plus: 'plan.athlete_plus',
+      athlete_pro: 'plan.athlete_pro',
       professional: 'plan.professional',
       enterprise: 'plan.enterprise',
     });
@@ -71,6 +70,8 @@ describe('plan tier labels', () => {
       }
     }
     expect(lookup(en, planTierLabelKey('professional') ?? '')).toBe('Professional');
+    expect(lookup(en, planTierLabelKey('athlete_plus') ?? '')).toBe('Plus');
+    expect(lookup(en, planTierLabelKey('athlete_pro') ?? '')).toBe('Pro');
   });
 
   it('keeps one key set: the mobile-only app.plan* spelling is gone from every locale', () => {
@@ -83,9 +84,7 @@ describe('plan tier labels', () => {
 
   it('reads an unknown tier, or a name the table inherits, as no key', () => {
     expect(planTierLabelKey('platinum')).toBeNull();
-    // A wrong name is worse than none: an athlete plan never reads as Starter.
-    expect(planTierLabelKey('athlete_plus')).toBeNull();
-    expect(billingLabel('athlete_plus', planTierLabelKey, (key) => key)).toBe('athlete plus');
+    expect(billingLabel('athlete_max', planTierLabelKey, (key) => key)).toBe('athlete max');
     expect(planTierLabelKey('toString')).toBeNull();
     expect(planTierLabelKey('')).toBeNull();
   });
@@ -121,20 +120,17 @@ describe('live subscriptions', () => {
 
 /** Every key a billing table names, with the table it came from. */
 const BILLING_KEYS: Array<[string, string]> = [
-  ...PLAN_LIMIT_ROWS.map((row): [string, string] => ['PLAN_LIMIT_ROWS', row.labelKey]),
-  ['PLAN_PER_MONTH_KEY', PLAN_PER_MONTH_KEY],
-  ['PLAN_UNLIMITED_KEY', PLAN_UNLIMITED_KEY],
   ['PLAN_CUSTOM_PRICE_KEY', PLAN_CUSTOM_PRICE_KEY],
   ...Object.values(QUOTA_COUNTER_LABEL_KEY).map((key): [string, string] => ['QUOTA_COUNTER_LABEL_KEY', key]),
   ...Object.values(SUBSCRIPTION_STATUS_LABEL_KEY).map((key): [string, string] => ['SUBSCRIPTION_STATUS_LABEL_KEY', key]),
   ...Object.values(INVOICE_STATUS_LABEL_KEY).map((key): [string, string] => ['INVOICE_STATUS_LABEL_KEY', key]),
 ];
 
-describe('plan rows, quota counters and statuses', () => {
+describe('tier names, quota counters and statuses', () => {
   it('every key resolves to a string in all five locales', () => {
     // The literal-key gate cannot see these: the pages read them through the
     // tables, never as a t('…') literal.
-    expect(BILLING_KEYS.length).toBe(4 + 3 + 6 + 8 + 5);
+    expect(BILLING_KEYS.length).toBe(1 + 7 + 8 + 5);
     for (const [locale, catalogue] of Object.entries(LOCALES)) {
       for (const [table, key] of BILLING_KEYS) {
         expect(typeof lookup(catalogue, key), `${locale}: ${table} ${key}`).toBe('string');
@@ -142,16 +138,15 @@ describe('plan rows, quota counters and statuses', () => {
     }
   });
 
-  it('words an uncapped plan from one table: unlimited rows, a price by quote', () => {
+  it('words a plan sold by quote from one table', () => {
     // The phone once read app.unlimited / app.custom ("Personnalisé") where the
     // web read these keys ("Sur mesure"); the keys now live here alone.
-    expect(lookup(fr, PLAN_UNLIMITED_KEY)).toBe('Illimité');
     expect(lookup(fr, PLAN_CUSTOM_PRICE_KEY)).toBe('Sur mesure');
     expect(lookup(en, PLAN_CUSTOM_PRICE_KEY)).toBe('Custom');
   });
 
   it('labels every counter the quota endpoint reports', () => {
-    // The six counter_type values GET /api/users/me/quota checks, in its order.
+    // The counter_type values GET /api/users/me/quota checks, in its order.
     for (const counter of [
       'daily_messages',
       'daily_tokens',
@@ -159,6 +154,7 @@ describe('plan rows, quota counters and statuses', () => {
       'daily_tool_calls',
       'daily_conversations',
       'active_coaches',
+      'monthly_replies',
     ]) {
       expect(quotaCounterLabelKey(counter), counter).not.toBeNull();
     }

@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Billing domain API — subscription, invoices, plans, quota snapshot, hosted checkout and portal, resume
+// ABOUTME: Billing domain API — subscription, invoices, plans, quota snapshot, checkout and portal, resume, extra replies, plan step
 // ABOUTME: Every route but the plans is auth-bound; the user and tenant come from the bearer token, never from a body
 
 import type { AxiosInstance } from 'axios';
 import type {
+  BillingPlanStep,
+  BillingPlanStepChoice,
+  BillingPlanStepRequest,
+  BillingPlanStepResult,
   CheckoutRequest,
   CheckoutResponse,
+  ExtraRepliesChoice,
+  ExtraRepliesView,
   InvoicesResponse,
   MyQuotaResponse,
   PlansResponse,
@@ -19,8 +25,13 @@ import type {
 import { ENDPOINTS } from '../core/endpoints';
 
 export type {
+  BillingPlanStep,
+  BillingPlanStepChoice,
+  BillingPlanStepResult,
   CheckoutRequest,
   CheckoutResponse,
+  ExtraRepliesChoice,
+  ExtraRepliesView,
   InvoicesResponse,
   MyQuotaResponse,
   PlansResponse,
@@ -83,6 +94,41 @@ export function createBillingApi(axios: AxiosInstance) {
     /** The plan comparison catalogue. */
     async getPlans(): Promise<PlansResponse> {
       const response = await axios.get<PlansResponse>(ENDPOINTS.BILLING.PLANS);
+      return response.data;
+    },
+
+    /** Where the caller's extra replies stand: whether they sell, why not, what one costs, how many the window counted. */
+    async getExtraReplies(): Promise<ExtraRepliesView> {
+      const response = await axios.get<ExtraRepliesView>(ENDPOINTS.BILLING.EXTRA_REPLIES);
+      return response.data;
+    },
+
+    /**
+     * Record the caller's extra-replies choice: a Plus or Pro payer opts in
+     * with a cap from 1 to 10,000 and out with `enabled: false`; a coach seat
+     * sets or clears its cap. A cap out of range, an opt-in with no cap and a
+     * coach seat turned off are refused with no `details` to word them by, so
+     * the caller checks those before sending.
+     */
+    async setExtraReplies(choice: ExtraRepliesChoice): Promise<ExtraRepliesView> {
+      const response = await axios.put<ExtraRepliesView>(ENDPOINTS.BILLING.EXTRA_REPLIES, choice);
+      return response.data;
+    },
+
+    /** Whether the caller is asked to choose a plan now, why not, and what they chose. */
+    async getPlanStep(): Promise<BillingPlanStep> {
+      const response = await axios.get<BillingPlanStep>(ENDPOINTS.BILLING.PLAN_STEP);
+      return response.data;
+    },
+
+    /**
+     * Choose the free plan at the plan step. A paid plan is bought through
+     * {@link startCheckout} instead; the body carries the choice alone, since
+     * the server refuses any other field.
+     */
+    async choosePlanStep(choice: BillingPlanStepChoice): Promise<BillingPlanStepResult> {
+      const body: BillingPlanStepRequest = { choice };
+      const response = await axios.put<BillingPlanStepResult>(ENDPOINTS.BILLING.PLAN_STEP, body);
       return response.data;
     },
   };

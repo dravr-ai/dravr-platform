@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The billing vocabulary both plan pages print — tiers, plan rows, quota counters and statuses as corpus keys
+// ABOUTME: The billing vocabulary both plan pages print — tiers, the quote price, quota counters and statuses as corpus keys
 // ABOUTME: A constants module cannot translate, so it names the keys and the client resolves them with its own t()
 
-import type { PlanTier, PlanView } from '@pierre/shared-types';
+import type { PlanTier } from '@pierre/shared-types';
 
-/**
- * The corpus key each plan tier's name reads as. The strings corpus names no
- * athlete tier, so those two read as their slug (see {@link planTierLabelKey}).
- */
-export const PLAN_TIER_LABEL_KEY: Record<Exclude<PlanTier, 'athlete_plus' | 'athlete_pro'>, string> = {
+/** The corpus key each plan tier's name reads as. */
+export const PLAN_TIER_LABEL_KEY: Record<PlanTier, string> = {
   starter: 'plan.starter',
+  athlete_plus: 'plan.athlete_plus',
+  athlete_pro: 'plan.athlete_pro',
   professional: 'plan.professional',
   enterprise: 'plan.enterprise',
 };
@@ -33,27 +32,6 @@ function ownKey(table: Readonly<Record<string, string>>, value: string): string 
   return Object.prototype.hasOwnProperty.call(table, value) ? table[value] : null;
 }
 
-/**
- * The rows of a plan's comparison card whose value is a cap, each as the
- * corpus key naming it and the plan field holding it. Both plan pages print
- * these in this order.
- */
-export const PLAN_LIMIT_ROWS: ReadonlyArray<{
-  labelKey: string;
-  field: keyof Pick<PlanView, 'daily_messages' | 'daily_tokens' | 'max_active_agents' | 'daily_tool_calls'>;
-}> = [
-  { labelKey: 'plan.limits.messagesPerDay', field: 'daily_messages' },
-  { labelKey: 'plan.limits.tokensPerDay', field: 'daily_tokens' },
-  { labelKey: 'plan.limits.agents', field: 'max_active_agents' },
-  { labelKey: 'plan.limits.toolCallsPerDay', field: 'daily_tool_calls' },
-];
-
-/** The corpus key writing a plan's monthly price, `{{amount}}/mo` in English. */
-export const PLAN_PER_MONTH_KEY = 'plan.limits.perMonth';
-
-/** The corpus key a plan row reads when the plan sets no cap on it. */
-export const PLAN_UNLIMITED_KEY = 'shell.billingUnlimited';
-
 /** The corpus key a plan sold by quote reads in place of a price. */
 export const PLAN_CUSTOM_PRICE_KEY = 'shell.billingIncludedCustom';
 
@@ -68,6 +46,7 @@ export const QUOTA_COUNTER_LABEL_KEY: Readonly<Record<string, string>> = {
   daily_tool_calls: 'usage.counter.dailyToolCalls',
   daily_conversations: 'usage.counter.dailyConversations',
   active_coaches: 'usage.counter.activeCoaches',
+  monthly_replies: 'usage.counter.monthlyReplies',
 };
 
 /**
