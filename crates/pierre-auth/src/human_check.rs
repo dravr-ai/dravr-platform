@@ -28,6 +28,8 @@ use serde::Deserialize;
 use serde_json::json;
 use tracing::{error, info, warn};
 
+use crate::config::configured_credential;
+
 /// Cloudflare's siteverify endpoint.
 const SITEVERIFY_URL: &str = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
@@ -103,25 +105,33 @@ impl TurnstileCheck {
     }
 
     /// The check `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` configure,
-    /// or `None` when either is unset or empty, so sign-up runs unchecked.
-    /// Says which at startup, since a deployment missing one key would
-    /// otherwise look exactly like one that never asked for the check.
+    /// or `None` when either is unset, empty or still the infrastructure's
+    /// placeholder, so sign-up runs unchecked. Says which at startup, since a
+    /// deployment missing one key would otherwise look exactly like one that
+    /// never asked for the check.
     #[must_use]
     pub fn from_env() -> Option<Self> {
-        let read = |name: &str| env::var(name).ok().filter(|v| !v.trim().is_empty());
-        match (read("TURNSTILE_SITE_KEY"), read("TURNSTILE_SECRET_KEY")) {
+        Self::from_keys(
+            configured_credential(env::var("TURNSTILE_SITE_KEY").ok()),
+            configured_credential(env::var("TURNSTILE_SECRET_KEY").ok()),
+        )
+    }
+
+    /// The check two configured keys make: both, or none at all.
+    fn from_keys(site: Option<String>, secret: Option<String>) -> Option<Self> {
+        match (site, secret) {
             (Some(site), Some(secret)) => {
                 info!("Sign-up bot check on: Cloudflare Turnstile");
-                Some(Self::new(site.trim(), secret.trim()))
+                Some(Self::new(&site, &secret))
             }
             (None, None) => {
-                info!("Sign-up bot check off: TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY unset");
+                info!("Sign-up bot check off: TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY unset or placeholders");
                 None
             }
             (site, _) => {
                 warn!(
                     site_key_set = site.is_some(),
-                    "Sign-up bot check off: only one of TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY is set"
+                    "Sign-up bot check off: only one of TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY is configured"
                 );
                 None
             }
@@ -199,6 +209,60 @@ mod tests {
     use tokio::sync::Mutex;
 
     use super::*;
+
+    /// What the infrastructure stores in a secret until its real value is added.
+    const PLACEHOLDER: &str = "PLACEHOLDER_FILL_MANUALLY";
+
+    fn keys(site: Option<&str>, secret: Option<&str>) -> Option<TurnstileCheck> {
+        TurnstileCheck::from_keys(
+            configured_credential(site.map(str::to_owned)),
+            configured_credential(secret.map(str::to_owned)),
+        )
+    }
+
+    #[test]
+    fn both_keys_turn_the_check_on_trimmed() {
+        let check = keys(Some(" 0x4AAA-site "), Some("0x4AAA-secret\n"));
+        assert_eq!(
+            check.as_ref().map(TurnstileCheck::site_key),
+            Some("0x4AAA-site"),
+            "bug: two real keys must turn the check on, with the site key trimmed"
+        );
+    }
+
+    #[test]
+    fn placeholder_keys_leave_the_check_off() {
+        // A fresh deployment holds the placeholder in both secrets: turning
+        // the check on with it would refuse every sign-up.
+        assert!(
+            keys(Some(PLACEHOLDER), Some(PLACEHOLDER)).is_none(),
+            "bug: two placeholder keys turned the check on"
+        );
+        assert!(
+            keys(Some("0x4AAA-site"), Some(PLACEHOLDER)).is_none(),
+            "bug: a placeholder secret key turned the check on"
+        );
+        assert!(
+            keys(Some(PLACEHOLDER), Some("0x4AAA-secret")).is_none(),
+            "bug: a placeholder site key turned the check on"
+        );
+    }
+
+    #[test]
+    fn a_missing_or_blank_key_leaves_the_check_off() {
+        assert!(
+            keys(None, None).is_none(),
+            "bug: no keys turned the check on"
+        );
+        assert!(
+            keys(Some("0x4AAA-site"), None).is_none(),
+            "bug: a missing secret key turned the check on"
+        );
+        assert!(
+            keys(Some("  "), Some("0x4AAA-secret")).is_none(),
+            "bug: a blank site key turned the check on"
+        );
+    }
 
     /// Cloudflare's published always-pass site key, as a configured widget would carry.
     const TEST_SITE_KEY: &str = "1x00000000000000000000AA";
