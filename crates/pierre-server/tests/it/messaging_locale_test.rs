@@ -292,11 +292,21 @@ async fn status_handler_renders_french_by_default() {
         "expected FR header, got: {}",
         response.text
     );
+    // The line is read from the catalogue: this test checks that French reaches
+    // the handler, and the copy's wording is contremaitre's to change. It has to
+    // differ from the English line, or a reply that fell back to English would
+    // still carry it.
+    let reg = MessagingStringsRegistry::new();
+    let no_providers = reg.render(KEY_STATUS_PROVIDERS_NONE, "fr", &[]);
+    assert_ne!(
+        no_providers,
+        reg.render(KEY_STATUS_PROVIDERS_NONE, "en", &[]),
+        "bug: the catalogue gives FR and EN the same no-provider line, so this test \
+         cannot tell French from English"
+    );
     assert!(
-        response
-            .text
-            .contains("Applications connectées : aucune pour le moment"),
-        "bug: the FR status reply does not say no app is connected, got: {}",
+        response.text.contains(&no_providers),
+        "bug: the FR status reply does not carry the FR no-provider line {no_providers:?}, got: {}",
         response.text
     );
     assert!(response.text.contains("Canal : telegram"));
@@ -331,9 +341,17 @@ async fn status_handler_switches_to_english_when_locale_set() {
         "expected EN header, got: {}",
         response.text
     );
+    let reg = MessagingStringsRegistry::new();
+    let no_providers = reg.render(KEY_STATUS_PROVIDERS_NONE, "en", &[]);
+    assert_ne!(
+        no_providers,
+        reg.render(KEY_STATUS_PROVIDERS_NONE, DEFAULT_LOCALE, &[]),
+        "bug: the catalogue gives EN the default locale's no-provider line, so this test \
+         cannot tell English from a locale that never reached the handler"
+    );
     assert!(
-        response.text.contains("Connected apps: none yet"),
-        "bug: the EN status reply does not say no app is connected, got: {}",
+        response.text.contains(&no_providers),
+        "bug: the EN status reply does not carry the EN no-provider line {no_providers:?}, got: {}",
         response.text
     );
     assert!(response.text.contains("Channel: telegram"));
