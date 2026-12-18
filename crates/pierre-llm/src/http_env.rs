@@ -36,6 +36,7 @@ use pierre_core::http_client::llm_inner_client;
 use std::env;
 use tracing::{debug, info};
 
+use crate::account_ledger::account_is_out;
 use crate::config::{ChainEntry, HttpProvider, LlmModelConfig, LlmProviderType};
 use crate::embacle_provider::EmbacleProvider;
 use crate::errors::AppError;
@@ -164,22 +165,49 @@ fn anthropic_provider(config: AnthropicConfig) -> Box<dyn EmbacleLlmProvider> {
 const CATALOGUE_PROBE: &str = "Hi";
 
 /// The input tokens `tools` cost on `model`, counted by Anthropic on the
-/// tier's first account (carnet#1196).
+/// first pooled account that is not out (carnet#1196, carnet#2171).
 ///
 /// One short request is counted with the tools and again without them; the
 /// difference is the catalogue plus the tool-use preamble Anthropic adds
 /// whenever tools are present (286 tokens on the 5.5 models). Counting is free
 /// and rate-limited apart from Messages.
 ///
+/// `None` when every account says it is out: there is nothing to count on
+/// until one is refilled.
+///
 /// # Errors
 ///
 /// Returns `AppError` when `ANTHROPIC_API_KEY` is unset or invalid, or when
-/// the API refuses either count.
+/// an account refuses for any reason other than being out.
 pub async fn anthropic_tool_tokens(
     model: &str,
     tools: &[FunctionDeclaration],
-) -> Result<u32, AppError> {
-    count_tool_tokens(AnthropicConfig::from_env()?, model, tools).await
+) -> Result<Option<u32>, AppError> {
+    count_on_first_open_account(AnthropicConfig::pool_from_env()?, model, tools).await
+}
+
+/// The count on the first of `accounts` that is not out, in pool order.
+///
+/// The count runs before the account ledger is read at boot, so an empty
+/// account is learned here from its own free refusal, and the next account
+/// counts instead.
+async fn count_on_first_open_account(
+    accounts: Vec<AnthropicConfig>,
+    model: &str,
+    tools: &[FunctionDeclaration],
+) -> Result<Option<u32>, AppError> {
+    let numbered = (1_usize..).zip(accounts);
+    for (account, config) in numbered {
+        match count_tool_tokens(config, model, tools).await {
+            Ok(tokens) => return Ok(Some(tokens)),
+            Err(error) if account_is_out(&error) => debug!(
+                account,
+                "Anthropic account is out; the tool catalogue is not counted on it"
+            ),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(None)
 }
 
 /// The with-and-without count behind [`anthropic_tool_tokens`], on `config`.
@@ -416,7 +444,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
 
-    use super::{count_tool_tokens, with_platform_prefix_ttl};
+    use super::{count_on_first_open_account, count_tool_tokens, with_platform_prefix_ttl};
 
     /// What the endpoint counts for a request that carries a `tools` block
     const WITH_TOOLS: u32 = 1_830;
@@ -453,11 +481,20 @@ mod tests {
         String::from_utf8_lossy(&raw).into_owned()
     }
 
-    /// Serve `POST /v1/messages/count_tokens` on a loopback port and record
-    /// every request. With `refuse` each one is answered 401, as Anthropic
-    /// answers a revoked key; otherwise the count is [`WITH_TOOLS`] when the
-    /// body carries tools, else [`WITHOUT_TOOLS`].
-    async fn count_tokens_endpoint(refuse: bool) -> (String, Arc<Mutex<Vec<String>>>) {
+    /// How the loopback endpoint answers every count.
+    #[derive(Clone, Copy)]
+    enum Answer {
+        /// [`WITH_TOOLS`] when the body carries tools, else [`WITHOUT_TOOLS`]
+        Count,
+        /// 401, as Anthropic answers a revoked key
+        RevokedKey,
+        /// 400, as Anthropic answers an account whose credit is spent
+        CreditSpent,
+    }
+
+    /// Serve `POST /v1/messages/count_tokens` on a loopback port, answer every
+    /// request as `answer` says, and record each one.
+    async fn count_tokens_endpoint(answer: Answer) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind loopback");
@@ -467,18 +504,23 @@ mod tests {
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let request = read_request(&mut stream).await;
-                let (status, body) = if refuse {
-                    (
+                let (status, body) = match answer {
+                    Answer::RevokedKey => (
                         "401 Unauthorized",
                         r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#.to_owned(),
-                    )
-                } else {
-                    let tokens = if request.contains(r#""tools":"#) {
-                        WITH_TOOLS
-                    } else {
-                        WITHOUT_TOOLS
-                    };
-                    ("200 OK", format!(r#"{{"input_tokens":{tokens}}}"#))
+                    ),
+                    Answer::CreditSpent => (
+                        "400 Bad Request",
+                        r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}"#.to_owned(),
+                    ),
+                    Answer::Count => {
+                        let tokens = if request.contains(r#""tools":"#) {
+                            WITH_TOOLS
+                        } else {
+                            WITHOUT_TOOLS
+                        };
+                        ("200 OK", format!(r#"{{"input_tokens":{tokens}}}"#))
+                    }
                 };
                 recorded.lock().expect("record the request").push(request);
                 let response = format!(
@@ -509,7 +551,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_count_is_what_the_tools_add_on_the_model_asked_for() {
-        let (base_url, seen) = count_tokens_endpoint(false).await;
+        let (base_url, seen) = count_tokens_endpoint(Answer::Count).await;
         // embacle's default model is Haiku, so a request naming Opus proves
         // the argument reached both counts.
         let config = AnthropicConfig::new("sk-ant-test-key").with_base_url(base_url);
@@ -554,7 +596,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_count_is_an_error_never_a_zero() {
-        let (base_url, seen) = count_tokens_endpoint(true).await;
+        let (base_url, seen) = count_tokens_endpoint(Answer::RevokedKey).await;
         let config = AnthropicConfig::new("sk-ant-test-key").with_base_url(base_url);
 
         let result = count_tool_tokens(config, "claude-opus-5-5", &catalogue()).await;
@@ -566,6 +608,79 @@ mod tests {
         assert!(
             !seen.lock().expect("read the requests").is_empty(),
             "the refusal must come from the endpoint, not from building the request"
+        );
+    }
+
+    /// An account on a loopback endpoint that answers as `answer` says.
+    async fn account(answer: Answer) -> (AnthropicConfig, Arc<Mutex<Vec<String>>>) {
+        let (base_url, seen) = count_tokens_endpoint(answer).await;
+        (
+            AnthropicConfig::new("sk-ant-test-key").with_base_url(base_url),
+            seen,
+        )
+    }
+
+    #[tokio::test]
+    async fn an_account_that_is_out_hands_the_count_to_the_next() {
+        let (spent, spent_seen) = account(Answer::CreditSpent).await;
+        let (open, open_seen) = account(Answer::Count).await;
+
+        let tokens =
+            count_on_first_open_account(vec![spent, open], "claude-opus-5-5", &catalogue())
+                .await
+                .expect("the second account counts");
+
+        assert_eq!(
+            tokens,
+            Some(WITH_TOOLS - WITHOUT_TOOLS),
+            "bug: the count must come from the account that is not out"
+        );
+        assert!(
+            !spent_seen.lock().expect("read the requests").is_empty(),
+            "the first account is asked first, in pool order"
+        );
+        assert_eq!(
+            open_seen.lock().expect("read the requests").len(),
+            2,
+            "the next account takes the whole count"
+        );
+    }
+
+    #[tokio::test]
+    async fn every_account_out_is_no_count_never_an_error() {
+        let (first, _) = account(Answer::CreditSpent).await;
+        let (second, second_seen) = account(Answer::CreditSpent).await;
+
+        let tokens =
+            count_on_first_open_account(vec![first, second], "claude-opus-5-5", &catalogue())
+                .await
+                .expect("accounts that are out are not a failure");
+
+        assert_eq!(
+            tokens, None,
+            "bug: with every account out there is no count"
+        );
+        assert!(
+            !second_seen.lock().expect("read the requests").is_empty(),
+            "every account is asked before giving up"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refusal_that_is_not_an_empty_account_stops_the_count() {
+        let (revoked, _) = account(Answer::RevokedKey).await;
+        let (open, open_seen) = account(Answer::Count).await;
+
+        let result =
+            count_on_first_open_account(vec![revoked, open], "claude-opus-5-5", &catalogue()).await;
+
+        assert!(
+            result.is_err(),
+            "bug: a revoked key is a fault to report, not an account to step over: {result:?}"
+        );
+        assert!(
+            open_seen.lock().expect("read the requests").is_empty(),
+            "the next account is never asked after a fault"
         );
     }
 

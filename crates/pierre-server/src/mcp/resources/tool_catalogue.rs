@@ -76,8 +76,9 @@ impl ServerContext {
     /// `count_tokens` is free and rate-limited apart from Messages. It counts
     /// the same compiled-in set `tool_catalogue_size` sized, so `bytes_per_token`
     /// converts any turn's `tools_bytes` on that model. A chain without the
-    /// Anthropic API counts nothing, and a refused count is a warning, never a
-    /// failed boot.
+    /// Anthropic API counts nothing; an account that is out hands the count to
+    /// the next pooled one (carnet#2171), and every account out is an info
+    /// line. Any other refusal is a warning, never a failed boot.
     fn spawn_tool_catalogue_token_count(
         models: Vec<String>,
         tools: Vec<FunctionDeclaration>,
@@ -91,7 +92,7 @@ impl ServerContext {
         let count = tokio::spawn(async move {
             for model in models {
                 match http_env::anthropic_tool_tokens(&model, &tools).await {
-                    Ok(tokens) => {
+                    Ok(Some(tokens)) => {
                         // Byte and token counts sit far below 2^52.
                         #[allow(clippy::cast_precision_loss)]
                         let bytes_per_token = bytes as f64 / f64::from(tokens.max(1));
@@ -104,6 +105,10 @@ impl ServerContext {
                             "Chat tool catalogue counted by Anthropic"
                         );
                     }
+                    Ok(None) => info!(
+                        model = %model,
+                        "Chat tool catalogue not counted: every Anthropic account is out"
+                    ),
                     Err(error) => warn!(
                         model = %model,
                         error = %error,
