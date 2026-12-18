@@ -485,7 +485,7 @@ test.describe('Agent Store Pagination', () => {
     // enough on its own to keep the sentinel below the fold: a page that fits
     // the viewport is paged in the moment it renders, and the scroll this
     // test exercises never happens.
-    const fillerCoaches = Array.from({ length: 16 }, (slot, index) => ({
+    const fillerCoaches = Array.from({ length: 16 }, (_, index) => ({
       ...mockStoreCoaches[1],
       id: `store-coach-filler-${index}`,
       title: `Catalogue Coach ${index + 1}`,

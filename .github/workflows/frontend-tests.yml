@@ -205,7 +205,9 @@ jobs:
         working-directory: frontend
         # `tsc -b`, not `tsc --noEmit`: the root tsconfig lists no files and
         # only references the app and node projects, so a bare `--noEmit`
-        # checks nothing and passes over any type error.
+        # checks nothing and passes over any type error. type-check also
+        # builds tsconfig.e2e.json (the Playwright specs), which `build`
+        # leaves out so that a spec never blocks the deploy image.
         run: bun run type-check
 
       - name: Run tests

@@ -382,7 +382,7 @@ export async function mockOwnPlan(page: Page, scenario: OwnPlanScenario = {}): P
   });
 
   const pendingEntries = (): PendingSendEntry[] =>
-    [...changedDates].sort().flatMap((date) => {
+    [...changedDates].sort().flatMap((date): PendingSendEntry[] => {
       const entries = numbered(date, live.get(date) ?? []);
       const anyAdded = entries.some((entry) => entry.added === true);
       const edited = editedOnProvider.has(date);

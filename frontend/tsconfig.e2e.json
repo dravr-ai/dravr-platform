@@ -1,0 +1,35 @@
+{
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.e2e.tsbuildinfo",
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "types": ["node"],
+    "skipLibCheck": true,
+
+    /* Bundler mode */
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+
+    /* Path mapping for workspace packages, as the app resolves them */
+    "baseUrl": ".",
+    "paths": {
+      "@pierre/shared-types": ["../packages/shared-types/src"],
+      "@pierre/shared-types/*": ["../packages/shared-types/src/*"],
+      "@pierre/shared-constants": ["../packages/shared-constants/src"],
+      "@pierre/shared-constants/*": ["../packages/shared-constants/src/*"]
+    },
+
+    /* Linting, as strict as the app's */
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "erasableSyntaxOnly": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedSideEffectImports": true
+  },
+  "include": ["e2e", "e2e-real", "e2e-prod", "integration", "playwright.config.ts", "playwright.prod.config.ts", "playwright.real.config.ts"]
+}

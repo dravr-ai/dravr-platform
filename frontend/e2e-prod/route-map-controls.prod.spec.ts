@@ -73,7 +73,7 @@ async function openToday(page: Page) {
 async function openHomeMap(page: Page, name = 'Map of the recorded route: Morning Trail Run') {
   await setupDashboardMocks(page, { role: 'user', email: 'alice@acme.com', displayName: 'Alice Test' });
   await mockHome(page);
-  await loginToDashboard(page, { email: 'alice@acme.com', password: 'password123' });
+  await loginToDashboard(page);
   await expect(page.getByTestId('home-page')).toBeVisible();
   // Below 1024 Today is folded into its line above the conversation.
   if ((page.viewportSize()?.width ?? Number.POSITIVE_INFINITY) < 1024) await openToday(page);
@@ -272,7 +272,7 @@ for (const { language, name, labels, fullScreen, exitFullScreen } of [
 async function openChatRoute(page: Page) {
   await setupDashboardMocks(page, { role: 'user', email: 'alice@acme.com', displayName: 'Alice Test' });
   await mockChatRoute(page);
-  await loginToDashboard(page, { email: 'alice@acme.com', password: 'password123' });
+  await loginToDashboard(page);
   await openPersonalConversation(page, CHAT_ROUTE_TITLE);
   await expect(page.getByText(CHAT_ROUTE_QUESTION)).toBeVisible({ timeout: 10_000 });
   const turn = page.locator('[data-testid="message-row"][data-role="assistant"]');

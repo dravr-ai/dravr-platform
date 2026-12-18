@@ -440,11 +440,12 @@ test.describe("Tool Availability - Tool Toggle Actions", () => {
     await setupToolAvailabilityMocks(page);
 
     let overrideCalled = false;
-    let requestBody = null;
+    let requestBody: { tool_name: string; is_enabled: boolean; reason: string } | undefined;
     await page.route("**/api/admin/tools/tenant/*/override", async (route) => {
       if (route.request().method() === "POST") {
         overrideCalled = true;
-        requestBody = route.request().postDataJSON();
+        const body = route.request().postDataJSON() as NonNullable<typeof requestBody>;
+        requestBody = body;
         await route.fulfill({
           status: 200,
           contentType: "application/json",
@@ -452,11 +453,11 @@ test.describe("Tool Availability - Tool Toggle Actions", () => {
             success: true,
             message: "Tool override set successfully",
             data: {
-              tool_name: requestBody.tool_name,
+              tool_name: body.tool_name,
               tenant_id: "user-123",
-              is_enabled: requestBody.is_enabled,
+              is_enabled: body.is_enabled,
               created_by: "admin-123",
-              reason: requestBody.reason,
+              reason: body.reason,
               created_at: new Date().toISOString(),
             },
           }),
@@ -481,8 +482,7 @@ test.describe("Tool Availability - Tool Toggle Actions", () => {
 
     await page.waitForTimeout(500);
     expect(overrideCalled).toBe(true);
-    expect(requestBody.is_enabled).toBe(false);
-    expect(requestBody.reason).toBe("Test disable reason");
+    expect(requestBody).toMatchObject({ is_enabled: false, reason: "Test disable reason" });
   });
 
   test("globally disabled tools cannot be toggled", async ({ page }) => {

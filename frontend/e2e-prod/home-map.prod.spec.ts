@@ -23,7 +23,7 @@ for (const scheme of ['light', 'dark'] as const) {
 
     await setupDashboardMocks(page, { role: 'user', email: 'alice@acme.com', displayName: 'Alice Test' });
     await mockHome(page);
-    await loginToDashboard(page, { email: 'alice@acme.com', password: 'password123' });
+    await loginToDashboard(page);
     await expect(page.getByTestId('home-page')).toBeVisible();
 
     const latest = page.getByTestId('home-activity-latest');
