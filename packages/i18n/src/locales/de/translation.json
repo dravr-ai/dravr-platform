@@ -7019,7 +7019,7 @@
       "body": "Dein Tarif wird aktiv, sobald die Zahlung durch ist. Das dauert meist nur ein paar Sekunden.",
       "active": "Dein Tarif {{plan}} ist aktiv.",
       "continue": "Weiter",
-      "slow": "Das dauert länger als üblich. Wenn dein Tarif in ein paar Minuten nicht aktiv ist, schreib an {{email}}."
+      "slow": "Das dauert länger als üblich. Du kannst weitermachen: Dein Tarif wird aktiv, sobald die Zahlung bestätigt ist."
     },
     "extras": {
       "title": "Zusätzliche Antworten",
@@ -7035,6 +7035,7 @@
       "saveFailed": "Deine Einstellungen für zusätzliche Antworten konnten nicht gespeichert werden.",
       "loadFailed": "Deine Einstellungen für zusätzliche Antworten konnten nicht geladen werden.",
       "usage": "{{used, number}} von {{cap, number}} genutzt. Die Zählung beginnt am {{date}} neu.",
+      "usageNoCap": "{{used, number}} zusätzliche Antworten genutzt. Die Zählung beginnt am {{date}} neu.",
       "automatic": "Dein Tarif enthält zusätzliche Antworten. Du kannst eine monatliche Obergrenze festlegen.",
       "noCap": "Keine Obergrenze",
       "state": {

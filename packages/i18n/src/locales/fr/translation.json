@@ -7019,7 +7019,7 @@
       "body": "Ton forfait s’active dès que le paiement est accepté. Cela prend généralement quelques secondes.",
       "active": "Ton forfait {{plan}} est actif.",
       "continue": "Continuer",
-      "slow": "Cela prend plus de temps que d’habitude. Si ton forfait n’est pas actif d’ici quelques minutes, écris à {{email}}."
+      "slow": "Cela prend plus de temps que d’habitude. Tu peux continuer : ton forfait s’active dès que le paiement est confirmé."
     },
     "extras": {
       "title": "Réponses supplémentaires",
@@ -7035,6 +7035,7 @@
       "saveFailed": "Tes réglages de réponses supplémentaires n’ont pas pu être enregistrés.",
       "loadFailed": "Tes réglages de réponses supplémentaires n’ont pas pu être chargés.",
       "usage": "{{used, number}} sur {{cap, number}} utilisées. Le compte recommence le {{date}}.",
+      "usageNoCap": "{{used, number}} réponses supplémentaires utilisées. Le compte recommence le {{date}}.",
       "automatic": "Ton forfait inclut les réponses supplémentaires. Tu peux fixer un plafond mensuel.",
       "noCap": "Aucun plafond",
       "state": {

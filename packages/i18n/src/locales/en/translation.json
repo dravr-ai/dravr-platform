@@ -7019,7 +7019,7 @@
       "body": "Your plan turns on as soon as the payment goes through. This usually takes a few seconds.",
       "active": "Your {{plan}} plan is active.",
       "continue": "Continue",
-      "slow": "This is taking longer than usual. If your plan is not active in a few minutes, write to {{email}}."
+      "slow": "This is taking longer than usual. You can go on: your plan turns on as soon as the payment is confirmed."
     },
     "extras": {
       "title": "Extra replies",
@@ -7035,6 +7035,7 @@
       "saveFailed": "Your extra-reply settings could not be saved.",
       "loadFailed": "Your extra-reply settings could not be loaded.",
       "usage": "{{used, number}} of {{cap, number}} used. The count starts again on {{date}}.",
+      "usageNoCap": "{{used, number}} extra replies used. The count starts again on {{date}}.",
       "automatic": "Your plan includes extra replies. You can set a monthly cap.",
       "noCap": "No cap",
       "state": {

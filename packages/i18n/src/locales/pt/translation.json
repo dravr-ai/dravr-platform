@@ -7019,7 +7019,7 @@
       "body": "Seu plano é ativado assim que o pagamento é aprovado. Isso costuma levar alguns segundos.",
       "active": "Seu plano {{plan}} está ativo.",
       "continue": "Continuar",
-      "slow": "Está demorando mais que o normal. Se seu plano não estiver ativo em alguns minutos, escreva para {{email}}."
+      "slow": "Está demorando mais que o normal. Você pode continuar: seu plano é ativado assim que o pagamento for confirmado."
     },
     "extras": {
       "title": "Respostas extras",
@@ -7035,6 +7035,7 @@
       "saveFailed": "Não foi possível salvar suas configurações de respostas extras.",
       "loadFailed": "Não foi possível carregar suas configurações de respostas extras.",
       "usage": "{{used, number}} de {{cap, number}} usadas. A contagem recomeça em {{date}}.",
+      "usageNoCap": "{{used, number}} respostas extras usadas. A contagem recomeça em {{date}}.",
       "automatic": "Seu plano inclui respostas extras. Você pode definir um limite mensal.",
       "noCap": "Sem limite",
       "state": {
