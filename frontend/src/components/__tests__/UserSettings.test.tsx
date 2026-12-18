@@ -467,7 +467,7 @@ describe('UserSettings Component', () => {
         renderUserSettings();
       });
 
-      const displayNameInput = screen.getByLabelText('Display Name');
+      const displayNameInput = screen.getByLabelText('Display name');
       expect(displayNameInput).toBeInTheDocument();
       expect(displayNameInput).toHaveValue('Test User');
     });
@@ -486,7 +486,7 @@ describe('UserSettings Component', () => {
       await waitFor(() => {
         expect(screen.getByText('Version')).toBeInTheDocument();
         expect(screen.getByText('1.0.0')).toBeInTheDocument();
-        expect(screen.getByText('Help Center')).toBeInTheDocument();
+        expect(screen.getByText('Help center')).toBeInTheDocument();
         // "Terms & Privacy" sat one row from the "Privacy & Data" pane and
         // went somewhere else entirely. The document says it is a document.
         expect(screen.getByText('Legal documents')).toBeInTheDocument();
@@ -1167,7 +1167,7 @@ describe('UserSettings Component', () => {
       await user.click(screen.getByText('Account'));
 
       await waitFor(() => {
-        expect(screen.getByRole('button', { name: 'Sign Out' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
       });
     });
   });

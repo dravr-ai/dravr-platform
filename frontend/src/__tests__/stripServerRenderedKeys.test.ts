@@ -13,6 +13,7 @@ import {
   isKept,
   keysToStrip,
   loadStripSet,
+  nativeOnlyKeys,
   parseKeyList,
   stripKeys,
 } from '../../scripts/strip-server-rendered-keys';
@@ -114,6 +115,18 @@ describe('the keep-list', () => {
   });
 });
 
+describe('the native-only families', () => {
+  it('names each key under a family that every catalogue carries', () => {
+    const en = { companion: { today: { tabToday: 'Today' }, sources: { reconnect: 'Reconnect' } }, app: { title: 'Dravr' } };
+    const fr = { companion: { today: { tabToday: "Aujourd'hui" } }, app: { title: 'Dravr' } };
+    expect(nativeOnlyKeys(['companion.*'], [en, fr])).toEqual(['companion.today.tabToday']);
+  });
+
+  it('matches a family by whole segments only', () => {
+    expect(nativeOnlyKeys(['companion.*'], [{ companionship: { a: 'A' } }])).toEqual([]);
+  });
+});
+
 describe('the catalogues this runner bundles', () => {
   const strip = loadStripSet();
   // Read from disk on purpose: a parity check between two artefacts. The
@@ -128,6 +141,11 @@ describe('the catalogues this runner bundles', () => {
     expect(strip.size, 'bug: the strip set is too small to be the server-rendered list').toBeGreaterThan(500);
     expect(strip.has('hosted.common.signInExpired'), 'bug: a key the sign-in modal renders is being stripped').toBe(false);
     expect(strip.has('messaging.evidence.outside'), 'bug: a key under a kept family is being stripped').toBe(false);
+  });
+
+  it('strips the native-only families, bar the key web chat renders', () => {
+    expect(strip.has('companion.today.tabToday'), 'bug: an iPhone-only string still ships in the web bundle').toBe(true);
+    expect(strip.has('companion.sources.reconnect'), 'bug: the reconnect link web chat shows is being stripped').toBe(false);
   });
 
   it.each(SUPPORTED_LANGUAGES)('holds no stripped key in %s, and every kept one', (language) => {

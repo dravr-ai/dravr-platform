@@ -95,3 +95,7 @@ oauth.stepUp.stream.*
 # names each field the agent wrote (packages/ui-logic/src/agentProposalsHook.ts),
 # with the same words the consent screen's agent-write section shows.
 healthFields.*
+
+# A native-only family's key the web renders too (native-only-keys.txt).
+# The reconnect link a source card shows in web chat (MessageItem).
+companion.sources.reconnect

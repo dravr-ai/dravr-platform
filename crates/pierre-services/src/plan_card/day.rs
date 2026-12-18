@@ -512,7 +512,7 @@ mod tests {
         );
         assert_eq!(
             uncited.evidence.and_then(|chip| chip.note).as_deref(),
-            Some("Its trials ran in another sport; it reaches this one through the transposition rules."),
+            Some("Its trials were run in another sport; Dravr adapts it to this one using fixed rules."),
             "bug: a transposed chip with no citation opens on where its trial ran, never on 'no trial covers this'"
         );
 

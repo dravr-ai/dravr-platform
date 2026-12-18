@@ -404,7 +404,7 @@ mod tests {
         let strings = MessagingStringsRegistry::new();
         assert_eq!(
             evidence_note(&strings, "en", &badge(EvidenceStatus::Transposed, false, false)).as_deref(),
-            Some("Its trials ran in another sport; it reaches this one through the transposition rules."),
+            Some("Its trials were run in another sport; Dravr adapts it to this one using fixed rules."),
             "bug: a transposed session's sheet says its trial ran elsewhere, never that none exists"
         );
         assert_eq!(

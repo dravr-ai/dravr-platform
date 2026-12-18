@@ -292,7 +292,13 @@ async fn status_handler_renders_french_by_default() {
         "expected FR header, got: {}",
         response.text
     );
-    assert!(response.text.contains("Fournisseurs : aucun connecté"));
+    assert!(
+        response
+            .text
+            .contains("Applications connectées : aucune pour le moment"),
+        "bug: the FR status reply does not say no app is connected, got: {}",
+        response.text
+    );
     assert!(response.text.contains("Canal : telegram"));
 }
 
@@ -325,7 +331,11 @@ async fn status_handler_switches_to_english_when_locale_set() {
         "expected EN header, got: {}",
         response.text
     );
-    assert!(response.text.contains("Providers: none connected"));
+    assert!(
+        response.text.contains("Connected apps: none yet"),
+        "bug: the EN status reply does not say no app is connected, got: {}",
+        response.text
+    );
     assert!(response.text.contains("Channel: telegram"));
 }
 

@@ -35,12 +35,18 @@ counts as much as one inside `t()`. What counts as a reference:
 Comment lines are dropped first (a line starting with //, * or /*), so prose
 naming a key is not a reference. Tests and mocks are not client code.
 
-Usage: server_rendered_key_refs.py --list FILE --keep FILE DIR...
+The web build strips the native-only families too
+(frontend/scripts/native-only-keys.txt: catalogue families only the iOS app
+renders). With --native and --locales, every key under such a family that
+every locale's catalogue carries joins the listed keys, under the same rules.
+
+Usage: server_rendered_key_refs.py --list FILE --keep FILE [--native FILE --locales DIR] DIR...
 Prints one line per finding and exits 1; prints REFERENCES AGREE and exits 0
 when the keep-list matches what the code references.
 """
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -72,6 +78,28 @@ def read_entries(path):
     """The non-comment, non-blank lines of a list file, in order."""
     with open(path, encoding="utf8") as handle:
         return [line.strip() for line in handle if line.strip() and not line.lstrip().startswith("#")]
+
+
+def leaf_keys(tree, prefix=""):
+    """Every leaf of a catalogue tree, as a dotted key."""
+    for name, value in tree.items():
+        dotted = f"{prefix}.{name}" if prefix else name
+        if isinstance(value, dict):
+            yield from leaf_keys(value, dotted)
+        else:
+            yield dotted
+
+
+def native_only_keys(families, locales_dir):
+    """{family: [keys]}: the keys under each `family.*` that every locale's catalogue carries."""
+    catalogues = []
+    for locale in sorted(os.listdir(locales_dir)):
+        path = os.path.join(locales_dir, locale, "translation.json")
+        if os.path.isfile(path):
+            with open(path, encoding="utf8") as handle:
+                catalogues.append(set(leaf_keys(json.load(handle))))
+    common = set.intersection(*catalogues) if catalogues else set()
+    return {family: sorted(key for key in common if key.startswith(family[:-1])) for family in families}
 
 
 def source_files(roots):
@@ -178,8 +206,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--list", required=True, dest="list_file")
     parser.add_argument("--keep", required=True, dest="keep_file")
+    parser.add_argument("--native", dest="native_file")
+    parser.add_argument("--locales", dest="locales_dir")
     parser.add_argument("roots", nargs="+")
     args = parser.parse_args()
+    if bool(args.native_file) != bool(args.locales_dir):
+        parser.error("--native and --locales go together: the families expand against the catalogues")
     # A root that is not there was not scanned: os.walk yields nothing for it.
     absent = [root for root in args.roots if not os.path.isdir(root)]
     if absent:
@@ -188,6 +220,18 @@ def main():
         return 1
 
     listed = set(read_entries(args.list_file))
+    native_findings = []
+    if args.native_file:
+        entries = read_entries(args.native_file)
+        # A bare key is reported and expands to nothing: the file names families.
+        native_findings += [
+            f"NATIVE-ONLY {entry} is not a family: write it as prefix.*" for entry in entries if not entry.endswith(".*")
+        ]
+        native = native_only_keys([entry for entry in entries if entry.endswith(".*")], args.locales_dir)
+        for family, keys in sorted(native.items()):
+            if not keys:
+                native_findings.append(f"NATIVE-ONLY {family} covers no key every catalogue carries: drop the entry")
+            listed.update(keys)
     keep = read_entries(args.keep_file)
     references, scanned = scan(args.roots, listed)
 
@@ -197,7 +241,7 @@ def main():
     def kept(key):
         return key in exact or any(key.startswith(family) for family in families)
 
-    findings = []
+    findings = list(native_findings)
     for key in sorted(references):
         if kept(key):
             continue

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 dravr.ai
+#
+# Catalogue families only the native iOS app renders. dravr-contremaitre ships
+# one catalogue to every client, so the iPhone's copy lands in the web's too,
+# and French is compiled into the entry bundle: 44 companion strings in one
+# bump took the entry past its budget (carnet#2170). The web build strips
+# every key under a family listed here from the catalogues it bundles
+# (scripts/strip-server-rendered-keys.ts), bar the keys
+# server-rendered-keys.keep.txt names, which the web renders too.
+#
+# One `family.*` per line. scripts/ci/check-server-rendered-keys.sh fails when
+# client code names a key this strips and the keep-list does not, so a key the
+# web renders goes on server-rendered-keys.keep.txt.
+companion.*
+humanCoach.sharingScreen.*

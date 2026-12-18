@@ -35,7 +35,8 @@ LIST
 }
 
 run_check() {
-    ( cd "$WORK/probe" && SERVER_RENDERED_KEYS="listed.txt" SERVER_RENDERED_KEEP="keep.txt" "$CHECK" src 2>&1 )
+    ( cd "$WORK/probe" && SERVER_RENDERED_KEYS="listed.txt" SERVER_RENDERED_KEEP="keep.txt" \
+        NATIVE_ONLY_KEYS="${PROBE_NATIVE-}" I18N_LOCALES_DIR="locales" "$CHECK" src 2>&1 )
 }
 
 # expect_fail <what> <needle>... — the check failed and its output holds every needle
@@ -160,7 +161,48 @@ printf 'messaging.reason.*\n' > "$WORK/probe/keep.txt"
 expect_fail "fails on a family wider than what the client references" \
     "KEEP-LIST messaging.reason.* keeps messaging.reason.illness, which no client code references"
 
-# 10. Fail closed: no list, an empty list, no source files.
+# 10. The native-only families: their keys are stripped like listed ones.
+native_scaffold() {
+    scaffold
+    printf 'companion.*\n' > "$WORK/probe/native.txt"
+    for locale in en fr; do
+        mkdir -p "$WORK/probe/locales/$locale"
+        printf '{"companion":{"today":{"tab":"Today"},"sources":{"reconnect":"Reconnect"}},"app":{"title":"Dravr"}}\n' \
+            > "$WORK/probe/locales/$locale/translation.json"
+    done
+}
+native_scaffold
+printf 'export const R = () => <p>{t(%s)}</p>;\n' "'companion.sources.reconnect'" > "$WORK/probe/src/Reconnect.tsx"
+PROBE_NATIVE=native.txt expect_fail "fails on a native-only key the client renders" \
+    "ON THE CLIENT companion.sources.reconnect"
+
+native_scaffold
+printf 'export const R = () => <p>{t(%s)}</p>;\n' "'companion.sources.reconnect'" > "$WORK/probe/src/Reconnect.tsx"
+printf 'companion.sources.reconnect\n' > "$WORK/probe/keep.txt"
+PROBE_NATIVE=native.txt expect_pass "a native-only key the client renders may be kept"
+
+native_scaffold
+printf 'coach.*\n' > "$WORK/probe/native.txt"
+PROBE_NATIVE=native.txt expect_fail "fails on a native-only family no catalogue carries" \
+    "NATIVE-ONLY coach.* covers no key every catalogue carries"
+
+native_scaffold
+printf 'companion.today.tab\n' > "$WORK/probe/native.txt"
+PROBE_NATIVE=native.txt expect_fail "fails on a native-only entry that is not a family" \
+    "NATIVE-ONLY companion.today.tab is not a family"
+
+# A key one locale lacks is not stripped, so the client may name it.
+native_scaffold
+printf '{"companion":{"today":{"tab":"Today"},"sources":{"reconnect":"Reconnect"},"draft":{"x":"X"}}}\n' \
+    > "$WORK/probe/locales/en/translation.json"
+printf 'export const D = () => <p>{t(%s)}</p>;\n' "'companion.draft.x'" > "$WORK/probe/src/Draft.tsx"
+PROBE_NATIVE=native.txt expect_pass "a native-only key one catalogue lacks stays on the client"
+
+native_scaffold
+rm "$WORK/probe/native.txt"
+PROBE_NATIVE=native.txt expect_fail "fails when the native-only list is missing" "Not found: native.txt"
+
+# 11. Fail closed: no list, an empty list, no source files.
 scaffold
 rm "$WORK/probe/listed.txt"
 expect_fail "fails when the list is missing" "Not found: listed.txt"
@@ -174,7 +216,7 @@ rm "$WORK/probe/src/Clean.tsx"
 expect_fail "fails when there is no source to scan" "Scan verified nothing"
 
 scaffold
-OUT="$( cd "$WORK/probe" && SERVER_RENDERED_KEYS="listed.txt" SERVER_RENDERED_KEEP="keep.txt" "$CHECK" src gone 2>&1 )"; STATUS=$?
+OUT="$( cd "$WORK/probe" && SERVER_RENDERED_KEYS="listed.txt" SERVER_RENDERED_KEEP="keep.txt" NATIVE_ONLY_KEYS="" "$CHECK" src gone 2>&1 )"; STATUS=$?
 if [ "$STATUS" -ne 0 ] && echo "$OUT" | grep -qF "Scan verified nothing"; then
     pass "fails when one scan root does not exist"
 else

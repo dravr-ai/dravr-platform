@@ -20,6 +20,7 @@ agents.team_offer.not_now
 agents.team_reason.fuelling
 agents.team_reason.mobility
 agents.team_reason.recovery
+chat.newConversationTitle
 chat.newConversationTitlePrefix
 chat.science_change.fitness_score
 chat.science_change.pace_zones
@@ -281,9 +282,13 @@ commands.season.start_failed
 commands.status.channel_label
 commands.status.description
 commands.status.groups_label
+commands.status.groups_none
 commands.status.header
 commands.status.providers_label
 commands.status.providers_none
+commands.status.writing_from
+commands.status.writing_from_app
+commands.status.writing_from_web
 commands.timezone.description
 commands.timezone.invalid
 commands.timezone.set

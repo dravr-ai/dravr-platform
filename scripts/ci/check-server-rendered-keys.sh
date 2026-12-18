@@ -24,7 +24,9 @@
 # Usage:
 #   check-server-rendered-keys.sh              # the repo's clients, from the root
 #   check-server-rendered-keys.sh DIR...       # those directories, from the cwd
-# Env: SERVER_RENDERED_KEYS (the list), SERVER_RENDERED_KEEP (the keep-list).
+# Env: SERVER_RENDERED_KEYS (the list), SERVER_RENDERED_KEEP (the keep-list),
+#      NATIVE_ONLY_KEYS (the native-only families; empty scans the list alone),
+#      I18N_LOCALES_DIR (the catalogues those families expand against).
 
 set -euo pipefail
 
@@ -51,17 +53,25 @@ fi
 
 LIST="${SERVER_RENDERED_KEYS:-packages/i18n/src/server-rendered-keys.txt}"
 KEEP="${SERVER_RENDERED_KEEP:-frontend/scripts/server-rendered-keys.keep.txt}"
+# The families only the native app renders, which the web build strips too.
+# Set to empty to scan the server list alone (the check's own test does).
+NATIVE="${NATIVE_ONLY_KEYS-frontend/scripts/native-only-keys.txt}"
+LOCALES="${I18N_LOCALES_DIR:-packages/i18n/src/locales}"
 
 echo -e "${BLUE}==== Server-rendered keys stay off the client ====${NC}"
 
-for file in "$LIST" "$KEEP"; do
+NATIVE_ARGS=()
+if [ -n "$NATIVE" ]; then
+    NATIVE_ARGS=(--native "$NATIVE" --locales "$LOCALES")
+fi
+for file in "$LIST" "$KEEP" ${NATIVE:+"$NATIVE"}; do
     if [ ! -f "$file" ]; then
         echo -e "${RED}❌ Not found: $file${NC}"
         exit 1
     fi
 done
 
-if ! OUT="$(python3 "$SCRIPT_DIR/server_rendered_key_refs.py" --list "$LIST" --keep "$KEEP" "${SOURCE_DIRS[@]}" 2>&1)"; then
+if ! OUT="$(python3 "$SCRIPT_DIR/server_rendered_key_refs.py" --list "$LIST" --keep "$KEEP" ${NATIVE_ARGS[@]+"${NATIVE_ARGS[@]}"} "${SOURCE_DIRS[@]}" 2>&1)"; then
     echo "$OUT" | sed 's/^/    /'
     if grep -q "SCAN INCOMPLETE" <<< "$OUT"; then
         echo -e "${RED}❌ Scan verified nothing — no listed keys, or no source files.${NC}"

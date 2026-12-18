@@ -54,7 +54,11 @@ import { gzipSync } from 'node:zlib';
  * standing-policy, access-feed and agent-proposal screens all load lazily,
  * but their query keys, endpoints and OAuth-domain methods sit in the shared
  * QUERY_KEYS, ENDPOINTS and oauthApi objects every page loads, about 1.6 KB,
- * which took the CI build to 315.1 KB, so the budget is 320 KB.
+ * which took the CI build to 315.1 KB, so the budget is 320 KB. The
+ * iPhone's own copy then took it to 321.0 KB (44 companion strings in one
+ * contremaitre bump, carnet#2170); rather than a raise, the build strips the
+ * families only the native app renders too (scripts/native-only-keys.txt),
+ * which built 316.1 KB.
  */
 const BUDGET_BYTES = 320 * 1024;
 

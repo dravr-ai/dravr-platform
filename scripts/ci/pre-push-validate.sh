@@ -896,10 +896,11 @@ fi
 # the keys the server alone renders from every catalogue it bundles
 # (frontend/scripts/strip-server-rendered-keys.ts), so a listed key a client
 # references must be on the web's keep-list or it renders raw. Fires on any
-# client source, the list, the keep-list and the scan itself.
+# client source, the list, the keep-list, the native-only families and the
+# scan itself.
 if [[ -x "$PROJECT_ROOT/scripts/ci/check-server-rendered-keys.sh" ]] \
     && git diff --name-only "$BASE_REF"...HEAD 2>/dev/null \
-       | grep -qE '^frontend/src/|^packages/[^/]+/src/|^frontend/scripts/server-rendered-keys\.keep\.txt$|^scripts/ci/(check-server-rendered-keys(\.test)?\.sh|server_rendered_key_refs\.py)$'; then
+       | grep -qE '^frontend/src/|^packages/[^/]+/src/|^frontend/scripts/(server-rendered-keys\.keep|native-only-keys)\.txt$|^scripts/ci/(check-server-rendered-keys(\.test)?\.sh|server_rendered_key_refs\.py)$'; then
     echo "Tier 1k: server-rendered keys stay off the client"
     echo "-------------------------------------------------"
     if ! "$PROJECT_ROOT/scripts/ci/check-server-rendered-keys.test.sh" >/dev/null; then

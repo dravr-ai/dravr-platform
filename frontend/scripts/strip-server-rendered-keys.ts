@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Drops the keys only the server renders from every locale catalogue the web bundles, at build time
+// ABOUTME: Drops the keys only the server or the native app renders from every locale catalogue the web bundles, at build time
 // ABOUTME: A fifth of the catalogue never reaches a browser's screen; French ships in the entry, so it cost first paint
 
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import type { Plugin } from 'vite';
 
 /**
@@ -18,6 +18,12 @@ const LIST_FILE = resolve(import.meta.dirname, '../../packages/i18n/src/server-r
 
 /** The listed keys the web renders too, and so keeps; the file says why for each. */
 const KEEP_FILE = resolve(import.meta.dirname, 'server-rendered-keys.keep.txt');
+
+/** The `family.*` lines naming what only the native app renders; the file says why. */
+const NATIVE_FILE = resolve(import.meta.dirname, 'native-only-keys.txt');
+
+/** Every locale's catalogue, one `<locale>/translation.json` each. */
+const LOCALES_DIR = resolve(import.meta.dirname, '../../packages/i18n/src/locales');
 
 /** A catalogue as the web imports it: `packages/i18n/src/locales/<locale>/translation.json`. */
 const CATALOGUE_ID = /\/packages\/i18n\/src\/locales\/[^/]+\/translation\.json$/;
@@ -63,20 +69,53 @@ export function stripKeys(catalogue: Tree, strip: ReadonlySet<string>, prefix = 
   return out;
 }
 
+/** Every leaf of `catalogue`, as a dotted key. */
+function leafKeys(catalogue: Tree, prefix = ''): string[] {
+  return Object.entries(catalogue).flatMap(([name, value]) => {
+    const dotted = prefix === '' ? name : `${prefix}.${name}`;
+    return isTree(value) ? leafKeys(value, dotted) : [dotted];
+  });
+}
+
+/**
+ * The keys under a native-only `family` that every catalogue carries. A key
+ * one locale lacks is left alone: the strip names leaves each file holds.
+ */
+export function nativeOnlyKeys(families: readonly string[], catalogues: readonly Tree[]): string[] {
+  const [first, ...rest] = catalogues.map((catalogue) => new Set(leafKeys(catalogue)));
+  if (first === undefined) {
+    return [];
+  }
+  return [...first].filter((key) => isKept(key, families) && rest.every((keys) => keys.has(key)));
+}
+
 /** The keys the web build removes: every listed key that is not kept. */
 export function keysToStrip(listed: readonly string[], keep: readonly string[]): Set<string> {
   return new Set(listed.filter((key) => !isKept(key, keep)));
 }
 
-/** The repo's own strip set, read from the two files. Throws when the list is missing or names nothing. */
-export function loadStripSet(listFile = LIST_FILE, keepFile = KEEP_FILE): Set<string> {
+/**
+ * The repo's own strip set: the server-rendered list, and every key under a
+ * native-only family, less the keep-list. Throws when the server list is
+ * missing or names nothing.
+ */
+export function loadStripSet(
+  listFile = LIST_FILE,
+  keepFile = KEEP_FILE,
+  nativeFile = NATIVE_FILE,
+  localesDir = LOCALES_DIR,
+): Set<string> {
   const listed = parseKeyList(readFileSync(listFile, 'utf8'));
   if (listed.length === 0) {
     // An empty list strips nothing and reads as a working build until the
     // entry budget trips; say it here, where the cause is.
     throw new Error(`strip-server-rendered-keys: ${listFile} names no key`);
   }
-  return keysToStrip(listed, parseKeyList(readFileSync(keepFile, 'utf8')));
+  const catalogues = readdirSync(localesDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => JSON.parse(readFileSync(join(localesDir, entry.name, 'translation.json'), 'utf8')) as Tree);
+  const native = nativeOnlyKeys(parseKeyList(readFileSync(nativeFile, 'utf8')), catalogues);
+  return keysToStrip([...listed, ...native], parseKeyList(readFileSync(keepFile, 'utf8')));
 }
 
 /**
@@ -102,6 +141,7 @@ export function stripServerRenderedKeys(): Plugin {
       }
       this.addWatchFile(LIST_FILE);
       this.addWatchFile(KEEP_FILE);
+      this.addWatchFile(NATIVE_FILE);
       strip ??= loadStripSet();
       return { code: JSON.stringify(stripKeys(JSON.parse(code) as Tree, strip)), map: null };
     },
