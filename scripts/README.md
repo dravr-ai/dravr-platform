@@ -29,7 +29,9 @@ scripts/
 ├── billing/                         # Stripe account setup
 │   ├── stripe-catalogue.sh          # Makes a Stripe account match pierre-core's billing/catalogue.json
 │   ├── stripe-catalogue-plan.jq     # The plan: an account's objects + the catalogue -> requests
-│   └── stripe-catalogue.test.sh     # Runs both against a stub stripe CLI
+│   ├── stripe-catalogue.test.sh     # Runs both against a stub stripe CLI
+│   ├── signup-to-invoice.sh         # Test-mode billing run, sign-up to invoice, against a published image
+│   └── signup-to-invoice/           # Its Resend stand-in and the Checkout payer (Playwright)
 ├── setup/                           # Dev environment setup
 │   ├── setup-claude-code-mcp.sh     # Claude Code session JWT setup
 │   ├── check-gh-cli.sh             # GitHub CLI availability check
@@ -87,6 +89,14 @@ cargo test --test <test_file> <pattern>          # Targeted tests
 ./scripts/billing/stripe-catalogue.sh --account acct_... --check     # Exit 1 when the account differs
 ./scripts/billing/stripe-catalogue.sh --account acct_... --webhook-secret-file PATH   # Write; PATH gets the endpoint's signing secret
 ```
+
+### Billing run, sign-up to invoice (Stripe test mode)
+```bash
+./scripts/billing/signup-to-invoice.sh --image <image@sha256:...> --account acct_...   # All eight scenarios
+./scripts/billing/signup-to-invoice.sh --image ... --account ... --only 2 --keep       # One scenario; keep the server up
+```
+The sandbox secret key is read from `~/.config/dravr-stripe/sandbox-secret-key` (`SLICE8_STRIPE_KEY_FILE`); a live key is refused.
+Payments run in a visible Google Chrome; scenario 6's cardless trial pays in the real Chrome `SLICE8_TRIAL_CDP` names (`http://127.0.0.1:9222`), where a person may solve Stripe's hCaptcha.
 
 ### Release
 ```bash
