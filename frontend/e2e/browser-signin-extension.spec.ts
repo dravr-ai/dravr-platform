@@ -155,6 +155,26 @@ async function tabAt(context: BrowserContext, url: RegExp): Promise<Page> {
   return context.waitForEvent('page', { predicate: (page) => url.test(page.url()), timeout: 15000 });
 }
 
+/**
+ * Click the notice's `name` button, which closes the notice tab: "I agree"
+ * through the extension, "Not now" by itself. The heading is in the HTML, but
+ * the buttons' listeners come from notice.js, a module script, which runs by
+ * DOMContentLoaded: a click before it is lost. The tab can close before
+ * Playwright's click settles, so the close is the click's expected effect and
+ * the only error it may end on; anything else fails the test.
+ */
+async function clickClosingNotice(notice: Page, name: string) {
+  await notice.waitForLoadState('domcontentloaded');
+  const closed = notice.waitForEvent('close');
+  await notice
+    .getByRole('button', { name })
+    .click()
+    .catch((error: unknown) => {
+      if (!notice.isClosed()) throw error;
+    });
+  await closed;
+}
+
 test.describe('Sign in to Garmin through the Dravr extension (carnet#1617)', () => {
   let garmin: Awaited<ReturnType<typeof startGarmin>>;
   let context: BrowserContext;
@@ -232,7 +252,7 @@ test.describe('Sign in to Garmin through the Dravr extension (carnet#1617)', () 
     await expect(login.getByTestId('sciotte-browser-signin')).toBeVisible({ timeout: 10000 });
     const notice = await tabAt(context, /notice\.html$/);
     await expect(notice.getByRole('heading', { name: 'Before you use Dravr sign-in' })).toBeVisible();
-    await notice.getByRole('button', { name: 'I agree' }).click();
+    await clickClosingNotice(notice, 'I agree');
 
     await expect.poll(() => handedOver, { timeout: 15000 }).toBeTruthy();
     // Exactly the cookie Garmin set, as Chromium keeps a Domain cookie, and nothing else.
@@ -253,17 +273,7 @@ test.describe('Sign in to Garmin through the Dravr extension (carnet#1617)', () 
     await (await failCredentials(login)).click();
 
     const notice = await tabAt(context, /notice\.html$/);
-    // "Not now" closes its own page, which can end before Playwright's click
-    // settles: the page closing is the click's expected effect, anything else
-    // fails the test.
-    const closed = notice.waitForEvent('close');
-    await notice
-      .getByRole('button', { name: 'Not now' })
-      .click()
-      .catch((error: unknown) => {
-        if (!notice.isClosed()) throw error;
-      });
-    await closed;
+    await clickClosingNotice(notice, 'Not now');
 
     // A history copy has no OAuth: the retry is the last step.
     await expect(login.getByRole('button', { name: /try again/i })).toBeVisible({ timeout: 10000 });
