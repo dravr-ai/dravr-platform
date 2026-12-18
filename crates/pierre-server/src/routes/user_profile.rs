@@ -27,6 +27,7 @@ use pierre_core::errors::{AppError, AppResult};
 use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_runtime_context::{default_admin_config, resolve_tenant, AdminConfigLookup, TenantMode};
 use pierre_services::quota_policy::QuotaPolicyInputs;
+use pierre_services::reply_allowance::ExtrasUse;
 use pierre_services::usage_counter::LimitCheckResult;
 use pierre_services::{quota_policy, reply_allowance};
 
@@ -112,6 +113,10 @@ pub struct QuotaCounter {
     pub burst_zone: bool,
     /// ISO-8601 timestamp when the counter resets.
     pub resets_at: String,
+    /// The extra replies bought past the monthly replies, while they sell:
+    /// such a payer is buying, not blocked. Only on `monthly_replies`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra_replies: Option<ExtrasUse>,
 }
 
 impl QuotaCounter {
@@ -124,6 +129,7 @@ impl QuotaCounter {
             warning: check.warning,
             burst_zone: check.burst_zone,
             resets_at: check.resets_at,
+            extra_replies: None,
         }
     }
 }
@@ -204,10 +210,12 @@ async fn get_my_quota(
             .await?;
         counters.push(QuotaCounter::new(counter_type, check));
     }
-    if let Some(check) =
+    if let Some(own) =
         reply_allowance::own_allowance(&inputs, auth.user_id, Timestamp::now()).await?
     {
-        counters.push(QuotaCounter::new(reply_allowance::LIMIT_TYPE, check));
+        let mut counter = QuotaCounter::new(reply_allowance::LIMIT_TYPE, own.check);
+        counter.extra_replies = own.extras;
+        counters.push(counter);
     }
 
     Ok(Json(MyQuotaResponse {

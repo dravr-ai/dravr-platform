@@ -26,7 +26,7 @@ use pierre_core::models::{AddMessageParams, CarriedReads, MessageRecord, TurnOri
 use pierre_core::uuid_utils::parse_uuid;
 use pierre_database::database::ConversationRecord;
 use pierre_database::repositories::{
-    CountedReply, ReplyCount, ReplyFence, ReplyLedgerRepository, StoredReply,
+    CountedReply, ReplyCount, ReplyFence, ReplyKind, ReplyLedgerRepository, StoredReply,
 };
 use pierre_services::conversation_forge::reactivate_for_turn;
 use pierre_services::quota_policy::QuotaPolicyInputs;
@@ -66,6 +66,17 @@ pub struct NearlySpentPool {
 pub trait PoolAlert: Send + Sync {
     /// Tell the coach of `pool`, unless they were already told this period.
     async fn nearly_spent(&self, pool: NearlySpentPool);
+}
+
+/// Queues the report of an extra reply sold with a turn's reply, for when it
+/// is due (carnet#1062).
+///
+/// Wired by the host: with none, or when queuing fails, the sweep finds the
+/// row once it is due, so a queue is a speed-up and never the only path.
+#[async_trait]
+pub trait ExtraReplyQueue: Send + Sync {
+    /// Queue the first report of `turn_id`'s extra reply for `due_at`.
+    async fn queue(&self, turn_id: Uuid, due_at: Timestamp);
 }
 
 /// Refuse the turn when the replies it would draw on are spent; `None` for a
@@ -227,8 +238,33 @@ pub(crate) async fn store_reply(
         input.origin,
     )
     .await?;
+    queue_extra_reply(ctx, input, counted);
     warn_coach(ctx, input, counted).await;
     Ok((message, conversation))
+}
+
+/// Queue the report of the extra reply just sold, for when it is due.
+/// Detached: the athlete's reply does not wait for the queue.
+fn queue_extra_reply(ctx: &ChatPipelineContext, input: &TurnInput, counted: Option<CountedReply>) {
+    let (
+        Some(queue),
+        Some(CountedReply {
+            kind: ReplyKind::Overage,
+            due_at: Some(due_at),
+            ..
+        }),
+    ) = (ctx.extra_replies.as_ref(), counted)
+    else {
+        return;
+    };
+    let queue = Arc::clone(queue);
+    let turn_id = input.turn_id.as_uuid();
+    spawn_supervised(
+        &Handle::current(),
+        "extra_reply_queue",
+        TaskOwner::Turn(input.turn_id),
+        async move { queue.queue(turn_id, due_at).await },
+    );
 }
 
 /// Tell the coach their pool runs low, when the reply just counted is past

@@ -16,9 +16,14 @@
 use async_trait::async_trait;
 use dravr_tronc::dates::{SecondsFormat, Timestamp, Zone};
 use pierre_chat_pipeline::{NearlySpentPool, PoolAlert};
-use pierre_contremaitre::messaging_strings::{MessagingStringsRegistry, KEY_REPLY_POOL_WARNING};
+use pierre_contremaitre::messaging_strings::{
+    MessagingStringsRegistry, KEY_REPLY_POOL_WARNING, KEY_REPLY_POOL_WARNING_EXTRAS,
+};
+use pierre_database::repositories::ExtrasCarrier;
 use pierre_services::data_access_requests::written_date;
+use pierre_services::passkey_enrolment::{app_url, plans_url};
 use pierre_services::reply_allowance::reader_zone;
+use pierre_services::reply_overage;
 use tracing::{info, warn};
 
 use crate::mcp::resources::ServerContext;
@@ -47,19 +52,52 @@ fn subject(pool: &NearlySpentPool) -> String {
 
 /// The warning in `locale`, its day the coach's own in `zone`; `None` when
 /// the catalogue has no words for it.
+///
+/// While the coach's extra replies sell, `cap_url` is where they set a cap on
+/// them, and the words say the replies past the pool are billed. A catalogue
+/// without that sentence keeps the plain warning.
 fn worded(
     strings: &MessagingStringsRegistry,
     pool: &NearlySpentPool,
     locale: &str,
     zone: &Zone,
+    cap_url: Option<&str>,
 ) -> Option<String> {
     let day = written_date(zone.date_at(pool.resets_at), locale);
-    let words = strings.render(
-        KEY_REPLY_POOL_WARNING,
-        locale,
-        &[&pool.used.to_string(), &pool.limit.to_string(), &day],
-    );
+    let used = pool.used.to_string();
+    let limit = pool.limit.to_string();
+    let billed = cap_url
+        .map(|url| {
+            strings.render(
+                KEY_REPLY_POOL_WARNING_EXTRAS,
+                locale,
+                &[&used, &limit, &day, url],
+            )
+        })
+        .filter(|words| !words.trim().is_empty());
+    let words = billed
+        .unwrap_or_else(|| strings.render(KEY_REPLY_POOL_WARNING, locale, &[&used, &limit, &day]));
     (!words.trim().is_empty()).then_some(words)
+}
+
+/// Whether the replies past `pool` are billed at `now`: the coach's extra
+/// replies sell on their seat.
+///
+/// Read as admission reads them: live, on the seat, the plan paid (not past
+/// due) and the cap not spent. One that cannot be read is logged and read as
+/// not: the plain warning is never wrong about what is refused.
+async fn seat_extras_sell(
+    resources: &ServerContext,
+    pool: &NearlySpentPool,
+    now: Timestamp,
+) -> bool {
+    match reply_overage::sells_now(&resources.common.repos, pool.coach, &pool.tier, now).await {
+        Ok(carrier) => carrier == Some(ExtrasCarrier::Seat),
+        Err(e) => {
+            warn!(error = %e, user_id = %pool.coach, "Reply pool warning: the coach's extra replies are unreadable");
+            false
+        }
+    }
 }
 
 /// Tell the coach of `pool` at `now`, unless they were told this period.
@@ -89,7 +127,10 @@ async fn warn_coach(
     };
     let strings = &resources.mcp.messaging_strings_registry;
     let zone = reader_zone(&resources.common.repos, pool.coach).await;
-    let words = |locale: &str| worded(strings, pool, locale, &zone);
+    let cap_url = seat_extras_sell(resources, pool, now)
+        .await
+        .then(|| plans_url(&app_url(&resources.common.config)));
+    let words = |locale: &str| worded(strings, pool, locale, &zone, cap_url.as_deref());
     let notice = Notice {
         subject: &subject(pool),
         label: "reply_pool",
@@ -159,16 +200,56 @@ mod tests {
             String::new(),
         );
         assert_eq!(
-            worded(&strings, &february, "fr", &Zone::utc()).as_deref(),
+            worded(&strings, &february, "fr", &Zone::utc(), None).as_deref(),
             Some("512 sur 640, jusqu'au 31 mars 2027."),
             "bug: the warning does not carry its numbers and its day"
         );
         strings.update(KEY_REPLY_POOL_WARNING, "fr", String::new(), String::new());
         strings.update(KEY_REPLY_POOL_WARNING, "en", String::new(), String::new());
         assert_eq!(
-            worded(&strings, &february, "fr", &Zone::utc()),
+            worded(&strings, &february, "fr", &Zone::utc(), None),
             None,
             "bug: no words read as words, and a blank message is sent"
+        );
+    }
+
+    #[test]
+    fn a_coach_whose_extras_sell_is_told_the_replies_past_the_pool_are_billed() {
+        let strings = MessagingStringsRegistry::new();
+        let february = pool("2027-02-28T00:00:00Z", 512);
+        strings.update(
+            KEY_REPLY_POOL_WARNING,
+            "en",
+            "{0} of {1}, until {2}.".to_owned(),
+            String::new(),
+        );
+        strings.update(
+            KEY_REPLY_POOL_WARNING_EXTRAS,
+            "en",
+            String::new(),
+            String::new(),
+        );
+        let url = Some("https://app.example/plans");
+        assert_eq!(
+            worded(&strings, &february, "en", &Zone::utc(), url).as_deref(),
+            Some("512 of 640, until March 31, 2027."),
+            "bug: a catalogue without the billed sentence sends no warning at all"
+        );
+        strings.update(
+            KEY_REPLY_POOL_WARNING_EXTRAS,
+            "en",
+            "{0} of {1}, until {2}; then billed, cap at {3}".to_owned(),
+            String::new(),
+        );
+        assert_eq!(
+            worded(&strings, &february, "en", &Zone::utc(), url).as_deref(),
+            Some("512 of 640, until March 31, 2027; then billed, cap at https://app.example/plans"),
+            "bug: a coach whose extra replies sell is told the next replies are refused"
+        );
+        assert_eq!(
+            worded(&strings, &february, "en", &Zone::utc(), None).as_deref(),
+            Some("512 of 640, until March 31, 2027."),
+            "bug: a coach whose extra replies do not sell is told replies past the pool are billed"
         );
     }
 }

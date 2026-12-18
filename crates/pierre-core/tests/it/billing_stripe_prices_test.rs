@@ -88,6 +88,13 @@ async fn a_boot_is_refused_for_every_way_an_account_departs_from_the_catalogue()
             "bills no meter",
         ),
         (
+            with_changed(REPLY, |price| {
+                price["recurring"]["meter"] = json!("mtr_other");
+            }),
+            REPLY,
+            "on mtr_other",
+        ),
+        (
             with_changed(PRO, |price| {
                 price["currency_options"]
                     .as_object_mut()

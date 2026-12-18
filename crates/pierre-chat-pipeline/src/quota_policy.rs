@@ -44,7 +44,9 @@ use crate::ChatPipelineContext;
 /// [`QuotaSurface::ChatTurn`], which enforces the shared account ladder
 /// (daily messages with burst, weekly tokens as a hard cap, daily tokens with
 /// burst) plus the per-conversation and per-agent caps when the relevant ids
-/// are present in [`PreChatScope`].
+/// are present in [`PreChatScope`], and the daily and weekly tool-call caps a
+/// direct `/mcp` call passes when the turn draws on them
+/// ([`PreChatScope::draws_tool_calls`]).
 ///
 /// `tenant_id` is the athlete's own tenant. On a shared messaging bot that is
 /// not the tenant that owns the webhook, and reading the bot's counters is how

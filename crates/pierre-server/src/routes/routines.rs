@@ -13,9 +13,10 @@
 //! - `POST /admin/routines/reconcile` — queue every pending wake again
 //!   ([`reconcile`]). The 3-hourly capture cron calls it, so a wake Cloud
 //!   Tasks lost is queued again within three hours. It also runs the landing
-//!   sweep and the Garmin inbox sweep (carnet#1352): their periodic workers
-//!   only get CPU while some request is in flight, so this request, which
-//!   arrives whatever the traffic, is their backstop.
+//!   sweep, the Garmin inbox sweep (carnet#1352) and the extra replies sweep
+//!   (carnet#1062): their periodic workers only get CPU while some request is
+//!   in flight, so this request, which arrives whatever the traffic, is their
+//!   backstop.
 
 use std::sync::Arc;
 
@@ -35,6 +36,7 @@ use tracing::warn;
 
 use crate::mcp::resources::ServerContext;
 use crate::routes::internal_delivery::verified_runner;
+use crate::services::reply_overage_jobs::{sweep_extra_replies, ExtrasRuntime};
 use crate::services::routine_engine::{RoutineEngine, WakeOutcome};
 use crate::services::routine_waker::Wake;
 use crate::services::session_landing_jobs::sweep_landing_jobs;
@@ -84,8 +86,9 @@ pub async fn wake(
     ))
 }
 
-/// `POST /admin/routines/reconcile`: queue every pending wake again, and
-/// hand out again the landings and Garmin batches whose delivery is overdue.
+/// `POST /admin/routines/reconcile`: queue every pending wake again, hand
+/// out again the landings and Garmin batches whose delivery is overdue, and
+/// report the extra replies that are due.
 ///
 /// # Errors
 ///
@@ -98,6 +101,7 @@ pub async fn reconcile(
     // It queues work on Cloud Tasks, so it takes the manage permission.
     admin_token.require_permission(&AdminPermission::ManageConfiguration)?;
     let landings = backstop_landings(&resources).await;
+    let extra_replies = backstop_reply_overage(&resources).await;
     #[cfg(all(feature = "health-sync", feature = "provider-garmin"))]
     let garmin_pushes = backstop_garmin_pushes(&resources).await;
     // A build without the Garmin push path has no inbox to sweep.
@@ -112,6 +116,7 @@ pub async fn reconcile(
             "errors": outcome.errors,
             "landings": landings,
             "garmin_pushes": garmin_pushes,
+            "extra_replies": extra_replies,
         })),
     ))
 }
@@ -127,6 +132,24 @@ async fn backstop_landings(resources: &ServerContext) -> Value {
         }),
         Err(e) => {
             warn!(error = %e, "reconcile: the landing sweep failed");
+            Value::Null
+        }
+    }
+}
+
+/// One extra replies sweep, reported; a failure is logged and reported as
+/// `null` so the wakes are still reconciled.
+async fn backstop_reply_overage(resources: &ServerContext) -> Value {
+    match sweep_extra_replies(&ExtrasRuntime::of(resources)).await {
+        Ok(swept) => json!({
+            "given_up": swept.given_up,
+            "sent": swept.sent,
+            "retried": swept.retried,
+            "converged": swept.converged,
+            "failed": swept.failed,
+        }),
+        Err(e) => {
+            warn!(error = %e, "reconcile: the extra replies sweep failed");
             Value::Null
         }
     }

@@ -144,6 +144,15 @@ const fn is_direct_outside_call(transport: Option<Transport>) -> bool {
 }
 
 impl UniversalExecutor {
+    /// Whether the call this executor dispatches is one a client outside
+    /// Dravr's own surfaces made itself: an MCP client or an A2A agent, at the
+    /// door that binds that the caller writes its own reply. A nested dispatch
+    /// never is, since it never inherits that binding.
+    pub(super) fn is_outside_clients_own_call(&self) -> bool {
+        is_direct_outside_call(ai_scope::effective_transport(self.transport))
+            && self.caller_writes_reply
+    }
+
     /// Write the usage row of a call answered before its body ran (a scope,
     /// role, Guardian or read-subject refusal, or a failure on the way),
     /// marked [`CallOutcome::Refused`], when an outside client made it. It
@@ -177,13 +186,13 @@ impl UniversalExecutor {
         // (carnet#1511 call 30).
         self.note_grant_member_reads(call.parties.requester, &call.members_read)
             .await;
+        if !self.is_outside_clients_own_call() {
+            return;
+        }
         // The door the call came in by: `/mcp` relabels the REST layer's
         // `api_key` declaration of an API key's or MCP token's request
         // (`Transport::narrowed_by`), so an MCP client's call reads as one.
         let transport = ai_scope::effective_transport(self.transport);
-        if !is_direct_outside_call(transport) || !self.caller_writes_reply {
-            return;
-        }
         let (Some(transport), Some(tenant)) = (transport, call.parties.requester_tenant) else {
             return;
         };

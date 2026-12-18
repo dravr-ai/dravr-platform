@@ -568,6 +568,10 @@ pub mod billing_switch;
 /// once they are spent (carnet#1062).
 pub mod reply_allowance;
 
+/// Extra replies past the monthly allowance: what should sell, what
+/// admission may sell, and the provider state machine (carnet#1062).
+pub mod reply_overage;
+
 /// The usage-cap policy shared by chat turns and direct `/mcp` tool
 /// calls — one ladder, one tier resolution, one bypass rule.
 pub mod quota_policy;

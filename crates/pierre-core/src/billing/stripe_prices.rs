@@ -40,6 +40,8 @@ pub(super) struct PricedCatalogue {
     pub(super) book: Arc<PriceBook>,
     /// Stripe price id by lookup key.
     ids: BTreeMap<String, String>,
+    /// The meter (`mtr_…`) every metered price bills from.
+    pub(super) meter_id: String,
 }
 
 impl PricedCatalogue {
@@ -68,13 +70,18 @@ pub(super) enum PriceListError {
     Mismatch(String),
 }
 
+/// Whether Stripe refused the call: a 4xx other than a rate limit, which the
+/// same call will meet again. Anything else may pass on its own.
+pub(super) const fn stripe_refused(err: &StripeError) -> bool {
+    matches!(err, StripeError::Api { status, .. } if *status < 500 && *status != 429)
+}
+
 impl From<StripeError> for PriceListError {
     fn from(err: StripeError) -> Self {
-        match &err {
-            StripeError::Api { status, .. } if *status < 500 && *status != 429 => {
-                Self::Refused(err)
-            }
-            _ => Self::Unreachable(err),
+        if stripe_refused(&err) {
+            Self::Refused(err)
+        } else {
+            Self::Unreachable(err)
         }
     }
 }
@@ -121,6 +128,12 @@ impl StripePrices {
                 next_read: Instant::now(),
             }),
         }
+    }
+
+    /// The event name extra replies are reported to the meter under, as the
+    /// catalogue writes it.
+    pub(super) fn meter_event_name(&self) -> &str {
+        &self.catalogue.meter_event_name
     }
 
     /// The product the catalogue sells under `lookup_key`.
@@ -182,10 +195,9 @@ impl StripePrices {
     /// Serve `priced` from now on, until the next read is due.
     fn keep(&self, priced: &Arc<PricedCatalogue>) {
         let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
-        let moved = state
-            .current
-            .as_ref()
-            .is_some_and(|held| held.ids != priced.ids || held.book != priced.book);
+        let moved = state.current.as_ref().is_some_and(|held| {
+            held.ids != priced.ids || held.book != priced.book || held.meter_id != priced.meter_id
+        });
         state.current = Some(Arc::clone(priced));
         state.next_read = Instant::now() + REFRESH_AFTER;
         drop(state);
@@ -200,35 +212,70 @@ impl StripePrices {
 /// # Errors
 ///
 /// Returns every way the list departs from the catalogue, each naming its
-/// lookup key. An amount that differs is not one: Stripe bills it, so it is
-/// the one shown.
+/// lookup key, and metered prices that bill no meter or different ones. An
+/// amount that differs is not one: Stripe bills it, so it is the one shown.
 fn price_catalogue(
     catalogue: &PriceBook,
     listed: &[StripePrice],
 ) -> Result<PricedCatalogue, PriceListError> {
     let mut book = catalogue.clone();
     let mut ids = BTreeMap::new();
+    let mut meters = BTreeMap::new();
     let mut problems = Vec::new();
     for price in &mut book.prices {
         match resolve(catalogue, price, listed) {
-            Ok((id, amounts)) => {
-                ids.insert(price.lookup_key.clone(), id);
-                price.amounts = amounts;
+            Ok(resolved) => {
+                ids.insert(price.lookup_key.clone(), resolved.id);
+                if let Some(meter) = resolved.meter {
+                    meters.insert(meter, price.lookup_key.clone());
+                }
+                price.amounts = resolved.amounts;
             }
             Err(problem) => problems.push(format!("'{}' {problem}", price.lookup_key)),
         }
     }
-    if problems.is_empty() {
-        Ok(PricedCatalogue {
+    let mut meter_ids = meters.keys();
+    let meter_id = match (meter_ids.next(), meter_ids.next()) {
+        (Some(meter), None) => Some(meter.clone()),
+        (Some(_), Some(_)) => {
+            let named: Vec<String> = meters
+                .iter()
+                .map(|(meter, lookup_key)| format!("'{lookup_key}' on {meter}"))
+                .collect();
+            problems.push(format!(
+                "the metered prices bill different meters ({})",
+                named.join(", ")
+            ));
+            None
+        }
+        (None, _) => {
+            if problems.is_empty() {
+                problems.push("no metered price bills a meter".to_owned());
+            }
+            None
+        }
+    };
+    match meter_id {
+        Some(meter_id) if problems.is_empty() => Ok(PricedCatalogue {
             book: Arc::new(book),
             ids,
-        })
-    } else {
-        Err(PriceListError::Mismatch(problems.join("; ")))
+            meter_id,
+        }),
+        _ => Err(PriceListError::Mismatch(problems.join("; "))),
     }
 }
 
-/// The Stripe price behind `price`'s lookup key: its id and its amounts.
+/// The Stripe price behind one lookup key, as [`resolve`] found it.
+struct ResolvedPrice {
+    /// Its id.
+    id: String,
+    /// What it bills in each currency.
+    amounts: Amounts,
+    /// The meter it bills from, for a metered price.
+    meter: Option<String>,
+}
+
+/// The Stripe price behind `price`'s lookup key.
 ///
 /// # Errors
 ///
@@ -237,7 +284,7 @@ fn resolve(
     catalogue: &PriceBook,
     price: &CataloguePrice,
     listed: &[StripePrice],
-) -> Result<(String, Amounts), String> {
+) -> Result<ResolvedPrice, String> {
     let mut published = listed
         .iter()
         .filter(|candidate| candidate.lookup_key.as_deref() == Some(price.lookup_key.as_str()));
@@ -263,15 +310,25 @@ fn resolve(
     if recurring.usage_type.as_deref() != Some(price.usage.as_str()) {
         return Err(format!("is not a {} price", price.usage.as_str()));
     }
-    if price.usage == PriceUsage::Metered && recurring.meter.is_none() {
-        return Err("bills no meter".to_owned());
-    }
+    let meter = match price.usage {
+        PriceUsage::Metered => Some(
+            recurring
+                .meter
+                .clone()
+                .ok_or_else(|| "bills no meter".to_owned())?,
+        ),
+        PriceUsage::Licensed => None,
+    };
     let amounts = catalogue
         .currencies
         .iter()
         .map(|currency| amount(catalogue, found, currency).map(|amount| (currency.clone(), amount)))
         .collect::<Result<Amounts, String>>()?;
-    Ok((found.id.clone(), amounts))
+    Ok(ResolvedPrice {
+        id: found.id.clone(),
+        amounts,
+        meter,
+    })
 }
 
 /// What `price` bills in `currency`, its tax handled as the catalogue says.
@@ -323,6 +380,7 @@ mod tests {
         Arc::new(PricedCatalogue {
             book: Arc::new(book),
             ids,
+            meter_id: "mtr_replies".to_owned(),
         })
     }
 

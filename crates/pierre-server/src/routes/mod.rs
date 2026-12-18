@@ -182,6 +182,10 @@ pub mod device_health;
 /// (`/internal/landings/{id}/run`, carnet#1352).
 pub mod session_landings;
 
+/// The request Cloud Tasks delivers to report one sold extra reply
+/// (`/internal/reply-overage/{turn_id}/send`, carnet#1062).
+pub mod reply_overage;
+
 /// User profile self-service routes (`/api/users/me/*`).
 ///
 /// Currently houses the `timezone` setter that web + mobile clients

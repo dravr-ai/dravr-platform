@@ -711,6 +711,18 @@ pub const DELETION_BLOCKERS_SQL: &str = r"
             FROM subscriptions s
             WHERE s.user_id = $1
               AND s.status NOT IN ('canceled', 'incomplete_expired')
+            UNION ALL
+            SELECT 'billing_subscription',
+                   'extra replies with ' || COALESCE(r.provider, 'no provider') || ' ('
+                       || r.state || ')'
+            FROM reply_overage_settings r
+            WHERE r.user_id = $1
+              AND r.carrier = 'extras' AND r.state <> 'off'
+            UNION ALL
+            SELECT 'billing_subscription', 'extra replies not yet reported for billing'
+            FROM reply_ledger l
+            WHERE l.payer_user_id = $1 AND l.due_at IS NOT NULL
+            GROUP BY l.payer_user_id
             ORDER BY kind, detail
             ";
 

@@ -472,6 +472,7 @@ impl ServerContext {
     #[must_use]
     pub fn chat_pipeline_context(self: &Arc<Self>) -> pierre_chat_pipeline::ChatPipelineContext {
         use crate::config::admin::AdminConfigService;
+        use crate::services::reply_overage_jobs::ExtraReplyTasks;
         #[cfg(feature = "client-messaging")]
         use crate::services::routine_engine::RoutineEngine;
         use pierre_chat_pipeline::PoolAlert;
@@ -522,6 +523,13 @@ impl ServerContext {
             .map(|engine| -> Arc<dyn PoolAlert> { Arc::<RoutineEngine>::clone(engine) });
         #[cfg(not(feature = "client-messaging"))]
         let pool_alert: Option<Arc<dyn PoolAlert>> = None;
+        // Sold extra replies are queued where Cloud Tasks delivers; elsewhere
+        // the sweep reports them once due.
+        let extra_replies = self.common.turn_runner.cloud_tasks().map(
+            |runner| -> Arc<dyn pierre_chat_pipeline::ExtraReplyQueue> {
+                Arc::new(ExtraReplyTasks::new(Arc::clone(runner)))
+            },
+        );
         pierre_chat_pipeline::ChatPipelineContext {
             repos: self.common.repos.clone(),
             data: self.data(),
@@ -558,6 +566,7 @@ impl ServerContext {
             mcp_bridge,
             routine_scheduler,
             pool_alert,
+            extra_replies,
         }
     }
 

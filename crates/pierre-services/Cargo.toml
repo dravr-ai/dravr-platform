@@ -37,7 +37,7 @@ health-sync = ["dep:dravr-enforme", "dep:pierre-logging"]
 analytics-posthog = []
 
 [dependencies]
-pierre-core = { version = "0.3.0", path = "../pierre-core", features = ["http-client"] }
+pierre-core = { version = "0.3.0", path = "../pierre-core", features = ["http-client", "billing"] }
 pierre-agui = { version = "0.3.0", path = "../pierre-agui", optional = true }
 pierre-auth = { version = "0.3.0", path = "../pierre-auth" }
 pierre-external = { version = "0.3.0", path = "../pierre-external" }

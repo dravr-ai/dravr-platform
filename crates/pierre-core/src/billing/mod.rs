@@ -19,11 +19,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use dravr_tronc::dates::Timestamp;
+use dravr_tronc::dates::{Elapsed, Timestamp};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::billing::prices::{BillingInterval, PriceBook};
-use crate::errors::AppResult;
+use crate::errors::{AppError, AppResult};
 use crate::models::{PercentDiscount, UserTier};
 
 pub mod dummy;
@@ -168,6 +169,152 @@ pub struct ExtraAthletesRequest {
     pub quantity: u64,
 }
 
+/// Inputs for [`BillingProvider::open_extras`]: extra replies on a
+/// subscription of their own, beside the payer's plan.
+///
+/// Assembled by the platform from the payer's settings and plan rows, never
+/// from a request body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtrasOpening {
+    /// Provider-side customer the plan bills.
+    pub provider_customer_id: String,
+    /// The plan subscription the extras sit beside: they bill in its currency
+    /// and on its payment method.
+    pub plan_subscription_id: String,
+    /// The catalogue lookup key of the extra reply price.
+    pub price_key: String,
+    /// Tenant the payer's plan was sold in.
+    pub tenant_id: String,
+    /// The payer.
+    pub user_id: String,
+    /// The decision to open, which the provider's idempotency key stands
+    /// for: a retry after an unknown outcome reuses it.
+    pub decision_id: String,
+}
+
+/// Inputs for [`BillingProvider::add_seat_extras`]: extra replies as a line
+/// of the coach's seat subscription.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeatExtras {
+    /// Provider-side customer the seat bills.
+    pub provider_customer_id: String,
+    /// The seat subscription the line is added to.
+    pub provider_subscription_id: String,
+    /// The catalogue lookup key of the extra reply price.
+    pub price_key: String,
+    /// The decision to add, which the provider's idempotency key stands for.
+    pub decision_id: String,
+}
+
+/// A subscription that bills extra replies, as the provider holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtrasSubscription {
+    /// Provider-side subscription identifier.
+    pub provider_subscription_id: String,
+    /// Its lifecycle status, as the provider spells it.
+    pub status: String,
+    /// The catalogue lookup key of the extra reply price it bills, when the
+    /// catalogue knows it.
+    pub price_key: Option<String>,
+    /// Start of the period its usage is invoiced over.
+    pub current_period_start: Option<Timestamp>,
+    /// End of that period.
+    pub current_period_end: Option<Timestamp>,
+}
+
+/// The seconds of the step a provider counts metered usage on.
+const USAGE_STEP_SECS: i64 = 60;
+
+/// `at` taken down to the whole minute metered usage is counted on.
+///
+/// A usage range is read on whole minutes, so a count compared with one
+/// floors both bounds with this.
+#[must_use]
+pub fn usage_minute(at: Timestamp) -> Timestamp {
+    let whole = at.trunc_subsecs(0);
+    whole - Elapsed::seconds(whole.epoch_seconds().rem_euclid(USAGE_STEP_SECS))
+}
+
+/// Why a provider refused to open extra replies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtrasRefusal {
+    /// The customer has no payment method to bill them on.
+    NoPaymentMethod,
+    /// Another live subscription of the customer already bills the meter,
+    /// as one whose opening answer was lost does until the reconcile closes
+    /// it.
+    MeterInUse,
+    /// A configuration fault or another rule the provider will not waive.
+    Other,
+}
+
+impl ExtrasRefusal {
+    /// The stored value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoPaymentMethod => "no_payment_method",
+            Self::MeterInUse => "meter_in_use",
+            Self::Other => "other",
+        }
+    }
+
+    /// The refusal a stored value names.
+    ///
+    /// # Errors
+    /// Returns an internal error for a value the application does not know.
+    pub fn parse(stored: &str) -> AppResult<Self> {
+        match stored {
+            "no_payment_method" => Ok(Self::NoPaymentMethod),
+            "meter_in_use" => Ok(Self::MeterInUse),
+            "other" => Ok(Self::Other),
+            other => Err(AppError::internal(format!(
+                "unknown extra replies refusal '{other}'"
+            ))),
+        }
+    }
+}
+
+/// What [`BillingProvider::open_extras`] and
+/// [`BillingProvider::add_seat_extras`] answered.
+///
+/// An `Err` from either is an unknown outcome: retry under the same
+/// decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExtrasOpened {
+    /// The extras bill now, on this subscription.
+    Open(ExtrasSubscription),
+    /// Permanent: a configuration fault or a rule the provider will not
+    /// waive. Not retried until something changes (a new plan, a new opt-in,
+    /// an admin, or the reconcile clearing its cause).
+    Refused {
+        /// What the provider said.
+        reason: String,
+        /// Why, as far as the provider's answer says.
+        cause: ExtrasRefusal,
+    },
+    /// The provider answered with an error that may pass. Retry under a new
+    /// decision: the provider replays a key's first answer, errors included.
+    RetryNewDecision {
+        /// What the provider said.
+        reason: String,
+    },
+}
+
+/// What [`BillingProvider::close_extras`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtrasClosed {
+    /// The subscription was over already, ended at `ended_at` by the
+    /// provider's clock: by an earlier close of ours whose answer was lost,
+    /// or by the provider itself (its dunning, an admin).
+    AlreadyOver {
+        /// When it ended.
+        ended_at: Timestamp,
+    },
+    /// This call ended it.
+    EndedNow,
+}
+
 /// Provider-normalized webhook event.
 ///
 /// Every concrete impl translates its own payload to one of these
@@ -194,6 +341,26 @@ pub enum BillingEvent {
         user_id: String,
         /// Optional cancellation timestamp; defaults to now if `None`.
         canceled_at: Option<Timestamp>,
+    },
+    /// A subscription that bills extra replies beside a plan changed. It is
+    /// never a plan: its end arrives here with status `canceled`, never as
+    /// [`Self::SubscriptionCanceled`].
+    ExtrasChanged {
+        /// Provider-side subscription identifier.
+        provider_subscription_id: String,
+        /// Provider-side customer it bills.
+        provider_customer_id: String,
+        /// The payer (from event metadata).
+        user_id: String,
+        /// Its lifecycle status, as the provider spells it.
+        status: String,
+        /// The catalogue lookup key of the extra reply price it bills, when
+        /// the catalogue knows it.
+        price_key: Option<String>,
+        /// Start of the period its usage is invoiced over.
+        current_period_start: Option<Timestamp>,
+        /// End of that period.
+        current_period_end: Option<Timestamp>,
     },
     /// A billing payment failed — mark the subscription past-due.
     /// Tier downgrade happens after the dunning grace window, not here.
@@ -354,4 +521,43 @@ pub trait BillingProvider: Send + Sync {
     /// every subscription upsert, so the provider-side charge follows the
     /// count the group cap reads.
     async fn set_extra_athletes(&self, req: &ExtraAthletesRequest) -> AppResult<()>;
+
+    /// Open extra replies on a subscription of their own beside the plan. A
+    /// live one already on this price is returned as it is, so a retry under
+    /// the same decision adopts what the first call opened.
+    async fn open_extras(&self, req: &ExtrasOpening) -> AppResult<ExtrasOpened>;
+
+    /// Add the extra reply price to the coach's seat subscription. A seat
+    /// that already bills it is returned as it is.
+    async fn add_seat_extras(&self, req: &SeatExtras) -> AppResult<ExtrasOpened>;
+
+    /// End a subscription that bills only extra replies, invoicing the usage
+    /// counted so far. One that is over already is left as it is, and the
+    /// answer says when it ended, so the caller can tell its own close from
+    /// the provider's.
+    async fn close_extras(&self, provider_subscription_id: &str) -> AppResult<ExtrasClosed>;
+
+    /// The customer's live subscriptions that bill only extra replies, to
+    /// find one no settings row names.
+    async fn live_extras(&self, provider_customer_id: &str) -> AppResult<Vec<ExtrasSubscription>>;
+
+    /// Report one extra reply of the customer's, delivered at
+    /// `delivered_at`, under `turn_id`: a repeat of the same turn is counted
+    /// once. The caller stamps its own clock as the time it was sent.
+    async fn report_extra_reply(
+        &self,
+        provider_customer_id: &str,
+        turn_id: Uuid,
+        delivered_at: Timestamp,
+    ) -> AppResult<()>;
+
+    /// How many extra replies the provider counted for the customer from
+    /// `from` until `to`, each bound taken down to its minute. For
+    /// reconciling against what was reported; it is not what is invoiced.
+    async fn extra_replies_counted(
+        &self,
+        provider_customer_id: &str,
+        from: Timestamp,
+        to: Timestamp,
+    ) -> AppResult<u64>;
 }

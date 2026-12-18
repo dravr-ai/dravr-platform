@@ -20,6 +20,8 @@ mod billing_dummy_test;
 #[cfg(feature = "billing-stripe")]
 mod billing_stripe_calls_test;
 #[cfg(feature = "billing-stripe")]
+mod billing_stripe_extras_open_test;
+#[cfg(feature = "billing-stripe")]
 mod billing_stripe_prices_test;
 #[cfg(feature = "billing-stripe")]
 mod billing_stripe_webhook_test;

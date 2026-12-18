@@ -26,7 +26,7 @@ use dravr_tronc::dates::Timestamp;
 use dravr_tronc::error::SERVER_ERROR_START;
 use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::models::{ConversationTurnId, TenantId};
-use pierre_database::repositories::ReplyVoid;
+use pierre_database::repositories::{ReplyVoid, VoidOutcome};
 use pierre_mcp_transport::tenant_isolation::{extract_tenant_context_internal, log_tenant_failure};
 use pierre_runtime_context::A2ACtx;
 use pierre_tool_runtime::runtime::ToolRuntime;
@@ -328,9 +328,10 @@ impl A2AServer {
     }
 
     /// Stop counting the reply of `turn_id`, which the caller was not handed.
-    /// A failure is logged; the reply then stays counted.
+    /// A failure is logged; the reply then stays counted. An extra reply
+    /// already reported for billing is logged for a manual credit.
     async fn give_the_reply_back(ctx: &Arc<dyn A2ACtx>, turn_id: ConversationTurnId) {
-        if let Err(e) = ctx
+        match ctx
             .repos()
             .reply_ledger
             .void_reply(
@@ -340,7 +341,19 @@ impl A2AServer {
             )
             .await
         {
-            warn!(error = %e, turn_id = %turn_id, "A2A reply that was not handed over could not be taken off the monthly count");
+            Ok(VoidOutcome::GivenBack | VoidOutcome::NotCounted) => {}
+            Ok(VoidOutcome::MayBeBilled) => error!(
+                turn_id = %turn_id,
+                "A2A reply that was not handed over was an extra reply already reported for \
+                 billing; it needs a manual credit"
+            ),
+            Err(e) => {
+                warn!(
+                    error = %e,
+                    turn_id = %turn_id,
+                    "A2A reply that was not handed over could not be taken off the monthly count"
+                );
+            }
         }
     }
 

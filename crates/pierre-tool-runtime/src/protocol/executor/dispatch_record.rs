@@ -1,11 +1,13 @@
 // ABOUTME: Charging one dispatch to the athlete's tool budget and telling admins a tool ran
-// ABOUTME: The last step of every dispatch that answered, on every transport
+// ABOUTME: The last step of every dispatch that answered, on every transport; a connector call names its gate
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
 use std::time::Instant;
 
+use pierre_core::models::TenantId;
+use pierre_services::quota_policy::{self, QuotaPolicyInputs};
 use pierre_services::usage_counter::increment_counter;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -19,10 +21,29 @@ pub(super) struct DispatchRecord<'a> {
     pub(super) tool_name: &'a str,
     /// The transport this call arrived on — `chat`, `mcp`, `a2a`.
     pub(super) protocol: &'a str,
-    pub(super) user_id: &'a str,
+    /// Who asked: whose budget the call is charged to.
+    pub(super) user_id: Uuid,
     pub(super) response: &'a UniversalResponse,
     pub(super) tenant_uuid: Option<Uuid>,
     pub(super) started: Instant,
+}
+
+/// What a connector call's `messaging.tool_executed` adds: the caller's own
+/// plan and the tool-call gate it would hold the call to (carnet#1062).
+struct ConnectorGate {
+    /// The caller's own tier, or `unknown` when it could not be read: a tier
+    /// is never guessed.
+    plan_tier: &'static str,
+    /// `none`, the counter that would refuse the call, or `unknown`.
+    gate: &'static str,
+}
+
+impl ConnectorGate {
+    /// A gate that could not be read.
+    const UNKNOWN: Self = Self {
+        plan_tier: "unknown",
+        gate: "unknown",
+    };
 }
 
 impl UniversalExecutor {
@@ -73,12 +94,49 @@ impl UniversalExecutor {
     /// A call made for a platform-started turn is reported and never charged
     /// ([`Self::with_tool_call_charge`]).
     ///
+    /// A connector call — one an MCP client or an A2A agent made itself —
+    /// also names its caller's own plan (`plan_tier`), the tool-call gate
+    /// that plan would hold the call to (`gate`), and the verified client it
+    /// came through (`client`, `none` for a credential that names no client,
+    /// such as an API key), read before this call is charged. That is
+    /// the record plan gates are decided from in `PostHog`. `plan_tier`, not
+    /// `tier`: the analytics sink writes its own `tier` over every event's.
+    /// No argument of the call is ever recorded.
+    ///
     /// Fire-and-forget: a counter write must never fail a tool the athlete
-    /// already received an answer from.
+    /// already received an answer from, and neither does a gate that cannot
+    /// be read, which is reported as `unknown`.
     pub(super) async fn record_dispatch(&self, r: DispatchRecord<'_>) {
-        let duration_ms = u64::try_from(r.started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let tenant_id = r.tenant_uuid.map_or_default(|t| t.to_string());
+        self.log_dispatch(&r, &tenant_id).await;
+        if self.charges_tool_calls && r.response.success && !tenant_id.is_empty() {
+            self.charge_tool_call(&r, &tenant_id).await;
+        }
+    }
 
+    /// Log the `messaging.tool_executed` event of `r`, with the connector
+    /// gate fields when an outside client made the call itself.
+    async fn log_dispatch(&self, r: &DispatchRecord<'_>, tenant_id: &str) {
+        let duration_ms = u64::try_from(r.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if !self.is_outside_clients_own_call() {
+            info!(
+                target: "notify",
+                event = "messaging.tool_executed",
+                tenant_id = %tenant_id,
+                channel = %r.protocol,
+                tool_name = %r.tool_name,
+                success = r.response.success,
+                duration_ms = duration_ms,
+                "tool executed"
+            );
+            return;
+        }
+        let gate = self.connector_gate(r.user_id, r.tenant_uuid).await;
+        let client = self
+            .credential
+            .as_ref()
+            .and_then(|credential| credential.client_id.as_deref())
+            .unwrap_or("none");
         info!(
             target: "notify",
             event = "messaging.tool_executed",
@@ -87,20 +145,50 @@ impl UniversalExecutor {
             tool_name = %r.tool_name,
             success = r.response.success,
             duration_ms = duration_ms,
+            plan_tier = gate.plan_tier,
+            gate = gate.gate,
+            client = client,
             "tool executed"
         );
+    }
 
-        if !self.charges_tool_calls || !r.response.success || tenant_id.is_empty() {
-            return;
-        }
-
+    /// Charge the successful call `r` to the daily and weekly tool-call
+    /// counters of its tenant; a failed write is logged, never returned.
+    async fn charge_tool_call(&self, r: &DispatchRecord<'_>, tenant_id: &str) {
         let repo = self.resources.repos().usage_counters.as_ref();
+        let user_id = r.user_id.to_string();
         for counter_type in ["daily_tool_calls", "weekly_tool_calls"] {
-            if let Err(e) = increment_counter(repo, &tenant_id, r.user_id, counter_type, 1).await {
+            if let Err(e) = increment_counter(repo, tenant_id, &user_id, counter_type, 1).await {
                 warn!(
                     tool_name = r.tool_name,
                     counter_type, "failed to charge tool call: {e}"
                 );
+            }
+        }
+    }
+
+    /// The caller's own plan and the tool-call gate it would hold their next
+    /// call to, counted under the tenant the call is charged to.
+    async fn connector_gate(&self, user_id: Uuid, tenant: Option<Uuid>) -> ConnectorGate {
+        let Some(tenant) = tenant else {
+            return ConnectorGate::UNKNOWN;
+        };
+        let admin_config = self.resources.admin_config();
+        let inputs = QuotaPolicyInputs {
+            repos: self.resources.repos().as_ref(),
+            admin_config: admin_config.as_deref(),
+        };
+        match quota_policy::own_tool_gate(&inputs, TenantId::from_uuid(tenant), user_id).await {
+            Ok(gate) => ConnectorGate {
+                plan_tier: gate.plan_tier.as_str(),
+                gate: gate.label(),
+            },
+            Err(e) => {
+                warn!(
+                    user_id = %user_id,
+                    "the tool-call gate of a connector call could not be read: {e}"
+                );
+                ConnectorGate::UNKNOWN
             }
         }
     }

@@ -244,6 +244,9 @@ mod pipeline {
             text: &str,
         ) -> AppResult<()> {
             let ctx = self.resources.chat_pipeline_context();
+            // The platform answers an emergency itself, whatever is left of
+            // the athlete's tool calls (carnet#1062).
+            let platform_answers = reports_an_emergency(&ctx, text);
             check_pre_chat_quotas_scoped(
                 &ctx,
                 tenant_id,
@@ -251,6 +254,7 @@ mod pipeline {
                 &PreChatScope {
                     conversation_id: None,
                     agent_id: None,
+                    draws_tool_calls: !platform_answers,
                 },
             )
             .await?;
@@ -267,7 +271,7 @@ mod pipeline {
                     // An A2A thread is the athlete's own, never a group's.
                     group: None,
                     turn_id: None,
-                    platform_answers: reports_an_emergency(&ctx, text),
+                    platform_answers,
                 },
                 Timestamp::now(),
             )

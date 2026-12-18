@@ -177,6 +177,8 @@ pub mod pushed_data;
 pub mod recipes;
 /// Which stored replies drew on whose monthly allowance.
 pub mod reply_ledger;
+/// Whether a payer's extra replies sell, where they bill and over which period.
+pub mod reply_overage_settings;
 /// Messaging turns the shutdown drain handed off, leased to one re-runner at a time
 pub mod resumable_turns;
 /// Endurance cached GPX `route_summaries` repository (Postgres)

@@ -1,4 +1,4 @@
-// ABOUTME: What the Stripe adapter asks Stripe for — checkout sessions, live plans, a resume, the per-athlete line
+// ABOUTME: What the Stripe adapter asks Stripe for — checkout sessions, live plans, a resume, the per-athlete line, extra replies
 // ABOUTME: Each test reads the raw request a local stand-in received
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -7,13 +7,16 @@
 //! The requests of the `billing-stripe` provider.
 #![allow(missing_docs, clippy::unwrap_used)]
 
-use pierre_core::billing::prices::BillingInterval;
+use dravr_tronc::dates::Timestamp;
+use pierre_core::billing::prices::{BillingInterval, PriceBook};
 use pierre_core::billing::{
-    BillingProvider, CheckoutPromotion, CheckoutRequest, ExtraAthletesRequest, PortalRequest,
+    BillingProvider, CheckoutPromotion, CheckoutRequest, ExtraAthletesRequest, ExtrasClosed,
+    ExtrasOpened, ExtrasOpening, ExtrasSubscription, PortalRequest,
 };
 use pierre_core::errors::ErrorCode;
 use pierre_core::models::{PercentDiscount, UserTier};
 use serde_json::{json, Value};
+use uuid::Uuid;
 
 use crate::stripe_stub::{
     catalogue_prices, price_id, price_list as list, provider_at, StripeStub, NOWHERE,
@@ -53,7 +56,7 @@ fn refusal(message: &str) -> (u16, Value) {
 }
 
 /// The posted form of `request`, percent-decoded, one `key=value` per entry.
-fn form(request: &str) -> Vec<String> {
+pub(crate) fn form(request: &str) -> Vec<String> {
     let body = request.split("\r\n\r\n").nth(1).unwrap();
     body.split('&')
         .map(|pair| {
@@ -77,7 +80,7 @@ fn assert_posts(request: &str, entries: &[&str]) {
 }
 
 /// The `Idempotency-Key` of `request`.
-fn idempotency_key(request: &str) -> String {
+pub(crate) fn idempotency_key(request: &str) -> String {
     request
         .lines()
         .find_map(|line| {
@@ -85,7 +88,7 @@ fn idempotency_key(request: &str) -> String {
             name.eq_ignore_ascii_case("idempotency-key")
                 .then(|| value.trim().to_owned())
         })
-        .expect("bug: a checkout is sent with no idempotency key")
+        .expect("bug: a call is sent with no idempotency key")
 }
 
 #[tokio::test]
@@ -775,4 +778,341 @@ async fn a_refused_per_athlete_line_becomes_external_service() {
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::ExternalServiceError);
     assert!(err.message.contains("No such price"), "{}", err.message);
+}
+
+/// A line billing the catalogue's metered price under `lookup_key`, from
+/// `period_start` for a month.
+pub(crate) fn metered_line(lookup_key: &str, period_start: i64) -> Value {
+    json!({
+        "id": format!("si_{lookup_key}"),
+        "current_period_start": period_start,
+        "current_period_end": period_start + 2_678_400,
+        "price": {
+            "id": price_id(lookup_key),
+            "lookup_key": lookup_key,
+            "recurring": { "interval": "month", "usage_type": "metered", "meter": "mtr_replies" }
+        }
+    })
+}
+
+#[tokio::test]
+async fn setting_extra_athletes_leaves_the_metered_line_alone() {
+    for (held, quantity, written) in [
+        // Beside the seat, the metered line is no per-athlete line to set.
+        (
+            vec![(SEAT, SEAT_KEY, 1)],
+            3,
+            "POST /v1/subscription_items ".to_owned(),
+        ),
+        (
+            vec![(SEAT, SEAT_KEY, 1), (ATHLETE, ATHLETE_KEY, 2)],
+            5,
+            format!("POST /v1/subscription_items/si_{ATHLETE} "),
+        ),
+    ] {
+        let mut coach = subscription("sub_coach", "active", &held);
+        coach["items"]["data"]
+            .as_array_mut()
+            .unwrap()
+            .push(metered_line("reply_overage", 1_765_000_000));
+        let items = coach["items"]["data"].as_array().unwrap().clone();
+        let stub = StripeStub::start(vec![
+            (200, list(&[coach])),
+            (200, list(&items)),
+            item(ATHLETE, quantity),
+        ])
+        .await;
+        stub.provider()
+            .set_extra_athletes(&extra_athletes(quantity))
+            .await
+            .expect("bug: a seat billing extra replies cannot set its athletes");
+        let calls = stub.calls();
+        assert!(
+            calls[2].starts_with(&written),
+            "bug: the per-athlete charge went to another line: {}",
+            calls[2]
+        );
+        assert!(
+            !calls[2].contains("si_reply_overage")
+                && !form(&calls[2]).contains(&"price=price_reply_overage".to_owned()),
+            "bug: the extra replies line was set as athletes: {}",
+            calls[2]
+        );
+    }
+}
+
+const PLUS_EXTRA: &str = "reply_overage_plus";
+
+#[tokio::test]
+async fn extras_open_on_their_own_monthly_subscription_in_the_plans_currency() {
+    let mut plan = subscription(
+        "sub_plan",
+        "active",
+        &[(
+            "price_athlete_plus_monthly",
+            Some("athlete_plus_monthly"),
+            1,
+        )],
+    );
+    plan["currency"] = json!("eur");
+    plan["default_payment_method"] = json!("pm_plan");
+    let mut opened = subscription("sub_extras", "active", &[]);
+    opened["metadata"]["dravr_kind"] = json!("extras");
+    opened["items"]["data"] = json!([metered_line(PLUS_EXTRA, 1_765_000_000)]);
+    let price = catalogue_prices()
+        .into_iter()
+        .find(|price| price["lookup_key"] == PLUS_EXTRA)
+        .unwrap();
+    let stub = StripeStub::start(vec![
+        // The plan, read for its currency and its card.
+        (200, list(&[plan.clone()])),
+        // The price's meter, then what already bills it.
+        (200, price),
+        (200, list(&[plan])),
+        (200, json!({ "id": "sub_extras" })),
+        (200, opened),
+    ])
+    .await;
+    let outcome = stub
+        .provider()
+        .open_extras(&ExtrasOpening {
+            provider_customer_id: "cus_coach".to_owned(),
+            plan_subscription_id: "sub_plan".to_owned(),
+            price_key: PLUS_EXTRA.to_owned(),
+            tenant_id: "ten-1".to_owned(),
+            user_id: "user-1".to_owned(),
+            decision_id: "decision-1".to_owned(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        ExtrasOpened::Open(ExtrasSubscription {
+            provider_subscription_id: "sub_extras".to_owned(),
+            status: "active".to_owned(),
+            price_key: Some(PLUS_EXTRA.to_owned()),
+            current_period_start: Timestamp::from_epoch_seconds(1_765_000_000).ok(),
+            current_period_end: Timestamp::from_epoch_seconds(1_767_678_400).ok(),
+        }),
+        "bug: the opened subscription reads as another"
+    );
+    let created = &stub.calls()[3];
+    assert!(
+        created.starts_with("POST /v1/subscriptions "),
+        "bug: the extras were not opened on a subscription of their own: {created}"
+    );
+    assert_posts(
+        created,
+        &[
+            "customer=cus_coach",
+            &format!("items[0][price]={}", price_id(PLUS_EXTRA)),
+            "currency=eur",
+            "default_payment_method=pm_plan",
+            "automatic_tax[enabled]=true",
+            "metadata[dravr_kind]=extras",
+            "metadata[tenant_id]=ten-1",
+            "metadata[user_id]=user-1",
+        ],
+    );
+    assert_eq!(
+        idempotency_key(created),
+        "extras-open-decision-1",
+        "bug: a retry of the same decision could open a second subscription"
+    );
+    assert_eq!(
+        PriceBook::catalogue()
+            .unwrap()
+            .price(PLUS_EXTRA)
+            .map(|price| price.interval),
+        Some(BillingInterval::Month),
+        "bug: extra replies are not billed by the month"
+    );
+}
+
+/// Report one extra reply of `cus_coach`'s for `turn`, delivered at
+/// `delivered_at`. Returns the request sent.
+async fn report(turn: Uuid, delivered_at: Timestamp) -> String {
+    let receipt = json!({
+        "identifier": turn.to_string(),
+        "event_name": "reply_overage",
+        "timestamp": delivered_at.epoch_seconds(),
+    });
+    let stub = StripeStub::start(vec![(200, receipt)]).await;
+    stub.provider()
+        .report_extra_reply("cus_coach", turn, delivered_at)
+        .await
+        .expect("bug: a meter event Stripe recorded reads as a failed report");
+    stub.only_call()
+}
+
+#[tokio::test]
+async fn the_meter_event_name_is_the_catalogues() {
+    let sent = report(Uuid::new_v4(), Timestamp::now()).await;
+    assert!(
+        sent.starts_with("POST /v1/billing/meter_events "),
+        "bug: an extra reply was not sent as a meter event: {sent}"
+    );
+    assert_posts(
+        &sent,
+        &[&format!(
+            "event_name={}",
+            PriceBook::catalogue().unwrap().meter_event_name
+        )],
+    );
+}
+
+#[tokio::test]
+async fn the_meter_event_carries_the_delivery_time() {
+    let turn = Uuid::new_v4();
+    let delivered_at = Timestamp::from_epoch_seconds(1_765_000_123).unwrap();
+    let sent = report(turn, delivered_at).await;
+    assert_posts(
+        &sent,
+        &[
+            "timestamp=1765000123",
+            &format!("identifier={turn}"),
+            "payload[value]=1",
+            "payload[stripe_customer_id]=cus_coach",
+        ],
+    );
+}
+
+#[tokio::test]
+async fn a_report_stripe_holds_already_counts_as_reported() {
+    let turn = Uuid::new_v4();
+    let delivered_at = Timestamp::from_epoch_seconds(1_765_000_123).unwrap();
+    let stub = StripeStub::start(vec![refusal(&format!(
+        "An event already exists with identifier {turn}."
+    ))])
+    .await;
+    stub.provider()
+        .report_extra_reply("cus_coach", turn, delivered_at)
+        .await
+        .expect("bug: a report whose first send Stripe counted is retried until it is given up");
+    stub.only_call();
+}
+
+#[tokio::test]
+async fn a_held_identifier_of_another_turn_is_a_refusal() {
+    let stub = StripeStub::start(vec![refusal(
+        "An event already exists with identifier another-turn.",
+    )])
+    .await;
+    let err = stub
+        .provider()
+        .report_extra_reply("cus_coach", Uuid::new_v4(), Timestamp::now())
+        .await
+        .expect_err("bug: Stripe's answer about another turn reads as this one reported");
+    assert_eq!(
+        err.code,
+        ErrorCode::ExternalServiceError,
+        "bug: a refused meter event does not read as Stripe's error"
+    );
+}
+
+#[tokio::test]
+async fn closing_extra_replies_invoices_their_usage_at_once() {
+    let mut live = subscription("sub_extras", "active", &[]);
+    live["metadata"]["dravr_kind"] = json!("extras");
+    live["items"]["data"] = json!([metered_line(PLUS_EXTRA, 1_765_000_000)]);
+    let mut ended = live.clone();
+    ended["status"] = json!("canceled");
+    ended["canceled_at"] = json!(Timestamp::now().epoch_seconds() + 60);
+    let stub = StripeStub::start(vec![(200, live), (200, ended)]).await;
+    let closed = stub.provider().close_extras("sub_extras").await.unwrap();
+    assert_eq!(
+        closed,
+        ExtrasClosed::EndedNow,
+        "bug: the close that ended the subscription reads as an end before it"
+    );
+    let calls = stub.calls();
+    let cancel = calls
+        .iter()
+        .find(|call| call.starts_with("DELETE /v1/subscriptions/sub_extras"))
+        .expect("bug: closing extra replies never cancels their subscription");
+    // Stripe's plain cancel issues no final invoice and drops the usage not
+    // billed yet (measured on test clocks, 2026-12-17).
+    let request_line = cancel.lines().next().unwrap_or_default();
+    assert!(
+        request_line.contains("invoice_now=true"),
+        "bug: closing extra replies drops the usage of their last period: {request_line}"
+    );
+}
+
+#[tokio::test]
+async fn live_extras_are_the_customers_live_subscriptions_marked_extras() {
+    let plan = subscription(
+        "sub_plan",
+        "active",
+        &[(
+            "price_athlete_plus_monthly",
+            Some("athlete_plus_monthly"),
+            1,
+        )],
+    );
+    let mut extras = subscription("sub_extras", "active", &[]);
+    extras["metadata"]["dravr_kind"] = json!("extras");
+    extras["items"]["data"] = json!([metered_line(PLUS_EXTRA, 1_765_000_000)]);
+    let mut ended = extras.clone();
+    ended["id"] = json!("sub_extras_ended");
+    ended["status"] = json!("canceled");
+    let stub = StripeStub::start(vec![(200, list(&[plan, extras, ended]))]).await;
+    let live = stub.provider().live_extras("cus_coach").await.unwrap();
+    assert_eq!(
+        live,
+        [ExtrasSubscription {
+            provider_subscription_id: "sub_extras".to_owned(),
+            status: "active".to_owned(),
+            price_key: Some(PLUS_EXTRA.to_owned()),
+            current_period_start: Timestamp::from_epoch_seconds(1_765_000_000).ok(),
+            current_period_end: Timestamp::from_epoch_seconds(1_767_678_400).ok(),
+        }],
+        "bug: the live extras list holds a plan, an ended subscription, or loses a field"
+    );
+    let listed = stub.only_call();
+    assert!(
+        listed.starts_with("GET /v1/subscriptions?customer=cus_coach&"),
+        "bug: the live extras were read from another customer or endpoint: {listed}"
+    );
+}
+
+#[tokio::test]
+async fn the_meter_count_is_read_from_the_catalogues_meter_on_whole_minutes() {
+    let summary = json!({
+        "object": "billing.meter_event_summary",
+        "meter": "mtr_replies",
+        "aggregated_value": 7.0,
+        "start_time": 1_765_000_020,
+        "end_time": 1_765_086_420,
+    });
+    for (answer, expected) in [(list(&[summary]), 7), (list(&[]), 0)] {
+        let stub = StripeStub::start(vec![(200, answer)]).await;
+        let counted = stub
+            .provider()
+            .extra_replies_counted(
+                "cus_coach",
+                Timestamp::from_epoch_seconds(1_765_000_059).unwrap(),
+                Timestamp::from_epoch_seconds(1_765_086_459).unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            counted, expected,
+            "bug: the meter's count reads as another number"
+        );
+        let call = stub.only_call();
+        let request_line = call.lines().next().unwrap_or_default();
+        for part in [
+            "GET /v1/billing/meters/mtr_replies/event_summaries?",
+            "customer=cus_coach",
+            "start_time=1765000020",
+            "end_time=1765086420",
+        ] {
+            assert!(
+                request_line.contains(part),
+                "bug: the count is not read from the catalogue's meter on whole minutes \
+                 ({part}): {request_line}"
+            );
+        }
+    }
 }

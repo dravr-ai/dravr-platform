@@ -967,6 +967,13 @@ fn spawn_background_workers(
         start_landing_sweeper(&resources);
     }
 
+    // Start the extra replies sweep (carnet#1062): reports every sold extra
+    // reply that is due, and settles every opening or closing payer.
+    {
+        use pierre_mcp_server::services::reply_overage_jobs::start_extra_reply_sweeper;
+        start_extra_reply_sweeper(&resources);
+    }
+
     // Start the Garmin push inbox sweep (carnet#1155): runs every pushed
     // batch an instance stored but did not finish (it died, or a run was
     // handed back with a backoff), and deletes processed rows after a day.

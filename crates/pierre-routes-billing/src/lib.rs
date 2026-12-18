@@ -6,7 +6,8 @@
 
 //! # Pierre Billing Routes
 //!
-//! Hosts the `/api/billing/{checkout,portal,resume,subscription,invoices,plans}`
+//! Hosts the
+//! `/api/billing/{checkout,portal,resume,subscription,invoices,plans,extra-replies}`
 //! REST endpoints and the `/webhooks/{provider}` receiver, dispatching to the
 //! active [`pierre_core::billing::BillingProvider`] for vendor-specific
 //! work (hosted session creation, webhook signature verification, payload
@@ -25,10 +26,12 @@
 pub mod billing;
 mod checkout;
 mod entitlement;
+mod extra_replies;
 mod plans;
 mod region;
 mod webhook;
 
 pub use billing::billing_routes;
+pub use extra_replies::{ExtraRepliesBody, ExtraRepliesView};
 pub use plans::{PlanPrice, PlanView, PlansResponse};
 pub use webhook::{dispatch_billing_event, EventOutcome};

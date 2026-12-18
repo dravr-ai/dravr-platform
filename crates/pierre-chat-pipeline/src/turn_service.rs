@@ -71,6 +71,7 @@ use crate::stages::agent_mention::resolve_agent_mention;
 use crate::stages::command_persistence::{
     is_room_visible, persist_command_turn, CommandPersistence, PersistedCommandReply,
 };
+use crate::stages::guardrails::reports_an_emergency;
 use crate::stages::prompt_assembly::answering_agent_id;
 use crate::surface_profile::{SurfaceId, SurfaceProfile};
 use crate::turn::{AmbientContext, TurnInput};
@@ -469,6 +470,10 @@ async fn execute_turn(
         &PreChatScope {
             conversation_id: Some(request.conversation_id.as_str()),
             agent_id: agent_id.as_deref(),
+            // A platform turn spends none of the athlete's tool calls, and the
+            // emergency redirect is answered whatever is left (carnet#1062).
+            draws_tool_calls: request.origin.charges_athlete_quota()
+                && !reports_an_emergency(ctx, &request.content),
         },
     )
     .await?;

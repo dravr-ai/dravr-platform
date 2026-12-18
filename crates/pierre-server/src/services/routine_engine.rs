@@ -109,6 +109,7 @@ use crate::services::custom_routine::{run_custom_routine, CustomRun};
 use crate::services::morning_brief::{run_morning_brief, BriefRun};
 use crate::services::platform_post::{PlatformPost, PostSurface};
 use crate::services::post_delivery::PostAthlete;
+use crate::services::reply_overage_jobs::{reconcile_extra_replies, ExtrasRuntime};
 use crate::services::routine_change_offer::{self, ChangeOffer};
 use crate::services::routine_gates::{gate, Gate, Recipient, SilentSince};
 use crate::services::routine_waker::{
@@ -755,6 +756,12 @@ impl RoutineEngine {
             }
             SystemJob::CohortReminder => {
                 Box::pin(remind_alpha_cohort(&resources, self.resolver.as_ref(), now)).await;
+            }
+            SystemJob::ReplyOverage => {
+                let runtime = ExtrasRuntime::of(&resources);
+                if let Err(e) = Box::pin(reconcile_extra_replies(&runtime)).await {
+                    warn!(error = %e, "Routines: the extra replies reconcile failed");
+                }
             }
         }
         let next = job.next_after(run.max(now - job.catch_up()));

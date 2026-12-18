@@ -81,6 +81,19 @@ export interface QuotaCounter {
   burst_zone: boolean;
   /** ISO 8601. */
   resets_at: string;
+  /**
+   * The extra replies bought past the monthly replies, while they sell: such a
+   * payer is buying, not blocked. Only on `monthly_replies`.
+   */
+  extra_replies?: ExtraRepliesUse;
+}
+
+/** The extra replies a payer bought in their billing window. */
+export interface ExtraRepliesUse {
+  /** Extra replies counted under the cap. */
+  used: number;
+  /** The cap; `null` on a coach seat with none set. */
+  cap: number | null;
 }
 
 /** `GET /api/users/me/quota`: the effective tier and every counter the chat write path checks. */
@@ -161,4 +174,52 @@ export interface PortalResponse {
 /** `POST /api/billing/resume`: the paused plan's status at the provider. Its tier returns a moment later. */
 export interface ResumeResponse {
   status: string;
+}
+
+/** Where a payer's extra replies stand. */
+export type ExtraRepliesState = 'off' | 'opening' | 'live' | 'held' | 'closing' | 'unavailable';
+
+/** Why no extra replies are sold to a payer, when the state is `unavailable`. */
+export type ExtraRepliesUnavailableReason =
+  | 'billing_closed'
+  | 'no_plan'
+  | 'plan_ended'
+  | 'plan_not_active'
+  | 'plan_sells_none'
+  | 'tier_overridden'
+  | 'cohort'
+  | 'no_payment_method';
+
+/** `GET /api/billing/extra-replies`, and the answer to its `PUT`. */
+export interface ExtraRepliesView {
+  state: ExtraRepliesState;
+  /** Set only when `state` is `unavailable`. */
+  unavailable_reason: ExtraRepliesUnavailableReason | null;
+  /** True on a coach seat: they sell with no opt-in, and cannot be turned off. */
+  automatic: boolean;
+  /** A Plus or Pro payer's opt-in. */
+  enabled: boolean;
+  /** The monthly cap the payer set. */
+  monthly_cap: number | null;
+  /** Whether opting in needs a cap (Plus and Pro). */
+  cap_required: boolean;
+  /** Extra replies counted under the cap in the current billing window, while they sell. */
+  used: number | null;
+  /** When that window ends and the cap starts again (ISO 8601), while they sell. */
+  resets_at: string | null;
+  /**
+   * What one costs, before tax, per currency in its smallest unit; `null` when the plan sells
+   * none, and in a `PUT` answer whose change landed while the price list could not be read.
+   */
+  unit_price: BillingAmounts | null;
+}
+
+/**
+ * `PUT /api/billing/extra-replies` body. A Plus or Pro payer opts in with a cap from
+ * 1 to 10,000 and out with `enabled: false`, which keeps the cap; a coach seat sets or
+ * clears its cap and is refused `enabled: false`.
+ */
+export interface ExtraRepliesChoice {
+  enabled: boolean;
+  monthly_cap: number | null;
 }

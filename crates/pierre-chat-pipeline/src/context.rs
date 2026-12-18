@@ -26,7 +26,7 @@ use pierre_services::user_routines::RoutineScheduler;
 use pierre_tool_runtime::registry::ToolRegistry;
 use pierre_tool_runtime::runtime::ToolRuntime;
 
-use crate::{stages, McpBridgeProvider, PoolAlert};
+use crate::{stages, ExtraReplyQueue, McpBridgeProvider, PoolAlert};
 
 /// Shared state for every chat pipeline stage.
 ///
@@ -145,6 +145,10 @@ pub struct ChatPipelineContext {
     /// in a build without messaging or before the engine is installed, where
     /// the next counted reply past the warning share tells them instead.
     pub pool_alert: Option<Arc<dyn PoolAlert>>,
+    /// Queues the report of each extra reply sold with a reply, for when it
+    /// is due (carnet#1062). `None` where Cloud Tasks does not deliver, where
+    /// the sweep reports each row once it is due.
+    pub extra_replies: Option<Arc<dyn ExtraReplyQueue>>,
 }
 
 impl fmt::Debug for ChatPipelineContext {
@@ -189,6 +193,7 @@ impl fmt::Debug for ChatPipelineContext {
         debug.field("memory_extraction_prompt", &self.memory_extraction_prompt);
         debug.field("routine_scheduler", &self.routine_scheduler.is_some());
         debug.field("pool_alert", &self.pool_alert.is_some());
+        debug.field("extra_replies", &self.extra_replies.is_some());
         debug.finish_non_exhaustive()
     }
 }

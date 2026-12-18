@@ -37,12 +37,13 @@ use crate::repositories::{
     ImpersonationRepository, LlmCredentialRepository, LlmUsageRepository, MobilityRepository,
     OAuth2ServerRepository, OAuthClientStateRepository, OAuthTokenRepository,
     PasswordResetRepository, PrescribedWorkoutRepository, ProfileRepository,
-    ProviderConnectionRepository, RecipeRepository, RecoveryRepository, RouteSummaryRepository,
-    SecurityRepository, SeederRepository, SleepRepository, StoreListingsRepository,
-    SubscriptionsRepository, SyncCursorRepository, TenantRepository, ToolSelectionRepository,
-    TrainingHistoryRepository, UsageCounterRepository, UsageRepository, UserCohortRepository,
-    UserMcpTokenRepository, UserPhysiologicalProfileRepository, UserRateLimitOverrideRepository,
-    UserRepository, UserTierOverrideRepository, WeatherCacheRepository, WorkoutTemplateRepository,
+    ProviderConnectionRepository, RecipeRepository, RecoveryRepository, ReplyLedgerRepository,
+    ReplyOverageSettingsRepository, RouteSummaryRepository, SecurityRepository, SeederRepository,
+    SleepRepository, StoreListingsRepository, SubscriptionsRepository, SyncCursorRepository,
+    TenantRepository, ToolSelectionRepository, TrainingHistoryRepository, UsageCounterRepository,
+    UsageRepository, UserCohortRepository, UserMcpTokenRepository,
+    UserPhysiologicalProfileRepository, UserRateLimitOverrideRepository, UserRepository,
+    UserTierOverrideRepository, WeatherCacheRepository, WorkoutTemplateRepository,
 };
 use crate::RepositoryRegistry;
 use dravr_riviere::TimeSeriesStore;
@@ -275,6 +276,11 @@ pub struct UsageRepos {
     pub llm_usage: Arc<dyn LlmUsageRepository>,
     /// Stripe-backed subscription rows
     pub subscriptions: Arc<dyn SubscriptionsRepository>,
+    /// Each payer's extra replies: whether they sell and where they bill
+    pub reply_overage_settings: Arc<dyn ReplyOverageSettingsRepository>,
+    /// Counted replies — the extra replies an ended subscription can no
+    /// longer bill are dropped from it
+    pub reply_ledger: Arc<dyn ReplyLedgerRepository>,
 }
 
 impl fmt::Debug for UsageRepos {
@@ -298,6 +304,8 @@ impl UsageRepos {
             llm_credentials: Arc::clone(&registry.llm_credentials),
             llm_usage: Arc::clone(&registry.llm_usage),
             subscriptions: Arc::clone(&registry.subscriptions),
+            reply_overage_settings: Arc::clone(&registry.reply_overage_settings),
+            reply_ledger: Arc::clone(&registry.reply_ledger),
         }
     }
 }

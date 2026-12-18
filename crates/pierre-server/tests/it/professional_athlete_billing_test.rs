@@ -35,8 +35,9 @@ use helpers::notify_capture::{capture_logs, capture_notify, named};
 use pierre_core::billing::prices::PriceBook;
 use pierre_core::billing::{
     BillingEvent, BillingProvider, CheckoutRequest, CheckoutResponse, EventEnvelope,
-    ExtraAthletesRequest, Invoice, LivePlan, PortalRequest, PortalResponse, ResumeResponse,
-    SubscriptionEventPayload, WebhookPayload,
+    ExtraAthletesRequest, ExtrasClosed, ExtrasOpened, ExtrasOpening, ExtrasSubscription, Invoice,
+    LivePlan, PortalRequest, PortalResponse, ResumeResponse, SeatExtras, SubscriptionEventPayload,
+    WebhookPayload,
 };
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::agents::CreateAgentRequest;
@@ -165,6 +166,54 @@ impl BillingProvider for RecordingBilling {
             ));
         }
         Ok(())
+    }
+
+    async fn open_extras(&self, req: &ExtrasOpening) -> AppResult<ExtrasOpened> {
+        Err(AppError::internal(format!(
+            "extra replies ({}) are not part of these tests",
+            req.provider_customer_id
+        )))
+    }
+
+    async fn add_seat_extras(&self, req: &SeatExtras) -> AppResult<ExtrasOpened> {
+        Err(AppError::internal(format!(
+            "extra replies ({}) are not part of these tests",
+            req.provider_subscription_id
+        )))
+    }
+
+    async fn close_extras(&self, provider_subscription_id: &str) -> AppResult<ExtrasClosed> {
+        Err(AppError::internal(format!(
+            "extra replies ({provider_subscription_id}) are not part of these tests"
+        )))
+    }
+
+    async fn live_extras(&self, provider_customer_id: &str) -> AppResult<Vec<ExtrasSubscription>> {
+        Err(AppError::internal(format!(
+            "extra replies ({provider_customer_id}) are not part of these tests"
+        )))
+    }
+
+    async fn report_extra_reply(
+        &self,
+        provider_customer_id: &str,
+        turn_id: Uuid,
+        _delivered_at: Timestamp,
+    ) -> AppResult<()> {
+        Err(AppError::internal(format!(
+            "extra reply {turn_id} ({provider_customer_id}) is not part of these tests"
+        )))
+    }
+
+    async fn extra_replies_counted(
+        &self,
+        provider_customer_id: &str,
+        _from: Timestamp,
+        _to: Timestamp,
+    ) -> AppResult<u64> {
+        Err(AppError::internal(format!(
+            "extra replies ({provider_customer_id}) are not part of these tests"
+        )))
     }
 }
 

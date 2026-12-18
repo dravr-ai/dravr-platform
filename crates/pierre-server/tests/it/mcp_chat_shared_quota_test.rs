@@ -106,9 +106,18 @@ mod shared_quota_tests {
         user_id: Uuid,
         tenant_id: TenantId,
     ) -> Result<Option<(String, i64)>> {
+        chat_verdict_in(resources, user_id, tenant_id, &PreChatScope::default()).await
+    }
+
+    /// [`chat_verdict`] for a turn of `scope`.
+    async fn chat_verdict_in(
+        resources: &Arc<ServerContext>,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        scope: &PreChatScope<'_>,
+    ) -> Result<Option<(String, i64)>> {
         let ctx = resources.chat_pipeline_context();
-        match check_pre_chat_quotas_scoped(&ctx, tenant_id, user_id, &PreChatScope::default()).await
-        {
+        match check_pre_chat_quotas_scoped(&ctx, tenant_id, user_id, scope).await {
             Ok(_) => Ok(None),
             Err(e) => {
                 assert_eq!(
@@ -324,6 +333,72 @@ mod shared_quota_tests {
             "MCP refusal waits {mcp_wait}s, midnight is {to_midnight}s away"
         );
         assert!(mcp_refused(&resources, user_id, tenant_id).await);
+        Ok(())
+    }
+
+    /// carnet#1062: one daily tool allowance on both doors. Calls an athlete
+    /// makes over `/mcp` are charged to the counter a chat turn they send is
+    /// checked against, so the call that reaches the free plan's burst
+    /// refuses their next turn, at the number `/mcp` itself refuses at.
+    #[tokio::test]
+    async fn calls_made_over_mcp_refuse_the_next_chat_turn() -> Result<()> {
+        let (resources, user_id, tenant_id) = setup().await?;
+        set_billing_open(&resources, ConfigScope::User(&user_id.to_string()), true).await;
+        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+        let hard_limit = (STARTER.daily_tool_calls as f64 * BURST_MULTIPLIER) as i64;
+        set_counter(
+            &resources,
+            user_id,
+            tenant_id,
+            "daily_tool_calls",
+            hard_limit - 1,
+        )
+        .await;
+        let athletes_turn = PreChatScope {
+            draws_tool_calls: true,
+            ..PreChatScope::default()
+        };
+        assert_eq!(
+            chat_verdict_in(&resources, user_id, tenant_id, &athletes_turn).await?,
+            None,
+            "a chat turn is allowed one call below the burst of {hard_limit}"
+        );
+
+        let body = tools_call_over_http(&resources, user_id).await;
+        assert_ne!(
+            body["result"]["isError"], true,
+            "test setup bug: the last call of the day must be served and charged: {body}"
+        );
+        let svc = UsageCounterService::new(
+            resources.common.repos.usage_counters.as_ref(),
+            default_admin_config(),
+        );
+        let charged = svc
+            .get_current(
+                &tenant_id.to_string(),
+                &user_id.to_string(),
+                "daily_tool_calls",
+            )
+            .await?;
+        assert_eq!(
+            charged, hard_limit,
+            "test setup bug: the /mcp call is charged where the chat turn is checked"
+        );
+
+        assert_eq!(
+            chat_verdict_in(&resources, user_id, tenant_id, &athletes_turn).await?,
+            Some(("daily_tool_calls".to_owned(), STARTER.daily_tool_calls)),
+            "bug: calls made over /mcp must refuse the athlete's next chat turn"
+        );
+        assert_eq!(
+            chat_verdict(&resources, user_id, tenant_id).await?,
+            None,
+            "bug: a turn that spends no tool call is not held to the tool allowance"
+        );
+        assert!(
+            mcp_refused(&resources, user_id, tenant_id).await,
+            "the /mcp door refuses at the same {hard_limit}"
+        );
         Ok(())
     }
 

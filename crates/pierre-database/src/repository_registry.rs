@@ -41,20 +41,21 @@ use crate::repositories::{
     PrescribedWorkoutRepository, ProductUpdatesRepository, ProfileRepository,
     ProviderConnectionRepository, ProviderDataRepository, PushedDataRepository,
     ReactionPreferencesRepository, RecipeRepository, RecoveryRepository, ReplyLedgerRepository,
-    ResumableTurnRepository, RouteSummaryRepository, RoutineConsentRepository, RoutineRepository,
-    RoutineRunRepository, SecurityRepository, SeederRepository, SessionLandingJobRepository,
-    SessionRefreshTokenRepository, ShortLinkRepository, SignupCodeRepository,
-    SignupCohortRepository, SleepRepository, StoreListingsRepository,
-    StravaSeatReclaimWarningRepository, SubscriptionsRepository, SyncCursorRepository,
-    SystemSettingsRepository, TenantRepository, ToolSelectionRepository, TrainingHistoryRepository,
-    TrainingPlanRepository, UnitPreferencesRepository, UploadedActivityFileRepository,
-    UsageCounterRepository, UsageRepository, UseCaseExposureRepository, UserCohortRepository,
-    UserExportBundleRepository, UserExportRepository, UserInvitationRepository,
-    UserMcpTokenRepository, UserOnboardingRepository, UserPasskeyRepository,
-    UserPhysiologicalProfileRepository, UserRateLimitOverrideRepository, UserRepository,
-    UserTierOverrideRepository, UserToolOverrideRepository, WeatherCacheRepository,
-    WebsiteSignInTokenRepository, WhatsNewPostsRepository, WorkerRunRepository,
-    WorkoutPreferencesRepository, WorkoutTemplateRepository,
+    ReplyOverageSettingsRepository, ResumableTurnRepository, RouteSummaryRepository,
+    RoutineConsentRepository, RoutineRepository, RoutineRunRepository, SecurityRepository,
+    SeederRepository, SessionLandingJobRepository, SessionRefreshTokenRepository,
+    ShortLinkRepository, SignupCodeRepository, SignupCohortRepository, SleepRepository,
+    StoreListingsRepository, StravaSeatReclaimWarningRepository, SubscriptionsRepository,
+    SyncCursorRepository, SystemSettingsRepository, TenantRepository, ToolSelectionRepository,
+    TrainingHistoryRepository, TrainingPlanRepository, UnitPreferencesRepository,
+    UploadedActivityFileRepository, UsageCounterRepository, UsageRepository,
+    UseCaseExposureRepository, UserCohortRepository, UserExportBundleRepository,
+    UserExportRepository, UserInvitationRepository, UserMcpTokenRepository,
+    UserOnboardingRepository, UserPasskeyRepository, UserPhysiologicalProfileRepository,
+    UserRateLimitOverrideRepository, UserRepository, UserTierOverrideRepository,
+    UserToolOverrideRepository, WeatherCacheRepository, WebsiteSignInTokenRepository,
+    WhatsNewPostsRepository, WorkerRunRepository, WorkoutPreferencesRepository,
+    WorkoutTemplateRepository,
 };
 use dravr_riviere::TimeSeriesStore;
 
@@ -299,6 +300,10 @@ pub struct RepositoryRegistry {
     /// Which stored replies drew on whose monthly allowance (carnet#1062).
     /// Its write stores the reply too, in the same transaction.
     pub reply_ledger: Arc<dyn ReplyLedgerRepository>,
+    /// Whether each payer's extra replies sell, where they bill and over
+    /// which period (carnet#1062). Its writes take the payer's lock the
+    /// ledger's count takes.
+    pub reply_overage_settings: Arc<dyn ReplyOverageSettingsRepository>,
     /// Per-user choices Home's layout honours on every device
     pub home_preferences: Arc<dyn HomePreferencesRepository>,
     /// Each person's What's New email choice and its consent receipts
@@ -515,6 +520,7 @@ impl RepositoryRegistry {
             user_tier_overrides: db.clone(),
             user_cohorts: db.clone(),
             reply_ledger: db.clone(),
+            reply_overage_settings: db.clone(),
             home_preferences: db.clone(),
             product_updates: db.clone(),
             legal_acceptances: db.clone(),
@@ -661,6 +667,7 @@ impl RepositoryRegistry {
             user_tier_overrides: db.clone(),
             user_cohorts: db.clone(),
             reply_ledger: db.clone(),
+            reply_overage_settings: db.clone(),
             home_preferences: db.clone(),
             product_updates: db.clone(),
             legal_acceptances: db.clone(),

@@ -21,17 +21,28 @@
 //! parser decoded an unsigned body straight into that write, so an
 //! anonymous caller could set any user's tier (carnet#454). Tests that
 //! need a billing event drive `dispatch_billing_event` directly.
+//!
+//! It sells no extra replies: there is no meter to report one to, so an
+//! opening is refused for good and a report fails rather than say it was
+//! counted.
 
 use std::sync::Arc;
+
+use dravr_tronc::dates::Timestamp;
+use uuid::Uuid;
 
 use crate::billing::prices::PriceBook;
 use crate::billing::{
     BillingProvider, CheckoutPromotion, CheckoutRequest, CheckoutResponse, EventEnvelope,
-    ExtraAthletesRequest, Invoice, LivePlan, PortalRequest, PortalResponse, ResumeResponse,
-    WebhookPayload,
+    ExtraAthletesRequest, ExtrasClosed, ExtrasOpened, ExtrasOpening, ExtrasRefusal,
+    ExtrasSubscription, Invoice, LivePlan, PortalRequest, PortalResponse, ResumeResponse,
+    SeatExtras, WebhookPayload,
 };
 use crate::errors::{AppError, AppResult};
 use async_trait::async_trait;
+
+/// Why the dummy provider refuses every extra reply.
+const NO_EXTRAS: &str = "the dummy billing provider sells no extra replies";
 
 /// Slug used for `/webhooks/dummy` and the `subscriptions.provider` column.
 pub const DUMMY_PROVIDER_NAME: &str = "dummy";
@@ -134,5 +145,52 @@ impl BillingProvider for DummyProvider {
     /// is billed, exactly as its checkout bills nothing.
     async fn set_extra_athletes(&self, _req: &ExtraAthletesRequest) -> AppResult<()> {
         Ok(())
+    }
+
+    async fn open_extras(&self, _req: &ExtrasOpening) -> AppResult<ExtrasOpened> {
+        Ok(ExtrasOpened::Refused {
+            reason: NO_EXTRAS.to_owned(),
+            cause: ExtrasRefusal::Other,
+        })
+    }
+
+    async fn add_seat_extras(&self, _req: &SeatExtras) -> AppResult<ExtrasOpened> {
+        Ok(ExtrasOpened::Refused {
+            reason: NO_EXTRAS.to_owned(),
+            cause: ExtrasRefusal::Other,
+        })
+    }
+
+    async fn close_extras(&self, _provider_subscription_id: &str) -> AppResult<ExtrasClosed> {
+        Err(AppError::invalid_input(format!(
+            "{NO_EXTRAS}, so it holds no extras subscription to close"
+        )))
+    }
+
+    /// It never opens one, so no customer of it has one.
+    async fn live_extras(&self, _provider_customer_id: &str) -> AppResult<Vec<ExtrasSubscription>> {
+        Ok(Vec::new())
+    }
+
+    async fn report_extra_reply(
+        &self,
+        _provider_customer_id: &str,
+        _turn_id: Uuid,
+        _delivered_at: Timestamp,
+    ) -> AppResult<()> {
+        Err(AppError::invalid_input(format!(
+            "{NO_EXTRAS}; it has no meter to report one to"
+        )))
+    }
+
+    async fn extra_replies_counted(
+        &self,
+        _provider_customer_id: &str,
+        _from: Timestamp,
+        _to: Timestamp,
+    ) -> AppResult<u64> {
+        Err(AppError::invalid_input(format!(
+            "{NO_EXTRAS}; it has no meter to count from"
+        )))
     }
 }

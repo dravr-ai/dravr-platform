@@ -18,7 +18,7 @@ postgresql = ["sqlx/postgres", "pierre-core/sqlx-postgres", "pierre-test-support
 [dependencies]
 dravr-colleur = { workspace = true }
 # Workspace crates
-pierre-core = { version = "0.3.0", path = "../pierre-core", features = ["http-response", "all-errors", "sqlx-types", "sqlx-sqlite", "admin-jwt"] }
+pierre-core = { version = "0.3.0", path = "../pierre-core", features = ["http-response", "all-errors", "sqlx-types", "sqlx-sqlite", "admin-jwt", "billing"] }
 pierre-memory = { version = "0.3.0", path = "../pierre-memory" }
 # The home declaration the athlete_places repository stores and reads.
 dravr-arpenteur = { workspace = true }

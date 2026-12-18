@@ -1184,6 +1184,82 @@ async fn an_athlete_past_their_cap_is_refused_before_a_task_opens_or_a_model_run
     );
 }
 
+/// carnet#1062: an A2A turn is the athlete's own, so their daily tool
+/// allowance stands before it as before any chat turn: spent, the next
+/// message opens no task and reaches no model. The emergency redirect is the
+/// platform's answer, and no cap stands before it.
+#[tokio::test]
+async fn an_a2a_turn_is_refused_at_the_tool_cap() {
+    let fx = fixture().await;
+    let rider = athlete_with_relay(&fx.resources).await;
+    let authorization = grant(&fx.resources, &rider, READ_ONLY);
+
+    let sent = rpc(
+        &fx.app,
+        &authorization,
+        "SendMessage",
+        text_message(QUESTION),
+    )
+    .await;
+    assert_eq!(
+        sent["result"]["task"]["status"]["state"], "TASK_STATE_COMPLETED",
+        "test setup bug: with tool calls left the message is served: {sent}"
+    );
+
+    // Far past any tier's daily tool burst, whichever caps hold the account.
+    let counters = fx.resources.common.repos.usage_counters.clone();
+    UsageCounterService::new(counters.as_ref(), default_admin_config())
+        .increment(
+            &rider.tenant.to_string(),
+            &rider.user_id.to_string(),
+            "daily_tool_calls",
+            1_000_000,
+        )
+        .await
+        .unwrap();
+
+    let calls = fx.model.calls_so_far();
+    let (status, retry_after, refused) = rpc_with_status(
+        &fx.app,
+        &authorization,
+        "SendMessage",
+        text_message(QUESTION),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "bug: a spent tool allowance must refuse the A2A turn: {refused}"
+    );
+    assert!(
+        retry_after.is_some(),
+        "bug: a spent tool allowance says when to come back"
+    );
+    assert_eq!(
+        fx.model.calls_so_far(),
+        calls,
+        "bug: the refused message reached a model"
+    );
+    let listed = rpc(&fx.app, &authorization, "ListTasks", json!({})).await;
+    assert_eq!(
+        listed["result"]["tasks"].as_array().map(Vec::len),
+        Some(1),
+        "bug: the refused message opened a task: {listed}"
+    );
+
+    let emergency = rpc(
+        &fx.app,
+        &authorization,
+        "SendMessage",
+        text_message(MEDICAL_DIAGNOSIS.text),
+    )
+    .await;
+    assert_eq!(
+        emergency["result"]["task"]["status"]["state"], "TASK_STATE_COMPLETED",
+        "bug: a spent tool allowance stood before the emergency redirect: {emergency}"
+    );
+}
+
 /// carnet#1062: a reply over A2A is one of the athlete's monthly replies, and
 /// the one past the last is refused with nothing opened for it, in words that
 /// sell nothing.

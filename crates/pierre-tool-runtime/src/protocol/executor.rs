@@ -1157,7 +1157,7 @@ impl UniversalExecutor {
         self.record_dispatch(DispatchRecord {
             tool_name: &tool_name,
             protocol: &protocol,
-            user_id: &parties.requester.to_string(),
+            user_id: parties.requester,
             response: &universal,
             tenant_uuid: parties.requester_tenant,
             started: dispatch_start,

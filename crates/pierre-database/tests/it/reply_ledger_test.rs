@@ -17,7 +17,7 @@ use pierre_core::transport::TransportPolicy;
 use pierre_database::repositories::{
     CountedReply, CreateSessionParams, EnqueueOutboundParams, InsertMessageParams, ReplyCount,
     ReplyFence, ReplyKind, ReplyMetering, ReplyVoid, ResumableTurnRow, StoredReply, TurnClaim,
-    TurnLease,
+    TurnLease, VoidOutcome,
 };
 use pierre_database::RepositoryRegistry;
 use pierre_test_support::account::delete_account;
@@ -26,18 +26,18 @@ use serde_json::Value;
 use uuid::Uuid;
 
 /// The payer period every count here falls in, unless a test says otherwise.
-fn january() -> Timestamp {
+pub(crate) fn january() -> Timestamp {
     "2027-01-14T15:30:00Z".parse().unwrap()
 }
 
 /// An athlete with a thread of their own to be answered in.
-struct Athlete {
-    id: Uuid,
-    tenant: TenantId,
-    conversation: String,
+pub(crate) struct Athlete {
+    pub(crate) id: Uuid,
+    pub(crate) tenant: TenantId,
+    pub(crate) conversation: String,
 }
 
-async fn athlete(repos: &RepositoryRegistry) -> Athlete {
+pub(crate) async fn athlete(repos: &RepositoryRegistry) -> Athlete {
     let user = User::new(
         format!("reply-{}@example.com", Uuid::new_v4()),
         "argon2-hash-placeholder".to_owned(),
@@ -73,6 +73,7 @@ fn count(asker: &Athlete, payer: Uuid, metering: ReplyMetering) -> ReplyCount {
         tier: UserTier::Starter,
         period_start: january(),
         metering,
+        extras: None,
     }
 }
 
@@ -113,7 +114,11 @@ async fn store_about(
 }
 
 /// Store a reply and return how it was counted.
-async fn store(repos: &RepositoryRegistry, asker: &Athlete, count: &ReplyCount) -> CountedReply {
+pub(crate) async fn store(
+    repos: &RepositoryRegistry,
+    asker: &Athlete,
+    count: &ReplyCount,
+) -> CountedReply {
     store_about(repos, asker, count, &CarriedReads::default(), None)
         .await
         .unwrap()
@@ -151,7 +156,8 @@ async fn a_lifted_reply_is_recorded_and_never_counted() {
         counted,
         CountedReply {
             kind: ReplyKind::Lifted,
-            used: None
+            used: None,
+            due_at: None
         },
         "a payer nothing limits is recorded as lifted"
     );
@@ -191,7 +197,8 @@ async fn replies_count_up_to_the_limit_and_the_next_is_given_away() {
             store(repos, &ana, &count(&ana, ana.id, two)).await,
             CountedReply {
                 kind: ReplyKind::Included,
-                used: Some(n)
+                used: Some(n),
+                due_at: None
             },
             "reply {n} of 2 is included"
         );
@@ -200,7 +207,8 @@ async fn replies_count_up_to_the_limit_and_the_next_is_given_away() {
         store(repos, &ana, &count(&ana, ana.id, two)).await,
         CountedReply {
             kind: ReplyKind::OverLimit,
-            used: Some(2)
+            used: Some(2),
+            due_at: None
         },
         "a third is stored past the limit, and does not count"
     );
@@ -485,29 +493,36 @@ async fn a_voided_reply_stops_counting_once() {
             .reply_ledger
             .void_reply(turn.turn_id, ReplyVoid::NotHandedOver, Timestamp::now())
     };
-    assert!(void().await.unwrap(), "the counted turn is voided");
+    assert_eq!(
+        void().await.unwrap(),
+        VoidOutcome::GivenBack,
+        "the counted turn is voided"
+    );
     assert_eq!(
         used(repos, ana.id).await,
         0,
         "a voided reply counts nothing"
     );
-    assert!(
-        !void().await.unwrap(),
+    assert_eq!(
+        void().await.unwrap(),
+        VoidOutcome::NotCounted,
         "a second void finds nothing to void"
     );
-    assert!(
-        !repos
+    assert_eq!(
+        repos
             .reply_ledger
             .void_reply(Uuid::new_v4(), ReplyVoid::NotHandedOver, Timestamp::now())
             .await
             .unwrap(),
+        VoidOutcome::NotCounted,
         "a turn that counted nothing has nothing to void"
     );
     assert_eq!(
         store(repos, &ana, &count(&ana, ana.id, only)).await,
         CountedReply {
             kind: ReplyKind::Included,
-            used: Some(1)
+            used: Some(1),
+            due_at: None
         },
         "the voided reply gives its place to the next one"
     );
@@ -626,8 +641,9 @@ async fn a_reply_is_voided_only_once_every_message_of_it_is_dead_lettered() {
             .void_dead_lettered_reply(turn.turn_id, Timestamp::now())
     };
 
-    assert!(
-        !void().await.unwrap(),
+    assert_eq!(
+        void().await.unwrap(),
+        VoidOutcome::NotCounted,
         "a reply no chat message carried is not a failed delivery"
     );
 
@@ -646,14 +662,19 @@ async fn a_reply_is_voided_only_once_every_message_of_it_is_dead_lettered() {
         );
     }
     dead_letter(repos, &due, &first.unwrap()).await;
-    assert!(
-        !void().await.unwrap(),
+    assert_eq!(
+        void().await.unwrap(),
+        VoidOutcome::NotCounted,
         "one chunk may still arrive, so the reply still counts"
     );
     assert_eq!(used(repos, ana.id).await, 1, "still counted");
 
     dead_letter(repos, &due, &second.unwrap()).await;
-    assert!(void().await.unwrap(), "nothing arrived and nothing will");
+    assert_eq!(
+        void().await.unwrap(),
+        VoidOutcome::GivenBack,
+        "nothing arrived and nothing will"
+    );
     assert_eq!(used(repos, ana.id).await, 0, "the reply is given back");
 }
 
@@ -670,12 +691,13 @@ async fn a_chunk_that_landed_keeps_the_reply_counted() {
     let lost = send(repos, &ana, &session, turn.turn_id, "retry-3", true).await;
     dead_letter(repos, &due(repos).await, &lost.unwrap()).await;
 
-    assert!(
-        !repos
+    assert_eq!(
+        repos
             .reply_ledger
             .void_dead_lettered_reply(turn.turn_id, Timestamp::now())
             .await
             .unwrap(),
+        VoidOutcome::NotCounted,
         "part of the reply was read, so it counts"
     );
     assert_eq!(used(repos, ana.id).await, 1, "still counted");

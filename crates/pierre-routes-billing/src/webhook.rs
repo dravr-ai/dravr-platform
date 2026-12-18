@@ -18,6 +18,9 @@ use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{Subscription, SubscriptionStatus, TenantId, UserTier};
 use pierre_database::views::{AuthRepos, UsageRepos};
 use pierre_runtime_context::BillingCtx;
+use pierre_services::reply_overage::{
+    self, ExtrasApplied, ExtrasEvent, ExtrasRepos, OverageInputs,
+};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
@@ -106,6 +109,11 @@ pub(crate) async fn webhook<C: BillingCtx>(
     {
         bill_subscriber_athletes(resources.as_ref(), payload).await;
     }
+    if applied == EventOutcome::Applied {
+        if let Some(user_id) = extras_payer(&envelope.event) {
+            Box::pin(converge_extras(resources.as_ref(), user_id)).await;
+        }
+    }
 
     usage_repos
         .subscriptions
@@ -151,6 +159,45 @@ async fn bill_subscriber_athletes<C: BillingCtx>(
             tenant_id = %tenant_id,
             error = %e,
             "failed to re-apply the per-athlete charge after a subscription change"
+        ),
+    }
+}
+
+/// The payer whose extra replies an applied event may move: the plan's
+/// owner on a plan's change or end, the payer of an extras subscription.
+fn extras_payer(event: &BillingEvent) -> Option<Uuid> {
+    let user_id = match event {
+        BillingEvent::SubscriptionUpserted(payload) => &payload.user_id,
+        BillingEvent::SubscriptionCanceled { user_id, .. }
+        | BillingEvent::ExtrasChanged { user_id, .. } => user_id,
+        BillingEvent::PaymentFailed { .. } | BillingEvent::Ignored => return None,
+    };
+    Uuid::parse_str(user_id).ok()
+}
+
+/// Move the payer's extra replies to what their plan now calls for: close
+/// what it no longer sells, open what it does.
+///
+/// Runs after the event's own lock hold, which already stopped the sales the
+/// change ended (`reply_overage::stop_sales_locked`), so a failure here is
+/// logged and left to the sweep: the provider half is all it can miss.
+async fn converge_extras<C: BillingCtx>(resources: &C, user_id: Uuid) {
+    let config = resources.admin_config();
+    let inputs = OverageInputs {
+        repos: resources.repos().as_ref(),
+        provider: resources.billing_provider().as_ref(),
+        admin_config: config.as_deref(),
+    };
+    match reply_overage::converge(&inputs, user_id, Timestamp::now()).await {
+        Ok(state) => info!(
+            user_id = %user_id,
+            state = %state,
+            "extra replies moved after a billing event"
+        ),
+        Err(e) => error!(
+            user_id = %user_id,
+            error = %e,
+            "extra replies could not be moved after a billing event; the sweep tries again"
         ),
     }
 }
@@ -224,11 +271,58 @@ pub async fn dispatch_billing_event(
         BillingEvent::PaymentFailed {
             provider_subscription_id,
         } => {
-            handle_payment_failed(usage_repos, provider, occurred_at, provider_subscription_id)
-                .await
+            handle_payment_failed(
+                auth_repos,
+                usage_repos,
+                provider,
+                occurred_at,
+                provider_subscription_id,
+            )
+            .await
+        }
+        BillingEvent::ExtrasChanged {
+            provider_subscription_id,
+            provider_customer_id,
+            user_id,
+            status,
+            price_key,
+            current_period_start,
+            current_period_end,
+        } => {
+            let event = ExtrasEvent {
+                provider_subscription_id: provider_subscription_id.as_str(),
+                provider_customer_id: provider_customer_id.as_str(),
+                user_id: parse_user_id(user_id)?,
+                status: status.as_str(),
+                price_key: price_key.as_deref(),
+                current_period_start: *current_period_start,
+                current_period_end: *current_period_end,
+            };
+            let repos = ExtrasRepos::of_views(auth_repos, usage_repos);
+            let applied =
+                reply_overage::apply_extras_status(&repos, provider, &event, occurred_at).await?;
+            Ok(match applied {
+                ExtrasApplied::Stored
+                | ExtrasApplied::Adopted
+                | ExtrasApplied::Expected
+                | ExtrasApplied::Ended => EventOutcome::Applied,
+                ExtrasApplied::Superseded | ExtrasApplied::Unclaimed => EventOutcome::Superseded,
+            })
         }
         BillingEvent::Ignored => Ok(EventOutcome::Applied),
     }
+}
+
+/// Stop selling extra replies the plan just changed no longer calls for, in
+/// the lock hold of the event that changed it, so no reply is sold at a price
+/// or on a plan that is gone. The caller holds the user's billing lock.
+async fn stop_extras_sales(
+    auth_repos: &AuthRepos,
+    usage_repos: &UsageRepos,
+    user_id: Uuid,
+) -> AppResult<()> {
+    let repos = ExtrasRepos::of_views(auth_repos, usage_repos);
+    reply_overage::stop_sales_locked(&repos, user_id, Timestamp::now()).await
 }
 
 /// Log an event the subscription row refused as superseded. `subscription`
@@ -484,6 +578,10 @@ async fn handle_subscription_upsert(
         return Ok(EventOutcome::Superseded);
     };
 
+    // Before the override's early return: a pinned tier still stops the
+    // extra replies the plan no longer sells.
+    stop_extras_sales(auth_repos, usage_repos, stored.user_id).await?;
+
     // The subscription row is updated above; the tier flip is gated on the
     // absence of an admin override.
     if entitlement::admin_override_blocks_tier_change(usage_repos, provider, stored.user_id).await?
@@ -514,6 +612,7 @@ async fn handle_subscription_canceled(
         .await?
     else {
         return cancel_without_a_row(
+            auth_repos,
             usage_repos,
             provider,
             occurred_at,
@@ -547,6 +646,7 @@ async fn handle_subscription_canceled(
         log_superseded(provider, occurred_at, provider_subscription_id);
         return Ok(EventOutcome::Superseded);
     };
+    stop_extras_sales(auth_repos, usage_repos, user_id).await?;
     if replaced {
         info!(
             billing_provider = provider,
@@ -578,12 +678,14 @@ async fn handle_subscription_canceled(
 /// Returns not-found when no such row explains it: the event overtook the one
 /// that creates the row, and the provider sends it again.
 async fn cancel_without_a_row(
+    auth_repos: &AuthRepos,
     usage_repos: &UsageRepos,
     provider: &str,
     occurred_at: Timestamp,
     provider_subscription_id: &str,
     user_id: Uuid,
 ) -> AppResult<EventOutcome> {
+    stop_extras_sales(auth_repos, usage_repos, user_id).await?;
     let replaced = usage_repos
         .subscriptions
         .get_subscription_by_user(user_id)
@@ -601,6 +703,7 @@ async fn cancel_without_a_row(
 }
 
 async fn handle_payment_failed(
+    auth_repos: &AuthRepos,
     usage_repos: &UsageRepos,
     provider: &str,
     occurred_at: Timestamp,
@@ -614,6 +717,21 @@ async fn handle_payment_failed(
     // The event names no user, so the row says whose billing to lock; it is
     // read again once nobody else can be writing it.
     let Some(seen) = find().await? else {
+        // Not a plan: an extras subscription's invoice holds its sales, and
+        // never marks the plan past due.
+        let repos = ExtrasRepos::of_views(auth_repos, usage_repos);
+        match reply_overage::extras_payment_failed(
+            &repos,
+            provider,
+            provider_subscription_id,
+            occurred_at,
+        )
+        .await?
+        {
+            Some(ExtrasApplied::Superseded) => return Ok(EventOutcome::Superseded),
+            Some(_) => return Ok(EventOutcome::Applied),
+            None => {}
+        }
         info!(
             billing_provider = provider,
             provider_subscription_id,

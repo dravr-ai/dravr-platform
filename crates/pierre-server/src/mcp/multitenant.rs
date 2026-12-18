@@ -59,7 +59,8 @@ use crate::routes::{
     agent_proposals, agent_write, calendar_preference::CalendarPreferenceRoutes,
     calendar_sources::CalendarSourceRoutes, check_in::CheckInRoutes,
     coach_access::CoachAccessRoutes, coach_replies::CoachReplyRoutes, onboarding::OnboardingRoutes,
-    session_landings::internal_landing_routes, viz::VizRoutes, whats_new::WhatsNewRoutes,
+    reply_overage::internal_reply_overage_routes, session_landings::internal_landing_routes,
+    viz::VizRoutes, whats_new::WhatsNewRoutes,
 };
 #[cfg(feature = "client-settings")]
 use crate::routes::{
@@ -755,6 +756,11 @@ impl ProviderToolRouter {
         // landings, so the door exists in every build where Cloud Tasks
         // delivers.
         let app = app.merge(internal_landing_routes(resources).with_state(Arc::clone(resources)));
+
+        // The extra reply report delivery (carnet#1062): every sold extra
+        // reply queues one where Cloud Tasks delivers.
+        let app =
+            app.merge(internal_reply_overage_routes(resources).with_state(Arc::clone(resources)));
 
         // Contremaitre prompt hot-reload: webhook + admin routes
         // Contremaitre admin write-back routes (`/api/admin/contremaitre/*`)

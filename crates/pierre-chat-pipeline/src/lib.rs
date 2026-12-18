@@ -93,7 +93,7 @@ pub use hooks::{
 };
 pub use quota_policy::{check_pre_chat_quotas_scoped, settle_turn_notice, PreChatScope};
 pub use reconnect::ReconnectPrompt;
-pub use reply_count::{NearlySpentPool, PoolAlert};
+pub use reply_count::{ExtraReplyQueue, NearlySpentPool, PoolAlert};
 pub use stages::command_persistence::{CommandPersistence, PersistedCommandReply};
 pub use stages::guardrails::reports_an_emergency;
 pub use surface_profile::{

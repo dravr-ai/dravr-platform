@@ -27,9 +27,9 @@ use pierre_test_support::log_capture::capture_events;
 use tracing::Level;
 use uuid::Uuid;
 
-const TEST_PROVIDER: &str = "dummy";
+pub(crate) const TEST_PROVIDER: &str = "dummy";
 
-fn upsert_payload(
+pub(crate) fn upsert_payload(
     tenant_id: TenantId,
     user_id: Uuid,
     customer_id: &str,
@@ -54,7 +54,7 @@ fn upsert_payload(
     }
 }
 
-async fn seed_starter_user_and_tenant(db: &Database) -> (Uuid, TenantId) {
+pub(crate) async fn seed_starter_user_and_tenant(db: &Database) -> (Uuid, TenantId) {
     let repos = db.repositories();
     let user_id = Uuid::new_v4();
     let tenant_id = TenantId::generate();

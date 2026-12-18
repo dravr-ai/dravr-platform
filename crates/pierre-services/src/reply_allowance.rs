@@ -47,16 +47,18 @@ use pierre_config::reply_allowance::{
     DEFAULT_EXTRA_ATHLETE, EXTRA_ATHLETE_KEY,
 };
 use pierre_contremaitre::messaging_strings::{
-    MessagingStringsRegistry, KEY_MONTHLY_REPLIES_POOL_REACHED, KEY_MONTHLY_REPLIES_REACHED,
+    MessagingStringsRegistry, KEY_MONTHLY_EXTRAS_CAP_REACHED, KEY_MONTHLY_REPLIES_POOL_REACHED,
+    KEY_MONTHLY_REPLIES_REACHED,
 };
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::{
     until_from_date, Subscription, TenantId, TenantPlan, UserTier, COHORT_END_ZONE,
 };
-use pierre_database::repositories::{ReplyCount, ReplyMetering};
+use pierre_database::repositories::{ExtrasOffer, ReplyCount, ReplyMetering};
 use pierre_database::RepositoryRegistry;
 use pierre_groups::athlete_billing;
 use pierre_runtime_context::AdminConfigLookup;
+use serde::Serialize;
 use serde_json::{json, Value};
 use tracing::warn;
 use uuid::Uuid;
@@ -66,6 +68,7 @@ use crate::billing_switch;
 use crate::coach_roster::seat_holder;
 use crate::data_access_requests::written_date;
 use crate::quota_policy::{self, QuotaPolicyInputs, QuotaSurface};
+use crate::reply_overage::{self, ExtrasStanding};
 use crate::training_history_read;
 use crate::usage_counter::{
     LimitCheckResult, DEFAULT_WARNING_THRESHOLD_PERCENT, WARNING_THRESHOLD_KEY,
@@ -78,6 +81,10 @@ pub const LIMIT_TYPE: &str = "monthly_replies";
 /// The refusal detail saying the spent allowance is the coach's pool, which
 /// the person refused cannot raise.
 const POOL_DETAIL: &str = "coach_pool";
+
+/// The refusal detail saying where the payer's own extra replies stand
+/// ([`ExtrasStanding::details`]).
+const EXTRAS_DETAIL: &str = "extra_replies";
 
 /// The group a turn runs in.
 #[derive(Debug, Clone, Copy)]
@@ -118,6 +125,9 @@ pub struct ReplyStanding {
     pub resets_at: Timestamp,
     /// What limits the payer's replies this period.
     pub metering: ReplyMetering,
+    /// The extra replies the payer should be able to buy once the allowance
+    /// is spent; `None` when none are sold to them.
+    pub extras: Option<ExtrasOffer>,
 }
 
 impl ReplyStanding {
@@ -131,6 +141,7 @@ impl ReplyStanding {
             tier: self.tier.clone(),
             period_start: self.period_start,
             metering: self.metering,
+            extras: self.extras.clone(),
         }
     }
 
@@ -170,6 +181,14 @@ pub async fn admit(
     if !check.allowed && already_counted(inputs.repos, turn.turn_id).await? {
         return Ok(standing);
     }
+    let extras = if check.allowed {
+        None
+    } else {
+        extras_past(inputs, &standing, now).await?
+    };
+    if extras.as_ref().is_some_and(ExtrasStanding::sells) {
+        return Ok(standing);
+    }
     quota_policy::refuse_spent_allowance(
         inputs.repos,
         turn.tenant_id,
@@ -179,8 +198,30 @@ pub async fn admit(
         &QuotaSurface::ChatTurn(quota_policy::PreChatScope::default()),
     )
     .await
-    .map_err(|refusal| name_the_pool(refusal, payer != turn.asker))?;
+    .map_err(|refusal| {
+        let pooled = payer != turn.asker;
+        // A coach's athlete is told only that the pool is the coach's.
+        name_the_extras(
+            name_the_pool(refusal, pooled),
+            extras.as_ref().filter(|_| !pooled),
+        )
+    })?;
     Ok(standing)
+}
+
+/// Where the payer's extra replies stand once `standing`'s allowance is
+/// spent; `None` when none are sold to them.
+async fn extras_past(
+    inputs: &QuotaPolicyInputs<'_>,
+    standing: &ReplyStanding,
+    now: Timestamp,
+) -> AppResult<Option<ExtrasStanding>> {
+    let Some(offer) = standing.extras.as_ref() else {
+        return Ok(None);
+    };
+    reply_overage::spent_allowance_extras(inputs.repos, standing.payer, &standing.tier, offer, now)
+        .await
+        .map(Some)
 }
 
 /// Whether an earlier run of `turn_id` already has its reply on the ledger.
@@ -189,6 +230,25 @@ async fn already_counted(repos: &RepositoryRegistry, turn_id: Option<Uuid>) -> A
         Some(turn_id) => repos.reply_ledger.turn_is_counted(turn_id).await,
         None => Ok(false),
     }
+}
+
+/// Where an account stands against its own plan's replies.
+#[derive(Debug, Clone)]
+pub struct OwnAllowance {
+    /// The plan's replies this period. Allowed while extra replies sell past
+    /// them, so a payer who is buying is not shown a blocked counter.
+    pub check: LimitCheckResult,
+    /// The extra replies sold in the billing window, while they sell.
+    pub extras: Option<ExtrasUse>,
+}
+
+/// The extra replies a payer bought in their billing window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ExtrasUse {
+    /// Extra replies counted under the cap.
+    pub used: i64,
+    /// The cap; `None` on a coach seat with none set.
+    pub cap: Option<i64>,
 }
 
 /// Where `user_id` stands against their own plan's replies this period;
@@ -201,9 +261,20 @@ pub async fn own_allowance(
     inputs: &QuotaPolicyInputs<'_>,
     user_id: Uuid,
     now: Timestamp,
-) -> AppResult<Option<LimitCheckResult>> {
+) -> AppResult<Option<OwnAllowance>> {
     let standing = standing_of(inputs, user_id, now).await?;
-    measure(inputs, &standing).await
+    let Some(mut check) = measure(inputs, &standing).await? else {
+        return Ok(None);
+    };
+    let sold = extras_past(inputs, &standing, now).await?;
+    if sold.as_ref().is_some_and(ExtrasStanding::sells) {
+        check.allowed = true;
+    }
+    let extras = match sold {
+        Some(ExtrasStanding::Live { used, cap, .. }) => Some(ExtrasUse { used, cap }),
+        Some(_) | None => None,
+    };
+    Ok(Some(OwnAllowance { check, extras }))
 }
 
 /// The limit of a coach's pool the `used`th reply leaves nearly spent.
@@ -332,6 +403,9 @@ pub fn spent_allowance_reply(
     if details.get("limit_type").and_then(Value::as_str) != Some(LIMIT_TYPE) {
         return None;
     }
+    if let Some(reply) = spent_extras_reply(details, strings, locale, zone, plans_url) {
+        return Some(reply);
+    }
     let limit = details.get("limit").and_then(Value::as_i64)?.to_string();
     let resets_at: Timestamp = details.get("resets_at")?.as_str()?.parse().ok()?;
     let day = written_date(zone.date_at(resets_at), locale);
@@ -345,6 +419,51 @@ pub fn spent_allowance_reply(
         )
     };
     (!reply.trim().is_empty()).then_some(reply)
+}
+
+/// The words for a refusal whose payer's extra replies sell and whose cap
+/// is spent: the cap, the day it starts again and where to raise it. `None`
+/// for any other refusal, and for a catalogue without the sentence, which
+/// leaves the plan's words.
+fn spent_extras_reply(
+    details: &Value,
+    strings: &MessagingStringsRegistry,
+    locale: &str,
+    zone: &Zone,
+    plans_url: &str,
+) -> Option<String> {
+    let extras = details.get(EXTRAS_DETAIL)?;
+    if extras.get("state").and_then(Value::as_str) != Some("live") {
+        return None;
+    }
+    let cap = extras.get("cap").and_then(Value::as_i64)?;
+    let used = extras.get("used").and_then(Value::as_i64)?;
+    if used < cap {
+        return None;
+    }
+    let resets_at: Timestamp = extras.get("resets_at")?.as_str()?.parse().ok()?;
+    let day = written_date(zone.date_at(resets_at), locale);
+    let reply = strings.render(
+        KEY_MONTHLY_EXTRAS_CAP_REACHED,
+        locale,
+        &[&cap.to_string(), &day, plans_url],
+    );
+    (!reply.trim().is_empty()).then_some(reply)
+}
+
+/// Say in `refusal`'s details where the payer's own extra replies stand,
+/// when they are sold to them.
+fn name_the_extras(mut refusal: AppError, extras: Option<&ExtrasStanding>) -> AppError {
+    if let (Some(extras), Some(details)) = (
+        extras,
+        refusal
+            .details
+            .as_deref_mut()
+            .and_then(Value::as_object_mut),
+    ) {
+        details.insert(EXTRAS_DETAIL.to_owned(), extras.details());
+    }
+    refusal
 }
 
 /// Say in `refusal`'s details that the spent allowance is the coach's pool.
@@ -421,14 +540,25 @@ async fn standing_of(
     let tier = tier_of(inputs.repos, payer).await;
     let subscription = subscription_in_force(inputs.repos, payer).await;
     let period = period_at(subscription.as_ref(), now)?;
-    let limited = tier.is_some()
-        && billing_switch::limits_apply(inputs.admin_config, payer).await
-        && !quota_policy::lifts_replies(inputs, payer, now).await;
+    let cohort = if tier.is_some() && billing_switch::limits_apply(inputs.admin_config, payer).await
+    {
+        Some(quota_policy::reply_cohort(inputs, payer, now).await)
+    } else {
+        None
+    };
+    let limited = cohort.is_some_and(|cohort| !cohort.lifts);
     let tier = tier.unwrap_or(UserTier::Starter);
     let metering = if limited {
         metering_of(inputs, payer, &tier, subscription.as_ref(), &period).await
     } else {
         ReplyMetering::Lifted
+    };
+    // Extra replies are sold past a limit only, never on a cohort grant.
+    let extras = match (metering, cohort) {
+        (ReplyMetering::UpTo(_), Some(cohort)) if !cohort.bars_extras => {
+            reply_overage::offer(&tier, subscription.as_ref())
+        }
+        _ => None,
     };
     Ok(ReplyStanding {
         payer,
@@ -436,6 +566,7 @@ async fn standing_of(
         period_start: period.start,
         resets_at: period.resets_at,
         metering,
+        extras,
     })
 }
 
@@ -855,6 +986,54 @@ mod tests {
             ),
             None,
             "another cap keeps its own words"
+        );
+    }
+
+    #[test]
+    fn a_spent_cap_names_the_cap_not_the_plans() {
+        let strings = catalogue();
+        strings.update(
+            KEY_MONTHLY_EXTRAS_CAP_REACHED,
+            "en",
+            "cap {0} / {1} / {2}".to_owned(),
+            "test".to_owned(),
+        );
+        let plans = "https://app.example/plans";
+        let capped = |used| {
+            name_the_extras(
+                refusal(LIMIT_TYPE, 10, false),
+                Some(&ExtrasStanding::Live {
+                    used,
+                    cap: Some(50),
+                    resets_at: at("2027-01-14T00:00:00Z"),
+                }),
+            )
+        };
+        let reply =
+            |err: &AppError| spent_allowance_reply(err, &strings, "en", &Zone::utc(), plans);
+        assert_eq!(
+            reply(&capped(50)),
+            Some("cap 50 / January 14, 2027 / https://app.example/plans".to_owned()),
+            "bug: a payer whose extra replies hit their cap is told the plan's replies are spent"
+        );
+        assert_eq!(
+            reply(&name_the_extras(
+                refusal(LIMIT_TYPE, 10, false),
+                Some(&ExtrasStanding::Off)
+            )),
+            Some("own 10 / February 1, 2027 / https://app.example/plans".to_owned()),
+            "bug: a payer with no extra replies is told of a cap they never set"
+        );
+        strings.update(
+            KEY_MONTHLY_EXTRAS_CAP_REACHED,
+            "en",
+            String::new(),
+            "test".to_owned(),
+        );
+        assert_eq!(
+            reply(&capped(50)),
+            Some("own 10 / February 1, 2027 / https://app.example/plans".to_owned()),
+            "bug: a catalogue without the cap sentence leaves the payer with no words"
         );
     }
 

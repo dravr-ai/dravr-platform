@@ -752,7 +752,7 @@ export type {
 export type { PendingStepUp, PendingStepUpKind, StepUpApprovalChallenge } from './step-ups';
 export { parsePendingStepUpList, parseStepUpApprovalChallenge } from './step-ups';
 
-// Billing: subscription, invoices, plan catalogue, quota snapshot, checkout and portal
+// Billing: subscription, invoices, plan catalogue, quota snapshot, checkout and portal, extra replies
 export type {
   PlanTier,
   PaidPlanTier,
@@ -762,6 +762,7 @@ export type {
   BillingInvoice,
   InvoicesResponse,
   QuotaCounter,
+  ExtraRepliesUse,
   MyQuotaResponse,
   PlanPrice,
   PlanView,
@@ -771,6 +772,10 @@ export type {
   PortalRequest,
   PortalResponse,
   ResumeResponse,
+  ExtraRepliesState,
+  ExtraRepliesUnavailableReason,
+  ExtraRepliesView,
+  ExtraRepliesChoice,
 } from './billing';
 
 // Coach-access requests: a coach asks, an admin grants or declines (carnet#738)

@@ -9,11 +9,16 @@
 
 use std::collections::HashMap;
 
+use dravr_tronc::dates::Timestamp;
 use pierre_core::billing::dummy::DummyProvider;
 use pierre_core::billing::prices::{BillingInterval, PriceBook};
-use pierre_core::billing::{BillingProvider, CheckoutPromotion, CheckoutRequest, WebhookPayload};
+use pierre_core::billing::{
+    BillingProvider, CheckoutPromotion, CheckoutRequest, ExtrasOpened, ExtrasOpening, SeatExtras,
+    WebhookPayload,
+};
 use pierre_core::errors::ErrorCode;
 use pierre_core::models::UserTier;
+use uuid::Uuid;
 
 fn checkout(tier: UserTier) -> CheckoutRequest {
     CheckoutRequest {
@@ -86,4 +91,55 @@ async fn parse_webhook_refuses_an_unsigned_upsert() {
         .await
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::AuthInvalid);
+}
+
+#[tokio::test]
+async fn it_sells_no_extra_replies_and_never_says_one_was_counted() {
+    let p = DummyProvider::new();
+    let opening = ExtrasOpening {
+        provider_customer_id: "cus_1".into(),
+        plan_subscription_id: "sub_1".into(),
+        price_key: "reply_overage_plus".into(),
+        tenant_id: "ten-1".into(),
+        user_id: "user-1".into(),
+        decision_id: "decision-1".into(),
+    };
+    let seat = SeatExtras {
+        provider_customer_id: "cus_1".into(),
+        provider_subscription_id: "sub_1".into(),
+        price_key: "reply_overage".into(),
+        decision_id: "decision-1".into(),
+    };
+    for opened in [
+        p.open_extras(&opening).await.unwrap(),
+        p.add_seat_extras(&seat).await.unwrap(),
+    ] {
+        assert!(
+            matches!(opened, ExtrasOpened::Refused { .. }),
+            "bug: the dummy provider opened extra replies nobody bills: {opened:?}"
+        );
+    }
+    assert!(
+        p.live_extras("cus_1").await.unwrap().is_empty(),
+        "bug: the dummy provider lists an extras subscription it never opened"
+    );
+    let now = Timestamp::now();
+    let refusals = [
+        p.report_extra_reply("cus_1", Uuid::new_v4(), now)
+            .await
+            .expect_err("bug: the dummy provider says an extra reply was recorded"),
+        p.extra_replies_counted("cus_1", now, now)
+            .await
+            .expect_err("bug: the dummy provider reports a count from a meter it does not have"),
+        p.close_extras("sub_1")
+            .await
+            .expect_err("bug: the dummy provider says it closed a subscription it never held"),
+    ];
+    for err in refusals {
+        assert_eq!(
+            err.code,
+            ErrorCode::InvalidInput,
+            "bug: the dummy provider's refusal reads as a fault, not as a request it cannot serve: {err:?}"
+        );
+    }
 }

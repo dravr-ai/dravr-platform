@@ -323,25 +323,88 @@ async fn a_price_the_catalogue_does_not_know_bills_no_tier() {
     );
 }
 
+/// The extras event `event` is, unpacked: status, lookup key and period.
+fn extras(event: BillingEvent) -> (String, Option<String>, Option<i64>, Option<i64>) {
+    let BillingEvent::ExtrasChanged {
+        provider_subscription_id,
+        provider_customer_id,
+        user_id,
+        status,
+        price_key,
+        current_period_start,
+        current_period_end,
+    } = event
+    else {
+        unreachable!("expected ExtrasChanged, got {event:?}")
+    };
+    assert_eq!(
+        (
+            provider_subscription_id.as_str(),
+            provider_customer_id.as_str(),
+            user_id.as_str()
+        ),
+        ("sub_1", "cus_1", "user-1"),
+        "bug: an extras event names another subscription, customer or payer"
+    );
+    (
+        status,
+        price_key,
+        current_period_start.map(Timestamp::epoch_seconds),
+        current_period_end.map(Timestamp::epoch_seconds),
+    )
+}
+
 #[tokio::test]
-async fn a_subscription_carrying_extras_is_never_a_plan() {
-    let extras = [("dravr_kind", "extras")];
+async fn an_extras_event_is_never_a_plan_event() {
+    let marked = [("dravr_kind", "extras")];
     let event = billing_lines(
-        vec![line(Some("reply_overage"), "metered", 1_765_000_000)],
-        &extras,
+        vec![line(Some("reply_overage_plus"), "metered", 1_765_000_000)],
+        &marked,
     )
     .await;
-    assert!(
-        matches!(event, BillingEvent::Ignored),
-        "bug: an extras subscription was read as a plan: {event:?}"
+    assert_eq!(
+        extras(event),
+        (
+            "active".to_owned(),
+            Some("reply_overage_plus".to_owned()),
+            Some(1_765_000_000),
+            Some(1_767_678_400)
+        ),
+        "bug: an extras subscription was read as a plan, or lost its price or its period"
     );
 
-    let mut ended = subscription_event("evt_x", "customer.subscription.deleted", "canceled");
+    let mut ended = subscription_event("evt_x", "customer.subscription.deleted", "active");
     ended["data"]["object"]["metadata"]["dravr_kind"] = json!("extras");
-    let event = deliver(&ended).await.event;
-    assert!(
-        matches!(event, BillingEvent::Ignored),
-        "bug: the end of an extras subscription ends the plan: {event:?}"
+    let (status, ..) = extras(deliver(&ended).await.event);
+    assert_eq!(
+        status, "canceled",
+        "bug: the end of an extras subscription ends the plan, or reads as live"
+    );
+}
+
+#[tokio::test]
+async fn a_seat_with_a_metered_line_still_reads_as_the_coach_plan() {
+    let mut metered = line(Some("reply_overage"), "metered", 1_764_000_000);
+    metered["price"]["recurring"]["meter"] = json!("mtr_replies");
+    let payload = plan(
+        billing_lines(
+            vec![
+                metered,
+                line(Some("coach_seat_monthly"), "licensed", 1_765_000_000),
+            ],
+            &[],
+        )
+        .await,
+    );
+    assert_eq!(
+        payload.billed_tier,
+        Some(UserTier::Professional),
+        "bug: extra replies on a seat took the coach's plan away"
+    );
+    assert_eq!(
+        payload.current_period_start.map(Timestamp::epoch_seconds),
+        Some(1_765_000_000),
+        "bug: the seat's period was read from its extra replies line"
     );
 }
 

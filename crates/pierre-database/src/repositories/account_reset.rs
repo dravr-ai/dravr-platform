@@ -397,6 +397,7 @@ pub const RESET_KEEP: &[(&str, &str)] = &[
     ("reply_ledger", "the monthly reply count, the account's as payer and as asker: a reset is not a new allowance"),
     ("llm_usage", "the LLM cost ledger"),
     ("subscriptions", "billing state: the provider keeps billing whatever the reset does"),
+    ("reply_overage_settings", "billing state: the extra replies subscription the provider bills, the opt-in and its cap"),
     ("archive_erasures", "the account delete's erasure outbox; a reset erases the account's imported history and uploads itself, before its wipe, and queues nothing here"),
     ("group_chat_invite_prompts", "a chat sender told once how to join a connected group: channel_user_id is the chat platform's sender id, never a Dravr account, and the row goes with its group"),
     ("group_invites", "an invite the account created to an active group refuses the reset; one to an archived group the reset wipes cascades with it; one to an archived group someone else used is inert and stays with it"),

@@ -142,7 +142,8 @@ pub(crate) const UPSERT_SUBSCRIPTION_SQL: &str = concat!(
             "
 );
 
-/// The most recently updated subscription of one user.
+/// The most recently updated subscription of one user, a tie broken by the
+/// greater `id` so every read that picks a user's latest plan agrees.
 ///
 /// Scoped by the globally-unique user UUID: a subscription belongs to exactly
 /// one user in one tenant, so this lookup cannot cross tenants. No `tenant_id`
@@ -155,7 +156,7 @@ pub(crate) const GET_SUBSCRIPTION_BY_USER_SQL: &str = concat!(
     "
             FROM subscriptions
             WHERE user_id = $1
-            ORDER BY updated_at DESC
+            ORDER BY updated_at DESC, id DESC
             LIMIT 1
             "
 );

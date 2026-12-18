@@ -19,8 +19,9 @@
 //!   attached to the checkout session so they survive onto the
 //!   `customer.subscription.*` webhooks and rebuild a
 //!   [`SubscriptionEventPayload`]. A subscription without them is not one
-//!   this platform sold, and one marked `dravr_kind=extras` carries usage
-//!   beside a plan and is never one itself: both are ignored.
+//!   this platform sold and is ignored. One marked `dravr_kind=extras`
+//!   carries extra replies beside a plan and is never one itself: its events
+//!   are [`BillingEvent::ExtrasChanged`] (see `extras`).
 //! - **Event normalization** — Stripe's `customer.subscription.*` events and
 //!   `invoice.payment_failed` map onto the trait's [`BillingEvent`] variants.
 //!   `paused` and `resumed` carry the subscription like any update, so its
@@ -28,6 +29,8 @@
 //!
 //! The platform binary wires it when the Stripe secrets are present; without
 //! them it keeps the in-tree `DummyProvider`.
+
+mod extras;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -41,13 +44,15 @@ use dravr_stripe::{
 use dravr_tronc::dates::Timestamp;
 use sha2::{Digest, Sha256};
 use tracing::{error, info, warn};
+use uuid::Uuid;
 
 use crate::billing::prices::{CatalogueProduct, PriceBook, PriceUsage};
 use crate::billing::stripe_prices::{PriceListError, PricedCatalogue, StripePrices};
 use crate::billing::{
     BillingEvent, BillingProvider, CheckoutPromotion, CheckoutRequest, CheckoutResponse,
-    EventEnvelope, ExtraAthletesRequest, Invoice, LivePlan, PortalRequest, PortalResponse,
-    ResumeResponse, SubscriptionEventPayload, WebhookPayload,
+    EventEnvelope, ExtraAthletesRequest, ExtrasClosed, ExtrasOpened, ExtrasOpening,
+    ExtrasSubscription, Invoice, LivePlan, PortalRequest, PortalResponse, ResumeResponse,
+    SeatExtras, SubscriptionEventPayload, WebhookPayload,
 };
 use crate::errors::{AppError, AppResult};
 use crate::models::{PercentDiscount, SubscriptionStatus};
@@ -325,9 +330,9 @@ impl StripeProvider {
     ///
     /// A subscription event becomes `SubscriptionUpserted` (or
     /// `SubscriptionCanceled` for `customer.subscription.deleted`) when the
-    /// subscription is a plan this platform sold, a failed invoice with a
-    /// subscription id becomes `PaymentFailed`, and everything else is
-    /// `Ignored`.
+    /// subscription is a plan this platform sold, and `ExtrasChanged` when it
+    /// carries its extra replies; a failed invoice with a subscription id
+    /// becomes `PaymentFailed`, and everything else is `Ignored`.
     ///
     /// # Errors
     ///
@@ -358,8 +363,9 @@ impl StripeProvider {
         })
     }
 
-    /// What a `customer.subscription.*` event changed, for a plan this
-    /// platform sold.
+    /// What a `customer.subscription.*` event changed, for a plan or the
+    /// extra replies this platform sold. An ended extras subscription is
+    /// `ExtrasChanged`, never `SubscriptionCanceled`.
     fn subscription_change(&self, event_type: &str, sub: &SubscriptionEvent) -> BillingEvent {
         let sold_to = (
             sub.metadata.get(META_TENANT_ID),
@@ -374,7 +380,7 @@ impl StripeProvider {
             return BillingEvent::Ignored;
         };
         if is_extras(sub) {
-            return BillingEvent::Ignored;
+            return self.extras_change(event_type, sub, user_id);
         }
         if event_type == "customer.subscription.deleted" {
             return BillingEvent::SubscriptionCanceled {
@@ -617,6 +623,41 @@ impl BillingProvider for StripeProvider {
             );
         }
         Ok(())
+    }
+
+    async fn open_extras(&self, req: &ExtrasOpening) -> AppResult<ExtrasOpened> {
+        self.open_own_extras(req).await
+    }
+
+    async fn add_seat_extras(&self, req: &SeatExtras) -> AppResult<ExtrasOpened> {
+        self.add_extras_to_seat(req).await
+    }
+
+    async fn close_extras(&self, provider_subscription_id: &str) -> AppResult<ExtrasClosed> {
+        self.close_own_extras(provider_subscription_id).await
+    }
+
+    async fn live_extras(&self, provider_customer_id: &str) -> AppResult<Vec<ExtrasSubscription>> {
+        self.live_own_extras(provider_customer_id).await
+    }
+
+    async fn report_extra_reply(
+        &self,
+        provider_customer_id: &str,
+        turn_id: Uuid,
+        delivered_at: Timestamp,
+    ) -> AppResult<()> {
+        self.report_reply(provider_customer_id, turn_id, delivered_at)
+            .await
+    }
+
+    async fn extra_replies_counted(
+        &self,
+        provider_customer_id: &str,
+        from: Timestamp,
+        to: Timestamp,
+    ) -> AppResult<u64> {
+        self.replies_counted(provider_customer_id, from, to).await
     }
 }
 

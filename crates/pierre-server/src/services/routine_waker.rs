@@ -62,15 +62,20 @@ pub enum SystemJob {
     /// The alpha testers' reminders, 14 days before their access and the
     /// founding offer end (carnet#2026).
     CohortReminder,
+    /// The extra replies reconcile (carnet#1062): every payer's row moved one
+    /// step, orphaned extras subscriptions closed, and a past day's reported
+    /// extra replies compared with what the billing provider counted.
+    ReplyOverage,
 }
 
 impl SystemJob {
     /// Every system job.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::PersonaDigest,
         Self::SessionSync,
         Self::CoachDefault,
         Self::CohortReminder,
+        Self::ReplyOverage,
     ];
 
     /// The job's name in task names and logs.
@@ -81,6 +86,7 @@ impl SystemJob {
             Self::SessionSync => "session_sync",
             Self::CoachDefault => "coach_default",
             Self::CohortReminder => "cohort_reminder",
+            Self::ReplyOverage => "reply_overage",
         }
     }
 
@@ -88,11 +94,14 @@ impl SystemJob {
     ///
     /// 11:00 UTC is 06:00–07:00 in Québec, so the pilot's athletes are never
     /// woken by the digest. The cohort reminder pushes a phone, so it waits
-    /// for 16:00 UTC: late morning in Québec, afternoon in Europe.
+    /// for 16:00 UTC: late morning in Québec, afternoon in Europe. The extra
+    /// replies reconcile runs at 08:00 UTC, when the day it compares ended
+    /// long since.
     const fn utc_hour(self) -> u32 {
         match self {
             Self::PersonaDigest => 11,
             Self::CohortReminder => 16,
+            Self::ReplyOverage => 8,
             // Hourly jobs run on the hour; see [`Self::is_hourly`].
             Self::SessionSync | Self::CoachDefault => 0,
         }
@@ -407,6 +416,38 @@ mod tests {
             "bug: a missed daily reminder run is not caught inside its window"
         );
         assert_eq!(job.as_str(), "cohort_reminder");
+        Ok(())
+    }
+
+    #[test]
+    fn the_extra_replies_reconcile_runs_once_a_day_at_eight_utc() -> TestResult {
+        let job = SystemJob::ReplyOverage;
+        assert_eq!(
+            job.current_or_next(at("2026-11-25T06:00:00Z")?),
+            at("2026-11-25T08:00:00Z")?,
+            "bug: before 08:00 UTC the day's reconcile is not the next one"
+        );
+        assert_eq!(
+            job.next_after(at("2026-11-25T08:00:00Z")?),
+            at("2026-11-26T08:00:00Z")?,
+            "bug: the reconcile after today's is not tomorrow's"
+        );
+        assert_eq!(
+            job.catch_up(),
+            SystemJob::WINDOW,
+            "bug: a missed reconcile is not caught inside its window"
+        );
+        // A persisted value: `Wake::task_id` names each queued wake with it,
+        // and a wake queued before a deploy is deduplicated on that name.
+        assert_eq!(
+            job.as_str(),
+            "reply_overage",
+            "bug: the reconcile's task name changed"
+        );
+        assert!(
+            SystemJob::ALL.contains(&job),
+            "bug: the reconcile is never queued by the routine engine's reconcile"
+        );
         Ok(())
     }
 

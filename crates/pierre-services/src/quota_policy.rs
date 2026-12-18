@@ -20,7 +20,11 @@
 //! compiled-in [`pierre_core::models::TierQuotaConfig`] defaults when the admin
 //! config service is unavailable, and honour the same cohort lift. The
 //! surface decides only which *extra* counters it adds: per-conversation and
-//! per-agent caps for a chat turn, the tool-call ladder for an `/mcp` call.
+//! per-agent caps for a chat turn, the tool-call ladder for an `/mcp` call
+//! and for a chat turn that spends the athlete's tool calls
+//! ([`PreChatScope::draws_tool_calls`]). One daily tool allowance therefore
+//! holds on both doors: calls made over `/mcp` refuse the next chat turn, and
+//! the reverse (carnet#1062).
 //!
 //! The monthly reply allowance (carnet#1062) is not on this ladder: whose it
 //! is depends on the group the turn runs in, and a slash command must work
@@ -66,7 +70,7 @@ use std::fmt;
 use dravr_tronc::dates::Timestamp;
 use pierre_config::cohorts::{DEFAULT_FAIR_USE_CEILING_USD, FAIR_USE_CEILING_KEY};
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{TenantId, UserCohort, UserTier};
+use pierre_core::models::{TenantId, UserCohort, UserCohortGrant, UserTier};
 use pierre_core::usage_log::{self, LimitHit};
 use pierre_database::repositories::analytics::current_utc_month_start;
 use pierre_database::RepositoryRegistry;
@@ -79,6 +83,12 @@ use crate::analytics;
 use crate::billing_switch;
 use crate::usage_counter::{LimitCheckResult, UsageCounterService};
 
+/// The tool-call gate an account's own plan would hold a call to, for the
+/// connector record.
+mod tool_gate;
+
+pub use tool_gate::{own_tool_gate, ToolGate};
+
 /// Optional scope hint passed through so conversation- and agent-keyed caps
 /// fire in the same call as the global daily/weekly caps.
 #[derive(Debug, Default, Clone)]
@@ -90,6 +100,16 @@ pub struct PreChatScope<'a> {
     /// Agent id (`agents.id`). When present, the `daily_coach_messages` cap
     /// from [`pierre_core::models::TierQuotaConfig`] is enforced.
     pub agent_id: Option<&'a str>,
+    /// Whether the turn spends the athlete's tool-call allowance.
+    ///
+    /// When set, the daily and weekly tool-call ladder a direct `/mcp` call
+    /// passes is checked too, on the same counters, caps and burst
+    /// (carnet#1062).
+    ///
+    /// Set by a turn the athlete sent; never by one the platform started,
+    /// whose tool calls charge nothing, nor by a message the platform answers
+    /// itself with the emergency redirect, which no cap stands before.
+    pub draws_tool_calls: bool,
 }
 
 /// Which surface is asking, and therefore which counters the shared account
@@ -100,12 +120,14 @@ pub struct PreChatScope<'a> {
 /// implementations drifted in the first place.
 #[derive(Debug, Clone)]
 pub enum QuotaSurface<'a> {
-    /// A chat turn on any chat surface (web, mobile, messaging). Adds the
-    /// per-conversation and per-agent daily message caps when the relevant
-    /// ids are present.
+    /// A chat turn on any chat surface (web, mobile, messaging, A2A).
+    ///
+    /// Adds the per-conversation and per-agent daily message caps when the
+    /// relevant ids are present, and the daily and weekly tool-call ladder
+    /// when the turn draws on it ([`PreChatScope::draws_tool_calls`]).
     ChatTurn(PreChatScope<'a>),
     /// A direct `POST /mcp` tool call. Adds the daily and weekly tool-call
-    /// ladder, the counters that path increments after a tool executes.
+    /// ladder, the counters every dispatch increments after a tool executes.
     ///
     /// Not a chat-turn ingress: it has its own entry point, its own
     /// `call_type = "mcp_tool"` usage row, and no conversation or agent to
@@ -188,6 +210,21 @@ enum CohortLift {
 /// falls back to the tier caps: a failed lookup of an exemption never refuses
 /// a request.
 async fn cohort_lift(inputs: &QuotaPolicyInputs<'_>, user_id: Uuid, now: Timestamp) -> CohortLift {
+    cohort_read(inputs, user_id, now).await.lift
+}
+
+/// What one read of `user_id`'s cohort memberships says at `now`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CohortRead {
+    /// The caps it lifts.
+    lift: CohortLift,
+    /// Whether it bars extra replies (see [`grant_bars_extras`]); a
+    /// membership that cannot be read bars them too.
+    bars_extras: bool,
+}
+
+/// [`cohort_lift`], with whether the same read bars extra replies.
+async fn cohort_read(inputs: &QuotaPolicyInputs<'_>, user_id: Uuid, now: Timestamp) -> CohortRead {
     let memberships = match inputs.repos.user_cohorts.list_for_user(user_id).await {
         Ok(memberships) => {
             // The read every turn already pays warms the analytics person's
@@ -201,23 +238,33 @@ async fn cohort_lift(inputs: &QuotaPolicyInputs<'_>, user_id: Uuid, now: Timesta
                 error = %error,
                 "cohort memberships could not be read; the tier's reply caps apply"
             );
-            return CohortLift::Nothing;
+            return CohortRead {
+                lift: CohortLift::Nothing,
+                bars_extras: true,
+            };
         }
     };
+    let bars_extras = grant_bars_extras(&memberships, now);
     let holds = |cohort: UserCohort| {
         memberships
             .iter()
             .any(|grant| grant.cohort == cohort && grant.is_active_at(now))
     };
     if holds(UserCohort::Staff) {
-        return CohortLift::Every;
+        return CohortRead {
+            lift: CohortLift::Every,
+            bars_extras,
+        };
     }
     if !holds(UserCohort::Alpha) {
-        return CohortLift::Nothing;
+        return CohortRead {
+            lift: CohortLift::Nothing,
+            bars_extras,
+        };
     }
 
     let ceiling_usd = fair_use_ceiling_usd(inputs.admin_config).await;
-    match inputs
+    let lift = match inputs
         .repos
         .llm_usage
         .sum_requested_cost_since(user_id, current_utc_month_start())
@@ -236,7 +283,20 @@ async fn cohort_lift(inputs: &QuotaPolicyInputs<'_>, user_id: Uuid, now: Timesta
             );
             CohortLift::Nothing
         }
-    }
+    };
+    CohortRead { lift, bars_extras }
+}
+
+/// Whether `memberships` bar extra replies at `now`.
+///
+/// An active alpha or staff grant does, even once the fair-use ceiling puts
+/// the tier's caps back on an alpha account. Extra replies are never sold on
+/// a grant.
+#[must_use]
+pub(crate) fn grant_bars_extras(memberships: &[UserCohortGrant], now: Timestamp) -> bool {
+    memberships
+        .iter()
+        .any(|grant| grant.cohort.bars_extras() && grant.is_active_at(now))
 }
 
 /// The fair-use ceiling in US dollars, read system-wide; the compiled default
@@ -264,14 +324,26 @@ async fn fair_use_ceiling_usd(config: Option<&dyn AdminConfigLookup>) -> f64 {
     }
 }
 
-/// Whether a cohort membership lifts `user_id`'s monthly replies at `now`:
-/// staff always, alpha under the fair-use ceiling.
-pub(crate) async fn lifts_replies(
+/// What a cohort membership does to `user_id`'s monthly replies at `now`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReplyCohort {
+    /// Whether it lifts them: staff always, alpha under the fair-use ceiling.
+    pub(crate) lifts: bool,
+    /// Whether it bars extra replies past them ([`grant_bars_extras`]).
+    pub(crate) bars_extras: bool,
+}
+
+/// [`ReplyCohort`] for `user_id` at `now`, from one read of the memberships.
+pub(crate) async fn reply_cohort(
     inputs: &QuotaPolicyInputs<'_>,
     user_id: Uuid,
     now: Timestamp,
-) -> bool {
-    cohort_lift(inputs, user_id, now).await != CohortLift::Nothing
+) -> ReplyCohort {
+    let read = cohort_read(inputs, user_id, now).await;
+    ReplyCohort {
+        lifts: read.lift != CohortLift::Nothing,
+        bars_extras: read.bars_extras,
+    }
 }
 
 /// The tier whose tool-call caps a Starter account has while the free plan
@@ -565,16 +637,19 @@ async fn run_ladder(
         .await?;
     refuse_if_over_burst("daily_tokens", &daily_token_check)?;
 
-    match surface {
+    let draws_tool_calls = match surface {
         QuotaSurface::ChatTurn(scope) => {
             if !message_caps_lifted {
                 check_chat_turn_scope(&usage_svc, &tenant_str, &user_str, tier, scope).await?;
             }
+            scope.draws_tool_calls
         }
-        QuotaSurface::McpToolCall => {
-            let held_to = tool_call_tier_under(inputs, user_id, tier, lift).await;
-            check_tool_call_ladder(&usage_svc, &tenant_str, &user_str, &held_to).await?;
-        }
+        QuotaSurface::McpToolCall => true,
+    };
+    // The tool-call ladder is not a message cap: an alpha lift leaves it on.
+    if draws_tool_calls {
+        let held_to = tool_call_tier_under(inputs, user_id, tier, lift).await;
+        check_tool_call_ladder(&usage_svc, &tenant_str, &user_str, &held_to).await?;
     }
 
     Ok(select_usage_warning(
@@ -625,9 +700,11 @@ async fn check_chat_turn_scope(
     Ok(())
 }
 
-/// The daily and weekly tool-call caps a direct `/mcp` tool call adds on top
-/// of the account ladder — the same counters that path increments once the
-/// tool has executed.
+/// The daily and weekly tool-call caps a direct `/mcp` tool call, and a chat
+/// turn that draws on them, add on top of the account ladder.
+///
+/// They are the same counters every dispatch increments once the tool has
+/// executed.
 async fn check_tool_call_ladder(
     usage_svc: &UsageCounterService<'_>,
     tenant_str: &str,
@@ -970,6 +1047,69 @@ mod tests {
                 assert!(reported.is_empty(), "{tier:?}: {reported:?}");
             }
         }
+    }
+
+    /// A chat turn that draws on the tool allowance is refused at the daily
+    /// tool burst a direct call is refused at; one that does not (a platform
+    /// turn, an emergency) is not (carnet#1062).
+    #[tokio::test]
+    async fn a_chat_turn_drawing_tool_calls_is_refused_at_the_tool_cap() {
+        let db = create_test_db().await.expect("test database");
+        let repos = db.repositories();
+        let tenant_id = TenantId::from_uuid(Uuid::new_v4());
+        let open: &dyn AdminConfigLookup = &BillingOpen;
+        let inputs = QuotaPolicyInputs {
+            repos,
+            admin_config: Some(open),
+        };
+        let athlete = create_test_user(&format!("{}@quota.test", Uuid::new_v4()), None);
+        let user_id = repos.users.create(&athlete).await.expect("user row");
+        let usage = UsageCounterService::new(repos.usage_counters.as_ref(), default_admin_config());
+        let turn = |draws_tool_calls| {
+            QuotaSurface::ChatTurn(PreChatScope {
+                draws_tool_calls,
+                ..PreChatScope::default()
+            })
+        };
+
+        // Starter allows 25 daily tool calls with a 1.5x burst: 36 passes.
+        usage
+            .increment(
+                &tenant_id.to_string(),
+                &user_id.to_string(),
+                "daily_tool_calls",
+                36,
+            )
+            .await
+            .expect("counter write");
+        let under = check_quotas(&inputs, tenant_id, user_id, &turn(true)).await;
+        assert!(under.is_ok(), "bug: 36 of a 37 burst is allowed: {under:?}");
+
+        usage
+            .increment(
+                &tenant_id.to_string(),
+                &user_id.to_string(),
+                "daily_tool_calls",
+                1,
+            )
+            .await
+            .expect("counter write");
+        let error = check_quotas(&inputs, tenant_id, user_id, &turn(true))
+            .await
+            .expect_err("bug: the 37th call breaches the daily tool burst for a chat turn");
+        let details = error
+            .details
+            .as_deref()
+            .expect("quota errors carry details");
+        assert_eq!(
+            details["limit_type"], "daily_tool_calls",
+            "bug: the turn is refused on the tool allowance: {details}"
+        );
+        let spared = check_quotas(&inputs, tenant_id, user_id, &turn(false)).await;
+        assert!(
+            spared.is_ok(),
+            "bug: a turn that spends no tool call is not held to the tool cap: {spared:?}"
+        );
     }
 
     /// The warning names the counter it is about, burst before warning and

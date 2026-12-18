@@ -533,7 +533,11 @@ user_export_tables_sql!(
     "usage_counters" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 500, key: [text "tenant_id", text "user_id", text "counter_key", text "period"] },
     // The replies the athlete asked for. Whose allowance one drew on may be
     // their coach's account, and the overage columns are billing plumbing.
-    "reply_ledger" { rows: [uuid "asker_user_id"], tenant: none, except: ["payer_user_id", "due_at", "attempts", "last_error", "sent_at"], page: 500, key: [text "turn_id"] },
+    "reply_ledger" { rows: [uuid "asker_user_id"], tenant: none, except: ["payer_user_id", "due_at", "attempts", "last_error", "sent_at", "first_attempt_at"], page: 500, key: [text "turn_id"] },
+    // Their choice of extra replies and the period they are billed over; the
+    // provider's ids, the open's key, the last error and refusal are billing
+    // plumbing.
+    "reply_overage_settings" { rows: [uuid "user_id"], tenant: none, except: ["provider_customer_id", "provider_subscription_id", "decision_id", "closed_subscription_id", "close_requested_at", "last_error", "refused_for"], page: 5, key: [uuid "user_id"] },
     "subscriptions" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 20, key: [uuid "id"] },
     "user_llm_credentials_audit" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [text "id"] },
     // The names and dates of the athlete's keys; never the keys.
@@ -803,4 +807,7 @@ pub const NOT_CREDENTIAL_COLUMNS: &[&str] = &[
     // A registered passkey (carnet#1849): the public key, its signature
     // counter and flags. The private key never leaves the authenticator.
     "passkey",
+    // The catalogue lookup key an extra replies subscription was opened at
+    // (`reply_overage`, carnet#1062): a price name, never a credential.
+    "price_key",
 ];

@@ -1219,11 +1219,25 @@ pub const KEY_MONTHLY_REPLIES_REACHED: &str = "messaging.monthly_replies_reached
 /// is the coach's.
 pub const KEY_MONTHLY_REPLIES_POOL_REACHED: &str = "messaging.monthly_replies_pool_reached";
 
+/// Key: the sender's own extra replies reached the monthly cap they set.
+///
+/// `{0}` = the cap, `{1}` = the day it starts again, `{2}` = where to raise
+/// it. Said in place of [`KEY_MONTHLY_REPLIES_REACHED`] while the sender's
+/// extra replies sell: the plan's replies are not what stops them.
+pub const KEY_MONTHLY_EXTRAS_CAP_REACHED: &str = "messaging.monthly_extras_cap_reached";
+
 /// Key: a coach's reply pool is nearly spent, said to the coach once a period.
 ///
 /// `{0}` = replies used, `{1}` = the pool, `{2}` = the day the count starts
 /// again.
 pub const KEY_REPLY_POOL_WARNING: &str = "platform_post.reply_pool.warning";
+
+/// Key: [`KEY_REPLY_POOL_WARNING`] for a coach whose extra replies sell, so
+/// the replies past the pool are billed rather than refused.
+///
+/// `{0}` = replies used, `{1}` = the pool, `{2}` = the day the count starts
+/// again, `{3}` = where to set a monthly cap on the extra replies.
+pub const KEY_REPLY_POOL_WARNING_EXTRAS: &str = "platform_post.reply_pool.warning_extras";
 
 /// Key: a chat quota is close, or the sender is inside its burst allowance.
 ///

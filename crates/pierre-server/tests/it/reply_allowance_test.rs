@@ -13,8 +13,8 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use dravr_tronc::dates::Timestamp;
-use pierre_config::cohorts::{BILLING_OPEN_KEY, BILLING_WINDOW_END_KEY};
+use dravr_tronc::dates::{Elapsed, SecondsFormat, Timestamp};
+use pierre_config::cohorts::{BILLING_OPEN_KEY, BILLING_WINDOW_END_KEY, FAIR_USE_CEILING_KEY};
 use pierre_config::reply_allowance::{monthly_key, EXTRA_ATHLETE_KEY};
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::{
@@ -23,12 +23,15 @@ use pierre_core::models::{
 };
 use pierre_core::transport::TransportPolicy;
 use pierre_database::backends::factory::{Database, DatabaseBackend};
-use pierre_database::repositories::{ReplyCount, ReplyMetering};
+use pierre_database::repositories::{
+    ExtrasCarrier, ExtrasSettings, ExtrasState, ReplyCount, ReplyMetering,
+};
 use pierre_database::RepositoryRegistry;
 use pierre_runtime_context::{AdminConfigLookup, ConfigLookupScope};
 use pierre_services::quota_policy::QuotaPolicyInputs;
 use pierre_services::reply_allowance::{
-    admit, nearly_spent_pool, own_allowance, AskedTurn, GroupTurn, ReplyStanding, LIMIT_TYPE,
+    admit, nearly_spent_pool, own_allowance, AskedTurn, ExtrasUse, GroupTurn, ReplyStanding,
+    LIMIT_TYPE,
 };
 use pierre_test_support::db::create_test_db;
 use pierre_test_support::delegation::{add_group_member, create_coached_group, create_group_agent};
@@ -83,9 +86,9 @@ fn mid_january() -> Timestamp {
     at("2027-01-15T12:00:00Z")
 }
 
-struct Person {
-    id: Uuid,
-    tenant: TenantId,
+pub(crate) struct Person {
+    pub(crate) id: Uuid,
+    pub(crate) tenant: TenantId,
 }
 
 /// Someone on `tier`, with a tenant of their own on the matching plan.
@@ -120,7 +123,7 @@ async fn spend(repos: &RepositoryRegistry, asker: &Person, standing: &ReplyStand
 }
 
 /// A reply of `asker`'s in a new thread, counted as `count` says.
-async fn store(repos: &RepositoryRegistry, asker: &Person, count: &ReplyCount) {
+pub(crate) async fn store(repos: &RepositoryRegistry, asker: &Person, count: &ReplyCount) {
     let user_id = asker.id.to_string();
     let conversation = repos
         .chat
@@ -789,5 +792,207 @@ async fn only_a_coachs_pool_is_ever_nearly_spent() {
         nearly_spent_pool(Some(&config), &own, 10).await,
         None,
         "an athlete's own allowance is not a pool"
+    );
+}
+
+/// `at` as a plan row's period bound is written, to the second.
+fn instant(at: Timestamp) -> String {
+    at.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+/// `payer`'s extra replies live on their own subscription, `cap` a period,
+/// over the billing window holding now.
+async fn extras_live(repos: &RepositoryRegistry, payer: &Person, cap: i64) {
+    let now = Timestamp::now();
+    let mut row = ExtrasSettings::off(payer.id, now);
+    row.enabled = true;
+    row.monthly_cap_units = Some(cap);
+    row.state = ExtrasState::Live;
+    row.carrier = Some(ExtrasCarrier::Extras);
+    row.provider = Some("dummy".to_owned());
+    row.provider_customer_id = Some(format!("cus_{}", payer.id.simple()));
+    row.provider_subscription_id = Some(format!("sub_extras_{}", payer.id.simple()));
+    row.subscription_status = Some("active".to_owned());
+    row.price_key = Some("reply_overage_plus".to_owned());
+    row.period_start = Some(now - Elapsed::days(2));
+    row.period_end = Some(now + Elapsed::days(28));
+    repos.reply_overage_settings.save(&row).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_cap_refuses_the_next_turn_and_says_so() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let config = Config::open().with(&monthly_key(&UserTier::AthletePlus), Some(json!(0)));
+    let payer = person(repos, UserTier::AthletePlus).await;
+    let now = Timestamp::now();
+    subscribe(
+        repos,
+        &payer,
+        SubscriptionStatus::Active,
+        &instant(now - Elapsed::days(5)),
+        &instant(now + Elapsed::days(25)),
+    )
+    .await;
+    extras_live(repos, &payer, 1).await;
+
+    let standing = ask(repos, &config, &payer, None, now)
+        .await
+        .expect("bug: a spent allowance refuses a payer whose extra replies sell");
+    assert!(
+        standing.extras.is_some(),
+        "bug: the admitted turn carries no offer, so its write gives the reply away"
+    );
+    store(repos, &payer, &standing.count(Uuid::new_v4(), payer.id)).await;
+
+    let details = refused(ask(repos, &config, &payer, None, Timestamp::now()).await);
+    let extras = &details["extra_replies"];
+    assert_eq!(
+        extras["state"], "live",
+        "bug: the refusal does not say the extra replies sell: {details}"
+    );
+    assert_eq!(
+        (extras["used"].as_i64(), extras["cap"].as_i64()),
+        (Some(1), Some(1)),
+        "bug: the refusal does not name the spent cap: {details}"
+    );
+}
+
+#[tokio::test]
+async fn trial_past_due_free_alpha_over_the_ceiling_staff_and_overridden_accounts_buy_none() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let now = Timestamp::now();
+    let (start, end) = (
+        instant(now - Elapsed::days(5)),
+        instant(now + Elapsed::days(25)),
+    );
+    // Every allowance spent, and a ceiling of nothing: an alpha account has
+    // the tier's caps back on.
+    let config = [
+        UserTier::Starter,
+        UserTier::AthletePlus,
+        UserTier::AthletePro,
+    ]
+    .iter()
+    .fold(Config::open(), |config, tier| {
+        config.with(&monthly_key(tier), Some(json!(0)))
+    })
+    .with(FAIR_USE_CEILING_KEY, Some(json!(0)));
+
+    // Each payer has live extras and a spent allowance: only the named
+    // condition stops the sale.
+    for (case, tier, status, cohort, pinned) in [
+        (
+            "trial",
+            UserTier::AthletePlus,
+            Some(SubscriptionStatus::Trialing),
+            None,
+            None,
+        ),
+        (
+            "past due",
+            UserTier::AthletePlus,
+            Some(SubscriptionStatus::PastDue),
+            None,
+            None,
+        ),
+        ("free", UserTier::Starter, None, None, None),
+        (
+            "alpha over the fair-use ceiling",
+            UserTier::AthletePlus,
+            Some(SubscriptionStatus::Active),
+            Some(UserCohort::Alpha),
+            None,
+        ),
+        (
+            "staff",
+            UserTier::AthletePlus,
+            Some(SubscriptionStatus::Active),
+            Some(UserCohort::Staff),
+            None,
+        ),
+        (
+            "an admin's tier pin",
+            UserTier::AthletePlus,
+            Some(SubscriptionStatus::Active),
+            None,
+            Some(UserTier::AthletePro),
+        ),
+    ] {
+        let payer = person(repos, tier).await;
+        if let Some(status) = status {
+            subscribe(repos, &payer, status, &start, &end).await;
+        }
+        if let Some(cohort) = cohort {
+            join(repos, payer.id, cohort).await;
+        }
+        if let Some(pinned) = pinned {
+            repos.users.set_tier(payer.id, pinned).await.unwrap();
+        }
+        extras_live(repos, &payer, 50).await;
+
+        let outcome = ask(repos, &config, &payer, None, now).await;
+        if cohort == Some(UserCohort::Staff) {
+            let standing = outcome.expect("bug: a staff account is refused a reply");
+            assert_eq!(
+                (standing.metering, standing.extras.is_some()),
+                (ReplyMetering::Lifted, false),
+                "bug: {case} is metered, or offered extra replies"
+            );
+            continue;
+        }
+        let details = refused(outcome);
+        assert!(
+            details.get("extra_replies").is_none(),
+            "bug: {case} is offered extra replies: {details}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_quota_route_shows_extras_as_allowed_while_they_sell() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let config = Config::open().with(&monthly_key(&UserTier::AthletePlus), Some(json!(0)));
+    let payer = person(repos, UserTier::AthletePlus).await;
+    let now = Timestamp::now();
+    subscribe(
+        repos,
+        &payer,
+        SubscriptionStatus::Active,
+        &instant(now - Elapsed::days(5)),
+        &instant(now + Elapsed::days(25)),
+    )
+    .await;
+    let inputs = QuotaPolicyInputs {
+        repos,
+        admin_config: Some(&config),
+    };
+    let spent = own_allowance(&inputs, payer.id, now)
+        .await
+        .unwrap()
+        .expect("a limited payer has an allowance to show");
+    assert!(
+        !spent.check.allowed && spent.extras.is_none(),
+        "bug: a payer who never opted in is shown extra replies"
+    );
+
+    extras_live(repos, &payer, 50).await;
+    let buying = own_allowance(&inputs, payer.id, now)
+        .await
+        .unwrap()
+        .expect("a limited payer has an allowance to show");
+    assert!(
+        buying.check.allowed,
+        "bug: a payer buying extra replies is shown a blocked counter"
+    );
+    assert_eq!(
+        buying.extras,
+        Some(ExtrasUse {
+            used: 0,
+            cap: Some(50)
+        }),
+        "bug: the counter does not carry the extra replies bought"
     );
 }

@@ -248,6 +248,10 @@ pub mod pushed_data;
 pub mod recipes;
 /// `ReplyLedgerRepository`: which stored replies drew on whose monthly allowance.
 pub mod reply_ledger;
+/// The rules that decide whether a reply past the allowance is sold, and when it is reported.
+pub mod reply_overage_sale;
+/// `ReplyOverageSettingsRepository`: whether a payer's extra replies sell, where they bill.
+pub mod reply_overage_settings;
 /// Repository trait for messaging turns the shutdown drain handed off to another instance.
 pub mod resumable_turns;
 /// `RouteSummaryRepository`: cached GPX terrain + climbs JSON per activity
@@ -512,8 +516,11 @@ pub use provider_purge::ProviderPurge;
 pub use pushed_data::*;
 pub use recipes::*;
 pub use reply_ledger::{
-    CountedReply, ReplyCount, ReplyKind, ReplyLedgerRepository, ReplyMetering, ReplyVoid,
-    StoredReply,
+    ClaimedExtra, CountedReply, ExtrasOffer, FailedOutcome, PendingExtras, ReplyCount, ReplyKind,
+    ReplyLedgerRepository, ReplyMetering, ReplyVoid, StoredReply, VoidOutcome,
+};
+pub use reply_overage_settings::{
+    ExtrasCarrier, ExtrasSettings, ExtrasState, ReplyOverageSettingsRepository, SoldAs,
 };
 pub use resumable_turns::*;
 pub use route_summaries::*;

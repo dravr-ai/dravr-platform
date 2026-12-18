@@ -50,6 +50,15 @@ impl UserCohort {
         }
     }
 
+    /// Whether an active grant of this cohort bars extra replies.
+    ///
+    /// Alpha and staff accounts are never sold any, even once the fair-use
+    /// ceiling puts the tier's caps back on an alpha account.
+    #[must_use]
+    pub const fn bars_extras(self) -> bool {
+        matches!(self, Self::Alpha | Self::Staff)
+    }
+
     /// The cohort a stored `cohort` value names.
     ///
     /// # Errors

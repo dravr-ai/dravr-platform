@@ -34,11 +34,11 @@ use dravr_canot::channel::MessagingChannel;
 use dravr_canot::retry::{compute_retry_update, RetryDecision};
 use dravr_canot::turn::ConversationTurnId as CanotTurnId;
 use dravr_tronc::dates::Timestamp;
-use pierre_core::errors::AppError;
+use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::messaging::{ChannelConfig, ChannelType};
 use pierre_core::models::{ConnectionStatus, TenantId};
 use pierre_database::backends::{MessagingRepository, ProviderConnectionRepository};
-use pierre_database::repositories::ReplyLedgerRepository;
+use pierre_database::repositories::{ReplyLedgerRepository, VoidOutcome};
 use serde_json::Value;
 use tokio::time::sleep;
 use tracing::{debug, error, info, warn};
@@ -597,16 +597,26 @@ async fn dead_letter(ctx: OutboundRetryContext<'_>, fields: &EntryFields<'_>, at
     if !recorded || fields.turn_id.as_uuid().is_nil() {
         return;
     }
-    match ctx
+    let voided = ctx
         .replies
         .void_dead_lettered_reply(fields.turn_id.as_uuid(), Timestamp::now())
-        .await
-    {
-        Ok(true) => info!(
+        .await;
+    log_void(fields, voided);
+}
+
+/// Log what voiding a dead-lettered entry's reply did to its count.
+fn log_void(fields: &EntryFields<'_>, voided: AppResult<VoidOutcome>) {
+    match voided {
+        Ok(VoidOutcome::GivenBack) => info!(
             turn_id = %fields.turn_id,
             "the reply reached nobody; its monthly count was given back"
         ),
-        Ok(false) => {}
+        Ok(VoidOutcome::MayBeBilled) => error!(
+            turn_id = %fields.turn_id,
+            "the reply reached nobody, but it was an extra reply already reported for billing; \
+             it needs a manual credit"
+        ),
+        Ok(VoidOutcome::NotCounted) => {}
         Err(e) => warn!(
             turn_id = %fields.turn_id,
             error = %e,

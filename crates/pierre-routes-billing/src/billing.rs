@@ -20,6 +20,7 @@ use tracing::info;
 use uuid::Uuid;
 
 use crate::checkout::checkout;
+use crate::extra_replies::{get_extra_replies, put_extra_replies};
 use crate::plans::plans;
 use crate::webhook::webhook;
 
@@ -74,7 +75,7 @@ pub struct InvoicesResponse {
 ///
 /// Each handler that acts for a user takes [`AuthenticatedUser`], so the
 /// bearer token — never the request body — names the user a checkout, portal,
-/// resume, subscription or invoice request is for.
+/// resume, subscription, invoice or extra replies request is for.
 /// `/webhooks/{provider}` carries no user token; it is authenticated by the
 /// provider's signature check inside `parse_webhook`. `/api/billing/plans`
 /// is public: what is sold, at which price.
@@ -89,6 +90,11 @@ where
         .route("/api/billing/subscription", get(get_subscription::<C>))
         .route("/api/billing/invoices", get(list_invoices::<C>))
         .route("/api/billing/plans", get(plans::<C>))
+        // LIMITATION(registre#1062): /api/billing/extra-replies has no caller in this tree until the plans page reads and sets it
+        .route(
+            "/api/billing/extra-replies",
+            get(get_extra_replies::<C>).put(put_extra_replies::<C>),
+        )
         .route("/webhooks/{provider}", post(webhook::<C>))
 }
 

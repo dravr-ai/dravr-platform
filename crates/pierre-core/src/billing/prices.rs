@@ -134,6 +134,9 @@ pub struct PriceBook {
     pub tax_behavior: String,
     /// Every price, in catalogue order.
     pub prices: Vec<CataloguePrice>,
+    /// The event name every extra reply is reported to the provider's meter
+    /// under.
+    pub meter_event_name: String,
 }
 
 /// `catalogue.json`, the keys this book reads.
@@ -143,6 +146,13 @@ struct CatalogueFile {
     currency_options: Vec<String>,
     tax_behavior: String,
     products: Vec<CatalogueFileProduct>,
+    meter: CatalogueFileMeter,
+}
+
+/// The meter block of `catalogue.json`, the key this book reads.
+#[derive(Deserialize)]
+struct CatalogueFileMeter {
+    event_name: String,
 }
 
 #[derive(Deserialize)]
@@ -190,6 +200,7 @@ impl PriceBook {
             currencies,
             tax_behavior: file.tax_behavior,
             prices,
+            meter_event_name: file.meter.event_name,
         })
     }
 
@@ -386,6 +397,16 @@ mod tests {
         assert!(
             book.extra_athlete().is_some(),
             "bug: the coach's extra athlete has no price"
+        );
+    }
+
+    #[test]
+    fn the_meter_event_name_is_read_from_the_catalogue() {
+        let file: serde_json::Value = serde_json::from_str(CATALOGUE).unwrap();
+        assert_eq!(
+            book().meter_event_name,
+            file["meter"]["event_name"],
+            "bug: extra replies are reported under a name the catalogue's meter does not count"
         );
     }
 

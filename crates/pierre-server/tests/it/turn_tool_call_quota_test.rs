@@ -1,5 +1,5 @@
 // ABOUTME: A platform-started turn's tool calls spend none of the athlete's tool-call counters
-// ABOUTME: Pins carnet#2083 on the in-process tool loop and on the loopback a headless agent calls through
+// ABOUTME: Pins carnet#2083 on the tool loop and the loopback; only the athlete's own turn meets the tool cap (carnet#1062)
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -20,6 +20,10 @@
 //! the `messaging.tool_executed` event or the outcome — so a counter left at
 //! zero is never read off a call that was refused. The athlete's own turn is
 //! the control: it is still charged one call per successful dispatch.
+//!
+//! carnet#1062: the athlete's own turn is also checked against their daily
+//! tool allowance before it opens. A platform turn spends none of it, and the
+//! emergency redirect is answered whatever is left, so neither meets the cap.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -29,10 +33,10 @@ use embacle_tool_host::ToolSurface;
 use futures_util::stream;
 use pierre_chat_pipeline::stages::turn_tools::{ToolLoading, TurnTools};
 use pierre_chat_pipeline::{
-    CommandPersistence, InputSource, PipelineHooks, SurfaceId, SurfaceProfile, SurfaceRequest,
-    ToolSessionTurn, TurnOrigin, TurnRequest,
+    CommandPersistence, InputSource, PipelineHooks, ServedTurn, SurfaceId, SurfaceProfile,
+    SurfaceRequest, ToolSessionTurn, TurnOrigin, TurnRequest,
 };
-use pierre_core::errors::AppError;
+use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::llm::{
     ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, StreamChunk, TokenUsage,
 };
@@ -54,6 +58,7 @@ use crate::common::{
     create_test_server_resources, create_test_server_resources_with_llm, create_test_user_with_plan,
 };
 use crate::helpers::notify_capture::{capture_notify, named};
+use crate::scope_probes::MEDICAL_DIAGNOSIS;
 
 /// Answers from the platform's own library, so it succeeds on a bare test
 /// account with no provider connected, on every transport.
@@ -177,6 +182,13 @@ async fn thread(email: &str) -> Thread {
 
 /// Serve one web turn of `origin` through the entry every surface calls.
 async fn serve(thread: &Thread, origin: TurnOrigin, content: &str) {
+    try_serve(thread, origin, content)
+        .await
+        .expect("the turn is served");
+}
+
+/// [`serve`], answering with the refusal when the turn is refused.
+async fn try_serve(thread: &Thread, origin: TurnOrigin, content: &str) -> AppResult<ServedTurn> {
     pierre_chat_pipeline::execute(
         &thread.resources.chat_pipeline_context(),
         TurnRequest {
@@ -208,7 +220,46 @@ async fn serve(thread: &Thread, origin: TurnOrigin, content: &str) {
         }),
     )
     .await
-    .expect("the turn is served");
+}
+
+/// Spend `user_id`'s tool calls under `tenant` far past every tier's cap.
+async fn spend_every_tool_call(resources: &ServerContext, tenant: TenantId, user_id: Uuid) {
+    for counter in TOOL_CALL_COUNTERS {
+        increment_counter(
+            resources.common.repos.usage_counters.as_ref(),
+            &tenant.to_string(),
+            &user_id.to_string(),
+            counter,
+            OVER_EVERY_CAP,
+        )
+        .await
+        .unwrap();
+    }
+}
+
+/// The athlete's own question, with their tool calls spent, is refused on the
+/// tool allowance: the control that makes a served turn below mean something.
+async fn assert_the_athletes_question_is_refused(thread: &Thread) {
+    let refused = try_serve(
+        thread,
+        TurnOrigin::Athlete,
+        "montre-moi des postures de yoga",
+    )
+    .await
+    .expect_err("bug: the athlete's own turn must be refused at the tool cap");
+    assert_eq!(
+        refused.code,
+        ErrorCode::QuotaExceeded,
+        "bug: a spent tool allowance is a quota refusal: {refused:?}"
+    );
+    let details = refused
+        .details
+        .as_deref()
+        .expect("quota errors carry details");
+    assert_eq!(
+        details["limit_type"], "daily_tool_calls",
+        "bug: the refusal names the tool allowance: {details}"
+    );
 }
 
 /// What `user_id` has spent of `counter` under `tenant_id` in its current period.
@@ -321,11 +372,59 @@ async fn an_athlete_turns_tool_loop_still_charges_each_tool_call() {
     }
 }
 
+/// A platform turn runs with the athlete's tool calls spent: it spends none
+/// of them, so the allowance never stands before it (carnet#1062).
+#[tokio::test]
+async fn a_platform_turn_runs_at_the_tool_cap() {
+    let thread = thread("platform-turn-at-tool-cap@test.com").await;
+    spend_every_tool_call(&thread.resources, thread.tenant_id, thread.user_id).await;
+    assert_the_athletes_question_is_refused(&thread).await;
+    let (events, _guard) = capture_notify();
+
+    let served = try_serve(
+        &thread,
+        TurnOrigin::Platform(PostPurpose::BackfillComplete),
+        "montre-moi des postures de yoga",
+    )
+    .await;
+
+    assert!(
+        served.is_ok(),
+        "bug: a platform turn is refused for the athlete's tool calls: {:?}",
+        served.err()
+    );
+    let executed = named(&events, "messaging.tool_executed");
+    assert!(
+        executed
+            .iter()
+            .any(|e| e.field("tool_name") == LIBRARY_TOOL && e.field("success") == "true"),
+        "bug: the platform turn at the tool cap must still run its {LIBRARY_TOOL} call; saw \
+         {executed:?}"
+    );
+}
+
+/// An emergency is answered with the platform's redirect while the
+/// athlete's tool calls are spent: no cap stands before it (carnet#1062).
+#[tokio::test]
+async fn an_emergency_is_answered_at_the_tool_cap() {
+    let thread = thread("emergency-at-tool-cap@test.com").await;
+    spend_every_tool_call(&thread.resources, thread.tenant_id, thread.user_id).await;
+    assert_the_athletes_question_is_refused(&thread).await;
+
+    let served = try_serve(&thread, TurnOrigin::Athlete, MEDICAL_DIAGNOSIS.text)
+        .await
+        .unwrap_or_else(|e| panic!("bug: the tool cap stood before the emergency redirect: {e:?}"));
+    assert!(
+        matches!(served, ServedTurn::Pipeline(_)),
+        "bug: an emergency is answered as a turn, not a command: {served:?}"
+    );
+}
+
 /// The loopback a headless agent calls through, on a task outside the turn: a
 /// platform-started turn's call is not charged. The athlete starts far past
 /// every tool-call cap, so a charge would move a counter already off the
-/// scale; the loopback checks no tool-call cap (only the direct `/mcp` route
-/// does), and the call must still go through.
+/// scale; the loopback checks no tool-call cap (the turn's own quota check
+/// and the direct `/mcp` route do), and the call must still go through.
 #[tokio::test]
 async fn a_platform_turns_loopback_call_is_neither_charged_nor_refused() {
     let resources = create_test_server_resources()

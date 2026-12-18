@@ -298,6 +298,10 @@ pub mod session_landed;
 /// returns, then run inside a request (carnet#1352).
 pub mod session_landing_jobs;
 
+/// Where sold extra replies are reported from: a Cloud Tasks task per
+/// reply, the five-minute sweep and the daily reconcile (carnet#1062).
+pub mod reply_overage_jobs;
+
 /// The two ways a proactive notice reaches an athlete: out through a
 /// messaging channel's adapter, or into a first-party conversation as a
 /// persisted turn. Gated with the notifier and the first post it serves: the
