@@ -421,7 +421,7 @@ test.describe('Settings Page - User Mode', () => {
     const pane = page.getByTestId('settings-pane');
     await expect(pane.getByText('Version')).toBeVisible();
     await expect(pane.getByText('1.0.0')).toBeVisible();
-    await expect(pane.getByText('Help Center')).toBeVisible();
+    await expect(pane.getByText('Help center')).toBeVisible();
     // The legal row is named as a DOCUMENT: "Terms & Privacy" read one word
     // from the "Privacy & Data" pane and went somewhere else entirely.
     await expect(pane.getByText('Legal documents')).toBeVisible();
@@ -518,7 +518,7 @@ test.describe('Settings Page - User Mode', () => {
 
     // Danger zone
     await expect(page.getByText('Danger Zone')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Sign Out', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   });
 
   test('change password modal opens and validates', async ({ page }) => {

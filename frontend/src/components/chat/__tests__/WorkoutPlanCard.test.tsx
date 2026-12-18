@@ -275,7 +275,7 @@ describe('WorkoutPlanCard', () => {
   });
 
   it('opens on the server’s note when a chip cites no study', () => {
-    const note = 'Its trials ran in another sport; it reaches this one through the transposition rules.';
+    const note = 'Its trials were run in another sport; Dravr adapts it to this one using fixed rules.';
     const marked = plan();
     marked.weeks[0].days[0] = {
       ...marked.weeks[0].days[0],

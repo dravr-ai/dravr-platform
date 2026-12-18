@@ -287,10 +287,10 @@ describe('HomeWeek — paging', () => {
     expect(api.getCalendar).toHaveBeenLastCalledWith('2026-09-07', '2026-09-13', 'en');
     // The 8th is older than the cache: unknown, never an empty day.
     expect(screen.getByTestId('home-week-day-2026-09-08')).toHaveAccessibleName(
-      /— This day is older than your stored activities\.$/,
+      /— No activities synced this far back\.$/,
     );
     expect(screen.getByTestId('home-week-history-start')).toHaveTextContent(
-      `Your stored activities start on ${formatCivilDate(HISTORY_START, 'en', DRAFT_DATE)}; earlier days aren't kept.`,
+      `Dravr has no activities synced before ${formatCivilDate(HISTORY_START, 'en', DRAFT_DATE)}.`,
     );
     expect(screen.getByTestId('home-week-previous')).toBeDisabled();
 
