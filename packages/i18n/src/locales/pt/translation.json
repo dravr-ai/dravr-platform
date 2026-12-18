@@ -3597,6 +3597,9 @@
         "training": "Consultou o teu treino",
         "wellness": "Consultou os teus dados de bem-estar"
       }
+    },
+    "billing": {
+      "poolReached": "As respostas incluídas no plano do seu coach humano acabaram neste período. Elas voltam em {{date}}."
     }
   },
   "messaging": {
@@ -6168,7 +6171,8 @@
       "weeklyTokens": "Tokens semanais",
       "dailyToolCalls": "Chamadas de ferramentas diárias",
       "dailyConversations": "Conversas diárias",
-      "activeCoaches": "Agentes ativos"
+      "activeCoaches": "Agentes ativos",
+      "monthlyReplies": "Respostas do mês"
     },
     "reached": {
       "dailyMessages": "Limite de mensagens diárias atingido. Os limites são reiniciados às {{time}}.",
@@ -6967,6 +6971,98 @@
       "body": "As minhas respostas não têm limite mensal até {{date}}, dentro de uma utilização razoável. Se subscreveres, a oferta fundadora para quem testa a alfa é aplicada no pagamento.",
       "bodyWithoutOffer": "As minhas respostas não têm limite mensal até {{date}}, dentro de uma utilização razoável.",
       "title": "Fazes parte da alfa do Dravr"
+    }
+  },
+  "billing": {
+    "plans": {
+      "title": "Planos",
+      "intro": "Escolha o plano que combina com o quanto você conversa com seu agente. Você pode mudá-lo ou cancelá-lo quando quiser.",
+      "monthly": "Mensal",
+      "yearly": "Anual",
+      "yearlyBonus": "4 meses grátis",
+      "intervalLabel": "Período de cobrança",
+      "currencyLabel": "Moeda",
+      "perMonth": "{{amount}} / mês",
+      "perYear": "{{amount}} / ano",
+      "taxNote": "Os preços não incluem impostos.",
+      "free": "Grátis",
+      "monthlyReplies": "{{count, number}} respostas por mês",
+      "launchReplies": "{{count, number}} respostas por mês até {{date}}",
+      "unlimitedReplies": "Respostas ilimitadas",
+      "extraReply": "Respostas extras a {{amount}} cada, só se você ativá-las",
+      "includedAthletes": "{{count, number}} atletas incluídos",
+      "extraAthlete": "{{amount}} / mês por atleta adicional",
+      "repliesPerExtraAthlete": "{{count, number}} respostas a mais por mês por atleta adicional",
+      "toolCallsPerDay": "{{count, number}} ações de conector por dia",
+      "foundingOffer": "Sua oferta de fundador é aplicada no pagamento.",
+      "choose": "Escolher {{plan}}",
+      "current": "Seu plano",
+      "closed": "Os planos pagos ainda não estão disponíveis.",
+      "alreadySubscribed": "Você já tem um plano. Mude-o no portal de cobrança.",
+      "cancelled": "O pagamento foi cancelado. Nada foi cobrado.",
+      "loadFailed": "Não foi possível carregar os planos."
+    },
+    "planStep": {
+      "title": "Escolha seu plano",
+      "intro": "Comece grátis ou escolha um plano pago para ter mais respostas. Você pode mudá-lo quando quiser.",
+      "starterBody": "{{count, number}} respostas por mês, grátis.",
+      "continueStarter": "Continuar com o Starter",
+      "seePaid": "Ver os planos pagos",
+      "pendingPaidNote": "Um plano pago abre sua conta assim que o pagamento é aprovado.",
+      "pendingStarterNote": "Com o Starter, você recebe um e-mail assim que sua conta estiver aberta.",
+      "saving": "Salvando…",
+      "saveFailed": "Não foi possível salvar sua escolha.",
+      "loadFailed": "Não foi possível carregar suas opções de plano."
+    },
+    "confirm": {
+      "title": "Confirmando seu pagamento",
+      "body": "Seu plano é ativado assim que o pagamento é aprovado. Isso costuma levar alguns segundos.",
+      "active": "Seu plano {{plan}} está ativo.",
+      "continue": "Continuar",
+      "slow": "Está demorando mais que o normal. Se seu plano não estiver ativo em alguns minutos, escreva para {{email}}."
+    },
+    "extras": {
+      "title": "Respostas extras",
+      "intro": "Quando suas respostas do mês acabarem, continue a {{amount}} por resposta, até o limite que você definir.",
+      "introNoPrice": "Quando suas respostas do mês acabarem, continue até o limite que você definir.",
+      "toggle": "Respostas extras",
+      "capLabel": "Limite mensal",
+      "capHint": "De 1 a 10.000 respostas por mês.",
+      "capInvalid": "Digite um número inteiro de 1 a 10.000.",
+      "save": "Salvar",
+      "saving": "Salvando…",
+      "saved": "Salvo.",
+      "saveFailed": "Não foi possível salvar suas configurações de respostas extras.",
+      "loadFailed": "Não foi possível carregar suas configurações de respostas extras.",
+      "usage": "{{used, number}} de {{cap, number}} usadas. A contagem recomeça em {{date}}.",
+      "automatic": "Seu plano inclui respostas extras. Você pode definir um limite mensal.",
+      "noCap": "Sem limite",
+      "state": {
+        "off": "Desativadas",
+        "opening": "Ativando…",
+        "live": "Ativadas",
+        "held": "Pausadas até o pagamento pendente ser aprovado",
+        "closing": "Desativando"
+      },
+      "unavailable": {
+        "billing_closed": "As respostas extras ainda não estão disponíveis.",
+        "no_plan": "As respostas extras vêm com um plano Plus ou Pro.",
+        "plan_ended": "Seu plano terminou, então as respostas extras estão desativadas.",
+        "plan_not_active": "As respostas extras esperam seu plano estar ativo.",
+        "plan_sells_none": "Seu plano não inclui respostas extras.",
+        "tier_overridden": "Seu plano foi definido pela equipe Dravr, então as respostas extras estão desativadas.",
+        "cohort": "Seu plano de acesso antecipado cobre suas respostas, então as respostas extras estão desativadas.",
+        "no_payment_method": "Adicione uma forma de pagamento no portal de cobrança para ativar as respostas extras."
+      }
+    },
+    "limitCard": {
+      "title": "Você usou suas {{limit, number}} respostas deste período",
+      "resets": "Elas voltam em {{date}}.",
+      "commands": "Comandos como /help e /plan continuam funcionando.",
+      "capReached": "Você atingiu seu limite de {{cap, number}} respostas extras. Ele recomeça em {{date}}.",
+      "upgrade": "Ver os planos",
+      "turnOnExtras": "Ativar as respostas extras",
+      "raiseCap": "Aumentar seu limite"
     }
   }
 }

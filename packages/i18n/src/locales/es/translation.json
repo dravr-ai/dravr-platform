@@ -3597,6 +3597,9 @@
         "training": "Consultó tu entrenamiento",
         "wellness": "Consultó tus datos de bienestar"
       }
+    },
+    "billing": {
+      "poolReached": "Las respuestas incluidas en el plan de tu coach humano se agotaron en este periodo. Vuelven el {{date}}."
     }
   },
   "messaging": {
@@ -6168,7 +6171,8 @@
       "weeklyTokens": "Tokens semanales",
       "dailyToolCalls": "Llamadas a herramientas diarias",
       "dailyConversations": "Conversaciones diarias",
-      "activeCoaches": "Agentes activos"
+      "activeCoaches": "Agentes activos",
+      "monthlyReplies": "Respuestas del mes"
     },
     "reached": {
       "dailyMessages": "Límite de mensajes diarios alcanzado. Los límites se reinician a las {{time}}.",
@@ -6967,6 +6971,98 @@
       "body": "Mis respuestas no tienen límite mensual hasta el {{date}}, dentro de un uso razonable. Si te suscribes, la oferta fundadora para quienes prueban la alfa se aplica al pagar.",
       "bodyWithoutOffer": "Mis respuestas no tienen límite mensual hasta el {{date}}, dentro de un uso razonable.",
       "title": "Formas parte de la alfa de Dravr"
+    }
+  },
+  "billing": {
+    "plans": {
+      "title": "Planes",
+      "intro": "Elige el plan que se ajuste a cuánto hablas con tu agente. Puedes cambiarlo o cancelarlo cuando quieras.",
+      "monthly": "Mensual",
+      "yearly": "Anual",
+      "yearlyBonus": "4 meses gratis",
+      "intervalLabel": "Periodo de facturación",
+      "currencyLabel": "Moneda",
+      "perMonth": "{{amount}} / mes",
+      "perYear": "{{amount}} / año",
+      "taxNote": "Los precios no incluyen impuestos.",
+      "free": "Gratis",
+      "monthlyReplies": "{{count, number}} respuestas al mes",
+      "launchReplies": "{{count, number}} respuestas al mes hasta el {{date}}",
+      "unlimitedReplies": "Respuestas ilimitadas",
+      "extraReply": "Respuestas extra a {{amount}} cada una, solo si las activas",
+      "includedAthletes": "{{count, number}} atletas incluidos",
+      "extraAthlete": "{{amount}} / mes por cada atleta adicional",
+      "repliesPerExtraAthlete": "{{count, number}} respuestas más al mes por cada atleta adicional",
+      "toolCallsPerDay": "{{count, number}} acciones de conector al día",
+      "foundingOffer": "Tu oferta de fundador se aplica al pagar.",
+      "choose": "Elegir {{plan}}",
+      "current": "Tu plan",
+      "closed": "Los planes de pago aún no están disponibles.",
+      "alreadySubscribed": "Ya tienes un plan. Cámbialo en el portal de facturación.",
+      "cancelled": "El pago se canceló. No se cobró nada.",
+      "loadFailed": "No se pudieron cargar los planes."
+    },
+    "planStep": {
+      "title": "Elige tu plan",
+      "intro": "Empieza gratis o elige un plan de pago para tener más respuestas. Puedes cambiarlo cuando quieras.",
+      "starterBody": "{{count, number}} respuestas al mes, gratis.",
+      "continueStarter": "Continuar con Starter",
+      "seePaid": "Ver los planes de pago",
+      "pendingPaidNote": "Un plan de pago abre tu cuenta en cuanto se acepta el pago.",
+      "pendingStarterNote": "Con Starter, recibirás un correo en cuanto tu cuenta esté abierta.",
+      "saving": "Guardando…",
+      "saveFailed": "No se pudo guardar tu elección.",
+      "loadFailed": "No se pudieron cargar tus opciones de plan."
+    },
+    "confirm": {
+      "title": "Confirmando tu pago",
+      "body": "Tu plan se activa en cuanto se acepta el pago. Suele tardar unos segundos.",
+      "active": "Tu plan {{plan}} está activo.",
+      "continue": "Continuar",
+      "slow": "Está tardando más de lo habitual. Si tu plan no está activo en unos minutos, escribe a {{email}}."
+    },
+    "extras": {
+      "title": "Respuestas extra",
+      "intro": "Cuando se acaben tus respuestas del mes, sigue a {{amount}} por respuesta, hasta el límite que fijes.",
+      "introNoPrice": "Cuando se acaben tus respuestas del mes, sigue hasta el límite que fijes.",
+      "toggle": "Respuestas extra",
+      "capLabel": "Límite mensual",
+      "capHint": "De 1 a 10.000 respuestas al mes.",
+      "capInvalid": "Introduce un número entero de 1 a 10.000.",
+      "save": "Guardar",
+      "saving": "Guardando…",
+      "saved": "Guardado.",
+      "saveFailed": "No se pudieron guardar tus ajustes de respuestas extra.",
+      "loadFailed": "No se pudieron cargar tus ajustes de respuestas extra.",
+      "usage": "{{used, number}} de {{cap, number}} usadas. La cuenta vuelve a empezar el {{date}}.",
+      "automatic": "Tu plan incluye respuestas extra. Puedes fijar un límite mensual.",
+      "noCap": "Sin límite",
+      "state": {
+        "off": "Desactivadas",
+        "opening": "Activando…",
+        "live": "Activadas",
+        "held": "En pausa hasta que se acepte el pago pendiente",
+        "closing": "Desactivando"
+      },
+      "unavailable": {
+        "billing_closed": "Las respuestas extra aún no están disponibles.",
+        "no_plan": "Las respuestas extra vienen con un plan Plus o Pro.",
+        "plan_ended": "Tu plan terminó, así que las respuestas extra están desactivadas.",
+        "plan_not_active": "Las respuestas extra esperan a que tu plan esté activo.",
+        "plan_sells_none": "Tu plan no incluye respuestas extra.",
+        "tier_overridden": "El equipo de Dravr fijó tu plan, así que las respuestas extra están desactivadas.",
+        "cohort": "Tu plan de acceso anticipado cubre tus respuestas, así que las respuestas extra están desactivadas.",
+        "no_payment_method": "Añade un método de pago en el portal de facturación para activar las respuestas extra."
+      }
+    },
+    "limitCard": {
+      "title": "Has usado tus {{limit, number}} respuestas de este periodo",
+      "resets": "Vuelven el {{date}}.",
+      "commands": "Los comandos como /help y /plan siguen funcionando.",
+      "capReached": "Has llegado a tu límite de {{cap, number}} respuestas extra. Vuelve a empezar el {{date}}.",
+      "upgrade": "Ver los planes",
+      "turnOnExtras": "Activar las respuestas extra",
+      "raiseCap": "Subir tu límite"
     }
   }
 }

@@ -3597,6 +3597,9 @@
         "training": "Hat dein Training gelesen",
         "wellness": "Hat deine Daten zum Wohlbefinden gelesen"
       }
+    },
+    "billing": {
+      "poolReached": "Die Antworten im Tarif deines menschlichen Coaches sind für diesen Zeitraum aufgebraucht. Sie kommen am {{date}} zurück."
     }
   },
   "messaging": {
@@ -6168,7 +6171,8 @@
       "weeklyTokens": "Tokens pro Woche",
       "dailyToolCalls": "Tool-Aufrufe pro Tag",
       "dailyConversations": "Unterhaltungen pro Tag",
-      "activeCoaches": "Aktive Agenten"
+      "activeCoaches": "Aktive Agenten",
+      "monthlyReplies": "Antworten pro Monat"
     },
     "reached": {
       "dailyMessages": "Tageslimit für Nachrichten erreicht. Die Limits werden um {{time}} zurückgesetzt.",
@@ -6967,6 +6971,98 @@
       "body": "Meine Antworten haben bis zum {{date}} keine monatliche Obergrenze, im Rahmen einer fairen Nutzung. Wenn du ein Abo abschließt, wird das Gründerangebot für Alpha-Tester beim Bezahlen angewendet.",
       "bodyWithoutOffer": "Meine Antworten haben bis zum {{date}} keine monatliche Obergrenze, im Rahmen einer fairen Nutzung.",
       "title": "Du bist in der Dravr-Alpha"
+    }
+  },
+  "billing": {
+    "plans": {
+      "title": "Tarife",
+      "intro": "Wähle den Tarif, der dazu passt, wie viel du mit deinem Agenten sprichst. Du kannst ihn jederzeit ändern oder kündigen.",
+      "monthly": "Monatlich",
+      "yearly": "Jährlich",
+      "yearlyBonus": "4 Monate gratis",
+      "intervalLabel": "Abrechnungszeitraum",
+      "currencyLabel": "Währung",
+      "perMonth": "{{amount}} / Monat",
+      "perYear": "{{amount}} / Jahr",
+      "taxNote": "Preise ohne Steuern.",
+      "free": "Kostenlos",
+      "monthlyReplies": "{{count, number}} Antworten pro Monat",
+      "launchReplies": "{{count, number}} Antworten pro Monat bis {{date}}",
+      "unlimitedReplies": "Unbegrenzte Antworten",
+      "extraReply": "Zusätzliche Antworten zu je {{amount}}, nur wenn du sie einschaltest",
+      "includedAthletes": "{{count, number}} Athleten inklusive",
+      "extraAthlete": "{{amount}} / Monat für jeden weiteren Athleten",
+      "repliesPerExtraAthlete": "{{count, number}} Antworten mehr pro Monat für jeden weiteren Athleten",
+      "toolCallsPerDay": "{{count, number}} Konnektor-Aktionen pro Tag",
+      "foundingOffer": "Dein Gründungsangebot wird beim Bezahlen angewendet.",
+      "choose": "{{plan}} wählen",
+      "current": "Dein Tarif",
+      "closed": "Kostenpflichtige Tarife sind noch nicht verfügbar.",
+      "alreadySubscribed": "Du hast bereits einen Tarif. Ändere ihn im Abrechnungsportal.",
+      "cancelled": "Der Bezahlvorgang wurde abgebrochen. Es wurde nichts berechnet.",
+      "loadFailed": "Die Tarife konnten nicht geladen werden."
+    },
+    "planStep": {
+      "title": "Wähle deinen Tarif",
+      "intro": "Starte kostenlos oder wähle einen kostenpflichtigen Tarif für mehr Antworten. Du kannst ihn jederzeit ändern.",
+      "starterBody": "{{count, number}} Antworten pro Monat, kostenlos.",
+      "continueStarter": "Weiter mit Starter",
+      "seePaid": "Kostenpflichtige Tarife ansehen",
+      "pendingPaidNote": "Ein kostenpflichtiger Tarif öffnet dein Konto, sobald die Zahlung durch ist.",
+      "pendingStarterNote": "Mit Starter bekommst du eine E-Mail, sobald dein Konto offen ist.",
+      "saving": "Wird gespeichert…",
+      "saveFailed": "Deine Wahl konnte nicht gespeichert werden.",
+      "loadFailed": "Deine Tarifoptionen konnten nicht geladen werden."
+    },
+    "confirm": {
+      "title": "Deine Zahlung wird bestätigt",
+      "body": "Dein Tarif wird aktiv, sobald die Zahlung durch ist. Das dauert meist nur ein paar Sekunden.",
+      "active": "Dein Tarif {{plan}} ist aktiv.",
+      "continue": "Weiter",
+      "slow": "Das dauert länger als üblich. Wenn dein Tarif in ein paar Minuten nicht aktiv ist, schreib an {{email}}."
+    },
+    "extras": {
+      "title": "Zusätzliche Antworten",
+      "intro": "Wenn deine Antworten für den Monat aufgebraucht sind, geht es für {{amount}} pro Antwort weiter, bis zu einer Obergrenze, die du festlegst.",
+      "introNoPrice": "Wenn deine Antworten für den Monat aufgebraucht sind, geht es weiter bis zu einer Obergrenze, die du festlegst.",
+      "toggle": "Zusätzliche Antworten",
+      "capLabel": "Monatliche Obergrenze",
+      "capHint": "1 bis 10.000 Antworten pro Monat.",
+      "capInvalid": "Gib eine ganze Zahl von 1 bis 10.000 ein.",
+      "save": "Speichern",
+      "saving": "Wird gespeichert…",
+      "saved": "Gespeichert.",
+      "saveFailed": "Deine Einstellungen für zusätzliche Antworten konnten nicht gespeichert werden.",
+      "loadFailed": "Deine Einstellungen für zusätzliche Antworten konnten nicht geladen werden.",
+      "usage": "{{used, number}} von {{cap, number}} genutzt. Die Zählung beginnt am {{date}} neu.",
+      "automatic": "Dein Tarif enthält zusätzliche Antworten. Du kannst eine monatliche Obergrenze festlegen.",
+      "noCap": "Keine Obergrenze",
+      "state": {
+        "off": "Aus",
+        "opening": "Wird eingeschaltet…",
+        "live": "An",
+        "held": "Pausiert, bis die fällige Zahlung durch ist",
+        "closing": "Wird ausgeschaltet"
+      },
+      "unavailable": {
+        "billing_closed": "Zusätzliche Antworten sind noch nicht verfügbar.",
+        "no_plan": "Zusätzliche Antworten gibt es mit einem Plus- oder Pro-Tarif.",
+        "plan_ended": "Dein Tarif ist beendet, daher sind zusätzliche Antworten aus.",
+        "plan_not_active": "Zusätzliche Antworten warten, bis dein Tarif aktiv ist.",
+        "plan_sells_none": "Dein Tarif enthält keine zusätzlichen Antworten.",
+        "tier_overridden": "Dein Tarif wurde vom Dravr-Team festgelegt, daher sind zusätzliche Antworten aus.",
+        "cohort": "Dein Early-Access-Tarif deckt deine Antworten ab, daher sind zusätzliche Antworten aus.",
+        "no_payment_method": "Füge im Abrechnungsportal eine Zahlungsmethode hinzu, um zusätzliche Antworten einzuschalten."
+      }
+    },
+    "limitCard": {
+      "title": "Du hast deine {{limit, number}} Antworten für diesen Zeitraum verbraucht",
+      "resets": "Sie kommen am {{date}} zurück.",
+      "commands": "Befehle wie /help und /plan funktionieren weiterhin.",
+      "capReached": "Du hast deine Obergrenze von {{cap, number}} zusätzlichen Antworten erreicht. Sie beginnt am {{date}} neu.",
+      "upgrade": "Tarife ansehen",
+      "turnOnExtras": "Zusätzliche Antworten einschalten",
+      "raiseCap": "Obergrenze erhöhen"
     }
   }
 }

@@ -3597,6 +3597,9 @@
         "training": "Read your training",
         "wellness": "Read your wellness data"
       }
+    },
+    "billing": {
+      "poolReached": "The replies included in your human coach's plan are used up for this period. They come back on {{date}}."
     }
   },
   "messaging": {
@@ -6168,7 +6171,8 @@
       "weeklyTokens": "Weekly tokens",
       "dailyToolCalls": "Daily tool calls",
       "dailyConversations": "Daily conversations",
-      "activeCoaches": "Active agents"
+      "activeCoaches": "Active agents",
+      "monthlyReplies": "Monthly replies"
     },
     "reached": {
       "dailyMessages": "Daily message limit reached. Limits reset at {{time}}.",
@@ -6967,6 +6971,98 @@
       "body": "My replies have no monthly cap through {{date}}, under fair use. If you subscribe, the founding offer for alpha testers is applied at checkout.",
       "bodyWithoutOffer": "My replies have no monthly cap through {{date}}, under fair use.",
       "title": "You're in the Dravr alpha"
+    }
+  },
+  "billing": {
+    "plans": {
+      "title": "Plans",
+      "intro": "Pick the plan that fits how much you talk with your agent. You can change or cancel it at any time.",
+      "monthly": "Monthly",
+      "yearly": "Yearly",
+      "yearlyBonus": "4 months free",
+      "intervalLabel": "Billing period",
+      "currencyLabel": "Currency",
+      "perMonth": "{{amount}} / month",
+      "perYear": "{{amount}} / year",
+      "taxNote": "Prices exclude tax.",
+      "free": "Free",
+      "monthlyReplies": "{{count, number}} replies a month",
+      "launchReplies": "{{count, number}} replies a month until {{date}}",
+      "unlimitedReplies": "Unlimited replies",
+      "extraReply": "Extra replies at {{amount}} each, only if you turn them on",
+      "includedAthletes": "{{count, number}} athletes included",
+      "extraAthlete": "{{amount}} / month for each extra athlete",
+      "repliesPerExtraAthlete": "{{count, number}} more replies a month for each extra athlete",
+      "toolCallsPerDay": "{{count, number}} connector actions a day",
+      "foundingOffer": "Your founding offer is applied at checkout.",
+      "choose": "Choose {{plan}}",
+      "current": "Your plan",
+      "closed": "Paid plans are not open yet.",
+      "alreadySubscribed": "You already have a plan. Change it in the billing portal.",
+      "cancelled": "Checkout was cancelled. Nothing was charged.",
+      "loadFailed": "The plans could not be loaded."
+    },
+    "planStep": {
+      "title": "Choose your plan",
+      "intro": "Start free, or pick a paid plan for more replies. You can change it at any time.",
+      "starterBody": "{{count, number}} replies a month, free.",
+      "continueStarter": "Continue with Starter",
+      "seePaid": "See the paid plans",
+      "pendingPaidNote": "A paid plan opens your account as soon as the payment goes through.",
+      "pendingStarterNote": "With Starter, you'll get an email as soon as your account is open.",
+      "saving": "Saving…",
+      "saveFailed": "Your choice could not be saved.",
+      "loadFailed": "Your plan options could not be loaded."
+    },
+    "confirm": {
+      "title": "Confirming your payment",
+      "body": "Your plan turns on as soon as the payment goes through. This usually takes a few seconds.",
+      "active": "Your {{plan}} plan is active.",
+      "continue": "Continue",
+      "slow": "This is taking longer than usual. If your plan is not active in a few minutes, write to {{email}}."
+    },
+    "extras": {
+      "title": "Extra replies",
+      "intro": "When your monthly replies run out, keep going at {{amount}} a reply, up to a cap you set.",
+      "introNoPrice": "When your monthly replies run out, keep going up to a cap you set.",
+      "toggle": "Extra replies",
+      "capLabel": "Monthly cap",
+      "capHint": "From 1 to 10,000 replies a month.",
+      "capInvalid": "Enter a whole number from 1 to 10,000.",
+      "save": "Save",
+      "saving": "Saving…",
+      "saved": "Saved.",
+      "saveFailed": "Your extra-reply settings could not be saved.",
+      "loadFailed": "Your extra-reply settings could not be loaded.",
+      "usage": "{{used, number}} of {{cap, number}} used. The count starts again on {{date}}.",
+      "automatic": "Your plan includes extra replies. You can set a monthly cap.",
+      "noCap": "No cap",
+      "state": {
+        "off": "Off",
+        "opening": "Turning on…",
+        "live": "On",
+        "held": "Paused until the payment due goes through",
+        "closing": "Turning off"
+      },
+      "unavailable": {
+        "billing_closed": "Extra replies are not open yet.",
+        "no_plan": "Extra replies come with a Plus or Pro plan.",
+        "plan_ended": "Your plan has ended, so extra replies are off.",
+        "plan_not_active": "Extra replies wait until your plan is active.",
+        "plan_sells_none": "Your plan does not include extra replies.",
+        "tier_overridden": "Your plan was set by the Dravr team, so extra replies are off.",
+        "cohort": "Your early-access plan covers your replies, so extra replies are off.",
+        "no_payment_method": "Add a payment method in the billing portal to turn on extra replies."
+      }
+    },
+    "limitCard": {
+      "title": "You've used your {{limit, number}} replies for this period",
+      "resets": "They come back on {{date}}.",
+      "commands": "Commands like /help and /plan still work.",
+      "capReached": "You've reached your cap of {{cap, number}} extra replies. It starts again on {{date}}.",
+      "upgrade": "See the plans",
+      "turnOnExtras": "Turn on extra replies",
+      "raiseCap": "Raise your cap"
     }
   }
 }

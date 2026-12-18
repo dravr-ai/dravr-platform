@@ -3597,6 +3597,9 @@
         "training": "A consulté ton entraînement",
         "wellness": "A consulté tes données de bien-être"
       }
+    },
+    "billing": {
+      "poolReached": "Les réponses incluses dans le forfait de ton coach humain sont épuisées pour cette période. Elles reviennent le {{date}}."
     }
   },
   "messaging": {
@@ -6168,7 +6171,8 @@
       "weeklyTokens": "Jetons par semaine",
       "dailyToolCalls": "Appels d'outils par jour",
       "dailyConversations": "Conversations par jour",
-      "activeCoaches": "Agents actifs"
+      "activeCoaches": "Agents actifs",
+      "monthlyReplies": "Réponses du mois"
     },
     "reached": {
       "dailyMessages": "Limite de messages quotidiens atteinte. Les limites se réinitialisent à {{time}}.",
@@ -6967,6 +6971,98 @@
       "body": "Mes réponses n’ont pas de plafond mensuel jusqu’au {{date}}, dans les limites d’un usage raisonnable. Si tu t’abonnes, l’offre fondatrice des testeurs alpha s’applique au paiement.",
       "bodyWithoutOffer": "Mes réponses n’ont pas de plafond mensuel jusqu’au {{date}}, dans les limites d’un usage raisonnable.",
       "title": "Tu fais partie de l’alpha Dravr"
+    }
+  },
+  "billing": {
+    "plans": {
+      "title": "Forfaits",
+      "intro": "Choisis le forfait qui correspond à tes échanges avec ton agent. Tu peux le changer ou l’annuler en tout temps.",
+      "monthly": "Mensuel",
+      "yearly": "Annuel",
+      "yearlyBonus": "4 mois gratuits",
+      "intervalLabel": "Période de facturation",
+      "currencyLabel": "Devise",
+      "perMonth": "{{amount}} / mois",
+      "perYear": "{{amount}} / an",
+      "taxNote": "Les prix n’incluent pas les taxes.",
+      "free": "Gratuit",
+      "monthlyReplies": "{{count, number}} réponses par mois",
+      "launchReplies": "{{count, number}} réponses par mois jusqu'au {{date}}",
+      "unlimitedReplies": "Réponses illimitées",
+      "extraReply": "Réponses supplémentaires à {{amount}} chacune, seulement si tu les actives",
+      "includedAthletes": "{{count, number}} athlètes inclus",
+      "extraAthlete": "{{amount}} / mois par athlète supplémentaire",
+      "repliesPerExtraAthlete": "{{count, number}} réponses de plus par mois par athlète supplémentaire",
+      "toolCallsPerDay": "{{count, number}} actions de connecteur par jour",
+      "foundingOffer": "Ton offre de membre fondateur s’applique au paiement.",
+      "choose": "Choisir {{plan}}",
+      "current": "Ton forfait",
+      "closed": "Les forfaits payants ne sont pas encore offerts.",
+      "alreadySubscribed": "Tu as déjà un forfait. Change-le dans le portail de facturation.",
+      "cancelled": "Le paiement a été annulé. Rien n’a été facturé.",
+      "loadFailed": "Les forfaits n’ont pas pu être chargés."
+    },
+    "planStep": {
+      "title": "Choisis ton forfait",
+      "intro": "Commence gratuitement, ou choisis un forfait payant pour plus de réponses. Tu peux le changer en tout temps.",
+      "starterBody": "{{count, number}} réponses par mois, gratuitement.",
+      "continueStarter": "Continuer avec Starter",
+      "seePaid": "Voir les forfaits payants",
+      "pendingPaidNote": "Un forfait payant ouvre ton compte dès que le paiement est accepté.",
+      "pendingStarterNote": "Avec Starter, tu recevras un courriel dès que ton compte sera ouvert.",
+      "saving": "Enregistrement…",
+      "saveFailed": "Ton choix n’a pas pu être enregistré.",
+      "loadFailed": "Tes options de forfait n’ont pas pu être chargées."
+    },
+    "confirm": {
+      "title": "Confirmation de ton paiement",
+      "body": "Ton forfait s’active dès que le paiement est accepté. Cela prend généralement quelques secondes.",
+      "active": "Ton forfait {{plan}} est actif.",
+      "continue": "Continuer",
+      "slow": "Cela prend plus de temps que d’habitude. Si ton forfait n’est pas actif d’ici quelques minutes, écris à {{email}}."
+    },
+    "extras": {
+      "title": "Réponses supplémentaires",
+      "intro": "Quand tes réponses du mois sont épuisées, continue à {{amount}} la réponse, jusqu’au plafond que tu fixes.",
+      "introNoPrice": "Quand tes réponses du mois sont épuisées, continue jusqu’au plafond que tu fixes.",
+      "toggle": "Réponses supplémentaires",
+      "capLabel": "Plafond mensuel",
+      "capHint": "De 1 à 10 000 réponses par mois.",
+      "capInvalid": "Entre un nombre entier de 1 à 10 000.",
+      "save": "Enregistrer",
+      "saving": "Enregistrement…",
+      "saved": "Enregistré.",
+      "saveFailed": "Tes réglages de réponses supplémentaires n’ont pas pu être enregistrés.",
+      "loadFailed": "Tes réglages de réponses supplémentaires n’ont pas pu être chargés.",
+      "usage": "{{used, number}} sur {{cap, number}} utilisées. Le compte recommence le {{date}}.",
+      "automatic": "Ton forfait inclut les réponses supplémentaires. Tu peux fixer un plafond mensuel.",
+      "noCap": "Aucun plafond",
+      "state": {
+        "off": "Désactivées",
+        "opening": "Activation…",
+        "live": "Activées",
+        "held": "En pause jusqu'à ce que le paiement dû soit accepté",
+        "closing": "Désactivation"
+      },
+      "unavailable": {
+        "billing_closed": "Les réponses supplémentaires ne sont pas encore offertes.",
+        "no_plan": "Les réponses supplémentaires viennent avec un forfait Plus ou Pro.",
+        "plan_ended": "Ton forfait a pris fin, les réponses supplémentaires sont donc désactivées.",
+        "plan_not_active": "Les réponses supplémentaires attendent que ton forfait soit actif.",
+        "plan_sells_none": "Ton forfait n’inclut pas de réponses supplémentaires.",
+        "tier_overridden": "Ton forfait a été fixé par l’équipe Dravr, les réponses supplémentaires sont donc désactivées.",
+        "cohort": "Ton forfait d’accès anticipé couvre tes réponses, les réponses supplémentaires sont donc désactivées.",
+        "no_payment_method": "Ajoute un mode de paiement dans le portail de facturation pour activer les réponses supplémentaires."
+      }
+    },
+    "limitCard": {
+      "title": "Tu as utilisé tes {{limit, number}} réponses pour cette période",
+      "resets": "Elles reviennent le {{date}}.",
+      "commands": "Les commandes comme /help et /plan fonctionnent toujours.",
+      "capReached": "Tu as atteint ton plafond de {{cap, number}} réponses supplémentaires. Il recommence le {{date}}.",
+      "upgrade": "Voir les forfaits",
+      "turnOnExtras": "Activer les réponses supplémentaires",
+      "raiseCap": "Relever ton plafond"
     }
   }
 }
