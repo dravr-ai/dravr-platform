@@ -87,7 +87,7 @@ use crate::usage_counter::{LimitCheckResult, UsageCounterService};
 /// connector record.
 mod tool_gate;
 
-pub use tool_gate::{own_tool_gate, ToolGate};
+pub use tool_gate::{history_reach_label, own_tool_gate, ToolGate};
 
 /// Optional scope hint passed through so conversation- and agent-keyed caps
 /// fire in the same call as the global daily/weekly caps.

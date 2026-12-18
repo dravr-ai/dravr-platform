@@ -158,7 +158,8 @@ impl ReplyStanding {
 }
 
 /// Admit `turn`, or refuse it because the replies it would draw on are spent.
-/// Writes nothing.
+/// Writes nothing. A refusal at the cap on the payer's extra replies is also
+/// announced as `extra_replies.cap_reached`.
 ///
 /// # Errors
 ///
@@ -189,6 +190,13 @@ pub async fn admit(
     if extras.as_ref().is_some_and(ExtrasStanding::sells) {
         return Ok(standing);
     }
+    reply_overage::announce_cap_reached(
+        inputs.repos.subscriptions.as_ref(),
+        payer,
+        standing.extras.as_ref(),
+        extras.as_ref(),
+    )
+    .await;
     quota_policy::refuse_spent_allowance(
         inputs.repos,
         turn.tenant_id,

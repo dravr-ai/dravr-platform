@@ -34,6 +34,7 @@ mod memory_extraction_parsing_test;
 mod okf_bundle_test;
 mod outcome_evaluator_test;
 mod parq_questions_test;
+mod payment_activation_test;
 mod plan_card_float_precision_test;
 mod playbook_render_test;
 mod pricing_bands_test;

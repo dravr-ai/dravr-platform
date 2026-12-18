@@ -14,6 +14,7 @@
 use crate::common;
 
 use dravr_tronc::dates::Timestamp;
+use pierre_database::repositories::{OnboardingResetScope, STEP_PLAN};
 use uuid::Uuid;
 
 #[tokio::test]
@@ -163,4 +164,43 @@ async fn user_onboarding_steps_are_scoped_per_user() {
         other.is_empty(),
         "a different user must not see user a's steps"
     );
+}
+
+/// An admin's onboarding reset returns the wizard to its start and keeps the
+/// plan the account chose: a reset is not a new choice of plan (carnet#1062).
+#[tokio::test]
+async fn an_onboarding_reset_keeps_the_plan_choice() {
+    common::init_server_config();
+    let database = common::create_test_database().await.expect("test db");
+    let onboarding = &database.repositories().user_onboarding;
+    let (user_id, _user) = common::create_test_user(&database)
+        .await
+        .expect("test user");
+    let uid = user_id.to_string();
+    for (step, status) in [("profile_type", "complete"), (STEP_PLAN, "complete")] {
+        onboarding
+            .set_onboarding_step(&uid, step, status, None, None)
+            .await
+            .expect("seed a step");
+    }
+
+    for scope in [
+        OnboardingResetScope::OnboardingOnly,
+        OnboardingResetScope::WithMemory,
+    ] {
+        onboarding
+            .reset_onboarding(&uid, scope)
+            .await
+            .expect("the reset runs");
+        let left = onboarding.get_onboarding_steps(&uid).await.expect("steps");
+        let left: Vec<_> = left
+            .iter()
+            .map(|step| (step.step_id.as_str(), step.status.as_str()))
+            .collect();
+        assert_eq!(
+            left,
+            [(STEP_PLAN, "complete")],
+            "bug: the {scope:?} reset cleared the plan choice or kept a wizard step"
+        );
+    }
 }

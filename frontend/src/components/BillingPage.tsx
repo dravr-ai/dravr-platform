@@ -7,7 +7,6 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { billingApi } from '../services/api';
-import { track } from '../services/analytics';
 import type { BillingInterval, PaidPlanTier, PlanView } from '@pierre/shared-types';
 import {
   PLAN_LIMIT_ROWS,
@@ -82,7 +81,6 @@ export default function BillingPage() {
   const checkoutMutation = useMutation({
     mutationFn: (tier: PaidPlanTier) => {
       if (!user) throw new Error('not authenticated');
-      track({ name: 'checkout_started', props: { tier } });
       const successUrl = `${window.location.origin}/billing?upgrade=success`;
       const cancelUrl = `${window.location.origin}/billing?upgrade=cancel`;
       return billingApi.startCheckout({
@@ -156,21 +154,18 @@ export default function BillingPage() {
     livePlan == null || plan.prices.length === 0 || portalSwitches(livePlan.plan_tier, plan.tier);
 
   // Checkout success return path: the provider redirects to
-  // `/billing?upgrade=success` once payment completes. Fire the funnel-close
-  // events once the subscription row has resolved to the new paid tier, then
-  // strip the query param so a refresh doesn't double-count. Gated on the
-  // resolved `tier` so we report the real destination plan, not a guess.
+  // `/billing?upgrade=success` once payment completes. The server reports the
+  // checkout and the new tier for every account (checkout.completed,
+  // tier_changed); the page only strips the query param so a refresh or a
+  // copied link does not carry it.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('upgrade') !== 'success') return;
-    if (subscriptionQuery.isLoading) return;
-    track({ name: 'checkout_completed', props: { tier } });
-    track({ name: 'tier_changed', props: { from: 'starter', to: tier } });
     params.delete('upgrade');
     const query = params.toString();
     const cleaned = `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`;
     window.history.replaceState(null, '', cleaned);
-  }, [subscriptionQuery.isLoading, tier]);
+  }, []);
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto">

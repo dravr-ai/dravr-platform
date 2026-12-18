@@ -66,6 +66,8 @@ pub use extractors::extract_auth_from_headers;
 pub use extractors::extract_auth_owing_terms;
 /// Axum extractor for authenticated user context from JWT or cookie
 pub use extractors::AuthenticatedUser;
+/// Axum extractor admitting an account still awaiting approval, by its own session
+pub use extractors::AwaitingApprovalUser;
 /// A request's TCP peer, when the server was served with `ConnectInfo`
 pub use extractors::PeerAddress;
 

@@ -147,6 +147,15 @@ impl pierre_runtime_context::MiddlewareCtx for WebAdminContext {
             .await
     }
 
+    async fn authenticate_request_any_approval(
+        &self,
+        auth_header: Option<&str>,
+    ) -> AppResult<AuthResult> {
+        self.auth_middleware
+            .authenticate_request_value_any_approval(auth_header)
+            .await
+    }
+
     fn llm_base_url_policy(&self) -> &FetchPolicy {
         config_llm_base_url_policy()
     }

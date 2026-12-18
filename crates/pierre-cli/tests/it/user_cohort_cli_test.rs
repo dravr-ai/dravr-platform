@@ -201,5 +201,59 @@ fn backfill_without_dry_run_or_created_before_sends_a_real_run() {
     let body = server.sent().body.expect("backfill sends a body");
     assert_eq!(body["until"], "none");
     assert_eq!(body["created_before"], Value::Null);
+    assert_eq!(
+        body["include_pending"], false,
+        "no --include-pending: Active accounts only"
+    );
     assert_eq!(body["dry_run"], false, "no --dry-run: the server writes");
+}
+
+#[test]
+fn backfill_include_pending_sends_the_flag() {
+    let server = ServerStandIn::serve(json!({
+        "success": true,
+        "message": "Dry run: 5 account(s) active since 2025-01-01, pending included (2 pending)",
+        "data": { "eligible": 5, "pending": 2, "include_pending": true, "granted": null }
+    }));
+    let output = run(
+        &server,
+        &[
+            "user",
+            "cohort",
+            "backfill",
+            "--cohort",
+            "alpha",
+            "--until",
+            "2027-01-31",
+            "--active-since",
+            "2025-01-01",
+            "--created-before",
+            "2026-12-20",
+            "--include-pending",
+            "--dry-run",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let body = server.sent().body.expect("backfill sends a body");
+    assert_eq!(
+        body["include_pending"], true,
+        "bug: --include-pending is not sent to the server"
+    );
+    assert_eq!(
+        body["created_before"], "2026-12-20",
+        "bug: the created-before day is not sent with --include-pending"
+    );
+    assert_eq!(
+        body["active_since"], "2025-01-01",
+        "bug: the active-since day is not sent"
+    );
+    assert_eq!(body["dry_run"], true, "bug: --dry-run is not sent");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("pending included"),
+        "the server's sentence is printed"
+    );
 }

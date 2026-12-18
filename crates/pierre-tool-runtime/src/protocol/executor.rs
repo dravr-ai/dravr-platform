@@ -37,8 +37,9 @@ use crate::security::RuntimeTool;
 use crate::security::SecurityLabels;
 use crate::support_session;
 use crate::tool_access::CallerRole;
+use crate::tool_data::ToolData;
 use caller_notes::ServedCall;
-use dispatch_record::DispatchRecord;
+use dispatch_record::{probing_history, DispatchRecord};
 use dravr_barrage::Stream;
 use dravr_cageux::config::intelligence::IntelligenceConfig;
 use dravr_tronc::mcp::schema::ToolResponse;
@@ -1000,12 +1001,17 @@ impl UniversalExecutor {
         if let Some(reservation) = reservation.as_mut() {
             reservation.start();
         }
-        let ((((response, read_side_withheld), subject_withheld), served_items), read_members) =
+        // A connector call also notes how far back the rows it served reach.
+        let (answered, history) = Box::pin(probing_history(
+            self.is_outside_clients_own_call(),
             delegated_read::reading_members(ai_scope::tracking(
                 provenance.clone(),
                 ai_scope::serving_items(ai_scope::subject_consents(body)),
-            ))
-            .await;
+            )),
+        ))
+        .await;
+        let ((((response, read_side_withheld), subject_withheld), served_items), read_members) =
+            answered;
         // The backstop applies the consents the body's reads ran under. For a
         // read of a coached athlete those are the athlete's, by construction:
         // the subject resolved above, whatever a nested call recorded. For the
@@ -1161,6 +1167,9 @@ impl UniversalExecutor {
             response: &universal,
             tenant_uuid: parties.requester_tenant,
             started: dispatch_start,
+            writes: counts_as_write(writes_data, labels),
+            history,
+            whole_history: call_data.as_ref().is_some_and(ToolData::whole_history),
         })
         .await;
         Ok(universal)

@@ -1,13 +1,16 @@
 // ABOUTME: Charging one dispatch to the athlete's tool budget and telling admins a tool ran
-// ABOUTME: The last step of every dispatch that answered, on every transport; a connector call names its gate
+// ABOUTME: The last step of every dispatch that answered; a connector call names its gates, write and history reach
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use std::future::Future;
 use std::time::Instant;
 
+use dravr_tronc::dates::Timestamp;
 use pierre_core::models::TenantId;
-use pierre_services::quota_policy::{self, QuotaPolicyInputs};
+use pierre_providers::ai_scope::{self, HistoryReach};
+use pierre_services::quota_policy::{self, history_reach_label, QuotaPolicyInputs};
 use pierre_services::usage_counter::increment_counter;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -26,6 +29,29 @@ pub(super) struct DispatchRecord<'a> {
     pub(super) response: &'a UniversalResponse,
     pub(super) tenant_uuid: Option<Uuid>,
     pub(super) started: Instant,
+    /// Whether the call counts as a write, as the Guardian counts one: the
+    /// tool writes data or its effect cannot be undone.
+    pub(super) writes: bool,
+    /// How far back the rows the call served reach; `None` when no probe
+    /// was opened for it ([`probing_history`]).
+    pub(super) history: Option<HistoryReach>,
+    /// Whether the tool aggregates the athlete's whole history.
+    pub(super) whole_history: bool,
+}
+
+/// Run `fut`, a call's body, noting how far back the rows it serves reach
+/// when `on`: the connector record's history gate. Off, it opens no probe of
+/// its own, so a nested dispatch's reads land in its caller's.
+pub(super) async fn probing_history<F: Future>(
+    on: bool,
+    fut: F,
+) -> (F::Output, Option<HistoryReach>) {
+    if on {
+        let (output, reach) = ai_scope::reaching_history(fut).await;
+        (output, Some(reach))
+    } else {
+        (fut.await, None)
+    }
 }
 
 /// What a connector call's `messaging.tool_executed` adds: the caller's own
@@ -44,6 +70,14 @@ impl ConnectorGate {
         plan_tier: "unknown",
         gate: "unknown",
     };
+}
+
+impl DispatchRecord<'_> {
+    /// The `history_reach` of this call at `now`: `none` when no probe saw
+    /// its rows.
+    fn history_reach(&self, now: Timestamp) -> &'static str {
+        history_reach_label(self.history.unwrap_or_default(), self.whole_history, now)
+    }
 }
 
 impl UniversalExecutor {
@@ -98,8 +132,14 @@ impl UniversalExecutor {
     /// also names its caller's own plan (`plan_tier`), the tool-call gate
     /// that plan would hold the call to (`gate`), and the verified client it
     /// came through (`client`, `none` for a credential that names no client,
-    /// such as an API key), read before this call is charged. That is
-    /// the record plan gates are decided from in `PostHog`. `plan_tier`, not
+    /// such as an API key), read before this call is charged; whether it
+    /// counts as a write (`writes`), as the Guardian counts one, sync,
+    /// connect and settings tools included, so a gate can leave them out by
+    /// `tool_name`; and how far back the rows it served reach
+    /// (`history_reach`: `none`, `within_30_days`, `within_90_days`,
+    /// `within_365_days`, `beyond_365_days`, or `whole_history` for an
+    /// all-time total), observed where its readers served them. That is the
+    /// record plan gates are decided from in `PostHog`. `plan_tier`, not
     /// `tier`: the analytics sink writes its own `tier` over every event's.
     /// No argument of the call is ever recorded.
     ///
@@ -148,6 +188,8 @@ impl UniversalExecutor {
             plan_tier = gate.plan_tier,
             gate = gate.gate,
             client = client,
+            writes = r.writes,
+            history_reach = r.history_reach(Timestamp::now()),
             "tool executed"
         );
     }
@@ -191,5 +233,42 @@ impl UniversalExecutor {
                 ConnectorGate::UNKNOWN
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use dravr_tronc::dates::Elapsed;
+    use pierre_providers::ai_scope::{note_reached, Dated};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_probe_off_leaves_the_enclosing_one_in_place() {
+        let back = Timestamp::now() - Elapsed::days(45);
+        let (((), inner), outer) = ai_scope::reaching_history(probing_history(false, async {
+            note_reached(Dated::At(back));
+        }))
+        .await;
+        assert_eq!(inner, None, "bug: a probe that is off answered a reach");
+        assert_eq!(
+            outer.oldest_at,
+            Some(back),
+            "bug: a nested dispatch's read did not land in its caller's probe"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_probe_on_answers_its_own_reach() {
+        let back = Timestamp::now() - Elapsed::days(45);
+        let ((), reach) = probing_history(true, async {
+            note_reached(Dated::At(back));
+        })
+        .await;
+        assert_eq!(
+            reach.map(|reach| reach.oldest_at),
+            Some(Some(back)),
+            "bug: a connector call's probe did not see its rows"
+        );
     }
 }

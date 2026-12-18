@@ -20,12 +20,13 @@ use pierre_core::errors::AppResult;
 use pierre_middleware::redaction::mask_email;
 use pierre_services::admin_ops::AccountCaller;
 use pierre_services::pre_approval;
+use pierre_services::user_approval::{announce_approval, ApprovedAccount};
 
 use super::admin_scope::require_platform_reach;
 use super::api_keys::json_response;
 use super::invitations::{self, send_invite_if_eligible};
 use super::types::{AdminResponse, AllowEmailRequest};
-use super::users::{announce_approval, deny_without_manage_users};
+use super::users::deny_without_manage_users;
 use crate::audit::AuditDetail;
 use crate::context::AdminApiContext;
 use dravr_tronc::dates::Timestamp;
@@ -106,11 +107,13 @@ pub(crate) async fn handle_allow_email(
 
     if let Some(approved) = result.approved_user.as_ref() {
         announce_approval(
-            ctx,
-            &approved.id.to_string(),
-            approved.id,
-            &approved.email,
-            approved.display_name.as_deref(),
+            &ctx.repos,
+            ctx.approval_notifier.as_deref(),
+            &ApprovedAccount {
+                id: approved.id,
+                email: &approved.email,
+                display_name: approved.display_name.as_deref(),
+            },
             caller.name(),
         )
         .await;

@@ -22,7 +22,6 @@ const billing = vi.hoisted(() => ({
 }));
 
 vi.mock('../../services/api', () => ({ billingApi: billing }));
-vi.mock('../../services/analytics', () => ({ track: vi.fn() }));
 const auth = vi.hoisted(() => ({ tier: 'professional' as string | undefined }));
 vi.mock('../../hooks/useAuth', () => ({
   useAuth: () => ({ user: { id: 'user-1', email: 'a@b.c', role: 'user', tier: auth.tier } }),

@@ -30,6 +30,7 @@ use pierre_database::repositories::{ExtrasCarrier, ExtrasSettings, ExtrasState};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
+use super::notice::{self, EndedBy, Payer};
 use super::send::REPORT_LEASE;
 use super::webhook::{asked_to_close, store_provider_end};
 use super::{
@@ -228,6 +229,7 @@ async fn ask_to_open(
         return store_answer(
             repos,
             row,
+            plan,
             Ok(ExtrasOpened::Refused {
                 reason: "the plan names no subscription at the provider".to_owned(),
                 cause: ExtrasRefusal::Other,
@@ -237,7 +239,7 @@ async fn ask_to_open(
         .await;
     };
     let answer = ask_provider_to_open(inputs, &row, plan, plan_subscription_id, decision_id).await;
-    store_answer(repos, row, answer, now).await
+    store_answer(repos, row, plan, answer, now).await
 }
 
 /// The row's decision to open; a row with none gets a fresh one, stored
@@ -301,13 +303,16 @@ async fn ask_provider_to_open(
     }
 }
 
-/// Store what the provider answered to an open.
+/// Store what the provider answered to an open beside `plan`, then announce
+/// an open or a refusal.
 async fn store_answer(
     repos: &ExtrasRepos<'_>,
     mut row: ExtrasSettings,
+    plan: &Subscription,
     answer: AppResult<ExtrasOpened>,
     now: Timestamp,
 ) -> AppResult<ExtrasState> {
+    let asked_on = row.carrier;
     row.updated_at = now;
     row.refused_for = None;
     match answer {
@@ -332,6 +337,7 @@ async fn store_answer(
         }
     }
     repos.settings.save(&row).await?;
+    notice::open_answered(&row, plan, asked_on);
     Ok(row.state)
 }
 
@@ -526,6 +532,7 @@ async fn finish_closing(
     now: Timestamp,
 ) -> AppResult<ExtrasState> {
     let user_id = row.user_id;
+    let carrier = row.carrier;
     if on_an_ended_seat(&row, facts.plan.as_ref()) {
         drop_unbillable_on_ended_seat(repos, user_id).await?;
     }
@@ -544,6 +551,12 @@ async fn finish_closing(
     row.last_error = None;
     repos.settings.save(&row).await?;
     info!(user_id = %user_id, "extra replies closed");
+    notice::closed(
+        &Payer::of_plan(user_id, facts.plan.as_ref()),
+        carrier,
+        EndedBy::Dravr,
+        None,
+    );
     open(inputs, repos, row, facts, wanted, now).await
 }
 

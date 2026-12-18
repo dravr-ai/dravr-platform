@@ -18,9 +18,11 @@ use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{Subscription, SubscriptionStatus, TenantId, UserTier};
 use pierre_database::views::{AuthRepos, UsageRepos};
 use pierre_runtime_context::BillingCtx;
+use pierre_services::payment_activation;
 use pierre_services::reply_overage::{
     self, ExtrasApplied, ExtrasEvent, ExtrasRepos, OverageInputs,
 };
+use pierre_services::user_approval::ApprovalNotifierSource;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
@@ -32,7 +34,7 @@ use crate::entitlement;
 /// for signature verification + payload normalization, then applies the
 /// resulting [`BillingEvent`] to the repositories. Idempotency is enforced
 /// via the `billing_events` table keyed on `(provider, event_id)`.
-pub(crate) async fn webhook<C: BillingCtx>(
+pub(crate) async fn webhook<C: BillingCtx + ApprovalNotifierSource>(
     State(resources): State<Arc<C>>,
     Path(provider_slug): Path<String>,
     headers: HeaderMap,
@@ -103,16 +105,9 @@ pub(crate) async fn webhook<C: BillingCtx>(
         return Ok((StatusCode::OK, "ok").into_response());
     }
 
-    // A superseded event changed nothing, so there is no charge to re-apply.
-    if let (EventOutcome::Applied, BillingEvent::SubscriptionUpserted(payload)) =
-        (applied, &envelope.event)
-    {
-        bill_subscriber_athletes(resources.as_ref(), payload).await;
-    }
+    // A superseded event changed nothing, so there is nothing to follow it.
     if applied == EventOutcome::Applied {
-        if let Some(user_id) = extras_payer(&envelope.event) {
-            Box::pin(converge_extras(resources.as_ref(), user_id)).await;
-        }
+        Box::pin(follow_applied_event(resources.as_ref(), &envelope.event)).await?;
     }
 
     usage_repos
@@ -121,6 +116,59 @@ pub(crate) async fn webhook<C: BillingCtx>(
         .await?;
 
     Ok((StatusCode::OK, "ok").into_response())
+}
+
+/// What an applied event sets off before it is recorded: the athletes a
+/// subscriber pays for are billed, the payer's extras converge, and the account
+/// a plan pays for is activated.
+async fn follow_applied_event<C: BillingCtx + ApprovalNotifierSource>(
+    resources: &C,
+    event: &BillingEvent,
+) -> AppResult<()> {
+    if let BillingEvent::SubscriptionUpserted(payload) = event {
+        bill_subscriber_athletes(resources, payload).await;
+    }
+    if let Some(user_id) = extras_payer(event) {
+        Box::pin(converge_extras(resources, user_id)).await;
+    }
+    // Last before the event is recorded: a failure answers non-2xx, and the
+    // provider's retry runs the charge and the extras above again, both
+    // idempotent.
+    if let BillingEvent::SubscriptionUpserted(payload) = event {
+        Box::pin(activate_paid_account(resources, payload)).await?;
+    }
+    Ok(())
+}
+
+/// Activate the account an applied plan event pays for, and give a coach seat its roles.
+///
+/// [`payment_activation::activate_on_payment`] reads the stored plan row
+/// rather than the event. A superseded or unapplied event never reaches
+/// here, so neither does a second plan refused as billing twice.
+///
+/// # Errors
+///
+/// What the activation could not finish, which the webhook passes on so the
+/// provider retries the event: an approval put back, an account still
+/// pending after a lost write, or a failed read or write.
+async fn activate_paid_account<C: BillingCtx + ApprovalNotifierSource>(
+    resources: &C,
+    payload: &SubscriptionEventPayload,
+) -> AppResult<()> {
+    let user_id = parse_user_id(&payload.user_id)?;
+    let notifier = resources.approval_notifier();
+    let activation = payment_activation::activate_on_payment(
+        resources.repos().as_ref(),
+        notifier.as_deref(),
+        user_id,
+    )
+    .await?;
+    info!(
+        user_id = %user_id,
+        activation = activation.as_str(),
+        "account standing settled after a plan event"
+    );
+    Ok(())
 }
 
 /// Re-apply the subscriber's per-athlete charge after their subscription was

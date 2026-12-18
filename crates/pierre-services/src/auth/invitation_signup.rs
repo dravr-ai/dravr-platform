@@ -29,9 +29,11 @@ use pierre_database::repositories::user_invitations::invalid_invitation;
 
 use super::AuthService;
 use crate::admin_ops::{grant_on_sign_up, resolve_until};
+use crate::intake::STATUS_NOT_APPLICABLE;
 use crate::invitation::settle_coach_seat;
 use crate::legal_acceptance::{check_legal_acceptance, record_signup_legal_answer};
 use crate::link_token::split_link_token;
+use crate::plan_step::STEP_PLAN;
 
 /// The runtime admin configuration [`AuthService`] reads, printed by
 /// presence only: the lookup is a trait object with no `Debug` of its own.
@@ -89,9 +91,10 @@ impl AuthService {
     /// for the new account ([`crate::invitation::settle_coach_seat`]), with
     /// the inviter as the admin of the grant. An alpha invitation puts the
     /// new account in the alpha cohort through the cohort's default end date
-    /// in admin configuration (carnet#2026), granted by the inviter. The
-    /// answer carries the kind redeemed, so the caller can attribute the
-    /// sign-up.
+    /// in admin configuration (carnet#2026), granted by the inviter. Every
+    /// invitation settles the plan step (`plan`, `not_applicable`), so an
+    /// invitee is never asked to choose a plan (carnet#1062). The answer
+    /// carries the kind redeemed, so the caller can attribute the sign-up.
     #[tracing::instrument(skip_all, fields(route = "accept_invitation"))]
     pub async fn accept_invitation(
         &self,
@@ -168,6 +171,21 @@ impl AuthService {
             if let Err(e) = settle_coach_seat(repos, user_id, tenant_id, approved_by).await {
                 error!(user_id = %user_id, error = %e, "Coach-seat invitation redeemed but its seat and role not settled");
             }
+        }
+        // Likewise: whoever invited the account decided its plan, so it is
+        // never asked to choose one; unrecorded, it is asked like a sign-up.
+        if let Err(e) = repos
+            .user_onboarding
+            .set_onboarding_step(
+                &user_id.to_string(),
+                STEP_PLAN,
+                STATUS_NOT_APPLICABLE,
+                None,
+                Some(&tenant_id.to_string()),
+            )
+            .await
+        {
+            error!(user_id = %user_id, error = %e, "Invitation redeemed but its plan step not settled");
         }
         // Likewise: an alpha tester whose membership could not be written
         // lands with their tier's caps, and an admin can still put them in

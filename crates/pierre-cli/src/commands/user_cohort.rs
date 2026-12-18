@@ -10,11 +10,13 @@
 //! holds; with no `--until` the server takes the cohort's default end date
 //! from admin configuration (`cohort.alpha.default_until`), and `--until none`
 //! gives the membership no end. `unset` takes the account out; `list` shows a
-//! cohort's members, ended ones included. `backfill` puts every account in
-//! good standing last active since a day (`users.last_active`: logins,
+//! cohort's members, ended ones included. `backfill` puts every Active
+//! account last active since a day (`users.last_active`: logins,
 //! authenticated requests, messaging turns and any write on the account row),
-//! optionally created before another, in the cohort at once; an account
-//! already in it is left as it stands, and `--dry-run` only counts.
+//! optionally created before another, in the cohort at once;
+//! `--include-pending` adds the Pending accounts (never Suspended ones) and
+//! needs `--created-before`, which the server checks. An account already in
+//! the cohort is left as it stands, and `--dry-run` only counts.
 
 use std::io;
 
@@ -87,6 +89,10 @@ pub(crate) enum CohortCommand {
         /// in Montreal
         #[arg(long)]
         created_before: Option<String>,
+        /// Also select Pending accounts (signed up, never let in; never
+        /// suspended ones); needs --created-before
+        #[arg(long)]
+        include_pending: bool,
         /// Count what would be written and write nothing
         #[arg(long)]
         dry_run: bool,
@@ -173,6 +179,7 @@ pub(crate) async fn run(action: CohortCommand) -> AppResult<()> {
             until,
             active_since,
             created_before,
+            include_pending,
             dry_run,
             server,
             token,
@@ -182,6 +189,7 @@ pub(crate) async fn run(action: CohortCommand) -> AppResult<()> {
                 "until": until,
                 "active_since": active_since,
                 "created_before": created_before,
+                "include_pending": include_pending,
                 "dry_run": dry_run,
             });
             let body: Value = client

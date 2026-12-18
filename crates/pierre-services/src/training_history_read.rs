@@ -259,7 +259,7 @@ pub async fn fetch_history_rows(
     // Under a grant's window, the days before it are not served; a day's
     // derived row inside it is, though computed from earlier days.
     ai_scope::retain_in_window(&mut rows, |row| Some(Dated::Day(row.date)));
-    ai_scope::note_rows(rows.len());
+    ai_scope::note_served_rows(&rows, |row| Some(Dated::Day(row.date)));
     Ok(rows)
 }
 
@@ -294,7 +294,7 @@ pub async fn history_rows_for_model(
             ai_scope::record_withheld(withheld);
             let mut states = computed?.states;
             ai_scope::retain_in_window(&mut states, |row| Some(Dated::Day(row.date)));
-            ai_scope::note_rows(states.len());
+            ai_scope::note_served_rows(&states, |row| Some(Dated::Day(row.date)));
             return Ok(states);
         }
     }

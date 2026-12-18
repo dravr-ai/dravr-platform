@@ -19,6 +19,7 @@ use pierre_database::repositories::{ExtrasCarrier, ExtrasSettings, ExtrasState};
 use tracing::{error, info};
 use uuid::Uuid;
 
+use super::notice::{self, EndedBy, Payer};
 use super::send::REPORT_LEASE;
 use super::{read_facts, turn_off, ExtrasRepos, Wanted};
 
@@ -214,6 +215,13 @@ pub async fn apply_extras_status(
         state = %row.state,
         "an extras subscription whose opening answer was lost is adopted"
     );
+    if row.state == ExtrasState::Live {
+        notice::opened(
+            &Payer::of_plan(event.user_id, facts.plan.as_ref()),
+            &row,
+            true,
+        );
+    }
     Ok(ExtrasApplied::Adopted)
 }
 
@@ -254,6 +262,7 @@ async fn closed_here(
     occurred_at: Timestamp,
     now: Timestamp,
 ) -> AppResult<ExtrasApplied> {
+    let carrier = row.carrier;
     turn_off(&mut row, now);
     row.closed_subscription_id = Some(event.provider_subscription_id.to_owned());
     row.last_event_at = Some(occurred_at);
@@ -281,6 +290,12 @@ async fn closed_here(
              are not billed"
         );
     }
+    notice::closed(
+        &Payer::read(repos.subscriptions, event.user_id).await,
+        carrier,
+        EndedBy::Dravr,
+        Some(dropped.len()),
+    );
     Ok(ExtrasApplied::Expected)
 }
 
@@ -312,7 +327,7 @@ async fn end_at_provider(
 
 /// Store `row` off for an extras subscription the provider ended, `status`
 /// as it last said, with the opt-in cleared, and drop what it had not
-/// reported.
+/// reported. Announced as `extra_replies.closed` by the provider.
 ///
 /// Returns how many were dropped. The caller logs it.
 pub(super) async fn store_provider_end(
@@ -321,6 +336,7 @@ pub(super) async fn store_provider_end(
     status: Option<&str>,
     now: Timestamp,
 ) -> AppResult<usize> {
+    let carrier = row.carrier;
     turn_off(row, now);
     row.enabled = false;
     row.subscription_status = status.map(str::to_owned);
@@ -330,6 +346,12 @@ pub(super) async fn store_provider_end(
         .reply_ledger
         .drop_unbillable(row.user_id, "the extras subscription ended at the provider")
         .await?;
+    notice::closed(
+        &Payer::read(repos.subscriptions, row.user_id).await,
+        carrier,
+        EndedBy::Provider,
+        Some(dropped.len()),
+    );
     Ok(dropped.len())
 }
 

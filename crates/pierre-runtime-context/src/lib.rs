@@ -145,6 +145,17 @@ pub trait MiddlewareCtx: Send + Sync + 'static {
         auth_header: Option<&str>,
     ) -> AppResult<AuthResult>;
 
+    /// [`Self::authenticate_request`] on a route an account still awaiting
+    /// approval must reach: its plan step, its checkout, its subscription.
+    ///
+    /// A pending account passes with its own session once the legal gate in
+    /// force admits it, or under an admin's support session; its API key is
+    /// still refused, and a suspended account is refused as everywhere.
+    async fn authenticate_request_any_approval(
+        &self,
+        auth_header: Option<&str>,
+    ) -> AppResult<AuthResult>;
+
     /// The tronc `allowlist` fetch policy a user-supplied LLM `base_url` (the
     /// `local`/OpenAI-compatible provider) must pass: the host must be on the
     /// admin's list, and an empty list denies every custom `base_url`, closing the

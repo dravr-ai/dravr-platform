@@ -152,15 +152,29 @@ pub async fn refuse_provider_account(
     refusal(tombstone)
 }
 
+/// The live tombstone naming `email`: the one lookup behind admission
+/// ([`email_held`]), the pending screen ([`pending_email_tombstone`]), a
+/// pending account's plan (`plan_step::refuse_held_address`), a paid
+/// account's activation (`payment_activation`) and the clear an account asks
+/// for, each of which weighs a failed read its own way.
+///
+/// # Errors
+///
+/// The tombstone read's failure.
+pub(crate) async fn live_email_tombstone(
+    tombstones: &dyn ImportTombstoneRepository,
+    email: &str,
+) -> AppResult<Option<ImportTombstone>> {
+    tombstones
+        .find_live(TombstoneKind::Email, None, &email_identity_hash(email))
+        .await
+}
+
 /// Whether `email` is held out of automatic admission: a live tombstone
 /// names it. A read that fails holds it too, so a database fault never
 /// admits a deleted account's address.
 pub async fn email_held(repos: &RepositoryRegistry, email: &str) -> bool {
-    match repos
-        .import_tombstones
-        .find_live(TombstoneKind::Email, None, &email_identity_hash(email))
-        .await
-    {
+    match live_email_tombstone(&*repos.import_tombstones, email).await {
         Ok(Some(tombstone)) => {
             info!(
                 tombstone_id = %tombstone.id,
@@ -190,14 +204,7 @@ pub(crate) async fn pending_email_tombstone(
     if user.user_status != UserStatus::Pending {
         return None;
     }
-    match tombstones
-        .find_live(
-            TombstoneKind::Email,
-            None,
-            &email_identity_hash(&user.email),
-        )
-        .await
-    {
+    match live_email_tombstone(tombstones, &user.email).await {
         Ok(tombstone) => tombstone.map(|t| EmailTombstoneInfo {
             tombstone_id: t.id,
             deleted_at: t.created_at.to_rfc3339(),
@@ -251,19 +258,10 @@ pub async fn clear_for_account(
             }
             tombstone
         }
-        None => {
-            match tombstones
-                .find_live(
-                    TombstoneKind::Email,
-                    None,
-                    &email_identity_hash(&user.email),
-                )
-                .await?
-            {
-                Some(tombstone) => tombstone,
-                None => return Ok(Vec::new()),
-            }
-        }
+        None => match live_email_tombstone(tombstones, &user.email).await? {
+            Some(tombstone) => tombstone,
+            None => return Ok(Vec::new()),
+        },
     };
     let cleared = clear(tombstones, &target.id, &athlete_marker(user.id), now).await?;
     info!(

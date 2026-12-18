@@ -179,6 +179,15 @@ pub async fn continuous_series(
     let served = governed_by_sources(repos, terms, user_id, tenant, found, &sources).await?;
     // Each sample, or window of samples, is a raw row of a grant's budget.
     ai_scope::note_raw_rows(served.records.iter().map(SourceSeries::len).sum());
+    // A series is undated as a row, so its oldest sample notes how far back
+    // the read reached; a window starting before the range reaches its start.
+    for source in &served.records {
+        let first = source.points.first().map(|point| point.timestamp);
+        let first = first.or_else(|| source.windows.first().map(|w| w.window_start.max(start)));
+        if let Some(at) = first {
+            ai_scope::note_reached(Dated::At(at));
+        }
+    }
     Ok(served)
 }
 

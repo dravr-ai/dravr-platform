@@ -85,6 +85,8 @@ mod grant;
 /// The members-only audience: what is posted into a messaging group chat
 /// (carnet#1170).
 mod group_chat;
+/// How far back the rows a call served reach (carnet#1062).
+mod history_reach;
 /// A human coach's read: only the athlete's AI consents apply (carnet#1262).
 mod human_coach;
 /// The provenance accumulator, and the group members it records (carnet#1174).
@@ -115,6 +117,7 @@ pub use group_chat::{
     derived_members_only, for_group_chat, mark_members_only_served, members_only_key,
     names_members_only, posts_to_group_chat, serving_group_chat,
 };
+pub use history_reach::{note_reached, note_served_rows, reaching_history, HistoryReach};
 pub use human_coach::for_human_coach;
 pub use provenance::{
     note_member_read, note_member_written, note_replayed_member_read, note_replayed_unknown_member,
@@ -508,7 +511,7 @@ pub fn filter_activities(
         }
         derived_consent::note_relayed_recording(activity);
     }
-    note_rows(kept.len());
+    note_served_rows(&kept, |a| Some(Dated::At(a.start_date())));
     // A grant without routes reads the sessions, not where they were.
     without_route(kept)
 }

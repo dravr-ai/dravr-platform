@@ -4,20 +4,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-use pierre_core::errors::{AppError, AppResult, ErrorCode};
+use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{Subscription, Tenant, TenantId, TenantPlan, UserTier};
 use pierre_database::views::{AuthRepos, UsageRepos};
 use pierre_database::RepositoryRegistry;
 use pierre_runtime_context::AdminConfigLookup;
 use pierre_services::billing_switch;
-use serde_json::json;
 use tracing::info;
 use uuid::Uuid;
 
-/// Refuse a purchase while billing is closed to `user_id`.
-///
-/// `details.reason` is `billing_closed`, which tells it apart from the other
-/// 403s a checkout answers.
+/// Refuse a purchase while billing is closed to `user_id`
+/// ([`billing_switch::closed_refusal`]).
 pub(crate) async fn require_billing_open(
     config: Option<&dyn AdminConfigLookup>,
     user_id: Uuid,
@@ -25,12 +22,7 @@ pub(crate) async fn require_billing_open(
     if billing_switch::billing_open(config, Some(user_id)).await? {
         return Ok(());
     }
-    let mut refusal = AppError::new(
-        ErrorCode::PermissionDenied,
-        "Paid plans are not open for this account",
-    );
-    refusal.details = Some(Box::new(json!({ "reason": "billing_closed" })));
-    Err(refusal)
+    Err(billing_switch::closed_refusal())
 }
 
 /// The tenant a checkout attaches its subscription to: the one the buyer owns,
@@ -240,7 +232,7 @@ pub(crate) async fn downgrade_to_starter(
 mod tests {
     use async_trait::async_trait;
     use pierre_runtime_context::ConfigLookupScope;
-    use serde_json::Value;
+    use serde_json::{json, Value};
 
     use super::*;
 

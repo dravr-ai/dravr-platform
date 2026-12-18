@@ -72,6 +72,11 @@ pub(crate) struct BackfillCohortRequest {
     /// day, `YYYY-MM-DD` read in Montreal.
     #[serde(default)]
     pub created_before: Option<String>,
+    /// Also selects Pending accounts (signed up, never let in); never a
+    /// Suspended one. Needs `created_before`. Absent is `false`, so an older
+    /// `pierre-cli` keeps selecting Active accounts only.
+    #[serde(default)]
+    pub include_pending: bool,
     /// Count what would be written and write nothing.
     #[serde(default)]
     pub dry_run: bool,
@@ -92,7 +97,7 @@ fn backfill_sentence(result: &CohortBackfill) -> String {
     let end = result
         .until
         .map_or_else(|| "with no end".to_owned(), |day| format!("through {day}"));
-    let segment = result.created_before.map_or_else(
+    let dated = result.created_before.map_or_else(
         || format!("active since {}", result.active_since),
         |before| {
             format!(
@@ -101,6 +106,11 @@ fn backfill_sentence(result: &CohortBackfill) -> String {
             )
         },
     );
+    let segment = if result.include_pending {
+        format!("{dated}, pending included ({} pending)", result.pending)
+    } else {
+        dated
+    };
     let already = format!(
         "{} of {} already in it",
         result.already_members, result.eligible
@@ -298,11 +308,12 @@ pub(crate) async fn handle_list_cohort(
     .into_response())
 }
 
-/// `POST /admin/cohorts/{cohort}/backfill` — put every account in good
-/// standing last active since a day, and optionally created before another,
-/// in the cohort with one end. An account already in the cohort is left as
-/// it stands, so a re-run writes nothing; `dry_run` counts and writes
-/// nothing.
+/// `POST /admin/cohorts/{cohort}/backfill` — put every Active account last
+/// active since a day, and optionally created before another, in the cohort
+/// with one end; with `include_pending`, Pending accounts too (a created-before
+/// day is then required), never Suspended ones. An account already in the
+/// cohort is left as it stands, so a re-run writes nothing; `dry_run` counts
+/// and writes nothing.
 pub(crate) async fn handle_backfill_cohort(
     State(context): State<Arc<AdminApiContext>>,
     Extension(admin_token): Extension<ValidatedAdminToken>,
@@ -320,6 +331,7 @@ pub(crate) async fn handle_backfill_cohort(
             .as_deref()
             .map(|text| segment_day("created_before", text))
             .transpose()?,
+        include_pending: request.include_pending,
     };
     let result = admin_ops::backfill_cohort(
         &context.repos,
@@ -333,7 +345,9 @@ pub(crate) async fn handle_backfill_cohort(
     info!(
         cohort = cohort.label(),
         dry_run = result.dry_run,
+        include_pending = result.include_pending,
         eligible = result.eligible,
+        pending = result.pending,
         would_grant = result.would_grant,
         granted = ?result.granted,
         token_id = %admin_token.token_id,
@@ -351,7 +365,9 @@ pub(crate) async fn handle_backfill_cohort(
         "until": result.until,
         "active_since": result.active_since,
         "created_before": result.created_before,
+        "include_pending": result.include_pending,
         "eligible": result.eligible,
+        "pending": result.pending,
         "would_grant": result.would_grant,
         "granted": result.granted,
     }));

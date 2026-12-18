@@ -68,6 +68,41 @@ impl<C: MiddlewareCtx> FromRequestParts<Arc<C>> for AuthenticatedUser {
     }
 }
 
+/// [`AuthenticatedUser`] on a route an account still awaiting approval must
+/// reach: its plan step, its checkout, its subscription.
+///
+/// A pending account is admitted with its own session once the legal gate in
+/// force passes it, or under an admin's support session, which reads and
+/// must be refused every write by the handler
+/// ([`AuthResult::refuse_impersonation`]). Its API key is still refused, and
+/// a suspended account is refused as everywhere.
+#[derive(Debug)]
+pub struct AwaitingApprovalUser(pub AuthResult);
+
+impl Deref for AwaitingApprovalUser {
+    type Target = AuthResult;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<C: MiddlewareCtx> FromRequestParts<Arc<C>> for AwaitingApprovalUser {
+    type Rejection = AppError;
+
+    fn from_request_parts(
+        parts: &mut Parts,
+        state: &Arc<C>,
+    ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
+        let headers = parts.headers.clone();
+        let state = state.clone(); // Safe: Arc clone for async block
+        async move {
+            let auth_result = extract_auth_any_approval(&headers, &state).await?;
+            Ok(Self(auth_result))
+        }
+    }
+}
+
 /// Extract and authenticate user from `Authorization` header or web session cookie (`auth_cookie_name()`).
 ///
 /// Shared logic used by the [`AuthenticatedUser`] extractor. Tries the `Authorization` header
@@ -121,6 +156,25 @@ pub async fn extract_auth_owing_terms<C: MiddlewareCtx>(
 
     resources
         .authenticate_request_owing_terms(Some(&auth_value))
+        .await
+        .map_err(rest_refusal)
+}
+
+/// [`extract_auth_from_headers`] on a route an account still awaiting
+/// approval must reach ([`AwaitingApprovalUser`]).
+///
+/// # Errors
+///
+/// As [`extract_auth_from_headers`], less the pending refusal of a session.
+async fn extract_auth_any_approval<C: MiddlewareCtx>(
+    headers: &HeaderMap,
+    resources: &Arc<C>,
+) -> Result<AuthResult, AppError> {
+    let auth_value = request_credential(headers)
+        .ok_or_else(|| AppError::auth_invalid("Missing authorization header or cookie"))?;
+
+    resources
+        .authenticate_request_any_approval(Some(&auth_value))
         .await
         .map_err(rest_refusal)
 }

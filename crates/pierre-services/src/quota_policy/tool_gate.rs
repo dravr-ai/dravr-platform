@@ -1,11 +1,13 @@
 // ABOUTME: The tool-call gate an account's own plan would hold a connector call to, lift and billing switch aside
-// ABOUTME: Read for the connector record, so plan gates can be decided from what outside clients actually hit
+// ABOUTME: And how far back a call's served rows reach, so plan gates can be decided from what outside clients hit
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{TenantId, UserTier};
+use pierre_providers::ai_scope::HistoryReach;
 use pierre_runtime_context::{default_admin_config, AdminConfigLookup};
 use uuid::Uuid;
 
@@ -39,6 +41,47 @@ impl ToolGate {
             None => "none",
         }
     }
+}
+
+/// The history gate's line: a call reaching a row dated before the start of
+/// the UTC day this many days back reads history a 30-day floor would drop.
+const HISTORY_GATE_DAYS: i64 = 30;
+
+/// The bands past the history gate's line, oldest last: a call reaching back
+/// no further than a band's days is named by it.
+const HISTORY_BANDS: [(i64, &str); 3] = [
+    (HISTORY_GATE_DAYS, "within_30_days"),
+    (90, "within_90_days"),
+    (365, "within_365_days"),
+];
+
+/// The `history_reach` value the connector record carries for a call whose
+/// readers served rows reaching `reach`, made `now`.
+///
+/// `whole_history` for a tool aggregating the athlete's whole history into
+/// undated totals, whatever it served; `none` when no dated row was served;
+/// otherwise the band the oldest served row falls in, counted in UTC days
+/// back from today: a row on the 30th day back, from its UTC midnight on, is
+/// `within_30_days`, one before it reaches beyond. A row dated after today
+/// is within. A day row is the athlete's own day, read as a UTC day: the
+/// error is at most a day, and no zone is read for it.
+#[must_use]
+pub fn history_reach_label(
+    reach: HistoryReach,
+    whole_history: bool,
+    now: Timestamp,
+) -> &'static str {
+    if whole_history {
+        return "whole_history";
+    }
+    let Some(oldest) = reach.oldest_utc_day() else {
+        return "none";
+    };
+    let back = now.utc_date().days_since(oldest);
+    HISTORY_BANDS
+        .iter()
+        .find(|(days, _)| back <= *days)
+        .map_or("beyond_365_days", |&(_, label)| label)
 }
 
 /// The tool-call gate `user_id`'s own plan would hold their next call to,
@@ -90,16 +133,18 @@ pub async fn own_tool_gate(
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
+    use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
     use pierre_config::cohorts::BILLING_OPEN_KEY;
     use pierre_core::errors::{AppResult, ErrorCode};
     use pierre_core::models::{TenantId, UserTier};
+    use pierre_providers::ai_scope::HistoryReach;
     use pierre_runtime_context::{default_admin_config, AdminConfigLookup, ConfigLookupScope};
     use pierre_test_support::db::create_test_db;
     use pierre_test_support::server::create_test_user;
     use serde_json::Value;
     use uuid::Uuid;
 
-    use super::{own_tool_gate, ToolGate};
+    use super::{history_reach_label, own_tool_gate, ToolGate, HISTORY_GATE_DAYS};
     use crate::quota_policy::QuotaPolicyInputs;
     use crate::usage_counter::UsageCounterService;
 
@@ -142,6 +187,116 @@ mod tests {
             shut.label(),
             "daily_tool_calls",
             "bug: a shut gate names the counter that shuts it"
+        );
+    }
+
+    /// A reach whose oldest row is dated `at`.
+    fn reaching_moment(at: Timestamp) -> HistoryReach {
+        HistoryReach {
+            oldest_at: Some(at),
+            oldest_day: None,
+        }
+    }
+
+    /// A reach whose oldest row is the day `day`.
+    fn reaching_day(day: CivilDate) -> HistoryReach {
+        HistoryReach {
+            oldest_at: None,
+            oldest_day: Some(day),
+        }
+    }
+
+    /// Midday UTC on 2026-12-17: far from both edges of its day.
+    fn midday() -> Timestamp {
+        Timestamp::parse_from_rfc3339("2026-12-17T12:00:00+00:00").expect("a fixed instant")
+    }
+
+    #[test]
+    fn a_row_thirty_days_back_at_utc_midnight_is_within() {
+        let now = midday();
+        let line = now
+            .utc_date()
+            .checked_sub_days(HISTORY_GATE_DAYS)
+            .expect("a date 30 days back");
+        let midnight = Timestamp::parse_from_rfc3339(&format!("{line}T00:00:00+00:00"))
+            .expect("the line's UTC midnight");
+        assert_eq!(
+            history_reach_label(reaching_moment(midnight), false, now),
+            "within_30_days",
+            "bug: a row at the line's UTC midnight is inside the 30 days"
+        );
+        assert_eq!(
+            history_reach_label(reaching_day(line), false, now),
+            "within_30_days",
+            "bug: the line's own day is inside the 30 days"
+        );
+    }
+
+    #[test]
+    fn the_day_before_it_is_beyond() {
+        let now = midday();
+        let line = now
+            .utc_date()
+            .checked_sub_days(HISTORY_GATE_DAYS)
+            .expect("a date 30 days back");
+        let midnight = Timestamp::parse_from_rfc3339(&format!("{line}T00:00:00+00:00"))
+            .expect("the line's UTC midnight");
+        assert_eq!(
+            history_reach_label(reaching_moment(midnight - Elapsed::seconds(1)), false, now),
+            "within_90_days",
+            "bug: a row a second before the line reaches beyond 30 days"
+        );
+        assert_eq!(
+            history_reach_label(
+                reaching_day(line.checked_sub_days(1).expect("the day before")),
+                false,
+                now
+            ),
+            "within_90_days",
+            "bug: the day before the line reaches beyond 30 days"
+        );
+        for (days, label) in [
+            (90, "within_90_days"),
+            (91, "within_365_days"),
+            (365, "within_365_days"),
+            (366, "beyond_365_days"),
+        ] {
+            assert_eq!(
+                history_reach_label(reaching_moment(now - Elapsed::days(days)), false, now),
+                label,
+                "bug: a row {days} days back is named {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn whole_history_wins_over_any_reach() {
+        let now = midday();
+        for reach in [
+            HistoryReach::default(),
+            reaching_moment(now - Elapsed::days(3)),
+            reaching_moment(now - Elapsed::days(800)),
+        ] {
+            assert_eq!(
+                history_reach_label(reach, true, now),
+                "whole_history",
+                "bug: an all-time total is named by the rows it served: {reach:?}"
+            );
+        }
+        assert_eq!(
+            history_reach_label(HistoryReach::default(), false, now),
+            "none",
+            "bug: a call that served no dated row reaches no history"
+        );
+    }
+
+    #[test]
+    fn a_future_row_is_within() {
+        let now = midday();
+        assert_eq!(
+            history_reach_label(reaching_moment(now + Elapsed::days(10)), false, now),
+            "within_30_days",
+            "bug: a planned session dated ahead reaches no history"
         );
     }
 

@@ -859,6 +859,145 @@ async fn the_cap_refuses_the_next_turn_and_says_so() {
 }
 
 #[tokio::test]
+async fn a_turn_refused_at_the_cap_announces_cap_reached_on_the_payers_tenant() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let config = Config::open().with(&monthly_key(&UserTier::AthletePlus), Some(json!(0)));
+    let payer = person(repos, UserTier::AthletePlus).await;
+    let now = Timestamp::now();
+    subscribe(
+        repos,
+        &payer,
+        SubscriptionStatus::Active,
+        &instant(now - Elapsed::days(5)),
+        &instant(now + Elapsed::days(25)),
+    )
+    .await;
+    extras_live(repos, &payer, 1).await;
+    let (events, _guard) = capture_notify();
+
+    let standing = ask(repos, &config, &payer, None, now)
+        .await
+        .expect("test setup: the first extra reply sells");
+    assert!(
+        drain(&events).iter().all(
+            |event| event.get("event").map(String::as_str) != Some("extra_replies.cap_reached")
+        ),
+        "bug: a turn the cap still has room for is announced at the cap"
+    );
+    store(repos, &payer, &standing.count(Uuid::new_v4(), payer.id)).await;
+
+    refused(ask(repos, &config, &payer, None, Timestamp::now()).await);
+    let reached: Vec<_> = drain(&events)
+        .into_iter()
+        .filter(|event| event.get("event").map(String::as_str) == Some("extra_replies.cap_reached"))
+        .collect();
+    assert_eq!(
+        reached.len(),
+        1,
+        "bug: one refusal at the cap, one notice: {reached:?}"
+    );
+    let field = |name: &str| reached[0].get(name).map(String::as_str);
+    assert_eq!(
+        (
+            field("user_id"),
+            field("tenant_id"),
+            field("plan_tier"),
+            field("carrier"),
+            field("used"),
+            field("cap"),
+        ),
+        (
+            Some(payer.id.to_string().as_str()),
+            Some(payer.tenant.to_string().as_str()),
+            Some("athlete_plus"),
+            Some("extras"),
+            Some("1"),
+            Some("1"),
+        ),
+        "bug: the cap reached does not name the payer, their plan and the cap: {reached:?}"
+    );
+}
+
+/// `coach`'s extra replies live on their seat, `cap` a period.
+async fn seat_extras_live(repos: &RepositoryRegistry, coach: &Person, cap: i64) {
+    let mut row = ExtrasSettings::off(coach.id, Timestamp::now());
+    row.monthly_cap_units = Some(cap);
+    row.state = ExtrasState::Live;
+    row.carrier = Some(ExtrasCarrier::Seat);
+    row.provider = Some("dummy".to_owned());
+    row.provider_customer_id = Some(format!("cus_{}", coach.id.simple()));
+    row.provider_subscription_id = Some(format!("sub_{}", coach.id.simple()));
+    row.price_key = Some("reply_overage".to_owned());
+    repos.reply_overage_settings.save(&row).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_athlete_refused_at_the_seats_cap_announces_cap_reached_for_the_coach() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let squad = coached(repos, UserTier::Professional).await;
+    let config = Config::open().with(&monthly_key(&UserTier::Professional), Some(json!(0)));
+    let now = Timestamp::now();
+    subscribe(
+        repos,
+        &squad.coach,
+        SubscriptionStatus::Active,
+        &instant(now - Elapsed::days(5)),
+        &instant(now + Elapsed::days(25)),
+    )
+    .await;
+    seat_extras_live(repos, &squad.coach, 1).await;
+    let athlete = &squad.athletes[0];
+
+    let standing = ask(repos, &config, athlete, Some(squad.turn()), now)
+        .await
+        .expect("test setup: the first extra reply on the seat sells");
+    store(repos, athlete, &standing.count(Uuid::new_v4(), athlete.id)).await;
+    let (events, _guard) = capture_notify();
+    refused(
+        ask(
+            repos,
+            &config,
+            athlete,
+            Some(squad.turn()),
+            Timestamp::now(),
+        )
+        .await,
+    );
+
+    let reached: Vec<_> = drain(&events)
+        .into_iter()
+        .filter(|event| event.get("event").map(String::as_str) == Some("extra_replies.cap_reached"))
+        .collect();
+    assert_eq!(
+        reached.len(),
+        1,
+        "bug: one refusal at the cap, one notice: {reached:?}"
+    );
+    let field = |name: &str| reached[0].get(name).map(String::as_str);
+    assert_eq!(
+        (
+            field("user_id"),
+            field("tenant_id"),
+            field("plan_tier"),
+            field("carrier"),
+            field("used"),
+            field("cap"),
+        ),
+        (
+            Some(squad.coach.id.to_string().as_str()),
+            Some(squad.coach.tenant.to_string().as_str()),
+            Some("professional"),
+            Some("seat"),
+            Some("1"),
+            Some("1"),
+        ),
+        "bug: the seat's cap reached does not name the coach who pays: {reached:?}"
+    );
+}
+
+#[tokio::test]
 async fn trial_past_due_free_alpha_over_the_ceiling_staff_and_overridden_accounts_buy_none() {
     let db = create_test_db().await.unwrap();
     let repos = db.repositories();

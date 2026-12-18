@@ -7,9 +7,9 @@
 //! The billing switch, read in one place for everything it gates.
 
 use pierre_config::cohorts::BILLING_OPEN_KEY;
-use pierre_core::errors::AppResult;
+use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_runtime_context::{AdminConfigLookup, ConfigLookupScope};
-use serde_json::Value;
+use serde_json::{json, Value};
 use tracing::{error, warn};
 use uuid::Uuid;
 
@@ -43,6 +43,21 @@ pub async fn billing_open(
             Ok(false)
         }
     }
+}
+
+/// The refusal of a purchase, or of a plan choice, while billing is closed to
+/// the account.
+///
+/// `details.reason` is `billing_closed`, which tells it apart from the other
+/// 403s a checkout answers.
+#[must_use]
+pub fn closed_refusal() -> AppError {
+    let mut refusal = AppError::new(
+        ErrorCode::PermissionDenied,
+        "Paid plans are not open for this account",
+    );
+    refusal.details = Some(Box::new(json!({ "reason": "billing_closed" })));
+    refusal
 }
 
 /// [`billing_open`] for a limit, which a failed read must not turn on: an

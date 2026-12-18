@@ -81,7 +81,6 @@ crates/pierre-routes-auth/src/data_export.rs:Your personal data can only be reac
 crates/pierre-routes-auth/src/sciotte_caller.rs:This login link is for another provider; ask for a fresh link for this one
 crates/pierre-routes-auth/src/signup_guards.rs:We could not confirm you are not a bot. Complete the check again, then retry.
 crates/pierre-routes-auth/src/token_errors.rs:This account may not sign in to this app
-crates/pierre-routes-billing/src/entitlement.rs:Paid plans are not open for this account
 crates/pierre-routes-dashboard/src/lib.rs:Admin role required for usage analytics
 crates/pierre-routes-groups/src/delegated_connections.rs:Only a member decides what their coach may do
 crates/pierre-routes-groups/src/delegated_connections.rs:Only the group's coach can link coaching-platform athletes
@@ -142,6 +141,7 @@ crates/pierre-services/src/admin_ops/caller.rs:Acting on an admin account requir
 crates/pierre-services/src/admin_ops/caller.rs:An account holder acts on its own account only
 crates/pierre-services/src/auth.rs:User state error: User already exists
 crates/pierre-services/src/auth/invitation_signup.rs:User state error: User already exists
+crates/pierre-services/src/billing_switch.rs:Paid plans are not open for this account
 crates/pierre-services/src/coach_access.rs:Only the group's owner can ask to coach it
 crates/pierre-services/src/coach_consents.rs:Grant what your human coach may do in the Dravr app; from here it can only be revoked
 crates/pierre-services/src/coached_athlete.rs:Only the group's coach can act for its athletes

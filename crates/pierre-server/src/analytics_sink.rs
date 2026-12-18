@@ -19,6 +19,10 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use tracing::error;
 
+/// The property an event's own `tier` field (the plan it names) reaches
+/// `PostHog` under: `tier` itself carries the consent tier.
+const PLAN_TIER_PROPERTY: &str = "plan_tier";
+
 /// Field keys never forwarded to `PostHog`: identity, the tracing message body,
 /// and the HTTP/OAuth plumbing inherited from the enclosing request span
 /// (mirrors tronc's Slack denylist so neither sink leaks request internals —
@@ -235,6 +239,11 @@ fn cohort_person_properties(cohort: PersonCohort, now: Timestamp) -> Map<String,
 /// `latency_ms` and `cost_usd` are aggregatable. A hashed `tenant` dimension is
 /// added for product events (operational events already key on the tenant, and
 /// are marked personless), plus the `tier` for filtering.
+///
+/// An event's own `tier` field names a plan (`quota.limit_reached`,
+/// `checkout.started`): it is forwarded as `plan_tier` before the consent
+/// tier takes the `tier` key, unless the event already carries a
+/// `plan_tier`, which wins.
 fn build_properties(
     fields: &HashMap<String, String>,
     tier: EventTier,
@@ -246,6 +255,10 @@ fn build_properties(
             continue;
         }
         map.insert(key.clone(), coerce(value));
+    }
+    if let Some(plan) = fields.get("tier") {
+        map.entry(PLAN_TIER_PROPERTY.to_owned())
+            .or_insert_with(|| Value::String(plan.clone()));
     }
     match tier {
         EventTier::Product => {
@@ -374,7 +387,7 @@ fn event_emoji(event: &str) -> &'static str {
         "embacle" | "llm" => "🤖",
         "coach" => "🏃",
         "coach_access" => "🔐",
-        "billing" | "checkout" | "subscription" => "💳",
+        "billing" | "checkout" | "subscription" | "extra_replies" | "plan_step" => "💳",
         "group" => "👥",
         "messaging" => "📨",
         "oauth" => "🔗",

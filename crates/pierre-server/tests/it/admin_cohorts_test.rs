@@ -582,6 +582,7 @@ async fn a_backfill_dry_run_counts_the_segment_then_the_run_writes_it_once() -> 
     assert_eq!(body["data"]["already_members"], 1, "{body}");
     assert_eq!(body["data"]["would_grant"], 1, "{body}");
     assert_eq!(body["data"]["granted"], Value::Null, "{body}");
+    assert_eq!(body["data"]["pending"], 0, "Active accounts only: {body}");
     assert!(
         alpha_row(&resources, fresh).await?.is_none(),
         "a dry run writes nothing"
@@ -698,6 +699,307 @@ async fn a_backfill_without_created_before_takes_every_recently_active_account()
     assert!(
         alpha_row(&resources, pending).await?.is_none(),
         "an account never let in is not an alpha tester"
+    );
+    Ok(())
+}
+
+/// The accounts a pending-included backfill reads: the segment is active
+/// since 2026-09-01 and created before 2026-11-15, so `active` and `pending`
+/// are in it; `late` (a Pending account created after the day), `stale` (a
+/// Pending account last seen before the day) and `suspended` are not.
+struct PendingSegment {
+    active: Uuid,
+    pending: Uuid,
+    late: Uuid,
+    stale: Uuid,
+    suspended: Uuid,
+}
+
+/// Seed the accounts of [`PendingSegment`], each address prefixed by `tag`.
+async fn pending_segment(resources: &Arc<ServerContext>, tag: &str) -> Result<PendingSegment> {
+    let seen = "2026-10-01T12:00:00Z";
+    let old = "2026-03-01T12:00:00Z";
+    Ok(PendingSegment {
+        active: aged_account(
+            resources,
+            &format!("{tag}-active@example.com"),
+            old,
+            seen,
+            UserStatus::Active,
+        )
+        .await?,
+        pending: aged_account(
+            resources,
+            &format!("{tag}-pending@example.com"),
+            old,
+            seen,
+            UserStatus::Pending,
+        )
+        .await?,
+        late: aged_account(
+            resources,
+            &format!("{tag}-late@example.com"),
+            "2026-11-20T12:00:00Z",
+            "2026-11-21T12:00:00Z",
+            UserStatus::Pending,
+        )
+        .await?,
+        stale: aged_account(
+            resources,
+            &format!("{tag}-stale@example.com"),
+            old,
+            "2026-08-01T12:00:00Z",
+            UserStatus::Pending,
+        )
+        .await?,
+        suspended: aged_account(
+            resources,
+            &format!("{tag}-suspended@example.com"),
+            old,
+            seen,
+            UserStatus::Suspended,
+        )
+        .await?,
+    })
+}
+
+#[tokio::test]
+#[serial]
+async fn a_backfill_with_pending_included_grants_pending_accounts_and_never_suspended_ones(
+) -> Result<()> {
+    let resources = create_test_server_resources().await?;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let admin_id = admin_account(&resources, "cohort-backfill-pending@example.com").await?;
+    let auth = cli_token(&resources, admin_id).await?;
+    let accounts = pending_segment(&resources, "bfp").await?;
+
+    let segment = json!({
+        "until": "2027-01-31",
+        "active_since": "2026-09-01",
+        "created_before": "2026-11-15",
+        "include_pending": true,
+        "dry_run": true,
+    });
+    let (status, body) = backfill_alpha(&app, &auth, segment.clone()).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["data"]["eligible"], 2,
+        "the active and the pending account; not late, stale or suspended: {body}"
+    );
+    assert_eq!(body["data"]["pending"], 1, "{body}");
+    assert_eq!(body["data"]["include_pending"], true, "{body}");
+    assert_eq!(body["data"]["would_grant"], 2, "{body}");
+    assert_eq!(body["data"]["granted"], Value::Null, "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("pending included")),
+        "the sentence says pending accounts were included: {body}"
+    );
+    assert!(
+        alpha_row(&resources, accounts.pending).await?.is_none(),
+        "a dry run writes nothing"
+    );
+
+    let mut run = segment;
+    run["dry_run"] = json!(false);
+    let (status, body) = backfill_alpha(&app, &auth, run.clone()).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"]["granted"], 2, "{body}");
+    assert_eq!(body["data"]["pending"], 1, "{body}");
+    assert_eq!(body["data"]["include_pending"], true, "{body}");
+    for (who, id) in [("active", accounts.active), ("pending", accounts.pending)] {
+        let row = alpha_row(&resources, id)
+            .await?
+            .unwrap_or_else(|| panic!("the {who} account is backfilled"));
+        assert_eq!(row.until_at, Some(end_of(2027, 1, 31)), "{who}");
+        assert_eq!(
+            row.note.as_deref(),
+            Some("backfill: active since 2026-09-01, created before 2026-11-15, pending included"),
+            "{who}"
+        );
+    }
+    for (who, id) in [
+        ("late", accounts.late),
+        ("stale", accounts.stale),
+        ("suspended", accounts.suspended),
+    ] {
+        assert!(
+            alpha_row(&resources, id).await?.is_none(),
+            "the {who} account is outside the segment"
+        );
+    }
+
+    let (status, body) = backfill_alpha(&app, &auth, run).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["data"]["granted"], 0,
+        "a re-run writes nothing: {body}"
+    );
+    assert_eq!(body["data"]["already_members"], 2, "{body}");
+    assert_eq!(body["data"]["pending"], 1, "{body}");
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
+async fn a_backfill_without_include_pending_leaves_pending_accounts_out() -> Result<()> {
+    let resources = create_test_server_resources().await?;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let admin_id = admin_account(&resources, "cohort-backfill-no-pending@example.com").await?;
+    let auth = cli_token(&resources, admin_id).await?;
+    let accounts = pending_segment(&resources, "bfn").await?;
+
+    // An older pierre-cli sends no include_pending; a newer one sends false.
+    for body in [
+        json!({
+            "until": "2027-01-31",
+            "active_since": "2026-09-01",
+            "created_before": "2026-11-15",
+            "dry_run": true,
+        }),
+        json!({
+            "until": "2027-01-31",
+            "active_since": "2026-09-01",
+            "created_before": "2026-11-15",
+            "include_pending": false,
+            "dry_run": true,
+        }),
+    ] {
+        let (status, answer) = backfill_alpha(&app, &auth, body).await;
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(
+            answer["data"]["eligible"], 1,
+            "the active account only: {answer}"
+        );
+        assert_eq!(answer["data"]["pending"], 0, "{answer}");
+        assert_eq!(answer["data"]["include_pending"], false, "{answer}");
+    }
+
+    let (status, body) = backfill_alpha(
+        &app,
+        &auth,
+        json!({
+            "until": "2027-01-31",
+            "active_since": "2026-09-01",
+            "created_before": "2026-11-15",
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"]["granted"], 1, "{body}");
+    let row = alpha_row(&resources, accounts.active)
+        .await?
+        .expect("the active account is backfilled");
+    assert_eq!(
+        row.note.as_deref(),
+        Some("backfill: active since 2026-09-01, created before 2026-11-15"),
+        "a backfill of Active accounts says nothing of pending ones"
+    );
+    assert!(
+        alpha_row(&resources, accounts.pending).await?.is_none(),
+        "without include_pending a Pending account stays out"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
+async fn include_pending_without_created_before_is_refused_and_writes_nothing() -> Result<()> {
+    let resources = create_test_server_resources().await?;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let admin_id = admin_account(&resources, "cohort-backfill-pending-open@example.com").await?;
+    let auth = cli_token(&resources, admin_id).await?;
+    let accounts = pending_segment(&resources, "bfo").await?;
+
+    for dry_run in [true, false] {
+        let (status, body) = backfill_alpha(
+            &app,
+            &auth,
+            json!({
+                "until": "2027-01-31",
+                "active_since": "2026-09-01",
+                "include_pending": true,
+                "dry_run": dry_run,
+            }),
+        )
+        .await;
+        assert_eq!(
+            status, 400,
+            "a Pending account signing up after billing opens must meet the plan step: {body}"
+        );
+        assert!(
+            body.to_string().contains("created-before"),
+            "the refusal names what is missing: {body}"
+        );
+    }
+    for id in [
+        accounts.active,
+        accounts.pending,
+        accounts.late,
+        accounts.stale,
+        accounts.suspended,
+        admin_id,
+    ] {
+        assert!(
+            resources
+                .common
+                .repos
+                .user_cohorts
+                .list_for_user(id)
+                .await?
+                .is_empty(),
+            "a refused backfill writes no membership"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
+async fn the_backfill_audit_row_records_include_pending() -> Result<()> {
+    let resources = create_test_server_resources().await?;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let admin_id = admin_account(&resources, "cohort-backfill-pending-audit@example.com").await?;
+    let auth = cli_token(&resources, admin_id).await?;
+    pending_segment(&resources, "bfa").await?;
+
+    let (status, body) = backfill_alpha(
+        &app,
+        &auth,
+        json!({
+            "until": "2027-01-31",
+            "active_since": "2026-09-01",
+            "created_before": "2026-11-15",
+            "include_pending": true,
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+
+    let rows = resources
+        .common
+        .repos
+        .admin_audit
+        .list(
+            &AuditEventFilter {
+                action_prefix: Some("user.cohort.backfill".to_owned()),
+                ..AuditEventFilter::default()
+            },
+            50,
+        )
+        .await?;
+    let row = rows
+        .iter()
+        .find(|row| row.action == "user.cohort.backfill")
+        .expect("the real run is on the trail");
+    assert_eq!(row.metadata["target"]["include_pending"], true, "{row:?}");
+    assert_eq!(row.metadata["target"]["pending"], 1, "{row:?}");
+    assert_eq!(row.metadata["target"]["granted"], 2, "{row:?}");
+    assert!(
+        row.summary.contains("pending included"),
+        "the sentence says pending accounts were included: {}",
+        row.summary
     );
     Ok(())
 }

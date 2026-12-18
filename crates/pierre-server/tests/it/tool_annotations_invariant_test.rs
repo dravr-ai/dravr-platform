@@ -12,6 +12,7 @@
 use dravr_tronc::mcp::tool::ToolCapabilities;
 use pierre_mcp_server::tools::registry_builtin::register_builtin_tools;
 use pierre_tool_runtime::registry::ToolRegistry;
+use pierre_tool_runtime::SecurityLabels;
 
 use crate::common;
 
@@ -94,6 +95,39 @@ fn read_only_hint_agrees_with_the_write_capability() {
     assert!(
         disagree.is_empty(),
         "readOnlyHint must be the negation of WRITES_DATA: {disagree:?}"
+    );
+}
+
+#[test]
+fn every_irreversible_tool_declares_a_write() {
+    // The connector record names a call a write as the Guardian counts one:
+    // it writes data or its effect cannot be undone. Clients read only
+    // readOnlyHint, the negation of WRITES_DATA (pinned above), so it says
+    // the same only while every irreversible tool also declares a write.
+    let registry = builtin_registry();
+    let mut irreversible = Vec::new();
+    let mut undeclared = Vec::new();
+    for (name, _, capabilities, _) in registry.all_tool_metadata() {
+        if !registry
+            .security_class(&name)
+            .is_some_and(SecurityLabels::is_irreversible)
+        {
+            continue;
+        }
+        if !capabilities.contains(ToolCapabilities::WRITES_DATA) {
+            undeclared.push(name.clone());
+        }
+        irreversible.push(name);
+    }
+    undeclared.sort();
+    assert!(
+        !irreversible.is_empty(),
+        "no irreversible tool is registered, so this check proves nothing"
+    );
+    assert!(
+        undeclared.is_empty(),
+        "irreversible tools must also declare WRITES_DATA, or readOnlyHint calls them reads: \
+         {undeclared:?}"
     );
 }
 

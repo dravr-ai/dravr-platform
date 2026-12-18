@@ -7,6 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use dravr_contremaitre::schemas::NOTIFY_EVENTS_YAML;
 use dravr_tronc::dates::Timestamp;
 use dravr_tronc::notify::{AnalyticsProvider, NotifyEnricher};
 use pierre_core::models::{UserCohort, UserCohortGrant};
@@ -124,6 +125,8 @@ fn enricher_emoji_by_category_with_fallback() {
         ("provider.fetch_started", "📥"),
         ("embacle.call_completed", "🤖"),
         ("billing.checkout_completed", "💳"),
+        ("extra_replies.cap_reached", "💳"),
+        ("plan_step.chosen", "💳"),
         ("coach.first_post", "🏃"),
         ("coach_access.requested", "🔐"),
         ("coach_access.granted", "🔐"),
@@ -474,4 +477,111 @@ fn a_product_event_with_a_cohort_is_still_gated_by_consent() {
     let provider = PierreAnalyticsProvider;
     let f = fields(&[("user_id", user.as_str()), ("tenant_id", "tenant-abc")]);
     assert!(provider.capture_for("user.login", &f).is_none());
+}
+
+#[test]
+fn an_events_own_tier_reaches_posthog_as_plan_tier() {
+    let provider = PierreAnalyticsProvider;
+    let f = fields(&[
+        ("tenant_id", "tenant-abc"),
+        ("limit_type", "monthly_replies"),
+        ("tier", "athlete_plus"),
+    ]);
+    let capture = provider
+        .capture_for("quota.limit_reached", &f)
+        .expect("operational event captures");
+    assert_eq!(
+        capture.properties["plan_tier"], "athlete_plus",
+        "bug: the plan an event names is lost under the consent tier: {}",
+        capture.properties
+    );
+    assert_eq!(
+        capture.properties["tier"], "operational",
+        "bug: the consent tier no longer reaches PostHog under `tier`"
+    );
+
+    // A call site that names `plan_tier` itself wins over its `tier`.
+    let both = fields(&[
+        ("tenant_id", "tenant-abc"),
+        ("tier", "starter"),
+        ("plan_tier", "professional"),
+    ]);
+    let capture = provider
+        .capture_for("quota.limit_reached", &both)
+        .expect("operational event captures");
+    assert_eq!(
+        capture.properties["plan_tier"], "professional",
+        "bug: an event's own `tier` overwrote the `plan_tier` it named: {}",
+        capture.properties
+    );
+
+    // An event with no `tier` of its own names no plan.
+    let none = fields(&[("tenant_id", "tenant-abc"), ("model", "m")]);
+    let capture = provider
+        .capture_for("embacle.call_completed", &none)
+        .expect("operational event captures");
+    assert!(
+        capture.properties.get("plan_tier").is_none(),
+        "bug: a plan was made up for an event that names none: {}",
+        capture.properties
+    );
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct CataloguedEvent {
+    name: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct Catalogue {
+    events: Vec<CataloguedEvent>,
+}
+
+/// Billing and allowance events reach `PostHog` for every account, with no
+/// consent asked (decision of 2026-12-06, carnet#1062).
+#[test]
+fn every_billing_event_is_operational() {
+    const PREFIXES: [&str; 5] = [
+        "checkout.",
+        "extra_replies.",
+        "plan_step.",
+        "quota.",
+        "reply_pool.",
+    ];
+    const NAMED: [&str; 2] = ["tier_changed", "user.approved"];
+    let catalogue: Catalogue =
+        serde_saphyr::from_str(NOTIFY_EVENTS_YAML).expect("the notify catalogue parses");
+    for prefix in PREFIXES {
+        let billing: Vec<&str> = catalogue
+            .events
+            .iter()
+            .map(|event| event.name.as_str())
+            .filter(|name| name.starts_with(prefix))
+            .collect();
+        assert!(
+            !billing.is_empty(),
+            "bug: the catalogue holds no `{prefix}*` event"
+        );
+        for name in billing {
+            assert_eq!(
+                event_tier(name),
+                Some(EventTier::Operational),
+                "bug: the billing event {name} is consent-gated"
+            );
+        }
+    }
+    for name in NAMED {
+        assert_eq!(
+            event_tier(name),
+            Some(EventTier::Operational),
+            "bug: the billing event {name} is consent-gated or not catalogued"
+        );
+    }
+    let opened = fields(&[("tenant_id", "tenant-abc"), ("carrier", "extras")]);
+    assert!(
+        PierreAnalyticsProvider
+            .capture_for("extra_replies.opened", &opened)
+            .is_some(),
+        "bug: an extra replies event never reaches PostHog"
+    );
 }

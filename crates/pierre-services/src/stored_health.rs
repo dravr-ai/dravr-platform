@@ -122,7 +122,7 @@ pub(crate) async fn governed_by_sources<T: StoredHealthRecord>(
     } else {
         ai_scope::filter_stored_health(terms, records, sources)
     };
-    ai_scope::note_rows(records.len());
+    ai_scope::note_served_rows(&records, StoredHealthRecord::dated);
     let garmin = garmin_rows_attribution(&records, sources);
     let attribution =
         attribution_of(repos, user_id, tenant, garmin, serves_intervals(&records)).await?;

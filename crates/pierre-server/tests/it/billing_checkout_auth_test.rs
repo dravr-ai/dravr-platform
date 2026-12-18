@@ -16,6 +16,7 @@
 
 use crate::common;
 use crate::helpers;
+use crate::legal_gate;
 
 use std::sync::Arc;
 
@@ -28,9 +29,11 @@ use pierre_config::cohorts::{
 };
 use pierre_core::billing::dummy::DUMMY_PROVIDER_NAME;
 use pierre_core::models::{
-    Subscription, SubscriptionStatus, Tenant, TenantId, User, UserCohort, UserCohortGrant, UserTier,
+    Subscription, SubscriptionStatus, Tenant, TenantId, User, UserCohort, UserCohortGrant,
+    UserStatus, UserTier,
 };
 use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_test_support::account::delete_account;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -40,6 +43,8 @@ use common::{
 };
 use helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use helpers::billing_switch::{configure_billing, set_billing_open};
+use helpers::impersonation::{assert_refusal_audited, assert_support_refused, impersonation_of};
+use helpers::notify_capture::{capture_notify, only};
 
 /// One user who owns one tenant, the billing router over the shared resources,
 /// and a bearer token whose `active_tenant_id` claim names that tenant.
@@ -198,6 +203,25 @@ impl Fixture {
             .await
             .unwrap()
             .expect("the cancel is applied");
+    }
+
+    /// The fixture user's own `GET /api/billing/subscription`.
+    async fn read_subscription(&self) -> AxumTestResponse {
+        AxumTestRequest::get("/api/billing/subscription")
+            .header("Authorization", &self.bearer)
+            .send(self.router())
+            .await
+    }
+
+    /// Move the fixture user to `status`: its session stays the same.
+    async fn park(&self, status: UserStatus) {
+        self.resources
+            .common
+            .repos
+            .users
+            .update_status(self.user_id, status, None)
+            .await
+            .unwrap();
     }
 
     /// Put the fixture user in `cohort`, ending at `until_at`.
@@ -810,5 +834,235 @@ async fn a_return_url_off_the_web_app_is_refused() {
         resp.status_code(),
         StatusCode::BAD_REQUEST,
         "bug: a portal returning to {off_app} was not refused"
+    );
+}
+
+/// A pending account pays before it is let in (carnet#1062): it checks out
+/// on its own tenant, and the event says it was pending.
+#[tokio::test]
+async fn a_pending_account_checks_out_on_its_own_tenant() {
+    let fx = Fixture::new().await;
+    fx.park(UserStatus::Pending).await;
+
+    let (events, guard) = capture_notify();
+    let resp = fx.checkout_as(&fx.bearer).await;
+    drop(guard);
+    assert_eq!(
+        resp.status_code(),
+        StatusCode::OK,
+        "bug: a pending account cannot pay: {}",
+        resp.body_text()
+    );
+    let body: Value = resp.json();
+    let url = body["checkout_url"].as_str().expect("checkout_url");
+    assert!(
+        url.contains(&format!("user={}", fx.user_id))
+            && url.contains(&format!("tenant={}", fx.tenant_id)),
+        "bug: a pending account checked out on another account or tenant: {url}"
+    );
+
+    let started = only(&events, "checkout.started");
+    assert_eq!(
+        started.field("interval"),
+        "month",
+        "bug: checkout.started does not name the billing interval"
+    );
+    assert_eq!(
+        started.field("currency"),
+        "usd",
+        "bug: checkout.started does not name the currency"
+    );
+    assert_eq!(
+        started.field("founding"),
+        "false",
+        "bug: checkout.started names a founding offer the account does not carry"
+    );
+    assert_eq!(
+        started.field("account_status"),
+        "pending",
+        "bug: checkout.started hides that the buyer awaits approval"
+    );
+}
+
+#[tokio::test]
+async fn a_pending_alpha_tester_checks_out_with_the_founding_offer() {
+    let fx = Fixture::new().await;
+    fx.park(UserStatus::Pending).await;
+    fx.join_alpha_during_the_launch().await;
+
+    let (events, guard) = capture_notify();
+    let url = fx.checkout_url("athlete_plus").await;
+    drop(guard);
+    assert!(
+        url.contains("promotion=founding_athlete"),
+        "bug: a pending alpha tester lost the founding offer: {url}"
+    );
+    let started = only(&events, "checkout.started");
+    assert_eq!(
+        started.field("founding"),
+        "true",
+        "bug: checkout.started does not say the founding offer applied"
+    );
+    assert_eq!(
+        started.field("account_status"),
+        "pending",
+        "bug: checkout.started hides that the alpha tester awaits approval"
+    );
+}
+
+#[tokio::test]
+async fn an_active_buyer_is_named_active() {
+    let fx = Fixture::new().await;
+    let (events, guard) = capture_notify();
+    let resp = fx.checkout_as(&fx.bearer).await;
+    drop(guard);
+    assert_eq!(
+        resp.status_code(),
+        StatusCode::OK,
+        "bug: an active account cannot check out"
+    );
+    assert_eq!(
+        only(&events, "checkout.started").field("account_status"),
+        "active",
+        "bug: checkout.started does not name an active buyer as active"
+    );
+}
+
+#[tokio::test]
+async fn a_pending_account_meets_the_switch_its_own_row_opens() {
+    let fx = Fixture::with_billing_unset().await;
+    fx.park(UserStatus::Pending).await;
+    assert_billing_closed(
+        fx.checkout_as(&fx.bearer).await,
+        "for a pending account nobody opened billing for",
+    );
+    let user = fx.user_id.to_string();
+    set_billing_open(&fx.resources, ConfigScope::User(&user), true).await;
+    assert_eq!(
+        fx.checkout_as(&fx.bearer).await.status_code(),
+        StatusCode::OK,
+        "bug: billing opened for one pending account does not let it pay"
+    );
+}
+
+#[tokio::test]
+async fn a_support_session_on_a_pending_account_opens_no_checkout() {
+    let fx = Fixture::new().await;
+    fx.park(UserStatus::Pending).await;
+    let support = impersonation_of(&fx.resources, &fx.bearer).await;
+    let resp = fx.checkout_as(&support).await;
+    assert_support_refused(resp.status(), &resp.body_text(), "start a billing checkout");
+    assert_refusal_audited(&fx.resources, fx.user_id, "start a billing checkout").await;
+}
+
+#[tokio::test]
+async fn a_suspended_account_cannot_check_out() {
+    let fx = Fixture::new().await;
+    fx.park(UserStatus::Suspended).await;
+    let resp = fx.checkout_as(&fx.bearer).await;
+    assert_eq!(
+        resp.status_code(),
+        StatusCode::FORBIDDEN,
+        "bug: a suspended account reached a checkout"
+    );
+    assert_eq!(
+        resp.json::<Value>()["code"],
+        "AccountSuspended",
+        "bug: a suspended account is refused for another reason than its suspension"
+    );
+}
+
+#[tokio::test]
+async fn a_pending_account_owing_the_terms_cannot_check_out() {
+    let fx = Fixture::new().await;
+    let owing = legal_gate::owing_athlete(&fx.resources, "checkout").await;
+    fx.resources
+        .common
+        .repos
+        .users
+        .update_status(owing.user.id, UserStatus::Pending, None)
+        .await
+        .unwrap();
+    let bearer = format!(
+        "Bearer {}",
+        generate_test_token(&fx.resources, &owing.user).await
+    );
+    let resp = fx.checkout_as(&bearer).await;
+    assert_eq!(
+        resp.status_code(),
+        StatusCode::FORBIDDEN,
+        "bug: a pending account owing the terms reached a checkout"
+    );
+    assert_eq!(
+        resp.json::<Value>()["code"],
+        "LegalAcceptanceRequired",
+        "bug: a pending account pays past the terms it owes"
+    );
+}
+
+/// A payment would activate the account past the hold a deleted account's
+/// address keeps; the person clears the tombstone first.
+#[tokio::test]
+async fn a_pending_account_whose_address_is_held_cannot_check_out() {
+    let fx = Fixture::new().await;
+    let email = format!("held-{}@example.com", Uuid::new_v4());
+    let database = &fx.resources.agent.database;
+    let (gone, _) = create_test_user_with_email(database, &email).await.unwrap();
+    delete_account(&fx.resources.common.repos, gone, None)
+        .await
+        .unwrap();
+    let (returning, _) = create_test_user_with_email(database, &email).await.unwrap();
+    let repos = &fx.resources.common.repos;
+    repos
+        .users
+        .update_status(returning, UserStatus::Pending, None)
+        .await
+        .unwrap();
+    // SECURITY: Global lookup — a test fixture reading the account it made
+    let user = repos.users.get_global(returning).await.unwrap().unwrap();
+    let bearer = format!("Bearer {}", generate_test_token(&fx.resources, &user).await);
+
+    let resp = fx.checkout_as(&bearer).await;
+    assert_eq!(
+        resp.status_code(),
+        StatusCode::CONFLICT,
+        "bug: a held address is not refused with a conflict"
+    );
+    assert_eq!(
+        resp.json::<Value>()["details"]["error"],
+        "import_tombstoned",
+        "bug: a held address paid its way past its tombstone"
+    );
+    assert!(
+        repos
+            .subscriptions
+            .get_subscription_by_user(returning)
+            .await
+            .unwrap()
+            .is_none(),
+        "bug: a refused checkout left a subscription row"
+    );
+}
+
+#[tokio::test]
+async fn a_pending_account_reads_the_subscription_it_paid_for() {
+    let fx = Fixture::new().await;
+    fx.park(UserStatus::Pending).await;
+    assert_eq!(
+        fx.read_subscription().await.status_code(),
+        StatusCode::NOT_FOUND,
+        "a pending account with no plan reads none"
+    );
+    let customer_id = fx.seed_subscription().await;
+    let resp = fx.read_subscription().await;
+    assert_eq!(
+        resp.status_code(),
+        StatusCode::OK,
+        "bug: a pending account cannot read the plan it paid for"
+    );
+    assert_eq!(
+        resp.json::<Value>()["provider_customer_id"],
+        customer_id,
+        "bug: a pending account read another account's subscription"
     );
 }

@@ -641,11 +641,12 @@ impl RecordsRead<'_> {
     /// The records of `kind` in `window` this read reaches.
     ///
     /// What it serves is counted toward the grant's row budgets, under a
-    /// consent grant's ceiling ([`ai_scope::note_rows`]): each record and
+    /// consent grant's ceiling ([`ai_scope::note_served_rows`]): each record and
     /// self-report a row, so a one-off question's `total_rows` is levied on
-    /// what it read. A glucose page is counted by the readers it is built
-    /// from (its days by the stored-health read, its readings as raw rows
-    /// by the continuous-series read).
+    /// what it read, and each one's date is noted for how far back the call
+    /// reached. A glucose page is counted by the readers it is built from
+    /// (its days by the stored-health read, its readings as raw rows by the
+    /// continuous-series read).
     ///
     /// # Errors
     ///
@@ -656,7 +657,12 @@ impl RecordsRead<'_> {
         window: RecordWindow,
     ) -> AppResult<HealthRecordsPage> {
         let page = self.page(kind, window).await?;
-        ai_scope::note_rows(page.records.len() + page.self_reports.len());
+        ai_scope::note_served_rows(&page.records, |record| {
+            record.effective_at.map(ai_scope::Dated::Stored)
+        });
+        ai_scope::note_served_rows(&page.self_reports, |report| {
+            Some(ai_scope::Dated::At(report.start))
+        });
         Ok(page)
     }
 

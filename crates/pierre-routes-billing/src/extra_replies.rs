@@ -120,7 +120,10 @@ pub(crate) async fn put_extra_replies<C: BillingCtx + MiddlewareCtx>(
     let before = reply_overage::standing(&inputs, auth.user_id, now).await?;
     if body.enabled && !before.automatic && !before.enabled {
         if let ExtrasStanding::NotSold(why) = before.standing {
-            refuse_unsold(why)?;
+            if let Err(refusal) = refuse_unsold(why) {
+                reply_overage::announce_refused_by_plan(inputs.repos, auth.user_id, why).await;
+                return Err(refusal);
+            }
         }
         require_billing_open(config.as_deref(), auth.user_id).await?;
     }
@@ -133,10 +136,11 @@ pub(crate) async fn put_extra_replies<C: BillingCtx + MiddlewareCtx>(
 }
 
 /// Refuse an opt-in the plan or the account can never be sold, with the
-/// reason in `details.reason`. A plan not paid yet or billing closed are
-/// not refused here: an opt-in during a trial opens once the plan is paid,
-/// and billing's own refusal names itself. Nor is a missing payment method:
-/// the opt-in asks the provider again, once the payer has added one.
+/// reason in `details.reason`; the caller announces it as
+/// `extra_replies.refused` by the plan. A plan not paid yet or billing closed
+/// are not refused here: an opt-in during a trial opens once the plan is
+/// paid, and billing's own refusal names itself. Nor is a missing payment
+/// method: the opt-in asks the provider again, once the payer has added one.
 fn refuse_unsold(why: NotSold) -> AppResult<()> {
     match why {
         NotSold::BillingClosed | NotSold::PlanNotActive | NotSold::NoPaymentMethod => Ok(()),

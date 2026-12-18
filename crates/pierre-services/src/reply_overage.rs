@@ -27,6 +27,7 @@
 //! settings writes take; the reply's write never takes the billing lock.
 
 mod converge;
+mod notice;
 mod reconcile;
 mod send;
 mod webhook;
@@ -56,6 +57,8 @@ use crate::billing_switch;
 use crate::quota_policy;
 
 pub use converge::converge;
+pub(crate) use notice::announce_cap_reached;
+pub use notice::announce_refused_by_plan;
 pub use reconcile::{reconcile, sweep, ExtrasSweep, ReconcileReport};
 pub use send::{send, SendOutcome, DUPLICATE_WINDOW, REPORT_LEASE};
 pub use webhook::{
@@ -623,7 +626,9 @@ pub struct ExtrasChoice {
 /// out with `enabled: false`, which keeps the cap. A coach seat's extra
 /// replies are automatic: only the cap changes, and `enabled: false` is
 /// refused. Opting out always works, whatever the plan's state; opting in is
-/// refused on a plan that sells none and on an alpha or staff grant.
+/// refused on a plan that sells none and on an alpha or staff grant. A
+/// change is announced as `extra_replies.turned_on`, `.turned_off` or
+/// `.cap_changed`; a choice that changes nothing announces nothing.
 ///
 /// The caller refuses an impersonated session, and an opt-in while billing
 /// is closed. Takes the payer's billing lock; the caller must not hold it.
@@ -653,6 +658,7 @@ pub async fn choose(
         .get(user_id)
         .await?
         .unwrap_or_else(|| ExtrasSettings::off(user_id, now));
+    let before = notice::Opted::of(&row);
     let plan_tier = facts.plan.as_ref().map(|plan| plan.plan_tier.clone());
     match plan_tier.as_ref().map(carrier_of) {
         Some(ExtrasCarrier::Seat) => {
@@ -703,6 +709,13 @@ pub async fn choose(
         enabled = row.enabled,
         monthly_cap = ?row.monthly_cap_units,
         "a payer changed their extra replies"
+    );
+    notice::announce_choice(
+        user_id,
+        facts.plan.as_ref(),
+        plan_tier.as_ref().map_or(ExtrasCarrier::Extras, carrier_of),
+        before,
+        notice::Opted::of(&row),
     );
     converge::converge_locked(inputs, user_id, now).await?;
     standing(inputs, user_id, now).await

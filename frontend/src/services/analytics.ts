@@ -6,7 +6,6 @@
 
 import type { CaptureResult, PostHog } from 'posthog-js';
 import { analyticsDistinctId, type Sha256Digest } from '@pierre/domain-utils';
-import type { PlanTier } from '@pierre/shared-types';
 
 /**
  * `url` without its query strings, before and after the hash route, and
@@ -172,10 +171,7 @@ export function shutdownAnalytics(): void {
 
 export type AnalyticsEvent =
   | { name: '$pageview'; props: { path: string } }
-  | { name: 'feature_engaged'; props: { feature: string } }
-  | { name: 'checkout_started'; props: { tier: PlanTier } }
-  | { name: 'checkout_completed'; props: { tier: string } }
-  | { name: 'tier_changed'; props: { from: string; to: string } };
+  | { name: 'feature_engaged'; props: { feature: string } };
 
 /**
  * Send a typed event to PostHog. No-op when analytics aren't booted, except a

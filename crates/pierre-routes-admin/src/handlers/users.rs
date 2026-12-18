@@ -19,12 +19,13 @@ use uuid::Uuid;
 
 use pierre_core::admin::models::{AdminPermission as AdminPerm, ValidatedAdminToken};
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{Tenant, TenantId, User, UserStatus, UserTier};
+use pierre_core::models::{TenantId, User, UserStatus, UserTier};
 use pierre_core::pagination::{Cursor, PaginationParams};
 use pierre_middleware::redaction::mask_email;
 use pierre_services::admin_ops::{self, AccountCaller, AdminStandingLost};
 use pierre_services::analytics::cache_user_email;
 use pierre_services::onboarding_reset::kept_for_groups;
+use pierre_services::user_approval::{announce_approval, ApprovedAccount};
 use pierre_services::user_removal::held_providers;
 
 use super::api_keys::json_response;
@@ -428,53 +429,6 @@ pub(super) fn token_tenant(token: &ValidatedAdminToken) -> AppResult<Option<Tena
         .transpose()
 }
 
-/// Announce an approval: raise the admin notify event, then tell the user.
-///
-/// The identity cache is warmed first because the notify enricher only attaches
-/// `user_email` when the record carries `user_id` and that id resolves — an
-/// approved account is not otherwise guaranteed to be cached, and without both
-/// the Slack message loses the subject entirely.
-pub(super) async fn announce_approval(
-    ctx: &AdminApiContext,
-    user_id: &str,
-    user_uuid: Uuid,
-    email: &str,
-    display_name: Option<&str>,
-    approved_by: &str,
-) {
-    cache_user_email(user_id, email);
-    // The tenant sign-up keyed its events on, so user.approved lands on the
-    // same identity instead of the shared `service` one. A failed lookup only
-    // costs the attribution.
-    let tenant_id = ctx
-        .repos
-        .tenants
-        .list_for_user(user_uuid)
-        .await
-        .ok()
-        .and_then(|tenants| Tenant::attribution_tenant(&tenants, user_uuid));
-    info!(
-        target: "notify",
-        event = "user.approved",
-        user_id = %user_id,
-        tenant_id = tenant_id.map(display),
-        approved_by = %approved_by,
-        "user account approved"
-    );
-
-    // Notify the user: approval email + a message on each linked channel.
-    if let Some(notifier) = ctx.approval_notifier.as_ref() {
-        notifier
-            .notify_user_approved(user_uuid, email, display_name)
-            .await;
-    } else {
-        warn!(
-            recipient = %mask_email(email),
-            "No approval notifier wired — account-approved email not sent"
-        );
-    }
-}
-
 /// Handle user approval workflow.
 ///
 /// The account is read as every write reads it (`account_in_reach`): one
@@ -530,11 +484,13 @@ pub(crate) async fn handle_approve_user(
     info!("User {} approved successfully. Reason: {}", user_id, reason);
 
     announce_approval(
-        ctx,
-        &user_id,
-        user_uuid,
-        &updated_user.email,
-        updated_user.display_name.as_deref(),
+        &ctx.repos,
+        ctx.approval_notifier.as_deref(),
+        &ApprovedAccount {
+            id: user_uuid,
+            email: &updated_user.email,
+            display_name: updated_user.display_name.as_deref(),
+        },
         caller.name(),
     )
     .await;

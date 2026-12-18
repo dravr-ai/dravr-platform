@@ -23,6 +23,7 @@ use uuid::Uuid;
 use crate::billing_webhook_dispatch_test::{
     seed_starter_user_and_tenant, upsert_payload, TEST_PROVIDER,
 };
+use crate::helpers::notify_capture::{capture_notify, named, only, NotifyEvent};
 
 /// The extras subscription the payer's row names.
 const EXTRAS_ID: &str = "sub_extras_live";
@@ -348,5 +349,110 @@ async fn an_end_dated_before_the_rows_last_event_still_ends_it() {
         (after.state, after.enabled),
         (ExtrasState::Off, false),
         "bug: a row keeps selling on a subscription the provider ended"
+    );
+}
+
+/// Assert `event` names `payer` on their Plus plan's tenant.
+fn names_the_plus_payer(event: &NotifyEvent, payer: &Payer) {
+    assert_eq!(
+        (
+            event.field("user_id"),
+            event.field("tenant_id"),
+            event.field("plan_tier"),
+            event.field("carrier"),
+        ),
+        (
+            payer.user_id.to_string().as_str(),
+            payer.tenant_id.to_string().as_str(),
+            "athlete_plus",
+            "extras",
+        ),
+        "bug: {} does not name the payer on their plan's tenant",
+        event.event
+    );
+}
+
+#[tokio::test]
+async fn an_adopted_open_announces_opened_once() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let payer = plus_payer(&db).await;
+    let mut row = settings(repos, &payer).await;
+    row.state = ExtrasState::Opening;
+    row.provider_subscription_id = None;
+    row.subscription_status = None;
+    row.decision_id = Some("decision-lost".to_owned());
+    repos.reply_overage_settings.save(&row).await.unwrap();
+    let (events, _guard) = capture_notify();
+
+    for _ in 0..2 {
+        assert_eq!(
+            dispatch(repos, &payer.extras("sub_extras_found", "active")).await,
+            EventOutcome::Applied,
+            "test setup: the found subscription's event is applied"
+        );
+    }
+    let opened = only(&events, "extra_replies.opened");
+    names_the_plus_payer(&opened, &payer);
+    assert_eq!(
+        opened.field("adopted"),
+        "true",
+        "bug: an adoption reads as our own open"
+    );
+}
+
+#[tokio::test]
+async fn a_provider_end_announces_closed_by_the_provider() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let payer = plus_payer(&db).await;
+    let (events, _guard) = capture_notify();
+
+    for _ in 0..2 {
+        dispatch(repos, &payer.extras(EXTRAS_ID, "canceled")).await;
+    }
+    let closed = only(&events, "extra_replies.closed");
+    names_the_plus_payer(&closed, &payer);
+    assert_eq!(
+        (closed.field("ended_by"), closed.field("dropped")),
+        ("provider", "0"),
+        "bug: an end the provider made does not read as the provider's"
+    );
+}
+
+#[tokio::test]
+async fn a_closed_here_end_announces_closed_by_dravr_and_the_replay_nothing() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let payer = plus_payer(&db).await;
+    let asked = Timestamp::now() - Elapsed::seconds(10);
+    let mut row = settings(repos, &payer).await;
+    row.state = ExtrasState::Closing;
+    row.closing_since = Some(asked - Elapsed::minutes(6));
+    row.close_requested_at = Some(asked);
+    repos.reply_overage_settings.save(&row).await.unwrap();
+    let (events, _guard) = capture_notify();
+
+    for _ in 0..2 {
+        assert_eq!(
+            dispatch(repos, &payer.extras(EXTRAS_ID, "canceled")).await,
+            EventOutcome::Applied,
+            "test setup: the end of our own close is applied"
+        );
+    }
+    let closed = only(&events, "extra_replies.closed");
+    names_the_plus_payer(&closed, &payer);
+    assert_eq!(
+        (closed.field("ended_by"), closed.field("dropped")),
+        ("dravr", "0"),
+        "bug: the end of our own close does not read as ours"
+    );
+    assert!(
+        settings(repos, &payer).await.enabled,
+        "test setup: our own close keeps the opt-in"
+    );
+    assert!(
+        named(&events, "extra_replies.opened").is_empty(),
+        "bug: a close announced an open"
     );
 }

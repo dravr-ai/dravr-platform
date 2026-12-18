@@ -187,6 +187,21 @@ macro_rules! agent_consent_prompt_step {
 /// one of them.
 pub const STEP_AGENT_CONSENT_PROMPT: &str = agent_consent_prompt_step!();
 
+/// The literal of [`STEP_PLAN`], for the statements that name it.
+macro_rules! plan_step {
+    () => {
+        "plan"
+    };
+}
+
+/// The step recording the plan an account chose at sign-up without paying
+/// (carnet#1062): `complete` once it chose the free plan, `not_applicable`
+/// when an invitation settled it.
+///
+/// Written by the server only, never by the onboarding `PUT` route: a paid
+/// plan is recorded by its subscription, not here.
+pub const STEP_PLAN: &str = plan_step!();
+
 /// The onboarding half of a reset, as `(label, statement)` pairs.
 ///
 /// Each binds the
@@ -195,7 +210,8 @@ pub const STEP_AGENT_CONSENT_PROMPT: &str = agent_consent_prompt_step!();
 ///
 /// - `user_onboarding`: every step record, so each wizard step is pending,
 ///   except [`STEP_AGENT_CONSENT_PROMPT`]: the athlete answered a one-time
-///   consent question there, and a reset does not ask it again.
+///   consent question there, and a reset does not ask it again; and except
+///   [`STEP_PLAN`]: a reset is not a new choice of plan.
 /// - `user_facts`: what onboarding wrote — the about-you and pillar answers
 ///   (`source = 'onboarding'`), anything placed under a pillar, the North Star,
 ///   and the PAR-Q medical flags — so pillar coverage reads zero again.
@@ -212,9 +228,11 @@ pub const ONBOARDING_RESET_STATEMENTS: &[(&str, &str)] = &[
     (
         "user_onboarding",
         concat!(
-            "DELETE FROM user_onboarding WHERE CAST(user_id AS TEXT) = $1 AND step_id <> '",
+            "DELETE FROM user_onboarding WHERE CAST(user_id AS TEXT) = $1 AND step_id NOT IN ('",
             agent_consent_prompt_step!(),
-            "'"
+            "', '",
+            plan_step!(),
+            "')"
         ),
     ),
     (

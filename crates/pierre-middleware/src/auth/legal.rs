@@ -6,8 +6,8 @@
 
 use pierre_auth::auth::Claims;
 use pierre_auth::user_status::{admit_account, Credential};
-use pierre_core::errors::{AppResult, ErrorCode};
-use pierre_core::models::User;
+use pierre_core::errors::{AppError, AppResult, ErrorCode};
+use pierre_core::models::{User, UserStatus};
 use tracing::warn;
 use uuid::Uuid;
 
@@ -42,7 +42,9 @@ pub(super) fn credential_of(claims: &Claims, policy: GrantPolicy<'_>) -> Credent
     match policy {
         _ if session && claims.impersonation_session_id.is_some() => Credential::ExemptSession,
         GrantPolicy::DirectOwingTerms if session => Credential::ExemptSession,
-        GrantPolicy::DirectOnly | GrantPolicy::DirectOwingTerms => Credential::Session,
+        GrantPolicy::DirectOnly
+        | GrantPolicy::DirectOwingTerms
+        | GrantPolicy::DirectAwaitingApproval => Credential::Session,
         _ if session => Credential::Session,
         GrantPolicy::ScopesEnforced {
             door: ScopedDoor::Mcp,
@@ -79,6 +81,58 @@ impl McpAuthMiddleware {
             );
         }
         admitted
+    }
+
+    /// The account a JWT presented as `credential` acts for on a route an
+    /// account still awaiting approval must reach
+    /// ([`GrantPolicy::DirectAwaitingApproval`]): its plan, its checkout, its
+    /// subscription.
+    ///
+    /// An active or suspended account meets the usual admission gate
+    /// ([`Self::admit_owner`]), so a suspended one is refused as everywhere.
+    /// A pending one is admitted by the legal gate in force for its session
+    /// ([`pierre_auth::user_status::LegalGate::admit_session_whatever_status`]),
+    /// or as an admin's support session, which the gate never asks to accept
+    /// for the athlete and which the routes refuse every write.
+    ///
+    /// # Errors
+    /// `NotFound` for a deleted account, `AccountSuspended` for a suspended
+    /// one, the legal refusal for an account owing the acceptance, a
+    /// database error when it cannot be read.
+    pub(super) async fn standing_account_any_approval(
+        &self,
+        user_id: Uuid,
+        credential: Credential,
+    ) -> AppResult<User> {
+        // SECURITY: Global lookup — JWT validation, no tenant context yet
+        let user = self
+            .repos
+            .users
+            .get_global(user_id)
+            .await?
+            .ok_or_else(|| AppError::not_found(format!("User {user_id}")))?;
+        if user.user_status != UserStatus::Pending {
+            self.admit_owner(&user, credential).await?;
+            return Ok(user);
+        }
+        if credential == Credential::ExemptSession {
+            return Ok(user);
+        }
+        if let Err(e) = self.admit_session_legal(&user).await {
+            // Still using Dravr while sent to accept, as admit_owner counts it.
+            if e.code == ErrorCode::LegalAcceptanceRequired {
+                self.note_activity(&user).await;
+            }
+            warn!(
+                user_id = %user.id,
+                status = ?user.user_status,
+                credential = ?credential,
+                error = %e,
+                "Access denied to a pending account by the legal gate"
+            );
+            return Err(e);
+        }
+        Ok(user)
     }
 
     /// Admit the account an A2A client acts for: the user who registered it,
@@ -127,5 +181,50 @@ impl McpAuthMiddleware {
         self.legal_gate
             .admit_session_whatever_status(user, &self.legal_accept_url)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pierre_core::constants::service_names::{MCP, PIERRE_MCP_SERVER};
+    use pierre_core::permissions::scopes::OAuthScope;
+
+    use super::*;
+
+    /// A first-party session's claims (no client), an impersonation when
+    /// `support` is set.
+    fn session(support: bool) -> Claims {
+        Claims {
+            sub: Uuid::new_v4().to_string(),
+            email: "athlete@example.com".to_owned(),
+            iat: 0,
+            exp: 0,
+            iss: PIERRE_MCP_SERVER.to_owned(),
+            jti: "jti-1".to_owned(),
+            aud: MCP.to_owned(),
+            active_tenant_id: None,
+            impersonator_id: support.then(|| Uuid::new_v4().to_string()),
+            impersonation_session_id: support.then(|| "support-1".to_owned()),
+            scope: OAuthScope::render_granted(&OAuthScope::self_grant()),
+            client_id: None,
+            grant_id: None,
+            client_grant_id: None,
+            session_family: None,
+            cnf: None,
+        }
+    }
+
+    #[test]
+    fn a_session_awaiting_approval_is_gated_and_a_support_session_is_exempt() {
+        assert_eq!(
+            credential_of(&session(false), GrantPolicy::DirectAwaitingApproval),
+            Credential::Session,
+            "bug: an account's own session skips the legal gate on the plan routes"
+        );
+        assert_eq!(
+            credential_of(&session(true), GrantPolicy::DirectAwaitingApproval),
+            Credential::ExemptSession,
+            "bug: an admin's support session is asked to accept for the athlete"
+        );
     }
 }

@@ -416,6 +416,8 @@ async fn redeeming_a_coach_seat_invitation_grants_the_seat_and_records_the_coach
         ("coach_seat", "complete"),
         ("about_you", "not_applicable"),
         ("parq", "not_applicable"),
+        // The inviter decided the plan: no plan step (carnet#1062).
+        ("plan", "not_applicable"),
     ] {
         assert_eq!(
             harness.step_status(coach.id, step).await.as_deref(),

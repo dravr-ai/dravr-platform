@@ -13,11 +13,12 @@ use dravr_tronc::dates::Timestamp;
 use pierre_core::billing::prices::BillingInterval;
 use pierre_core::billing::{CheckoutPromotion, CheckoutRequest, CheckoutResponse};
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{Subscription, UserCohort, UserCohortGrant, UserTier};
-use pierre_middleware::extractors::AuthenticatedUser;
+use pierre_core::models::{Subscription, User, UserCohort, UserCohortGrant, UserStatus, UserTier};
+use pierre_middleware::extractors::AwaitingApprovalUser;
 use pierre_runtime_context::{AdminConfigLookup, BillingCtx, MiddlewareCtx};
 use pierre_services::admin_ops::founding_discount;
 use pierre_services::locale::user_locale;
+use pierre_services::plan_step::refuse_held_address;
 use serde::Deserialize;
 use serde_json::json;
 use tracing::{field, info, instrument, warn, Span};
@@ -57,8 +58,10 @@ pub(crate) struct CheckoutBody {
 /// `POST /api/billing/checkout` — create a hosted-checkout session for the
 /// authenticated user, on the tenant [`entitlement::checkout_tenant`] picks.
 ///
-/// Refused while billing is closed to the account, and while the user has a
-/// plan that can still bill.
+/// A pending account checks out with its own session: it pays before it is
+/// let in (carnet#1062), unless a deleted account's tombstone holds its
+/// address. Refused while billing is closed to the account, and while the
+/// user has a plan that can still bill.
 #[instrument(
     skip(resources, auth, headers, body),
     fields(
@@ -70,7 +73,7 @@ pub(crate) struct CheckoutBody {
 )]
 pub(crate) async fn checkout<C: BillingCtx + MiddlewareCtx>(
     State(resources): State<Arc<C>>,
-    auth: AuthenticatedUser,
+    auth: AwaitingApprovalUser,
     headers: HeaderMap,
     AxumJson(body): AxumJson<CheckoutBody>,
 ) -> AppResult<Json<CheckoutResponse>> {
@@ -93,14 +96,19 @@ pub(crate) async fn checkout<C: BillingCtx + MiddlewareCtx>(
         None => visitor_currency(&book, &headers),
     }
     .to_owned();
+    let repos = BillingCtx::repos(resources.as_ref());
+    // SECURITY: Global lookup — the authenticated caller's own account
+    let user = repos
+        .users
+        .get_global(auth.user_id)
+        .await?
+        .ok_or_else(|| AppError::not_found(format!("User {}", auth.user_id)))?;
+    refuse_held_address(repos, &user).await?;
 
     // Held until the session exists, so a second click is decided from what
     // the first one left.
-    let _guard = BillingCtx::repos(resources.as_ref())
-        .subscriptions
-        .lock_billing(auth.user_id)
-        .await?;
-    let req = purchase(resources.as_ref(), auth.user_id, tier, currency, body).await?;
+    let _guard = repos.subscriptions.lock_billing(auth.user_id).await?;
+    let req = purchase(resources.as_ref(), &user, tier, currency, body).await?;
 
     // Record the requesting user/tenant/tier on the span so the NotifyLayer
     // attributes the checkout.started event without the emit re-passing IDs.
@@ -115,12 +123,27 @@ pub(crate) async fn checkout<C: BillingCtx + MiddlewareCtx>(
         target: "notify",
         event = "checkout.started",
         tier = %req.tier,
+        interval = req.interval.as_str(),
+        currency = %req.currency,
+        founding = req.promotion.is_some(),
+        account_status = account_status(&user),
         "checkout started"
     );
     Ok(Json(resp))
 }
 
-/// What the provider is asked to sell `user_id`: the plan they chose, on
+/// How `checkout.started` names the buyer's standing: `pending` for an
+/// account still awaiting approval, `active` otherwise (a suspended one never
+/// reaches a checkout).
+fn account_status(user: &User) -> &'static str {
+    if user.user_status == UserStatus::Pending {
+        "pending"
+    } else {
+        "active"
+    }
+}
+
+/// What the provider is asked to sell `user`: the plan they chose, on
 /// their own tenant and customer, with the offer their account carries.
 ///
 /// The caller holds the user's billing lock.
@@ -131,11 +154,12 @@ pub(crate) async fn checkout<C: BillingCtx + MiddlewareCtx>(
 /// that can still bill, on their row or at the provider.
 async fn purchase<C: BillingCtx>(
     resources: &C,
-    user_id: Uuid,
+    user: &User,
     tier: UserTier,
     currency: String,
     body: CheckoutBody,
 ) -> AppResult<CheckoutRequest> {
+    let user_id = user.id;
     let repos = resources.repos();
     let tenant_id = entitlement::checkout_tenant(repos, user_id).await?;
     let existing = repos
@@ -155,7 +179,6 @@ async fn purchase<C: BillingCtx>(
     if let Some(customer) = &provider_customer_id {
         refuse_live_plan(resources, user_id, customer).await?;
     }
-    let user = repos.users.get_global(user_id).await?;
     let grants = repos.user_cohorts.list_for_user(user_id).await?;
     let now = Timestamp::now();
 
@@ -180,10 +203,10 @@ async fn purchase<C: BillingCtx>(
         // A customer the provider already knows keeps the email it has there.
         customer_email: match &provider_customer_id {
             Some(_) => None,
-            None => user.as_ref().map(|user| user.email.clone()),
+            None => Some(user.email.clone()),
         },
         provider_customer_id,
-        locale: user_locale(user.as_ref()),
+        locale: user_locale(Some(user)),
     })
 }
 

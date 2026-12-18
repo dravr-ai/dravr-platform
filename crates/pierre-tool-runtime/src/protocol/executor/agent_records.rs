@@ -82,6 +82,10 @@ struct ServedAgentRecord {
     proposed_by: Option<String>,
     /// When the athlete confirmed it.
     confirmed_at: Option<Timestamp>,
+    /// When the record is dated, for how far back the call reached; never
+    /// served.
+    #[serde(skip)]
+    dated: Option<ai_scope::Dated>,
 }
 
 /// The streams a call to a tool declaring `data` (narrowed by the call's
@@ -117,7 +121,7 @@ pub(super) async fn joined(
         Ok(records) if records.is_empty() => response,
         Ok(records) => {
             ai_scope::note_served_from(AGENT_WRITE);
-            ai_scope::note_rows(records.len());
+            ai_scope::note_served_rows(&records, |record| record.dated);
             with_records(response, &records)
         }
         Err(error) => tool_result_to_response(Err(error)),
@@ -156,9 +160,10 @@ async fn served(
         for record in stored {
             let row: Value = serde_json::from_str(&record.fields)
                 .map_err(|e| AppError::internal(format!("agent record {}: {e}", record.id)))?;
+            let dated = record_dated(record.effective_at, &row);
             if ceiling
                 .as_ref()
-                .is_some_and(|ceiling| !in_window(ceiling, record.effective_at, &row))
+                .is_some_and(|ceiling| !in_window(ceiling, dated))
             {
                 continue;
             }
@@ -178,7 +183,7 @@ async fn served(
                 names.insert(record.client_id.clone(), name);
             }
             let proposed_by = names.get(&record.client_id).cloned().flatten();
-            served.push(served_record(record, row, proposed_by));
+            served.push(served_record(record, row, dated, proposed_by));
         }
     }
     if reads_wellness {
@@ -187,18 +192,29 @@ async fn served(
     Ok(served)
 }
 
-/// Whether a record dated `effective_at`, whose row is `row`, falls inside
-/// `ceiling`'s window: a daily row by its athlete's `local_date`, any other by
-/// its moment; a record no date applies to (a profile) is inside every window.
-fn in_window(ceiling: &GrantCeiling, effective_at: Option<Timestamp>, row: &Value) -> bool {
+/// When a record effective at `effective_at`, whose row is `row`, is dated: a
+/// daily row on its athlete's `local_date`, any other at its moment; `None`
+/// for a record no date applies to (a profile).
+fn record_dated(effective_at: Option<Timestamp>, row: &Value) -> Option<ai_scope::Dated> {
     let local_date = row
         .get("local_date")
         .and_then(Value::as_str)
         .and_then(|date| CivilDate::parse_from_str(date, "%Y-%m-%d").ok());
     match (local_date, effective_at) {
-        (Some(day), _) => ceiling.admits_day(day),
-        (None, Some(at)) => ceiling.admits_moment(at),
-        (None, None) => true,
+        (Some(day), _) => Some(ai_scope::Dated::Day(day)),
+        (None, Some(at)) => Some(ai_scope::Dated::At(at)),
+        (None, None) => None,
+    }
+}
+
+/// Whether a record `dated` so falls inside `ceiling`'s window; a record no
+/// date applies to is inside every window.
+fn in_window(ceiling: &GrantCeiling, dated: Option<ai_scope::Dated>) -> bool {
+    match dated {
+        Some(ai_scope::Dated::Day(day)) => ceiling.admits_day(day),
+        Some(ai_scope::Dated::At(at)) => ceiling.admits_moment(at),
+        Some(ai_scope::Dated::Stored(at)) => ceiling.admits_stored(at),
+        None => true,
     }
 }
 
@@ -268,10 +284,11 @@ fn record_wellness_read(_repos: &RepositoryRegistry) -> Ready<AppResult<()>> {
     ready(Ok(()))
 }
 
-/// One stored record as served, `row` its fields read.
+/// One stored record as served, `row` its fields read, `dated` when it is.
 fn served_record(
     record: StoredAgentRecord,
     row: Value,
+    dated: Option<ai_scope::Dated>,
     proposed_by: Option<String>,
 ) -> ServedAgentRecord {
     ServedAgentRecord {
@@ -280,6 +297,7 @@ fn served_record(
         row,
         proposed_by,
         confirmed_at: record.decided_at,
+        dated,
     }
 }
 
@@ -323,6 +341,7 @@ mod tests {
             row: json!({ "local_date": "2026-11-20", "soreness": 2 }),
             proposed_by: Some("Host".to_owned()),
             confirmed_at: None,
+            dated: None,
         }
     }
 

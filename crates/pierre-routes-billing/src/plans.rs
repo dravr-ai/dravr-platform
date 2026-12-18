@@ -14,7 +14,7 @@ use pierre_core::billing::prices::{Amounts, BillingInterval, CataloguePrice, Pri
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{TierQuotaConfig, UserTier};
 use pierre_groups::strategies::tier::{tier_strategy_for, GroupAllowance};
-use pierre_middleware::extractors::AuthenticatedUser;
+use pierre_middleware::extractors::AwaitingApprovalUser;
 use pierre_runtime_context::{AdminConfigLookup, BillingCtx, MiddlewareCtx};
 use pierre_services::admin_ops::open_launch_window;
 use pierre_services::billing_switch::billing_open;
@@ -136,14 +136,16 @@ async fn plan_view(
     })
 }
 
-/// Who is asking: a signed-in account, or nobody when no session was sent or
-/// the one sent was refused.
+/// Who is asking: a signed-in account, a pending one included, or nobody
+/// when no session was sent or the one sent was refused.
 ///
-/// A spent request budget or a failure of ours is an error: answered as a
-/// visitor, an account billing is open to would be told it is closed.
-fn visitor(caller: Result<AuthenticatedUser, AppError>) -> AppResult<Option<Uuid>> {
+/// A pending account reads as itself, so billing opened for it alone is
+/// shown open to it (carnet#1062). A spent request budget or a failure of
+/// ours is an error: answered as a visitor, an account billing is open to
+/// would be told it is closed.
+fn visitor(caller: AppResult<Uuid>) -> AppResult<Option<Uuid>> {
     match caller {
-        Ok(caller) => Ok(Some(caller.user_id)),
+        Ok(caller) => Ok(Some(caller)),
         Err(refusal)
             if [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN]
                 .iter()
@@ -162,14 +164,14 @@ fn visitor(caller: Result<AuthenticatedUser, AppError>) -> AppResult<Option<Uuid
 /// offer an account may carry: that one is applied at checkout.
 pub(crate) async fn plans<C: BillingCtx + MiddlewareCtx>(
     State(resources): State<Arc<C>>,
-    caller: Result<AuthenticatedUser, AppError>,
+    caller: Result<AwaitingApprovalUser, AppError>,
     headers: HeaderMap,
 ) -> AppResult<Json<PlansResponse>> {
     let book = resources.billing_provider().prices().await?;
     let config = resources.admin_config();
     let config = config.as_deref();
     let now = Timestamp::now();
-    let reader = visitor(caller)?;
+    let reader = visitor(caller.map(|caller| caller.user_id))?;
 
     let mut plans = Vec::with_capacity(UserTier::ALL.len());
     for tier in &UserTier::ALL {
@@ -190,12 +192,27 @@ mod tests {
 
     use super::*;
 
+    /// The extractor admits a pending account's own session, so the caller
+    /// it names reaches here as any other account does.
+    #[test]
+    fn an_admitted_account_reads_as_itself() {
+        let user_id = Uuid::new_v4();
+        assert_eq!(
+            visitor(Ok(user_id)).unwrap(),
+            Some(user_id),
+            "bug: a pending account is shown the system-wide switch, not its own"
+        );
+    }
+
     #[test]
     fn only_a_refused_session_reads_as_a_visitor() {
         for code in [
             ErrorCode::AuthRequired,
             ErrorCode::AuthInvalid,
+            // A pending account's API key is still refused on the plans read.
             ErrorCode::AccountPending,
+            ErrorCode::AccountSuspended,
+            ErrorCode::LegalAcceptanceRequired,
         ] {
             let seen = visitor(Err(AppError::new(code, "refused")));
             assert_eq!(seen.unwrap(), None, "bug: {code:?} hides the plans");

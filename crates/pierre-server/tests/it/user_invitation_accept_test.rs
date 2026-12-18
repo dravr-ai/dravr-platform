@@ -46,6 +46,7 @@ use pierre_services::invitation::{
     self, InviteOutcome, IssuedInvitation, INVITATIONS_PER_ADDRESS_PER_HOUR, INVITATION_TTL_DAYS,
 };
 use pierre_services::link_token::generate_link_token;
+use pierre_services::plan_step::STEP_PLAN;
 use pierre_services::pre_approval;
 use serde_json::{json, Value};
 use serial_test::serial;
@@ -619,6 +620,36 @@ fn end_of(year: i32, month: u32, day: u32) -> Timestamp {
 /// The account the accept answer created.
 fn created_id(body: &Value) -> Uuid {
     Uuid::parse_str(body["user_id"].as_str().unwrap()).unwrap()
+}
+
+/// Whoever invited the account decided its plan, so an invitee is never
+/// asked to choose one (carnet#1062): a plain and an alpha invitation each
+/// settle the plan step (the coach seat's is pinned with its other steps in
+/// `coach_seat_invitation_test`).
+#[tokio::test]
+async fn an_account_and_an_alpha_invitation_settle_the_plan_step() {
+    let resources = setup().await;
+    let admin_id = admin(&resources, "plan-admin@example.com").await;
+    for (kind, email) in [
+        (InvitationKind::Account, "plan-plain@example.com"),
+        (InvitationKind::Alpha, "plan-alpha@example.com"),
+    ] {
+        let issued = invite_of_kind(&resources, email, Some(admin_id), kind).await;
+        let (status, body) = accept(&resources, &issued.token, PASSWORD, None).await;
+        assert_eq!(status, 201, "{kind:?}: {body}");
+        let steps = resources
+            .common
+            .repos
+            .user_onboarding
+            .get_onboarding_steps(&created_id(&body).to_string())
+            .await
+            .unwrap();
+        let plan = steps
+            .iter()
+            .find(|step| step.step_id == STEP_PLAN)
+            .unwrap_or_else(|| panic!("bug: a {kind:?} invitation left the plan step open"));
+        assert_eq!(plan.status, "not_applicable", "{kind:?}");
+    }
 }
 
 #[tokio::test]

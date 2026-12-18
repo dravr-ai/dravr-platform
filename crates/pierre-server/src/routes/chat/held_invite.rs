@@ -42,6 +42,7 @@ use pierre_middleware::AuthenticatedUser;
 use pierre_runtime_context::CommandCtx;
 use pierre_services::group_invite_hold;
 use pierre_services::locale::resolve_user_locale;
+use pierre_services::plan_step;
 use pierre_tool_runtime::runtime::ToolRuntime;
 use serde::Serialize;
 use tracing::{info, warn};
@@ -149,6 +150,17 @@ pub(super) async fn join_held_invite(
     } else {
         GroupJoinHandler::join_held_invite(&ctx, hold.invite_id).await?
     };
+
+    // Before the hold goes: the coach pays for an account in the group, and
+    // the plan step reads that from the hold until it is recorded here. A
+    // failed write keeps the hold, and the next call (already a member)
+    // records it.
+    if matches!(
+        outcome,
+        HeldInviteJoin::Joined { .. } | HeldInviteJoin::AlreadyMember { .. }
+    ) {
+        plan_step::settle_by_group_join(repos, auth.user_id, tenant_id).await?;
+    }
 
     // Decided: the hold has done its work, except one a full group refused,
     // which waits for a seat. A hold the account took on another invite

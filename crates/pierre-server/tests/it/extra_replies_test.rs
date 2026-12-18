@@ -30,10 +30,12 @@ use pierre_database::repositories::{ExtrasCarrier, ExtrasSettings, ExtrasState};
 use pierre_database::RepositoryRegistry;
 use pierre_routes_billing::{dispatch_billing_event, EventOutcome};
 use pierre_runtime_context::{AdminConfigLookup, ConfigLookupScope};
-use pierre_services::reply_overage::{converge, OverageInputs};
+use pierre_services::reply_overage::{self, converge, ExtrasChoice, OverageInputs};
 use pierre_test_support::db::create_test_db;
 use serde_json::{json, Value};
 use uuid::Uuid;
+
+use crate::helpers::notify_capture::{capture_notify, named, only, NotifyEvent};
 
 /// The scripted provider's slug, stored on the settings row.
 pub(crate) const PROVIDER: &str = "scripted";
@@ -874,5 +876,243 @@ async fn opting_in_again_after_a_lost_close_opens_anew_and_never_resumes_the_old
         (after.enabled, after.closed_subscription_id.as_deref()),
         (true, Some("sub_extras_0")),
         "bug: the finished close is not recorded as ours, so its end event would clear the opt-in"
+    );
+}
+
+/// The payer's choice through the service, as the route records it.
+async fn choose_extras(
+    repos: &RepositoryRegistry,
+    provider: &ScriptedExtras,
+    payer: &Payer,
+    enabled: bool,
+    monthly_cap: Option<i64>,
+) {
+    let inputs = OverageInputs {
+        repos,
+        provider,
+        admin_config: Some(&Open),
+    };
+    reply_overage::choose(
+        &inputs,
+        payer.id,
+        &ExtrasChoice {
+            enabled,
+            monthly_cap,
+        },
+        Timestamp::now(),
+    )
+    .await
+    .unwrap();
+}
+
+/// Assert `event` names `payer`, on their plan's tenant and tier.
+fn names_the_payer(event: &NotifyEvent, payer: &Payer) {
+    assert_eq!(
+        (
+            event.field("user_id"),
+            event.field("tenant_id"),
+            event.field("plan_tier"),
+        ),
+        (
+            payer.id.to_string().as_str(),
+            payer.tenant.to_string().as_str(),
+            payer.tier.as_str(),
+        ),
+        "bug: {} does not name the payer on their plan's tenant and tier",
+        event.event
+    );
+}
+
+#[tokio::test]
+async fn turning_extras_on_and_off_announces_each_change_once_and_a_repeat_announces_nothing() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let provider = ScriptedExtras::default();
+    let plus = payer(repos, UserTier::AthletePlus, SubscriptionStatus::Active).await;
+    let (events, _guard) = capture_notify();
+
+    choose_extras(repos, &provider, &plus, true, Some(50)).await;
+    choose_extras(repos, &provider, &plus, true, Some(50)).await;
+    let on = only(&events, "extra_replies.turned_on");
+    names_the_payer(&on, &plus);
+    assert_eq!(
+        (on.field("carrier"), on.field("cap")),
+        ("extras", "50"),
+        "bug: the opt-in does not say what it bills on and its cap"
+    );
+
+    choose_extras(repos, &provider, &plus, true, Some(80)).await;
+    let changed = only(&events, "extra_replies.cap_changed");
+    names_the_payer(&changed, &plus);
+    assert_eq!(
+        (changed.field("cap"), changed.field("previous_cap")),
+        ("80", "50"),
+        "bug: a new cap does not say what it replaced"
+    );
+
+    choose_extras(repos, &provider, &plus, false, Some(80)).await;
+    choose_extras(repos, &provider, &plus, false, Some(80)).await;
+    let off = only(&events, "extra_replies.turned_off");
+    names_the_payer(&off, &plus);
+    assert_eq!(
+        named(&events, "extra_replies.turned_on").len(),
+        1,
+        "bug: a repeated choice announced a second opt-in"
+    );
+    assert_eq!(
+        named(&events, "extra_replies.cap_changed").len(),
+        1,
+        "bug: an opt-out that keeps the cap announced a new cap"
+    );
+}
+
+#[tokio::test]
+async fn a_seat_cap_change_announces_cap_changed() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let provider = ScriptedExtras::default();
+    let coach = payer(repos, UserTier::Professional, SubscriptionStatus::Active).await;
+    let (events, _guard) = capture_notify();
+
+    choose_extras(repos, &provider, &coach, true, Some(20)).await;
+    let changed = only(&events, "extra_replies.cap_changed");
+    names_the_payer(&changed, &coach);
+    assert_eq!(
+        (
+            changed.field("carrier"),
+            changed.field("cap"),
+            changed.field("previous_cap"),
+        ),
+        ("seat", "20", "none"),
+        "bug: a seat's first cap does not read as a cap set where there was none"
+    );
+    assert!(
+        named(&events, "extra_replies.turned_on").is_empty(),
+        "bug: a seat's automatic extras announced an opt-in"
+    );
+}
+
+#[tokio::test]
+async fn an_open_announces_opened_on_the_payers_tenant() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let provider = ScriptedExtras::default();
+    let plus = payer(repos, UserTier::AthletePlus, SubscriptionStatus::Active).await;
+    choose(repos, &plus, true).await;
+    let (events, _guard) = capture_notify();
+
+    // A lost answer opens nothing yet; the retry finds what it opened.
+    provider.lose_next_answer.store(true, Ordering::SeqCst);
+    step(repos, &provider, &plus, Timestamp::now()).await;
+    assert!(
+        named(&events, "extra_replies.opened").is_empty(),
+        "bug: an open whose answer was lost is announced as open"
+    );
+    step(repos, &provider, &plus, Timestamp::now()).await;
+    step(repos, &provider, &plus, Timestamp::now()).await;
+    let opened = only(&events, "extra_replies.opened");
+    names_the_payer(&opened, &plus);
+    assert_eq!(
+        (
+            opened.field("carrier"),
+            opened.field("adopted"),
+            opened.field("price_key"),
+        ),
+        ("extras", "false", "reply_overage_plus"),
+        "bug: our own open does not say what it bills on"
+    );
+}
+
+#[tokio::test]
+async fn a_provider_refusal_announces_its_cause_never_its_text() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let provider = ScriptedExtras::default();
+    let plus = payer(repos, UserTier::AthletePlus, SubscriptionStatus::Active).await;
+    choose(repos, &plus, true).await;
+    let (events, _guard) = capture_notify();
+
+    *provider.refuse_next.lock().unwrap() = Some(ExtrasRefusal::NoPaymentMethod);
+    assert_eq!(
+        step(repos, &provider, &plus, Timestamp::now()).await,
+        ExtrasState::Off,
+        "test setup: a refused open leaves the row off"
+    );
+    step(repos, &provider, &plus, Timestamp::now()).await;
+    let refused = only(&events, "extra_replies.refused");
+    names_the_payer(&refused, &plus);
+    assert_eq!(
+        (
+            refused.field("refused_by"),
+            refused.field("cause"),
+            refused.field("carrier"),
+        ),
+        ("provider", "no_payment_method", "extras"),
+        "bug: the refusal does not name its cause"
+    );
+    assert!(
+        refused
+            .fields
+            .values()
+            .all(|value| !value.contains("refused by the script")),
+        "bug: the provider's own text reaches the event: {:?}",
+        refused.fields
+    );
+}
+
+#[tokio::test]
+async fn our_close_announces_closed_by_dravr() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let provider = ScriptedExtras::default();
+    let plus = payer(repos, UserTier::AthletePlus, SubscriptionStatus::Active).await;
+    choose(repos, &plus, true).await;
+    step(repos, &provider, &plus, Timestamp::now()).await;
+    choose(repos, &plus, false).await;
+    let (events, _guard) = capture_notify();
+
+    step(repos, &provider, &plus, Timestamp::now()).await;
+    assert!(
+        named(&events, "extra_replies.closed").is_empty(),
+        "bug: extra replies that stopped selling are announced closed before they close"
+    );
+    assert_eq!(
+        step(repos, &provider, &plus, settled()).await,
+        ExtrasState::Off,
+        "test setup: the settled close happens"
+    );
+    let closed = only(&events, "extra_replies.closed");
+    names_the_payer(&closed, &plus);
+    assert_eq!(
+        (closed.field("carrier"), closed.field("ended_by")),
+        ("extras", "dravr"),
+        "bug: our own close is not announced as ours"
+    );
+}
+
+#[tokio::test]
+async fn a_provider_end_found_by_our_close_announces_closed_by_the_provider() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let provider = ScriptedExtras::default();
+    let payer = plus_extras_closing(repos, &provider).await;
+    provider
+        .over
+        .lock()
+        .unwrap()
+        .insert("sub_extras_0".to_owned(), Timestamp::now());
+    let (events, _guard) = capture_notify();
+
+    step(repos, &provider, &payer, settled()).await;
+    let closed = only(&events, "extra_replies.closed");
+    names_the_payer(&closed, &payer);
+    assert_eq!(
+        (
+            closed.field("carrier"),
+            closed.field("ended_by"),
+            closed.field("dropped"),
+        ),
+        ("extras", "provider", "0"),
+        "bug: an end the provider made reads as our own close"
     );
 }

@@ -564,6 +564,10 @@ pub mod whats_new_email;
 /// Whether billing is open for an account (carnet#1062).
 pub mod billing_switch;
 
+/// The plan step at sign-up: whether an account is asked to choose a plan,
+/// and recording the free one (carnet#1062).
+pub mod plan_step;
+
 /// Whose monthly replies a turn draws on, how many are left, and the refusal
 /// once they are spent (carnet#1062).
 pub mod reply_allowance;
@@ -641,8 +645,12 @@ pub mod routine_change_cards;
 /// Account-status authorization gate shared by HTTP middleware and messaging ingress.
 pub mod user_status_gate;
 
-/// User-approval notification seam (email + linked-channel messages).
+/// User-approval notification seam (email + linked-channel messages), and the
+/// one announcement of an approval.
 pub mod user_approval;
+
+/// Activation on payment: a plan in force makes its pending account active (carnet#1062).
+pub mod payment_activation;
 
 /// Admin removal of a user and of one provider grant, through the disconnect chokepoint.
 pub mod user_removal;

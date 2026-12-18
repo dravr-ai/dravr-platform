@@ -74,7 +74,7 @@ fn window_rides() -> Vec<Activity> {
 const BEFORE_THE_ASKED: [&str; 4] = ["before-9", "before-20", "before-45", "before-80"];
 
 /// The window's rides after three months of other ones.
-fn long_rides() -> Vec<Activity> {
+pub(crate) fn long_rides() -> Vec<Activity> {
     let mut rides = window_rides();
     for (days, km) in [(3, 90.0), (9, 120.0), (20, 150.0), (45, 60.0), (80, 200.0)] {
         rides.push(ride(&format!("before-{days}"), days * 24, km));
@@ -90,7 +90,7 @@ fn window_account(config: ProviderConfig) -> Box<dyn FitnessProvider> {
     })
 }
 
-fn long_account(config: ProviderConfig) -> Box<dyn FitnessProvider> {
+pub(crate) fn long_account(config: ProviderConfig) -> Box<dyn FitnessProvider> {
     Box::new(Account {
         config,
         provider: WAHOO,
@@ -101,13 +101,13 @@ fn long_account(config: ProviderConfig) -> Box<dyn FitnessProvider> {
 /// Days back from today the history holds a daily row for: the window's day
 /// alone, or that day after other ones.
 const WINDOW_DAYS: [i64; 1] = [0];
-const LONG_DAYS: [i64; 6] = [0, 3, 9, 20, 45, 80];
+pub(crate) const LONG_DAYS: [i64; 6] = [0, 3, 9, 20, 45, 80];
 
 /// An athlete whose Wahoo account, stood in, holds `rides`, warm in the
 /// cache, with a night, a morning, a body reading, a day's totals and a
 /// day's load for each of `days` back from today; a row before the window
 /// reads other numbers than the window's.
-async fn athlete(
+pub(crate) async fn athlete(
     account: fn(ProviderConfig) -> Box<dyn FitnessProvider>,
     rides: Vec<Activity>,
     days: &[i64],
@@ -292,7 +292,11 @@ async fn grant_of(world: &World, client: &Client) -> OAuthClientGrant {
 
 /// A client approved for `grant` by the athlete: its token and grant id, the
 /// window moved to `since` when given.
-async fn connect(world: &World, grant: &str, since: Option<Timestamp>) -> (String, String) {
+pub(crate) async fn connect(
+    world: &World,
+    grant: &str,
+    since: Option<Timestamp>,
+) -> (String, String) {
     let client = register(world).await;
     let approved = approve_with(world, &client, &[], Some(grant)).await;
     let token = tokens(&exchange(world, &client, &code_of(&approved)).await).0;
@@ -304,7 +308,7 @@ async fn connect(world: &World, grant: &str, since: Option<Timestamp>) -> (Strin
 
 /// The rows and samples grant `grant_id` was served since [`NOW`], as its
 /// budget counts them: per UTC day, so a run that crosses midnight reads two.
-async fn counted(world: &World, grant_id: &str) -> (i64, i64) {
+pub(crate) async fn counted(world: &World, grant_id: &str) -> (i64, i64) {
     let repo = world.resources.common.repos.usage_counters.as_ref();
     let days = BTreeSet::from([NOW.utc_date(), Timestamp::now().utc_date()]);
     let user = world.user.id.to_string();
@@ -328,7 +332,7 @@ async fn counted(world: &World, grant_id: &str) -> (i64, i64) {
 // /mcp
 // ============================================================================
 
-async fn mcp(world: &World, bearer: &str, method: &str, params: &Value) -> Value {
+pub(crate) async fn mcp(world: &World, bearer: &str, method: &str, params: &Value) -> Value {
     let response = AxumTestRequest::post("/mcp")
         .header("authorization", &format!("Bearer {bearer}"))
         .json(&json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
@@ -340,7 +344,7 @@ async fn mcp(world: &World, bearer: &str, method: &str, params: &Value) -> Value
 
 /// The tools offered under `bearer`, with whether each requires arguments
 /// beyond an activity id.
-async fn offered(world: &World, bearer: &str) -> Vec<(String, Value)> {
+pub(crate) async fn offered(world: &World, bearer: &str) -> Vec<(String, Value)> {
     let listing = mcp(world, bearer, "tools/list", &json!({})).await;
     listing["result"]["tools"]
         .as_array()
@@ -357,7 +361,7 @@ async fn offered(world: &World, bearer: &str) -> Vec<(String, Value)> {
 
 /// The arguments a tool is called with here: an activity before the window
 /// for a tool that reads one by id, nothing otherwise.
-fn arguments(schema: &Value) -> Value {
+pub(crate) fn arguments(schema: &Value) -> Value {
     if schema["properties"].get("activity_id").is_some() {
         json!({"activity_id": "before-3"})
     } else {
@@ -367,7 +371,7 @@ fn arguments(schema: &Value) -> Value {
 
 /// An answer as the comparison reads it: its structured result (its text when
 /// it has none), with every instant read off the clock (`2026-…T…`) blanked.
-fn comparable(body: &Value) -> Value {
+pub(crate) fn comparable(body: &Value) -> Value {
     let result = &body["result"];
     let mut answer = if result["isError"] == json!(true) {
         // Two refusals agree on being refusals; their wording names ids.
@@ -408,7 +412,7 @@ fn blank_instants(value: &mut Value) {
 }
 
 /// Whether an answer was served rather than refused.
-fn served(body: &Value) -> bool {
+pub(crate) fn served(body: &Value) -> bool {
     body["result"]["isError"] != json!(true)
 }
 

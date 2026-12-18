@@ -36,6 +36,7 @@ use crate::helpers::billing_switch::set_billing_open;
 use crate::helpers::impersonation::{
     assert_refusal_audited, assert_support_refused, impersonation_of,
 };
+use crate::helpers::notify_capture::{capture_notify, named, only};
 
 /// What a refused support session is audited as attempting.
 const ATTEMPTED: &str = "change extra replies";
@@ -483,5 +484,70 @@ async fn a_change_that_landed_is_answered_though_the_price_list_cannot_be_read()
         StatusCode::OK,
         "bug: a read shows no unit price as if the plan sold none: {}",
         read.body_text()
+    );
+}
+
+#[tokio::test]
+async fn an_opt_in_the_plan_never_sells_announces_refused_by_plan() {
+    let plus = account(UserTier::AthletePlus, SubscriptionStatus::Active).await;
+    plus.billing_open(true).await;
+    plus.resources
+        .common
+        .repos
+        .user_cohorts
+        .upsert(&UserCohortGrant {
+            user_id: plus.id,
+            cohort: UserCohort::Alpha,
+            granted_at: Timestamp::now() - Elapsed::days(1),
+            until_at: None,
+            granted_by: None,
+            note: None,
+        })
+        .await
+        .unwrap();
+    let tenant_id = plus
+        .resources
+        .common
+        .repos
+        .subscriptions
+        .get_subscription_by_user(plus.id)
+        .await
+        .unwrap()
+        .expect("test setup: the plan row exists")
+        .tenant_id;
+    let (events, _guard) = capture_notify();
+
+    let response = plus
+        .put(
+            &plus.session,
+            &json!({ "enabled": true, "monthly_cap": 50 }),
+        )
+        .await;
+    status(
+        &response,
+        StatusCode::BAD_REQUEST,
+        "test setup: an alpha account's opt-in is refused",
+    );
+    let refused = only(&events, "extra_replies.refused");
+    assert_eq!(
+        (
+            refused.field("refused_by"),
+            refused.field("cause"),
+            refused.field("plan_tier"),
+            refused.field("tenant_id"),
+            refused.field("user_id"),
+        ),
+        (
+            "plan",
+            "cohort",
+            "athlete_plus",
+            tenant_id.to_string().as_str(),
+            plus.id.to_string().as_str(),
+        ),
+        "bug: an opt-in the plan never sells is not announced as the plan's refusal"
+    );
+    assert!(
+        named(&events, "extra_replies.turned_on").is_empty(),
+        "bug: a refused opt-in was announced as turned on"
     );
 }

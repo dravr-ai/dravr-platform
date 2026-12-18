@@ -22,13 +22,17 @@
 //!
 //! [`backfill_cohort`] puts every account an admin's segment selects in a
 //! cohort at once, on launch day: active since a day, optionally created
-//! before another. "Active" is `users.last_active`, the stamp every login,
-//! session refresh, authenticated request (a session or connector JWT, or an
-//! API key) and messaging turn writes; the Strava seat reclaim measures idle
-//! time from the same column. Every write on the row stamps it too (a tier,
-//! display name or password change, a whole-row update), so an account an
-//! admin re-tiered after the day counts as active; an approval or a
-//! suspension does not stamp it.
+//! before another. The segment holds Active accounts, plus Pending ones when
+//! the admin asks (the alpha testers who signed up but were never let in),
+//! never a Suspended or switched-off one; Pending ones need a created-before
+//! day, so an account that signs up after billing opens meets the plan step
+//! rather than the cohort. "Active since" reads `users.last_active`, the
+//! stamp every login, session refresh, authenticated request (a session or
+//! connector JWT, or an API key) and messaging turn writes; the Strava seat
+//! reclaim measures idle time from the same column. Every write on the row
+//! stamps it too (a tier, display name or password change, a whole-row
+//! update), so an account an admin re-tiered after the day counts as active;
+//! an approval or a suspension does not stamp it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -328,6 +332,30 @@ pub async fn list_cohort(
         .collect()
 }
 
+/// Refuse a segment that would put a Pending account signing up after billing
+/// opens in the cohort: one that includes Pending accounts needs a
+/// created-before day, and one no later than today in Montreal (`now`'s day).
+fn refuse_open_pending_segment(segment: BackfillSegment, now: Timestamp) -> AppResult<()> {
+    if !segment.include_pending {
+        return Ok(());
+    }
+    let Some(created_before) = segment.created_before else {
+        return Err(AppError::invalid_input(
+            "including pending accounts needs a created-before day: an account \
+             that signs up after billing opens must be asked its plan, not put in \
+             the cohort",
+        ));
+    };
+    if start_of_cohort_day(created_before)? > now {
+        return Err(AppError::invalid_input(format!(
+            "including pending accounts needs a created-before day no later than \
+             today in Montreal, not {created_before}: an account that signs up \
+             after billing opens must be asked its plan, not put in the cohort"
+        )));
+    }
+    Ok(())
+}
+
 /// The accounts a cohort backfill selects.
 ///
 /// Days are read in Montreal, as a cohort's end date is.
@@ -339,6 +367,11 @@ pub struct BackfillSegment {
     /// When set, keeps only the accounts created before the start of this
     /// day: "before launch day".
     pub created_before: Option<CivilDate>,
+    /// Also selects Pending accounts: signed up, never let in. Needs
+    /// `created_before`, so an account created after billing opens is asked
+    /// its plan rather than put in the cohort. Suspended accounts are never
+    /// selected.
+    pub include_pending: bool,
 }
 
 /// What a cohort backfill selected and wrote, or with `dry_run` would write.
@@ -356,10 +389,15 @@ pub struct CohortBackfill {
     pub active_since: CivilDate,
     /// The segment's "created before" day, when it has one.
     pub created_before: Option<CivilDate>,
+    /// Whether the segment takes Pending accounts as well as Active ones.
+    pub include_pending: bool,
     /// Whether nothing was written.
     pub dry_run: bool,
     /// How many accounts the segment selects.
     pub eligible: usize,
+    /// How many of `eligible` are Pending; always 0 without
+    /// `include_pending`.
+    pub pending: usize,
     /// How many of those already hold a row of the cohort, ended or not: a
     /// backfill leaves each untouched.
     pub already_members: usize,
@@ -373,11 +411,18 @@ pub struct CohortBackfill {
 /// Whether `user` falls in a segment active at or after `active_from` and,
 /// when `created_until` is set, created before it.
 ///
-/// Only accounts in good standing are selected: an `Active` status and the
-/// account switch on. A pending account was never let in and a suspended one
-/// was put out, so neither is an alpha tester.
-fn in_segment(user: &User, active_from: Timestamp, created_until: Option<Timestamp>) -> bool {
-    user.user_status == UserStatus::Active
+/// An `Active` account is selected, and a `Pending` one only with
+/// `include_pending`: an alpha tester who signed up and was never let in. A
+/// `Suspended` account was put out and a switched-off one is off, so neither
+/// is ever selected.
+fn in_segment(
+    user: &User,
+    active_from: Timestamp,
+    created_until: Option<Timestamp>,
+    include_pending: bool,
+) -> bool {
+    (user.user_status == UserStatus::Active
+        || (include_pending && user.user_status == UserStatus::Pending))
         && user.is_active
         && user.last_active >= active_from
         && created_until.is_none_or(|until| user.created_at < until)
@@ -386,10 +431,29 @@ fn in_segment(user: &User, active_from: Timestamp, created_until: Option<Timesta
 /// The note a backfilled membership carries: the segment that selected it.
 fn backfill_note(segment: BackfillSegment) -> String {
     let since = segment.active_since;
-    segment.created_before.map_or_else(
+    let note = segment.created_before.map_or_else(
         || format!("backfill: active since {since}"),
         |before| format!("backfill: active since {since}, created before {before}"),
-    )
+    );
+    if segment.include_pending {
+        format!("{note}, pending included")
+    } else {
+        note
+    }
+}
+
+/// The accounts a backfill reads its segment from: every Active one, and
+/// every Pending one when the segment includes them. The two status sets do
+/// not overlap, so no account is read twice.
+async fn backfill_candidates(
+    repos: &RepositoryRegistry,
+    include_pending: bool,
+) -> AppResult<Vec<User>> {
+    let mut accounts = repos.users.get_by_status("active", None).await?;
+    if include_pending {
+        accounts.extend(repos.users.get_by_status("pending", None).await?);
+    }
+    Ok(accounts)
 }
 
 /// Put every account `segment` selects in `cohort` with the end `until`, a
@@ -401,17 +465,19 @@ fn backfill_note(segment: BackfillSegment) -> String {
 /// real run would write. The new rows carry `granted_by` and a note naming
 /// the segment.
 ///
-/// The segment is read in Rust over every active account rather than in
-/// SQL: on `SQLite`, `users.last_active` holds two text shapes (RFC 3339 on
-/// insert, `CURRENT_TIMESTAMP`'s `YYYY-MM-DD HH:MM:SS` on update) that do not
-/// compare as text, while the `Timestamp` decoder reads both as instants.
+/// The segment is read in Rust over every Active account (and every Pending
+/// one when the segment includes them) rather than in SQL: on `SQLite`,
+/// `users.last_active` holds two text shapes (RFC 3339 on insert,
+/// `CURRENT_TIMESTAMP`'s `YYYY-MM-DD HH:MM:SS` on update) that do not compare
+/// as text, while the `Timestamp` decoder reads both as instants.
 ///
 /// # Errors
 ///
 /// Returns invalid-input for a cohort only an admin naming the account grants
-/// ([`UserCohort::granted_without_naming_account`]) and for an end that is
-/// neither a date nor `none`, and the repository's error when a read or the
-/// write fails.
+/// ([`UserCohort::granted_without_naming_account`]), for a segment that
+/// includes Pending accounts without a created-before day or with one after
+/// today, and for an end that is neither a date nor `none`; and the
+/// repository's error when a read or the write fails.
 pub async fn backfill_cohort(
     repos: &RepositoryRegistry,
     cohort: UserCohort,
@@ -426,6 +492,7 @@ pub async fn backfill_cohort(
             cohort.label()
         )));
     }
+    refuse_open_pending_segment(segment, Timestamp::now())?;
     let until_at = resolve_until(None, cohort, Some(until)).await?;
     let until_day = until_at.map(last_day_of).transpose()?;
     let active_from = start_of_cohort_day(segment.active_since)?;
@@ -434,14 +501,16 @@ pub async fn backfill_cohort(
         .map(start_of_cohort_day)
         .transpose()?;
 
-    let eligible: Vec<Uuid> = repos
-        .users
-        .get_by_status("active", None)
-        .await?
+    let candidates = backfill_candidates(repos, segment.include_pending).await?;
+    let selected: Vec<&User> = candidates
         .iter()
-        .filter(|user| in_segment(user, active_from, created_until))
-        .map(|user| user.id)
+        .filter(|user| in_segment(user, active_from, created_until, segment.include_pending))
         .collect();
+    let pending = selected
+        .iter()
+        .filter(|user| user.user_status == UserStatus::Pending)
+        .count();
+    let eligible: Vec<Uuid> = selected.iter().map(|user| user.id).collect();
     let members: HashSet<Uuid> = repos
         .user_cohorts
         .list_by_cohort(cohort)
@@ -468,8 +537,10 @@ pub async fn backfill_cohort(
         until_at = ?until_at,
         active_since = %segment.active_since,
         created_before = ?segment.created_before,
+        include_pending = segment.include_pending,
         dry_run,
         eligible = eligible.len(),
+        pending,
         already_members,
         would_grant,
         granted = ?granted,
@@ -482,8 +553,10 @@ pub async fn backfill_cohort(
         until_at,
         active_since: segment.active_since,
         created_before: segment.created_before,
+        include_pending: segment.include_pending,
         dry_run,
         eligible: eligible.len(),
+        pending,
         already_members,
         would_grant,
         granted,
@@ -525,12 +598,14 @@ mod tests {
         assert!(in_segment(
             &account_at("2026-01-01T00:00:00Z", "2026-09-01T04:00:00Z"),
             from,
-            None
+            None,
+            false
         ));
         assert!(!in_segment(
             &account_at("2026-01-01T00:00:00Z", "2026-09-01T03:59:59Z"),
             from,
-            None
+            None,
+            false
         ));
     }
 
@@ -541,12 +616,14 @@ mod tests {
         assert!(in_segment(
             &account_at("2026-12-01T04:59:59Z", "2026-11-15T00:00:00Z"),
             from,
-            until
+            until,
+            false
         ));
         assert!(!in_segment(
             &account_at("2026-12-01T05:00:00Z", "2026-12-02T00:00:00Z"),
             from,
-            until
+            until,
+            false
         ));
     }
 
@@ -555,10 +632,84 @@ mod tests {
         let from = at("2026-09-01T04:00:00Z");
         let mut suspended = account_at("2026-01-01T00:00:00Z", "2026-10-01T00:00:00Z");
         suspended.user_status = UserStatus::Suspended;
-        assert!(!in_segment(&suspended, from, None));
+        assert!(
+            !in_segment(&suspended, from, None, false),
+            "bug: a Suspended account is selected"
+        );
         let mut switched_off = account_at("2026-01-01T00:00:00Z", "2026-10-01T00:00:00Z");
         switched_off.is_active = false;
-        assert!(!in_segment(&switched_off, from, None));
+        assert!(
+            !in_segment(&switched_off, from, None, false),
+            "bug: a switched-off Active account is selected"
+        );
+    }
+
+    #[test]
+    fn a_pending_account_is_selected_only_when_pending_is_included() {
+        let from = at("2026-09-01T04:00:00Z");
+        let until = Some(at("2026-12-01T05:00:00Z"));
+        let mut pending = account_at("2026-03-01T00:00:00Z", "2026-10-01T00:00:00Z");
+        pending.user_status = UserStatus::Pending;
+        assert!(
+            !in_segment(&pending, from, until, false),
+            "bug: a Pending account is selected without include_pending"
+        );
+        assert!(
+            in_segment(&pending, from, until, true),
+            "bug: a Pending account in the segment is left out with include_pending"
+        );
+        let mut late = account_at("2026-12-01T05:00:00Z", "2026-12-02T00:00:00Z");
+        late.user_status = UserStatus::Pending;
+        assert!(
+            !in_segment(&late, from, until, true),
+            "a pending account created on or after the created-before day stays out"
+        );
+    }
+
+    #[test]
+    fn a_suspended_or_switched_off_account_is_never_selected_even_with_pending_included() {
+        let from = at("2026-09-01T04:00:00Z");
+        let until = Some(at("2026-12-01T05:00:00Z"));
+        let mut suspended = account_at("2026-01-01T00:00:00Z", "2026-10-01T00:00:00Z");
+        suspended.user_status = UserStatus::Suspended;
+        assert!(
+            !in_segment(&suspended, from, until, true),
+            "bug: a Suspended account is selected because Pending ones are included"
+        );
+        let mut pending_switched_off = account_at("2026-01-01T00:00:00Z", "2026-10-01T00:00:00Z");
+        pending_switched_off.user_status = UserStatus::Pending;
+        pending_switched_off.is_active = false;
+        assert!(
+            !in_segment(&pending_switched_off, from, until, true),
+            "bug: a switched-off Pending account is selected"
+        );
+    }
+
+    #[test]
+    fn a_pending_segment_needs_a_created_before_day_no_later_than_today() {
+        let today = day(2026, 12, 18);
+        let now = start_of_cohort_day(today).unwrap();
+        let segment = |created_before, include_pending| BackfillSegment {
+            active_since: day(2025, 1, 1),
+            created_before,
+            include_pending,
+        };
+        assert!(
+            refuse_open_pending_segment(segment(None, true), now).is_err(),
+            "bug: Pending accounts are backfilled with no created-before day"
+        );
+        assert!(
+            refuse_open_pending_segment(segment(Some(day(2026, 12, 19)), true), now).is_err(),
+            "bug: a created-before day after today lets in accounts that sign up after launch"
+        );
+        assert!(
+            refuse_open_pending_segment(segment(Some(today), true), now).is_ok(),
+            "bug: today as the created-before day is refused"
+        );
+        assert!(
+            refuse_open_pending_segment(segment(Some(day(2026, 12, 19)), false), now).is_ok(),
+            "bug: an Active-only segment is held to the Pending rule"
+        );
     }
 
     #[test]
@@ -567,16 +718,31 @@ mod tests {
         assert_eq!(
             backfill_note(BackfillSegment {
                 active_since: since,
-                created_before: None
+                created_before: None,
+                include_pending: false,
             }),
             "backfill: active since 2026-09-01"
         );
         assert_eq!(
             backfill_note(BackfillSegment {
                 active_since: since,
-                created_before: Some(day(2026, 12, 1))
+                created_before: Some(day(2026, 12, 1)),
+                include_pending: false,
             }),
             "backfill: active since 2026-09-01, created before 2026-12-01"
+        );
+    }
+
+    #[test]
+    fn the_note_says_pending_was_included() {
+        assert_eq!(
+            backfill_note(BackfillSegment {
+                active_since: day(2025, 1, 1),
+                created_before: Some(day(2026, 12, 1)),
+                include_pending: true,
+            }),
+            "backfill: active since 2025-01-01, created before 2026-12-01, pending included",
+            "bug: the note does not say Pending accounts were included"
         );
     }
 }

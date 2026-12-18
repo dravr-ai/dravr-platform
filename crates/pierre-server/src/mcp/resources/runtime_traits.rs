@@ -6,6 +6,8 @@
 
 use super::ServerContext;
 use crate::config::admin::AdminConfigService;
+#[cfg(feature = "client-messaging")]
+use crate::services::user_approval_notifier::ApprovalNotifier;
 use dravr_tronc::http_client::guard::FetchPolicy;
 use pierre_auth::admin::jwks::JwksManager;
 use pierre_auth::auth::{AuthManager, AuthResult};
@@ -18,6 +20,7 @@ use pierre_core::errors::AppResult;
 use pierre_database::backends::factory::Database;
 use pierre_database::RepositoryRegistry;
 use pierre_llm::config::LlmChain;
+use pierre_services::user_approval::{ApprovalNotifierSource, UserApprovalNotifier};
 use serde_json::Value;
 #[cfg(feature = "protocol-a2a")]
 use std::future::Future;
@@ -67,6 +70,16 @@ impl pierre_runtime_context::MiddlewareCtx for ServerContext {
             .authenticate_request_value_owing_terms(auth_header)
             .await
     }
+
+    async fn authenticate_request_any_approval(
+        &self,
+        auth_header: Option<&str>,
+    ) -> AppResult<AuthResult> {
+        self.auth
+            .auth_middleware
+            .authenticate_request_value_any_approval(auth_header)
+            .await
+    }
 }
 
 impl pierre_runtime_context::BillingCtx for ServerContext {
@@ -100,6 +113,20 @@ impl pierre_runtime_context::BillingCtx for ServerContext {
             .oauth2_server
             .first_party_redirects
             .web_origins
+    }
+}
+
+/// The billing webhook's notifier for an account a payment activates: the one
+/// every approval surface tells the user through.
+impl ApprovalNotifierSource for ServerContext {
+    #[cfg(feature = "client-messaging")]
+    fn approval_notifier(&self) -> Option<Arc<dyn UserApprovalNotifier>> {
+        Some(ApprovalNotifier::from_context(self))
+    }
+
+    #[cfg(not(feature = "client-messaging"))]
+    fn approval_notifier(&self) -> Option<Arc<dyn UserApprovalNotifier>> {
+        None
     }
 }
 

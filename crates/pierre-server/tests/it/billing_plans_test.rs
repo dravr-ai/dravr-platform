@@ -15,7 +15,7 @@ use pierre_config::reply_allowance::{
     default_launch_monthly, default_monthly, monthly_key, DEFAULT_EXTRA_ATHLETE, EXTRA_ATHLETE_KEY,
 };
 use pierre_core::billing::prices::PriceBook;
-use pierre_core::models::UserTier;
+use pierre_core::models::{UserStatus, UserTier};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use serde_json::{json, Value};
 
@@ -191,6 +191,41 @@ async fn the_plans_are_on_sale_only_to_whom_billing_is_open() {
 
     set_billing_open(&resources, ConfigScope::Global, true).await;
     assert_eq!(open(None).await, true, "bug: closed after launch");
+}
+
+/// A pending account reads as itself, so billing opened for it alone shows
+/// it the plans on sale (carnet#1062).
+#[tokio::test]
+async fn a_pending_account_is_shown_its_own_switch() {
+    let resources = create_test_server_resources().await.unwrap();
+    let (pending, user) = create_test_user(&resources.agent.database).await.unwrap();
+    resources
+        .common
+        .repos
+        .users
+        .update_status(pending, UserStatus::Pending, None)
+        .await
+        .unwrap();
+    let bearer = format!("Bearer {}", generate_test_token(&resources, &user).await);
+    let pending = pending.to_string();
+    set_billing_open(&resources, ConfigScope::User(&pending), true).await;
+
+    let router =
+        pierre_routes_billing::billing_routes::<ServerContext>().with_state(Arc::clone(&resources));
+    let response = AxumTestRequest::get("/api/billing/plans")
+        .header("authorization", &bearer)
+        .send(router)
+        .await;
+    assert_eq!(
+        response.status_code(),
+        StatusCode::OK,
+        "bug: a pending account cannot read the plans"
+    );
+    assert_eq!(
+        response.json::<Value>()["open"],
+        true,
+        "bug: a pending account billing was opened for is told it is closed"
+    );
 }
 
 #[tokio::test]

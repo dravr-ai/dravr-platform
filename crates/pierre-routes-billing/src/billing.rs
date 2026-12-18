@@ -13,14 +13,16 @@ use dravr_tronc::dates::Timestamp;
 use pierre_core::billing::{Invoice, PortalRequest, PortalResponse, ResumeResponse};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{Subscription, SubscriptionStatus};
-use pierre_middleware::extractors::AuthenticatedUser;
+use pierre_middleware::extractors::{AuthenticatedUser, AwaitingApprovalUser};
 use pierre_runtime_context::{BillingCtx, MiddlewareCtx};
+use pierre_services::user_approval::ApprovalNotifierSource;
 use serde::{Deserialize, Serialize};
 use tracing::info;
 use uuid::Uuid;
 
 use crate::checkout::checkout;
 use crate::extra_replies::{get_extra_replies, put_extra_replies};
+use crate::plan_step::{get_plan_step, put_plan_step};
 use crate::plans::plans;
 use crate::webhook::webhook;
 
@@ -75,13 +77,16 @@ pub struct InvoicesResponse {
 ///
 /// Each handler that acts for a user takes [`AuthenticatedUser`], so the
 /// bearer token — never the request body — names the user a checkout, portal,
-/// resume, subscription, invoice or extra replies request is for.
+/// resume, subscription, invoice or extra replies request is for. The
+/// checkout, the subscription read and the plan step take
+/// [`AwaitingApprovalUser`] instead: an account still awaiting approval
+/// chooses and pays for its plan before it is let in (carnet#1062).
 /// `/webhooks/{provider}` carries no user token; it is authenticated by the
 /// provider's signature check inside `parse_webhook`. `/api/billing/plans`
 /// is public: what is sold, at which price.
 pub fn billing_routes<C>() -> Router<Arc<C>>
 where
-    C: BillingCtx + MiddlewareCtx,
+    C: BillingCtx + MiddlewareCtx + ApprovalNotifierSource,
 {
     Router::new()
         .route("/api/billing/checkout", post(checkout::<C>))
@@ -94,6 +99,11 @@ where
         .route(
             "/api/billing/extra-replies",
             get(get_extra_replies::<C>).put(put_extra_replies::<C>),
+        )
+        // LIMITATION(registre#1062): /api/billing/plan-step has no caller in this tree until the web's plan step reads and sets it
+        .route(
+            "/api/billing/plan-step",
+            get(get_plan_step::<C>).put(put_plan_step::<C>),
         )
         .route("/webhooks/{provider}", post(webhook::<C>))
 }
@@ -222,9 +232,12 @@ async fn resume<C: BillingCtx + MiddlewareCtx>(
 
 /// `GET /api/billing/subscription` — current authenticated user reads
 /// its `subscriptions` row; 404 when none exists yet.
+///
+/// A pending account reads it too: it paid before it was let in, and waits
+/// for the payment to activate it.
 async fn get_subscription<C: BillingCtx + MiddlewareCtx>(
     State(resources): State<Arc<C>>,
-    auth: AuthenticatedUser,
+    auth: AwaitingApprovalUser,
 ) -> AppResult<Json<SubscriptionView>> {
     let row = own_subscription(resources.as_ref(), auth.user_id).await?;
     Ok(Json(SubscriptionView {

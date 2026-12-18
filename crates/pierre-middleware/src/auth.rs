@@ -76,6 +76,14 @@ enum GrantPolicy<'a> {
     /// Its session passes the legal gate ([`legal::credential_of`]), never
     /// its status.
     DirectOwingTerms,
+    /// As [`Self::DirectOnly`], on a route an account still awaiting approval
+    /// must reach: its plan, its checkout, its subscription.
+    ///
+    /// An active account is admitted as under [`Self::DirectOnly`]; a pending
+    /// one by its session alone, once the legal gate in force passes it, or
+    /// as an admin's support session, which reads and never writes. Its API
+    /// key is still refused, as everywhere else.
+    DirectAwaitingApproval,
     /// A delegated grant, because the caller enforces its scopes — and never
     /// a first-party session token, which is the app's credential, not an
     /// integration's (carnet#768).
@@ -140,7 +148,11 @@ fn policy_admits(
 ) -> Result<(), Refused> {
     let is_session = claims.is_session();
     match policy {
-        GrantPolicy::DirectOnly | GrantPolicy::DirectOwingTerms if !is_session => {
+        GrantPolicy::DirectOnly
+        | GrantPolicy::DirectOwingTerms
+        | GrantPolicy::DirectAwaitingApproval
+            if !is_session =>
+        {
             warn!(
                 user_id = %user_id,
                 granted = %OAuthScope::render_granted(scopes),
@@ -177,6 +189,7 @@ fn policy_admits(
         }
         GrantPolicy::DirectOnly
         | GrantPolicy::DirectOwingTerms
+        | GrantPolicy::DirectAwaitingApproval
         | GrantPolicy::ScopesEnforced { .. } => {}
     }
     Ok(())
@@ -617,7 +630,10 @@ impl McpAuthMiddleware {
     /// A2A never reaches here with one: it checks a JWT's signature before
     /// calling the scoped entry point, and a personal MCP token is no JWT.
     async fn authenticate_user_mcp_token(&self, token: &str, policy: GrantPolicy<'_>) -> Checked {
-        if let GrantPolicy::DirectOnly | GrantPolicy::DirectOwingTerms = policy {
+        if let GrantPolicy::DirectOnly
+        | GrantPolicy::DirectOwingTerms
+        | GrantPolicy::DirectAwaitingApproval = policy
+        {
             warn!("Personal MCP token refused on a path that does not enforce scopes");
             return Err(Refused::from(mcp_token_refused()));
         }
@@ -846,7 +862,9 @@ impl McpAuthMiddleware {
             // protected resource also takes a token bound to itself — never one
             // bound to another resource.
             let claims = match policy {
-                GrantPolicy::DirectOnly | GrantPolicy::DirectOwingTerms => self
+                GrantPolicy::DirectOnly
+                | GrantPolicy::DirectOwingTerms
+                | GrantPolicy::DirectAwaitingApproval => self
                     .auth_manager
                     .validate_token_detailed(token, &self.jwks_manager),
                 GrantPolicy::ScopesEnforced { resources, .. } => self
@@ -897,9 +915,13 @@ impl McpAuthMiddleware {
                 .ok()
         });
 
-        let user = self
-            .standing_account(user_id, legal::credential_of(&claims, policy))
-            .await?;
+        let credential = legal::credential_of(&claims, policy);
+        let user = if matches!(policy, GrantPolicy::DirectAwaitingApproval) {
+            self.standing_account_any_approval(user_id, credential)
+                .await?
+        } else {
+            self.standing_account(user_id, credential).await?
+        };
 
         // A delegated token speaks for the athlete only while they let it. It
         // is refused before it spends anything of theirs, as any bad credential.

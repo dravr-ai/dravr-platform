@@ -33,6 +33,7 @@ use uuid::Uuid;
 use crate::extra_replies_test::{
     choose, payer, plan, row, settled, step, Open, Payer, ScriptedExtras, PROVIDER,
 };
+use crate::helpers::notify_capture::{capture_notify, only};
 use crate::reply_allowance_test::{store, Person};
 
 fn inputs<'a>(repos: &'a RepositoryRegistry, provider: &'a ScriptedExtras) -> OverageInputs<'a> {
@@ -356,6 +357,47 @@ async fn a_seat_refused_for_a_meter_an_orphan_bills_opens_once_the_reconcile_clo
         provider.seats.lock().unwrap().len(),
         2,
         "bug: the seat line is not asked again once the orphan is closed"
+    );
+}
+
+#[tokio::test]
+async fn the_reconcile_ending_an_unlisted_row_announces_closed_by_the_provider() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let provider = ScriptedExtras::default();
+    let plus = live_plus(repos, &provider).await;
+    let named = row(repos, &plus)
+        .await
+        .provider_subscription_id
+        .expect("test setup: a live row names its subscription");
+    provider.closed.lock().unwrap().push(named);
+    let (events, _guard) = capture_notify();
+
+    reconcile(
+        &inputs(repos, &provider),
+        Timestamp::now() + Elapsed::hours(1),
+    )
+    .await
+    .unwrap();
+    let closed = only(&events, "extra_replies.closed");
+    assert_eq!(
+        (
+            closed.field("user_id"),
+            closed.field("tenant_id"),
+            closed.field("plan_tier"),
+            closed.field("carrier"),
+            closed.field("ended_by"),
+            closed.field("dropped"),
+        ),
+        (
+            plus.id.to_string().as_str(),
+            plus.tenant.to_string().as_str(),
+            "athlete_plus",
+            "extras",
+            "provider",
+            "0",
+        ),
+        "bug: the reconcile's end of a row the provider ended unseen is not the provider's close"
     );
 }
 

@@ -81,6 +81,23 @@ async fn put_step_rejects_a_non_slug_chosen_channel() {
     );
 }
 
+/// The plan step is the server's alone (carnet#1062): the wizard cannot
+/// mark a plan chosen, which only the billing plan-step route records.
+#[tokio::test]
+async fn put_step_refuses_the_plan_step() {
+    let (router, token) = setup().await;
+    let resp = AxumTestRequest::put("/api/me/onboarding/steps/plan")
+        .header("Authorization", &token)
+        .json(&json!({ "status": "complete" }))
+        .send(router)
+        .await;
+    assert_eq!(
+        resp.status_code(),
+        StatusCode::BAD_REQUEST,
+        "bug: the wizard recorded a plan choice"
+    );
+}
+
 #[tokio::test]
 async fn put_step_rejects_an_unknown_status() {
     let (router, token) = setup().await;

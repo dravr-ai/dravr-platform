@@ -19,7 +19,8 @@
 //!    an outage at Cloudflare is not;
 //! 5. with sign-up open to verified addresses, proving the address — by the
 //!    link, or before a later sign-in — is what activates the account, and an
-//!    unproven one never activates;
+//!    unproven one never activates; choosing the free plan activates nobody,
+//!    and an account proven first is still asked its plan;
 //! 6. the confirmation link is claimed only by the page's button, so a
 //!    scanner following it spends nothing, a second press answers as the
 //!    first, and an expired link re-sends from itself;
@@ -38,8 +39,10 @@ use axum::http::StatusCode;
 use axum::Router;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use helpers::axum_test::AxumTestRequest;
+use helpers::billing_switch::set_billing_open;
 use pierre_auth::dto::auth::{LoginRequest, RegisterRequest};
 use pierre_auth::human_check::{HumanCheck, HumanCheckVerdict};
+use pierre_config::admin_types::ConfigScope;
 use pierre_config::constants::oauth_rate_limiting::SIGN_UP_RPM;
 use pierre_config::environment::{
     AppBehaviorConfig, BackupConfig, DatabaseConfig, DatabaseUrl, Environment, SecurityConfig,
@@ -57,6 +60,7 @@ use pierre_routes_auth::AuthRoutes;
 use pierre_services::invitation::{self, InviteOutcome};
 use pierre_services::link_token::generate_link_token;
 use pierre_services::signup_policy::{set_signup_policy, SignupPolicyUpdate, SIGNUP_PAUSED};
+use pierre_test_support::account::accept_current_terms;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -693,6 +697,145 @@ async fn an_unproven_address_never_activates_at_sign_in() {
     assert_eq!(
         status_of(&resources, "never-proven@example.com").await,
         UserStatus::Pending
+    );
+}
+
+/// A session of `user_id`'s own, the terms accepted, so the plan step is
+/// read as the person signing up reads it.
+async fn own_session(resources: &Arc<ServerContext>, user_id: Uuid) -> String {
+    accept_current_terms(&resources.common.repos, user_id)
+        .await
+        .unwrap();
+    // SECURITY: Global lookup — a test fixture reading the account it made
+    let user = resources
+        .common
+        .repos
+        .users
+        .get_global(user_id)
+        .await
+        .unwrap()
+        .expect("the account exists");
+    format!(
+        "Bearer {}",
+        common::generate_test_token(resources, &user).await
+    )
+}
+
+/// `request` on the plan step as `bearer`, answering 200 with the step.
+async fn plan_step_call(
+    resources: &Arc<ServerContext>,
+    bearer: &str,
+    request: AxumTestRequest,
+) -> Value {
+    let response = request
+        .header("Authorization", bearer)
+        .send(
+            pierre_routes_billing::billing_routes::<ServerContext>()
+                .with_state(Arc::clone(resources)),
+        )
+        .await;
+    assert_eq!(response.status(), 200, "{}", response.body_text());
+    response.json()
+}
+
+/// Sign up with billing open to everyone.
+async fn open_billing(policy_on: bool) -> Arc<ServerContext> {
+    let resources = Arc::new(if policy_on {
+        self_activating().await
+    } else {
+        context().await
+    });
+    set_billing_open(&resources, ConfigScope::Global, true).await;
+    resources
+}
+
+/// Choosing the free plan activates nobody by itself (carnet#1062, D1): the
+/// proven address does, under the self-activating setting.
+#[tokio::test]
+async fn the_free_plan_chosen_then_the_address_proven_activates() {
+    let resources = open_billing(true).await;
+    let user_id = registered(&resources, "free-first@example.com").await;
+    let bearer = own_session(&resources, user_id).await;
+
+    let chosen = plan_step_call(
+        &resources,
+        &bearer,
+        AxumTestRequest::put("/api/billing/plan-step").json(&json!({ "choice": "starter" })),
+    )
+    .await;
+    assert_eq!(
+        chosen["user_status"], "pending",
+        "bug: choosing the free plan activated the account by itself"
+    );
+
+    let token = mint_link(&resources, user_id, 60).await;
+    assert_eq!(
+        press_confirm(&resources, &token).await,
+        "verified",
+        "bug: the confirmation link did not verify the address"
+    );
+    assert_eq!(
+        status_of(&resources, "free-first@example.com").await,
+        UserStatus::Active,
+        "bug: choosing the free plan then proving the address did not activate the account"
+    );
+}
+
+/// Activation does not wait for the plan step, and the step still asks the
+/// account it activated (D2).
+#[tokio::test]
+async fn an_address_proven_first_activates_and_is_still_asked_its_plan() {
+    let resources = open_billing(true).await;
+    let user_id = registered(&resources, "proven-first@example.com").await;
+    let token = mint_link(&resources, user_id, 60).await;
+    assert_eq!(
+        press_confirm(&resources, &token).await,
+        "verified",
+        "bug: the confirmation link did not verify the address"
+    );
+    assert_eq!(
+        status_of(&resources, "proven-first@example.com").await,
+        UserStatus::Active,
+        "bug: proving the address first did not activate the account"
+    );
+
+    let bearer = own_session(&resources, user_id).await;
+    let step = plan_step_call(
+        &resources,
+        &bearer,
+        AxumTestRequest::get("/api/billing/plan-step"),
+    )
+    .await;
+    assert_eq!(
+        step["ask"], true,
+        "bug: an account activated before it chose is never asked: {step}"
+    );
+}
+
+/// With the setting off, neither the choice nor the proven address lets the
+/// account in: it waits for review.
+#[tokio::test]
+async fn with_the_setting_off_the_free_plan_and_a_proven_address_still_wait_for_review() {
+    let resources = open_billing(false).await;
+    let user_id = registered(&resources, "reviewed-free@example.com").await;
+    let bearer = own_session(&resources, user_id).await;
+    plan_step_call(
+        &resources,
+        &bearer,
+        AxumTestRequest::put("/api/billing/plan-step").json(&json!({ "choice": "starter" })),
+    )
+    .await;
+
+    let token = mint_link(&resources, user_id, 60).await;
+    assert_eq!(
+        press_confirm(&resources, &token).await,
+        "verified_pending",
+        "bug: with the setting off the confirmation link did not answer verified_pending"
+    );
+    assert_eq!(
+        status_of(&resources, "reviewed-free@example.com").await,
+        UserStatus::Pending,
+        "bug: with the setting off a proven address and the free plan activated the account"
     );
 }
 

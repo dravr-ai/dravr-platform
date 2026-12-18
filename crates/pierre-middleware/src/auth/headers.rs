@@ -1,5 +1,5 @@
 // ABOUTME: The REST doors over a request's headers: the web session cookie first, then the Authorization header
-// ABOUTME: An account refused for its state on the cookie is answered as such, and owing-terms routes pass the legal gate (carnet#1081)
+// ABOUTME: An account refused for its state on the cookie is answered as such; owing-terms routes pass the legal gate, plan routes a pending account
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -76,6 +76,28 @@ impl McpAuthMiddleware {
         auth_header: Option<&str>,
     ) -> AppResult<AuthResult> {
         self.authenticate_header(auth_header, GrantPolicy::DirectOwingTerms, None)
+            .await
+            .map_err(|refusal| refusal.error)
+    }
+
+    /// [`Self::authenticate_request`] on a route an account still awaiting
+    /// approval must reach: choosing its plan, paying for one, reading the
+    /// subscription it paid for.
+    ///
+    /// An active account is admitted as on [`Self::authenticate_request`], its
+    /// API key included. A pending one only with its own session, once the
+    /// legal gate in force passes it, or under an admin's support session; its
+    /// API key is still refused. A suspended account is refused as everywhere.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::authenticate_request`], less the pending refusal of a
+    /// session.
+    pub async fn authenticate_request_value_any_approval(
+        &self,
+        auth_header: Option<&str>,
+    ) -> AppResult<AuthResult> {
+        self.authenticate_header(auth_header, GrantPolicy::DirectAwaitingApproval, None)
             .await
             .map_err(|refusal| refusal.error)
     }

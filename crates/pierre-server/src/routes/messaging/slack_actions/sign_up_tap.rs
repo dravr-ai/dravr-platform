@@ -14,6 +14,7 @@ use pierre_services::admin_ops::{
     StatusTransition,
 };
 use pierre_services::analytics::cache_user_email;
+use pierre_services::user_approval::{announce_approval, ApprovedAccount};
 use serde_json::{json, Value};
 use tracing::info;
 use uuid::Uuid;
@@ -324,28 +325,21 @@ async fn approve_user(resources: &ServerContext, acting: &ActingOn<'_>) -> AppRe
         "User approved via Slack action"
     );
 
-    // Warm the identity cache first: the notify enricher resolves user_email
-    // from user_id, and without it the Slack message loses the subject.
-    cache_user_email(&user_uuid.to_string(), &updated_user.email);
-    // The tenant user.approved is attributed to is the one sign-up keyed
-    // its events on, so the two land on one identity.
-    info!(
-        target: "notify",
-        event = "user.approved",
-        user_id = %user_uuid,
-        tenant_id = approval.tenant_id.map(display),
-        approved_by = approved_by,
-        "user account approved"
-    );
-
-    // Notify the approved user: account email + a message on each linked channel.
-    ApprovalNotifier::from_context(resources)
-        .notify_user_approved(
-            user_uuid,
-            &updated_user.email,
-            updated_user.display_name.as_deref(),
-        )
-        .await;
+    // The one announcement every approval surface makes: the notify event
+    // the approvals room reads, then the account email and a message on
+    // each linked channel.
+    let notifier = ApprovalNotifier::from_context(resources);
+    announce_approval(
+        repos,
+        Some(notifier.as_ref()),
+        &ApprovedAccount {
+            id: user_uuid,
+            email: &updated_user.email,
+            display_name: updated_user.display_name.as_deref(),
+        },
+        approved_by,
+    )
+    .await;
 
     Ok(TapOutcome::Decided(updated_user.email))
 }
