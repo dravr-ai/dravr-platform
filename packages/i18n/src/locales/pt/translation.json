@@ -1914,8 +1914,8 @@
       "groups_label": "\n- Grupos: {0}",
       "groups_none": "\n- Grupos: nenhum até agora",
       "header": "O teu estado no Dravr:\n",
-      "providers_label": "\n- Aplicações ligadas: {0}",
-      "providers_none": "\n- Aplicações ligadas: nenhuma até agora",
+      "providers_label": "\n- Fontes de dados: {0}",
+      "providers_none": "\n- Fontes de dados: nenhuma até agora",
       "writing_from": "\n- Estás a escrever via {0}",
       "writing_from_app": "\n- Estás a escrever na app Dravr",
       "writing_from_web": "\n- Estás a escrever no Dravr na web"

@@ -1914,8 +1914,8 @@
       "groups_label": "\n- Gruppen: {0}",
       "groups_none": "\n- Gruppen: noch keine",
       "header": "Dein Dravr-Status:\n",
-      "providers_label": "\n- Verbundene Apps: {0}",
-      "providers_none": "\n- Verbundene Apps: noch keine",
+      "providers_label": "\n- Datenquellen: {0}",
+      "providers_none": "\n- Datenquellen: noch keine",
       "writing_from": "\n- Du schreibst über {0}",
       "writing_from_app": "\n- Du schreibst über die Dravr-App",
       "writing_from_web": "\n- Du schreibst über Dravr im Web"
