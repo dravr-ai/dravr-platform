@@ -64,6 +64,12 @@ pub struct CachedActivityRow {
     /// splits or laps always does, one that carried neither until its recheck
     /// instant.
     pub detail_read: bool,
+    /// Whether the stored detail that answers the row was kept before a
+    /// detail kept the normalized power and moving time its read's samples
+    /// give, while the session has a measured average power and no normalized
+    /// power (carnet#2153). A served read reads it again within its read
+    /// budget, and serves the stored detail until one succeeds.
+    pub figures_owed: bool,
     /// Whether a stored detail read of the activity read its segment
     /// efforts: its stored detail carries the efforts key, an empty list
     /// included. A recheck instant does not end it, as it ends

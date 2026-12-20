@@ -100,7 +100,13 @@ pub const GENERATION_SETTING_KEY: &str = "derived.precedence_generation";
 /// run's power is never read against the bike's FTP. A session recorded in
 /// pieces is the sum of its pieces. A day holding any of these is scored
 /// again.
-pub const PRECEDENCE_GENERATION: u32 = 5;
+///
+/// 6: a session takes the normalized power and moving time its kept detail
+/// read gives (carnet#2153). A session-read Strava ride is listed with its
+/// average power alone; its detail read brings the power samples, whose
+/// normalized power, over the time the analysis counts, the stored detail now
+/// keeps. A day holding a ride whose detail carries them is scored again.
+pub const PRECEDENCE_GENERATION: u32 = 6;
 
 /// What one pass did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

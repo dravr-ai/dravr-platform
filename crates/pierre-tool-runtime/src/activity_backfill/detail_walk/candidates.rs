@@ -506,6 +506,7 @@ mod tests {
             activity: activity.build(),
             route: None,
             detail_read: segment_read,
+            figures_owed: false,
             segment_read,
             stored_at: None,
             place: None,
