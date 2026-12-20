@@ -898,13 +898,14 @@ async fn store_legacy_detail(fx: &Fixture, activity_id: &str) {
 }
 
 /// A detail read stored before a detail kept the normalized power its
-/// read's samples give (carnet#2153) no longer answers a session-read ride
-/// listed with a measured average power and no normalized power, so the next
-/// served read reads it once more. A detail kept since stands, whether its
-/// read gave the figure or not, and fills it into the row; so does an older
-/// one beside a session without power, or one whose row carries its own.
+/// read's samples give (carnet#2153) owes that figure on a session-read ride
+/// listed with a measured average power and no normalized power: it still
+/// answers its row, and a served read reads it again. A detail kept since
+/// owes nothing, whether its read gave the figure or not, and fills it into
+/// the row; neither does an older one beside a session without power, or one
+/// whose row carries its own.
 #[tokio::test]
-async fn a_detail_kept_before_it_kept_its_samples_figures_is_read_once_more() {
+async fn a_detail_kept_before_it_kept_its_samples_figures_owes_them() {
     let fx = fixture().await;
     let ride = |id: &str, average: Option<u32>, normalized: Option<u32>| {
         ActivityBuilder::new(id, "Ride", SportType::Ride, started(), 3_600, "sciotte")
@@ -941,10 +942,13 @@ async fn a_detail_kept_before_it_kept_its_samples_figures_is_read_once_more() {
             moving_time_seconds: normalized_power.map(|_| 3_300),
             ..ActivityDetail::default()
         };
-        assert!(cache
-            .store_activity_detail(fx.user_id, &fx.tenant, "sciotte", id, &detail, None)
-            .await
-            .unwrap());
+        assert!(
+            cache
+                .store_activity_detail(fx.user_id, &fx.tenant, "sciotte", id, &detail, None)
+                .await
+                .unwrap(),
+            "the detail of {id} must land beside its row"
+        );
     }
     for id in ["legacy", "legacy-unpowered", "legacy-own-np"] {
         store_legacy_detail(&fx, id).await;
@@ -962,12 +966,13 @@ async fn a_detail_kept_before_it_kept_its_samples_figures_is_read_once_more() {
         )
         .await
         .unwrap();
-    let mut read: Vec<(&str, bool, Option<u32>, Option<u64>)> = rows
+    let mut read: Vec<(&str, bool, bool, Option<u32>, Option<u64>)> = rows
         .iter()
         .map(|row| {
             (
                 row.activity.id(),
                 row.detail_read,
+                row.figures_owed,
                 row.activity.normalized_power(),
                 row.activity.moving_time_seconds(),
             )
@@ -977,12 +982,13 @@ async fn a_detail_kept_before_it_kept_its_samples_figures_is_read_once_more() {
     assert_eq!(
         read,
         vec![
-            ("kept-with", true, Some(238), Some(3_300)),
-            ("kept-without", true, None, None),
-            ("legacy", false, None, None),
-            ("legacy-own-np", true, Some(231), None),
-            ("legacy-unpowered", true, None, None),
+            ("kept-with", true, false, Some(238), Some(3_300)),
+            ("kept-without", true, false, None, None),
+            ("legacy", true, true, None, None),
+            ("legacy-own-np", true, false, Some(231), None),
+            ("legacy-unpowered", true, false, None, None),
         ],
-        "only a detail kept before the figures, beside a measured average and no NP, is read again"
+        "every stored detail answers its row; only one kept before the figures, beside a \
+         measured average and no NP, owes them"
     );
 }

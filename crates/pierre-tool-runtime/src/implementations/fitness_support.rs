@@ -502,7 +502,7 @@ async fn detail_cached_list(
         activities,
     )
     .await;
-    let promoted = promote_to_detail(None, activities, &plan, &served.details).await;
+    let promoted = promote_to_detail(None, activities, &plan, &served.details, &served.owed).await;
     let unread = promoted.activities.iter().any(|a| {
         a.start_date() >= plan.window_start
             && plan.provider_names.contains(&a.provider())

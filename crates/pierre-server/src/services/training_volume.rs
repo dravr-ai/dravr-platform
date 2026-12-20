@@ -237,6 +237,7 @@ mod tests {
                 activity: activity.clone(),
                 route: None,
                 detail_read: false,
+                figures_owed: false,
                 segment_read: false,
                 stored_at: None,
                 place: None,

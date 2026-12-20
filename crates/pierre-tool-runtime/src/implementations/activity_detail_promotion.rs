@@ -93,11 +93,17 @@ pub(crate) struct Promoted {
 /// keep their summaries, and once a read is refused for rate (the request
 /// budget or the provider's own 429) the rest keep theirs without asking
 /// again, since every further read would be refused the same way.
+///
+/// A stored detail in `owed` (`ServedRows::owed`) is read again like one
+/// not stored, within the same budget, so its keep gives the session the
+/// figures its samples give (carnet#2153); past the budget, or when the read
+/// fails, the stored detail serves as it is.
 pub(crate) async fn promote_to_detail(
     provider: Option<&dyn CoreFitnessProvider>,
     summaries: &[Activity],
     plan: &DetailPlan<'_>,
     stored: &HashMap<(String, String), Activity>,
+    owed: &HashSet<(String, String)>,
 ) -> Promoted {
     let mut activities = Vec::with_capacity(summaries.len());
     let mut fresh = Vec::new();
@@ -110,14 +116,23 @@ pub(crate) async fn promote_to_detail(
             continue;
         }
         let key = (activity.provider().to_owned(), activity.id().to_owned());
-        if let Some(held) = stored.get(&key) {
-            detailed_ids.insert(activity.id().to_owned());
-            activities.push(detailed(activity, held.clone()));
+        let held = stored.get(&key);
+        // The stored detail, else the summary: what an activity is served as
+        // when it is not read.
+        let mut unread = |activities: &mut Vec<Activity>| match held {
+            Some(held) => {
+                detailed_ids.insert(activity.id().to_owned());
+                activities.push(detailed(activity, held.clone()));
+            }
+            None => activities.push(activity.clone()),
+        };
+        if held.is_some() && !owed.contains(&key) {
+            unread(&mut activities);
             continue;
         }
         let Some(provider) = provider.filter(|_| !requests_spent && reads < plan.read_budget)
         else {
-            activities.push(activity.clone());
+            unread(&mut activities);
             continue;
         };
         reads += 1;
@@ -139,7 +154,7 @@ pub(crate) async fn promote_to_detail(
                     requests_spent,
                     "Detail fetch failed — retaining summary for this activity"
                 );
-                activities.push(activity.clone());
+                unread(&mut activities);
             }
         }
     }
@@ -192,7 +207,7 @@ pub(crate) fn effective_mode<'m>(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::slice;
     use std::sync::Mutex;
 
@@ -318,6 +333,7 @@ mod tests {
             &summaries,
             &plan(None, usize::MAX),
             &none(),
+            &HashSet::new(),
         )
         .await
         .activities;
@@ -346,6 +362,7 @@ mod tests {
             &summaries,
             &plan(None, usize::MAX),
             &none(),
+            &HashSet::new(),
         )
         .await
         .activities;
@@ -385,7 +402,14 @@ mod tests {
         let held = piece("second", 61, 200).device_name("Edge 1040").build();
         let stored = HashMap::from([((PROVIDER.to_owned(), "second".to_owned()), held)]);
 
-        let served = promote_to_detail(None, slice::from_ref(&ride), &plan(None, 0), &stored).await;
+        let served = promote_to_detail(
+            None,
+            slice::from_ref(&ride),
+            &plan(None, 0),
+            &stored,
+            &HashSet::new(),
+        )
+        .await;
 
         let row = &served.activities[0];
         assert_eq!(
@@ -449,6 +473,7 @@ mod tests {
             &with_an_old_run(),
             &plan(None, usize::MAX),
             &none(),
+            &HashSet::new(),
         )
         .await;
         assert_eq!(
@@ -463,6 +488,7 @@ mod tests {
             &with_an_old_run(),
             &plan(Some(30), usize::MAX),
             &none(),
+            &HashSet::new(),
         )
         .await;
         assert_eq!(
@@ -493,6 +519,7 @@ mod tests {
             &summaries(),
             &plan(None, usize::MAX),
             &stored,
+            &HashSet::new(),
         )
         .await;
 
@@ -509,6 +536,63 @@ mod tests {
         assert!(
             promoted.fresh.is_empty(),
             "bug: only reads that succeeded are fresh"
+        );
+    }
+
+    /// A stored detail that owes the figures its read's samples give is read
+    /// again within the budget (carnet#2153), and serves as stored when the
+    /// read fails or the budget is spent: the row never loses it.
+    #[tokio::test]
+    async fn an_owed_stored_detail_is_read_again_and_serves_until_then() {
+        let provider = RefusingDetail::failing_with(ErrorCode::ResourceNotFound);
+        let held = |id: &str, days: i64| {
+            ActivityBuilder::new(
+                id,
+                "Easy run",
+                SportType::Run,
+                Timestamp::now() - Elapsed::days(days),
+                1_800,
+                PROVIDER,
+            )
+            .description(format!("stored {id}"))
+            .build()
+        };
+        let stored = HashMap::from([
+            ((PROVIDER.to_owned(), "a1".to_owned()), held("a1", 1)),
+            ((PROVIDER.to_owned(), "a2".to_owned()), held("a2", 2)),
+        ]);
+        let owed = HashSet::from([
+            (PROVIDER.to_owned(), "a1".to_owned()),
+            (PROVIDER.to_owned(), "a2".to_owned()),
+        ]);
+
+        let promoted = promote_to_detail(
+            Some(&provider),
+            &summaries(),
+            &plan(None, 1),
+            &stored,
+            &owed,
+        )
+        .await;
+
+        assert_eq!(
+            provider.asked(),
+            vec!["a1"],
+            "bug: an owed detail must be read again, within the budget of one read"
+        );
+        let served: Vec<Option<&str>> = promoted
+            .activities
+            .iter()
+            .map(Activity::description)
+            .collect();
+        assert_eq!(
+            served,
+            vec![Some("stored a1"), Some("stored a2"), None],
+            "bug: a failed read or a spent budget must serve the stored detail, never the summary"
+        );
+        assert!(
+            promoted.detailed_ids.contains("a1") && promoted.detailed_ids.contains("a2"),
+            "bug: an activity served its stored detail counts as detailed"
         );
     }
 
@@ -534,6 +618,7 @@ mod tests {
             &summaries(),
             &plan(None, usize::MAX),
             &stored,
+            &HashSet::new(),
         )
         .await;
 
@@ -552,9 +637,15 @@ mod tests {
     #[tokio::test]
     async fn the_read_budget_bounds_reads_not_rows() {
         let provider = RefusingDetail::failing_with(ErrorCode::ResourceNotFound);
-        let served = promote_to_detail(Some(&provider), &summaries(), &plan(None, 1), &none())
-            .await
-            .activities;
+        let served = promote_to_detail(
+            Some(&provider),
+            &summaries(),
+            &plan(None, 1),
+            &none(),
+            &HashSet::new(),
+        )
+        .await
+        .activities;
         assert_eq!(
             provider.asked(),
             vec!["a1"],

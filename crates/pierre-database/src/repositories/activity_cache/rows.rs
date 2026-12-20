@@ -154,9 +154,9 @@ where
 
 /// Whether a row's stored detail, kept before a detail kept the figures a
 /// read's samples give (carnet#2153), leaves a session with a measured
-/// average power without its normalized power. Such a detail no longer
-/// answers the row ([`CachedActivityRow::detail_read`]), so the next served
-/// read of the activity reads it once more and keeps the figure. Only an
+/// average power without its normalized power
+/// ([`CachedActivityRow::figures_owed`]): a served read reads it again and
+/// keeps the figure. Only an
 /// average a power meter measured stands on a row: Strava's estimate is
 /// withheld before this is asked (`strava_estimate`), and the mappers leave
 /// it out of every read since carnet#2092.
@@ -238,12 +238,13 @@ where
         .try_get("detail_settled")
         .map_err(|e| AppError::database(format!("activity col detail_settled: {e}")))?;
     let read = activity_with_detail(row)?;
-    let detail_read = detail_settled && !owes_sample_figures(&read);
+    let figures_owed = detail_settled && owes_sample_figures(&read);
     Ok(CachedActivityRow {
         provider,
         activity: read.activity,
         route: joined_route_outcome(row)?,
-        detail_read,
+        detail_read: detail_settled,
+        figures_owed,
         segment_read: read.segment_read,
         stored_at: Some(timestamp_column(row, "stored_at")?),
         place: row_place_from_row(row)?,

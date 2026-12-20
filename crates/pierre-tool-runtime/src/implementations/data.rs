@@ -1060,6 +1060,7 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
                     &filtered_activities,
                     &detail_plan,
                     &served_rows.details,
+                    &served_rows.owed,
                 )
                 .await;
                 // Each detail goes beside the row its summary was listed

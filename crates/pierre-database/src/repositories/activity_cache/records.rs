@@ -128,8 +128,7 @@ pub struct ActivityDetail {
     ///
     /// Always serialized, `null` when the read gave none: the key marks a
     /// detail kept since a detail keeps what the read's samples give, so a
-    /// row read can tell a detail kept before then
-    /// ([`Self::FIGURES_KEPT_KEY`]).
+    /// row read can tell a detail kept before then (`FIGURES_KEPT_KEY`).
     #[serde(default)]
     pub normalized_power: Option<u32>,
     /// The seconds the session was ridden or run in, its stops left out.
@@ -141,7 +140,7 @@ impl ActivityDetail {
     /// The stored key whose presence marks a detail kept since a detail keeps
     /// the normalized power and moving time a read's samples give: every
     /// detail written since serializes it, `null` included.
-    pub const FIGURES_KEPT_KEY: &'static str = "normalized_power";
+    pub(crate) const FIGURES_KEPT_KEY: &'static str = "normalized_power";
 
     /// The detail-only fields a detailed read of `activity` carried. A read
     /// that carried none of them yields an empty detail ([`Self::is_empty`]):
@@ -247,7 +246,13 @@ mod tests {
             "bug: only the normalized power key is the mark: {kept}"
         );
         let before: ActivityDetail = serde_json::from_str(r#"{"laps":[]}"#).unwrap();
-        assert_eq!(before.normalized_power, None);
-        assert_eq!(before.moving_time_seconds, None);
+        assert_eq!(
+            before.normalized_power, None,
+            "bug: a detail kept before its figures read back with a normalized power"
+        );
+        assert_eq!(
+            before.moving_time_seconds, None,
+            "bug: a detail kept before its figures read back with a moving time"
+        );
     }
 }

@@ -36,7 +36,7 @@
 //! training stress each session counts for in the athlete's load
 //! (carnet#2117).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::slice;
 use std::sync::Arc;
@@ -406,10 +406,12 @@ struct SampleFigures {
 /// Both are the analysis's own: dravr-cageux scores a session over
 /// [`riding_time::riding_seconds`], and reads a ride's normalized power from
 /// its power samples over those seconds. That time is kept as the moving time
-/// when the read carries none: a row holds no samples to find the stops in. The normalized power is read only for a session whose average power
-/// the read carries: the mappers leave out the watts Strava estimated without
-/// a power meter (carnet#2105), so samples beside no average are never
-/// scored as measured power. A session in pieces has no power of its own
+/// when the read carries none: a row holds no samples to find the stops in.
+///
+/// The normalized power is read only for a session whose average power the
+/// read carries: the mappers leave out the watts Strava estimated without a
+/// power meter (carnet#2105), so samples beside no average are never scored
+/// as measured power. A session in pieces has no power of its own
 /// (`Activity::power_is_the_sessions`).
 fn sample_figures(detailed: &Activity) -> SampleFigures {
     let Some(series) = detailed.time_series_data() else {
@@ -419,7 +421,7 @@ fn sample_figures(detailed: &Activity) -> SampleFigures {
     let moving_time_seconds = (counted < detailed.duration_seconds()
         && detailed.moving_time_seconds().is_none())
     .then_some(counted);
-    let normalized_power = (detailed.normalized_power().is_none()
+    let normalized_power: Option<u32> = (detailed.normalized_power().is_none()
         && detailed.average_power().is_some()
         && detailed.power_is_the_sessions())
     .then(|| riding_time::normalized_power(series, counted, detailed.sport_type()))
@@ -442,6 +444,11 @@ pub struct ServedRows {
     /// Each served activity whose stored detail still answers it, with its
     /// detail filled in, withheld as a live read withholds it.
     pub details: HashMap<(String, String), Activity>,
+    /// The served activities of `details` whose stored detail owes the
+    /// figures its read's samples give (`CachedActivityRow::figures_owed`):
+    /// a served read reads them again within its read budget, and serves the
+    /// stored detail until one succeeds (carnet#2153).
+    pub owed: HashSet<(String, String)>,
     /// Each served activity's place, from the row it was served from.
     pub places: HashMap<(String, String), PlaceRef>,
     /// Each served session's training stress, as the athlete's training load
@@ -508,6 +515,7 @@ pub async fn stored_served_rows(
     // key the list read it from, else the one stored first.
     let mut ranked: HashMap<(String, String), (PlaceRank, PlaceRef)> = HashMap::new();
     let mut detailed = Vec::new();
+    let mut owed = HashSet::new();
     for row in rows {
         if let Some(place) = row.place.clone() {
             let key = row_key(&row.activity);
@@ -523,6 +531,9 @@ pub async fn stored_served_rows(
             }
         }
         if row.detail_read {
+            if row.figures_owed {
+                owed.insert(row_key(&row.activity));
+            }
             detailed.push(row.activity);
         }
     }
@@ -542,6 +553,7 @@ pub async fn stored_served_rows(
     let stress = served_stress(runtime, tenant_id, user_id, served, &details).await;
     ServedRows {
         details,
+        owed,
         places,
         stress,
     }
@@ -717,7 +729,7 @@ mod tests {
     /// halfway through.
     fn uneven_samples(stop: u32) -> TimeSeriesData {
         let ridden = 3_600 - stop;
-        let (timestamps, power) = (0..ridden)
+        let (timestamps, power): (Vec<u32>, Vec<Option<u32>>) = (0..ridden)
             .map(|second| {
                 let at = if second < ridden / 2 {
                     second
@@ -803,10 +815,13 @@ mod tests {
         // The mappers leave Strava's estimate out of the average: samples
         // beside none are never scored as measured power (carnet#2105).
         let estimated = sample_figures(&uneven_ride(None, Some(uneven_samples(0)), |b| b));
-        assert_eq!(estimated.normalized_power, None);
+        assert_eq!(
+            estimated.normalized_power, None,
+            "bug: samples beside no measured average were scored as measured power"
+        );
         assert_eq!(
             estimated.moving_time_seconds, None,
-            "an hour ridden without a stop keeps its elapsed time"
+            "bug: an hour ridden without a stop must keep its elapsed time"
         );
     }
 
@@ -814,7 +829,8 @@ mod tests {
     fn a_read_without_samples_gives_nothing() {
         assert_eq!(
             sample_figures(&uneven_ride(Some(200), None, |b| b)),
-            SampleFigures::default()
+            SampleFigures::default(),
+            "bug: a read without samples gave figures it holds nothing to read them from"
         );
     }
 
