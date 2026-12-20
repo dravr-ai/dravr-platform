@@ -866,6 +866,11 @@ async fn an_amend_landing_between_a_batchs_read_and_write_keeps_its_tags() {
     }
 }
 
+/// One row as the figures test reads it: its id, whether its stored detail
+/// answers it, whether that detail owes the samples' figures, and the
+/// normalized power and moving time the row reads.
+type RowFigures<'a> = (&'a str, bool, bool, Option<u32>, Option<u64>);
+
 /// Rewrite the stored detail of `activity_id` as a detail read stored it
 /// before a detail kept the figures a read's samples give: laps, and no
 /// normalized power key.
@@ -966,7 +971,7 @@ async fn a_detail_kept_before_it_kept_its_samples_figures_owes_them() {
         )
         .await
         .unwrap();
-    let mut read: Vec<(&str, bool, bool, Option<u32>, Option<u64>)> = rows
+    let mut read: Vec<RowFigures<'_>> = rows
         .iter()
         .map(|row| {
             (
