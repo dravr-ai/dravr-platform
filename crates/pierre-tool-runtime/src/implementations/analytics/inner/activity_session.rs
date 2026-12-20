@@ -14,6 +14,7 @@ use pierre_providers::deduplication::{merge_duplicates, DedupConfig};
 use tracing::warn;
 use uuid::Uuid;
 
+use crate::activity_detail_store::keep_asked_read;
 use crate::runtime::ToolRuntime;
 
 /// How far on either side of an activity its session's other pieces and
@@ -62,6 +63,20 @@ impl<'req> StoredRows<'req> {
     /// its own stored row.
     ///
     /// A store that cannot be read is logged and leaves `activity` as it is.
+    /// Keep what the analysis read of `activity` from `provider` found, and
+    /// score the athlete's stored days again when the keep changed the
+    /// figures its row is scored on (`activity_detail_store::keep_asked_read`).
+    pub(super) async fn keep_read(self, provider: &str, activity: &Activity) {
+        keep_asked_read(
+            self.resources,
+            self.tenant,
+            self.user_uuid,
+            provider,
+            activity,
+        )
+        .await;
+    }
+
     pub(super) async fn whole_session(self, activity: Activity) -> Activity {
         let length = i64::try_from(activity.duration_seconds()).unwrap_or(i64::MAX);
         let start = activity.start_date();

@@ -68,6 +68,7 @@ use uuid::Uuid;
 use crate::context::scoped_read_subject;
 use crate::implementations::stored_physiology::stored_athlete_inputs;
 use crate::runtime::ToolRuntime;
+use crate::training_history_compute::try_recompute_stored_history;
 
 /// Minutes a stored detail read that carried no detail-only field answers
 /// the row before the detail is read again.
@@ -171,6 +172,74 @@ pub async fn store_detail(
     };
     store_detail_answered_by(repos, tenant_id, user_id, keep, detailed, copy).await
         == DetailKept::Stored
+}
+
+/// Keep what an analysis read of `read`, an activity of `provider`, found,
+/// and score the athlete's stored days again when the keep changed the
+/// normalized power or the moving time its row is scored on (carnet#2153).
+///
+/// Every stored day is scored again (`try_recompute_stored_history`), as a
+/// saved threshold scores them: a window starting on the session's own day
+/// could not vouch for that day, which needs the warm-up before it.
+///
+/// An analysis reads the provider live, samples included, and scores what it
+/// read, while the training load scores the stored row. A detail stored
+/// before a detail kept what its samples give left an older session's row on
+/// its average power: asking about the session makes its analysis and its
+/// load read one TSS. A read without samples carries nothing its row lacks,
+/// and is not kept. Neither is one whose row is not cached under the key it
+/// would be kept under ([`answered_key`]). A read or a rescore that fails is
+/// logged: the analysis answers from the read in hand either way.
+pub async fn keep_asked_read(
+    runtime: &Arc<dyn ToolRuntime>,
+    tenant_id: TenantId,
+    user_id: Uuid,
+    provider: &str,
+    read: &Activity,
+) {
+    if read.time_series_data().is_none() {
+        return;
+    }
+    let key = answered_key(provider, read);
+    let scored_on = || async {
+        runtime
+            .repos()
+            .activity_cache
+            .get_cached_activity(user_id, &tenant_id, key, read.id())
+            .await
+            .map(|row| row.map(|row| (row.normalized_power(), row.moving_time_seconds())))
+    };
+    let before = match scored_on().await {
+        Ok(Some(before)) => before,
+        Ok(None) => return,
+        Err(e) => {
+            warn!(activity_id = read.id(), provider = key, error = %e, "reading the row of an analysed activity failed; its read is not kept");
+            return;
+        }
+    };
+    if !store_detail(
+        runtime.repos(),
+        runtime.live_activities().as_ref(),
+        tenant_id,
+        user_id,
+        provider,
+        read,
+    )
+    .await
+    {
+        return;
+    }
+    match scored_on().await {
+        Ok(Some(after)) if after != before => {
+            if let Err(e) = try_recompute_stored_history(runtime, tenant_id, user_id).await {
+                warn!(activity_id = read.id(), error = %e, "scoring the stored days again after an analysed read was kept failed");
+            }
+        }
+        Ok(_) => {}
+        Err(e) => {
+            warn!(activity_id = read.id(), provider = key, error = %e, "reading the row of an analysed activity after its keep failed; its days are not scored again");
+        }
+    }
 }
 
 /// Where and how a detail read is kept.

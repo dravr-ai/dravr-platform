@@ -236,7 +236,14 @@ async fn fetch_and_analyze_activity(
     match fetched {
         Ok(activity) => {
             let activity = match stored {
-                Some(stored) => stored.whole_session(activity).await,
+                Some(stored) => {
+                    // Only the provider's own read is its row's detail: a
+                    // copy an upload stands in with is not.
+                    if reader.is_none() {
+                        stored.keep_read(provider.name(), &activity).await;
+                    }
+                    stored.whole_session(activity).await
+                }
                 None => activity,
             };
             let (mut analysis, metadata) =
