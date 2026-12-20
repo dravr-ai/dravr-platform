@@ -510,7 +510,7 @@ async fn a_run_with_a_power_meter_is_scored_as_one_without() -> Result<()> {
 /// One sample a second of an hour's ride alternating five minutes at 120 W
 /// and five at 280 W, 200 W on average, the recorder paused for ten minutes
 /// halfway through: 50 minutes ridden.
-fn uneven_samples() -> TimeSeriesData {
+pub(crate) fn uneven_samples() -> TimeSeriesData {
     let (timestamps, power): (Vec<u32>, Vec<Option<u32>>) = (0..3_000_u32)
         .map(|second| {
             let at = if second < 1_500 { second } else { second + 600 };
