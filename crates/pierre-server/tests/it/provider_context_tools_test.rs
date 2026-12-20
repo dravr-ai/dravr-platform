@@ -1,5 +1,5 @@
 // ABOUTME: Strava's own zones, best efforts, records, weight and gear on the analyse and profile tools, labelled, live and never stored
-// ABOUTME: The gear ledger and the effective physiology never take them; an absent, refused or failed read leaves the block out; a ride's power reads against the saved FTP
+// ABOUTME: The gear ledger and the effective physiology never take them; an absent, refused or failed read leaves the block out; a ride's power reads against the saved FTP, in its analysis and its stored day
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -17,6 +17,7 @@
 use crate::coach_athlete_reads_test::fixture_on;
 use crate::common;
 use crate::common::create_test_user_with_plan;
+use crate::saved_ftp_load_test::uneven_samples;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -30,13 +31,14 @@ use pierre_core::models::provider_context::{
     ProviderHeartRateZone, ProviderPersonalRecord, ProviderWeight,
 };
 use pierre_core::models::{
-    Activity, ActivityBuilder, Athlete, GearDeclaration, GearKind, SportType, TenantId,
-    UserOAuthToken, UserPhysiologicalProfile,
+    Activity, ActivityBuilder, Athlete, ConnectionType, GearDeclaration, GearKind, SportType,
+    TenantId, UserOAuthToken, UserPhysiologicalProfile,
 };
 use pierre_core::pagination::{CursorPage, PaginationParams};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::{Transport, TransportPolicy};
 use pierre_database::repositories::{CoachReadClass, PersonalBest};
+use pierre_fitness_compute::warmup_days;
 use pierre_mcp_server::context::ServerContext;
 use pierre_providers::core::{
     ActivityQueryParams, FitnessProvider, OAuth2Credentials, ProviderConfig, ProviderFactory,
@@ -51,6 +53,9 @@ use pierre_services::stored_health::Anchors;
 use pierre_test_support::numbers::mentions_number;
 use pierre_tool_runtime::protocol::{UniversalExecutor, UniversalRequest, UniversalResponse};
 use pierre_tool_runtime::runtime::ToolRuntime;
+use pierre_tool_runtime::training_history_compute::{
+    compute_and_persist_history, default_window, fetch_history_rows, DEFAULT_BACKFILL_DAYS,
+};
 use serde_json::{json, Value};
 use std::time::{Duration as StdDuration, Instant};
 use tokio::time;
@@ -156,6 +161,28 @@ fn scored_ride(provider: &str) -> Activity {
     .build()
 }
 
+/// The id of an older ride the session lists with its average power alone,
+/// while its read brings the power samples (carnet#2153).
+const SAMPLED_RIDE_ID: &str = "9004";
+
+/// How many days back the sampled ride was ridden: past the activity list's
+/// fourteen-day detail window, so no list read details it again.
+const SAMPLED_RIDE_DAYS_AGO: i64 = 16;
+
+/// An hour's ride at 200 W average, `days_ago` days back, as `provider`'s
+/// session lists it: its average power alone.
+fn listed_ride(provider: &str, id: &str, days_ago: i64) -> ActivityBuilder {
+    ActivityBuilder::new(
+        id,
+        "Over-unders",
+        SportType::Ride,
+        Timestamp::now() - Elapsed::days(days_ago),
+        3_600,
+        provider,
+    )
+    .average_power(200)
+}
+
 #[async_trait]
 impl FitnessProvider for Strava {
     fn name(&self) -> &'static str {
@@ -203,6 +230,9 @@ impl FitnessProvider for Strava {
             "9001" => Ok(run()),
             RIDE_ID => Ok(ride(self.name)),
             SCORED_RIDE_ID => Ok(scored_ride(self.name)),
+            SAMPLED_RIDE_ID => Ok(listed_ride(self.name, id, SAMPLED_RIDE_DAYS_AGO)
+                .time_series_data(uneven_samples())
+                .build()),
             _ => Err(AppError::not_found(id.to_owned())),
         }
     }
@@ -1137,5 +1167,117 @@ async fn an_ftp_saved_from_first_party_only_data_is_withheld_from_an_external_ca
     assert_eq!(
         metrics["ftp_watts"], 265,
         "a first-party read keeps the FTP: {own}"
+    );
+}
+
+/// The loads of the athlete's stored days that hold a session, lowest first.
+async fn stored_loads(a: &AthleteFixture) -> Vec<f64> {
+    let runtime: Arc<dyn ToolRuntime> = a.resources.clone();
+    let (from, to) = default_window(&runtime, a.user_id).await.unwrap();
+    let mut loads: Vec<f64> = fetch_history_rows(&runtime.data(), a.tenant, a.user_id, from, to)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|day| day.daily_load)
+        .filter(|load| *load > 0.0)
+        .collect();
+    loads.sort_by(f64::total_cmp);
+    loads
+}
+
+#[tokio::test]
+async fn an_older_ride_asked_about_keeps_its_read_and_its_day_is_scored_on_its_samples() {
+    // The session lists an older ride with its average power alone; asking
+    // about it reads the session live, samples included (carnet#2153).
+    let a = athlete(Mode::Reports).await;
+    let runtime: Arc<dyn ToolRuntime> = a.resources.clone();
+    let repos = runtime.repos();
+    repos
+        .provider_connections
+        .register_connection(a.user_id, a.tenant, SCIOTTE, &ConnectionType::OAuth, None)
+        .await
+        .unwrap();
+    // A ride a week for thirty weeks, and one on the first day of the default
+    // window's warm-up, so the window is warmed whole and asks no history walk.
+    let ctl_days = runtime
+        .cageux_config()
+        .algorithms
+        .params
+        .training_load_ctl_days;
+    let warmup = warmup_days(ctl_days);
+    let mut rides: Vec<Activity> = (0..30_i64)
+        .map(|week| {
+            let days_ago = week * 7 + 2;
+            let id = if days_ago == SAMPLED_RIDE_DAYS_AGO {
+                SAMPLED_RIDE_ID.to_owned()
+            } else {
+                format!("ride-{week}")
+            };
+            listed_ride(SCIOTTE, &id, days_ago).build()
+        })
+        .collect();
+    rides.push(listed_ride(SCIOTTE, "warm-up", DEFAULT_BACKFILL_DAYS + warmup).build());
+    repos
+        .activity_cache
+        .upsert_activities(a.user_id, &a.tenant, SCIOTTE, &rides)
+        .await
+        .unwrap();
+    save_ftp(&a, 250, TransportPolicy::AnyTransport).await;
+    let (from, to) = default_window(&runtime, a.user_id).await.unwrap();
+    compute_and_persist_history(&runtime, a.tenant, a.user_id, from, to)
+        .await
+        .unwrap();
+    // (200 / 250)² x 100 = 64 on the average over the whole hour.
+    let listed = stored_loads(&a).await;
+    assert!(
+        listed.len() >= 4 && listed.iter().all(|load| (load - 64.0).abs() < 0.5),
+        "before the ask every ride reads its average: {listed:?}"
+    );
+
+    let asked = json!({ "provider": "strava", "activity_id": SAMPLED_RIDE_ID });
+    let body = payload(&call(&a, "get_activity_intelligence", asked.clone()).await);
+    let (_, metrics) = analysis(&body);
+    let analysed = metrics["training_stress_score"]
+        .as_f64()
+        .unwrap_or_else(|| panic!("the analysis scores the ride's power: {body}"));
+    assert!(
+        analysed > 66.0,
+        "the analysis scores the samples' normalized power over the 50 minutes ridden, \
+         not the average: {body}"
+    );
+    let row = repos
+        .activity_cache
+        .get_cached_activity(a.user_id, &a.tenant, SCIOTTE, SAMPLED_RIDE_ID)
+        .await
+        .unwrap()
+        .expect("the listed ride");
+    let read = metrics["normalized_power"]
+        .as_f64()
+        .unwrap_or_else(|| panic!("the analysis reads a normalized power: {body}"));
+    assert!(
+        row.normalized_power()
+            .is_some_and(|kept| (f64::from(kept) - read).abs() <= 0.5),
+        "the row keeps the normalized power its analysis read, {read}: {:?}",
+        row.normalized_power()
+    );
+    let scored = stored_loads(&a).await;
+    let (asked_day, others) = scored.split_last().expect("stored days");
+    assert!(
+        (asked_day - analysed).abs() < 0.5,
+        "the day of the ride asked about reads its analysis, {analysed}: {scored:?}"
+    );
+    assert!(
+        others.len() >= 4 && others.iter().all(|load| (load - 64.0).abs() < 0.5),
+        "the rides nobody asked about keep their average: {scored:?}"
+    );
+
+    // Asked again, the read moves nothing its row is scored on, so no day is
+    // scored again: an FTP saved since without a rescore still reads nowhere.
+    save_ftp(&a, 300, TransportPolicy::AnyTransport).await;
+    payload(&call(&a, "get_activity_intelligence", asked).await);
+    assert_eq!(
+        stored_loads(&a).await,
+        scored,
+        "a second ask of the same ride scores no day again"
     );
 }

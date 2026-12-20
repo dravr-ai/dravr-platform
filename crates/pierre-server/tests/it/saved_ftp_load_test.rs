@@ -21,7 +21,7 @@ use pierre_core::models::{Activity, ActivityBuilder, SportType, TenantId, TimeSe
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
 use pierre_fitness_compute::read_power;
-use pierre_tool_runtime::activity_detail_store::{keep_asked_read, store_detail};
+use pierre_tool_runtime::activity_detail_store::store_detail;
 use pierre_tool_runtime::protocols::{UniversalRequest, UniversalToolExecutor};
 use pierre_tool_runtime::training_history_compute::{
     compute_and_persist_history, default_window, fetch_history_rows,
@@ -510,7 +510,7 @@ async fn a_run_with_a_power_meter_is_scored_as_one_without() -> Result<()> {
 /// One sample a second of an hour's ride alternating five minutes at 120 W
 /// and five at 280 W, 200 W on average, the recorder paused for ten minutes
 /// halfway through: 50 minutes ridden.
-fn uneven_samples() -> TimeSeriesData {
+pub(crate) fn uneven_samples() -> TimeSeriesData {
     let (timestamps, power): (Vec<u32>, Vec<Option<u32>>) = (0..3_000_u32)
         .map(|second| {
             let at = if second < 1_500 { second } else { second + 600 };
@@ -608,55 +608,6 @@ async fn a_ride_listed_with_its_average_takes_its_detail_reads_normalized_power_
     assert!(
         (stored - analysed).abs() < 0.5,
         "the analysis of the stored ride reads {stored}, the session read's {analysed}"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn an_older_ride_asked_about_is_scored_again_on_its_samples() -> Result<()> {
-    // A session ride whose detail was kept before details kept the samples'
-    // figures: its stored day reads its average. Asking about it reads the
-    // provider live, samples included (carnet#2153).
-    let athlete = athlete(&|id, at| {
-        vec![
-            ActivityBuilder::new(id, "Uneven ride", SportType::Ride, at, 3_600, UPLOAD)
-                .average_power(200)
-                .build(),
-        ]
-    })
-    .await?;
-    athlete
-        .call("set_physiology", json!({ "ftp_watts": 250 }))
-        .await?;
-    let resources = Arc::clone(&athlete.executor.resources);
-    let repos = resources.repos();
-    // Sixteen days back: past the activity list's fourteen-day detail window,
-    // so no list read ever details it again.
-    let asked = "session-3";
-    let listed = repos
-        .activity_cache
-        .get_cached_activity(athlete.user_id, &athlete.tenant, UPLOAD, asked)
-        .await?
-        .expect("the listed ride");
-    let mut read = serde_json::to_value(&listed)?;
-    read["time_series_data"] = serde_json::to_value(uneven_samples())?;
-    let read: Activity = serde_json::from_value(read)?;
-    let analysed = read_power(&read, Some(250), &resources.cageux_config().algorithms)
-        .training_stress_score
-        .expect("the analysis scores the ride's power");
-
-    keep_asked_read(&resources, athlete.tenant, athlete.user_id, UPLOAD, &read).await;
-
-    let mut loads = athlete.stored().await?;
-    loads.sort_by(f64::total_cmp);
-    let (asked_day, others) = loads.split_last().expect("stored days");
-    assert!(
-        (asked_day - analysed).abs() < 0.5,
-        "the day of the ride asked about reads its analysis, {analysed}: {loads:?}"
-    );
-    assert!(
-        others.len() >= 4 && others.iter().all(|load| (load - 64.0).abs() < 0.5),
-        "the rides nobody asked about keep their average: {loads:?}"
     );
     Ok(())
 }

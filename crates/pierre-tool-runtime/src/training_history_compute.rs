@@ -77,9 +77,10 @@ enum DepthAsk {
     /// each of those would warm and ask again. On 2026-11-10 that loop ran
     /// about once a second per provider for one athlete with Strava, Wahoo and
     /// Intervals.icu connected, and spent the Strava app's daily budget for
-    /// every athlete (carnet#1478). Only a capture constructs it, so it is
-    /// gated with the capture rail.
-    #[cfg(feature = "tools-data")]
+    /// every athlete (carnet#1478). A rescore after a kept analysis read
+    /// never asks either: asking about a session reads nothing more from its
+    /// provider (carnet#2153). Gated with the two callers that construct it.
+    #[cfg(any(feature = "tools-data", feature = "tools-analytics"))]
     Withheld,
 }
 
@@ -686,6 +687,36 @@ pub enum HistoryRefresh {
         /// Why, in words fit for the athlete.
         reason: String,
     },
+}
+
+/// Score every stored day of the athlete again, as
+/// [`try_recompute_stored_history`] does, asking the capture rail for no
+/// depth ([`DepthAsk::Withheld`]): it runs after an analysis kept the read it
+/// scored, and asking about a session reads nothing more from its provider
+/// (carnet#2153). `None` when no daily row is stored.
+///
+/// # Errors
+///
+/// Returns [`AppError`] when a read, the compute or a write fails.
+#[cfg(feature = "tools-analytics")]
+pub(crate) async fn rescore_stored_history(
+    resources: &Arc<dyn ToolRuntime>,
+    tenant_id: TenantId,
+    user_id: Uuid,
+) -> AppResult<Option<TrainingHistoryComputed>> {
+    let (_, to) = default_window(resources, user_id).await?;
+    let Some(oldest) = oldest_stored_day(resources, tenant_id, user_id, to).await? else {
+        return Ok(None);
+    };
+    ai_scope::unfiltered(compute_and_persist_unfiltered(
+        resources,
+        tenant_id,
+        user_id,
+        (oldest, to),
+        DepthAsk::Withheld,
+    ))
+    .await
+    .map(Some)
 }
 
 /// [`recompute_stored_history`], with the error kept typed: `None` when no

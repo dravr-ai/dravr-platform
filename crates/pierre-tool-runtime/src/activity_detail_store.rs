@@ -14,8 +14,9 @@
 //! row fills the fields its list copy lacks from it. Every detail reader goes
 //! through this module: the activity view and the Home map's route read
 //! (`pierre-server`'s activity detail and route services), `get_activities`,
-//! which details the activities of the last fourteen days, and the detail
-//! walk.
+//! which details the activities of the last fourteen days, the activity
+//! analysis, which keeps the read it scored (`keep_asked_read`), and the
+//! detail walk.
 //!
 //! A kept detail read's route is kept too, as the activity's stored track
 //! (`keep_route`): a session-read list row carries no route overview, so the
@@ -28,7 +29,9 @@
 //! listed with its average power alone while its detail read brings the
 //! power samples, and the samples are never stored with the row: without
 //! this its analysis scores the samples' normalized power while its load
-//! scores the average (carnet#2153).
+//! scores the average (carnet#2153). Asking about a session keeps the read
+//! its analysis scored, and scores the athlete's stored days again when the
+//! keep moved those figures.
 //!
 //! `get_activities` reads every served list's cached rows once
 //! ([`stored_served_rows`]): the same read yields the stored details, each
@@ -68,7 +71,8 @@ use uuid::Uuid;
 use crate::context::scoped_read_subject;
 use crate::implementations::stored_physiology::stored_athlete_inputs;
 use crate::runtime::ToolRuntime;
-use crate::training_history_compute::try_recompute_stored_history;
+#[cfg(feature = "tools-analytics")]
+use crate::training_history_compute::rescore_stored_history;
 
 /// Minutes a stored detail read that carried no detail-only field answers
 /// the row before the detail is read again.
@@ -178,9 +182,10 @@ pub async fn store_detail(
 /// and score the athlete's stored days again when the keep changed the
 /// normalized power or the moving time its row is scored on (carnet#2153).
 ///
-/// Every stored day is scored again (`try_recompute_stored_history`), as a
-/// saved threshold scores them: a window starting on the session's own day
-/// could not vouch for that day, which needs the warm-up before it.
+/// Every stored day is scored again (`rescore_stored_history`), as a saved
+/// threshold scores them, but without asking the provider for missing
+/// depth: a window starting on the session's own day could not vouch for
+/// that day, which needs the warm-up before it.
 ///
 /// An analysis reads the provider live, samples included, and scores what it
 /// read, while the training load scores the stored row. A detail stored
@@ -190,7 +195,8 @@ pub async fn store_detail(
 /// and is not kept. Neither is one whose row is not cached under the key it
 /// would be kept under ([`answered_key`]). A read or a rescore that fails is
 /// logged: the analysis answers from the read in hand either way.
-pub async fn keep_asked_read(
+#[cfg(feature = "tools-analytics")]
+pub(crate) async fn keep_asked_read(
     runtime: &Arc<dyn ToolRuntime>,
     tenant_id: TenantId,
     user_id: Uuid,
@@ -231,7 +237,7 @@ pub async fn keep_asked_read(
     }
     match scored_on().await {
         Ok(Some(after)) if after != before => {
-            if let Err(e) = try_recompute_stored_history(runtime, tenant_id, user_id).await {
+            if let Err(e) = rescore_stored_history(runtime, tenant_id, user_id).await {
                 warn!(activity_id = read.id(), error = %e, "scoring the stored days again after an analysed read was kept failed");
             }
         }

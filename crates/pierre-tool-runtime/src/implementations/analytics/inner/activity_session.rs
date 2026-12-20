@@ -52,17 +52,6 @@ impl<'req> StoredRows<'req> {
         })
     }
 
-    /// The session `activity` belongs to when it was recorded in pieces,
-    /// `activity` itself when it was recorded in one.
-    ///
-    /// A device that splits a ride leaves one row per piece, and the activity
-    /// list and the training load show the session they make
-    /// ([`merge_duplicates`]). An analysis asked for by one of their ids reads
-    /// that session too, so the ride has one distance and one TSS wherever the
-    /// athlete meets it. `activity` is the copy just read, so it stands for
-    /// its own stored row.
-    ///
-    /// A store that cannot be read is logged and leaves `activity` as it is.
     /// Keep what the analysis read of `activity` from `provider` found, and
     /// score the athlete's stored days again when the keep changed the
     /// figures its row is scored on (`activity_detail_store::keep_asked_read`).
@@ -77,6 +66,17 @@ impl<'req> StoredRows<'req> {
         .await;
     }
 
+    /// The session `activity` belongs to when it was recorded in pieces,
+    /// `activity` itself when it was recorded in one.
+    ///
+    /// A device that splits a ride leaves one row per piece, and the activity
+    /// list and the training load show the session they make
+    /// ([`merge_duplicates`]). An analysis asked for by one of their ids reads
+    /// that session too, so the ride has one distance and one TSS wherever the
+    /// athlete meets it. `activity` is the copy just read, so it stands for
+    /// its own stored row.
+    ///
+    /// A store that cannot be read is logged and leaves `activity` as it is.
     pub(super) async fn whole_session(self, activity: Activity) -> Activity {
         let length = i64::try_from(activity.duration_seconds()).unwrap_or(i64::MAX);
         let start = activity.start_date();
