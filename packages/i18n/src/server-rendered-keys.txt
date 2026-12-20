@@ -21,7 +21,6 @@ agents.team_reason.fuelling
 agents.team_reason.mobility
 agents.team_reason.recovery
 chat.newConversationTitle
-chat.newConversationTitlePrefix
 chat.science_change.fitness_score
 chat.science_change.pace_zones
 chat.science_change.training_load
@@ -279,7 +278,6 @@ commands.season.opener
 commands.season.opener_availability
 commands.season.opener_room
 commands.season.start_failed
-commands.status.channel_label
 commands.status.description
 commands.status.groups_label
 commands.status.groups_none

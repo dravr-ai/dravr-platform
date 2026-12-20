@@ -1062,7 +1062,6 @@
     "newChat": "Nouvelle discussion",
     "newConversation": "Nouvelle conversation",
     "newConversationTitle": "Nouvelle discussion",
-    "newConversationTitlePrefix": "Discussion",
     "newGroupChat": "Nouvelle discussion de groupe",
     "newMenuButton": "Nouveau",
     "noChatsEmptyHint": "Aucune discussion pour l’instant — démarres-en une avec le \"+\" à côté de la discussion",
@@ -1909,7 +1908,6 @@
       "start_failed": "Je n'ai pas pu lancer la marche de saison sur cette conversation. Réessaie dans un instant."
     },
     "status": {
-      "channel_label": "\n- Canal : {0}",
       "description": "Résumé de ton compte",
       "groups_label": "\n- Groupes : {0}",
       "groups_none": "\n- Groupes : aucun pour le moment",

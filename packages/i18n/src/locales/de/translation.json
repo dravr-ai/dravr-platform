@@ -1062,7 +1062,6 @@
     "newChat": "Neuer Chat",
     "newConversation": "Neue Unterhaltung",
     "newConversationTitle": "Neuer Chat",
-    "newConversationTitlePrefix": "Chat",
     "newGroupChat": "Neuer Gruppenchat",
     "newMenuButton": "Neu",
     "noChatsEmptyHint": "Noch keine Chats — starte einen über das \"+\" neben dem Chat",
@@ -1909,7 +1908,6 @@
       "start_failed": "Ich konnte den Saison-Durchgang in dieser Unterhaltung nicht starten. Versuch es gleich noch einmal."
     },
     "status": {
-      "channel_label": "\n- Kanal: {0}",
       "description": "Kontoübersicht",
       "groups_label": "\n- Gruppen: {0}",
       "groups_none": "\n- Gruppen: noch keine",

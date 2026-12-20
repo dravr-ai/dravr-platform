@@ -1062,7 +1062,6 @@
     "newChat": "Nova conversa",
     "newConversation": "Nova conversa",
     "newConversationTitle": "Nova conversa",
-    "newConversationTitlePrefix": "Conversa",
     "newGroupChat": "Nova conversa de grupo",
     "newMenuButton": "Novo",
     "noChatsEmptyHint": "Ainda não há conversas — começa uma com o \"+\" ao lado da conversa",
@@ -1909,7 +1908,6 @@
       "start_failed": "Não consegui iniciar o percurso da época nesta conversa. Tente de novo daqui a pouco."
     },
     "status": {
-      "channel_label": "\n- Canal: {0}",
       "description": "Resumo da tua conta",
       "groups_label": "\n- Grupos: {0}",
       "groups_none": "\n- Grupos: nenhum até agora",
