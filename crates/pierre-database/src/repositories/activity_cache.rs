@@ -62,7 +62,9 @@ pub struct CachedActivityRow {
     /// Whether a stored detail read of the activity still answers it
     /// ([`ActivityCacheRepository::store_activity_detail`]): one that carried
     /// splits or laps always does, one that carried neither until its recheck
-    /// instant.
+    /// instant. One kept before a detail kept the normalized power its read's
+    /// samples give no longer does when the session has a measured average
+    /// power and no normalized power (carnet#2153): it is read once more.
     pub detail_read: bool,
     /// Whether a stored detail read of the activity read its segment
     /// efforts: its stored detail carries the efforts key, an empty list

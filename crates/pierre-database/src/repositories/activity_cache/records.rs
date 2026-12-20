@@ -94,6 +94,12 @@ pub struct ActivityFetchFailureRecord {
 /// it, and read back into every cached activity whose list copy lacks them:
 /// a detail read once is served from here from then on. The keys are the
 /// [`Activity`] fields they fill, under the same names.
+///
+/// It also keeps what the read gives the session's training stress: its
+/// normalized power and the time it was ridden in, the read's own or, when
+/// it has none, what its samples give (carnet#2153). A provider's list copy
+/// can lack both while its detail read brings the power samples, and the
+/// samples are never stored with the row.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ActivityDetail {
     /// The provider's uniform distance buckets, in order.
@@ -118,9 +124,25 @@ pub struct ActivityDetail {
     /// the athlete strip it before serializing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private_note: Option<String>,
+    /// The session's normalized power, watts.
+    ///
+    /// Always serialized, `null` when the read gave none: the key marks a
+    /// detail kept since a detail keeps what the read's samples give, so a
+    /// row read can tell a detail kept before then
+    /// ([`Self::FIGURES_KEPT_KEY`]).
+    #[serde(default)]
+    pub normalized_power: Option<u32>,
+    /// The seconds the session was ridden or run in, its stops left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moving_time_seconds: Option<u64>,
 }
 
 impl ActivityDetail {
+    /// The stored key whose presence marks a detail kept since a detail keeps
+    /// the normalized power and moving time a read's samples give: every
+    /// detail written since serializes it, `null` included.
+    pub const FIGURES_KEPT_KEY: &'static str = "normalized_power";
+
     /// The detail-only fields a detailed read of `activity` carried. A read
     /// that carried none of them yields an empty detail ([`Self::is_empty`]):
     /// stored, it fills nothing, and it answers the row only until its
@@ -138,6 +160,8 @@ impl ActivityDetail {
             segment_efforts: activity.segment_efforts().cloned(),
             gear: activity.gear().cloned(),
             private_note: activity.private_note().map(str::to_owned),
+            normalized_power: activity.normalized_power(),
+            moving_time_seconds: activity.moving_time_seconds(),
         }
     }
 
@@ -150,6 +174,9 @@ impl ActivityDetail {
     /// alone proves no more than an empty read does, so the read is checked
     /// again at its recheck instant. The stamp still serializes, and that key
     /// is what marks the row's segments as read.
+    ///
+    /// The normalized power and the moving time are left out: a list read
+    /// carries them too, so they prove no detail read.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         let no_efforts = match &self.segment_efforts {
@@ -186,7 +213,7 @@ mod tests {
         );
         let json = serde_json::to_string(&stamped).unwrap();
         assert_eq!(
-            json, r#"{"segment_efforts":[]}"#,
+            json, r#"{"segment_efforts":[],"normalized_power":null}"#,
             "bug: the empty efforts list must still serialize as the segment-read stamp"
         );
         let with_laps = ActivityDetail {
@@ -198,5 +225,29 @@ mod tests {
             !with_laps.is_empty(),
             "bug: only the efforts list is read through to its contents"
         );
+    }
+
+    /// Every detail written since carnet#2153 carries the normalized power
+    /// key, `null` when the read gave none, and one kept before reads back
+    /// without the figure.
+    #[test]
+    fn the_normalized_power_key_marks_a_detail_kept_with_its_figures() {
+        let kept = serde_json::to_value(ActivityDetail {
+            laps: Some(Vec::new()),
+            ..ActivityDetail::default()
+        })
+        .unwrap();
+        assert!(
+            kept.get(ActivityDetail::FIGURES_KEPT_KEY)
+                .is_some_and(serde_json::Value::is_null),
+            "bug: a detail without the figure still marks itself kept with it: {kept}"
+        );
+        assert!(
+            kept.get("moving_time_seconds").is_none(),
+            "bug: only the normalized power key is the mark: {kept}"
+        );
+        let before: ActivityDetail = serde_json::from_str(r#"{"laps":[]}"#).unwrap();
+        assert_eq!(before.normalized_power, None);
+        assert_eq!(before.moving_time_seconds, None);
     }
 }

@@ -865,3 +865,124 @@ async fn an_amend_landing_between_a_batchs_read_and_write_keeps_its_tags() {
         );
     }
 }
+
+/// Rewrite the stored detail of `activity_id` as a detail read stored it
+/// before a detail kept the figures a read's samples give: laps, and no
+/// normalized power key.
+async fn store_legacy_detail(fx: &Fixture, activity_id: &str) {
+    const SQL: &str = "UPDATE cached_activities SET detail_json = $1, detail_recheck_at = NULL \
+                       WHERE user_id = $2 AND tenant_id = $3 AND activity_id = $4";
+    let legacy = serde_json::json!({ "laps": [lap()] }).to_string();
+    let rows = match fx.database.backend() {
+        DatabaseBackend::SQLite(db) => sqlx::query(SQL)
+            .bind(&legacy)
+            .bind(fx.user_id.to_string())
+            .bind(fx.tenant.to_string())
+            .bind(activity_id)
+            .execute(db.pool())
+            .await
+            .unwrap()
+            .rows_affected(),
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(db) => sqlx::query(SQL)
+            .bind(&legacy)
+            .bind(fx.user_id.to_string())
+            .bind(fx.tenant.to_string())
+            .bind(activity_id)
+            .execute(db.pool())
+            .await
+            .unwrap()
+            .rows_affected(),
+    };
+    assert_eq!(rows, 1, "the legacy detail must land on its row");
+}
+
+/// A detail read stored before a detail kept the normalized power its
+/// read's samples give (carnet#2153) no longer answers a session-read ride
+/// listed with a measured average power and no normalized power, so the next
+/// served read reads it once more. A detail kept since stands, whether its
+/// read gave the figure or not, and fills it into the row; so does an older
+/// one beside a session without power, or one whose row carries its own.
+#[tokio::test]
+async fn a_detail_kept_before_it_kept_its_samples_figures_is_read_once_more() {
+    let fx = fixture().await;
+    let ride = |id: &str, average: Option<u32>, normalized: Option<u32>| {
+        ActivityBuilder::new(id, "Ride", SportType::Ride, started(), 3_600, "sciotte")
+            .average_power_opt(average)
+            .normalized_power_opt(normalized)
+            .build()
+    };
+    let cache = &fx.database.repositories().activity_cache;
+    cache
+        .upsert_activities(
+            fx.user_id,
+            &fx.tenant,
+            "sciotte",
+            &[
+                ride("legacy", Some(200), None),
+                ride("kept-without", Some(200), None),
+                ride("kept-with", Some(200), None),
+                ride("legacy-unpowered", None, None),
+                ride("legacy-own-np", Some(200), Some(231)),
+            ],
+        )
+        .await
+        .unwrap();
+    for (id, normalized_power) in [
+        ("legacy", None),
+        ("kept-without", None),
+        ("kept-with", Some(238)),
+        ("legacy-unpowered", None),
+        ("legacy-own-np", None),
+    ] {
+        let detail = ActivityDetail {
+            laps: Some(vec![lap()]),
+            normalized_power,
+            moving_time_seconds: normalized_power.map(|_| 3_300),
+            ..ActivityDetail::default()
+        };
+        assert!(cache
+            .store_activity_detail(fx.user_id, &fx.tenant, "sciotte", id, &detail, None)
+            .await
+            .unwrap());
+    }
+    for id in ["legacy", "legacy-unpowered", "legacy-own-np"] {
+        store_legacy_detail(&fx, id).await;
+    }
+
+    let rows = cache
+        .get_cached_activity_rows(
+            fx.user_id,
+            &fx.tenant,
+            &CachedRowsQuery::window(
+                started() - Elapsed::hours(1),
+                started() + Elapsed::hours(1),
+                10,
+            ),
+        )
+        .await
+        .unwrap();
+    let mut read: Vec<(&str, bool, Option<u32>, Option<u64>)> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.activity.id(),
+                row.detail_read,
+                row.activity.normalized_power(),
+                row.activity.moving_time_seconds(),
+            )
+        })
+        .collect();
+    read.sort_unstable();
+    assert_eq!(
+        read,
+        vec![
+            ("kept-with", true, Some(238), Some(3_300)),
+            ("kept-without", true, None, None),
+            ("legacy", false, None, None),
+            ("legacy-own-np", true, Some(231), None),
+            ("legacy-unpowered", true, None, None),
+        ],
+        "only a detail kept before the figures, beside a measured average and no NP, is read again"
+    );
+}

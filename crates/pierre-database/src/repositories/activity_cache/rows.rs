@@ -13,8 +13,8 @@ use super::super::activity_route_tracks::joined_route_outcome;
 use super::place::row_place_from_row;
 use super::strava_estimate;
 use super::{
-    ActivityFetchFailure, ActivityFetchFailureRecord, BackfillCoverage, CachedActivityRow,
-    CaptureFreshness, StoredActivityRow,
+    ActivityDetail, ActivityFetchFailure, ActivityFetchFailureRecord, BackfillCoverage,
+    CachedActivityRow, CaptureFreshness, StoredActivityRow,
 };
 
 /// Later of the row-derived sync signal and the fetch-freshness mark.
@@ -90,7 +90,7 @@ where
     String: sqlx::Type<R::Database> + for<'a> sqlx::Decode<'a, R::Database>,
     Option<String>: sqlx::Type<R::Database> + for<'a> sqlx::Decode<'a, R::Database>,
 {
-    activity_with_detail(row).map(|(activity, _)| activity)
+    activity_with_detail(row).map(|read| read.activity)
 }
 
 /// The stored detail key whose presence marks a row's segments as read: an
@@ -98,11 +98,24 @@ where
 /// stamped efforts, an empty list included.
 const SEGMENT_EFFORTS_KEY: &str = "segment_efforts";
 
-/// [`activity_from_row`], and whether the row's stored detail read its
-/// segments ([`CachedActivityRow::segment_read`]). Only `detail_json` says
-/// so: `data_json` can carry efforts of its own (a grant copy of a detailed
-/// list read), which is no detail read of the row.
-fn activity_with_detail<R>(row: &R) -> AppResult<(Activity, bool)>
+/// One cached row's activity, with what its stored detail says of itself.
+struct RowRead {
+    /// [`activity_from_row`]'s activity.
+    activity: Activity,
+    /// Whether the stored detail read the segments
+    /// ([`CachedActivityRow::segment_read`]). Only `detail_json` says so:
+    /// `data_json` can carry efforts of its own (a grant copy of a detailed
+    /// list read), which is no detail read of the row.
+    segment_read: bool,
+    /// Whether the stored detail was kept with the figures a read's samples
+    /// give ([`ActivityDetail::FIGURES_KEPT_KEY`]). A row with no stored
+    /// detail has none to keep, and reads `true`.
+    figures_kept: bool,
+}
+
+/// [`activity_from_row`], with what the row's stored detail says of itself
+/// ([`RowRead`]).
+fn activity_with_detail<R>(row: &R) -> AppResult<RowRead>
 where
     R: sqlx::Row,
     for<'a> &'a str: sqlx::ColumnIndex<R>,
@@ -119,18 +132,38 @@ where
         let activity = serde_json::from_str::<Activity>(&data_json).map_err(|e| {
             AppError::database(format!("Failed to deserialize cached activity: {e}"))
         })?;
-        return Ok((strava_estimate::without_estimated_watts(activity)?, false));
+        return Ok(RowRead {
+            activity: strava_estimate::without_estimated_watts(activity)?,
+            segment_read: false,
+            figures_kept: true,
+        });
     };
     let mut activity = json_object(&data_json, "data_json")?;
     let detail = json_object(&detail_json, "detail_json")?;
     let segment_read = detail.contains_key(SEGMENT_EFFORTS_KEY);
+    let figures_kept = detail.contains_key(ActivityDetail::FIGURES_KEPT_KEY);
     fill_missing(&mut activity, detail);
     let activity = serde_json::from_value::<Activity>(Value::Object(activity))
         .map_err(|e| AppError::database(format!("Failed to deserialize cached activity: {e}")))?;
-    Ok((
-        strava_estimate::without_estimated_watts(activity)?,
+    Ok(RowRead {
+        activity: strava_estimate::without_estimated_watts(activity)?,
         segment_read,
-    ))
+        figures_kept,
+    })
+}
+
+/// Whether a row's stored detail, kept before a detail kept the figures a
+/// read's samples give (carnet#2153), leaves a session with a measured
+/// average power without its normalized power. Such a detail no longer
+/// answers the row ([`CachedActivityRow::detail_read`]), so the next served
+/// read of the activity reads it once more and keeps the figure. Only an
+/// average a power meter measured stands on a row: Strava's estimate is
+/// withheld before this is asked (`strava_estimate`), and the mappers leave
+/// it out of every read since carnet#2092.
+fn owes_sample_figures(read: &RowRead) -> bool {
+    !read.figures_kept
+        && read.activity.average_power().is_some()
+        && read.activity.normalized_power().is_none()
 }
 
 /// Read a [`StoredActivityRow`] out of one row of
@@ -201,16 +234,17 @@ where
     let provider: String = row
         .try_get("provider")
         .map_err(|e| AppError::database(format!("activity col provider: {e}")))?;
-    let detail_read: bool = row
+    let detail_settled: bool = row
         .try_get("detail_settled")
         .map_err(|e| AppError::database(format!("activity col detail_settled: {e}")))?;
-    let (activity, segment_read) = activity_with_detail(row)?;
+    let read = activity_with_detail(row)?;
+    let detail_read = detail_settled && !owes_sample_figures(&read);
     Ok(CachedActivityRow {
         provider,
-        activity,
+        activity: read.activity,
         route: joined_route_outcome(row)?,
         detail_read,
-        segment_read,
+        segment_read: read.segment_read,
         stored_at: Some(timestamp_column(row, "stored_at")?),
         place: row_place_from_row(row)?,
     })

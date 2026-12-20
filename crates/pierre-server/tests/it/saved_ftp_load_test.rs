@@ -17,9 +17,11 @@ use std::sync::Arc;
 use anyhow::Result;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::constants::oauth_providers::UPLOAD;
-use pierre_core::models::{Activity, ActivityBuilder, SportType, TenantId};
+use pierre_core::models::{Activity, ActivityBuilder, SportType, TenantId, TimeSeriesData};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
+use pierre_fitness_compute::read_power;
+use pierre_tool_runtime::activity_detail_store::store_detail;
 use pierre_tool_runtime::protocols::{UniversalRequest, UniversalToolExecutor};
 use pierre_tool_runtime::training_history_compute::{
     compute_and_persist_history, default_window, fetch_history_rows,
@@ -502,5 +504,110 @@ async fn a_run_with_a_power_meter_is_scored_as_one_without() -> Result<()> {
             "{what}: {snapshot}"
         );
     }
+    Ok(())
+}
+
+/// One sample a second of an hour's ride alternating five minutes at 120 W
+/// and five at 280 W, 200 W on average, the recorder paused for ten minutes
+/// halfway through: 50 minutes ridden.
+fn uneven_samples() -> TimeSeriesData {
+    let (timestamps, power) = (0..3_000_u32)
+        .map(|second| {
+            let at = if second < 1_500 { second } else { second + 600 };
+            let watts = if (second / 300) % 2 == 0 { 120 } else { 280 };
+            (at, Some(watts))
+        })
+        .unzip();
+    TimeSeriesData {
+        timestamps,
+        heart_rate: None,
+        power: Some(power),
+        cadence: None,
+        speed: None,
+        altitude: None,
+        temperature: None,
+        gps_coordinates: None,
+        distance: None,
+        grade_smooth: None,
+        moving: None,
+    }
+}
+
+#[tokio::test]
+async fn a_ride_listed_with_its_average_takes_its_detail_reads_normalized_power_everywhere(
+) -> Result<()> {
+    // A session read lists a Strava ride with its average power alone, and
+    // its detail read brings the power samples, which the row never stores
+    // (carnet#2153).
+    let athlete = athlete(&|id, at| {
+        vec![
+            ActivityBuilder::new(id, "Uneven ride", SportType::Ride, at, 3_600, UPLOAD)
+                .average_power(200)
+                .build(),
+        ]
+    })
+    .await?;
+    athlete
+        .call("set_physiology", json!({ "ftp_watts": 250 }))
+        .await?;
+    // (200 / 250)² x 100 = 64 on the average over the whole hour.
+    athlete
+        .assert_the_load_reads(64.0, "before its detail read is kept")
+        .await?;
+
+    let resources = Arc::clone(&athlete.executor.resources);
+    let repos = resources.repos();
+    let algorithms = resources.cageux_config().algorithms.clone();
+    let samples = uneven_samples();
+    let mut analysed = None;
+    for week in 1..=30 {
+        let id = format!("session-{week}");
+        let listed = repos
+            .activity_cache
+            .get_cached_activity(athlete.user_id, &athlete.tenant, UPLOAD, &id)
+            .await?
+            .expect("the listed ride");
+        let mut detailed = serde_json::to_value(&listed)?;
+        detailed["time_series_data"] = serde_json::to_value(&samples)?;
+        let detailed: Activity = serde_json::from_value(detailed)?;
+        // What the analysis of a session read scores: the detail read, its
+        // samples in hand.
+        analysed = read_power(&detailed, Some(250), &algorithms).training_stress_score;
+        // Kept as every detail read is kept.
+        assert!(
+            store_detail(
+                repos,
+                resources.live_activities().as_ref(),
+                athlete.tenant,
+                athlete.user_id,
+                UPLOAD,
+                &detailed,
+            )
+            .await,
+            "the detail of {id} is kept"
+        );
+    }
+    let analysed = analysed.expect("the analysis scores the ride's power");
+    assert!(
+        analysed > 66.0,
+        "the analysis scores the samples' normalized power over the 50 minutes ridden, \
+         not the average: {analysed}"
+    );
+
+    // Warmed again, as the next capture warms it, the load scores what the
+    // analysis does: over the hour, or on the average, it would read
+    // otherwise.
+    let (from, to) = default_window(&resources, athlete.user_id).await?;
+    compute_and_persist_history(&resources, athlete.tenant, athlete.user_id, from, to).await?;
+    athlete
+        .assert_the_load_reads(analysed, "its detail read kept")
+        .await?;
+    let stored = athlete.analysis().await?["performance_metrics"]["training_stress_score"]
+        .as_f64()
+        .expect("the stored ride is scored");
+    assert!(
+        (stored - analysed).abs() < 0.5,
+        "the analysis of the stored ride reads {stored}, the session read's {analysed}"
+    );
     Ok(())
 }

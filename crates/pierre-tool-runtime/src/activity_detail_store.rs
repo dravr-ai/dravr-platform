@@ -22,6 +22,14 @@
 //! session-read detail's `route` is the only line the places path can form a
 //! place from (carnet#1679).
 //!
+//! So are the figures its training stress reads: the read's normalized power
+//! and the time it was ridden in, or, when the read carries none of its own,
+//! what its samples give ([`sample_figures`]). A session-read Strava ride is
+//! listed with its average power alone while its detail read brings the
+//! power samples, and the samples are never stored with the row: without
+//! this its analysis scores the samples' normalized power while its load
+//! scores the average (carnet#2153).
+//!
 //! `get_activities` reads every served list's cached rows once
 //! ([`stored_served_rows`]): the same read yields the stored details, each
 //! row's place, rendered by [`served_place`] (carnet#1484, slice 6), and the
@@ -35,6 +43,7 @@ use std::sync::Arc;
 
 use dravr_arpenteur::track::RouteTrack;
 use dravr_barrage::Stream;
+use dravr_cageux::riding_time;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::ai_policy::ProviderTerms;
 use pierre_core::errors::AppResult;
@@ -348,6 +357,9 @@ async fn keep_detail(
     if efforts == Efforts::Withheld {
         detail.segment_efforts = None;
     }
+    let given = sample_figures(detailed);
+    detail.normalized_power = detail.normalized_power.or(given.normalized_power);
+    detail.moving_time_seconds = detail.moving_time_seconds.or(given.moving_time_seconds);
     let recheck_at = detail_recheck_at(&detail, Timestamp::now());
     let activity_id = detailed.id();
     match repos
@@ -374,6 +386,49 @@ async fn keep_detail(
             warn!(activity_id, provider, error = %e, "storing an activity detail read failed");
             Err(())
         }
+    }
+}
+
+/// What a detail read's samples give its session that the read itself does
+/// not carry ([`sample_figures`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct SampleFigures {
+    /// Normalized power, watts.
+    normalized_power: Option<u32>,
+    /// The seconds the session was ridden or run in, its stops left out.
+    moving_time_seconds: Option<u64>,
+}
+
+/// The figures `detailed`'s training stress reads that its samples give and
+/// the read does not carry, so the row it is kept beside reads them as its
+/// analysis does.
+///
+/// Both are the analysis's own: dravr-cageux scores a session over
+/// [`riding_time::riding_seconds`], and reads a ride's normalized power from
+/// its power samples over those seconds. That time is kept as the moving time
+/// when the read carries none: a row holds no samples to find the stops in. The normalized power is read only for a session whose average power
+/// the read carries: the mappers leave out the watts Strava estimated without
+/// a power meter (carnet#2105), so samples beside no average are never
+/// scored as measured power. A session in pieces has no power of its own
+/// (`Activity::power_is_the_sessions`).
+fn sample_figures(detailed: &Activity) -> SampleFigures {
+    let Some(series) = detailed.time_series_data() else {
+        return SampleFigures::default();
+    };
+    let counted = riding_time::riding_seconds(detailed);
+    let moving_time_seconds = (counted < detailed.duration_seconds()
+        && detailed.moving_time_seconds().is_none())
+    .then_some(counted);
+    let normalized_power = (detailed.normalized_power().is_none()
+        && detailed.average_power().is_some()
+        && detailed.power_is_the_sessions())
+    .then(|| riding_time::normalized_power(series, counted, detailed.sport_type()))
+    .flatten()
+    .filter(|watts| watts.is_finite() && *watts > 0.0 && *watts <= f64::from(u32::MAX))
+    .map(|watts| watts.round() as u32);
+    SampleFigures {
+        normalized_power,
+        moving_time_seconds,
     }
 }
 
@@ -653,9 +708,115 @@ pub fn served_place_name(place: &PlaceRef) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use dravr_tronc::dates::Timestamp;
-    use pierre_core::models::{ActivityBuilder, SportType};
+    use pierre_core::models::{ActivityBuilder, SportType, TimeSeriesData};
 
     use super::*;
+
+    /// One sample a second of an hour's ride that alternates five minutes at
+    /// 120 W and five at 280 W, the recorder paused for `stop` seconds
+    /// halfway through.
+    fn uneven_samples(stop: u32) -> TimeSeriesData {
+        let ridden = 3_600 - stop;
+        let (timestamps, power) = (0..ridden)
+            .map(|second| {
+                let at = if second < ridden / 2 {
+                    second
+                } else {
+                    second + stop
+                };
+                let watts = if (second / 300) % 2 == 0 { 120 } else { 280 };
+                (at, Some(watts))
+            })
+            .unzip();
+        TimeSeriesData {
+            timestamps,
+            heart_rate: None,
+            power: Some(power),
+            cadence: None,
+            speed: None,
+            altitude: None,
+            temperature: None,
+            gps_coordinates: None,
+            distance: None,
+            grade_smooth: None,
+            moving: None,
+        }
+    }
+
+    /// That ride as a session read's detail answers it: its `average`, its
+    /// samples, and what `build` adds.
+    fn uneven_ride(
+        average: Option<u32>,
+        samples: Option<TimeSeriesData>,
+        build: impl FnOnce(ActivityBuilder) -> ActivityBuilder,
+    ) -> Activity {
+        build(
+            ActivityBuilder::new(
+                "15550002222",
+                "Uneven",
+                SportType::Ride,
+                Timestamp::now(),
+                3_600,
+                "sciotte",
+            )
+            .average_power_opt(average)
+            .time_series_data_opt(samples),
+        )
+        .build()
+    }
+
+    #[test]
+    fn a_detail_reads_samples_give_its_normalized_power_over_the_time_ridden() {
+        let samples = uneven_samples(600);
+        let figures = sample_figures(&uneven_ride(Some(200), Some(samples.clone()), |b| b));
+        assert_eq!(
+            figures.moving_time_seconds,
+            Some(3_000),
+            "bug: the ten minutes the recorder was paused were counted as ridden"
+        );
+        let analysis = riding_time::normalized_power(&samples, 3_000, &SportType::Ride)
+            .map(|watts| watts.round() as u32);
+        assert_eq!(
+            figures.normalized_power, analysis,
+            "bug: the kept normalized power is not the one the analysis reads over the time ridden"
+        );
+        assert!(
+            figures.normalized_power.is_some_and(|watts| watts > 230),
+            "bug: an uneven ride's normalized power reads near its 200 W average: {figures:?}"
+        );
+    }
+
+    #[test]
+    fn the_reads_own_figures_stand() {
+        let ride = uneven_ride(Some(200), Some(uneven_samples(600)), |b| {
+            b.normalized_power(250).moving_time_seconds(3_100)
+        });
+        assert_eq!(
+            sample_figures(&ride),
+            SampleFigures::default(),
+            "bug: the samples replaced a normalized power or a moving time the read carried"
+        );
+    }
+
+    #[test]
+    fn samples_beside_no_average_power_give_no_normalized_power() {
+        // The mappers leave Strava's estimate out of the average: samples
+        // beside none are never scored as measured power (carnet#2105).
+        let estimated = sample_figures(&uneven_ride(None, Some(uneven_samples(0)), |b| b));
+        assert_eq!(estimated.normalized_power, None);
+        assert_eq!(
+            estimated.moving_time_seconds, None,
+            "an hour ridden without a stop keeps its elapsed time"
+        );
+    }
+
+    #[test]
+    fn a_read_without_samples_gives_nothing() {
+        assert_eq!(
+            sample_figures(&uneven_ride(Some(200), None, |b| b)),
+            SampleFigures::default()
+        );
+    }
 
     fn read_by(backend: &str) -> Activity {
         ActivityBuilder::new(
