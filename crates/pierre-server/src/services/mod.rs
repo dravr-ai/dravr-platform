@@ -79,6 +79,10 @@ pub mod precedence_recompute;
 #[cfg(feature = "tools-config")]
 pub mod anchor_promotion;
 
+/// The one-time repair giving every profile row its mirrored thresholds' origins (carnet#2155)
+#[cfg(feature = "tools-config")]
+pub mod threshold_origin_repair;
+
 /// What one Terra webhook event carried, stored through the activity cache and the wellness store
 #[cfg(feature = "provider-terra")]
 pub mod terra_ingest;

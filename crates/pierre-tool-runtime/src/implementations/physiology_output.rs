@@ -125,10 +125,12 @@ pub struct PhysiologyProfile {
     /// `critical_power_watts`.
     pub d_prime_meters: Option<ProvenancedValue<f64>>,
     /// Where `ftp_watts`, `threshold_hr`, `max_hr` and
-    /// `threshold_pace_sec_per_km` came from, for the ones a provider supplied
-    /// (`import_provider_thresholds`). Each listed value is that provider's
-    /// estimate, attributed to it, not a measurement. A threshold not listed
-    /// is the athlete's own, and the field is absent when all of them are.
+    /// `threshold_pace_sec_per_km` came from, for the ones someone other than
+    /// the athlete supplied, each with its `kind` and `origin`: a provider's
+    /// import (`import_provider_thresholds`), always that provider's estimate,
+    /// or a per-sport anchor that the athlete's coach (`coach`) set or an app
+    /// estimated. A threshold not listed is the athlete's own, and
+    /// the field is absent when all of them are.
     #[serde(skip_serializing_if = "ThresholdProvenance::is_empty")]
     pub threshold_provenance: ThresholdProvenance,
     /// The day the athlete stated each of those four thresholds, for the ones

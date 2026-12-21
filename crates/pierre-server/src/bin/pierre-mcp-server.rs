@@ -1037,6 +1037,14 @@ fn spawn_background_workers(
         start_anchor_promotion(&resources);
     }
 
+    // Give every profile row saved before carnet#2155 the origin of the
+    // coach's or app's anchor its threshold mirrors, once.
+    #[cfg(feature = "tools-config")]
+    {
+        use pierre_mcp_server::start_threshold_origin_repair;
+        start_threshold_origin_repair(&resources);
+    }
+
     // Start key rotation (carnet#1347): every instance re-reads the keyset
     // each minute, and one instance runs the rotation controller, which does
     // nothing until the keyset is adopted (`pierre-cli key adopt`).

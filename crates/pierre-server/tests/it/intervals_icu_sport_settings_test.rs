@@ -522,6 +522,66 @@ async fn intervals_values_refresh_while_the_athletes_own_are_kept() {
     assert_eq!(w.profile(athlete).await.max_hr, Some(191));
 }
 
+/// An FTP another app estimated, saved as a ride anchor naming that app,
+/// keeps the app as its origin on the profile row and in the dossier, and an
+/// Intervals.icu import, which refreshes only its own values, keeps it
+/// (carnet#2155).
+#[tokio::test]
+async fn an_apps_threshold_keeps_its_origin_and_another_providers_import_keeps_it() {
+    let w = World::new().await;
+    let athlete = w.person("app-origin@sport-settings.test").await;
+    w.connect(athlete, "i340", "key-i340").await;
+    w.set(
+        athlete,
+        json!({ "primary_sport": "ride", "sport_anchors": [{
+            "sport": "ride", "anchor": "ftp", "value": 280, "kind": "estimated",
+            "source": "wahoo", "measured_on": "2026-11-20"
+        }]}),
+    )
+    .await;
+    let wahoo = MetricProvenance {
+        kind: MeasurementKind::Estimated,
+        origin: Some("wahoo".to_owned()),
+        as_of: day(2026, 11, 20),
+    };
+    let stored = w.profile(athlete).await;
+    assert_eq!(stored.ftp_watts, Some(280), "the app's FTP is on the row");
+    assert_eq!(
+        stored.threshold_provenance.ftp_watts,
+        Some(wahoo.clone()),
+        "bug: the app's FTP reads as the athlete's own on the row"
+    );
+    assert_eq!(
+        stored.threshold_stated_on.ftp_watts, None,
+        "bug: the app's FTP carries the day the athlete stated it"
+    );
+    let (dossier, refused) = w.call(&ExportDossierTool, athlete, json!({})).await;
+    assert!(!refused, "{dossier:#}");
+    assert_eq!(
+        dossier["physiology"]["threshold_provenance"]["ftp_watts"]["origin"], "wahoo",
+        "bug: the dossier credits someone else with the app's FTP: {dossier:#}"
+    );
+
+    w.api.serve("i340", StatusCode::OK, ride_and_run(285, 186));
+    let imported = w.import(athlete).await;
+    assert_eq!(
+        imported["thresholds"]["ftp_watts"],
+        json!({ "outcome": "kept_yours", "yours": 280, "provider": 285 }),
+        "bug: Intervals.icu replaced another app's FTP"
+    );
+    let stored = w.profile(athlete).await;
+    assert_eq!(
+        stored.ftp_watts,
+        Some(280),
+        "bug: the import moved the app's FTP"
+    );
+    assert_eq!(
+        stored.threshold_provenance.ftp_watts,
+        Some(wahoo),
+        "bug: the import rewrote the app's FTP's origin"
+    );
+}
+
 #[tokio::test]
 async fn a_value_out_of_range_is_skipped_and_w_prime_is_never_imported() {
     let w = World::new().await;

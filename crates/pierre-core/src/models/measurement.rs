@@ -40,8 +40,9 @@ pub enum MeasurementKind {
     /// Produced by a model from training data, a provider's or an app's.
     Estimated,
     // carnet#2094. The profile row already records it, as a threshold with
-    // no import provenance (what `set_physiology` writes) or a resting heart
-    // rate or `VO2max` stamped as the athlete's, and the one anchors reader
+    // no provenance (what `set_physiology` writes for the athlete's own
+    // number) or a resting heart rate or `VO2max` stamped as the athlete's,
+    // and the one anchors reader
     // (`held_anchors`) gives it this kind; a stored per-sport anchor records it
     // when the athlete gave it with no test behind it, and a stored session
     // anchor records it beside its kind (`TargetAnchor::stated`). The
@@ -136,16 +137,20 @@ pub struct ProfileVdot {
 }
 
 /// Where each of the profile's four scalar thresholds came from, for the ones
-/// a provider supplied.
+/// someone other than the athlete supplied.
 ///
 /// A threshold with no entry here is the athlete's own. That covers every
-/// value stored before provenance was recorded and every value
-/// `set_physiology` writes. An entry is written only by an import from a
+/// value stored before provenance was recorded and every value the athlete
+/// gives `set_physiology` as theirs. An entry is written by an import from a
 /// provider, always [`MeasurementKind::Estimated`] with the provider as its
 /// origin and the day the provider's setting last changed: the value is
-/// that provider's estimate (intervals.icu's FTP), not a measurement.
+/// that provider's estimate (intervals.icu's FTP), not a measurement. One is
+/// also written by `set_physiology` for a per-sport anchor that mirrors a
+/// threshold and that the athlete's coach ([`COACH_STATED_ORIGIN`]) set or
+/// an app estimated, with the anchor's kind, origin and day (carnet#2155). A
+/// value a test the athlete named measured stays theirs, with no entry.
 /// An import refreshes only an entry its own origin wrote, so a value the
-/// athlete set is never replaced.
+/// athlete or their coach set is never replaced.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ThresholdProvenance {
     /// Where the functional threshold power came from.
@@ -331,12 +336,13 @@ impl AnchorProvenance {
 
 /// The day the athlete stated each of the profile's four scalar thresholds.
 ///
-/// [`ThresholdProvenance`] describes only a provider's import, and its absence
-/// is what marks a value as the athlete's own, which an import never replaces.
-/// So the day an athlete-set value was stated is kept apart: an entry here
-/// exists exactly when the value is the athlete's own and was stated after
-/// this was recorded (carnet#1496). A threshold with neither entry predates
-/// both records, and its day is unknown.
+/// [`ThresholdProvenance`] names who else supplied a threshold (a provider's
+/// import, or the anchor the athlete's coach set or an app estimated), and
+/// its absence is what marks a value as the athlete's own, which an import
+/// never replaces. So the day an athlete-set value was stated is kept apart:
+/// an entry here exists exactly when the value is the athlete's own and was
+/// stated after this was recorded (carnet#1496). A threshold with neither
+/// entry predates both records, and its day is unknown.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -407,9 +413,11 @@ impl UserPhysiologicalProfile {
     /// Where the values this profile holds came from, for the trust label of
     /// a result that served it (owl phase 1); empty when it holds none.
     ///
-    /// - A threshold with an import entry ([`ThresholdProvenance`]) is a
-    ///   provider's setting, another application's; one without is the
-    ///   athlete's own.
+    /// - A threshold without an entry ([`ThresholdProvenance`]) is the
+    ///   athlete's own. One with an estimated entry is a provider's or an
+    ///   app's setting, another application's. Any other entry is what a
+    ///   stated anchor carries ([`MetricProvenance::stated_class`]): the
+    ///   athlete's, whatever test it names, unless their coach set it.
     /// - An anchor takes its origin's class ([`AnchorOrigin::source_class`]),
     ///   the athlete's when none was recorded.
     /// - A critical-power or critical-speed value takes its stated
@@ -423,24 +431,22 @@ impl UserPhysiologicalProfile {
     /// fitness level are defaults every row carries; none adds a class.
     #[must_use]
     pub fn source_classes(&self) -> BTreeSet<SourceClass> {
-        let imported = &self.threshold_provenance;
+        let supplied = &self.threshold_provenance;
         let thresholds = [
-            (self.ftp_watts.is_some(), imported.ftp_watts.is_some()),
-            (self.threshold_hr.is_some(), imported.threshold_hr.is_some()),
-            (self.max_hr.is_some(), imported.max_hr.is_some()),
+            (self.ftp_watts.is_some(), supplied.ftp_watts.as_ref()),
+            (self.threshold_hr.is_some(), supplied.threshold_hr.as_ref()),
+            (self.max_hr.is_some(), supplied.max_hr.as_ref()),
             (
                 self.threshold_pace_sec_per_km.is_some(),
-                imported.threshold_pace_sec_per_km.is_some(),
+                supplied.threshold_pace_sec_per_km.as_ref(),
             ),
         ]
         .into_iter()
         .filter(|(held, _)| *held)
-        .map(|(_, imported)| {
-            if imported {
-                SourceClass::ThirdPartyApp
-            } else {
-                SourceClass::PatientEntered
-            }
+        .map(|(_, supplied)| match supplied {
+            None => SourceClass::PatientEntered,
+            Some(entry) if entry.kind == MeasurementKind::Estimated => SourceClass::ThirdPartyApp,
+            Some(entry) => entry.stated_class(),
         });
         let stamps = &self.anchor_provenance;
         let anchors = [
@@ -721,7 +727,7 @@ mod tests {
         }
 
         #[test]
-        fn a_threshold_is_the_athletes_unless_a_provider_imported_it() {
+        fn a_threshold_is_the_athletes_unless_a_provider_or_their_coach_supplied_it() {
             let mut held = profile();
             held.ftp_watts = Some(285);
             assert_eq!(
@@ -738,6 +744,27 @@ mod tests {
                 held.source_classes(),
                 BTreeSet::from([ThirdPartyApp]),
                 "an imported FTP is the provider's setting"
+            );
+            // An anchor mirrored onto the row keeps its origin (carnet#2155):
+            // the coach's claims the least, whatever its kind; a measured
+            // entry of another origin reads as the athlete's.
+            for kind in [MeasurementKind::Estimated, MeasurementKind::Measured] {
+                held.threshold_provenance.ftp_watts = Some(MetricProvenance {
+                    kind,
+                    origin: Some(COACH_STATED_ORIGIN.to_owned()),
+                    as_of: None,
+                });
+                assert_eq!(
+                    held.source_classes(),
+                    BTreeSet::from([ThirdPartyApp]),
+                    "a coach's {kind:?} FTP is not the athlete's own record"
+                );
+            }
+            held.threshold_provenance.ftp_watts = Some(provenance("lab"));
+            assert_eq!(
+                held.source_classes(),
+                BTreeSet::from([PatientEntered]),
+                "an FTP the athlete measured in a lab is theirs"
             );
         }
 

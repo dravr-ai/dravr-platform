@@ -181,6 +181,10 @@ pub mod step_up_ask;
 pub mod support_session;
 /// Cooperative cancel flag for tool calls running behind an MCP task handle.
 pub mod task_cancellation;
+/// The one-time repair giving a profile row the origin of the coach's or
+/// app's anchor its threshold mirrors (carnet#2155).
+#[cfg(feature = "tools-config")]
+pub mod threshold_origin_repair;
 /// The one predicate deciding which tools a caller is offered and may call: scope, transport, role (carnet#1511).
 pub mod tool_access;
 /// What each registered tool reads: its data class, streams and written text.

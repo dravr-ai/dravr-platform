@@ -134,6 +134,8 @@ pub use crate::services::places_worker::start_places_worker;
 pub use crate::services::precedence_recompute::start_precedence_recompute;
 pub use crate::services::retention_sweep_worker::start_retention_sweep_worker;
 pub use crate::services::seat_reclaim_worker::start_seat_reclaim_worker;
+#[cfg(feature = "tools-config")]
+pub use crate::services::threshold_origin_repair::start_threshold_origin_repair;
 pub use crate::services::upload_streams_backfill::start_upload_streams_backfill;
 pub use pierre_services::connect_stall_sweeper::start_connect_stall_sweeper;
 pub use pierre_services::firebase_identity_outbox::start_firebase_identity_sweeper;

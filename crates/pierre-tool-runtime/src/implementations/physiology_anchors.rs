@@ -387,10 +387,21 @@ const fn unit_label(unit: AnchorUnit) -> &'static str {
 /// Write a stated twin anchor onto the profile field it mirrors, so training
 /// load, zones and imports read the same number the workout families do.
 ///
-/// A scalar threshold becomes the athlete's own, dated by the anchor, as a
-/// plain field write does; critical power and speed keep the anchor's kind
-/// (stated included), origin and day.
-fn mirror_onto(profile: &mut UserPhysiologicalProfile, twin: ProfileTwin, anchor: &SportAnchor) {
+/// A scalar threshold the athlete gave as their own becomes theirs on the
+/// row, dated by the anchor, as a plain field write does, and so does one a
+/// test they named measured (a lab's FTP). One their coach set, or an app
+/// estimated, keeps the anchor's kind, origin and day as the row's provenance
+/// (carnet#2155): the dossier and the export name who set it, and an import
+/// refreshes only a value its own origin supplied, so it never replaces a
+/// coach's number. The agent quotes a value the row's provenance names as an
+/// estimate, so a test the athlete named stays theirs rather than read as
+/// one. Critical power and speed keep the anchor's kind (stated included),
+/// origin and day.
+pub(crate) fn mirror_onto(
+    profile: &mut UserPhysiologicalProfile,
+    twin: ProfileTwin,
+    anchor: &SportAnchor,
+) {
     let value = f64::from(anchor.value.value);
     let as_of = anchor.value.as_of;
     let provenance = || MetricProvenance {
@@ -398,6 +409,12 @@ fn mirror_onto(profile: &mut UserPhysiologicalProfile, twin: ProfileTwin, anchor
         origin: anchor.value.origin.clone(),
         as_of,
     };
+    let origin = anchor.value.origin.as_deref();
+    let coachs = origin == Some(COACH_STATED_ORIGIN);
+    let estimated_elsewhere =
+        !origin.is_none_or(is_athletes_own) && anchor.kind == MeasurementKind::Estimated;
+    let supplied = (coachs || estimated_elsewhere).then(provenance);
+    let stated_on = as_of.filter(|_| supplied.is_none());
     // Range-checked: watts at most 800 and bpm at most 220.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let whole = |v: f64| v.round() as u32;
@@ -406,8 +423,8 @@ fn mirror_onto(profile: &mut UserPhysiologicalProfile, twin: ProfileTwin, anchor
     match twin {
         ProfileTwin::FtpWatts => {
             profile.ftp_watts = Some(whole(value));
-            profile.threshold_provenance.ftp_watts = None;
-            profile.threshold_stated_on.ftp_watts = as_of;
+            profile.threshold_provenance.ftp_watts = supplied;
+            profile.threshold_stated_on.ftp_watts = stated_on;
         }
         ProfileTwin::CriticalPowerWatts => {
             profile.critical_power_watts = Some(ProvenancedValue::new(whole(value), provenance()));
@@ -417,18 +434,18 @@ fn mirror_onto(profile: &mut UserPhysiologicalProfile, twin: ProfileTwin, anchor
         }
         ProfileTwin::ThresholdPaceSecPerKm => {
             profile.threshold_pace_sec_per_km = Some(METERS_PER_KM / value);
-            profile.threshold_provenance.threshold_pace_sec_per_km = None;
-            profile.threshold_stated_on.threshold_pace_sec_per_km = as_of;
+            profile.threshold_provenance.threshold_pace_sec_per_km = supplied;
+            profile.threshold_stated_on.threshold_pace_sec_per_km = stated_on;
         }
         ProfileTwin::MaxHr => {
             profile.max_hr = Some(bpm(value));
-            profile.threshold_provenance.max_hr = None;
-            profile.threshold_stated_on.max_hr = as_of;
+            profile.threshold_provenance.max_hr = supplied;
+            profile.threshold_stated_on.max_hr = stated_on;
         }
         ProfileTwin::ThresholdHr => {
             profile.threshold_hr = Some(bpm(value));
-            profile.threshold_provenance.threshold_hr = None;
-            profile.threshold_stated_on.threshold_hr = as_of;
+            profile.threshold_provenance.threshold_hr = supplied;
+            profile.threshold_stated_on.threshold_hr = stated_on;
         }
     }
 }
@@ -565,7 +582,7 @@ mod tests {
     use std::error::Error;
 
     use super::*;
-    use pierre_core::models::SportType;
+    use pierre_core::models::{SportType, ThresholdProvenance};
     use serde_json::json;
     use uuid::Uuid;
 
@@ -937,6 +954,106 @@ mod tests {
             pace.first().ok_or("pace")?,
         );
         assert_eq!(profile.threshold_pace_sec_per_km, Some(250.0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_coachs_or_an_apps_mirrored_threshold_keeps_its_origin_on_the_row() -> TestResult {
+        let day = date(2026, 11, 20)?;
+        for (origin, kind) in [
+            (COACH_STATED_ORIGIN, MeasurementKind::Estimated),
+            (COACH_STATED_ORIGIN, MeasurementKind::Measured),
+            ("wahoo", MeasurementKind::Estimated),
+        ] {
+            let mut profile = UserPhysiologicalProfile::new(Uuid::nil(), SportType::Ride);
+            profile.threshold_stated_on.ftp_watts = Some(date(2026, 10, 1)?);
+            let mut ftp = parse(&json!({
+                "sport": "ride", "anchor": "ftp", "value": 262, "kind": kind.as_str(),
+                "measured_on": "2026-11-20"
+            }))?
+            .anchors(day);
+            let ftp = ftp.first_mut().ok_or("ftp")?;
+            ftp.value.origin = Some(origin.to_owned());
+            mirror_onto(&mut profile, ProfileTwin::FtpWatts, ftp);
+            assert_eq!(profile.ftp_watts, Some(262), "{origin}");
+            assert_eq!(
+                profile.threshold_provenance.ftp_watts,
+                Some(MetricProvenance {
+                    kind,
+                    origin: Some(origin.to_owned()),
+                    as_of: Some(day),
+                }),
+                "bug: the row reads {origin}'s FTP as the athlete's own"
+            );
+            assert_eq!(
+                profile.threshold_stated_on.ftp_watts, None,
+                "bug: {origin}'s FTP carries a day the athlete stated it"
+            );
+        }
+
+        // A test the athlete named measured the value: it stays theirs, dated
+        // by the anchor, and reads as no estimate.
+        let mut profile = UserPhysiologicalProfile::new(Uuid::nil(), SportType::Ride);
+        let mut lab = parse(&json!({
+            "sport": "ride", "anchor": "ftp", "value": 262, "kind": "measured",
+            "measured_on": "2026-11-20"
+        }))?
+        .anchors(day);
+        let lab = lab.first_mut().ok_or("lab ftp")?;
+        lab.value.origin = Some("lab".to_owned());
+        mirror_onto(&mut profile, ProfileTwin::FtpWatts, lab);
+        assert_eq!(
+            (
+                profile.threshold_provenance.ftp_watts.as_ref(),
+                profile.threshold_stated_on.ftp_watts
+            ),
+            (None, Some(day)),
+            "bug: an FTP the athlete measured in a lab reads as someone else's"
+        );
+
+        // Threshold pace and both heart rates keep it too.
+        let coachs = |entry: Value| -> Result<SportAnchor, Box<dyn Error>> {
+            let mut anchor = parse(&entry)?.anchors(day).pop().ok_or("anchor")?;
+            anchor.value.origin = Some(COACH_STATED_ORIGIN.to_owned());
+            Ok(anchor)
+        };
+        let mut profile = UserPhysiologicalProfile::new(Uuid::nil(), SportType::Ride);
+        for (twin, entry) in [
+            (
+                ProfileTwin::ThresholdPaceSecPerKm,
+                json!({ "sport": "run", "anchor": "threshold_speed", "value": 4.0, "kind": "estimated" }),
+            ),
+            (
+                ProfileTwin::MaxHr,
+                json!({ "sport": "ride", "anchor": "max_heart_rate", "value": 190, "kind": "estimated" }),
+            ),
+            (
+                ProfileTwin::ThresholdHr,
+                json!({ "sport": "ride", "anchor": "threshold_heart_rate", "value": 170, "kind": "estimated" }),
+            ),
+        ] {
+            mirror_onto(&mut profile, twin, &coachs(entry)?);
+        }
+        let coach = Some(MetricProvenance {
+            kind: MeasurementKind::Estimated,
+            origin: Some(COACH_STATED_ORIGIN.to_owned()),
+            as_of: Some(day),
+        });
+        assert_eq!(
+            profile.threshold_provenance,
+            ThresholdProvenance {
+                ftp_watts: None,
+                threshold_hr: coach.clone(),
+                max_hr: coach.clone(),
+                threshold_pace_sec_per_km: coach,
+            },
+            "bug: a coach's pace or heart rate reads as the athlete's own on the row"
+        );
+        assert!(
+            profile.threshold_stated_on.is_empty(),
+            "bug: a coach's pace or heart rate carries a day the athlete stated it: {:?}",
+            profile.threshold_stated_on
+        );
         Ok(())
     }
 

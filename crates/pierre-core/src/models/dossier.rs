@@ -77,11 +77,12 @@ pub struct Dossier {
     ///
     /// `None` until a profile is written. Two tools write
     /// `user_physiological_profiles`, both in the athlete's own context:
-    /// `set_physiology`, whose values are the athlete's own, and
-    /// `import_provider_thresholds`, which fills a threshold from a provider
-    /// only when the profile has none or the value is that provider's earlier
-    /// one. Each imported threshold is named in the profile's
-    /// `threshold_provenance`.
+    /// `set_physiology`, whose thresholds are the athlete's own unless the
+    /// per-sport anchor one mirrors was set by their coach or estimated by
+    /// an app, and `import_provider_thresholds`, which fills a threshold
+    /// from a provider only when the profile has none or the value is that
+    /// provider's earlier one. Each threshold someone other than the athlete
+    /// supplied is named in the profile's `threshold_provenance`.
     pub physiology: Option<UserPhysiologicalProfile>,
 
     /// Per-sport anchors stored beside the profile, each with the range it

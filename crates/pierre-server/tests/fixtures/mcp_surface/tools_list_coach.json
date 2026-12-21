@@ -6940,12 +6940,17 @@
               },
               {
                 "const": "profile",
-                "description": "The athlete's own saved value.",
+                "description": "The athlete's own saved value; `origin` names the test they named,\nwhen they did.",
                 "type": "string"
               },
               {
                 "const": "provider_import",
-                "description": "A provider's value imported into the profile; `origin` names it.",
+                "description": "A provider's or an app's estimate on the profile; `origin` names it.",
+                "type": "string"
+              },
+              {
+                "const": "coach",
+                "description": "Set by the athlete's human coach.",
                 "type": "string"
               },
               {
@@ -6977,7 +6982,7 @@
                 "type": "number"
               },
               "origin": {
-                "description": "Who produced it, when known: the provider for an import, the device\nsource for a reading.",
+                "description": "Who produced it, when known: the provider or app for its estimate, the\ntest the athlete named, `coach` for their coach's, the device source\nfor a reading.",
                 "type": [
                   "string",
                   "null"
@@ -7140,7 +7145,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:71ab20307729fc9f7ede1fb65f55e0653b795aae571179c404cdd8b1c517514c"
+          "def_hash": "sha256:9bab33e7b67ccd8d7cf79188f01fc3b021fa66939e7d9968f64ad3ba6a524f0f"
         }
       }
     },
@@ -22786,7 +22791,7 @@
               },
               "threshold_provenance": {
                 "$ref": "#/$defs/ThresholdProvenance",
-                "description": "Where `ftp_watts`, `threshold_hr`, `max_hr` and\n`threshold_pace_sec_per_km` came from, for the ones a provider supplied\n(`import_provider_thresholds`). Each listed value is that provider's\nestimate, attributed to it, not a measurement. A threshold not listed\nis the athlete's own, and the field is absent when all of them are."
+                "description": "Where `ftp_watts`, `threshold_hr`, `max_hr` and\n`threshold_pace_sec_per_km` came from, for the ones someone other than\nthe athlete supplied, each with its `kind` and `origin`: a provider's\nimport (`import_provider_thresholds`), always that provider's estimate,\nor a per-sport anchor that the athlete's coach (`coach`) set or an app\nestimated. A threshold not listed is the athlete's own, and\nthe field is absent when all of them are."
               },
               "threshold_stated_on": {
                 "$ref": "#/$defs/ThresholdStatedOn",
@@ -23423,7 +23428,7 @@
                 "type": "object"
               },
               {
-                "description": "The athlete set their own value, which stays. The provider holds\nanother; adopting it is the athlete's call, saved with\n`set_physiology`.",
+                "description": "The value on the profile is not this provider's: the athlete's own,\ntheir coach's, or another source's (carnet#2155). It stays. The\nprovider holds another; adopting it is the athlete's call, saved with\n`set_physiology`.",
                 "properties": {
                   "outcome": {
                     "const": "kept_yours",
@@ -23436,7 +23441,7 @@
                     "type": "integer"
                   },
                   "yours": {
-                    "description": "The athlete's value, unchanged.",
+                    "description": "The value on the profile, unchanged.",
                     "format": "uint32",
                     "minimum": 0,
                     "type": "integer"
@@ -23563,7 +23568,7 @@
                 "type": "object"
               },
               {
-                "description": "The athlete set their own value, which stays. The provider holds\nanother; adopting it is the athlete's call, saved with\n`set_physiology`.",
+                "description": "The value on the profile is not this provider's: the athlete's own,\ntheir coach's, or another source's (carnet#2155). It stays. The\nprovider holds another; adopting it is the athlete's call, saved with\n`set_physiology`.",
                 "properties": {
                   "outcome": {
                     "const": "kept_yours",
@@ -23577,7 +23582,7 @@
                     "type": "integer"
                   },
                   "yours": {
-                    "description": "The athlete's value, unchanged.",
+                    "description": "The value on the profile, unchanged.",
                     "format": "uint16",
                     "maximum": 65535,
                     "minimum": 0,
@@ -23701,7 +23706,7 @@
                 "type": "object"
               },
               {
-                "description": "The athlete set their own value, which stays. The provider holds\nanother; adopting it is the athlete's call, saved with\n`set_physiology`.",
+                "description": "The value on the profile is not this provider's: the athlete's own,\ntheir coach's, or another source's (carnet#2155). It stays. The\nprovider holds another; adopting it is the athlete's call, saved with\n`set_physiology`.",
                 "properties": {
                   "outcome": {
                     "const": "kept_yours",
@@ -23713,7 +23718,7 @@
                     "type": "number"
                   },
                   "yours": {
-                    "description": "The athlete's value, unchanged.",
+                    "description": "The value on the profile, unchanged.",
                     "format": "double",
                     "type": "number"
                   }
@@ -23817,7 +23822,7 @@
             "type": "object"
           },
           "ThresholdProvenance": {
-            "description": "Where each of the profile's four scalar thresholds came from, for the ones\na provider supplied.\n\nA threshold with no entry here is the athlete's own. That covers every\nvalue stored before provenance was recorded and every value\n`set_physiology` writes. An entry is written only by an import from a\nprovider, always [`MeasurementKind::Estimated`] with the provider as its\norigin and the day the provider's setting last changed: the value is\nthat provider's estimate (intervals.icu's FTP), not a measurement.\nAn import refreshes only an entry its own origin wrote, so a value the\nathlete set is never replaced.",
+            "description": "Where each of the profile's four scalar thresholds came from, for the ones\nsomeone other than the athlete supplied.\n\nA threshold with no entry here is the athlete's own. That covers every\nvalue stored before provenance was recorded and every value the athlete\ngives `set_physiology` as theirs. An entry is written by an import from a\nprovider, always [`MeasurementKind::Estimated`] with the provider as its\norigin and the day the provider's setting last changed: the value is\nthat provider's estimate (intervals.icu's FTP), not a measurement. One is\nalso written by `set_physiology` for a per-sport anchor that mirrors a\nthreshold and that the athlete's coach ([`COACH_STATED_ORIGIN`]) set or\nan app estimated, with the anchor's kind, origin and day (carnet#2155). A\nvalue a test the athlete named measured stays theirs, with no entry.\nAn import refreshes only an entry its own origin wrote, so a value the\nathlete or their coach set is never replaced.",
             "properties": {
               "ftp_watts": {
                 "anyOf": [
@@ -23867,7 +23872,7 @@
             "type": "object"
           },
           "ThresholdStatedOn": {
-            "description": "The day the athlete stated each of the profile's four scalar thresholds.\n\n[`ThresholdProvenance`] describes only a provider's import, and its absence\nis what marks a value as the athlete's own, which an import never replaces.\nSo the day an athlete-set value was stated is kept apart: an entry here\nexists exactly when the value is the athlete's own and was stated after\nthis was recorded (carnet#1496). A threshold with neither entry predates\nboth records, and its day is unknown.",
+            "description": "The day the athlete stated each of the profile's four scalar thresholds.\n\n[`ThresholdProvenance`] names who else supplied a threshold (a provider's\nimport, or the anchor the athlete's coach set or an app estimated), and\nits absence is what marks a value as the athlete's own, which an import\nnever replaces. So the day an athlete-set value was stated is kept apart:\nan entry here exists exactly when the value is the athlete's own and was\nstated after this was recorded (carnet#1496). A threshold with neither\nentry predates both records, and its day is unknown.",
             "properties": {
               "ftp_watts": {
                 "description": "The day the athlete stated their functional threshold power.",
@@ -23955,7 +23960,7 @@
                 "type": "null"
               }
             ],
-            "description": "The profile as it now stands, re-read from storage after a write;\nabsent when the athlete has none and nothing was imported. Its\n`threshold_provenance` names every value a provider supplied."
+            "description": "The profile as it now stands, re-read from storage after a write;\nabsent when the athlete has none and nothing was imported. Its\n`threshold_provenance` names every value a provider, an app, a named\ntest or the athlete's coach supplied."
           },
           "provider": {
             "description": "The provider the thresholds were read from, by the name the athlete\nknows it.",
@@ -24016,7 +24021,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:57f436b6b4ee1abe329a5e7477c429444183938412dabb58a8d9d3eec276f3a3"
+          "def_hash": "sha256:222b92bd2b2e3e72dcf58cb9d2913be5187792b3712caca65db8a7c6720ea29d"
         }
       }
     },
@@ -35465,7 +35470,7 @@
               },
               "threshold_provenance": {
                 "$ref": "#/$defs/ThresholdProvenance",
-                "description": "Where `ftp_watts`, `threshold_hr`, `max_hr` and\n`threshold_pace_sec_per_km` came from, for the ones a provider supplied\n(`import_provider_thresholds`). Each listed value is that provider's\nestimate, attributed to it, not a measurement. A threshold not listed\nis the athlete's own, and the field is absent when all of them are."
+                "description": "Where `ftp_watts`, `threshold_hr`, `max_hr` and\n`threshold_pace_sec_per_km` came from, for the ones someone other than\nthe athlete supplied, each with its `kind` and `origin`: a provider's\nimport (`import_provider_thresholds`), always that provider's estimate,\nor a per-sport anchor that the athlete's coach (`coach`) set or an app\nestimated. A threshold not listed is the athlete's own, and\nthe field is absent when all of them are."
               },
               "threshold_stated_on": {
                 "$ref": "#/$defs/ThresholdStatedOn",
@@ -36052,7 +36057,7 @@
             ]
           },
           "ThresholdProvenance": {
-            "description": "Where each of the profile's four scalar thresholds came from, for the ones\na provider supplied.\n\nA threshold with no entry here is the athlete's own. That covers every\nvalue stored before provenance was recorded and every value\n`set_physiology` writes. An entry is written only by an import from a\nprovider, always [`MeasurementKind::Estimated`] with the provider as its\norigin and the day the provider's setting last changed: the value is\nthat provider's estimate (intervals.icu's FTP), not a measurement.\nAn import refreshes only an entry its own origin wrote, so a value the\nathlete set is never replaced.",
+            "description": "Where each of the profile's four scalar thresholds came from, for the ones\nsomeone other than the athlete supplied.\n\nA threshold with no entry here is the athlete's own. That covers every\nvalue stored before provenance was recorded and every value the athlete\ngives `set_physiology` as theirs. An entry is written by an import from a\nprovider, always [`MeasurementKind::Estimated`] with the provider as its\norigin and the day the provider's setting last changed: the value is\nthat provider's estimate (intervals.icu's FTP), not a measurement. One is\nalso written by `set_physiology` for a per-sport anchor that mirrors a\nthreshold and that the athlete's coach ([`COACH_STATED_ORIGIN`]) set or\nan app estimated, with the anchor's kind, origin and day (carnet#2155). A\nvalue a test the athlete named measured stays theirs, with no entry.\nAn import refreshes only an entry its own origin wrote, so a value the\nathlete or their coach set is never replaced.",
             "properties": {
               "ftp_watts": {
                 "anyOf": [
@@ -36102,7 +36107,7 @@
             "type": "object"
           },
           "ThresholdStatedOn": {
-            "description": "The day the athlete stated each of the profile's four scalar thresholds.\n\n[`ThresholdProvenance`] describes only a provider's import, and its absence\nis what marks a value as the athlete's own, which an import never replaces.\nSo the day an athlete-set value was stated is kept apart: an entry here\nexists exactly when the value is the athlete's own and was stated after\nthis was recorded (carnet#1496). A threshold with neither entry predates\nboth records, and its day is unknown.",
+            "description": "The day the athlete stated each of the profile's four scalar thresholds.\n\n[`ThresholdProvenance`] names who else supplied a threshold (a provider's\nimport, or the anchor the athlete's coach set or an app estimated), and\nits absence is what marks a value as the athlete's own, which an import\nnever replaces. So the day an athlete-set value was stated is kept apart:\nan entry here exists exactly when the value is the athlete's own and was\nstated after this was recorded (carnet#1496). A threshold with neither\nentry predates both records, and its day is unknown.",
             "properties": {
               "ftp_watts": {
                 "description": "The day the athlete stated their functional threshold power.",
@@ -36226,7 +36231,7 @@
           }
         ],
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:f7e388a7c4e9eae0aa95e8ab5b20861fe10063f2c04f00432efa829953eb97a7"
+          "def_hash": "sha256:d4afb2952856062e949bb26ccc10c8b6ea188899107d918a3dde98828692def8"
         }
       }
     },

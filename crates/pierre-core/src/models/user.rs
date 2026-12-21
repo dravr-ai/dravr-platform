@@ -774,19 +774,21 @@ pub struct UserPhysiologicalProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub d_prime_meters: Option<ProvenancedValue<f64>>,
     /// Where [`Self::ftp_watts`], [`Self::threshold_hr`], [`Self::max_hr`]
-    /// and [`Self::threshold_pace_sec_per_km`] came from, for the ones a
-    /// provider supplied: each such value is that provider's estimate,
-    /// attributed to its origin (intervals.icu's FTP), not a measurement. A
-    /// threshold not listed is the athlete's own. Serialized with the profile — the
-    /// dossier and every tool that echoes the profile carry it — and left out
-    /// when every threshold is the athlete's own, so a profile no import
-    /// touched reads exactly as before.
+    /// and [`Self::threshold_pace_sec_per_km`] came from, for the ones someone
+    /// other than the athlete supplied: a provider's import, that provider's
+    /// estimate attributed to its origin (intervals.icu's FTP), or the
+    /// per-sport anchor it mirrors when the athlete's coach set it or an app
+    /// estimated it, with that anchor's kind, origin and day
+    /// (carnet#2155). A threshold not listed is the athlete's own. Serialized
+    /// with the profile — the dossier and every tool that echoes the profile
+    /// carry it — and left out when every threshold is the athlete's own.
     #[serde(default, skip_serializing_if = "ThresholdProvenance::is_empty")]
     pub threshold_provenance: ThresholdProvenance,
     /// The day the athlete stated each of those four thresholds, for the ones
     /// that are their own and were stated since the day was recorded: what
     /// dates an athlete-set anchor, which [`Self::threshold_provenance`]
-    /// cannot without reading as an import. Left out when none is recorded.
+    /// cannot without reading as someone else's. Left out when none is
+    /// recorded.
     #[serde(default, skip_serializing_if = "ThresholdStatedOn::is_empty")]
     pub threshold_stated_on: ThresholdStatedOn,
     /// Where [`Self::resting_hr`], [`Self::vo2_max`] and [`Self::weight`] came

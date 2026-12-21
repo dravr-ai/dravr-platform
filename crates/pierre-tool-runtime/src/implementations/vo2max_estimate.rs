@@ -32,7 +32,9 @@ use dravr_tronc::mcp::schema::{Tool, ToolResponse};
 use dravr_tronc::mcp::tool::{McpTool, ToolCapabilities, ToolContext};
 use pierre_config::environment::TrainingZonesConfig;
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{AnchorOrigin, TenantId, UserPhysiologicalProfile};
+use pierre_core::models::{
+    AnchorOrigin, MeasurementKind, TenantId, UserPhysiologicalProfile, COACH_STATED_ORIGIN,
+};
 use pierre_mcp_schema::{JsonSchema, PropertySchema};
 use pierre_services::athlete_vdot::{self, vdot_beyond_tables_warning};
 use pierre_services::effective_physiology::{effective_physiology, EffectivePhysiology};
@@ -49,10 +51,13 @@ const COOPER_TEST_SECONDS: f64 = 720.0;
 pub enum HeartRateSource {
     /// Given in this call.
     Call,
-    /// The athlete's own saved value.
+    /// The athlete's own saved value; `origin` names the test they named,
+    /// when they did.
     Profile,
-    /// A provider's value imported into the profile; `origin` names it.
+    /// A provider's or an app's estimate on the profile; `origin` names it.
     ProviderImport,
+    /// Set by the athlete's human coach.
+    Coach,
     /// Read from the athlete's devices: the weekly promotion of their morning
     /// readings, or their latest reading when nothing is saved.
     DeviceReadings,
@@ -67,8 +72,9 @@ pub struct HeartRateUsed {
     pub bpm: f64,
     /// Where it came from.
     pub source: HeartRateSource,
-    /// Who produced it, when known: the provider for an import, the device
-    /// source for a reading.
+    /// Who produced it, when known: the provider or app for its estimate, the
+    /// test the athlete named, `coach` for their coach's, the device source
+    /// for a reading.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
     /// The day it was stated, imported or measured, when known.
@@ -439,8 +445,10 @@ impl EstimateVo2maxTool {
     }
 
     /// The maximum heart rate from the call, else the profile's, with where
-    /// it came from: the athlete's own, or a provider's import. Never one
-    /// predicted from age: Swain's estimate is only as good as this number.
+    /// it came from: the athlete's own, their coach's, or a provider's or an
+    /// app's estimate
+    /// (carnet#2155). Never one predicted from age: Swain's estimate is only
+    /// as good as this number.
     fn max_hr(
         args: &Value,
         profile: Option<&UserPhysiologicalProfile>,
@@ -470,11 +478,17 @@ impl EstimateVo2maxTool {
                 origin: None,
                 as_of: profile.threshold_stated_on.max_hr,
             },
-            |import| HeartRateUsed {
+            |supplied| HeartRateUsed {
                 bpm,
-                source: HeartRateSource::ProviderImport,
-                origin: import.origin.clone(),
-                as_of: import.as_of,
+                source: if supplied.origin.as_deref() == Some(COACH_STATED_ORIGIN) {
+                    HeartRateSource::Coach
+                } else if supplied.kind == MeasurementKind::Estimated {
+                    HeartRateSource::ProviderImport
+                } else {
+                    HeartRateSource::Profile
+                },
+                origin: supplied.origin.clone(),
+                as_of: supplied.as_of,
             },
         ))
     }
@@ -890,3 +904,59 @@ crate::declare_security!(
     EstimateVo2maxTool => empty,
     reads: ToolData::of(DataClass::Training, &[Stream::Fitness, Stream::Profile]),
 );
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use pierre_core::models::{MetricProvenance, SportType};
+    use serde_json::json;
+    use uuid::Uuid;
+
+    use super::*;
+
+    #[test]
+    fn a_saved_maximum_heart_rate_names_who_supplied_it() -> Result<(), Box<dyn Error>> {
+        let mut profile = UserPhysiologicalProfile::new(Uuid::nil(), SportType::Ride);
+        profile.max_hr = Some(190);
+        let athletes = EstimateVo2maxTool::max_hr(&json!({}), Some(&profile), &mut Vec::new())?;
+        assert_eq!(
+            (athletes.source, athletes.origin),
+            (HeartRateSource::Profile, None),
+            "bug: a maximum heart rate with no provenance is not the athlete's own"
+        );
+        // carnet#2155: the coach's reaches the row with its origin, whatever its
+        // kind; a measured entry of any other origin reads as the athlete's.
+        for (origin, kind, source) in [
+            (
+                COACH_STATED_ORIGIN,
+                MeasurementKind::Estimated,
+                HeartRateSource::Coach,
+            ),
+            (
+                COACH_STATED_ORIGIN,
+                MeasurementKind::Measured,
+                HeartRateSource::Coach,
+            ),
+            (
+                "intervals.icu",
+                MeasurementKind::Estimated,
+                HeartRateSource::ProviderImport,
+            ),
+            ("lab", MeasurementKind::Measured, HeartRateSource::Profile),
+        ] {
+            profile.threshold_provenance.max_hr = Some(MetricProvenance {
+                kind,
+                origin: Some(origin.to_owned()),
+                as_of: None,
+            });
+            let used = EstimateVo2maxTool::max_hr(&json!({}), Some(&profile), &mut Vec::new())?;
+            assert_eq!(
+                (used.source, used.origin.as_deref()),
+                (source, Some(origin)),
+                "bug: a {kind:?} maximum heart rate from {origin} is named as someone else's"
+            );
+        }
+        Ok(())
+    }
+}

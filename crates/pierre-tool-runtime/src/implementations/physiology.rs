@@ -375,8 +375,9 @@ impl PhysiologyUpdate {
 
     /// Overlay the supplied fields onto the stored profile, leaving every
     /// field this call did not mention exactly as it was. A threshold the
-    /// call sets becomes the athlete's own, stated on `today`: its provider
-    /// provenance, if any, is cleared; one it does not set keeps its own. A
+    /// call sets becomes the athlete's own, stated on `today`: its provenance
+    /// (a provider's, the coach's or an app's), if any, is
+    /// cleared; one it does not set keeps its own. A
     /// resting heart rate, `VO2max` or weight the call sets is stamped as the
     /// athlete's, stated on `today`, so the weekly promotion never replaces it.
     /// A `VO2max` carries the call's method or none, never an earlier one; a

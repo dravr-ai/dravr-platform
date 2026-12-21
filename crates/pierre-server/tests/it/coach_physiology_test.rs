@@ -30,7 +30,7 @@ use helpers::axum_test::AxumTestRequest;
 use pierre_core::models::groups::{
     CoachConsents, CoachingGroup, GroupDigestMode, GroupMember, GroupRespondMode, GroupRole,
 };
-use pierre_core::models::TenantId;
+use pierre_core::models::{MeasurementKind, TenantId, COACH_STATED_ORIGIN};
 use pierre_database::RepositoryRegistry;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::athlete_home::athlete_home_routes;
@@ -733,5 +733,30 @@ async fn a_coachs_value_is_never_stated_as_the_athletes_own() {
         (&ftp["value_text"], &ftp["source_text"]),
         (&json!("about 260 W (estimate)"), &json!("set by a coach")),
         "bug: a coach's value reads as the athlete's own: {ftp}"
+    );
+    // The profile row it is mirrored onto keeps the coach as its origin, so
+    // an import never replaces it and no reader of the row credits the
+    // athlete (carnet#2155).
+    let row = fx
+        .repos()
+        .user_physiological_profile
+        .get_user_physiological_profile(fx.athlete.tenant, fx.athlete.id)
+        .await
+        .unwrap()
+        .expect("the athlete's profile row");
+    assert_eq!(row.ftp_watts, Some(260), "the coach's FTP is on the row");
+    let provenance = row
+        .threshold_provenance
+        .ftp_watts
+        .as_ref()
+        .expect("bug: the coach's FTP lost its origin on the profile row");
+    assert_eq!(
+        (provenance.kind, provenance.origin.as_deref()),
+        (MeasurementKind::Estimated, Some(COACH_STATED_ORIGIN)),
+        "bug: the row names someone else than the coach: {provenance:?}"
+    );
+    assert_eq!(
+        row.threshold_stated_on.ftp_watts, None,
+        "bug: the coach's FTP carries the day the athlete stated it"
     );
 }

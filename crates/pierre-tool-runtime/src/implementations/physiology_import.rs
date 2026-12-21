@@ -17,16 +17,18 @@
 //!
 //! ## Precedence
 //!
-//! The rule is "never silently overwrite a value the athlete set":
+//! The rule is "never silently overwrite a value the athlete or their coach
+//! set":
 //!
 //! - an empty threshold is **imported**;
 //! - a threshold the provider supplied earlier (its provenance names the
 //!   provider) is **refreshed** to the provider's current value;
-//! - a threshold the athlete set — no provenance, which is every value
-//!   `set_physiology` writes and every value stored before provenance was
-//!   recorded — is **kept**, and reported with both numbers so the athlete
-//!   can choose; adopting the provider's is their call, through
-//!   `set_physiology`.
+//! - any other threshold is **kept**, and reported with both numbers so the
+//!   athlete can choose; adopting the provider's is their call, through
+//!   `set_physiology`. That is one the athlete set — no provenance, which is
+//!   every value they give `set_physiology` as their own and every value
+//!   stored before provenance was recorded — and one whose provenance names
+//!   their coach or another app (carnet#2155).
 //!
 //! Each candidate value passes the merged-row validation `set_physiology`
 //! applies, in the order FTP, max HR, threshold HR, threshold pace, so the
@@ -111,11 +113,12 @@ pub enum ThresholdImport<T> {
         /// The provider's current value, now on the profile.
         value: T,
     },
-    /// The athlete set their own value, which stays. The provider holds
-    /// another; adopting it is the athlete's call, saved with
+    /// The value on the profile is not this provider's: the athlete's own,
+    /// their coach's, or another source's (carnet#2155). It stays. The
+    /// provider holds another; adopting it is the athlete's call, saved with
     /// `set_physiology`.
     KeptYours {
-        /// The athlete's value, unchanged.
+        /// The value on the profile, unchanged.
         yours: T,
         /// The provider's value, not saved.
         provider: T,
@@ -195,7 +198,8 @@ pub struct ImportProviderThresholdsResult {
     pub sex_recorded: bool,
     /// The profile as it now stands, re-read from storage after a write;
     /// absent when the athlete has none and nothing was imported. Its
-    /// `threshold_provenance` names every value a provider supplied.
+    /// `threshold_provenance` names every value a provider, an app, a named
+    /// test or the athlete's coach supplied.
     pub profile: Option<PhysiologyProfile>,
     /// What the import did to the stored daily training history: recomputed
     /// when it moved a number training load is scored against.
@@ -600,6 +604,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
+    use pierre_core::models::COACH_STATED_ORIGIN;
 
     const ORIGIN: &str = "intervals.icu";
 
@@ -674,6 +679,54 @@ mod tests {
             WPrimeImport::NotImported { ref reason } if reason.contains("not interchangeable")
         ));
         assert_eq!(p.w_prime_joules, None);
+    }
+
+    #[test]
+    fn a_coachs_value_is_kept_and_an_apps_is_refreshed_only_by_that_app() {
+        // The coach's FTP and an app's max HR, mirrored onto the row from
+        // their anchors with their origins (carnet#2155).
+        let mut p = profile();
+        p.ftp_watts = Some(262);
+        p.threshold_provenance.ftp_watts = Some(MetricProvenance {
+            kind: MeasurementKind::Estimated,
+            origin: Some(COACH_STATED_ORIGIN.to_owned()),
+            as_of: None,
+        });
+        p.max_hr = Some(190);
+        p.threshold_provenance.max_hr = Some(estimate(1));
+        let outcomes = merge(
+            &mut p,
+            &intervals(Some(offered(285, 30)), None, Some(offered(188, 30)), None),
+        );
+        assert_eq!(
+            outcomes.ftp_watts,
+            ThresholdImport::KeptYours {
+                yours: 262,
+                provider: 285
+            },
+            "bug: an import replaced the coach's FTP"
+        );
+        assert_eq!(
+            p.ftp_watts,
+            Some(262),
+            "bug: an import moved the coach's FTP"
+        );
+        assert_eq!(
+            p.threshold_provenance
+                .ftp_watts
+                .as_ref()
+                .and_then(|kept| kept.origin.as_deref()),
+            Some(COACH_STATED_ORIGIN),
+            "bug: the coach's FTP lost its origin to the import"
+        );
+        assert_eq!(
+            outcomes.max_hr,
+            ThresholdImport::Refreshed {
+                previous: 190,
+                value: 188
+            },
+            "an app's own earlier value is refreshed by that app"
+        );
     }
 
     #[test]

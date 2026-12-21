@@ -1068,6 +1068,7 @@ mod test_all_tools;
 mod test_layout_test;
 mod text_guardrails_test;
 mod thread_windows_test;
+mod threshold_origin_repair_test;
 mod tid_cuts_config_test;
 mod tier_consent_test;
 mod token_consumption_analysis_test;

@@ -61,9 +61,9 @@ pub trait UserPhysiologicalProfileRepository: Send + Sync {
 
     /// Every `(tenant, user)` holding a profile row, across every tenant.
     ///
-    /// Only the weekly anchor promotion reads it: it returns ids alone, and
-    /// every read and write the promotion makes for one of them is scoped to
-    /// that user in that tenant.
+    /// Only the weekly anchor promotion and the one-time threshold origin
+    /// repair read it: it returns ids alone, and every read and write either
+    /// makes for one of them is scoped to that user in that tenant.
     async fn profile_holders(&self) -> AppResult<Vec<(TenantId, Uuid)>>;
 
     /// The per-sport anchors stored for `(tenant_id, user_id)`, in sport then
@@ -288,8 +288,9 @@ pub(crate) const LIST_PROFILE_USER_IDS_SQL: &str = r"
 ///
 /// ISOLATION EXEMPTION: this read spans every tenant on purpose. It serves the
 /// system worker that promotes each athlete's own training anchors from their
-/// own measurements; it returns only ids, and every read and write the
-/// promotion makes is scoped to one user in one tenant.
+/// own measurements, and the one-time pass giving each profile row its
+/// mirrored thresholds' origins; it returns only ids, and every read and write
+/// either makes is scoped to one user in one tenant.
 pub(crate) const PROFILE_HOLDERS_SQL: &str = r"
             SELECT CAST(tenant_id AS TEXT) AS tenant_id, CAST(user_id AS TEXT) AS user_id
             FROM user_physiological_profiles

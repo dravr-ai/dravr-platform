@@ -349,36 +349,38 @@ impl ProfileTwin {
         }
     }
 
-    /// The kind the profile row records for this field: an import's, or the
-    /// one critical power and speed are always stored with. A threshold the
-    /// row keeps with no provenance is one the athlete stated (what
-    /// `set_physiology` writes, and every value stored before provenance
-    /// was), so it reads as [`MeasurementKind::Stated`].
+    /// The kind the profile row records for this field: the one its
+    /// provenance carries (an import's, or a coach's, an app's or a test's
+    /// anchor mirrored onto the row), or the one critical power and speed are
+    /// always stored with. A threshold the row keeps with no provenance is one
+    /// the athlete stated as their own (and every value stored before
+    /// provenance was), so it reads as [`MeasurementKind::Stated`].
     fn profile_kind(self, profile: &UserPhysiologicalProfile) -> MeasurementKind {
-        let imported = &profile.threshold_provenance;
+        let supplied = &profile.threshold_provenance;
         let recorded = match self {
-            Self::FtpWatts => imported.ftp_watts.as_ref(),
+            Self::FtpWatts => supplied.ftp_watts.as_ref(),
             Self::CriticalPowerWatts => profile
                 .critical_power_watts
                 .as_ref()
                 .map(|cp| &cp.provenance),
             Self::CriticalSpeedMps => profile.critical_speed_mps.as_ref().map(|cs| &cs.provenance),
-            Self::ThresholdPaceSecPerKm => imported.threshold_pace_sec_per_km.as_ref(),
-            Self::MaxHr => imported.max_hr.as_ref(),
-            Self::ThresholdHr => imported.threshold_hr.as_ref(),
+            Self::ThresholdPaceSecPerKm => supplied.threshold_pace_sec_per_km.as_ref(),
+            Self::MaxHr => supplied.max_hr.as_ref(),
+            Self::ThresholdHr => supplied.threshold_hr.as_ref(),
         };
         recorded.map_or(MeasurementKind::Stated, |provenance| provenance.kind)
     }
 }
 
-/// A profile-row threshold as an anchor: the provider's origin and day when an
-/// import wrote it, the athlete's own and the day they stated it otherwise.
+/// A profile-row threshold as an anchor: the origin and day its provenance
+/// records (an import's, or the coach's, app's or test's whose anchor it
+/// mirrors), the athlete's own and the day they stated it otherwise.
 fn threshold_anchor(
     value: f64,
-    import: Option<&MetricProvenance>,
+    supplied: Option<&MetricProvenance>,
     stated_on: Option<CivilDate>,
 ) -> AnchorValue {
-    let (origin, as_of) = import.map_or_else(
+    let (origin, as_of) = supplied.map_or_else(
         || (AnchorOrigin::Athlete.as_str().to_owned(), stated_on),
         |provenance| {
             (
@@ -546,8 +548,8 @@ impl HeldAnchors {
 /// Each kind is recorded as its value fills the slot, so it is the kind of
 /// the value the slot ends up holding: a stored per-sport anchor's, which
 /// every stored anchor records, or the one the profile row records for its
-/// twin ([`ProfileTwin`]). A threshold the row keeps with no import
-/// provenance is the athlete's own and records [`MeasurementKind::Stated`].
+/// twin ([`ProfileTwin`]). A threshold the row keeps with no provenance is
+/// the athlete's own and records [`MeasurementKind::Stated`].
 ///
 /// Beside them are the athlete's own anchors, which no sport holds
 /// ([`HeldAnchors::own`]): the resting heart rate (also on every family, for
