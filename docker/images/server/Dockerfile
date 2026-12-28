@@ -94,9 +94,10 @@ FROM ${BINARY_SOURCE} AS binaries
 # hybrid X25519MLKEM768 group by default, and every reqwest client runs on it
 # through native-tls (carnet#1960). scripts/ci/check-server-tls-backend.sh fails
 # when this stage leaves trixie or the server build loses native-tls.
-# Docker's own copy on Amazon's public registry: Docker Hub refuses the runners'
-# shared addresses at times, and a refused base image is a failed deploy.
-FROM --platform=linux/amd64 public.ecr.aws/docker/library/debian:trixie-slim
+# Google's mirror of Docker Hub: Docker Hub and Amazon's public registry refuse
+# the runners' shared addresses at times, and a refused base image is a failed
+# deploy (carnet#2199).
+FROM --platform=linux/amd64 mirror.gcr.io/library/debian:trixie-slim
 
 # Before the apt and npm layers, so it depends on the base image alone. Nothing
 # after the large layers below may read the filesystem under it: a RUN mounts
