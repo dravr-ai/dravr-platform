@@ -70,6 +70,7 @@ commands.agent.list_empty
 commands.agent.list_footer
 commands.agent.list_item
 commands.agent.list_item_no_handle
+commands.agent.list_more_label
 commands.agent.no_description
 commands.agent.remove_group_thread
 commands.agent.remove_nothing
@@ -597,6 +598,8 @@ messaging.agent_proposal.footer_buttons
 messaging.agent_proposal.welcome
 messaging.agent_proposal.welcome_generic
 messaging.agent_welcome.can_see
+messaging.agent_welcome.change_label
+messaging.agent_welcome.change_line
 messaging.agent_welcome.discover_line
 messaging.agent_welcome.figures_distance_time
 messaging.agent_welcome.figures_last
