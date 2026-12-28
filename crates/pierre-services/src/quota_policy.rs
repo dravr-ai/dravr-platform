@@ -1,5 +1,5 @@
 // ABOUTME: The usage-cap policy — one ladder, one tier resolution, one cohort lift, for every surface
-// ABOUTME: Chat turns and direct /mcp tool calls differ only in which extra counters they add on top
+// ABOUTME: Chat turns and direct tool calls (/mcp, A2A) differ only in which extra counters they add on top
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -12,8 +12,8 @@
 //! - a chat turn, through `pierre_chat_pipeline::quota_policy::check_pre_chat_quotas_scoped`,
 //!   which is itself reached from exactly one place (the turn service), so no
 //!   chat surface can acquire a turn without passing it;
-//! - a direct `POST /mcp` tool call, through
-//!   [`QuotaSurface::McpToolCall`].
+//! - a direct tool call, over `POST /mcp` or in an A2A message, through
+//!   [`check_tool_call`], which adds the activity-mode counters.
 //!
 //! Both read the same account ladder — daily messages, weekly tokens, daily
 //! tokens — resolve the tier from the same `users` row, degrade to the same
@@ -87,6 +87,10 @@ use crate::usage_counter::{LimitCheckResult, UsageCounterService};
 /// connector record.
 mod tool_gate;
 
+/// The one check a direct tool call passes, whichever door it came through.
+mod tool_call;
+
+pub use tool_call::{check_tool_call, ActivityRead, QUOTA_UNAVAILABLE_MESSAGE};
 pub use tool_gate::{history_reach_label, own_tool_gate, ToolGate};
 
 /// Optional scope hint passed through so conversation- and agent-keyed caps
@@ -133,15 +137,18 @@ pub enum QuotaSurface<'a> {
     /// `call_type = "mcp_tool"` usage row, and no conversation or agent to
     /// scope by. Only the policy is shared.
     McpToolCall,
+    /// A tool call an A2A message carries: [`Self::McpToolCall`]'s caps.
+    A2aToolCall,
 }
 
 impl QuotaSurface<'_> {
     /// The `surface` value the `quota.limit_reached` notice carries: `chat`
-    /// for a chat turn, `mcp` for a direct tool call.
+    /// for a chat turn, `mcp` or `a2a` for a direct tool call.
     const fn label(&self) -> &'static str {
         match self {
             Self::ChatTurn(_) => "chat",
             Self::McpToolCall => "mcp",
+            Self::A2aToolCall => "a2a",
         }
     }
 }
@@ -644,7 +651,7 @@ async fn run_ladder(
             }
             scope.draws_tool_calls
         }
-        QuotaSurface::McpToolCall => true,
+        QuotaSurface::McpToolCall | QuotaSurface::A2aToolCall => true,
     };
     // The tool-call ladder is not a message cap: an alpha lift leaves it on.
     if draws_tool_calls {
@@ -917,6 +924,11 @@ mod tests {
             QuotaSurface::McpToolCall.label(),
             "mcp",
             "a direct tool call reports the mcp surface"
+        );
+        assert_eq!(
+            QuotaSurface::A2aToolCall.label(),
+            "a2a",
+            "an A2A tool call reports the a2a surface"
         );
     }
 

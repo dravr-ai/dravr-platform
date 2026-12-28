@@ -116,11 +116,11 @@ pub async fn gate_group_view(
     if group.coach_user_id != Some(viewer) {
         let shown = record_peer_view(repos, group, members, viewer, surface).await?;
         return Ok(uncoached_view(
-            &in_view(group, &shown, viewer),
+            &in_view(group, members, &shown, viewer),
             viewer_tenant,
         ));
     }
-    let candidates = in_view(group, members, viewer);
+    let candidates = in_view(group, members, members, viewer);
     let mut view = GroupView::default();
     for (member, read) in gate_members(repos, group, viewer, &candidates, surface).await {
         match read? {
@@ -146,7 +146,7 @@ pub async fn gate_group_view_skipping(
     viewer_tenant: TenantId,
     surface: CoachReadSurface,
 ) -> GroupView {
-    let candidates = in_view(group, members, viewer);
+    let candidates = in_view(group, members, members, viewer);
     if group.coach_user_id != Some(viewer) {
         return uncoached_view(&candidates, viewer_tenant);
     }
@@ -184,11 +184,19 @@ enum MemberRead {
     Refused,
 }
 
-/// The members [`GroupService::visible_member_ids`] lets `viewer` see, in
-/// membership order.
-fn in_view(group: &CoachingGroup, members: &[GroupMember], viewer: Uuid) -> Vec<Uuid> {
+/// The members of `shown` [`GroupService::visible_member_ids`] lets `viewer`
+/// see, in membership order.
+///
+/// The rule reads `members`, the group's whole roster: a viewer who owes the
+/// Terms is left out of `shown`, and is a live member all the same.
+fn in_view(
+    group: &CoachingGroup,
+    members: &[GroupMember],
+    shown: &[GroupMember],
+    viewer: Uuid,
+) -> Vec<Uuid> {
     let visible = GroupService::visible_member_ids(group, members, viewer);
-    members
+    shown
         .iter()
         .map(|member| member.user_id)
         .filter(|id| visible.contains(id))
@@ -207,7 +215,8 @@ fn uncoached_view(candidates: &[Uuid], viewer_tenant: TenantId) -> GroupView {
 /// record, and return the members the view may show.
 ///
 /// That is every member but one who owes the Terms, whose data no peer is
-/// shown (carnet#1081).
+/// shown (carnet#1081). A viewer who is not a live member is shown no one
+/// (carnet#2195).
 ///
 /// Once a day per view `surface` names: the record of a view built outside
 /// [`gate_group_view`] (the room's member cards, whose roster the turn's
@@ -229,8 +238,11 @@ pub async fn record_peer_view(
     if group.coach_user_id == Some(viewer) {
         return Ok(members.to_vec());
     }
+    if !GroupService::is_live_member(members, viewer) {
+        return Ok(Vec::new());
+    }
     let shown = member_reads::unheld(repos, members.to_vec()).await?;
-    let candidates = in_view(group, &shown, viewer);
+    let candidates = in_view(group, members, &shown, viewer);
     for (_, recorded) in record_peer_views(repos, &shown, viewer, &candidates, surface).await {
         recorded?;
     }

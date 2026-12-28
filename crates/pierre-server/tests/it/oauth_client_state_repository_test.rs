@@ -79,6 +79,56 @@ async fn consume_returns_every_column_and_marks_the_state_used() {
     assert!(again.is_none(), "a state consumes exactly once");
 }
 
+/// The read a callback decides on names exactly the states a consume would
+/// redeem, and spends none of them.
+#[tokio::test]
+async fn a_live_state_reads_without_being_spent() {
+    let db = create_test_db().await.unwrap();
+    let repo = &db.repositories().oauth_client_state;
+    let user = Uuid::new_v4();
+    for (name, ttl) in [
+        ("live", Elapsed::minutes(10)),
+        ("stale", Elapsed::minutes(-1)),
+    ] {
+        repo.store_oauth_client_state(&minted(name, Some(user), ttl))
+            .await
+            .unwrap();
+    }
+    let now = Timestamp::now();
+
+    for _ in 0..2 {
+        let read = repo
+            .find_live_oauth_client_state("live", "strava", now)
+            .await
+            .unwrap()
+            .expect("a live state reads, however often");
+        assert_eq!(
+            read.user_id,
+            Some(user),
+            "bug: the state reads back another account"
+        );
+        assert!(!read.used, "bug: reading a state spends it");
+    }
+    repo.consume_oauth_client_state("live", "strava", now)
+        .await
+        .unwrap()
+        .expect("reading leaves the state to consume");
+    for (state, provider) in [
+        ("live", "strava"),
+        ("live", "whoop"),
+        ("stale", "strava"),
+        ("never-minted", "strava"),
+    ] {
+        assert!(
+            repo.find_live_oauth_client_state(state, provider, now)
+                .await
+                .unwrap()
+                .is_none(),
+            "bug: {state} for {provider} reads as redeemable"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_state_without_a_user_or_tenant_reads_back_as_none() {
     let db = create_test_db().await.unwrap();

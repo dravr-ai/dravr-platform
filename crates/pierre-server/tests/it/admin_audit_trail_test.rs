@@ -14,9 +14,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::Result;
+use axum::extract::connect_info::MockConnectInfo;
 use pierre_core::admin::models::{
     AdminPermission, CreateAdminTokenRequest, DEVICE_CLI_SERVICE_PREFIX,
 };
@@ -254,6 +256,53 @@ async fn a_console_write_is_recorded_with_its_actor_route_and_target() -> Result
         ["pre_approval.remove", "pre_approval.allow"],
         "the prefix `pre_approval.` selects both pre-approval rows: {body}"
     );
+    Ok(())
+}
+
+/// The client address stored on the newest row, which the trail's readers are
+/// not served.
+async fn last_recorded_address(resources: &Arc<ServerContext>) -> Result<Option<String>> {
+    const LAST: &str = "SELECT ip_address FROM audit_events \
+                        WHERE event_type = 'pre_approval.allow' \
+                        ORDER BY timestamp DESC LIMIT 1";
+    Ok(match resources.agent.database.backend() {
+        DatabaseBackend::SQLite(db) => sqlx::query_scalar(LAST).fetch_one(db.pool()).await?,
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(db) => sqlx::query_scalar(LAST).fetch_one(db.pool()).await?,
+    })
+}
+
+/// The trail records the client the trusted proxies report, never an entry
+/// the caller wrote: behind the deployed proxy the entry it appended, and
+/// from an untrusted peer the peer itself (carnet#2198).
+#[tokio::test]
+#[serial]
+async fn the_trail_records_the_address_the_proxy_reports() -> Result<()> {
+    let resources = create_test_server_resources().await?;
+    let admin = admin(&resources, "audit-address@example.com", UserRole::Admin).await?;
+    for (peer, forwarded, recorded) in [
+        ([10, 0, 0, 7], "192.0.2.66, 203.0.113.9", "203.0.113.9"),
+        ([198, 51, 100, 20], "192.0.2.66", "198.51.100.20"),
+    ] {
+        let app = ProviderToolRouter::build_http_app(&resources)
+            .layer(MockConnectInfo(SocketAddr::from((peer, 44_300))));
+        let written = AxumTestRequest::post("/api/admin/pre-approved-emails")
+            .header("Authorization", &admin.auth)
+            .header("x-forwarded-for", forwarded)
+            .json(&json!({ "email": "invited-athlete@example.com" }))
+            .send(app)
+            .await;
+        assert_eq!(
+            written.status(),
+            200,
+            "test setup bug: the audited write was refused"
+        );
+        assert_eq!(
+            last_recorded_address(&resources).await?.as_deref(),
+            Some(recorded),
+            "bug: the row names an address other than the client's"
+        );
+    }
     Ok(())
 }
 

@@ -27,13 +27,13 @@ use crate::protocol_types::{
 use crate::{A2ARequest, A2AResponse};
 use dravr_tronc::dates::SecondsFormat;
 use dravr_tronc::error::{INTERNAL_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, SERVER_ERROR_START};
-use pierre_core::models::a2a::user_task_key;
 pub use pierre_core::models::a2a::{A2ATask, TaskStatus};
 use pierre_core::permissions::impersonation::CallerCredential;
 use pierre_core::transport::Transport;
 use pierre_mcp_transport::tenant_isolation::{extract_tenant_context_internal, log_tenant_failure};
 use pierre_middleware::McpAuthMiddleware;
 use pierre_runtime_context::A2ACtx;
+use pierre_services::quota_policy::ActivityRead;
 use pierre_tool_runtime::context::SUPPORT_SESSION;
 use pierre_tool_runtime::protocol::trust_labels::{self, TRUST_LABELS_META_KEY};
 use pierre_tool_runtime::protocol::{
@@ -62,10 +62,14 @@ mod principal;
 mod push_config;
 /// An admin's support session through their agent, as A2A serves it (carnet#1511)
 mod support;
+/// Which tasks a caller reaches, by the client each was made with
+mod task_access;
 mod task_members;
 mod task_reads;
 mod tasks;
 mod text_turn;
+/// The usage caps a tool message meets, the ones an `/mcp` call meets
+mod tool_quota;
 use principal::AuthPrincipal;
 use text_turn::AdmittedTextTurn;
 
@@ -455,23 +459,21 @@ impl A2AServer {
                 request.id,
             );
         }
+        if let Err(refused) =
+            Self::admit_tool_message(resources, &principal, &message, request.id.as_ref()).await
+        {
+            return *refused;
+        }
 
         let tool = Self::extract_tool_intent(&message).map(|(tool, _)| tool);
-        let mut prepared = match Self::prepare_send(
-            resources,
-            &principal,
-            message,
-            text_turn.is_some(),
-            request.id.as_ref(),
-        )
-        .await
-        {
-            Ok(prepared) => prepared,
-            Err(err) => {
-                Self::record_refused_send(resources, &principal, tool.as_deref()).await;
-                return *err;
-            }
-        };
+        let mut prepared =
+            match Self::prepare_send(resources, &principal, message, request.id.as_ref()).await {
+                Ok(prepared) => prepared,
+                Err(err) => {
+                    Self::record_refused_send(resources, &principal, tool.as_deref()).await;
+                    return *err;
+                }
+            };
         prepared.text_turn = text_turn;
 
         if let Some(config_input) = configuration.push_notification_config {
@@ -530,38 +532,6 @@ impl A2AServer {
         }
     }
 
-    /// The client a new task is keyed to: client-credentials callers key
-    /// tasks to themselves; user JWTs fall back to the user's first
-    /// registered client, or to the user's own task key when they registered
-    /// none, as an athlete who connected an agent over OAuth has not.
-    async fn resolve_task_client(
-        principal: &AuthPrincipal,
-        resources: &A2AResources,
-        request_id: Option<&Value>,
-    ) -> Result<String, Box<A2AResponse>> {
-        if let Some(acting_client) = &principal.client_id {
-            return Ok(acting_client.clone()); // Safe: String ownership for task record
-        }
-
-        let owned = Self::get_owned_client_ids(&principal.user_id, resources)
-            .await
-            .map_err(|e| {
-                error!("Failed to resolve client ownership: {e}");
-                Box::new(Self::a2a_error(
-                    SERVER_ERROR_START,
-                    "Failed to resolve client ownership",
-                    request_id.cloned(),
-                ))
-            })?;
-        owned.into_iter().next().ok_or_else(|| {
-            Box::new(Self::a2a_error(
-                SERVER_ERROR_START,
-                "Failed to resolve client ownership",
-                request_id.cloned(),
-            ))
-        })
-    }
-
     /// Resolve the target task for an incoming message (continuation or
     /// creation), persist the user message into its history, and return the
     /// state shared by the blocking/background/streaming paths.
@@ -569,7 +539,6 @@ impl A2AServer {
         resources: &A2AResources,
         principal: &AuthPrincipal,
         mut message: Message,
-        for_text_turn: bool,
         request_id: Option<&Value>,
     ) -> Result<PreparedSend, Box<A2AResponse>> {
         let repos = resources.ctx.repos();
@@ -609,14 +578,7 @@ impl A2AServer {
                 .clone() // Safe: String ownership for task record
                 .unwrap_or_else(|| Uuid::new_v4().to_string());
 
-            // A coaching reply is the athlete's, and stays out of reach of any
-            // client they registered, whose client-credentials token acts for
-            // no athlete.
-            let client_id = if for_text_turn {
-                user_task_key(principal.user_id)
-            } else {
-                Self::resolve_task_client(principal, resources, request_id).await?
-            };
+            let client_id = principal.task_key();
 
             let input = to_value(&message).map_err(|e| {
                 error!("Failed to serialize A2A message: {e}");
@@ -629,7 +591,14 @@ impl A2AServer {
 
             let task_id = repos
                 .a2a
-                .create_task(&client_id, None, "message", &input, Some(&context_id))
+                .create_task(
+                    &client_id,
+                    None,
+                    "message",
+                    &input,
+                    Some(&context_id),
+                    principal.task_issuer().as_ref(),
+                )
                 .await
                 .map_err(|e| {
                     error!("Failed to persist task: {e}");
@@ -918,6 +887,9 @@ impl A2AServer {
             return Err(SendFailure::text(format!("Unknown tool: {tool_name}")));
         }
 
+        // A served activity read is charged on its mode's counters, as over `/mcp`.
+        let activity_read = ActivityRead::of(tool_name, &tool_params);
+
         // The unified executor: Guardian chokepoint and admin/tenant context as on MCP and
         // chat, under the client's own grant (unbound, it refuses). A2A is outside Dravr's
         // own surfaces (carnet#724), and the agent's reply goes unchecked (carnet#852).
@@ -951,6 +923,14 @@ impl A2AServer {
 
         match executed {
             Ok(response) if response.success => {
+                Self::charge_activity_read(
+                    ctx.as_ref(),
+                    tool_runtime.as_ref(),
+                    activity_read,
+                    tenant_context.tenant_id,
+                    user_id,
+                )
+                .await;
                 let labels = trust_labels::labels_of(&response).cloned();
                 let result = response
                     .result
@@ -1023,23 +1003,17 @@ impl A2AServer {
 
         let text_turn =
             Self::admit_text_turn(resources, &principal, &mut message, request.id.as_ref()).await?;
+        Self::admit_tool_message(resources, &principal, &message, request.id.as_ref()).await?;
 
         let tool = Self::extract_tool_intent(&message).map(|(tool, _)| tool);
-        let mut prepared = match Self::prepare_send(
-            resources,
-            &principal,
-            message,
-            text_turn.is_some(),
-            request.id.as_ref(),
-        )
-        .await
-        {
-            Ok(prepared) => prepared,
-            Err(err) => {
-                Self::record_refused_send(resources, &principal, tool.as_deref()).await;
-                return Err(err);
-            }
-        };
+        let mut prepared =
+            match Self::prepare_send(resources, &principal, message, request.id.as_ref()).await {
+                Ok(prepared) => prepared,
+                Err(err) => {
+                    Self::record_refused_send(resources, &principal, tool.as_deref()).await;
+                    return Err(err);
+                }
+            };
         prepared.text_turn = text_turn;
 
         if let Some(config_input) = configuration.push_notification_config {

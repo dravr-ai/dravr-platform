@@ -85,6 +85,8 @@ pub mod chat_return;
 /// The roster probe an Intervals.icu key link owes, queued to run in a request
 /// of its own (carnet#1920).
 pub mod coach_access_probe;
+/// Whose browser may finish a connect, and the page the others get (carnet#2197).
+pub mod connect_confirm;
 /// The `provider.connect_failed` event every sign-in path reports through.
 mod connect_failure;
 /// What a provider connect owes after it answers, queued to run in a request
@@ -119,6 +121,8 @@ mod invite_preview;
 mod legal_acceptance;
 mod login;
 mod oauth;
+/// The provider OAuth callback and the answer to its confirmation page.
+mod oauth_callback;
 /// What a provider's OAuth callback starts once its grant is stored.
 mod oauth_connect;
 /// What an OAuth start carries, and the notice precondition it passes
@@ -579,7 +583,14 @@ impl AuthRoutes {
             .route("/oauth/token", post(token_grant::handle_oauth2_token))
             .route(
                 "/api/oauth/callback/{provider}",
-                get(oauth::handle_oauth_callback),
+                get(oauth_callback::handle_oauth_callback),
+            )
+            // The confirmation a callback outside the starter's session shows
+            // posts here (carnet#2197). The path is `CONNECT_CONFIRM_PATH`,
+            // written out for the route scan.
+            .route(
+                "/api/oauth/connect/confirm",
+                post(oauth_callback::handle_connect_confirm),
             )
             .route("/api/providers", get(oauth::handle_providers_status))
             // OAuth launch — 302s the browser to the provider (requires auth).

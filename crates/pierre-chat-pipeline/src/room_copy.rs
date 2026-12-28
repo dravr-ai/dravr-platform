@@ -61,13 +61,15 @@ use crate::surface_profile::SurfaceId;
 /// with `/plan share` is in the room history a later turn reads.
 ///
 /// Returns whether this call wrote the entry: `false` when the row was already
-/// copied, and for a non-group conversation, which appends nothing.
+/// copied, for a non-group conversation, and for a member who may no longer
+/// read the group, whose thread keeps its row and whose room gets none
+/// (carnet#2195).
 ///
 /// # Errors
 ///
-/// Returns database errors from the transcript append — the room transcript
-/// is turn persistence, and a silently missing row would replay as a hole in
-/// every member's shared view.
+/// Returns database errors from the membership read and the transcript
+/// append — the room transcript is turn persistence, and a silently missing
+/// row would replay as a hole in every member's shared view.
 pub(crate) async fn fan_out_to_group_transcript(
     groups: &dyn CoachingGroupRepository,
     conversation: &ConversationRecord,
@@ -79,6 +81,14 @@ pub(crate) async fn fan_out_to_group_transcript(
     let Some(group_id) = conversation.group_id.as_deref() else {
         return Ok(false);
     };
+    let author = parse_uuid(user_id)?;
+    if !groups
+        .admits_member_or_coach(group_id, author, tenant_id)
+        .await?
+    {
+        info!(group_id, message_id = %message.id, "the author may not read this group; the row stays in their own thread");
+        return Ok(false);
+    }
     let tenant_str = tenant_id.to_string();
     // The reads the row was stored with: the entry records them, so it is
     // read by its own record whatever becomes of the row (carnet#1511 call
@@ -86,7 +96,7 @@ pub(crate) async fn fan_out_to_group_transcript(
     let entry = NewGroupTranscriptEntry {
         group_id,
         tenant_id: &tenant_str,
-        author_user_id: parse_uuid(user_id)?,
+        author_user_id: author,
         speaker,
         content: &message.content,
         source_conversation_id: Some(&conversation.id),
@@ -127,7 +137,7 @@ impl RoomCopy {
         )
         .await?;
         if !written {
-            info!(message_id = %self.message.id, "the reply is already in its room; this run does not post it");
+            info!(message_id = %self.message.id, "this run wrote no room entry for the reply; it does not post it");
             return Ok(());
         }
         if self.message.finish_reason.as_deref() == Some(DETERMINISTIC_FINISH_REASON) {

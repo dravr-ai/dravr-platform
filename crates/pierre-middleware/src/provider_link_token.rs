@@ -73,9 +73,11 @@ use uuid::Uuid;
 
 use pierre_core::errors::{AppError, AppResult};
 
+mod chat_link;
 mod connect_session;
 mod legal_accept;
 
+pub use chat_link::{mint_chat_link_confirm_token, verify_chat_link_confirm_token};
 pub use connect_session::{mint_connect_session_token, verify_connect_session_token};
 pub use legal_accept::{
     mint_legal_accept_link_token, verify_legal_accept_link_token, LEGAL_ACCEPT_PATH,

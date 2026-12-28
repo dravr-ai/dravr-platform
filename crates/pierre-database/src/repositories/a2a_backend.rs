@@ -6,15 +6,14 @@
 
 use std::fmt::Write;
 
-use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::a2a::TaskStatus;
 
 use crate::backends::shared::encryption::HasEncryption;
 use crate::backends::shared::key_material::{
     a2a_push_config_aad, decrypt_stored_secret, StoredSecretKind,
 };
 use crate::backends::shared::keyring::SealDomain;
+use crate::repositories::a2a::TaskListing;
 
 /// A push config's credential of `kind` (its bearer `token` or its
 /// `auth_credentials`), sealed for its task and config (carnet#1371).
@@ -117,28 +116,9 @@ pub(crate) fn average_millis(value: f64) -> u32 {
     }
 }
 
-/// The filters one `list_tasks` call carries, each present only when the
-/// caller filters on it.
-#[derive(Clone, Copy)]
-pub(crate) struct TaskListing<'a> {
-    /// The client, matched on the session token that keys the task (it
-    /// carries the client id for a task created without a session).
-    pub client_id: Option<&'a str>,
-    /// The status to match.
-    pub status: Option<&'a TaskStatus>,
-    /// The context to match.
-    pub context_id: Option<&'a str>,
-    /// Only tasks whose status moved after this instant.
-    pub updated_after: Option<Timestamp>,
-    /// Page size.
-    pub limit: Option<u32>,
-    /// Page offset.
-    pub offset: Option<u32>,
-}
-
 /// The `WHERE`, `ORDER BY`, `LIMIT` and `OFFSET` of a task listing over
 /// `select`, in the bind order [`impl_a2a_repository!`]'s `list_tasks`
-/// applies: client, status, context, cutoff, limit, offset.
+/// applies: client, issuer, status, context, cutoff, limit, offset.
 ///
 /// # Errors
 /// Returns an internal error if the clause cannot be written, which a
@@ -150,6 +130,7 @@ pub(crate) fn list_tasks_sql(select: &str, listing: &TaskListing<'_>) -> AppResu
 
     for (present, column) in [
         (listing.client_id.is_some(), "session_token = $"),
+        (listing.issuer_client_id.is_some(), "issuer_client_id = $"),
         (listing.status.is_some(), "status = $"),
         (listing.context_id.is_some(), "context_id = $"),
         (listing.updated_after.is_some(), "updated_at > $"),
@@ -284,6 +265,12 @@ macro_rules! impl_a2a_repository {
                 status_message: json("status_message")?,
                 history: json("history")?,
                 artifacts: json("artifacts")?,
+                issuer_client_id: row
+                    .try_get("issuer_client_id")
+                    .map_err(|e| a2a_column_error("issuer_client_id", &e))?,
+                issuer_grant_id: row
+                    .try_get("issuer_grant_id")
+                    .map_err(|e| a2a_column_error("issuer_grant_id", &e))?,
                 created_at: row
                     .try_get("created_at")
                     .map_err(|e| a2a_column_error("created_at", &e))?,
@@ -461,6 +448,7 @@ macro_rules! impl_a2a_repository {
                 task_type: &str,
                 input_data: &Value,
                 context_id: Option<&str>,
+                issuer: Option<&TaskIssuer<'_>>,
             ) -> AppResult<String> {
                 let task_id = format!("task_{}", Uuid::new_v4());
                 // a2a_tasks is session-keyed: the session token when there is
@@ -474,6 +462,8 @@ macro_rules! impl_a2a_repository {
                     .bind(task_status_to_str(&TaskStatus::Submitted))
                     .bind(context_id)
                     .bind(Timestamp::now())
+                    .bind(issuer.map(|issuer| issuer.client_id))
+                    .bind(issuer.and_then(|issuer| issuer.grant_id))
                     .execute(self.pool())
                     .await
                     .map_err(|e| AppError::database(format!("Failed to create A2A task: {e}")))?;
@@ -489,44 +479,31 @@ macro_rules! impl_a2a_repository {
                 row.as_ref().map(task_from_row).transpose()
             }
 
-            async fn list_tasks(
-                &self,
-                client_id: Option<&str>,
-                status_filter: Option<&TaskStatus>,
-                context_id: Option<&str>,
-                updated_after: Option<Timestamp>,
-                limit: Option<u32>,
-                offset: Option<u32>,
-            ) -> AppResult<Vec<A2ATask>> {
-                let listing = TaskListing {
-                    client_id,
-                    status: status_filter,
-                    context_id,
-                    updated_after,
-                    limit,
-                    offset,
-                };
+            async fn list_tasks(&self, listing: &TaskListing<'_>) -> AppResult<Vec<A2ATask>> {
                 let sql = list_tasks_sql(
                     concat!("SELECT ", task_columns!(), " FROM a2a_tasks"),
-                    &listing,
+                    listing,
                 )?;
                 let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
-                if let Some(client_id) = client_id {
+                if let Some(client_id) = listing.client_id {
                     query = query.bind(client_id);
                 }
-                if let Some(status) = status_filter {
+                if let Some(issuer_client_id) = listing.issuer_client_id {
+                    query = query.bind(issuer_client_id);
+                }
+                if let Some(status) = listing.status {
                     query = query.bind(task_status_to_str(status));
                 }
-                if let Some(context_id) = context_id {
+                if let Some(context_id) = listing.context_id {
                     query = query.bind(context_id);
                 }
-                if let Some(updated_after) = updated_after {
+                if let Some(updated_after) = listing.updated_after {
                     query = query.bind(updated_after);
                 }
-                if let Some(limit) = limit {
+                if let Some(limit) = listing.limit {
                     query = query.bind(i64::from(limit));
                 }
-                if let Some(offset) = offset {
+                if let Some(offset) = listing.offset {
                     query = query.bind(i64::from(offset));
                 }
                 let rows = query

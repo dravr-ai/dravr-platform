@@ -7,14 +7,14 @@
 use pierre_core::transport::TransportPolicy;
 use std::sync::Arc;
 
-use tracing::warn;
+use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::{content_body_text, ResolvedSession};
 use crate::mcp::resources::ServerContext;
 use pierre_core::models::groups::{NewGroupTranscriptEntry, TranscriptOrigin, TranscriptSpeaker};
 use pierre_core::models::messaging::IncomingMessage;
-use pierre_core::models::TenantId;
+use pierre_core::models::{ConversationRecord, TenantId};
 
 /// Append an ambient (unaddressed) group message to the group's shared room
 /// transcript.
@@ -25,6 +25,9 @@ use pierre_core::models::TenantId;
 /// prompt block) read. Best-effort like the surrounding capture: no reply
 /// was owed on this message, so a failure is a transcript gap, not a
 /// dropped answer.
+///
+/// Someone who left the group and still writes in its chat has nothing
+/// recorded: the room is its members' (carnet#2195).
 pub(super) async fn append_ambient_transcript_entry(
     resources: &Arc<ServerContext>,
     tenant_id: TenantId,
@@ -34,23 +37,8 @@ pub(super) async fn append_ambient_transcript_entry(
     let Some(body) = content_body_text(&message.content).filter(|b| !b.is_empty()) else {
         return;
     };
-    let conversation = match resources
-        .common
-        .repos
-        .chat
-        .get_conversation(&session.conversation, &session.user_id, tenant_id)
-        .await
-    {
-        Ok(Some(conv)) => conv,
-        Ok(None) => return,
-        Err(e) => {
-            warn!(
-                error = %e,
-                conversation_id = %session.conversation,
-                "ambient transcript append: conversation lookup failed; room entry lost"
-            );
-            return;
-        }
+    let Some(conversation) = ambient_conversation(resources, tenant_id, session).await else {
+        return;
     };
     let Some(group_id) = conversation.group_id.as_deref() else {
         return;
@@ -62,6 +50,9 @@ pub(super) async fn append_ambient_transcript_entry(
         );
         return;
     };
+    if !author_admitted(resources, group_id, author_user_id, tenant_id).await {
+        return;
+    }
     let tenant_str = tenant_id.to_string();
     let entry = NewGroupTranscriptEntry {
         group_id,
@@ -89,5 +80,62 @@ pub(super) async fn append_ambient_transcript_entry(
             group_id = %group_id,
             "ambient transcript append failed; room entry lost"
         );
+    }
+}
+
+/// The conversation an ambient message arrived in, `None` when it is gone or
+/// cannot be read.
+async fn ambient_conversation(
+    resources: &ServerContext,
+    tenant_id: TenantId,
+    session: &ResolvedSession,
+) -> Option<ConversationRecord> {
+    resources
+        .common
+        .repos
+        .chat
+        .get_conversation(&session.conversation, &session.user_id, tenant_id)
+        .await
+        .unwrap_or_else(|e| {
+            warn!(
+                error = %e,
+                conversation_id = %session.conversation,
+                "ambient transcript append: conversation lookup failed; room entry lost"
+            );
+            None
+        })
+}
+
+/// Whether the author is in the group's room, as a live member or its coach.
+/// A lookup that fails admits nobody.
+async fn author_admitted(
+    resources: &ServerContext,
+    group_id: &str,
+    author_user_id: Uuid,
+    tenant_id: TenantId,
+) -> bool {
+    match resources
+        .common
+        .repos
+        .groups
+        .admits_member_or_coach(group_id, author_user_id, tenant_id)
+        .await
+    {
+        Ok(true) => true,
+        Ok(false) => {
+            info!(
+                group_id = %group_id,
+                "ambient transcript append: the author may not read this group; nothing enters its room"
+            );
+            false
+        }
+        Err(e) => {
+            warn!(
+                error = %e,
+                group_id = %group_id,
+                "ambient transcript append: membership lookup failed; room entry lost"
+            );
+            false
+        }
     }
 }

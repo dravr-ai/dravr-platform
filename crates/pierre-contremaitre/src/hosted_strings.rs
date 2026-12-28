@@ -329,6 +329,19 @@ pub const KEY_HOSTED_LEGAL_ACCEPT_SUBMIT: &str = "hosted.legalAccept.submit";
 /// Key: "Tick the box to continue." No format placeholders.
 pub const KEY_HOSTED_LEGAL_ACCEPT_REQUIRED: &str = "hosted.legalAccept.required";
 
+// ── The account a connect goes to, asked before it is stored (carnet#2197) ──
+
+/// Key: "Connect this `{0}` account?" `{0}` is the provider.
+pub const KEY_HOSTED_CONNECT_CONFIRM_TITLE: &str = "hosted.connectConfirm.title";
+/// Key: "The `{0}` account you just signed in to will be connected to the Dravr account `{1}`, and whoever uses that Dravr account will see your `{0}` data. Continue only if that Dravr account is yours." `{0}` is the provider, `{1}` the Dravr account's masked email.
+pub const KEY_HOSTED_CONNECT_CONFIRM_BODY: &str = "hosted.connectConfirm.body";
+/// Key: "Yes, connect it" No format placeholders.
+pub const KEY_HOSTED_CONNECT_CONFIRM_CONNECT: &str = "hosted.connectConfirm.connect";
+/// Key: "Cancel" No format placeholders.
+pub const KEY_HOSTED_CONNECT_CONFIRM_CANCEL: &str = "hosted.connectConfirm.cancel";
+/// Key: "This browser is signed in to Dravr as `{0}`, but the connection was started from another Dravr account, `{1}`. Nothing was connected. If both accounts are yours, sign out of Dravr in this browser, then reload this page." Both slots are masked emails.
+pub const KEY_HOSTED_CONNECT_CONFIRM_OTHER_ACCOUNT: &str = "hosted.connectConfirm.otherAccount";
+
 // ── The hosted import page (carnet#1221) ──
 //
 // The page the connect picker opens to import the athlete's own history

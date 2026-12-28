@@ -23,6 +23,7 @@ mod bot_links_settings {
         generate_test_token, offline_email_service, test_server_config,
     };
     use crate::helpers::axum_test::AxumTestRequest;
+    use crate::helpers::link_page;
     use axum::extract::Path;
     use axum::http::{HeaderMap, StatusCode};
     use axum::response::IntoResponse;
@@ -515,6 +516,14 @@ mod bot_links_settings {
             !page.contains("does not belong to this organization"),
             "the deployment bot serves a personal-tenant athlete: {page}"
         );
+        assert!(
+            db.get_channel_link(bot_tenant, "telegram", "tg-page-439")
+                .await
+                .unwrap()
+                .is_none(),
+            "bug: signing in links the chat before the athlete confirms it"
+        );
+        link_page::confirm(MessagingRoutes::routes(Arc::clone(&resources)), &page).await;
         let link = db
             .get_channel_link(bot_tenant, "telegram", "tg-page-439")
             .await

@@ -510,7 +510,7 @@ fn digest_subjects(
     if notifies_managers {
         let managers = members.iter().filter(|m| m.role.can_manage_members());
         for manager in managers {
-            covered.extend(manager_covers(group, shown, manager.user_id, coach_view));
+            covered.extend(manager_covers(group, members, manager.user_id, coach_view));
         }
     }
     shown

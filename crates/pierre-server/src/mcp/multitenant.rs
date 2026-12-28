@@ -37,6 +37,8 @@ use tracing::{error, info, info_span, Level, Span};
 
 use crate::constants::service_names::PIERRE_MCP_SERVER;
 use crate::routes::access_feed::AccessFeedRoutes;
+#[cfg(feature = "protocol-rest")]
+use crate::routes::calendar_sources::CalendarSourceRoutes;
 #[cfg(feature = "client-messaging")]
 use crate::routes::check_in_answers::CheckInAnswerRoutes;
 #[cfg(feature = "tools-groups")]
@@ -57,10 +59,9 @@ use crate::routes::routines;
 use crate::routes::user_routines::UserRoutinesRoutes;
 use crate::routes::{
     agent_proposals, agent_write, calendar_preference::CalendarPreferenceRoutes,
-    calendar_sources::CalendarSourceRoutes, check_in::CheckInRoutes,
-    coach_access::CoachAccessRoutes, coach_replies::CoachReplyRoutes, onboarding::OnboardingRoutes,
-    reply_overage::internal_reply_overage_routes, session_landings::internal_landing_routes,
-    viz::VizRoutes, whats_new::WhatsNewRoutes,
+    check_in::CheckInRoutes, coach_access::CoachAccessRoutes, coach_replies::CoachReplyRoutes,
+    onboarding::OnboardingRoutes, reply_overage::internal_reply_overage_routes,
+    session_landings::internal_landing_routes, viz::VizRoutes, whats_new::WhatsNewRoutes,
 };
 #[cfg(feature = "client-settings")]
 use crate::routes::{
@@ -98,6 +99,25 @@ use std::any::Any;
 use tokio::net::TcpListener;
 
 // Constants are now imported from the constants module
+
+/// The admin audit recorder over the server's own trail and trusted proxies.
+#[cfg(any(
+    feature = "client-admin-api",
+    feature = "client-agents",
+    feature = "client-admin-ui",
+    feature = "client-impersonation"
+))]
+fn audit_recorder(resources: &Arc<ServerContext>) -> AuditRecorder<ServerContext> {
+    AuditRecorder::new(
+        Arc::clone(resources),
+        resources
+            .common
+            .config
+            .rate_limiting
+            .trusted_proxies
+            .clone(),
+    )
+}
 
 /// Build the per-request HTTP span for tower-http's `TraceLayer`.
 ///
@@ -634,7 +654,7 @@ impl ProviderToolRouter {
                 .merge(cookie_admin_routes)
                 .nest("/api/admin/config", admin_config_routes)
                 .layer(from_fn_with_state(
-                    AuditRecorder::new(Arc::clone(resources)).with_admin_auth(audit_admin_auth),
+                    audit_recorder(resources).with_admin_auth(audit_admin_auth),
                     record_admin_writes::<ServerContext>,
                 ));
             app.merge(audited_admin)
@@ -818,6 +838,7 @@ impl ProviderToolRouter {
         // The calendar Dravr's pushes go to: chosen in Connections settings.
         let app = app.merge(CalendarPreferenceRoutes::routes(Arc::clone(resources)));
         // The calendars Dravr reads, and their provider callback (dark behind its flag).
+        #[cfg(feature = "protocol-rest")]
         let app = app.merge(CalendarSourceRoutes::routes(Arc::clone(resources)));
         // What's New: the email choice, its ask, and the posts (dark behind its flag).
         let app = app.merge(WhatsNewRoutes::routes(Arc::clone(resources)));
@@ -858,7 +879,7 @@ impl ProviderToolRouter {
                             .with_state(Arc::clone(resources)),
                     )
                     .layer(from_fn_with_state(
-                        AuditRecorder::new(Arc::clone(resources)),
+                        audit_recorder(resources),
                         record_admin_writes::<ServerContext>,
                     )),
             );
@@ -890,7 +911,7 @@ impl ProviderToolRouter {
         #[cfg(feature = "client-admin-ui")]
         let app = app.merge(WebAdminRoutes::routes(resources.web_admin_context()).layer(
             from_fn_with_state(
-                AuditRecorder::new(Arc::clone(resources)),
+                audit_recorder(resources),
                 record_admin_writes::<ServerContext>,
             ),
         ));
@@ -901,7 +922,7 @@ impl ProviderToolRouter {
         #[cfg(feature = "client-impersonation")]
         let app = app.merge(ImpersonationRoutes::routes(Arc::clone(resources)).layer(
             from_fn_with_state(
-                AuditRecorder::new(Arc::clone(resources)),
+                audit_recorder(resources),
                 record_admin_writes::<ServerContext>,
             ),
         ));

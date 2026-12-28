@@ -21,6 +21,7 @@
 mod messaging_e2e_tests {
     use crate::common::create_test_server_resources;
     use crate::helpers::axum_test::AxumTestRequest;
+    use crate::helpers::link_page;
     use axum::http::StatusCode;
     use dravr_tronc::dates::{Elapsed, Timestamp};
     use hmac::{Hmac, Mac};
@@ -227,10 +228,7 @@ mod messaging_e2e_tests {
             ("action", "login"),
         ];
 
-        let resp = AxumTestRequest::post("/messaging/link/auth")
-            .form(&form_data)
-            .send(router)
-            .await;
+        let resp = link_page::sign_in_and_confirm(router, &form_data).await;
 
         assert_eq!(resp.status(), 200);
         let html = resp.text();
@@ -459,10 +457,7 @@ mod messaging_e2e_tests {
             ("password", "SlackPass123!"),
             ("action", "login"),
         ];
-        let resp = AxumTestRequest::post("/messaging/link/auth")
-            .form(&form_data)
-            .send(router)
-            .await;
+        let resp = link_page::sign_in_and_confirm(router, &form_data).await;
 
         assert_eq!(resp.status(), 200);
         let html = resp.text();
@@ -567,10 +562,7 @@ mod messaging_e2e_tests {
             ("display_name", "WhatsApp E2E User"),
         ];
 
-        let resp = AxumTestRequest::post("/messaging/link/auth")
-            .form(&form_data)
-            .send(router)
-            .await;
+        let resp = link_page::sign_in_and_confirm(router, &form_data).await;
 
         assert_eq!(resp.status(), 200);
         let html = resp.text();
@@ -667,10 +659,7 @@ mod messaging_e2e_tests {
             ("password", "FbPass123!"),
             ("action", "login"),
         ];
-        let resp = AxumTestRequest::post("/messaging/link/auth")
-            .form(&form_data)
-            .send(router)
-            .await;
+        let resp = link_page::sign_in_and_confirm(router, &form_data).await;
 
         assert_eq!(resp.status(), 200);
         let html = resp.text();
@@ -968,10 +957,7 @@ mod messaging_e2e_tests {
             ("password", "ReusePass123!"),
             ("action", "login"),
         ];
-        let resp = AxumTestRequest::post("/messaging/link/auth")
-            .form(&form_data)
-            .send(router)
-            .await;
+        let resp = link_page::sign_in_and_confirm(router, &form_data).await;
         assert_eq!(resp.status(), 200);
         let html = resp.text();
         assert!(

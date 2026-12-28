@@ -49,6 +49,8 @@ pub(crate) mod impersonation;
 /// Answers the turn's language-classification call so a scripted mock keeps
 /// its script for the turn.
 pub(crate) mod language_classification;
+/// The chat link page past its sign-in: its confirmation read and answered.
+pub(crate) mod link_page;
 /// The live lanes' waits and per-turn usage reads (contremaitre overlay, turn wait, `llm_usage`).
 pub(crate) mod live_lane;
 /// The live lanes' seeding mechanics (athletes, onboarding, recipes, groups, run schedules).
@@ -75,6 +77,8 @@ pub(crate) mod sciotte_mock;
 /// A provider key stood in by an account answering from memory, served over
 /// every transport.
 pub(crate) mod stand_in_provider;
+/// The session cookie of the browser a connect was started from.
+pub(crate) mod starter_browser;
 /// A live Strava API grant (token row and connection) for a seeded athlete.
 pub(crate) mod strava_grant;
 pub(crate) mod synthetic_data;

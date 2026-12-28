@@ -6,10 +6,10 @@
 
 //! OAuth client states, written once.
 //!
-//! Three operations form a closed lifecycle over `oauth_client_states` —
-//! store, consume-exactly-once, reap-when-expired — and share no row mapper
-//! or query with the OAuth token, OAuth2 server and provider connection
-//! repositories they used to sit beside.
+//! Four operations form a closed lifecycle over `oauth_client_states` —
+//! store, read-while-live, consume-exactly-once, reap-when-expired — and
+//! share no row mapper or query with the OAuth token, OAuth2 server and
+//! provider connection repositories they used to sit beside.
 //!
 //! Every column of this table is the same type on both backends but two:
 //! `used` is `INTEGER` on `SQLite` and `BOOLEAN` on Postgres, and the two
@@ -46,6 +46,21 @@ pub(crate) const STORE_CLIENT_STATE_SQL: &str = concat!(
     client_state_columns!(),
     ")
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            "
+);
+
+/// Read a state the consume below would still redeem, by the same predicate,
+/// without spending it.
+pub(crate) const FIND_LIVE_CLIENT_STATE_SQL: &str = concat!(
+    "
+            SELECT ",
+    client_state_columns!(),
+    "
+            FROM oauth_client_states
+            WHERE state = $1
+              AND provider = $2
+              AND used = FALSE
+              AND expires_at > $3
             "
 );
 
@@ -160,6 +175,25 @@ macro_rules! impl_oauth_client_state_repository {
                     })?;
 
                 Ok(())
+            }
+
+            async fn find_live_oauth_client_state(
+                &self,
+                state_value: &str,
+                provider: &str,
+                now: Timestamp,
+            ) -> AppResult<Option<OAuthClientState>> {
+                let row = sqlx::query(FIND_LIVE_CLIENT_STATE_SQL)
+                    .bind(state_value)
+                    .bind(provider)
+                    .bind(now)
+                    .fetch_optional(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to read OAuth client state: {e}"))
+                    })?;
+
+                row.map(|row| client_state_from_row(&row)).transpose()
             }
 
             async fn consume_oauth_client_state(

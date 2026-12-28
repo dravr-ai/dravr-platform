@@ -41,6 +41,7 @@ use pierre_database::repositories::{
     DispositionFilter, SetVerdictDispositionParams, VerdictCalibrationStats, VerdictHealthStats,
     VerdictListFilter, VerdictStatusBreakdown, UNDISPOSED_FILTER,
 };
+use pierre_middleware::PeerAddress;
 
 use super::admin_scope::{audit_cross_tenant_sentences, console_read_scope};
 use crate::context::AdminApiContext;
@@ -322,6 +323,7 @@ fn parse_filter<T>(
 pub async fn handle_list_claim_verdicts(
     State(context): State<Arc<AdminApiContext>>,
     Extension(admin_token): Extension<ValidatedAdminToken>,
+    peer: PeerAddress,
     headers: HeaderMap,
     Query(params): Query<ListVerdictsQuery>,
 ) -> AppResult<impl IntoResponse> {
@@ -391,7 +393,7 @@ pub async fn handle_list_claim_verdicts(
     audit_cross_tenant_sentences(
         &context,
         &admin_token,
-        &headers,
+        (peer, &headers),
         VERDICT_LIST_ROUTE,
         scope,
         json!({ "scope": scope, "total": total }),
@@ -437,6 +439,7 @@ fn statuses_of(verdicts: &[ClaimVerdict]) -> VerdictStatusBreakdown {
 pub async fn handle_list_verdicts_by_message(
     State(context): State<Arc<AdminApiContext>>,
     Extension(admin_token): Extension<ValidatedAdminToken>,
+    peer: PeerAddress,
     headers: HeaderMap,
     Path(message_id): Path<String>,
     Query(params): Query<MessageVerdictsQuery>,
@@ -458,7 +461,7 @@ pub async fn handle_list_verdicts_by_message(
     audit_cross_tenant_sentences(
         &context,
         &admin_token,
-        &headers,
+        (peer, &headers),
         VERDICTS_BY_MESSAGE_ROUTE,
         scope,
         json!({ "scope": scope, "message_id": message_id, "total": total }),
@@ -487,6 +490,7 @@ pub async fn handle_list_verdicts_by_message(
 pub async fn handle_get_claim_verdict(
     State(context): State<Arc<AdminApiContext>>,
     Extension(admin_token): Extension<ValidatedAdminToken>,
+    peer: PeerAddress,
     headers: HeaderMap,
     Path(verdict_id): Path<String>,
     Query(params): Query<TenantScopedQuery>,
@@ -508,7 +512,7 @@ pub async fn handle_get_claim_verdict(
     audit_cross_tenant_sentences(
         &context,
         &admin_token,
-        &headers,
+        (peer, &headers),
         VERDICT_DETAIL_ROUTE,
         scope,
         json!({ "scope": scope, "verdict_id": verdict_id }),

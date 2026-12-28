@@ -193,6 +193,7 @@ mod coach_reads {
         coach, coached_group, get, group_agent, join, router, row,
     };
 
+    use dravr_tronc::dates::Timestamp;
     use pierre_core::models::{CarriedRead, UpdateGroupRequest};
     use pierre_database::repositories::CoachReadSurface;
     use pierre_services::coach_sharing::sharing_coaches;
@@ -298,6 +299,33 @@ mod coach_reads {
                 "bug: whether the room's peer view shows {label}"
             );
         }
+
+        // A member who owes the Terms is still one, and a manager among them
+        // is sent the weekly digest: their read is on the others' record too.
+        let (_, owing, _) = &athletes[0];
+        record_peer_view(
+            repos,
+            &stored,
+            &members,
+            owing.user.id,
+            CoachReadSurface::WeeklyDigest,
+        )
+        .await
+        .unwrap();
+        let recorded = repos
+            .peer_data_reads
+            .list_peer_reads_since(
+                reader.tenant_id,
+                reader.user.id,
+                Timestamp::from_epoch_millis(0).unwrap(),
+                10,
+            )
+            .await
+            .unwrap();
+        assert!(
+            recorded.iter().any(|read| read.peer == Some(owing.user.id)),
+            "bug: the read of a member who owes the Terms is on no record: {recorded:?}"
+        );
     }
 
     /// The coaches an athlete shares with, who are told of their check-ins

@@ -219,9 +219,9 @@ echo "-- must be served by the SPA --"
 for spec in "${SPA_PATHS[@]}"; do check "$spec" spa; done
 
 # MCP requests with no credential: on mcp.dravr.ai/mcp nginx answers any
-# request without `Authorization: Bearer <token>` with the backend's 401 and
-# challenge, so the API is never woken. Anything shaped like a bearer (valid
-# or not, any case of "Bearer"), a CORS preflight, another host and another
+# request without a `Bearer` or `DPoP` token with the backend's 401 and
+# challenge, so the API is never woken. Anything shaped like either (valid
+# or not, any case of the scheme), a CORS preflight, another host and another
 # /mcp path still reach the backend.
 echo "-- MCP requests with no credential --"
 MCPBEAT_UA='mcpbeat/0.1 (+https://mcpbeat.com/bot/; liveness check)'
@@ -261,10 +261,13 @@ probe_401 "GET, no header" GET -A 'node'
 probe_401 "an empty bearer" POST -H 'Authorization: Bearer '
 probe_401 "another scheme" POST -H 'Authorization: Basic dXNlcjpwYXNz'
 probe_401 "a key with no scheme" POST -H 'Authorization: pk_live_abc'
+probe_401 "a DPoP scheme with no token" POST -H 'Authorization: DPoP '
 probe_401 "a scheme with no space" POST -H 'Authorization: Bearerx'
 probe_backend "a bearer" POST /mcp -H 'Host: mcp.dravr.ai' -A "$MCPBEAT_UA" -H 'Authorization: Bearer x'
 probe_backend "a lowercase bearer" POST /mcp -H 'Host: mcp.dravr.ai' -H 'Authorization: bearer x'
 probe_backend "a bearer after several spaces" POST /mcp -H 'Host: mcp.dravr.ai' -H 'Authorization: Bearer   x'
+probe_backend "a key-bound token" POST /mcp -H 'Host: mcp.dravr.ai' -H 'Authorization: DPoP x'
+probe_backend "a lowercase dpop" POST /mcp -H 'Host: mcp.dravr.ai' -H 'Authorization: dpop x'
 probe_backend "a CORS preflight" OPTIONS /mcp -H 'Host: mcp.dravr.ai' -H 'Origin: https://example.com' -H 'Access-Control-Request-Method: POST'
 probe_backend "another host, no header" POST /mcp -H 'Host: app.dravr.ai'
 probe_backend "another /mcp path, no header" GET /mcp/tools -H 'Host: mcp.dravr.ai'
@@ -309,6 +312,24 @@ else
     fi
 fi
 
+# A dot segment in the path as sent is refused: nginx would pick the location
+# by the resolved path and forward the other one. An encoded slash or dot that
+# makes no such segment (a client id that is a URL) still reaches the backend.
+echo "-- dot segments --"
+for path in '/internal/turns/..%2f..%2fapi%2fx/run' '/internal/turns/%2e%2e/%2E%2E/api/x/run' \
+    '/api/x/..%2F..%2F.well-known%2fprobe' '/api/x/%2e/y' '/assets/../api/dots' '/api/x/..'; do
+    status="$(curl -s --path-as-is -o "$WORK/dots.body" -w '%{http_code}' "http://localhost:$PORT$path" --max-time 10 || true)"
+    if [ "$status" = "400" ] && ! grep -qF 'BACKEND-REACHED' "$WORK/dots.body"; then
+        printf '  ok   %-6s %-45s -> nginx 400\n' GET "$path"
+    else
+        printf '  FAIL %-6s %-45s -> %s (expected nginx 400)\n' GET "$path" "$status"
+        failures=$((failures + 1))
+    fi
+done
+for path in '/api/x/https%3A%2F%2Fclient.example%2Fmeta.json' '/api/x/a%2eb' '/api/x/..y' '/api/x?next=/../y'; do
+    probe_backend "no dot segment" GET "$path" --path-as-is
+done
+
 # Discovery documents. The stub's body names the forwarded host and the
 # Authorization it received, so a response nginx served from another request's
 # entry shows here: the cache is per host, a request with Authorization is
@@ -348,6 +369,11 @@ else
     echo "  FAIL a request with no Authorization was served the answer to one with it (got: ${card_after:0:120})"
     failures=$((failures + 1))
 fi
+# The same for a request with a Cookie, on a path of its own, whose answer the
+# next request with none must not be a cache HIT of (asserted from the log).
+COOKIE_DOC=/.well-known/oauth-protected-resource/a2a
+discovery_get cookie.dravr.ai "$COOKIE_DOC" -H 'Cookie: session=routing-check' >/dev/null
+discovery_get cookie.dravr.ai "$COOKIE_DOC" -H 'Cookie: session=routing-check' >/dev/null
 for uncached_path in /.well-known/jwks.json /.well-known/did.json /.well-known/dravr-checkpoint; do
     discovery_get mcp.dravr.ai "$uncached_path" >/dev/null
     discovery_get mcp.dravr.ai "$uncached_path" >/dev/null
@@ -531,6 +557,14 @@ else
         # An empty upstream is the proof that a request with no credential
         # never dialled the API.
         expect_line "a repeated discovery fetch is a cache HIT with no upstream" '.path == "/.well-known/oauth-protected-resource/mcp" and .cache == "HIT" and (.upstream == "" or .upstream == "-")'
+        # Both requests with a Cookie reached the backend; neither was a HIT.
+        if [ "$(jq -c 'select(.path == "/.well-known/oauth-protected-resource/a2a" and .cache == "HIT")' <<<"$access_json" | wc -l | tr -d ' ')" = "0" ] \
+            && [ "$(jq -c 'select(.path == "/.well-known/oauth-protected-resource/a2a" and .cache == "BYPASS")' <<<"$access_json" | wc -l | tr -d ' ')" = "2" ]; then
+            echo "  ok   a request with a Cookie bypasses the discovery cache and is never stored"
+        else
+            echo "  FAIL a request with a Cookie went through the discovery cache"
+            failures=$((failures + 1))
+        fi
         # Every line of a key or transparency document reached the backend
         # with no cache status: each has its own uncached location (the
         # signing keys, the checkpoint key's did:web, the newest checkpoint),

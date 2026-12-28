@@ -647,6 +647,9 @@ async fn a_platform_reply_stays_unread_and_out_of_the_room() {
     let group = create_coachless_group(repos, fx.user_id, fx.tenant_id, &agent, "Club")
         .await
         .unwrap();
+    add_group_member(repos, group, fx.user_id, fx.tenant_id)
+        .await
+        .unwrap();
     repos
         .chat
         .set_conversation_group_id(&fx.conversation_id, Some(&group.to_string()), fx.tenant_id)

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<!-- ABOUTME: Hosted page shown after the sign-in a messaging link opens: names the chat account and the Dravr account before linking them -->
+<!-- ABOUTME: Styled by the shared Boreal sheet the renderer injects; every value is escaped before it lands here -->
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- Copyright (c) 2026 dravr.ai -->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <meta name="color-scheme" content="light dark">
+    <title>Confirm Link - Dravr</title>
+    <style>{{HOSTED_PAGE_CSS}}</style>
+</head>
+<body>
+    <main class="card card-center">
+        <div class="lockup" role="img" aria-label="Dravr"></div>
+        <h1>Is this your {{CHANNEL}} account?</h1>
+        <p class="lead"><strong>{{CHAT_ACCOUNT}}</strong></p>
+        <p class="lead">Once linked, whoever uses this {{CHANNEL}} account can read the data of the Dravr account <strong>{{EMAIL}}</strong> and act as it. If someone else sent you this link, do not continue.</p>
+        <form method="post" action="/messaging/link/confirm">
+            <input type="hidden" name="token" value="{{TOKEN}}">
+            <button type="submit" class="btn btn-primary btn-block">Yes, link it</button>
+        </form>
+        <p class="fineprint">Not yours? Close this page: nothing has been linked.</p>
+    </main>
+</body>
+</html>

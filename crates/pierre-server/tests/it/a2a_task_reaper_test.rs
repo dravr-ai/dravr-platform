@@ -58,7 +58,14 @@ async fn a_task_left_working_past_the_threshold_is_failed_and_its_subscriber_rel
     // The orphan: submitted, moved to working, then its runner died.
     let orphan = repos
         .a2a
-        .create_task(&client_id, None, "message", &json!({}), Some("ctx-orphan"))
+        .create_task(
+            &client_id,
+            None,
+            "message",
+            &json!({}),
+            Some("ctx-orphan"),
+            None,
+        )
         .await
         .unwrap();
     repos
@@ -81,7 +88,14 @@ async fn a_task_left_working_past_the_threshold_is_failed_and_its_subscriber_rel
     // threshold and must survive the same reap.
     let live = repos
         .a2a
-        .create_task(&client_id, None, "message", &json!({}), Some("ctx-live"))
+        .create_task(
+            &client_id,
+            None,
+            "message",
+            &json!({}),
+            Some("ctx-live"),
+            None,
+        )
         .await
         .unwrap();
     repos
@@ -147,7 +161,7 @@ async fn a_reap_with_nothing_stale_touches_nothing() {
 
     let task = repos
         .a2a
-        .create_task(&client_id, None, "message", &json!({}), None)
+        .create_task(&client_id, None, "message", &json!({}), None, None)
         .await
         .unwrap();
 

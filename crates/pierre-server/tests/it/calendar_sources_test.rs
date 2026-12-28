@@ -160,17 +160,17 @@ async fn serve_google() -> (Google, String) {
     (google, base)
 }
 
-struct Setup {
-    resources: Arc<ServerContext>,
+pub(crate) struct Setup {
+    pub(crate) resources: Arc<ServerContext>,
     model: Arc<RecordingProvider>,
     google: Google,
     base: String,
-    user_id: Uuid,
-    tenant: TenantId,
+    pub(crate) user_id: Uuid,
+    pub(crate) tenant: TenantId,
     token: String,
 }
 
-async fn setup() -> Setup {
+pub(crate) async fn setup() -> Setup {
     let (google, base) = serve_google().await;
     let mut config = test_server_config();
     "https://app.test".clone_into(&mut config.base_url);
@@ -218,7 +218,7 @@ impl Setup {
     }
 
     /// Start a connect and return the state Google would send back.
-    async fn start(&self) -> String {
+    pub(crate) async fn start(&self) -> String {
         self.start_as(self.tenant, self.user_id).await
     }
 

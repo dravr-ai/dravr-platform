@@ -30,8 +30,9 @@ use pierre_core::admin::models::ValidatedAdminToken;
 use pierre_core::admin::scope::AdminScope;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_database::repositories::RecentReadKey;
+use pierre_middleware::PeerAddress;
 
-use crate::audit::{record_admin_read, AuditDetail};
+use crate::audit::{record_admin_read, AuditDetail, RequestOrigin};
 use crate::context::AdminApiContext;
 
 /// Resolve the tenants a read covers for a console or CLI admin credential.
@@ -124,7 +125,7 @@ const CROSS_TENANT_READ_WINDOW: Elapsed = Elapsed::hours(1);
 pub(crate) async fn audit_cross_tenant_sentences(
     context: &AdminApiContext,
     admin_token: &ValidatedAdminToken,
-    headers: &HeaderMap,
+    (peer, headers): (PeerAddress, &HeaderMap),
     route: &str,
     scope: AdminScope,
     target: Value,
@@ -149,11 +150,17 @@ pub(crate) async fn audit_cross_tenant_sentences(
             }
         }
     }
+    let origin = RequestOrigin {
+        headers,
+        address: peer
+            .0
+            .map(|peer| context.sign_in_limiter.client_address(peer, headers)),
+    };
     record_admin_read(
         audit,
         route,
         admin_token,
-        headers,
+        &origin,
         AuditDetail::new(CROSS_TENANT_SENTENCES_READ, summary).target(target),
     )
     .await;

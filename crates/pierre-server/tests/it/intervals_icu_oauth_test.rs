@@ -56,7 +56,7 @@ use tokio::net::TcpListener;
 use url::Url;
 use uuid::Uuid;
 
-const PROVIDER: &str = "intervals_icu";
+pub(crate) const PROVIDER: &str = "intervals_icu";
 
 /// The client id the server's Intervals.icu app is configured with here.
 const CLIENT_ID: &str = "icu_client";
@@ -75,10 +75,10 @@ const REQUESTED_SCOPES: &str =
 /// What the Intervals.icu-shaped mock saw, one line per request:
 /// `"<route> <authorization header>"`.
 #[derive(Default)]
-struct MockIntervals {
+pub(crate) struct MockIntervals {
     requests: Mutex<Vec<String>>,
     /// The form fields of every code exchange.
-    exchanges: Mutex<Vec<HashMap<String, String>>>,
+    pub(crate) exchanges: Mutex<Vec<HashMap<String, String>>>,
 }
 
 impl MockIntervals {
@@ -101,7 +101,7 @@ impl MockIntervals {
 /// Stand up a mock Intervals.icu: the token exchange answers exactly as the
 /// published example does, the athlete read and the deauthorize record the
 /// credential they were called with.
-async fn mock_intervals() -> (String, Arc<MockIntervals>) {
+pub(crate) async fn mock_intervals() -> (String, Arc<MockIntervals>) {
     let recorder = Arc::new(MockIntervals::default());
     let token_recorder = Arc::clone(&recorder);
     let athlete_recorder = Arc::clone(&recorder);
@@ -168,7 +168,7 @@ fn config_pointed_at(base: &str) -> ServerConfig {
 }
 
 /// A server context built over [`config_pointed_at`].
-async fn context_pointed_at(base: &str) -> Arc<ServerContext> {
+pub(crate) async fn context_pointed_at(base: &str) -> Arc<ServerContext> {
     context_over(config_pointed_at(base)).await
 }
 
@@ -179,7 +179,7 @@ async fn context_over(config: ServerConfig) -> Arc<ServerContext> {
         .unwrap()
 }
 
-async fn linked_user(resources: &ServerContext, email: &str) -> (Uuid, TenantId) {
+pub(crate) async fn linked_user(resources: &ServerContext, email: &str) -> (Uuid, TenantId) {
     let (user_id, _user, tenant_id) =
         common::create_test_user_with_plan(&resources.agent.database, email, "starter")
             .await
@@ -187,7 +187,7 @@ async fn linked_user(resources: &ServerContext, email: &str) -> (Uuid, TenantId)
     (user_id, tenant_id)
 }
 
-async fn stored_token(
+pub(crate) async fn stored_token(
     resources: &ServerContext,
     user_id: Uuid,
     tenant_id: TenantId,

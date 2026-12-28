@@ -13,7 +13,7 @@
 //! stored with by the room reader's rule (carnet#1511 design calls 6 and 19).
 //!
 //! The coach's member cards in such a chat are already the room's own
-//! (`prompt_builder::resolve_group_context`), so what is held is a reply
+//! (`group_context::resolve_group_context`), so what is held is a reply
 //! whose turn read such a member some other way: a tool call naming them.
 //!
 //! A held reply is its asker's own answer, stored with its reads in their

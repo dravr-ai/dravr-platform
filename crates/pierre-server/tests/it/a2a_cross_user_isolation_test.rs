@@ -8,8 +8,8 @@
 #![allow(missing_docs)]
 
 //! The A2A surface carries no `tenant_id` at the route or schema layer: its
-//! isolation lives entirely in application code — `load_owned_task` calling
-//! `verify_client_access` on the protocol side, and `client.user_id !=
+//! isolation lives entirely in application code — `load_owned_task` on the
+//! protocol side, and `client.user_id !=
 //! user_id` on the client-management side. With no schema-level backstop,
 //! a handler that forgets that call leaks silently.
 //!
@@ -28,6 +28,7 @@ use pierre_config::environment::{
     AppBehaviorConfig, BackupConfig, DatabaseConfig, DatabaseUrl, Environment, SecurityConfig,
     SecurityHeadersConfig, ServerConfig,
 };
+use pierre_core::models::a2a::TaskIssuer;
 use pierre_mcp_server::mcp::resources::{ServerContext, ServerContextOptions};
 use pierre_routes_a2a::{A2ARoutes, A2ARoutesState};
 use pierre_runtime_context::A2ACtx;
@@ -102,7 +103,7 @@ async fn create_a2a_test_resources() -> Arc<ServerContext> {
     )
 }
 
-fn a2a_router_from(resources: &Arc<ServerContext>) -> axum::Router {
+pub(crate) fn a2a_router_from(resources: &Arc<ServerContext>) -> axum::Router {
     let tool_runtime: Arc<dyn ToolRuntime> = resources.clone();
     let state = A2ARoutesState {
         ctx: resources.clone(),
@@ -149,7 +150,8 @@ async fn seed_a2a_user(resources: &Arc<ServerContext>, email: &str) -> A2AUser {
     }
 }
 
-/// Seed a live (non-terminal) task keyed to `client_id`.
+/// Seed a live (non-terminal) task keyed to `client_id`, made with the
+/// application every seeded user's grant is held by.
 async fn seed_task(resources: &Arc<ServerContext>, client_id: &str, context_id: &str) -> String {
     A2ACtx::repos(resources.as_ref())
         .a2a
@@ -159,13 +161,17 @@ async fn seed_task(resources: &Arc<ServerContext>, client_id: &str, context_id: 
             "message",
             &json!({ "seed": true }),
             Some(context_id),
+            Some(&TaskIssuer {
+                client_id: "mcp_client_test",
+                grant_id: None,
+            }),
         )
         .await
         .expect("seed a live A2A task")
 }
 
 /// Send a JSON-RPC method on the A2A binding as the bearer of `jwt`.
-async fn rpc(routes: &axum::Router, jwt: &str, method: &str, params: Value) -> Value {
+pub(crate) async fn rpc(routes: &axum::Router, jwt: &str, method: &str, params: Value) -> Value {
     let body = json!({
         "jsonrpc": "2.0",
         "method": method,
@@ -189,7 +195,7 @@ async fn rpc(routes: &axum::Router, jwt: &str, method: &str, params: Value) -> V
 /// Assert an envelope is the spec's "task does not exist" denial — the
 /// deliberate shape for a task the caller does not own, so ownership never
 /// leaks task existence.
-fn assert_denied(envelope: &Value, what: &str) {
+pub(crate) fn assert_denied(envelope: &Value, what: &str) {
     assert!(
         envelope["result"].is_null(),
         "{what} must not return a result to a non-owner: {envelope:?}"

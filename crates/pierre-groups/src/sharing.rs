@@ -26,7 +26,9 @@ impl GroupService {
     /// Managing a group grants no view of its members' training: joining is
     /// consent to share with the coach, not with whoever runs the group
     /// (carnet#1166). The viewer is always in the set, since their own
-    /// training is theirs to see.
+    /// training is theirs to see. Someone who is neither the coach nor a
+    /// live member sees only themself: peer sharing is consent to share with
+    /// the group, which ends for a reader when they leave it (carnet#2195).
     ///
     /// Every surface that shows one member's training to another reads this
     /// rule: the agent's group context, `/stats`, the weekly report, the
@@ -47,11 +49,21 @@ impl GroupService {
     ) -> HashSet<Uuid> {
         let mut visible = if group.coach_user_id == Some(viewer) {
             Self::coach_sharing_user_ids(members)
-        } else {
+        } else if Self::is_live_member(members, viewer) {
             Self::peer_sharing_user_ids(group, members)
+        } else {
+            HashSet::new()
         };
         visible.insert(viewer);
         visible
+    }
+
+    /// Whether `user` is a member who has not left, by the rows of `members`.
+    #[must_use]
+    pub fn is_live_member(members: &[GroupMember], user: Uuid) -> bool {
+        members
+            .iter()
+            .any(|m| m.user_id == user && m.left_at.is_none())
     }
 
     /// The members whose training the group's human coach may see: every
@@ -87,7 +99,7 @@ impl GroupService {
         }
         members
             .iter()
-            .filter(|m| m.peer_sharing_consent)
+            .filter(|m| m.left_at.is_none() && m.peer_sharing_consent)
             .map(|m| m.user_id)
             .collect()
     }
@@ -212,6 +224,43 @@ mod tests {
             GroupService::visible_member_ids(&group, &members, members[0].user_id),
             ids(&members, &[0, 1, 2, 4]),
             "the peer switch governs what members see of each other, never the coach"
+        );
+    }
+
+    #[test]
+    fn someone_who_left_or_never_joined_sees_only_themself() {
+        let (group, mut members) = roster();
+        let reader = members[4].user_id;
+        assert_eq!(
+            GroupService::visible_member_ids(&group, &members, reader),
+            ids(&members, &[2, 3, 4]),
+            "a live member sees the peer sharers and themself"
+        );
+
+        members[4].left_at = Some(Timestamp::now());
+        assert_eq!(
+            GroupService::visible_member_ids(&group, &members, reader),
+            HashSet::from([reader]),
+            "a member who left sees nobody else"
+        );
+
+        members.remove(4);
+        assert_eq!(
+            GroupService::visible_member_ids(&group, &members, reader),
+            HashSet::from([reader]),
+            "someone with no membership row sees nobody else"
+        );
+    }
+
+    #[test]
+    fn a_member_who_left_is_shown_to_no_peer() {
+        let (group, mut members) = roster();
+        let reader = members[4].user_id;
+        members[2].left_at = Some(Timestamp::now());
+        assert_eq!(
+            GroupService::visible_member_ids(&group, &members, reader),
+            ids(&members, &[3, 4]),
+            "a sharing member's training stops at their leaving"
         );
     }
 }

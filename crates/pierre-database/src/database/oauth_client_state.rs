@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use crate::database::Database;
 use crate::repositories::oauth_client_state::{
     client_state_from_row, impl_oauth_client_state_repository, CONSUME_CLIENT_STATE_SQL,
-    REAP_EXPIRED_CLIENT_STATES_SQL, STORE_CLIENT_STATE_SQL,
+    FIND_LIVE_CLIENT_STATE_SQL, REAP_EXPIRED_CLIENT_STATES_SQL, STORE_CLIENT_STATE_SQL,
 };
 use crate::repositories::OAuthClientStateRepository;
 

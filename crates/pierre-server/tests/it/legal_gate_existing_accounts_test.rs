@@ -20,6 +20,7 @@
 
 use crate::common;
 use crate::helpers::axum_test::AxumTestRequest;
+use crate::helpers::link_page;
 use crate::legal_acceptance_test::{app, authorize_uri, receipts, register_client};
 use crate::legal_gate::{connect, existing_owing_athlete, owing_athlete, server_under, Athlete};
 use crate::messaging_link_auth_test::create_channel_initiated_link_state;
@@ -296,10 +297,8 @@ async fn the_link_page_links_an_existing_account_with_its_box_unticked() {
         if ticked {
             form.push(("legal_accept", "yes"));
         }
-        let response = AxumTestRequest::post("/messaging/link/auth")
-            .form(&form)
-            .send(MessagingRoutes::routes(resources.clone()))
-            .await;
+        let response =
+            link_page::sign_in_and_confirm(MessagingRoutes::routes(resources.clone()), &form).await;
         let body = response.text();
         assert!(
             body.contains("<h1>Account Linked!</h1>"),

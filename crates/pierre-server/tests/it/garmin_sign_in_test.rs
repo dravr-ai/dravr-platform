@@ -27,6 +27,7 @@
 use crate::common;
 use crate::helpers::axum_test::AxumTestRequest;
 use crate::helpers::sciotte_mock::seed_signed_in_session;
+use crate::helpers::starter_browser::session_cookie;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -916,6 +917,7 @@ pub(crate) async fn connect_garmin_oauth(
         .unwrap();
     let query = location.query().expect("the redirect carries its code");
     let resp = AxumTestRequest::get(&format!("/api/oauth/callback/garmin?{query}"))
+        .header("cookie", &session_cookie(resources, user_id).await)
         .send(AuthRoutes::routes(resources.auth_routes_context()))
         .await;
     assert!(

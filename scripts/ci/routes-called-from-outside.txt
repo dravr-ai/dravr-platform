@@ -57,6 +57,8 @@
 /messaging/legal-accept                 The athlete's browser: the Terms card's /r/ link, then the page's own form post
 /r/{code}                               The athlete's browser: short links in outbound messages
 /api/viz/{token}                        Messaging platforms: the chart image URL a channel reply carries
+/api/oauth/connect/confirm              The browser, from the confirmation page a provider callback shows (the server builds the URL)
+/api/calendar-sources/connect/confirm   The browser, from the same page after a calendar callback
 /providers/signin                       The athlete's browser: the hosted sign-in link the server sends
 /providers/sciotte/login                The athlete's browser: the same page, at the path links already sent carry
 /providers/connect/import               The athlete's browser: the import step the server-rendered connect page links to

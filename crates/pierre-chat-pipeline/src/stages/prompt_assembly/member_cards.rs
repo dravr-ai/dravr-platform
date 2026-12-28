@@ -53,7 +53,7 @@ use crate::ChatPipelineContext;
 use pierre_database::database::ConversationRecord;
 
 #[cfg(feature = "tools-groups")]
-use super::super::prompt_builder::{card_scope, resolve_group_context};
+use super::super::group_context::{card_scope, resolve_group_context};
 #[cfg(feature = "tools-groups")]
 #[cfg(feature = "tools-groups")]
 use pierre_groups::service::MemberCards;

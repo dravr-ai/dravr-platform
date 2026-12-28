@@ -36,6 +36,7 @@ use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::models::{CoachingPersona, Tenant, TenantId, User, UserStatus, UserTier};
 use pierre_core::permissions::UserRole;
 use pierre_mcp_server::constants::system_config::STARTER_MONTHLY_LIMIT;
+use pierre_middleware::PeerAddress;
 use pierre_routes_admin::handlers::{claim_verdicts, memory_worker};
 use pierre_routes_admin::{AdminApiContext, AdminApiContextInit};
 use pierre_tool_runtime::guardian::GuardianConfigRegistry;
@@ -247,6 +248,7 @@ async fn verdict_list_reconciles_the_token_with_the_tenant_named() {
         claim_verdicts::handle_list_claim_verdicts(
             State(context.clone()),
             Extension(tenant_bound_token(own)),
+            PeerAddress(None),
             HeaderMap::new(),
             query(foreign),
         )
@@ -258,6 +260,7 @@ async fn verdict_list_reconciles_the_token_with_the_tenant_named() {
     let ok = claim_verdicts::handle_list_claim_verdicts(
         State(context.clone()),
         Extension(tenant_bound_token(own)),
+        PeerAddress(None),
         HeaderMap::new(),
         query(own),
     )
@@ -268,6 +271,7 @@ async fn verdict_list_reconciles_the_token_with_the_tenant_named() {
     let ok = claim_verdicts::handle_list_claim_verdicts(
         State(context),
         Extension(super_admin_token()),
+        PeerAddress(None),
         HeaderMap::new(),
         query(foreign),
     )

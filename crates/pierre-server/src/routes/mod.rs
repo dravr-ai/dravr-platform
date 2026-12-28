@@ -76,6 +76,7 @@ pub mod oauth_grants;
 /// The connected calendar Dravr's plan and workout pushes go to (carnet#1393)
 pub mod calendar_preference;
 /// The personal calendars Dravr reads: connect, list, choose, disconnect (carnet#2035)
+#[cfg(feature = "protocol-rest")]
 pub mod calendar_sources;
 /// How often the coach checks in with the athlete on its own (carnet#831)
 pub mod check_in;

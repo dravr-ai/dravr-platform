@@ -1,14 +1,14 @@
-// ABOUTME: A2A protocol-surface authentication — who is calling, and which tasks they may reach
+// ABOUTME: A2A protocol-surface authentication — who is calling, and under which grant
 // ABOUTME: User JWTs pass the shared auth pipeline; client-credentials tokens spend their client's own budget
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! Principal resolution and task access for the A2A protocol methods.
+//! Principal resolution for the A2A protocol methods.
 //!
 //! [`A2AServer::authenticate_request`] turns a request's bearer into the
-//! acting [`AuthPrincipal`], and the access helpers confine that principal
-//! to the tasks keyed to clients it owns.
+//! acting [`AuthPrincipal`]; the tasks it reaches are
+//! [`super::task_access`]'s to decide.
 
 use dravr_tronc::dates::Timestamp;
 use dravr_tronc::error::SERVER_ERROR_START;
@@ -16,7 +16,7 @@ use pierre_auth::dpop::{check_binding, dpop_credential, PresentedScheme};
 use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
 use pierre_auth::rate_limiting::{a2a_client_window_start, calculate_a2a_client_rate_limit};
 use pierre_core::errors::{AppError, ErrorCode};
-use pierre_core::models::a2a::{user_task_key, A2AClient};
+use pierre_core::models::a2a::A2AClient;
 use pierre_core::permissions::impersonation::{CallerCredential, CredentialKind};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_logging::record_identity;
@@ -30,9 +30,9 @@ use serde_json::{Number, Value};
 use tracing::error;
 use uuid::Uuid;
 
-use super::{A2AResources, A2AServer, A2ATask};
+use super::{A2AResources, A2AServer};
 use crate::protocol_types::{
-    error_info, rate_limit_details, A2ASpecError, Message, A2A_VERSION, ACCOUNT_PENDING_REASON,
+    error_info, rate_limit_details, Message, A2A_VERSION, ACCOUNT_PENDING_REASON,
     ACCOUNT_SUSPENDED_REASON, LEGAL_ACCEPTANCE_REQUIRED_REASON,
 };
 use crate::{A2ARequest, A2AResponse};
@@ -48,8 +48,9 @@ const A2A_JSONRPC_PATH: &str = "/a2a/jsonrpc";
 /// resolution and tool execution. `client_id` is set when the caller
 /// authenticated with client credentials; tasks are then keyed to and
 /// scoped by that client. The OAuth client a user token was issued to is
-/// not that: it is kept on `credential`, which the admin audit trail reads,
-/// so a user token never reads as a machine client's.
+/// not that: it is kept on `credential`, which the admin audit trail and the
+/// task access rule ([`super::task_access`]) read, so a user token never
+/// reads as a machine client's.
 #[derive(Clone)]
 pub(super) struct AuthPrincipal {
     pub(super) user_id: Uuid,
@@ -420,100 +421,6 @@ impl A2AServer {
                 .collect(),
         });
         Ok(())
-    }
-
-    /// The keys a user's tasks are filed under: the clients they registered,
-    /// then their own task key, which is what an athlete who connected an
-    /// agent over OAuth holds, having registered no client.
-    pub(super) async fn get_owned_client_ids(
-        user_id: &Uuid,
-        resources: &A2AResources,
-    ) -> Result<Vec<String>, String> {
-        resources
-            .ctx
-            .repos()
-            .a2a
-            .list_clients(user_id)
-            .await
-            .map(|clients| {
-                clients
-                    .into_iter()
-                    .map(|c| c.id)
-                    .chain([user_task_key(*user_id)])
-                    .collect()
-            })
-            .map_err(|e| format!("Failed to list A2A clients: {e}"))
-    }
-
-    /// Verify the principal may access tasks keyed to `client_id`.
-    ///
-    /// Client-credentials principals are confined to their own client; user
-    /// principals may access any client they registered.
-    async fn verify_client_access(
-        client_id: &str,
-        principal: &AuthPrincipal,
-        resources: &A2AResources,
-        request_id: Option<&Value>,
-    ) -> Result<(), Box<A2AResponse>> {
-        if let Some(acting_client) = &principal.client_id {
-            if acting_client == client_id {
-                return Ok(());
-            }
-            // Do not reveal whether the task exists for another principal.
-            return Err(Box::new(Self::spec_error(
-                A2ASpecError::TaskNotFound,
-                request_id.cloned(),
-            )));
-        }
-
-        let owned_ids = Self::get_owned_client_ids(&principal.user_id, resources)
-            .await
-            .map_err(|e| {
-                error!("Failed to resolve client ownership: {e}");
-                Box::new(Self::a2a_error(
-                    SERVER_ERROR_START,
-                    "Failed to resolve client ownership",
-                    request_id.cloned(),
-                ))
-            })?;
-
-        // Do not reveal whether the task exists for another principal.
-        owned_ids.iter().any(|id| id == client_id).ok_or_else(|| {
-            Box::new(Self::spec_error(
-                A2ASpecError::TaskNotFound,
-                request_id.cloned(),
-            ))
-        })
-    }
-
-    /// Load a task and verify the principal may access it.
-    pub(super) async fn load_owned_task(
-        resources: &A2AResources,
-        task_id: &str,
-        principal: &AuthPrincipal,
-        request_id: Option<&Value>,
-    ) -> Result<A2ATask, Box<A2AResponse>> {
-        let task = match resources.ctx.repos().a2a.get_task(task_id).await {
-            Ok(Some(task)) => task,
-            Ok(None) => {
-                return Err(Box::new(Self::spec_error(
-                    A2ASpecError::TaskNotFound,
-                    request_id.cloned(),
-                )))
-            }
-            Err(e) => {
-                error!("A2A task lookup database error: {e}");
-                return Err(Box::new(Self::a2a_error(
-                    SERVER_ERROR_START,
-                    "Database error",
-                    request_id.cloned(),
-                )));
-            }
-        };
-
-        Self::verify_client_access(&task.client_id, principal, resources, request_id).await?;
-
-        Ok(task)
     }
 
     /// The refusal for a credential authentication did not admit: a user

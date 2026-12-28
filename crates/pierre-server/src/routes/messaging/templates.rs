@@ -11,6 +11,7 @@ use pierre_contremaitre::hosted_strings::{
 };
 use pierre_contremaitre::messaging_strings::{format_template, MessagingStringsRegistry};
 use pierre_core::html::{escape_html_attribute, with_hosted_page_css};
+use pierre_core::models::messaging::channel_label;
 use pierre_core::models::{LegalRequirement, UserStatus};
 
 /// The language the link page is written in.
@@ -18,6 +19,9 @@ pub(super) const LINK_PAGE_LOCALE: &str = "en";
 
 /// Login page template embedded at compile-time
 const LINK_LOGIN_TEMPLATE: &str = include_str!("../../../templates/messaging_link_login.html");
+
+/// Confirmation page template embedded at compile-time
+const LINK_CONFIRM_TEMPLATE: &str = include_str!("../../../templates/messaging_link_confirm.html");
 
 /// Success page template embedded at compile-time
 const LINK_SUCCESS_TEMPLATE: &str = include_str!("../../../templates/messaging_link_success.html");
@@ -85,6 +89,35 @@ pub(super) fn render_link_login_page(
         .replace("{{GREETING}}", &greeting)
         .replace("{{ERROR}}", &error_html);
 
+    Html(html)
+}
+
+/// Render the page asking to link a chat account to the Dravr account that
+/// just signed in, before anything is linked (carnet#2197).
+///
+/// The chat account is named by its id on the channel as well as by the name
+/// it goes by there, which its holder chooses.
+pub(super) fn render_link_confirm_page(
+    channel: &str,
+    sender_name: Option<&str>,
+    channel_user_id: &str,
+    email: &str,
+    token: &str,
+) -> Html<String> {
+    let chat_account = sender_name.map_or_else(
+        || channel_user_id.to_owned(),
+        |name| format!("{name} ({channel_user_id})"),
+    );
+    // The token goes in before the names, so a name that spells a placeholder
+    // is never expanded into it.
+    let html = with_hosted_page_css(LINK_CONFIRM_TEMPLATE)
+        .replace("{{TOKEN}}", &escape_html_attribute(token))
+        .replace(
+            "{{CHANNEL}}",
+            &escape_html_attribute(channel_label(channel)),
+        )
+        .replace("{{EMAIL}}", &escape_html_attribute(email))
+        .replace("{{CHAT_ACCOUNT}}", &escape_html_attribute(&chat_account));
     Html(html)
 }
 

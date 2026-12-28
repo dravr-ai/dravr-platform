@@ -68,6 +68,9 @@ pub mod deterministic_reply;
 mod disputed_claims;
 /// Stage 15.8 — the envelope notice: what the envelope check found on this turn's sessions.
 pub(crate) mod envelope_notice;
+/// The group a turn's prompt carries: the cards its sender may read.
+#[cfg(feature = "tools-groups")]
+pub mod group_context;
 /// Whether a group turn's sender is the group's coach, not an athlete in it.
 pub(crate) mod group_subject;
 /// Guardian-denied recovery: short-circuit a turn with a localized reply saying

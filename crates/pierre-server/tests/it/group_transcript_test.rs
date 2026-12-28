@@ -932,6 +932,131 @@ mod group_transcript_tests {
         );
     }
 
+    /// Carol leaves the group and keeps chatting in its Telegram chat: what
+    /// she writes from then on enters no room (carnet#2195).
+    #[tokio::test]
+    #[serial]
+    async fn a_former_members_chatter_enters_no_room() {
+        let mock = Arc::new(CapturingLlm::new(AGENT_REPLY));
+        let resources = create_test_server_resources_with_llm(mock).await.unwrap();
+        let scenario = build_scenario(Arc::clone(&resources)).await;
+        let groups = resources.common.repos.groups.as_ref();
+        let group = scenario.group_id.to_string();
+
+        let status =
+            post_group_message(&scenario, 7101, ambient_message(21, 43, CAROL_MESSAGE)).await;
+        assert_eq!(status, StatusCode::OK, "bug: a member's chatter is refused");
+        let before = wait_for_entries(&scenario, scenario.carol_id, 1)
+            .await
+            .len();
+
+        assert!(
+            groups
+                .remove_member(&group, scenario.carol_id)
+                .await
+                .unwrap(),
+            "test setup bug: carol was not a member to remove"
+        );
+        let after_leaving = ambient_message(22, 43, "AFTER-LEAVING encore moi");
+        let status = post_group_message(&scenario, 7102, after_leaving).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "bug: the webhook does not take a former member's message"
+        );
+
+        // The webhook records ambient chatter before it answers, and an
+        // author reads their own entries, member or not.
+        let room = room_reads::visible_to(&resources.common.repos, &group, scenario.carol_id, 100)
+            .await
+            .unwrap();
+        assert_eq!(
+            room.len(),
+            before,
+            "bug: the chatter of someone who left entered the room"
+        );
+    }
+
+    /// Bob leaves the group and writes in the thread he had open on it: his
+    /// turn runs as a private one, and nothing of it enters the room
+    /// (carnet#2195). While he was a member, both held.
+    #[tokio::test]
+    #[serial]
+    async fn a_former_members_old_thread_carries_no_group_and_reaches_no_room() {
+        const GROUP_NAME: &str = "Transcript Test Group";
+        const AFTER_LEAVING: &str = "AFTER-LEAVING comment va le groupe?";
+        let mock = Arc::new(CapturingLlm::new(AGENT_REPLY));
+        let requests = mock.request_log();
+        let resources = create_test_server_resources_with_llm(mock).await.unwrap();
+        let scenario = build_scenario(Arc::clone(&resources)).await;
+        let router = ChatRoutes::routes(Arc::clone(&resources));
+        let opened = AxumTestRequest::post("/api/chat/conversations")
+            .header("authorization", &scenario.bob_auth)
+            .json(&json!({ "title": "Room", "group_id": scenario.group_id.to_string() }))
+            .send(router.clone())
+            .await;
+        assert_eq!(
+            opened.status_code(),
+            StatusCode::CREATED,
+            "test setup bug: the group thread did not open"
+        );
+        let thread = opened.json::<Value>()["id"].as_str().unwrap().to_owned();
+        let send = |content: &'static str| {
+            AxumTestRequest::post(&format!("/api/chat/conversations/{thread}/messages"))
+                .header("authorization", &scenario.bob_auth)
+                .json(&json!({ "content": content }))
+                .send(router.clone())
+        };
+
+        assert_eq!(
+            send(BOB_MESSAGE).await.status_code(),
+            StatusCode::OK,
+            "bug: a live member's message is refused"
+        );
+        assert!(
+            requests_answering(&requests, BOB_MESSAGE)
+                .1
+                .iter()
+                .any(|request| request.contains(GROUP_NAME)),
+            "a live member's turn carries the group"
+        );
+        wait_for_entries(&scenario, scenario.alice_id, 2).await;
+
+        // The page keeps the place of an entry its viewer may not read, as
+        // Bob's are to Alice once he leaves, so it counts all the room holds.
+        let repos = &resources.common.repos;
+        let group = scenario.group_id.to_string();
+        let before = room_reads::room_page(repos, &group, scenario.alice_id, None, 100)
+            .await
+            .unwrap()
+            .len();
+        let groups = repos.groups.as_ref();
+        assert!(
+            groups.remove_member(&group, scenario.bob_id).await.unwrap(),
+            "test setup bug: bob was not a member to remove"
+        );
+
+        assert_eq!(
+            send(AFTER_LEAVING).await.status_code(),
+            StatusCode::OK,
+            "his own thread still answers him"
+        );
+        let (_, answering) = requests_answering(&requests, AFTER_LEAVING);
+        assert!(!answering.is_empty(), "test setup bug: his turn never ran");
+        assert!(
+            !answering.iter().any(|request| request.contains(GROUP_NAME)),
+            "bug: the turn of someone who left carries the group"
+        );
+        let room = room_reads::room_page(repos, &group, scenario.alice_id, None, 100)
+            .await
+            .unwrap();
+        assert_eq!(
+            room.len(),
+            before,
+            "bug: the words of someone who left entered the room"
+        );
+    }
+
     /// A room reaches the list and the thread of a member whose own tenant is
     /// not the one the room is stored under.
     ///

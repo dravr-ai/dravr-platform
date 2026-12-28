@@ -53,9 +53,6 @@ const MAX_TEXT_TURN_CHARS: usize = 16_000;
 /// turn takes tens of seconds, and another instance may have one sooner.
 const NO_SLOT_RETRY_AFTER_SECS: u64 = 30;
 
-/// The wait a spent cap reports when it names no reset time.
-const QUOTA_RETRY_AFTER_SECS: u64 = 60;
-
 /// How often a running turn re-reads its task for a cancel.
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -246,24 +243,18 @@ impl A2AServer {
     /// carries its wait, a bad `contextId` is the caller's to fix, and anything
     /// else says nothing about the server.
     fn coaching_refusal(error: &AppError, request_id: Option<&Value>) -> A2AResponse {
-        match error.code {
-            ErrorCode::QuotaExceeded | ErrorCode::RateLimitExceeded => Self::rate_limited_error(
-                error.sanitized_message(),
-                error.retry_after_secs().unwrap_or(QUOTA_RETRY_AFTER_SECS),
-                request_id.cloned(),
-            ),
-            ErrorCode::InvalidInput => {
-                Self::invalid_params(error.sanitized_message(), request_id.cloned())
-            }
-            _ => {
-                error!("A2A text turn could not be admitted: {error}");
-                Self::a2a_error(
-                    SERVER_ERROR_START,
-                    "The coach could not take this message",
-                    request_id.cloned(),
-                )
-            }
+        if let Some(refusal) = Self::quota_refusal(error, request_id) {
+            return *refusal;
         }
+        if error.code == ErrorCode::InvalidInput {
+            return Self::invalid_params(error.sanitized_message(), request_id.cloned());
+        }
+        error!("A2A text turn could not be admitted: {error}");
+        Self::a2a_error(
+            SERVER_ERROR_START,
+            "The coach could not take this message",
+            request_id.cloned(),
+        )
     }
 
     /// Run a prepared message detached from the request and wait for it.

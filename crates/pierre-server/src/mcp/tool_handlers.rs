@@ -8,25 +8,23 @@ use super::resources::ServerContext;
 use crate::constants::{
     errors::{ERROR_INTERNAL_ERROR, ERROR_METHOD_NOT_FOUND, ERROR_TOOL_EXECUTION},
     protocol::JSONRPC_VERSION,
-    tools::GET_ACTIVITIES,
 };
 use crate::mcp::audit::record_tool_call;
 use dravr_tronc::mcp::schema::ToolResponse;
 use dravr_tronc::mcp::tool::ToolContext;
 use pierre_auth::tenant::TenantContext;
 use pierre_core::errors::{AppError, ErrorCode};
-use pierre_core::models::UserTier;
 use pierre_core::models::{OAuthNotification, TenantId};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
-use pierre_core::usage_log::{self, LimitHit};
 use pierre_database::backends::NotificationRepository;
 use pierre_mcp_schema::{McpError, McpResponse};
 use pierre_mcp_transport::tenant_isolation::{extract_tenant_context_internal, log_tenant_failure};
 use pierre_providers::backend_resolver;
-use pierre_runtime_context::{default_admin_config, AdminConfigLookup};
-use pierre_services::quota_policy::{check_quotas, QuotaPolicyInputs, QuotaSurface};
-use pierre_services::usage_counter::UsageCounterService;
+use pierre_runtime_context::AdminConfigLookup;
+use pierre_services::quota_policy::{
+    check_tool_call, ActivityRead, QuotaPolicyInputs, QuotaSurface, QUOTA_UNAVAILABLE_MESSAGE,
+};
 use pierre_tool_runtime::context::GRANTED_SCOPES;
 use pierre_tool_runtime::guardian;
 use pierre_tool_runtime::protocol::{
@@ -41,7 +39,7 @@ use serde_json::{json, Value};
 use std::fmt::Write;
 use std::sync::Arc;
 use tracing::field::Empty;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 /// Default ID for notifications and error responses that don't have a request ID
@@ -204,16 +202,21 @@ impl ToolHandlers {
 
         // The call's usage row is written at the dispatch chokepoint, with
         // whose data it read and through which client (carnet#1543).
-        if response.error.is_none() && tool_name == GET_ACTIVITIES {
-            Self::increment_activity_counters(resources, &tenant_context, user_id, &args).await;
+        if let (None, Some(read)) = (&response.error, ActivityRead::of(tool_name, &args)) {
+            read.charge(
+                &Self::quota_inputs(resources),
+                tenant_context.tenant_id,
+                user_id,
+            )
+            .await;
         }
 
         Self::mcp_response_to_tool_response(response)
     }
 
     /// The refusal `/mcp` answers a call with before it reaches the executor:
-    /// the shared budget, the tenant's switched-off tools and the activity
-    /// quota (mirrors the chat route); `None` when the call may run.
+    /// the shared usage caps, then the tenant's switched-off tools; `None`
+    /// when the call may run.
     async fn door_refusal(
         resources: &Arc<ServerContext>,
         tenant_context: &TenantContext,
@@ -222,29 +225,22 @@ impl ToolHandlers {
         args: &Value,
         request_id: &Value,
     ) -> Option<McpResponse> {
-        if let Some(quota_error) =
-            Self::check_tool_quota(resources, tenant_context, user_id, Some(request_id.clone()))
-                .await
-        {
-            return Some(quota_error);
-        }
-        if let Some(error_response) = Self::check_tool_enabled(
+        if let Some(quota_error) = Self::check_tool_quota(
             resources,
             tenant_context,
             user_id,
-            tool_name,
-            Some(request_id.clone()),
+            ActivityRead::of(tool_name, args),
+            request_id,
         )
         .await
         {
-            return Some(error_response);
+            return Some(quota_error);
         }
-        Self::check_activity_quota(
+        Self::check_tool_enabled(
             resources,
             tenant_context,
             user_id,
             tool_name,
-            args,
             Some(request_id.clone()),
         )
         .await
@@ -312,123 +308,55 @@ impl ToolHandlers {
         })
     }
 
-    /// Check the usage caps that apply to a direct `POST /mcp` tool call.
-    /// Returns `Some(McpResponse)` with a JSON-RPC error if any cap is
-    /// breached, or `None` if execution is allowed.
-    ///
-    /// The decision belongs to [`pierre_services::quota_policy::check_quotas`]
-    /// with [`QuotaSurface::McpToolCall`]: the same account ladder, tier
-    /// resolution, tier-default degradation and cohort lift a chat turn
-    /// passes — plus the `daily_tool_calls` /
-    /// `weekly_tool_calls` ladder this path increments after a tool runs.
-    /// A second local implementation once resolved thresholds itself and
-    /// exempted the admin role, which chat never did — the same account was
-    /// refused at two different doors. Only the JSON-RPC shaping is local.
-    async fn check_tool_quota(
-        resources: &Arc<ServerContext>,
-        tenant_context: &TenantContext,
-        user_id: Uuid,
-        request_id: Option<Value>,
-    ) -> Option<McpResponse> {
-        let inputs = QuotaPolicyInputs {
+    /// What the shared quota policy reads for this server.
+    fn quota_inputs(resources: &ServerContext) -> QuotaPolicyInputs<'_> {
+        QuotaPolicyInputs {
             repos: resources.common.repos.as_ref(),
             admin_config: resources
                 .agent
                 .admin_config
                 .as_deref()
                 .map(|c| -> &dyn AdminConfigLookup { c }),
-        };
-        match check_quotas(
-            &inputs,
+        }
+    }
+
+    /// Check the usage caps that apply to a direct `POST /mcp` tool call.
+    /// Returns `Some(McpResponse)` with a JSON-RPC error if any cap is
+    /// breached, or `None` if execution is allowed.
+    ///
+    /// The decision, activity-mode counters included, belongs to
+    /// [`pierre_services::quota_policy::check_tool_call`], which an A2A tool
+    /// message passes too. A second local implementation once resolved
+    /// thresholds itself and exempted the admin role, which chat never did —
+    /// the same account was refused at two different doors. Only the JSON-RPC
+    /// shaping is local.
+    async fn check_tool_quota(
+        resources: &Arc<ServerContext>,
+        tenant_context: &TenantContext,
+        user_id: Uuid,
+        activity_read: Option<ActivityRead>,
+        request_id: &Value,
+    ) -> Option<McpResponse> {
+        let refusal = check_tool_call(
+            &Self::quota_inputs(resources),
             tenant_context.tenant_id,
             user_id,
             &QuotaSurface::McpToolCall,
+            activity_read,
         )
         .await
-        {
-            Ok(_) => None,
-            Err(e) if e.code == ErrorCode::QuotaExceeded => {
-                warn!(
-                    user_id = %user_id,
-                    tenant_id = %tenant_context.tenant_id,
-                    "Tool call quota exceeded: {}", e.message
-                );
-                Some(Self::build_rate_limit_error(request_id, &e))
-            }
-            // Fail closed: a quota that cannot be read is not a quota that
-            // allows. The surface is public, so an outage of the counters
-            // must not turn into unmetered tool calls.
-            Err(e) => {
-                error!(
-                    user_id = %user_id,
-                    tenant_id = %tenant_context.tenant_id,
-                    "Failed to check tool call quota, refusing the call: {e}"
-                );
-                Some(McpResponse::error_with_data(
-                    request_id,
-                    ERROR_INTERNAL_ERROR,
-                    "Usage limits could not be verified right now; try again shortly".to_owned(),
-                    json!({ "error_code": "quota_unavailable" }),
-                ))
-            }
-        }
-    }
-
-    /// Resolve the user's tier from the `users` row. Falls back to
-    /// [`UserTier::Starter`] when the row cannot be loaded so the
-    /// least-permissive defaults apply when the user has been deleted
-    /// out from under an in-flight tool call.
-    async fn resolve_user_tier(resources: &Arc<ServerContext>, user_id: Uuid) -> UserTier {
-        match resources.common.repos.users.get_global(user_id).await {
-            Ok(Some(user)) => user.tier,
-            _ => UserTier::Starter,
-        }
-    }
-
-    /// Check one `get_activities` mode counter and return an error response if
-    /// the hard limit is breached.
-    ///
-    /// Scoped to the activity-mode ladder, which is a per-tool token-cost guard
-    /// rather than an account cap: it is keyed on the arguments of a single
-    /// tool, so it has no chat-turn counterpart and does not belong in the
-    /// shared policy.
-    async fn check_single_quota(
-        usage_svc: &UsageCounterService<'_>,
-        tenant_id: &str,
-        user_id: &str,
-        counter_type: &str,
-        tier: &UserTier,
-        request_id: Option<Value>,
-    ) -> Option<McpResponse> {
-        match usage_svc
-            .check_limit_for_tier(tenant_id, user_id, counter_type, tier)
-            .await
-        {
-            Ok(check) if !check.allowed => {
-                usage_log::limit_reached(&LimitHit {
-                    user_id,
-                    tenant_id: Some(tenant_id),
-                    limit_type: counter_type,
-                    current: check.current,
-                    limit: check.limit,
-                    surface: "mcp",
-                });
-                Some(Self::build_rate_limit_error(
-                    request_id,
-                    &AppError::quota_exceeded(
-                        counter_type,
-                        check.current,
-                        check.limit,
-                        &check.resets_at,
-                    ),
-                ))
-            }
-            Err(e) => {
-                warn!(counter_type, "Failed to check activity quota: {e}");
-                None
-            }
-            _ => None,
-        }
+        .err()?;
+        let request_id = Some(request_id.clone());
+        Some(if refusal.code == ErrorCode::QuotaExceeded {
+            Self::build_rate_limit_error(request_id, &refusal)
+        } else {
+            McpResponse::error_with_data(
+                request_id,
+                ERROR_INTERNAL_ERROR,
+                QUOTA_UNAVAILABLE_MESSAGE.to_owned(),
+                json!({ "error_code": "quota_unavailable" }),
+            )
+        })
     }
 
     /// Shape a [`ErrorCode::QuotaExceeded`] refusal into the JSON-RPC error the
@@ -449,118 +377,6 @@ impl ToolHandlers {
             "Rate limit exceeded".to_owned(),
             data,
         )
-    }
-
-    /// Determine the activity mode from tool call arguments
-    ///
-    /// Reads the `mode` parameter from the `get_activities` args.
-    /// Returns `"summary"` (default) or `"detailed"`.
-    fn activity_mode_from_args(args: &Value) -> &str {
-        args.get("mode")
-            .and_then(Value::as_str)
-            .unwrap_or("summary")
-    }
-
-    /// Check activity access quotas for `get_activities` calls
-    ///
-    /// Applies separate quota counters based on activity mode (summary vs detailed).
-    /// Detailed mode has lower limits because it consumes more tokens (~1350 vs ~135).
-    /// Returns `Some(McpResponse)` if any activity quota is exceeded, `None` if allowed.
-    async fn check_activity_quota(
-        resources: &Arc<ServerContext>,
-        tenant_context: &TenantContext,
-        user_id: Uuid,
-        tool_name: &str,
-        args: &Value,
-        request_id: Option<Value>,
-    ) -> Option<McpResponse> {
-        if tool_name != GET_ACTIVITIES {
-            return None;
-        }
-
-        let tenant_id_str = tenant_context.tenant_id.to_string();
-        let user_id_str = user_id.to_string();
-        let tier = Self::resolve_user_tier(resources, user_id).await;
-        // Degrade to tier defaults when admin config is unavailable
-        // rather than skipping enforcement.
-        let admin_config: &dyn AdminConfigLookup = match resources.agent.admin_config.as_deref() {
-            Some(c) => c,
-            None => default_admin_config(),
-        };
-        let usage_svc =
-            UsageCounterService::new(resources.common.repos.usage_counters.as_ref(), admin_config);
-
-        let mode = Self::activity_mode_from_args(args);
-        let counter_types = if mode == "detailed" {
-            &["daily_activity_detailed", "weekly_activity_detailed"][..]
-        } else {
-            &["daily_activity_summary", "weekly_activity_summary"][..]
-        };
-
-        for counter_type in counter_types {
-            if let Some(response) = Self::check_single_quota(
-                &usage_svc,
-                &tenant_id_str,
-                &user_id_str,
-                counter_type,
-                &tier,
-                request_id.clone(),
-            )
-            .await
-            {
-                return Some(response);
-            }
-        }
-
-        None
-    }
-
-    /// Increment activity-specific counters after a successful `get_activities` call
-    ///
-    /// Uses the mode parameter to determine which counters to increment
-    /// (summary vs detailed). Fire-and-forget: errors are logged but not propagated.
-    async fn increment_activity_counters(
-        resources: &Arc<ServerContext>,
-        tenant_context: &TenantContext,
-        user_id: Uuid,
-        args: &Value,
-    ) {
-        // Record against tier defaults even when admin config is absent.
-        let admin_config: &dyn AdminConfigLookup = match resources.agent.admin_config.as_deref() {
-            Some(c) => c,
-            None => default_admin_config(),
-        };
-
-        let tenant_id_str = tenant_context.tenant_id.to_string();
-        let user_id_str = user_id.to_string();
-        let usage_svc =
-            UsageCounterService::new(resources.common.repos.usage_counters.as_ref(), admin_config);
-
-        let mode = Self::activity_mode_from_args(args);
-        let counter_types = if mode == "detailed" {
-            &["daily_activity_detailed", "weekly_activity_detailed"][..]
-        } else {
-            &["daily_activity_summary", "weekly_activity_summary"][..]
-        };
-
-        for counter_type in counter_types {
-            if let Err(e) = usage_svc
-                .increment(&tenant_id_str, &user_id_str, counter_type, 1)
-                .await
-            {
-                warn!(
-                    counter_type,
-                    mode, "Failed to increment activity counter: {e}"
-                );
-            }
-        }
-
-        debug!(
-            mode,
-            tenant_id = %tenant_id_str,
-            user_id = %user_id_str,
-            "Activity access counters incremented"
-        );
     }
 
     /// Convert a tool's [`ToolResponse`] to an `McpResponse`.

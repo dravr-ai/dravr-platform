@@ -17,9 +17,9 @@ use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use std::fmt::{self, Display, Formatter};
 
-/// The key a user's tasks are filed under when they registered no client.
+/// The key the tasks a user's own token asks for are filed under.
 ///
-/// What an athlete who connected an agent over OAuth holds.
+/// A client-credentials token's tasks are filed under its client id instead.
 /// `a2a_tasks.session_token` holds a client id or this, and the account delete
 /// names this prefix (`user_references`, `"a2a_tasks"`).
 #[must_use]
@@ -116,8 +116,16 @@ pub struct A2ATask {
     /// Wire `Artifact[]` JSON of the task's generated artifacts
     #[serde(skip_serializing_if = "Option::is_none")]
     pub artifacts: Option<serde_json::Value>,
-    /// Client ID that created this task
+    /// The key the task is filed under: the A2A client of a
+    /// client-credentials token, or the athlete's [`user_task_key`]
     pub client_id: String,
+    /// The OAuth client whose token asked for the task. `None` on a task
+    /// written before it was recorded
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer_client_id: Option<String>,
+    /// The consent grant that token was minted under, when it had one
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer_grant_id: Option<String>,
     /// Type of task being performed
     pub task_type: String,
     /// Input data for the task
@@ -129,6 +137,15 @@ pub struct A2ATask {
     pub created_at: Timestamp,
     /// When the task was last updated (A2A status timestamp)
     pub updated_at: Timestamp,
+}
+
+/// The credential a task is made with, recorded on its row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskIssuer<'a> {
+    /// The OAuth client the token was issued to
+    pub client_id: &'a str,
+    /// The consent grant the token was minted under, when it had one
+    pub grant_id: Option<&'a str>,
 }
 
 /// Task lifecycle states per the A2A protocol 1.0 `TaskState` enum.

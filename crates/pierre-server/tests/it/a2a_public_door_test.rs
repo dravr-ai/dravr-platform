@@ -35,6 +35,7 @@ use pierre_auth::config::{resolve_mcp_resource_aliases, OAuth2ServerConfig};
 use pierre_auth::oauth2_server::first_party::{MOBILE_CLIENT_ID, WEB_CLIENT_ID};
 use pierre_auth::oauth2_server::rate_limiting::OAuth2RateLimiter;
 use pierre_config::environment::ServerConfig;
+use pierre_core::models::a2a::TaskIssuer;
 use pierre_core::models::User;
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -814,7 +815,17 @@ async fn working_task(resources: &Arc<ServerContext>, user: &User) -> (String, S
     let repos = A2ACtx::repos(resources.as_ref());
     let task = repos
         .a2a
-        .create_task(&client, None, "message", &json!({}), Some("ctx-door"))
+        .create_task(
+            &client,
+            None,
+            "message",
+            &json!({}),
+            Some("ctx-door"),
+            Some(&TaskIssuer {
+                client_id: &client,
+                grant_id: None,
+            }),
+        )
         .await
         .unwrap();
     repos

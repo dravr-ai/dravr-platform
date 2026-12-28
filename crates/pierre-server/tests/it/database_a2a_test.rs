@@ -13,11 +13,12 @@ use std::time::Duration;
 use dravr_tronc::dates::Timestamp;
 use dravr_tronc::dates::{CivilDate, CivilTime, Elapsed};
 use pierre_auth::rate_limiting::a2a_client_window_start;
-use pierre_core::models::a2a::{A2APushNotificationConfig, A2AUsage};
+use pierre_core::models::a2a::{A2APushNotificationConfig, A2AUsage, TaskIssuer};
 use pierre_core::models::{CoachingPersona, WindowUsage};
 use pierre_core::models::{User, UserStatus, UserTier};
 use pierre_core::permissions::UserRole;
 use pierre_database::backends::factory::DatabaseBackend;
+use pierre_database::repositories::TaskListing;
 use pierre_database::RepositoryRegistry;
 use pierre_mcp_server::a2a::{client::A2ASession, models::a2a::A2AClient, protocol::TaskStatus};
 use pierre_test_support::db::create_test_db;
@@ -368,6 +369,7 @@ async fn test_a2a_task_management() {
             "analysis",
             &input_data,
             Some("ctx-test-1"),
+            None,
         )
         .await
         .expect("Failed to create A2A task");
@@ -437,14 +439,13 @@ async fn test_a2a_task_management() {
     // ListTasks filters: context + status, ordered by status timestamp.
     let listed = repos
         .a2a
-        .list_tasks(
-            Some(&session_token),
-            Some(&TaskStatus::Completed),
-            Some("ctx-test-1"),
-            None,
-            Some(10),
-            None,
-        )
+        .list_tasks(&TaskListing {
+            client_id: Some(&session_token),
+            status: Some(&TaskStatus::Completed),
+            context_id: Some("ctx-test-1"),
+            limit: Some(10),
+            ..TaskListing::default()
+        })
         .await
         .expect("Failed to list A2A tasks");
     assert_eq!(listed.len(), 1);
@@ -452,14 +453,12 @@ async fn test_a2a_task_management() {
 
     let none_listed = repos
         .a2a
-        .list_tasks(
-            Some(&session_token),
-            Some(&TaskStatus::Working),
-            None,
-            None,
-            Some(10),
-            None,
-        )
+        .list_tasks(&TaskListing {
+            client_id: Some(&session_token),
+            status: Some(&TaskStatus::Working),
+            limit: Some(10),
+            ..TaskListing::default()
+        })
         .await
         .expect("Failed to list A2A tasks");
     assert!(none_listed.is_empty());
@@ -485,6 +484,7 @@ async fn test_a2a_push_notification_config_crud() {
             Some(&session_token),
             "message",
             &serde_json::json!({}),
+            None,
             None,
         )
         .await
@@ -813,12 +813,26 @@ async fn test_a2a_list_tasks_updated_after_sees_the_updated_task() {
 
     let untouched = repos
         .a2a
-        .create_task(&client.id, None, "analyze", &serde_json::json!({}), None)
+        .create_task(
+            &client.id,
+            None,
+            "analyze",
+            &serde_json::json!({}),
+            None,
+            None,
+        )
         .await
         .expect("create_task must succeed");
     let moved = repos
         .a2a
-        .create_task(&client.id, None, "analyze", &serde_json::json!({}), None)
+        .create_task(
+            &client.id,
+            None,
+            "analyze",
+            &serde_json::json!({}),
+            None,
+            None,
+        )
         .await
         .expect("create_task must succeed");
     let cutoff = repos
@@ -838,7 +852,11 @@ async fn test_a2a_list_tasks_updated_after_sees_the_updated_task() {
 
     let after = repos
         .a2a
-        .list_tasks(Some(&client.id), None, None, Some(cutoff), None, None)
+        .list_tasks(&TaskListing {
+            client_id: Some(&client.id),
+            updated_after: Some(cutoff),
+            ..TaskListing::default()
+        })
         .await
         .expect("list_tasks must not error");
     assert_eq!(
@@ -849,7 +867,10 @@ async fn test_a2a_list_tasks_updated_after_sees_the_updated_task() {
 
     let all = repos
         .a2a
-        .list_tasks(Some(&client.id), None, None, None, None, None)
+        .list_tasks(&TaskListing {
+            client_id: Some(&client.id),
+            ..TaskListing::default()
+        })
         .await
         .expect("list_tasks must not error");
     assert_eq!(
@@ -980,4 +1001,74 @@ async fn test_a2a_usage_stats_partition_on_the_400_boundary() {
         Some(now.epoch_seconds()),
         "the latest request in the window"
     );
+}
+
+/// A task keeps the client and the consent grant it was made with, and a
+/// listing by client matches those rows alone: one recording no client is in
+/// the unfiltered listing only.
+#[tokio::test]
+async fn test_a2a_task_issuer_round_trips_and_filters_the_listing() {
+    let db = create_test_db()
+        .await
+        .expect("Failed to create test database");
+    let repos = db.repositories();
+    let (client, _user_id) = create_test_client(repos).await;
+    let input = serde_json::json!({});
+    let issuer = TaskIssuer {
+        client_id: "app-one",
+        grant_id: Some("grant-one"),
+    };
+
+    let stamped = repos
+        .a2a
+        .create_task(&client.id, None, "message", &input, None, Some(&issuer))
+        .await
+        .expect("create_task must succeed");
+    let unstamped = repos
+        .a2a
+        .create_task(&client.id, None, "message", &input, None, None)
+        .await
+        .expect("create_task must succeed");
+
+    for (id, client_id, grant_id) in [
+        (&stamped, Some("app-one"), Some("grant-one")),
+        (&unstamped, None, None),
+    ] {
+        let task = repos
+            .a2a
+            .get_task(id)
+            .await
+            .expect("get_task must not error")
+            .expect("task must exist");
+        assert_eq!(
+            task.issuer_client_id.as_deref(),
+            client_id,
+            "bug: the stored issuer client is not the one given"
+        );
+        assert_eq!(
+            task.issuer_grant_id.as_deref(),
+            grant_id,
+            "bug: the stored issuer grant is not the one given"
+        );
+    }
+
+    for (issuer_client_id, status, expected) in [
+        (Some("app-one"), None, 1),
+        (Some("app-one"), Some(&TaskStatus::Submitted), 1),
+        (Some("app-one"), Some(&TaskStatus::Working), 0),
+        (Some("app-two"), None, 0),
+        (None, None, 2),
+    ] {
+        let listed = repos
+            .a2a
+            .list_tasks(&TaskListing {
+                client_id: Some(&client.id),
+                issuer_client_id,
+                status,
+                ..TaskListing::default()
+            })
+            .await
+            .expect("list_tasks must not error");
+        assert_eq!(listed.len(), expected, "{issuer_client_id:?} {status:?}");
+    }
 }

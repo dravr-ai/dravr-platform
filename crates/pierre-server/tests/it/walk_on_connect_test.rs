@@ -340,6 +340,7 @@ mod strava {
     use url::Url;
 
     use crate::helpers::axum_test::AxumTestRequest;
+    use crate::helpers::starter_browser::session_cookie;
 
     /// A Strava stand-in answering the code exchange and the profile.
     async fn strava_oauth() -> String {
@@ -408,6 +409,7 @@ mod strava {
         let resp = AxumTestRequest::get(&format!(
             "/api/oauth/callback/strava?code=walk-code&state={state}&scope=read,activity:read_all"
         ))
+        .header("cookie", &session_cookie(&resources, user_id).await)
         .send(AuthRoutes::routes(resources.auth_routes_context()))
         .await;
         assert!(

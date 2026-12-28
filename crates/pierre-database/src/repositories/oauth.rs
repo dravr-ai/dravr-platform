@@ -650,6 +650,14 @@ pub trait OAuth2ServerRepository: Send + Sync {
 pub trait OAuthClientStateRepository: Send + Sync {
     /// Store OAuth client-side state for CSRF protection and PKCE verifier storage
     async fn store_oauth_client_state(&self, state: &OAuthClientState) -> AppResult<()>;
+    /// Read the OAuth client state a callback could still consume, leaving it
+    /// unspent: `None` when it is unknown, used, expired or another provider's
+    async fn find_live_oauth_client_state(
+        &self,
+        state_value: &str,
+        provider: &str,
+        now: Timestamp,
+    ) -> AppResult<Option<OAuthClientState>>;
     /// Consume OAuth client state atomically (verify and mark as used)
     async fn consume_oauth_client_state(
         &self,

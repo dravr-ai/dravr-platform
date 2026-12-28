@@ -31,6 +31,7 @@
 //! A failed write is logged and never fails the request it describes.
 
 use std::fmt;
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::{
@@ -40,12 +41,15 @@ use axum::{
     middleware::Next,
     response::Response,
 };
+use pierre_auth::client_address::TrustedProxies;
 use pierre_core::admin::models::ValidatedAdminToken;
 use pierre_core::auth_header::extract_bearer_token_owned;
 use pierre_database::repositories::{
     AdminAuditRepository, AuditOutcome, AuditSource, NewAuditEvent,
 };
-use pierre_middleware::{cookie_admin_token, extract_auth_from_headers, require_admin};
+use pierre_middleware::{
+    cookie_admin_token, extract_auth_from_headers, require_admin, PeerAddress,
+};
 use pierre_runtime_context::MiddlewareCtx;
 use pierre_services::admin_ops::token_audit_source;
 use serde_json::{json, Map, Value};
@@ -126,6 +130,7 @@ pub struct AuditRecorder<C> {
     audit: Arc<dyn AdminAuditRepository>,
     resources: Arc<C>,
     admin_auth: Option<AdminAuthService>,
+    trusted_proxies: TrustedProxies,
 }
 
 impl<C> fmt::Debug for AuditRecorder<C> {
@@ -142,18 +147,21 @@ impl<C> Clone for AuditRecorder<C> {
             audit: Arc::clone(&self.audit),
             resources: Arc::clone(&self.resources),
             admin_auth: self.admin_auth.clone(),
+            trusted_proxies: self.trusted_proxies.clone(),
         }
     }
 }
 
 impl<C: MiddlewareCtx> AuditRecorder<C> {
-    /// A recorder writing to the context's own trail.
+    /// A recorder writing to the context's own trail, which reads the client's
+    /// address past `trusted_proxies`.
     #[must_use]
-    pub fn new(resources: Arc<C>) -> Self {
+    pub fn new(resources: Arc<C>, trusted_proxies: TrustedProxies) -> Self {
         Self {
             audit: Arc::clone(&resources.repos().admin_audit),
             resources,
             admin_auth: None,
+            trusted_proxies,
         }
     }
 
@@ -166,15 +174,17 @@ impl<C: MiddlewareCtx> AuditRecorder<C> {
     }
 }
 
-/// The caller's address as the edge reported it: the first hop of
-/// `X-Forwarded-For`.
-fn client_ip(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .map(|ip| ip.trim().to_owned())
-        .filter(|ip| !ip.is_empty())
+/// Where an audited request came from: its headers, and the client's address.
+///
+/// The address is the one the trusted proxy chain reports
+/// ([`TrustedProxies::client_address`]), the same address the config audit
+/// and the sign-in windows read, never an `X-Forwarded-For` entry the caller
+/// wrote. `None` when the request carries no TCP peer.
+pub(crate) struct RequestOrigin<'a> {
+    /// The request's headers.
+    pub headers: &'a HeaderMap,
+    /// The client's address.
+    pub address: Option<IpAddr>,
 }
 
 /// Who acted on a route that authenticates inside its handler: the signed-in
@@ -209,7 +219,7 @@ fn build_event(
     params: Option<Map<String, Value>>,
     status: u16,
     token: &ValidatedAdminToken,
-    headers: &HeaderMap,
+    origin: &RequestOrigin<'_>,
     detail: Option<AuditDetail>,
 ) -> NewAuditEvent {
     let detail = detail.unwrap_or_default();
@@ -253,8 +263,9 @@ fn build_event(
         source,
         actor_user_id: token.operator_user_id,
         tenant_id: token.tenant_id.clone(),
-        ip_address: client_ip(headers),
-        user_agent: headers
+        ip_address: origin.address.map(|address| address.to_string()),
+        user_agent: origin
+            .headers
             .get("user-agent")
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned),
@@ -275,12 +286,12 @@ pub(crate) async fn record_admin_read(
     audit: &dyn AdminAuditRepository,
     route: &str,
     token: &ValidatedAdminToken,
-    headers: &HeaderMap,
+    origin: &RequestOrigin<'_>,
     detail: AuditDetail,
 ) {
     let event = NewAuditEvent {
         tenant_id: None,
-        ..build_event(&Method::GET, route, None, 200, token, headers, Some(detail))
+        ..build_event(&Method::GET, route, None, 200, token, origin, Some(detail))
     };
     if let Err(e) = audit.record(&event).await {
         error!(error = %e, route, "failed to record an admin read in the audit trail");
@@ -290,6 +301,7 @@ pub(crate) async fn record_admin_read(
 /// The layer: record every admin write (see the module docs).
 pub async fn record_admin_writes<C: MiddlewareCtx>(
     State(recorder): State<AuditRecorder<C>>,
+    peer: PeerAddress,
     params: Result<RawPathParams, RawPathParamsRejection>,
     request: Request<Body>,
     next: Next,
@@ -321,13 +333,19 @@ pub async fn record_admin_writes<C: MiddlewareCtx>(
         return response;
     };
     let detail = response.extensions_mut().remove::<AuditDetail>();
+    let origin = RequestOrigin {
+        headers: &headers,
+        address: peer
+            .0
+            .map(|peer| recorder.trusted_proxies.client_address(peer, &headers)),
+    };
     let event = build_event(
         &method,
         &route,
         params,
         response.status().as_u16(),
         &token,
-        &headers,
+        &origin,
         detail,
     );
     if let Err(e) = recorder.audit.record(&event).await {
@@ -359,13 +377,18 @@ mod tests {
         let mut params = Map::new();
         params.insert("user_id".to_owned(), json!("6f0c"));
         let tok = token("t1", "device-cli:a@b.c");
+        let headers = HeaderMap::new();
+        let origin = RequestOrigin {
+            headers: &headers,
+            address: None,
+        };
         let kept = build_event(
             &Method::POST,
             "/admin/users/{user_id}/role",
             Some(params.clone()),
             200,
             &tok,
-            &HeaderMap::new(),
+            &origin,
             None,
         );
         assert_eq!(
@@ -388,7 +411,7 @@ mod tests {
             Some(params),
             409,
             &tok,
-            &HeaderMap::new(),
+            &origin,
             Some(AuditDetail::new("user.delete", "Refused").omit_route_params()),
         );
         assert!(

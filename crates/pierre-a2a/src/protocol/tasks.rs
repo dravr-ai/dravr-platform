@@ -6,6 +6,7 @@
 
 use super::params::CancelParams;
 use super::principal::AuthPrincipal;
+use super::task_access::TaskReach;
 use super::{A2AResources, A2AServer};
 use crate::events::TASK_EVENTS;
 use crate::protocol_types::{
@@ -15,6 +16,7 @@ use crate::{A2ARequest, A2AResponse};
 use dravr_tronc::dates::Timestamp;
 use dravr_tronc::error::{INTERNAL_ERROR, SERVER_ERROR_START};
 use pierre_core::models::a2a::A2ATask;
+use pierre_database::repositories::TaskListing;
 use serde_json::{from_value, to_value, Value};
 use std::cmp::Reverse;
 use tracing::error;
@@ -126,9 +128,10 @@ impl A2AServer {
         })
     }
 
-    /// Fetch the caller's task records — a client-credentials principal is
-    /// scoped to its own client; a user principal spans every owned client
-    /// (usually one) — merged and sorted by status timestamp descending.
+    /// Fetch the caller's task records — those filed under the keys it owns
+    /// that its credential reaches ([`super::task_access`]) — merged and
+    /// sorted by status timestamp descending. The client a task was made with
+    /// is matched in the query, so a page is never short of what it admits.
     async fn fetch_owned_task_records(
         resources: &A2AResources,
         principal: &AuthPrincipal,
@@ -137,35 +140,28 @@ impl A2AServer {
         fetch_limit: u32,
         request_id: Option<&Value>,
     ) -> Result<Vec<A2ATask>, Box<A2AResponse>> {
-        let owned_client_ids = if let Some(acting_client) = &principal.client_id {
-            vec![acting_client.clone()] // Safe: String ownership for scope list
-        } else {
-            Self::get_owned_client_ids(&principal.user_id, resources)
-                .await
-                .map_err(|e| {
-                    error!("Failed to resolve client ownership: {e}");
-                    Box::new(Self::a2a_error(
-                        SERVER_ERROR_START,
-                        "Failed to resolve client ownership",
-                        request_id.cloned(),
-                    ))
-                })?
+        let issuer_client_id = match principal.task_reach() {
+            TaskReach::Every => None,
+            TaskReach::MadeWith(client_id) => Some(client_id),
+            TaskReach::Nothing => return Ok(Vec::new()),
         };
+        let keys = Self::owned_task_keys(principal, resources, request_id).await?;
 
         let mut records: Vec<A2ATask> = Vec::new();
-        for client_id in &owned_client_ids {
+        for key in &keys {
             let tasks = resources
                 .ctx
                 .repos()
                 .a2a
-                .list_tasks(
-                    Some(client_id),
-                    params.status.as_ref(),
-                    params.context_id.as_deref(),
+                .list_tasks(&TaskListing {
+                    client_id: Some(key),
+                    issuer_client_id,
+                    status: params.status.as_ref(),
+                    context_id: params.context_id.as_deref(),
                     updated_after,
-                    Some(fetch_limit),
-                    None,
-                )
+                    limit: Some(fetch_limit),
+                    offset: None,
+                })
                 .await
                 .map_err(|e| {
                     error!("A2A task list database error: {e}");

@@ -5829,6 +5829,7 @@ mod coach_tools_chat_surfaces_tests {
                 "message",
                 &json!({ "parts": [{ "text": marker }] }),
                 Some(context),
+                None,
             )
             .await
             .unwrap();
@@ -5940,6 +5941,7 @@ mod coach_tools_chat_surfaces_tests {
                     "parameters": { "member": "tool-task-in-the-thread-unrecorded" }
                 } }] }),
                 Some(&own),
+                None,
             )
             .await
             .unwrap();
@@ -6165,7 +6167,7 @@ mod coach_tools_chat_surfaces_tests {
             .common
             .repos
             .a2a
-            .create_task(&user_task_key(who), None, "message", &input, None)
+            .create_task(&user_task_key(who), None, "message", &input, None, None)
             .await
             .unwrap()
     }

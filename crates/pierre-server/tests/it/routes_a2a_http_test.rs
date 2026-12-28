@@ -24,7 +24,7 @@ use pierre_config::environment::{
     AppBehaviorConfig, BackupConfig, DatabaseConfig, DatabaseUrl, Environment, SecurityConfig,
     SecurityHeadersConfig, ServerConfig,
 };
-use pierre_core::models::a2a::A2AUsage;
+use pierre_core::models::a2a::{A2AUsage, TaskIssuer};
 use pierre_mcp_server::mcp::resources::{ServerContext, ServerContextOptions};
 use pierre_routes_a2a::{A2ARoutes, A2ARoutesState};
 use pierre_runtime_context::A2ACtx;
@@ -931,6 +931,10 @@ async fn test_plain_text_continuation_fails_the_task_without_echoing() {
             "message",
             &serde_json::json!({ "seed": true }),
             Some(context_id),
+            Some(&TaskIssuer {
+                client_id: &client_id,
+                grant_id: None,
+            }),
         )
         .await
         .expect("seed a live task");

@@ -25,6 +25,7 @@ use axum::Router;
 use pierre_a2a::events::TASK_EVENTS;
 use pierre_a2a::ClientRegistrationRequest;
 use pierre_auth::auth::DelegatedGrant;
+use pierre_core::models::a2a::TaskIssuer;
 use pierre_core::permissions::UserRole;
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -36,6 +37,8 @@ use crate::helpers::date_golden::{
     dates_in, instant, lies_between, restamp, seed_account, send, shape, table, with_json, Instant,
 };
 
+/// The application holding the grant, which made every task here.
+const APP: &str = "copilot_studio_test";
 const MOVE_TASK: &str = "UPDATE a2a_tasks SET updated_at = $1 WHERE task_id = $2";
 
 struct Caller {
@@ -84,7 +87,7 @@ impl Caller {
             .generate_oauth_access_token(
                 &resources.auth.jwks_manager,
                 &DelegatedGrant {
-                    client_id: "copilot_studio_test",
+                    client_id: APP,
                     scopes: &scopes,
                     audience: None,
                 },
@@ -107,7 +110,17 @@ impl Caller {
             .common
             .repos
             .a2a
-            .create_task(&self.client_id, None, "message", &json!({}), Some(context))
+            .create_task(
+                &self.client_id,
+                None,
+                "message",
+                &json!({}),
+                Some(context),
+                Some(&TaskIssuer {
+                    client_id: APP,
+                    grant_id: None,
+                }),
+            )
             .await
             .unwrap();
         if let Some(at) = at {

@@ -21,7 +21,7 @@
 
 use dravr_tronc::dates::Timestamp;
 #[cfg(feature = "tools-groups")]
-use pierre_chat_pipeline::stages::prompt_builder::resolve_group_context;
+use pierre_chat_pipeline::stages::group_context::resolve_group_context;
 use pierre_core::models::groups::{CoachConsents, GroupMember, GroupRole};
 use pierre_core::models::{Tenant, TenantId};
 use pierre_database::repositories::CoachReadClass;
@@ -283,6 +283,60 @@ async fn a_member_reads_the_group_views_of_their_peers_with_nothing_recorded() {
     assert!(
         f.recorded().await.is_empty(),
         "bug: a member's own view of the room is no coach read"
+    );
+}
+
+/// Someone who left the group keeps their old thread, bound to it. A turn
+/// there reads no member's card and names no group (carnet#2195).
+#[cfg(feature = "tools-groups")]
+#[tokio::test]
+async fn a_member_who_left_reads_no_card_through_their_old_room() {
+    let f = fixture().await;
+    f.coach_manages_the_group().await;
+    let ctx = f.res.chat_pipeline_context();
+    let group = f.group.to_string();
+    let cards = || async {
+        let (room, snapshots) = resolve_group_context(
+            &ctx,
+            Some(group.as_str()),
+            f.coach.tenant,
+            f.athlete.id,
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        let members: Vec<Uuid> = snapshots.into_iter().map(|s| s.user_id).collect();
+        (room, members)
+    };
+
+    let (room, members) = cards().await;
+    assert_eq!(
+        room.as_deref(),
+        Some(group.as_str()),
+        "bug: a live member's turn does not name their group"
+    );
+    assert!(
+        members.contains(&f.coach.id) && members.contains(&f.athlete.id),
+        "a live member's turn reads their peers: {members:?}"
+    );
+
+    assert!(
+        f.repos()
+            .groups
+            .remove_member(&group, f.athlete.id)
+            .await
+            .unwrap(),
+        "test setup bug: the athlete was not a member to remove"
+    );
+    let (room, members) = cards().await;
+    assert_eq!(
+        room, None,
+        "bug: the turn is still the group's after they left"
+    );
+    assert!(
+        members.is_empty(),
+        "bug: a member who left still reads the group's cards: {members:?}"
     );
 }
 

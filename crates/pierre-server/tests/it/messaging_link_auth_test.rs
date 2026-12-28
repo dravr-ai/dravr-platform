@@ -23,6 +23,7 @@ use crate::legal_acceptance_test::{current_receipt, receipts};
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use helpers::axum_test::AxumTestRequest;
+use helpers::link_page;
 use pierre_core::constants::legal::{PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION};
 use pierre_core::constants::oauth_rate_limiting::PASSWORD_LOGIN_ACCOUNT_RPM;
 use pierre_core::models::{
@@ -38,7 +39,7 @@ use uuid::Uuid;
 /// Seed a tenant by creating an owner user and the tenant record. Returns the
 /// `(owner_user_id, tenant_id)`. The tenant must exist before any `messaging_*`
 /// row referencing its id is inserted (FK constraint).
-async fn seed_tenant_with_owner(resources: &ServerContext) -> (Uuid, TenantId) {
+pub(crate) async fn seed_tenant_with_owner(resources: &ServerContext) -> (Uuid, TenantId) {
     let email = format!("owner-{}@test.local", Uuid::new_v4());
     let user = User::new(email, "hash".to_owned(), Some("Tenant Owner".to_owned()));
     let user_id = user.id;
@@ -99,7 +100,11 @@ pub(crate) async fn create_channel_initiated_link_state(
 /// Assign an already-created user to an existing tenant by updating the
 /// user's `tenant_id` column. The tenant must already exist (see
 /// `seed_tenant_with_owner`).
-async fn add_user_to_tenant(resources: &ServerContext, user_id: Uuid, tenant_id: TenantId) {
+pub(crate) async fn add_user_to_tenant(
+    resources: &ServerContext,
+    user_id: Uuid,
+    tenant_id: TenantId,
+) {
     resources
         .common
         .repos
@@ -111,7 +116,7 @@ async fn add_user_to_tenant(resources: &ServerContext, user_id: Uuid, tenant_id:
 
 /// Create a test user with bcrypt-hashed password who accepted the current
 /// Terms and Privacy Policy, and return the `user_id`
-async fn create_test_user_with_password(
+pub(crate) async fn create_test_user_with_password(
     resources: &ServerContext,
     email: &str,
     password: &str,
@@ -277,10 +282,7 @@ async fn test_link_auth_login_success() {
         ("action", "login"),
     ];
 
-    let resp = AxumTestRequest::post("/messaging/link/auth")
-        .form(&form_data)
-        .send(app)
-        .await;
+    let resp = link_page::sign_in_and_confirm(app, &form_data).await;
 
     assert_eq!(resp.status(), 200);
     let body = resp.text();
@@ -410,10 +412,7 @@ async fn test_link_auth_register_success() {
         ("display_name", "Charlie"),
     ];
 
-    let resp = AxumTestRequest::post("/messaging/link/auth")
-        .form(&form_data)
-        .send(app)
-        .await;
+    let resp = link_page::sign_in_and_confirm(app, &form_data).await;
 
     assert_eq!(resp.status(), 200);
     let body = resp.text();
@@ -499,10 +498,7 @@ async fn test_link_auth_double_submit() {
         ("action", "login"),
     ];
 
-    let resp = AxumTestRequest::post("/messaging/link/auth")
-        .form(&form_data)
-        .send(app)
-        .await;
+    let resp = link_page::sign_in_and_confirm(app, &form_data).await;
     assert_eq!(resp.status(), 200);
     let body = resp.text();
     assert!(
@@ -813,10 +809,7 @@ async fn test_link_auth_register_follows_the_signup_rules() {
         ("privacy_version", PRIVACY_ACCEPTANCE_VERSION),
         ("display_name", "Signup"),
     ];
-    let resp = AxumTestRequest::post("/messaging/link/auth")
-        .form(&form_data)
-        .send(app)
-        .await;
+    let resp = link_page::sign_in_and_confirm(app, &form_data).await;
     assert_eq!(resp.status(), 200);
     let body = resp.text();
 
@@ -1050,10 +1043,7 @@ async fn test_link_auth_suspended_account_is_linked_and_told() {
         ("password", "SecurePass123!"),
         ("action", "login"),
     ];
-    let resp = AxumTestRequest::post("/messaging/link/auth")
-        .form(&form_data)
-        .send(app)
-        .await;
+    let resp = link_page::sign_in_and_confirm(app, &form_data).await;
     assert_eq!(resp.status(), 200);
     let body = resp.text();
     assert!(
@@ -1136,10 +1126,11 @@ async fn test_link_auth_sign_in_owing_the_terms_requires_the_box() {
     );
 
     // Ticked, on the same link: recorded from link_page in messaging, then linked.
-    let resp = AxumTestRequest::post("/messaging/link/auth")
-        .form(&sign_in_form(&code, "owing@example.com", true))
-        .send(MessagingRoutes::routes(resources.clone()))
-        .await;
+    let resp = link_page::sign_in_and_confirm(
+        MessagingRoutes::routes(resources.clone()),
+        &sign_in_form(&code, "owing@example.com", true),
+    )
+    .await;
     assert_eq!(resp.status(), 200);
     let body = resp.text();
     assert!(
@@ -1185,10 +1176,11 @@ async fn test_link_auth_sign_in_owing_nothing_needs_no_box() {
             false,
         )
         .await;
-        let resp = AxumTestRequest::post("/messaging/link/auth")
-            .form(&sign_in_form(&code, "accepted@example.com", ticked))
-            .send(MessagingRoutes::routes(resources.clone()))
-            .await;
+        let resp = link_page::sign_in_and_confirm(
+            MessagingRoutes::routes(resources.clone()),
+            &sign_in_form(&code, "accepted@example.com", ticked),
+        )
+        .await;
         assert_eq!(resp.status(), 200);
         let body = resp.text();
         assert!(

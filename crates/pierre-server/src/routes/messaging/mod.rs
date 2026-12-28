@@ -235,6 +235,10 @@ impl MessagingRoutes {
             // Webhook-initiated channel linking (HTML pages, public, no auth)
             .route("/messaging/link/{code}", get(linking::channel_link_page))
             .route("/messaging/link/auth", post(linking::channel_link_auth))
+            .route(
+                "/messaging/link/confirm",
+                post(linking::channel_link_confirm),
+            )
             // The Terms card's hosted accept page (public; the link-token
             // names the athlete, and only the post spends it). The path is
             // `LEGAL_ACCEPT_PATH`, written out for the route scan; the

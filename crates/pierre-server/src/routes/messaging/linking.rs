@@ -5,14 +5,14 @@
 // Copyright (c) 2026 dravr.ai
 
 use axum::extract::{Form, Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
 use axum::{Extension, Json};
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_auth::http::oauth_client;
 use pierre_core::errors::messaging::MessagingError;
 use pierre_core::models::messaging::{ChannelType, LinkingMethod, LINK_CODE_TTL_MINUTES};
-use pierre_core::models::TenantId;
+use pierre_core::models::{TenantId, UserStatus};
 use pierre_database::backends::{
     CreateChannelLinkParams, CreateLinkStateParams, MessagingRepository, TenantRepository,
 };
@@ -43,8 +43,17 @@ use link_account::{accept_owed_terms, resolve_user_from_form};
 use oauth_link::{complete_oauth_link, pending_oauth_link, require_starter, signed_in_account};
 use pierre_auth::auth::AuthResult;
 use pierre_core::errors::AppError;
+use pierre_middleware::provider_link_token::{
+    mint_chat_link_confirm_token, verify_chat_link_confirm_token,
+};
 use pierre_middleware::{extract_auth_from_headers, extract_auth_owing_terms, PeerAddress};
 use pierre_runtime_context::{resolve_tenant, tenant::require, TenantMode};
+
+/// What the link pages say of a code that no longer links anything
+const LINK_EXPIRED: &str = "This link has expired or is invalid. Please send a new message to the bot to get a fresh link.";
+
+/// What the link pages say when the server, not the reader, is at fault
+const LINK_FAULT: &str = "An error occurred. Please try again.";
 
 /// Length of the cryptographically random linking code
 const LINK_CODE_LENGTH: usize = 32;
@@ -493,9 +502,7 @@ pub(crate) async fn channel_link_page(
     let db: &dyn MessagingRepository = resources.common.repos.messaging.as_ref();
 
     let Some(link_state) = db.get_link_state(&code).await.ok().flatten() else {
-        return templates::render_link_error_page(
-            "This link has expired or is invalid. Please send a new message to the bot to get a fresh link.",
-        ).into_response();
+        return templates::render_link_error_page(LINK_EXPIRED).into_response();
     };
 
     let channel = link_state["channel_type"].as_str().unwrap_or("messaging");
@@ -514,7 +521,8 @@ pub(crate) async fn channel_link_page(
 /// POST /messaging/link/auth
 ///
 /// Handles login or registration from the channel link page.
-/// On success, completes the link and renders the success page.
+/// On success, renders the page that names the chat account and asks before
+/// linking it ([`channel_link_confirm`]); nothing is linked yet.
 /// On failure, re-renders the login page with an error message.
 pub(crate) async fn channel_link_auth(
     State(resources): State<Arc<ServerContext>>,
@@ -526,9 +534,7 @@ pub(crate) async fn channel_link_auth(
 
     // Validate the link code is still valid
     let Some(link_state) = db.get_link_state(&form.code).await.ok().flatten() else {
-        return templates::render_link_error_page(
-            "This link has expired or is invalid. Please send a new message to the bot to get a fresh link.",
-        ).into_response();
+        return templates::render_link_error_page(LINK_EXPIRED).into_response();
     };
 
     let channel = link_state["channel_type"]
@@ -575,8 +581,7 @@ pub(crate) async fn channel_link_auth(
             Ok(serves) => serves,
             Err(e) => {
                 error!(error = %e, "Failed to check the bot's reach during link auth");
-                return templates::render_link_error_page("An error occurred. Please try again.")
-                    .into_response();
+                return templates::render_link_error_page(LINK_FAULT).into_response();
             }
         };
 
@@ -610,21 +615,126 @@ pub(crate) async fn channel_link_auth(
         }
     }
 
-    // Complete the link state and create permanent channel link
-    complete_link_and_respond(
-        db,
-        &form.code,
+    // Signing in links nothing: whoever sent this link chose the chat account
+    // it names, so the athlete is shown that account and asked first.
+    confirm_page(
+        &resources,
         user_id,
-        tenant_id,
+        &form,
         &channel,
         &channel_user_id,
         sender_name,
     )
-    .await
-    .map_or_else(
-        |refusal| templates::render_link_error_page(refusal).into_response(),
-        |()| templates::render_link_success_page(&channel, user_status).into_response(),
+}
+
+/// The page asking a signed-in athlete whether the chat account is theirs.
+fn confirm_page(
+    resources: &ServerContext,
+    user_id: Uuid,
+    form: &ChannelLinkAuthForm,
+    channel: &str,
+    channel_user_id: &str,
+    sender_name: Option<&str>,
+) -> Response {
+    match mint_chat_link_confirm_token(user_id, &form.code, &resources.auth.admin_jwt_secret) {
+        Ok(token) => uncached(templates::render_link_confirm_page(
+            channel,
+            sender_name,
+            channel_user_id,
+            &form.email,
+            &token,
+        )),
+        Err(e) => {
+            error!(error = %e, "Failed to mint the link page's confirmation");
+            templates::render_link_error_page(LINK_FAULT).into_response()
+        }
+    }
+}
+
+/// `page`, kept out of every cache: it carries a live token.
+fn uncached(page: Html<String>) -> Response {
+    ([(header::CACHE_CONTROL, "no-store")], page).into_response()
+}
+
+/// The confirmation the link page posts once the athlete has signed in
+#[derive(Deserialize)]
+pub(crate) struct ChannelLinkConfirmForm {
+    /// Who signed in, and for which link code, signed by [`channel_link_auth`]
+    token: String,
+}
+
+impl fmt::Debug for ChannelLinkConfirmForm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChannelLinkConfirmForm")
+            .field("token", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// POST /messaging/link/confirm
+///
+/// Links the chat account a link code names to the Dravr account that signed
+/// in for it, once the athlete has confirmed both. The account comes from the
+/// signed token alone, and the code is spent by the link.
+pub(crate) async fn channel_link_confirm(
+    State(resources): State<Arc<ServerContext>>,
+    Form(form): Form<ChannelLinkConfirmForm>,
+) -> Response {
+    match confirm_link(&resources, &form.token).await {
+        Ok((channel, status)) => {
+            templates::render_link_success_page(&channel, status).into_response()
+        }
+        Err(refusal) => templates::render_link_error_page(refusal).into_response(),
+    }
+}
+
+/// Make the link a confirmation token names, returning its channel and the
+/// account's status. A link that is not made returns the error page's text.
+async fn confirm_link(
+    resources: &ServerContext,
+    token: &str,
+) -> Result<(String, UserStatus), &'static str> {
+    let (user_id, code) = verify_chat_link_confirm_token(token, &resources.auth.admin_jwt_secret)
+        .map_err(|e| {
+        warn!(error = %e, "Refused a chat link confirmation");
+        LINK_EXPIRED
+    })?;
+    let db: &dyn MessagingRepository = resources.common.repos.messaging.as_ref();
+    let link_state = db
+        .get_link_state(&code)
+        .await
+        .map_err(|e| {
+            error!(error = %e, "Failed to read the link state of a confirmation");
+            LINK_FAULT
+        })?
+        .ok_or(LINK_EXPIRED)?;
+    let field = |name: &str| link_state[name].as_str().ok_or(LINK_FAULT);
+    let channel = field("channel_type")?;
+    let channel_user_id = field("channel_user_id")?;
+    let tenant_id = TenantId::parse_str(field("tenant_id")?).map_err(|_| LINK_FAULT)?;
+    let status = resources
+        .common
+        .repos
+        .users
+        .get_global(user_id)
+        .await
+        .map_err(|e| {
+            error!(error = %e, "Failed to read the account of a link confirmation");
+            LINK_FAULT
+        })?
+        .ok_or(LINK_EXPIRED)?
+        .user_status;
+    complete_link_and_respond(
+        db,
+        &code,
+        user_id,
+        tenant_id,
+        channel,
+        channel_user_id,
+        link_state["sender_name"].as_str(),
     )
+    .await?;
+    Ok((channel.to_owned(), status))
 }
 
 /// Whether the bot that issued a link code — the config `channel` holds under
@@ -683,7 +793,7 @@ async fn complete_link_and_respond(
 
     // Complete the link state (set user_id, mark used)
     if let Err(e) = db.complete_link_state(code, &user_id_str).await {
-        warn!(error = %e, code = %code, "Failed to complete link state");
+        warn!(error = %e, user_id = %user_id_str, channel = %channel, "Failed to complete link state");
         return Err("This link has already been used or has expired. Please request a new link.");
     }
 

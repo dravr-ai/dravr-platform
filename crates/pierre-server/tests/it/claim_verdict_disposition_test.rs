@@ -44,6 +44,7 @@ use pierre_database::repositories::{
 use pierre_database::RepositoryRegistry;
 use pierre_mcp_server::constants::system_config::STARTER_MONTHLY_LIMIT;
 use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_middleware::PeerAddress;
 use pierre_routes_admin::handlers::claim_verdicts::{
     handle_get_claim_verdict, handle_list_claim_verdicts, handle_list_verdicts_by_message,
     handle_set_verdict_disposition, knob_for, ListVerdictsQuery, MessageVerdictsQuery,
@@ -988,6 +989,7 @@ async fn get_detail_serves_the_row_and_knob_and_is_gated() {
     let err = handle_get_claim_verdict(
         State(context.clone()),
         Extension(plain_admin_token()),
+        PeerAddress(None),
         HeaderMap::new(),
         Path(id.clone()),
         Query(TenantScopedQuery {
@@ -1002,6 +1004,7 @@ async fn get_detail_serves_the_row_and_knob_and_is_gated() {
     let err = handle_get_claim_verdict(
         State(context.clone()),
         Extension(tenant_bound_token(other_tenant())),
+        PeerAddress(None),
         HeaderMap::new(),
         Path(id.clone()),
         Query(TenantScopedQuery {
@@ -1016,6 +1019,7 @@ async fn get_detail_serves_the_row_and_knob_and_is_gated() {
     let resp = handle_get_claim_verdict(
         State(context.clone()),
         Extension(super_admin_token()),
+        PeerAddress(None),
         HeaderMap::new(),
         Path(id.clone()),
         Query(TenantScopedQuery {
@@ -1038,6 +1042,7 @@ async fn get_detail_serves_the_row_and_knob_and_is_gated() {
     let err = handle_get_claim_verdict(
         State(context),
         Extension(super_admin_token()),
+        PeerAddress(None),
         HeaderMap::new(),
         Path("no-such-verdict".to_owned()),
         Query(TenantScopedQuery {
@@ -1075,6 +1080,7 @@ async fn message_lookup_serves_the_message_rows_and_is_gated() {
     let err = handle_list_verdicts_by_message(
         State(context.clone()),
         Extension(tenant_bound_token(other_tenant())),
+        PeerAddress(None),
         HeaderMap::new(),
         Path("msg-a".to_owned()),
         Query(MessageVerdictsQuery {
@@ -1089,6 +1095,7 @@ async fn message_lookup_serves_the_message_rows_and_is_gated() {
     let resp = handle_list_verdicts_by_message(
         State(context),
         Extension(super_admin_token()),
+        PeerAddress(None),
         HeaderMap::new(),
         Path("msg-a".to_owned()),
         Query(MessageVerdictsQuery {
@@ -1144,6 +1151,7 @@ async fn list_handler_filters_in_sql_and_rejects_a_typo() {
     let resp = handle_list_claim_verdicts(
         State(context.clone()),
         Extension(super_admin_token()),
+        PeerAddress(None),
         HeaderMap::new(),
         Query(query(Some("deterministic"), None)),
     )
@@ -1157,6 +1165,7 @@ async fn list_handler_filters_in_sql_and_rejects_a_typo() {
     let resp = handle_list_claim_verdicts(
         State(context.clone()),
         Extension(super_admin_token()),
+        PeerAddress(None),
         HeaderMap::new(),
         Query(query(None, Some("undisposed"))),
     )
@@ -1169,6 +1178,7 @@ async fn list_handler_filters_in_sql_and_rejects_a_typo() {
     let err = handle_list_claim_verdicts(
         State(context),
         Extension(super_admin_token()),
+        PeerAddress(None),
         HeaderMap::new(),
         Query(query(Some("vibes"), None)),
     )
@@ -1226,6 +1236,7 @@ async fn status_counts_cover_the_whole_filtered_set_not_the_page() {
     let resp = handle_list_claim_verdicts(
         State(context.clone()),
         Extension(super_admin_token()),
+        PeerAddress(None),
         HeaderMap::new(),
         Query(query(&tenant().to_string())),
     )
@@ -1247,6 +1258,7 @@ async fn status_counts_cover_the_whole_filtered_set_not_the_page() {
     let resp = handle_list_claim_verdicts(
         State(context),
         Extension(super_admin_token()),
+        PeerAddress(None),
         HeaderMap::new(),
         Query(query("all")),
     )
@@ -1311,6 +1323,7 @@ async fn evidence_knob_names_the_propositions_that_match_and_marks_the_cited_one
     let resp = handle_get_claim_verdict(
         State(context),
         Extension(super_admin_token()),
+        PeerAddress(None),
         HeaderMap::new(),
         Path(id),
         Query(TenantScopedQuery {
@@ -1367,6 +1380,7 @@ async fn evidence_knob_on_an_empty_registry_points_at_the_compiled_in_corpus() {
     let resp = handle_get_claim_verdict(
         State(context),
         Extension(super_admin_token()),
+        PeerAddress(None),
         HeaderMap::new(),
         Path(id),
         Query(TenantScopedQuery {

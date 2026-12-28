@@ -8,12 +8,35 @@ use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::AppResult;
 use pierre_core::models::a2a::{
-    A2AClient, A2APushNotificationConfig, A2ASession, A2ATask, A2AUsage, A2AUsageStats, TaskStatus,
+    A2AClient, A2APushNotificationConfig, A2ASession, A2ATask, A2AUsage, A2AUsageStats, TaskIssuer,
+    TaskStatus,
 };
 use pierre_core::models::WindowUsage;
 
 use serde_json::Value;
 use uuid::Uuid;
+
+/// The filters one [`A2ARepository::list_tasks`] call carries, each present
+/// only when the caller filters on it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TaskListing<'a> {
+    /// The key the task is filed under, matched on its session token (it
+    /// carries the client id for a task created without a session).
+    pub client_id: Option<&'a str>,
+    /// The OAuth client the task was made with. A task that records none
+    /// never matches.
+    pub issuer_client_id: Option<&'a str>,
+    /// The status to match.
+    pub status: Option<&'a TaskStatus>,
+    /// The context to match.
+    pub context_id: Option<&'a str>,
+    /// Only tasks whose status moved after this instant.
+    pub updated_after: Option<Timestamp>,
+    /// Page size.
+    pub limit: Option<u32>,
+    /// Page offset.
+    pub offset: Option<u32>,
+}
 
 /// A2A (Agent-to-Agent) client and session management repository
 #[async_trait]
@@ -46,7 +69,7 @@ pub trait A2ARepository: Send + Sync {
     async fn update_session_activity(&self, session_token: &str) -> AppResult<()>;
     /// Get active sessions for a specific client
     async fn get_active_sessions(&self, client_id: &str) -> AppResult<Vec<A2ASession>>;
-    /// Create a new A2A task
+    /// Create a new A2A task, recording the credential it was made with
     async fn create_task(
         &self,
         client_id: &str,
@@ -54,20 +77,13 @@ pub trait A2ARepository: Send + Sync {
         task_type: &str,
         input_data: &Value,
         context_id: Option<&str>,
+        issuer: Option<&TaskIssuer<'_>>,
     ) -> AppResult<String>;
     /// Get A2A task by ID
     async fn get_task(&self, task_id: &str) -> AppResult<Option<A2ATask>>;
-    /// List A2A tasks for a client with optional filtering, ordered by
-    /// status timestamp (`updated_at`) descending per A2A 1.0 `ListTasks`
-    async fn list_tasks(
-        &self,
-        client_id: Option<&str>,
-        status_filter: Option<&TaskStatus>,
-        context_id: Option<&str>,
-        updated_after: Option<Timestamp>,
-        limit: Option<u32>,
-        offset: Option<u32>,
-    ) -> AppResult<Vec<A2ATask>>;
+    /// List the A2A tasks `listing` matches, ordered by status timestamp
+    /// (`updated_at`) descending per A2A 1.0 `ListTasks`
+    async fn list_tasks(&self, listing: &TaskListing<'_>) -> AppResult<Vec<A2ATask>>;
     /// Update A2A task status, result, and the wire `TaskStatus.message` JSON
     async fn update_task_status(
         &self,
@@ -241,7 +257,8 @@ pub(crate) const ACTIVE_SESSIONS_SQL: &str = concat!(
 macro_rules! task_columns {
     () => {
         "task_id, session_token, task_type, parameters, result, status, context_id, \
-         status_message, history, artifacts, created_at, updated_at"
+         status_message, history, artifacts, issuer_client_id, issuer_grant_id, created_at, \
+         updated_at"
     };
 }
 pub(crate) use task_columns;
@@ -250,8 +267,9 @@ pub(crate) use task_columns;
 pub(crate) const CREATE_TASK_SQL: &str = r"
             INSERT INTO a2a_tasks (
                 task_id, session_token, task_type, parameters,
-                status, context_id, created_at, updated_at
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+                status, context_id, created_at, updated_at,
+                issuer_client_id, issuer_grant_id
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $9)
             ";
 
 /// One task by id.

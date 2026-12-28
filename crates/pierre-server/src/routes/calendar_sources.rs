@@ -14,9 +14,11 @@
 //!   `{"authorize_url"}`: where to send the athlete. `return_to` (the iPhone
 //!   app's URL) must be on the redirect allowlist.
 //! - `GET /api/calendar-sources/callback/{kind}` — where the provider sends
-//!   the athlete back; no session, the state row names them. Redirects to
-//!   `return_to`, else the web app's `/oauth-callback` page, with
-//!   `provider=calendar_<kind>&success=…`.
+//!   the athlete back; the state row names them. It finishes in a browser
+//!   signed in as them, and asks first in one with no session (carnet#2197).
+//!   Redirects to `return_to`, else the web app's `/oauth-callback` page,
+//!   with `provider=calendar_<kind>&success=…`.
+//! - `POST /api/calendar-sources/connect/confirm` — that page's answer.
 //! - `PUT /api/me/calendar-sources/{id}/selection` with `{"calendars": […]}` —
 //!   the provider calendar ids that count; answers as `GET` does.
 //! - `DELETE /api/me/calendar-sources/{id}` — withdraw the grant and forget
@@ -31,10 +33,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::extract::{Form, Path, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
@@ -42,6 +44,7 @@ use pierre_core::feature_flags::FeatureKey;
 use pierre_core::models::TenantId;
 use pierre_database::repositories::{CalendarSource, CalendarSourceKind, CalendarSourceStatus};
 use pierre_middleware::extractors::AuthenticatedUser;
+use pierre_routes_auth::connect_confirm::{hold_for_starter, ConnectConfirmForm, PendingConnect};
 use pierre_runtime_context::{require_tenant, AdminConfigLookup};
 use pierre_services::athlete_clock::athlete_zone;
 use pierre_services::calendar_digest::{read_horizon_days, CalendarDigest, DigestReader};
@@ -105,6 +108,22 @@ const MAX_SELECTED_CALENDARS: usize = 25;
 
 /// The longest calendar id a selection may name; Google's are well under it.
 const MAX_CALENDAR_ID_LEN: usize = 256;
+
+/// Where a calendar connect's confirmation is posted.
+const CONFIRM_PATH: &str = "/api/calendar-sources/connect/confirm";
+
+/// The kinds a provider's callback connects; a link is pasted, not authorized.
+const CONNECTED_KINDS: [CalendarSourceKind; 2] =
+    [CalendarSourceKind::Google, CalendarSourceKind::Microsoft];
+
+/// What the confirmation page calls `kind`'s provider.
+const fn calendar_label(kind: CalendarSourceKind) -> &'static str {
+    match kind {
+        CalendarSourceKind::Google => "Google Calendar",
+        CalendarSourceKind::Microsoft => "Outlook",
+        CalendarSourceKind::Link => "iCalendar",
+    }
+}
 
 /// The kind a path names, or 404.
 fn path_kind(kind: &str) -> AppResult<CalendarSourceKind> {
@@ -233,16 +252,52 @@ async fn start(
     Ok(Json(ConnectBody { authorize_url }))
 }
 
-/// `GET /api/calendar-sources/callback/{kind}`: no session; the state row
-/// names the athlete, and its return URL is honoured only once redeemed.
+/// `GET /api/calendar-sources/callback/{kind}`: the provider sent the browser
+/// back. The state row names the athlete, and its return URL is honoured only
+/// once redeemed.
 async fn callback(
     State(resources): State<Arc<ServerContext>>,
     Path(kind): Path<String>,
     Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
 ) -> Response {
     let Ok(kind) = path_kind(&kind) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    answer_callback(&resources, kind, &params, &headers, false).await
+}
+
+/// `POST /api/calendar-sources/connect/confirm`: the reader answered the page
+/// that a callback outside the starter's session shows ([`hold_for_starter`]).
+async fn confirm(
+    State(resources): State<Arc<ServerContext>>,
+    headers: HeaderMap,
+    Form(form): Form<ConnectConfirmForm>,
+) -> Response {
+    let Some(kind) = CONNECTED_KINDS
+        .into_iter()
+        .find(|kind| state_provider(*kind) == form.provider)
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    answer_callback(
+        &resources,
+        kind,
+        &form.into_callback_params(),
+        &headers,
+        true,
+    )
+    .await
+}
+
+/// Finish the callback `params` carry, or answer with the page that holds it.
+async fn answer_callback(
+    resources: &Arc<ServerContext>,
+    kind: CalendarSourceKind,
+    params: &HashMap<String, String>,
+    headers: &HeaderMap,
+    confirmed: bool,
+) -> Response {
     let provider = state_provider(kind);
     let frontend_base = resources
         .common
@@ -269,6 +324,19 @@ async fn callback(
             |base| redirect(&oauth_return_url(&base, provider, false, Some(error))),
         );
     };
+    let pending = PendingConnect {
+        provider,
+        label: calendar_label(kind),
+        state,
+        code,
+        confirm_path: CONFIRM_PATH,
+        confirmed,
+    };
+    match hold_for_starter(&resources.auth_routes_context(), headers, &pending).await {
+        Ok(None) => {}
+        Ok(Some(page)) => return page,
+        Err(e) => return connect_failed(frontend_base, provider, &e),
+    }
     match finish_connect(
         &resources.common.repos,
         &resources.common.config,
@@ -286,14 +354,17 @@ async fn callback(
                 |base| redirect(&oauth_return_url(&base, provider, true, None)),
             )
         }
-        Err(e) => {
-            warn!(provider, error = %e, "calendar connect failed");
-            frontend_base.map_or_else(
-                || StatusCode::BAD_REQUEST.into_response(),
-                |base| redirect(&oauth_failure_url(&base, provider, &e)),
-            )
-        }
+        Err(e) => connect_failed(frontend_base, provider, &e),
     }
+}
+
+/// Send the athlete back from a connect that failed with `error`.
+fn connect_failed(frontend_base: Option<String>, provider: &str, error: &AppError) -> Response {
+    warn!(provider, error = %error, "calendar connect failed");
+    frontend_base.map_or_else(
+        || StatusCode::BAD_REQUEST.into_response(),
+        |base| redirect(&oauth_failure_url(&base, provider, error)),
+    )
 }
 
 fn redirect(location: &str) -> Response {
@@ -402,13 +473,16 @@ async fn delete_source(
 pub struct CalendarSourceRoutes;
 
 impl CalendarSourceRoutes {
-    /// The athlete's routes (a session) and the provider callback (none).
+    /// The athlete's routes (a session), the provider callback and
+    /// its confirmation (none).
     pub fn routes(resources: Arc<ServerContext>) -> Router {
         Router::new()
             .route("/api/me/calendar-sources", get(list_sources))
             .route("/api/me/calendar-sources/digest", get(get_digest))
             .route("/api/me/calendar-sources/connect/{kind}", get(start))
             .route("/api/calendar-sources/callback/{kind}", get(callback))
+            // `CONFIRM_PATH`, written out for the route scan.
+            .route("/api/calendar-sources/connect/confirm", post(confirm))
             .route(
                 "/api/me/calendar-sources/{id}/selection",
                 put(put_selection),
