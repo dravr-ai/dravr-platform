@@ -1607,7 +1607,7 @@
       "group_updated": "Agente atualizado para {0} no grupo {1}.",
       "list_card_title": "Os teus agentes",
       "list_empty": "Nenhum agente na tua lista. Escreve /discover para explorares o catálogo, ou /agent create para criares um a partir desta conversa.",
-      "list_footer": "Toca num agente e ele responde aqui a partir de agora; esta conversa mantém o histórico. Para uma só mensagem, menciona o @handle dele nessa mensagem.",
+      "list_footer": "Toca num agente, ou escreve /agent add @handle, e ele responde aqui a partir de agora; esta conversa mantém o histórico. Para uma só mensagem, menciona o @handle dele nessa mensagem.",
       "list_item": "• {0} — @{1}\n  {2}\n",
       "list_item_no_handle": "• {0}\n  {1}\n",
       "list_more_label": "Mais agentes",
