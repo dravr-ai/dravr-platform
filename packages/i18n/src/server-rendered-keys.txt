@@ -458,6 +458,11 @@ hosted.common.verifyingCode
 hosted.common.waitingApprovalAria
 hosted.common.waitingAria
 hosted.common.yourChatApp
+hosted.connectConfirm.body
+hosted.connectConfirm.cancel
+hosted.connectConfirm.connect
+hosted.connectConfirm.otherAccount
+hosted.connectConfirm.title
 hosted.error.generic
 hosted.error.heading
 hosted.error.importTombstoned
