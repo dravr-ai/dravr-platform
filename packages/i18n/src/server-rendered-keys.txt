@@ -416,6 +416,7 @@ hosted.common.appStepBody
 hosted.common.back
 hosted.common.checkNotification
 hosted.common.checkPhone
+hosted.common.computerStepBody
 hosted.common.connected
 hosted.common.connectingTo
 hosted.common.continueWithProvider
