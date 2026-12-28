@@ -205,8 +205,10 @@ pub struct ActivateAgentResult {
     pub title: String,
     /// What it is for; absent when none was given.
     pub description: Option<String>,
-    /// The instructions it runs on.
-    pub system_prompt: String,
+    /// The instructions it runs on; absent on a chat turn, whose model would
+    /// read them as its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
     /// Which shelf it sits on.
     pub category: String,
     /// Always true: the tool errors rather than reporting a failed activation.
@@ -433,13 +435,14 @@ pub fn search_agents_payload(
 }
 
 /// Project the now-active agent into the `activate_agent` answer.
+/// `on_chat_turn` leaves its instructions out.
 #[must_use]
-pub fn activate_agent_payload(agent: &Agent) -> ActivateAgentResult {
+pub fn activate_agent_payload(agent: &Agent, on_chat_turn: bool) -> ActivateAgentResult {
     ActivateAgentResult {
         id: agent.id.to_string(),
         title: agent.title.clone(),
         description: agent.description.clone(),
-        system_prompt: agent.system_prompt.clone(),
+        system_prompt: (!on_chat_turn).then(|| agent.system_prompt.clone()),
         category: agent.category.as_str().to_owned(),
         is_active: true,
         token_count: agent.token_count,

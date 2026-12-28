@@ -19,7 +19,8 @@ import { avatarShapeClass, avatarSlotClass } from '../chat/avatarSlots';
 import { Section } from '../ui/Section';
 import { EmptyState } from '../ui/EmptyState';
 import { Sheet } from '../ui/Sheet';
-import { TeamPicker, type TeamChoice } from '../onboarding/TeamPicker';
+import type { TeamChoice } from '../onboarding/TeamPicker';
+import { TeamProposalPicker } from '../onboarding/TeamProposalPicker';
 import { useTeamProposal } from '../onboarding/useTeamProposal';
 import { useOnboardingStatus } from '../../hooks/useOnboardingStatus';
 import { useMyCoach } from '../../hooks/useMyCoach';
@@ -289,7 +290,7 @@ export function PickTeamSheet({ side, onClose }: PickTeamSheetProps) {
             {t('onboarding.agentSuggestionsFailed')}
           </EmptyState>
         ) : (
-          <TeamPicker proposal={proposal.data} withoutProvider={withoutProvider} onSubmit={handleSubmit} />
+          <TeamProposalPicker proposal={proposal.data} withoutProvider={withoutProvider} onSubmit={handleSubmit} />
         )}
       </div>
     </Sheet>

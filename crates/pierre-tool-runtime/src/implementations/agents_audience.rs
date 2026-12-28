@@ -7,7 +7,11 @@
 use pierre_core::errors::AppResult;
 use pierre_core::models::agents::Agent;
 use pierre_core::models::TenantId;
+use pierre_services::agent_selection::{
+    bind_own_conversation, record_agent_selection, AgentSelectionSource,
+};
 use pierre_services::agents::{is_hidden_coach_tool, retain_visible_agents};
+use tracing::warn;
 
 use crate::context::ToolExecutionContext;
 
@@ -27,12 +31,40 @@ where
     items
 }
 
-/// Activate `agent_id` for the caller. A coach-facing agent the caller may
-/// not see reads as one that does not exist, as on every list.
+/// Why the call may not change who answers, or `None` when it may: outside
+/// any chat turn, and in a private conversation.
+///
+/// A shared conversation's agent is the group's, which `/agent add` changes
+/// for an owner or admin who typed it, never a model reading one member's
+/// sentence. A chat turn with no conversation bound is a write composed apart
+/// from a coach's thread about one athlete: a switch there would move the
+/// coach's own selection and leave the thread as it was.
+pub(super) fn switch_refusal(ctx: &ToolExecutionContext) -> Option<&'static str> {
+    match (ctx.conversation_id.is_some(), ctx.turn_direct_message) {
+        (true, Some(true)) | (false, None) => None,
+        (true, _) => Some(
+            "This conversation is shared, and its agent is the group's: nothing changed. An \
+             owner or admin of the group changes it by typing /agent.",
+        ),
+        (false, Some(_)) => Some(
+            "The agent of a coach's thread about an athlete is not changed from here: nothing \
+             changed. The coach changes it by typing /agent.",
+        ),
+    }
+}
+
+/// Activate `agent_id` for the caller, and on a chat turn hand it the open
+/// conversation, as `/agent add` does (carnet#2194).
+///
+/// A coach-facing agent the caller may not see reads as one that does not
+/// exist, as on every list.
+///
+/// The caller has ruled out a [`switch_refusal`].
 ///
 /// # Errors
 ///
-/// Returns the repository error if the lookup or the activation fails.
+/// Returns the repository error if the lookup, the activation or the binding
+/// of the conversation fails.
 pub(super) async fn activate_visible_agent(
     ctx: &ToolExecutionContext,
     agent_id: &str,
@@ -43,7 +75,31 @@ pub(super) async fn activate_visible_agent(
     if is_hidden_coach_tool(agents, users.as_ref(), agent_id, ctx.user_id, tenant_id).await? {
         return Ok(None);
     }
-    agents
+    let activated = agents
         .activate_agent(agent_id, ctx.user_id, tenant_id)
+        .await?;
+    if let (Some(_), Some(conversation_id)) = (&activated, ctx.conversation_id.as_deref()) {
+        bind_own_conversation(
+            ctx.resources.data().repos().chat.as_ref(),
+            conversation_id,
+            ctx.conversation_tenant_id
+                .map_or(tenant_id, TenantId::from_uuid),
+            ctx.user_id,
+            Some(agent_id),
+        )
+        .await?;
+        // The switch is saved: a failed usage count must not report it undone.
+        if let Err(e) = record_agent_selection(
+            agents,
+            agent_id,
+            ctx.user_id,
+            tenant_id,
+            AgentSelectionSource::ChatRequest,
+        )
         .await
+        {
+            warn!(agent_id, error = %e, "failed to record coach usage from a chat switch");
+        }
+    }
+    Ok(activated)
 }

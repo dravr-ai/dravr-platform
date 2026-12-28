@@ -244,8 +244,21 @@ pub fn first_goal(dossier: &Dossier) -> Option<&str> {
         .filter(|goal| !goal.trim().is_empty())
 }
 
-/// The sports the athlete said they mainly train, read from the about-you
-/// step's live `primarily_train` fact.
+/// What the athlete said they mainly train, as they said it: the live
+/// `primarily_train` fact. The caller sanitises it before it reaches a prompt.
+#[must_use]
+pub fn declared_sport_words(dossier: &Dossier) -> Option<&str> {
+    Pillar::ALL
+        .iter()
+        .filter_map(|pillar| dossier.pillars.get(pillar))
+        .flatten()
+        .find(|fact| fact.predicate_code == PredicateCode::PrimarilyTrain.as_str() && !fact.stale)
+        .map(|fact| fact.object.trim())
+        .filter(|words| !words.is_empty())
+}
+
+/// The sports the athlete said they mainly train, read from
+/// [`declared_sport_words`].
 ///
 /// The step stores the chip's canonical value ("Running", "Cycling") or the
 /// athlete's own words, so both resolve through the alias table; a
@@ -253,13 +266,7 @@ pub fn first_goal(dossier: &Dossier) -> Option<&str> {
 /// said or the words name no known sport.
 #[must_use]
 pub fn declared_sports(dossier: &Dossier) -> Vec<SportType> {
-    let Some(declared) = Pillar::ALL
-        .iter()
-        .filter_map(|pillar| dossier.pillars.get(pillar))
-        .flatten()
-        .find(|fact| fact.predicate_code == PredicateCode::PrimarilyTrain.as_str() && !fact.stale)
-        .map(|fact| fact.object.trim().to_lowercase())
-    else {
+    let Some(declared) = declared_sport_words(dossier).map(str::to_lowercase) else {
         return Vec::new();
     };
     if matches!(

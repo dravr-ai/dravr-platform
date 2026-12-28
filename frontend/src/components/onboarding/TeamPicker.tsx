@@ -67,16 +67,28 @@ export interface TeamPickerProps {
  */
 export function TeamPicker({ proposal, withoutProvider = false, onSubmit }: TeamPickerProps) {
   const { t } = useTranslation();
-  const [lead, setLead] = useState<TeamEntry | null>(() => initialLead(proposal));
-  const [members, setMembers] = useState<MemberEntry[]>(() =>
-    initialMembers(proposal, (member) => memberSource(member, t)),
-  );
+  // Only what the athlete changed is kept here, over whatever the proposal
+  // says: a new proposal moves the rest and never undoes a choice of theirs.
+  const [chosenLead, setChosenLead] = useState<TeamEntry | null>(null);
+  const [added, setAdded] = useState<TeamEntry[]>([]);
+  const [ticks, setTicks] = useState<Record<string, boolean>>({});
   const [sheet, setSheet] = useState<OpenSheet>(null);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState<TeamChoice['status'] | null>(null);
 
+  const lead = chosenLead ?? initialLead(proposal);
   if (!lead) return null;
 
+  // The lead is on the team without a tick, so it is never listed as a member.
+  const proposed = initialMembers(proposal, (member) => memberSource(member, t));
+  const members: MemberEntry[] = [
+    ...proposed,
+    ...added
+      .filter((entry) => !proposed.some((member) => member.id === entry.id))
+      .map((entry) => ({ ...entry, ticked: true })),
+  ]
+    .filter((member) => member.id !== lead.id)
+    .map((member) => ({ ...member, ticked: ticks[member.id] ?? member.ticked }));
   const ticked = members.filter((member) => member.ticked);
   const count = 1 + ticked.length;
 
@@ -93,14 +105,10 @@ export function TeamPicker({ proposal, withoutProvider = false, onSubmit }: Team
     }
   };
 
-  const toggle = (id: string) =>
-    setMembers((current) => current.map((m) => (m.id === id ? { ...m, ticked: !m.ticked } : m)));
+  const toggle = ({ id, ticked: on }: MemberEntry) => setTicks((current) => ({ ...current, [id]: !on }));
 
-  // The picked agent leads; a member it was leaves the list, since the lead
-  // is on the team without a tick.
   const chooseLead = (agent: StoreAgent) => {
-    setLead(fromStore(agent));
-    setMembers((current) => current.filter((m) => m.id !== agent.id));
+    setChosenLead(fromStore(agent));
     setSheet(null);
   };
 
@@ -108,11 +116,12 @@ export function TeamPicker({ proposal, withoutProvider = false, onSubmit }: Team
   // ticked again rather than listed twice. The sheet stays open for the next.
   const addMember = (agent: StoreAgent) => {
     if (agent.id === lead.id) return;
-    setMembers((current) =>
-      current.some((m) => m.id === agent.id)
-        ? current.map((m) => (m.id === agent.id ? { ...m, ticked: true } : m))
-        : [...current, { ...fromStore(agent, t('onboarding.team.source.discover')), ticked: true }],
+    setAdded((current) =>
+      current.some((entry) => entry.id === agent.id)
+        ? current
+        : [...current, fromStore(agent, t('onboarding.team.source.discover'))],
     );
+    setTicks((current) => ({ ...current, [agent.id]: true }));
   };
 
   return (
@@ -161,7 +170,7 @@ export function TeamPicker({ proposal, withoutProvider = false, onSubmit }: Team
               >
                 <Checkbox
                   checked={member.ticked}
-                  onChange={() => toggle(member.id)}
+                  onChange={() => toggle(member)}
                   className="mt-3"
                   label={<MemberLabel entry={member} />}
                 />

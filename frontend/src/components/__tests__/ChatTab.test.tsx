@@ -694,6 +694,26 @@ describe('ChatTab conversation rotation', () => {
     expect(await screen.findByTitle('Regenerate response')).toBeInTheDocument();
   });
 
+  // An agent installed or switched to in words (carnet#2194) changes the list
+  // the header and Your team read, as `/agent add` does.
+  it.each([
+    [true, 2],
+    [false, 1],
+  ])('re-reads the agents after a turn whose write flag is %s: %i reads', async (attempted, reads) => {
+    getConversations.mockResolvedValue({
+      conversations: [{ id: CONVERSATION_ID, title: 'Long thread', agent_id: 'agent-road' }],
+      total: 1,
+    });
+    answerWithAttempt(attempted);
+
+    renderChatTab();
+    await waitFor(() => expect(listCoaches).toHaveBeenCalledTimes(1));
+    await send('Let me talk to the running agent');
+    await screen.findByText('Here is the link.');
+
+    await waitFor(() => expect(listCoaches).toHaveBeenCalledTimes(reads));
+  });
+
   it('offers no Regenerate on a delivered reply whose turn attempted a write', async () => {
     answerWithAttempt(true);
 

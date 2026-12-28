@@ -33,6 +33,7 @@ async function installServer(page: Page, start: { steps?: Step[]; coachesOthers?
     coachesOthers: start.coachesOthers ?? false,
     roleWrites: [] as boolean[],
     parqAnswers: [] as Array<Array<{ id: string; yes: boolean }>>,
+    aboutYou: [] as Array<{ primary_sport?: string }>,
   };
   await page.route('**/api/me/onboarding-status', (route) =>
     json(route, {
@@ -60,14 +61,20 @@ async function installServer(page: Page, start: { steps?: Step[]; coachesOthers?
     state.parqAnswers.push(answers);
     return json(route, { flags_raised: answers.filter((a) => a.yes).length });
   });
-  const lead = { agent: { id: 'agent-mobility', title: 'Mobility', category: 'mobility' }, match_score: 0.6, reason: 'No data needed.' };
-  await page.route('**/api/agents/proposal', (route) =>
-    json(route, {
+  await page.route('**/api/me/about-you', (route) => {
+    state.aboutYou.push(route.request().postDataJSON() as { primary_sport?: string });
+    return json(route, { facts_written: 1 });
+  });
+  const mobility = { agent: { id: 'agent-mobility', title: 'Mobility', category: 'mobility' }, match_score: 0.6, reason: 'No data needed.' };
+  const road = { agent: { id: 'agent-road', title: 'Road Running', category: 'training' }, match_score: 0.8, reason: 'Matches your Running training.' };
+  await page.route('**/api/agents/proposal', (route) => {
+    const lead = state.aboutYou.some((answer) => answer.primary_sport === 'Running') ? road : mobility;
+    return json(route, {
       profile: { has_profile: false, window_days: 28, total_activities: 0, primary_sport: null, sport_mix: [] },
       agents: [lead],
       team: { lead, members: [] },
-    }),
-  );
+    });
+  });
   return state;
 }
 
@@ -131,6 +138,33 @@ test.describe('athlete onboarding — four screens', () => {
     // Not one screen asked about the goal, the why or the check-in cadence.
     expect(server.steps.map((s) => s.step_id)).not.toContain('about_you');
     expect(server.steps.map((s) => s.step_id)).not.toContain('check_in');
+  });
+
+  test('with no training read, the team step asks the main sport and the lead follows it (carnet#2193)', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await setupDashboardMocks(page, { role: 'user', email: 'lea@test.com', displayName: 'Léa' });
+    const server = await installServer(page, {
+      steps: [
+        { step_id: 'profile_type', status: 'complete' },
+        { step_id: 'connect_provider', status: 'skipped' },
+        { step_id: 'parq', status: 'complete' },
+      ],
+    });
+    await signIn(page);
+
+    await expect(page.getByTestId('team-lead')).toContainText('Mobility', { timeout: 15_000 });
+    const running = page
+      .getByRole('group', { name: 'What do you mostly do?' })
+      .getByRole('button', { name: 'Running' });
+    expect((await running.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await running.click();
+
+    await expect(page.getByTestId('team-lead')).toContainText('Road Running');
+    await expect(running).toHaveAttribute('aria-pressed', 'true');
+    expect(server.aboutYou).toEqual([{ primary_sport: 'Running' }]);
+    await expect(page.getByText('Picked from your training.')).toHaveCount(0);
+    // The goal and the why are still Home's to ask.
+    expect(server.steps.map((s) => s.step_id)).not.toContain('about_you');
   });
 
   test('« Continue without connecting » is saved: the next sign-in never shows Connect again', async ({ page }) => {

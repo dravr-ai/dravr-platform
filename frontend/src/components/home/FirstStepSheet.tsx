@@ -80,6 +80,9 @@ export function FirstStepSheet({ request, side, onClose }: FirstStepSheetProps) 
           <GoalWhyForm
             onSave={async (answers) => {
               await userApi.saveAboutYou(answers);
+              // The proposed team follows these answers: Pick your team asks
+              // for a new one rather than showing the one kept from before.
+              queryClient.removeQueries({ queryKey: QUERY_KEYS.coaches.proposal() });
               await finish();
             }}
           />

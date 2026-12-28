@@ -77,8 +77,14 @@ mod agent_alias {
 \"category\":\"training\",\"tags\":[\"tempo\"]}\n```";
 
     /// Every spelling of the shelf listing, canonical first.
-    const LIST_SPELLINGS: [&str; 5] =
-        ["/agent", "/coach", "/coaches", "/agent list", "/coach list"];
+    const LIST_SPELLINGS: [&str; 6] = [
+        "/agent",
+        "/agents",
+        "/coach",
+        "/coaches",
+        "/agent list",
+        "/coach list",
+    ];
 
     // ================================================================
     // Catalogue and matcher: what the three files actually declare
@@ -164,10 +170,16 @@ mod agent_alias {
         let aliases: BTreeSet<&str> = list.aliases.iter().map(String::as_str).collect();
         assert_eq!(
             aliases,
-            ["/agent list", "/coach", "/coach list", "/coaches"]
-                .into_iter()
-                .collect::<BTreeSet<&str>>(),
-            "the shelf listing answers to the bare /coach and /coaches too"
+            [
+                "/agent list",
+                "/agents",
+                "/coach",
+                "/coach list",
+                "/coaches"
+            ]
+            .into_iter()
+            .collect::<BTreeSet<&str>>(),
+            "the shelf listing answers to the bare /agents, /coach and /coaches too"
         );
     }
 
@@ -183,8 +195,9 @@ mod agent_alias {
         let (registry, _definitions) = catalogue();
         let matcher = CommandMatcher::from_registry(&registry);
 
-        let cases: [(&str, &str, &[&str]); 18] = [
+        let cases: [(&str, &str, &[&str]); 19] = [
             ("/agent", "agent-list", &[]),
+            ("/agents", "agent-list", &[]),
             ("/coach", "agent-list", &[]),
             ("/coaches", "agent-list", &[]),
             ("/agent list", "agent-list", &[]),
@@ -252,7 +265,7 @@ mod agent_alias {
             }
         }
         assert_eq!(
-            checked, 26,
+            checked, 27,
             "the catalogue's alias inventory changed; read the new one and update this \
              count, so an alias silently dropped from a definition cannot pass here"
         );

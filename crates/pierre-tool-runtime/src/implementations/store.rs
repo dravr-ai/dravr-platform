@@ -49,8 +49,8 @@ use pierre_core::pagination::StoreSortOrder;
 use pierre_database::repositories::CoachTools;
 use pierre_mcp_schema::PropertySchema;
 use pierre_services::agent_store::{
-    browse_store, install_store_agent, search_store, BrowseStoreParams, StoreAgent,
-    DEFAULT_STORE_PAGE_SIZE, MAX_STORE_PAGE_SIZE,
+    browse_store, held_agent, install_store_agent, search_store, unlisted_store_agent,
+    BrowseStoreParams, StoreAgent, DEFAULT_STORE_PAGE_SIZE, MAX_STORE_PAGE_SIZE,
 };
 use pierre_services::agents::coach_tools_for;
 use pierre_tools_core::ToolResult;
@@ -159,7 +159,8 @@ pub struct SearchAgentStoreResult {
 /// What `install_agent_from_store` answers with.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct InstallAgentFromStoreResult {
-    /// Always true: the tool errors rather than reporting a failed install.
+    /// Always true: the agent is on the team, whether it just joined or was
+    /// there already. The tool errors rather than reporting a failed install.
     pub installed: bool,
     /// The installed agent, in the same shape browse and search send: the
     /// catalogue agent itself (its own id and handle) for a system agent, or
@@ -393,7 +394,8 @@ impl McpTool<dyn ToolRuntime> for InstallAgentFromStoreTool {
             "install_agent_from_store",
             "Install a published Agent Store agent into the athlete's team; it joins as itself, \
              never as a copy. Call it only once the athlete has asked for that specific agent. \
-             After installing, `activate_agent` makes it the agent that answers.",
+             An agent already on the team is returned as it is. To have it answer, pass the \
+             returned id to `activate_agent`.",
             schema,
             annotations(
                 "Install agent from store",
@@ -431,25 +433,33 @@ impl McpTool<dyn ToolRuntime> for InstallAgentFromStoreTool {
             let tenant_id = TenantId::from_uuid(context.require_tenant()?);
             let repos = context.resources.data().repos().agent_repos();
             let coach_tools = viewer_coach_tools(&context).await;
-            let installed =
-                install_store_agent(&repos, agent_id, user_id, tenant_id, coach_tools).await?;
-
-            // `agent.installed` is emitted by `install_store_agent`, the one
-            // install path this tool shares with the REST route and
-            // `/discover install`, so it fires once per install on every surface.
-            info!(
-                user_id = %user_id,
-                agent_id = %agent_id,
-                "install_agent_from_store: coach installed from the store"
-            );
+            // An athlete asking for an agent they already have wants to use it,
+            // not to be told the install failed (carnet#2194).
+            let (agent, message) = if let Some(held) =
+                held_agent(&repos, agent_id, user_id, tenant_id, coach_tools).await?
+            {
+                let message = format!("'{}' is already on your team.", held.title);
+                (unlisted_store_agent(held), message)
+            } else {
+                // `agent.installed` is emitted by `install_store_agent`, the
+                // one install path this tool shares with the REST route and
+                // `/discover install`, so it fires once per install on every
+                // surface.
+                let installed =
+                    install_store_agent(&repos, agent_id, user_id, tenant_id, coach_tools).await?;
+                info!(
+                    user_id = %user_id,
+                    agent_id = %agent_id,
+                    "install_agent_from_store: coach installed from the store"
+                );
+                let message = format!("'{}' is now on your team.", installed.title);
+                (installed, message)
+            };
 
             let payload = InstallAgentFromStoreResult {
                 installed: true,
-                message: format!(
-                    "'{}' is now on your team. Activate it to start using it.",
-                    installed.title
-                ),
-                agent: project(&installed),
+                message,
+                agent: project(&agent),
             };
             ok_typed("install_agent_from_store", apply_format(payload, format))
         }

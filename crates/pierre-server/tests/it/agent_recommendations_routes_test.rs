@@ -638,6 +638,55 @@ async fn a_declared_runner_with_no_activities_is_led_by_the_road_running_agent()
     }
 }
 
+/// carnet#2193: an athlete who connected nothing and answers only the team
+/// step's sport question is led by that sport's agent, not by the first
+/// starter.
+#[tokio::test]
+async fn a_declared_runner_with_no_provider_is_led_by_the_road_running_agent() {
+    let resources = create_test_server_resources().await.unwrap();
+    let (user_id, tenant, auth) = athlete(&resources).await;
+    let (fuelling, _, _) = rule_agents(&resources, user_id, tenant).await;
+    let road = sport_agent(
+        &resources,
+        user_id,
+        tenant,
+        "road-running-agent",
+        5,
+        &["Run"],
+    )
+    .await;
+    let before = proposal(&resources, &auth).await;
+    assert_eq!(
+        before.team.expect("a team is proposed").lead.agent.id,
+        fuelling,
+        "with no sport known the first starter leads"
+    );
+
+    persist_about_you(
+        resources.agent.database.repositories().memory.as_ref(),
+        tenant,
+        &user_id.to_string(),
+        &AboutYouAnswers {
+            primary_sport: Some("Running".to_owned()),
+            ..AboutYouAnswers::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    let after = proposal(&resources, &auth).await;
+    assert!(
+        !after.profile.has_profile,
+        "bug: a declared sport read as synced training"
+    );
+    let lead = after.team.expect("a team is proposed").lead;
+    assert_eq!(
+        lead.agent.id, road,
+        "bug: a declared runner with no provider was led by {}",
+        lead.agent.title
+    );
+}
+
 /// Every agent in the contremaitre catalogue, by handle: the `en.md`
 /// frontmatter of each `prompts/agents/<category>/<slug>/`.
 fn catalogue_agents() -> HashMap<String, AgentFrontmatter> {

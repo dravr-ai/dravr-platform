@@ -327,7 +327,7 @@ export const QUERY_KEYS = {
     list: (category?: string, favoritesOnly?: boolean, personalize?: boolean) =>
       ['coaches', 'user-coaches', category, favoritesOnly, personalize] as const,
     assignments: (agentId?: string) => ['coaches', 'coach-assignments', agentId] as const,
-    /** The team onboarding proposes: a one-time snapshot of the athlete's data, never invalidated. */
+    /** The team onboarding proposes: a snapshot of the athlete's data, kept until they answer about themselves again. */
     proposal: () => ['coaches', 'proposal'] as const,
   },
 

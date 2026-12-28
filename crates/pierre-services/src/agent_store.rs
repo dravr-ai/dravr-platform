@@ -309,20 +309,26 @@ pub async fn install_store_agent(
         }
     }
 
-    Ok(StoreAgent {
-        id: installed.id,
-        title: installed.title,
-        description: installed.description,
-        category: installed.category,
-        tags: installed.tags,
-        sample_prompts: installed.sample_prompts,
-        token_count: installed.token_count,
+    Ok(unlisted_store_agent(installed))
+}
+
+/// Describe an agent on the caller's team that carries no listing of its own.
+#[must_use]
+pub fn unlisted_store_agent(agent: Agent) -> StoreAgent {
+    StoreAgent {
+        id: agent.id,
+        title: agent.title,
+        description: agent.description,
+        category: agent.category,
+        tags: agent.tags,
+        sample_prompts: agent.sample_prompts,
+        token_count: agent.token_count,
         install_count: 0,
         icon_url: None,
         published_at: None,
-        handle: installed.handle,
+        handle: agent.handle,
         author_id: None,
-    })
+    }
 }
 
 /// Whether [`join_team`] can put `agent_id` on the caller's team: they hold
@@ -356,6 +362,52 @@ pub async fn require_joinable(
         return Ok(());
     }
     Err(AppError::not_found(format!("Published agent {agent_id}")))
+}
+
+/// The agent the caller already holds for the Store agent `agent_id`.
+///
+/// Their own copy of it, else the agent itself when they are a member of it:
+/// the copy wins when they hold both, since it is the one they edited.
+///
+/// Held means what it means to an install, which refuses the same agents as
+/// "already installed". One written for coaches reads as not held to a caller
+/// who may not see it, as on every list.
+///
+/// # Errors
+///
+/// Returns the repository error when a read fails.
+pub async fn held_agent(
+    repos: &AgentRepos,
+    agent_id: &str,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    coach_tools: CoachTools,
+) -> AppResult<Option<Agent>> {
+    let Ok(id) = Uuid::parse_str(agent_id) else {
+        return Ok(None);
+    };
+    if !repos
+        .store_listings
+        .holds_install(agent_id, user_id, tenant_id)
+        .await?
+    {
+        return Ok(None);
+    }
+    let mut installed = repos
+        .store_listings
+        .get_installed_agents(user_id, tenant_id)
+        .await?;
+    let position = installed
+        .iter()
+        .position(|agent| agent.forked_from == Some(id))
+        .or_else(|| installed.iter().position(|agent| agent.id == id));
+    let held = match position {
+        Some(at) => Some(installed.swap_remove(at)),
+        // An agent of their own tenant is on the team without being a Store
+        // install, which that list leaves out.
+        None => repos.agents.get_by_id(agent_id, user_id, tenant_id).await?,
+    };
+    Ok(held.filter(|agent| coach_tools == CoachTools::Include || !agent.is_coach_facing()))
 }
 
 /// Put a Store agent on the caller's team, idempotently.

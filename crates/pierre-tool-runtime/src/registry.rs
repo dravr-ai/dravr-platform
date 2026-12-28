@@ -524,9 +524,16 @@ impl ToolRegistry {
             "conversation",
         ];
 
+        // Single tools a chat turn calls from a category it is otherwise kept
+        // out of. `activate_agent` answers "let me talk to the running agent"
+        // (carnet#2194); it stays in `coaches`, whose create, delete and hide
+        // are not chat's, so the coach's seat keeps withholding it.
+        const CHAT_CALLABLE_TOOLS: &[&str] = &["activate_agent"];
+
         let allowed_names: HashSet<&str> = CHAT_CALLABLE_CATEGORIES
             .iter()
             .flat_map(|cat| self.tools_in_category(cat))
+            .chain(CHAT_CALLABLE_TOOLS.iter().copied())
             .collect();
 
         let schemas: Vec<ToolSchema> = self

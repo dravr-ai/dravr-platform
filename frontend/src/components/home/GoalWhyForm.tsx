@@ -6,7 +6,8 @@
 
 import { useState } from 'react';
 import { useTranslation } from '@pierre/i18n';
-import { ONBOARDING_SPORTS as SPORTS, SPORT_LABEL_KEY } from '@pierre/shared-constants';
+import { isOnboardingSport } from '@pierre/shared-constants';
+import { SportChips } from '../onboarding/SportChips';
 import { Button, Input, Textarea } from '../ui';
 
 /** What the sheet hands its host to store: only the fields the athlete filled. */
@@ -59,34 +60,21 @@ export function GoalWhyForm({ onSave }: { onSave: (answers: GoalWhyAnswers) => P
 
       <div className="mt-6 space-y-6">
         <div>
-          <span className="block text-sm font-medium text-on-surface">{t('onboarding.primarySportLabel')}</span>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {SPORTS.map((option) => {
-              const selected = sport === option;
-              return (
-                <button
-                  key={option}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => setSport(selected ? '' : option)}
-                  className={`touch-target rounded-full border px-4 py-1.5 text-sm transition-colors focus-ring ${
-                    selected
-                      ? 'border-primary bg-primary text-on-primary'
-                      : 'border-outline-variant bg-surface-container-low text-on-surface hover:border-primary'
-                  }`}
-                >
-                  {t(SPORT_LABEL_KEY[option])}
-                </button>
-              );
-            })}
-          </div>
+          <span id="about-sport-label" className="block text-sm font-medium text-on-surface">
+            {t('onboarding.primarySportLabel')}
+          </span>
+          <SportChips
+            value={sport}
+            onPick={(option) => setSport(sport === option ? '' : option)}
+            labelledBy="about-sport-label"
+          />
           <div className="mt-3">
             <Input
               id="about-sport-other"
               type="text"
               label={t('onboarding.otherSportLabel')}
               placeholder={t('onboarding.otherSportPlaceholder')}
-              value={SPORTS.includes(sport as (typeof SPORTS)[number]) ? '' : sport}
+              value={isOnboardingSport(sport) ? '' : sport}
               onChange={(e) => setSport(e.target.value)}
             />
           </div>

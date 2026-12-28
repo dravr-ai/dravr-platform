@@ -940,13 +940,14 @@ export function useChatThread({
         // the same rail a reload draws.
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.chat.verdicts(selectedConversation) });
 
-        // A slash command is the one turn that can rewrite what the header and
-        // the info panel draw — `/agent add` binds an agent, `/agent remove`
-        // detaches one, `/discover install` puts a new agent on the athlete's
-        // list. Both read the agent set, so a command turn refreshes it; an
-        // LLM turn never changes it and is left alone.
-        if (turn.assistant.finish_reason === COMMAND_FINISH_REASON) {
+        // A command (`/agent add`, `/agent remove`, `/discover install`) or a
+        // turn whose tools wrote (an agent installed or switched to in words)
+        // can rewrite what the header, the info panel and Home's Your team
+        // draw: the athlete's agents, and the one their personal thread runs.
+        // A turn that only read changes neither and is left alone.
+        if (turn.assistant.finish_reason === COMMAND_FINISH_REASON || assistantMessage.turn_attempted_write) {
           queryClient.invalidateQueries({ queryKey: QUERY_KEYS.coaches.list() });
+          queryClient.invalidateQueries({ queryKey: QUERY_KEYS.chat.personal() });
         }
 
         // `/reset` archives this thread and continues on a fresh one;

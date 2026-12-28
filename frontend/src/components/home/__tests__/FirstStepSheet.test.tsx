@@ -8,6 +8,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QUERY_KEYS } from '@pierre/shared-constants';
 import { FirstStepSheet, type FirstStepRequest } from '../FirstStepSheet';
 
 const api = vi.hoisted(() => ({
@@ -37,7 +38,7 @@ function renderSheet(request: FirstStepRequest) {
       <FirstStepSheet request={request} side="right" onClose={onClose} />
     </QueryClientProvider>,
   );
-  return { onClose };
+  return { onClose, client };
 }
 
 describe('FirstStepSheet', () => {
@@ -102,6 +103,19 @@ describe('FirstStepSheet', () => {
       north_star: undefined,
     });
     expect(api.setOnboardingStep).toHaveBeenCalledExactlyOnceWith('about_you', 'complete');
+  });
+
+  // carnet#2193: the sport said here picks the lead, so a team proposed before
+  // it is not the one Pick your team shows next.
+  it('a new sport drops the team proposed before it', async () => {
+    const { onClose, client } = renderSheet({ step: 'goal_why' });
+    client.setQueryData(QUERY_KEYS.coaches.proposal(), { agents: [] });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Running' }));
+    await userEvent.click(screen.getByTestId('goal-why-save'));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(client.getQueryData(QUERY_KEYS.coaches.proposal())).toBeUndefined();
   });
 
   it('the cadence is stored, then the check_in step ticks the row', async () => {

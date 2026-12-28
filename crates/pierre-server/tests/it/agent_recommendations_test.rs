@@ -480,22 +480,12 @@ fn from_activities_records_the_longest_session_in_minutes() {
 #[test]
 fn a_declared_sport_makes_its_agents_eligible_on_a_cold_start() {
     let cfg = AgentRecommendationConfig::default();
-    let garmin = providers(&["garmin"]);
-    let road = score_declared_sport(
-        &prereqs(&["strava"], 5, &["Run"]),
-        &[SportType::Run],
-        &garmin,
-    );
+    let road = score_declared_sport(&prereqs(&["strava"], 5, &["Run"]), &[SportType::Run]);
     let endurance = score_declared_sport(
         &prereqs(&["strava"], 14, &["Run", "Ride"]),
         &[SportType::Run],
-        &garmin,
     );
-    let cycling = score_declared_sport(
-        &prereqs(&["strava"], 14, &["Ride"]),
-        &[SportType::Run],
-        &garmin,
-    );
+    let cycling = score_declared_sport(&prereqs(&["strava"], 14, &["Ride"]), &[SportType::Run]);
     assert!(
         road.eligible && endurance.eligible,
         "bug: a declared runner's running agents stayed ineligible"
@@ -512,27 +502,13 @@ fn a_declared_sport_makes_its_agents_eligible_on_a_cold_start() {
 }
 
 #[test]
-fn a_declared_sport_never_lifts_the_provider_gate_or_a_generic_agent() {
-    let none = providers(&[]);
-    let gated = score_declared_sport(&prereqs(&["strava"], 5, &["Run"]), &[SportType::Run], &none);
-    assert!(
-        !gated.eligible,
-        "no provider: the running agent stays locked"
-    );
-    let generic = score_declared_sport(
-        &prereqs(&[], 0, &[]),
-        &[SportType::Run],
-        &providers(&["garmin"]),
-    );
+fn a_declared_sport_never_lifts_a_generic_agent() {
+    let generic = score_declared_sport(&prereqs(&[], 0, &[]), &[SportType::Run]);
     assert!(
         !generic.eligible,
         "a sport-agnostic agent is scored by score_agent alone"
     );
-    let undeclared = score_declared_sport(
-        &prereqs(&["strava"], 5, &["Run"]),
-        &[],
-        &providers(&["garmin"]),
-    );
+    let undeclared = score_declared_sport(&prereqs(&["strava"], 5, &["Run"]), &[]);
     assert!(
         !undeclared.eligible,
         "bug: no declared sport still made a sport agent eligible"

@@ -1,11 +1,11 @@
 [
   {
     "name": "activate_agent",
-    "description": "Activate an agent for personalized training guidance",
+    "description": "Make an agent the one that answers, from the next message of a private conversation. Call it only once the athlete has asked to talk to that agent. For an agent the store does not list, such as one they made, tell them to type /agent and pick it.",
     "inputSchema": {
       "properties": {
         "agent_id": {
-          "description": "ID of the agent to activate",
+          "description": "ID of the agent, as `install_agent_from_store` returned it",
           "type": "string"
         }
       },
@@ -38,8 +38,11 @@
           "type": "boolean"
         },
         "system_prompt": {
-          "description": "The instructions it runs on.",
-          "type": "string"
+          "description": "The instructions it runs on; absent on a chat turn, whose model would\nread them as its own.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "title": {
           "description": "Display name.",
@@ -56,7 +59,6 @@
         "id",
         "title",
         "description",
-        "system_prompt",
         "category",
         "is_active",
         "token_count"
@@ -89,7 +91,7 @@
         }
       ],
       "ai.dravr.vault/tool": {
-        "def_hash": "sha256:ea10379a3c12e9742b4ab79a06d533cf08bae0b838d73cb9a1748e17fd4536b2"
+        "def_hash": "sha256:27ee4fb2a657f293a2e4b47ec6879771ede58fade8e8f1e41bd3660acbec2926"
       }
     }
   },
@@ -4822,7 +4824,7 @@
   },
   {
     "name": "install_agent_from_store",
-    "description": "Install a published Agent Store agent into the athlete's team; it joins as itself, never as a copy. Call it only once the athlete has asked for that specific agent. After installing, `activate_agent` makes it the agent that answers.",
+    "description": "Install a published Agent Store agent into the athlete's team; it joins as itself, never as a copy. Call it only once the athlete has asked for that specific agent. An agent already on the team is returned as it is. To have it answer, pass the returned id to `activate_agent`.",
     "inputSchema": {
       "properties": {
         "agent_id": {
@@ -4849,7 +4851,7 @@
               "description": "The installed agent, in the same shape browse and search send: the\ncatalogue agent itself (its own id and handle) for a system agent, or\nthe athlete's copy of another tenant's published agent."
             },
             "installed": {
-              "description": "Always true: the tool errors rather than reporting a failed install.",
+              "description": "Always true: the agent is on the team, whether it just joined or was\nthere already. The tool errors rather than reporting a failed install.",
               "type": "boolean"
             },
             "message": {
@@ -5009,7 +5011,7 @@
         }
       ],
       "ai.dravr.vault/tool": {
-        "def_hash": "sha256:e61f28d31f9bc51b8ca85c6deb04dfcef7f54714a7ecbc7f0530bff78c855499"
+        "def_hash": "sha256:19177bc4bacfbd870508c62d23b906aedf67594786ba9902b758226bb33c5d7f"
       }
     }
   },

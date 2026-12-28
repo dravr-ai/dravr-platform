@@ -13,7 +13,8 @@ import { Button } from './ui';
 import { useMyCoach } from '../hooks/useMyCoach';
 import OnboardingShell from './OnboardingShell';
 import { homeConversationRoute } from './home/homeRoute';
-import { TeamPicker, type TeamChoice } from './onboarding/TeamPicker';
+import type { TeamChoice } from './onboarding/TeamPicker';
+import { TeamProposalPicker } from './onboarding/TeamProposalPicker';
 import { useTeamProposal } from './onboarding/useTeamProposal';
 
 /**
@@ -124,9 +125,12 @@ export default function OnboardingCoachProposal({
       }
     >
       <div className="mx-auto max-w-[560px]">
-        <p className="mt-2 text-center font-serif text-lg italic text-on-surface-variant">
-          {t(withoutProvider ? 'onboarding.team.sublineNoProvider' : 'onboarding.team.sublineTraining')}
-        </p>
+        {/* A connected provider with nothing synced yet gets no line: the picks came from no training. */}
+        {withoutProvider || data.profile.has_profile ? (
+          <p className="mt-2 text-center font-serif text-lg italic text-on-surface-variant">
+            {t(data.profile.has_profile ? 'onboarding.team.sublineTraining' : 'onboarding.team.sublineNoProvider')}
+          </p>
+        ) : null}
         {coach !== null && (
           <p
             className="mt-3 text-center text-sm font-medium text-on-surface"
@@ -136,7 +140,7 @@ export default function OnboardingCoachProposal({
           </p>
         )}
         <div className="mt-7">
-          <TeamPicker proposal={data} withoutProvider={withoutProvider} onSubmit={handleSubmit} />
+          <TeamProposalPicker proposal={data} withoutProvider={withoutProvider} onSubmit={handleSubmit} />
         </div>
       </div>
     </OnboardingShell>

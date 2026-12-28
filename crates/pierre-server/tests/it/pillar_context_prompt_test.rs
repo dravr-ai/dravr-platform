@@ -49,6 +49,28 @@ fn north_star_and_covered_pillars_surface() {
     );
 }
 
+/// carnet#2193: the sport the athlete said they train is what the re-rank
+/// matches a cold start on, one line however they typed it.
+#[test]
+fn the_declared_sport_surfaces_until_it_is_stale() {
+    let declared = |stale: bool| {
+        let mut d = Dossier::empty(Uuid::nil(), Uuid::nil());
+        let sport = DossierFact {
+            kind: "preference".to_owned(),
+            predicate_code: "primarily_train".to_owned(),
+            ..fact("Trail\nrunning", stale)
+        };
+        d.pillars.insert(Pillar::TrainingAndMovement, vec![sport]);
+        pillar_context_prompt(&d)
+    };
+    let ctx = declared(false).expect("a declared sport renders a context line");
+    assert!(
+        ctx.contains("Says they mainly train: Trail running"),
+        "the declared sport must reach the prompt on one line: {ctx}"
+    );
+    assert_eq!(declared(true), None, "a stale sport is not declared");
+}
+
 #[test]
 fn stale_only_context_is_ignored() {
     let mut d = Dossier::empty(Uuid::nil(), Uuid::nil());

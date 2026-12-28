@@ -1913,7 +1913,7 @@ fn the_narrow_agent_projections_accept_their_payloads() {
                 id: "6bd0b0f4-0000-4000-8000-000000000006".to_owned(),
                 title: "Base Phase".to_owned(),
                 description: None,
-                system_prompt: "You coach aerobic base building.".to_owned(),
+                system_prompt: Some("You coach aerobic base building.".to_owned()),
                 category: "training".to_owned(),
                 is_active: true,
                 token_count: 640,

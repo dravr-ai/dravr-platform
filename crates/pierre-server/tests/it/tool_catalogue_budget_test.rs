@@ -148,7 +148,13 @@ use crate::common;
 /// texts were cut by 42 bytes to 101,078 rather than raise the budget again,
 /// then `activity_ids` by 8 more to 101,070: "once confirmed" fits an athlete
 /// importing their own recordings as well as a coach.
-const CATALOGUE_BUDGET_BYTES: usize = 101_100;
+///
+/// 2026-12-28: 101,100 → 101,610 for `activate_agent` (carnet#2194), how an
+/// athlete asks in words for another agent to answer: one argument and a
+/// three-sentence description, cut by 75 bytes first, 465 bytes on the wire
+/// with its comma. `install_agent_from_store` names it as the next step, 44
+/// more.
+const CATALOGUE_BUDGET_BYTES: usize = 101_610;
 
 /// Bytes the loaded core may take when the rest is deferred: what the model
 /// holds in context on a provider with tool search before it loads anything.

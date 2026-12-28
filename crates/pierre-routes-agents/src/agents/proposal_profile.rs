@@ -11,7 +11,7 @@ use pierre_core::models::{Dossier, Pillar, SportProfile};
 use pierre_core::untrusted::{cap, flatten_line};
 use pierre_services::activity_sports::{sport_label, MessagingStringsRegistry};
 use pierre_services::agents::sport_code;
-use pierre_services::team_rules::first_goal;
+use pierre_services::team_rules::{declared_sport_words, first_goal};
 
 use super::types::{SportProfileSummary, SportShare};
 
@@ -29,15 +29,23 @@ fn sanitize_for_prompt(s: &str) -> String {
 
 /// Build a short agent-matching context line from the user's onboarding facts.
 ///
-/// Carries their North Star (sanitized, the most match-relevant signal) plus
-/// which pillars they have shared context on (labels only). `None` when the
-/// user has no non-stale pillar context yet — the proposal then matches on
-/// sport-mix. It steers the lead's re-rank only: the members beside the lead
-/// come from the rule table (`pierre_services::team_rules`), and a present
-/// context is what lets a cold start be re-ranked at all.
+/// Carries the sport they said they mainly train and their North Star (both
+/// sanitized, the most match-relevant signals) plus which pillars they have
+/// shared context on (labels only). `None` when the user has no non-stale
+/// pillar context yet — the proposal then matches on sport-mix. It steers the
+/// lead's re-rank only: the members beside the lead come from the rule table
+/// (`pierre_services::team_rules`), and a present context is what lets a cold
+/// start be re-ranked at all.
 #[must_use]
 pub fn pillar_context_prompt(dossier: &Dossier) -> Option<String> {
     let mut parts = Vec::new();
+
+    if let Some(sport) = declared_sport_words(dossier)
+        .map(sanitize_for_prompt)
+        .filter(|s| !s.is_empty())
+    {
+        parts.push(format!("Says they mainly train: {sport}"));
+    }
 
     let north_star: Vec<String> = dossier
         .north_star

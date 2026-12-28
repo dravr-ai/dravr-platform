@@ -21,7 +21,9 @@ use pierre_contremaitre::messaging_strings::{
     KEY_AGENT_REMOVE_GROUP_THREAD, KEY_AGENT_REMOVE_NOTHING, KEY_AGENT_USER_UPDATED,
 };
 use pierre_groups::group_agent::require_athlete_facing;
-use pierre_services::agent_selection::{record_agent_selection, AgentSelectionSource};
+use pierre_services::agent_selection::{
+    bind_own_conversation, record_agent_selection, AgentSelectionSource,
+};
 use pierre_services::agents::{retain_visible_agents, user_sees_coach_tools};
 use tracing::warn;
 
@@ -319,15 +321,9 @@ pub(crate) async fn bind_agent(
 }
 
 /// Point the conversation the command was typed in at `agent_id`, or at none:
-/// a room's, which then runs its group's agent.
-///
-/// The selection pointer alone reaches only conversations opened *after* it:
-/// a web thread bound at creation kept its old agent for as long as it lived,
-/// and a messaging thread waited for the next inbound turn to notice. Writing
-/// the row here is what makes adding an agent mean it answers the next
-/// message in this very thread, on every surface. The row is written only
-/// when it is the caller's own; a dispatch site with no conversation (a Slack
-/// button, the catalogue read) has nothing to bind.
+/// a room's, which then runs its group's agent ([`bind_own_conversation`]).
+/// A dispatch site with no conversation (a Slack button, the catalogue read)
+/// has nothing to bind.
 async fn bind_conversation_agent(
     ctx: &PlatformCommandContext,
     agent_id: Option<&str>,
@@ -335,23 +331,14 @@ async fn bind_conversation_agent(
     let Some(conversation_id) = ctx.conversation_id.as_deref() else {
         return Ok(());
     };
-    let chat = &ctx.ctx.repos().chat;
-    let Some(conversation) = chat
-        .get_conversation(
-            conversation_id,
-            &ctx.user_id.to_string(),
-            ctx.conversation_tenant_id,
-        )
-        .await?
-    else {
-        return Ok(());
-    };
-    if conversation.agent_id.as_deref() == agent_id {
-        return Ok(());
-    }
-    chat.set_conversation_agent_id(conversation_id, agent_id, ctx.conversation_tenant_id)
-        .await?;
-    Ok(())
+    bind_own_conversation(
+        ctx.ctx.repos().chat.as_ref(),
+        conversation_id,
+        ctx.conversation_tenant_id,
+        ctx.user_id,
+        agent_id,
+    )
+    .await
 }
 
 /// Handler for `/agent remove` — detach this conversation's agent.

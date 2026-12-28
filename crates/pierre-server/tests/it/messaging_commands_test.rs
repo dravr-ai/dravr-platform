@@ -3053,6 +3053,8 @@ mod command_tests {
             ),
             ("/coach invite", "coach-invite", vec![]),
             ("/coaches", "agent-list", vec![]),
+            ("/agents", "agent-list", vec![]),
+            ("/agents add @tempo", "agent-add", vec!["@tempo"]),
             ("/coach", "agent-list", vec![]),
             ("/coach list", "agent-list", vec![]),
         ] {

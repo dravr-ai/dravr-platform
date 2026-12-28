@@ -85,7 +85,7 @@ impl SportProfile {
                 continue;
             };
             let head = sport_family_head(&sport).unwrap_or(sport);
-            *family_totals.entry(sport_label(&head)).or_insert(0) += count;
+            *family_totals.entry(sport_wire_label(&head)).or_insert(0) += count;
         }
 
         let winner = family_totals
@@ -231,7 +231,8 @@ impl SportProfile {
 /// Falls back to the `Debug` rendering for a variant serde cannot express as a
 /// bare string, which keeps the label total rather than optional — callers use
 /// it as a map key and a tie-break, neither of which tolerates a gap.
-fn sport_label(sport: &SportType) -> String {
+#[must_use]
+pub fn sport_wire_label(sport: &SportType) -> String {
     serde_json::to_value(sport)
         .ok()
         .and_then(|v| v.as_str().map(ToOwned::to_owned))
@@ -241,8 +242,5 @@ fn sport_label(sport: &SportType) -> String {
 /// Canonical `snake_case` label for an activity's sport type, matching the
 /// serde representation of [`SportType`].
 fn canonical_sport_label(activity: &Activity) -> String {
-    serde_json::to_value(activity.sport_type())
-        .ok()
-        .and_then(|v| v.as_str().map(ToOwned::to_owned))
-        .unwrap_or_else(|| format!("{:?}", activity.sport_type()))
+    sport_wire_label(activity.sport_type())
 }

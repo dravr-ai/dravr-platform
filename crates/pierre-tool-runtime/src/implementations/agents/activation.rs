@@ -22,7 +22,7 @@ use crate::conversions::{
     answers_with, apply_format, format_property, object_schema, ok_typed, tool_definition,
     tool_result_to_response, Formatted,
 };
-use crate::implementations::agents_audience::activate_visible_agent;
+use crate::implementations::agents_audience::{activate_visible_agent, switch_refusal};
 use crate::implementations::agents_output::{
     activate_agent_payload, active_agent_payload, ActivateAgentResult, DeactivateAgentResult,
     GetActiveAgentResult,
@@ -52,7 +52,9 @@ impl McpTool<dyn ToolRuntime> for ActivateAgentTool {
             "agent_id".to_owned(),
             PropertySchema {
                 property_type: "string".to_owned(),
-                description: Some("ID of the agent to activate".to_owned()),
+                description: Some(
+                    "ID of the agent, as `install_agent_from_store` returned it".to_owned(),
+                ),
                 ..Default::default()
             },
         );
@@ -60,7 +62,9 @@ impl McpTool<dyn ToolRuntime> for ActivateAgentTool {
 
         answers_with::<ActivateAgentResult>(tool_definition(
             "activate_agent",
-            "Activate an agent for personalized training guidance",
+            "Make an agent the one that answers, from the next message of a private conversation. \
+             Call it only once the athlete has asked to talk to that agent. For an agent the \
+             store does not list, such as one they made, tell them to type /agent and pick it.",
             schema,
             annotations("Activate agent", Effect::IdempotentWrite, Reach::Internal),
         ))
@@ -85,6 +89,9 @@ impl McpTool<dyn ToolRuntime> for ActivateAgentTool {
                 .and_then(Value::as_str)
                 .ok_or_else(|| AppError::invalid_input("Missing required parameter: agent_id"))?;
 
+            if let Some(refusal) = switch_refusal(&ctx) {
+                return Ok(ToolResult::error(json!({ "error": refusal })));
+            }
             let agent = activate_visible_agent(&ctx, agent_id, tenant_id).await?;
 
             agent.map_or_else(
@@ -93,7 +100,10 @@ impl McpTool<dyn ToolRuntime> for ActivateAgentTool {
                         "error": format!("Agent not found: {agent_id}"),
                     })))
                 },
-                |c| ok_typed("activate_agent", activate_agent_payload(&c)),
+                |c| {
+                    let on_chat_turn = ctx.conversation_id.is_some();
+                    ok_typed("activate_agent", activate_agent_payload(&c, on_chat_turn))
+                },
             )
         }
         .await;

@@ -24,7 +24,7 @@ use pierre_core::models::agents::{
     AgentCategory, AgentHandle, AgentListItem, AgentPrerequisites, ListAgentsFilter,
     UpdateAgentRequest,
 };
-use pierre_core::models::{ConversationTurnId, SportProfile, TenantId};
+use pierre_core::models::{sport_wire_label, ConversationTurnId, SportProfile, TenantId};
 use pierre_llm::call_record::{complete_recorded, LlmCallRecorder};
 use pierre_llm::{ChatMessage, ChatRequest};
 use pierre_middleware::AuthenticatedUser;
@@ -33,7 +33,7 @@ use pierre_providers::backend_resolver;
 use pierre_providers::precedence::{rank, wellness_source, Kind};
 use pierre_providers::registry::ProviderRegistry;
 use pierre_runtime_context::{AgentsCtx, MiddlewareCtx};
-use pierre_services::activity_sports::MessagingStringsRegistry;
+use pierre_services::activity_sports::{sport_label, MessagingStringsRegistry};
 use pierre_services::agent_generation::resolve_chat_provider;
 use pierre_services::agent_selection::{record_agent_selection, AgentSelectionSource};
 use pierre_services::agents as agents_service;
@@ -320,10 +320,10 @@ pub(super) async fn handle_proposal<C: AgentsCtx + MiddlewareCtx + ToolRuntime>(
 /// (published, bindable and provider-satisfiable catalogue agents only, never
 /// the lead). Members are never re-rank candidates, so the model cannot make
 /// one the lead; it writes their reasons in the same call. A cold start (no
-/// usable profile) leads with the agent for the sport the athlete declared
-/// when its provider prerequisite is met, otherwise with Fuelling, then
-/// Recovery, then Mobility, and never with RED-S; it is re-ranked when the
-/// athlete's about-you or pillar answers give the model something to read.
+/// usable profile) leads with the agent for the sport the athlete declared,
+/// provider connected or not, otherwise with Fuelling, then Recovery, then
+/// Mobility, and never with RED-S; it is re-ranked when the athlete's
+/// about-you or pillar answers give the model something to read.
 /// No proposal leads with a coach tool: the lead answers the person's own
 /// training.
 ///
@@ -422,6 +422,15 @@ pub async fn build_agent_proposal<C: AgentsCtx + MiddlewareCtx + ToolRuntime>(
     } else {
         Vec::new()
     };
+    // The one sport they declared is what a sport agent's own reason names
+    // when the model writes none. A triathlete's three name nothing.
+    if let [sport] = declared_sports.as_slice() {
+        profile_view.primary_sport = Some(sport_label(
+            ToolRuntime::messaging_strings_registry(ctx.as_ref()),
+            &sport_wire_label(sport),
+            locale,
+        ));
+    }
     let eligible: Vec<(AgentListItem, f32)> = items
         .into_iter()
         .filter_map(|item| {
@@ -437,11 +446,7 @@ pub async fn build_agent_proposal<C: AgentsCtx + MiddlewareCtx + ToolRuntime>(
             let recommendation = if profiled.eligible {
                 profiled
             } else {
-                agents_service::score_declared_sport(
-                    &item.agent.prerequisites,
-                    &declared_sports,
-                    &user_providers,
-                )
+                agents_service::score_declared_sport(&item.agent.prerequisites, &declared_sports)
             };
             recommendation
                 .eligible

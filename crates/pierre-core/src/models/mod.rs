@@ -133,7 +133,7 @@ pub use dravr_cageux::models::planned_workout::{PlannedWorkout, PlannedWorkoutBu
 pub use dravr_cageux::training_load::FormBand;
 
 mod sport_profile;
-pub use sport_profile::SportProfile;
+pub use sport_profile::{sport_wire_label, SportProfile};
 
 // Sleep domain
 pub use sleep::{SleepSession, SleepStage, SleepStageType};

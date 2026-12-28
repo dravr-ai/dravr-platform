@@ -276,6 +276,7 @@ pub const TOOL_STEPS: &[(&str, TurnStep)] = &[
     ("browse_agent_store", TurnStep::BrowseAgents),
     ("search_agent_store", TurnStep::BrowseAgents),
     ("install_agent_from_store", TurnStep::AddAgent),
+    ("activate_agent", TurnStep::AddAgent),
 ];
 
 /// The step a tool call is, from the name or title the call reports.
@@ -283,8 +284,9 @@ pub const TOOL_STEPS: &[(&str, TurnStep)] = &[
 /// The API and CLI loops report the tool's bare name. A runner may qualify it
 /// (`pierre__get_training_plan`, `mcp/get_recipe_constraints`), so when no
 /// name matches exactly, the longest known name inside the title wins — the
-/// most specific tool, never a shorter one it contains. A title naming no
-/// known tool is [`TurnStep::LookingUp`].
+/// most specific tool, never a shorter one it contains. A name counts only
+/// where a word starts: `deactivate_agent` is not `activate_agent`. A title
+/// naming no known tool is [`TurnStep::LookingUp`].
 #[must_use]
 pub fn for_tool(title: &str) -> TurnStep {
     if let Some((_, step)) = TOOL_STEPS.iter().find(|(name, _)| *name == title) {
@@ -293,9 +295,16 @@ pub fn for_tool(title: &str) -> TurnStep {
     let lowered = title.to_lowercase();
     TOOL_STEPS
         .iter()
-        .filter(|(name, _)| lowered.contains(name))
+        .filter(|(name, _)| names_tool(&lowered, name))
         .max_by_key(|(name, _)| name.len())
         .map_or(TurnStep::LookingUp, |(_, step)| *step)
+}
+
+/// Whether `title` holds `tool` at its start or after a separator.
+fn names_tool(title: &str, tool: &str) -> bool {
+    title
+        .match_indices(tool)
+        .any(|(at, _)| !title[..at].ends_with(|before: char| before.is_alphanumeric()))
 }
 
 #[cfg(test)]
@@ -335,6 +344,7 @@ mod tests {
             ("mcp/get_recipe_constraints", TurnStep::Recipes),
             ("pierre__install_agent_from_store", TurnStep::AddAgent),
             ("mcp/browse_agent_store", TurnStep::BrowseAgents),
+            ("pierre__activate_agent", TurnStep::AddAgent),
             (
                 "pierre__get_group_member_activities",
                 TurnStep::ReadMemberActivities,
@@ -347,6 +357,8 @@ mod tests {
     fn a_name_no_tool_answers_to_is_the_generic_step() {
         assert_steps(&[
             ("frobnicate_widgets", TurnStep::LookingUp),
+            ("deactivate_agent", TurnStep::LookingUp),
+            ("pierre__deactivate_agent", TurnStep::LookingUp),
             ("", TurnStep::LookingUp),
         ]);
     }

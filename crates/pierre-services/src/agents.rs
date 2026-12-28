@@ -201,26 +201,26 @@ pub fn score_agent<S: BuildHasher>(
 /// because there is nothing to see what the athlete does. The athlete's own
 /// answer is something: a runner with a connected watch and no synced run yet
 /// was led by the Mobility agent while the road-running agent waited
-/// (carnet#1151). So a sport-specific agent is eligible here when its
-/// provider prerequisite is met and one of its activity types matches a
-/// declared sport, scored like [`SportProfile::activity_type_overlap`]: the
-/// share of its activity types the athlete declared, so an agent for exactly
-/// that sport ranks above one that spreads across three. A sport-agnostic
-/// agent, or one whose provider is missing, is never eligible through this.
+/// (carnet#1151). So a sport-specific agent is eligible here when one of its
+/// activity types matches a declared sport, scored like
+/// [`SportProfile::activity_type_overlap`]: the share of its activity types
+/// the athlete declared, so an agent for exactly that sport ranks above one
+/// that spreads across three.
+///
+/// No provider is asked for: a runner who connected nothing is still a
+/// runner, and the running agent answers them better than whichever starter
+/// comes first (carnet#2193). A sport-agnostic agent is never eligible
+/// through this.
 #[must_use]
-pub fn score_declared_sport<S: BuildHasher>(
+pub fn score_declared_sport(
     prerequisites: &AgentPrerequisites,
     declared: &[SportType],
-    user_providers: &HashSet<String, S>,
 ) -> AgentRecommendation {
     let ineligible = AgentRecommendation {
         eligible: false,
         match_score: 0.0,
     };
-    if prerequisites.activity_types.is_empty()
-        || declared.is_empty()
-        || !meets_prerequisites(prerequisites, !user_providers.is_empty())
-    {
+    if prerequisites.activity_types.is_empty() || declared.is_empty() {
         return ineligible;
     }
     let matches = prerequisites
