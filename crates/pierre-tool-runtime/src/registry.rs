@@ -446,7 +446,8 @@ impl ToolRegistry {
     /// connection toggles are included so the LLM can offer to reconnect a
     /// dropped provider rather than refusing the turn, and the Agent Store
     /// browse / search / install tools so "what coaches are there?" has an
-    /// answer on every surface instead of only in the web UI.
+    /// answer on every surface instead of only in the web UI, with
+    /// `activate_agent` so the agent asked for can take the conversation.
     ///
     /// Excluded categories are UI surfaces or admin workflows that should
     /// not fire on natural-language inputs: agent create/delete/assign, store

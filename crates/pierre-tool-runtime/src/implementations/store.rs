@@ -394,8 +394,7 @@ impl McpTool<dyn ToolRuntime> for InstallAgentFromStoreTool {
             "install_agent_from_store",
             "Install a published Agent Store agent into the athlete's team; it joins as itself, \
              never as a copy. Call it only once the athlete has asked for that specific agent. \
-             An agent already on the team is returned as it is. To have it answer, pass the \
-             returned id to `activate_agent`.",
+             An agent already on the team is returned as it is.",
             schema,
             annotations(
                 "Install agent from store",

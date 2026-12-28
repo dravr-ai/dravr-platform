@@ -45,6 +45,7 @@ import {
 import {
   CLAIM_VERDICT_SUMMARY_KEYS,
   CLAIM_VERDICT_SUMMARY_STATUS_ONLY_KEYS,
+  COMMAND_PREFIX,
   countKey,
   EVIDENCE_STRENGTH_LABEL_KEY,
   VERDICT_SPOKEN_SEPARATOR,
@@ -472,23 +473,34 @@ const MessageItem = memo(function MessageItem({
 
       case 'actions':
         // An agent's welcome offers its starters as the empty thread does:
-        // ink links in a row under a caption, no pill (D3, carnet#1528).
+        // ink links in a row under a caption, no pill (D3, carnet#1528). A
+        // command it offers (Change agent, carnet#2200) is not something to
+        // ask, so it takes a row of its own under them.
         if (message.finish_reason === AGENT_WELCOME_FINISH_REASON) {
+          const isCommand = (action: ChatMessageAction) => action.value.startsWith(COMMAND_PREFIX);
+          const rows = [
+            { id: 'welcome-starters', title: block.title, actions: block.actions.filter((action) => !isCommand(action)) },
+            { id: 'welcome-commands', title: null, actions: block.actions.filter(isCommand) },
+          ].filter((row) => row.actions.length > 0);
           return (
-            <div key={key} className="mt-5" data-testid="welcome-starters">
-              {block.title ? <p className="text-xs text-on-surface-variant">{block.title}</p> : null}
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-5">
-                {block.actions.map((action, idx) => (
-                  <button
-                    key={`${action.value}-${idx}`}
-                    type="button"
-                    onClick={() => onActionClick?.(action)}
-                    className="inline-flex items-center rounded text-sm font-medium text-primary transition-colors hover:text-primary-hover focus-ring touch-target"
-                  >
-                    {action.label}
-                  </button>
-                ))}
-              </div>
+            <div key={key} className="mt-5 flex flex-col gap-3">
+              {rows.map((row) => (
+                <div key={row.id} data-testid={row.id}>
+                  {row.title ? <p className="text-xs text-on-surface-variant">{row.title}</p> : null}
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-5">
+                    {row.actions.map((action, idx) => (
+                      <button
+                        key={`${action.value}-${idx}`}
+                        type="button"
+                        onClick={() => onActionClick?.(action)}
+                        className="inline-flex items-center rounded text-sm font-medium text-primary transition-colors hover:text-primary-hover focus-ring touch-target"
+                      >
+                        {action.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
           );
         }

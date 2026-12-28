@@ -38,8 +38,9 @@
 //! The lead's first welcome in the athlete's personal thread — the first-run
 //! Meet your team turn Home opens on — says more (carnet#1099, carnet#1528):
 //! what it read of the athlete's synced history, their goal and why from
-//! About you, and the rest of the team (the `first_welcome` module). It
-//! asks nothing: Getting started is where the goal is asked.
+//! About you, the rest of the team (the `first_welcome` module), and how to
+//! change agent, with a button that sends `/agent` (carnet#2200). It asks
+//! nothing: Getting started is where the goal is asked.
 
 mod first_welcome;
 
@@ -49,8 +50,8 @@ use std::pin::Pin;
 use dravr_tronc::dates::Timestamp;
 use pierre_contremaitre::messaging_strings::{
     format_template, MessagingStringsRegistry, KEY_AGENT_WELCOME_CAN_SEE,
-    KEY_AGENT_WELCOME_DISCOVER_LINE, KEY_AGENT_WELCOME_GREETING,
-    KEY_AGENT_WELCOME_GREETING_NO_ROLE, KEY_AGENT_WELCOME_LIST_AND, KEY_AGENT_WELCOME_REACH_LINE,
+    KEY_AGENT_WELCOME_CHANGE_LABEL, KEY_AGENT_WELCOME_CHANGE_LINE, KEY_AGENT_WELCOME_GREETING,
+    KEY_AGENT_WELCOME_GREETING_NO_ROLE, KEY_AGENT_WELCOME_LIST_AND,
     KEY_AGENT_WELCOME_STARTERS_TITLE, KEY_AGENT_WELCOME_TEAM_MANY, KEY_AGENT_WELCOME_TEAM_ONE,
     KEY_AGENT_WELCOME_TEAM_SOLO,
 };
@@ -121,7 +122,7 @@ pub struct PostedWelcome {
     /// like a command reply.
     pub channel_text: String,
     /// The same welcome as a card, for a messaging channel that draws
-    /// buttons; `None` when it offers no starter.
+    /// buttons; `None` when it offers no button.
     pub card: Option<WelcomeCard>,
 }
 
@@ -130,9 +131,10 @@ pub struct PostedWelcome {
 pub struct WelcomeCard {
     /// The agent's title — never empty, which Slack and Messenger refuse.
     pub title: String,
-    /// The greeting, then the lead-in above the buttons, as inline markdown.
+    /// The greeting, then the lead-in above the starters when there are any,
+    /// as inline markdown.
     pub body: String,
-    /// One postback per starter, slot by slot.
+    /// One postback per starter, slot by slot, then Change agent.
     pub actions: Vec<TurnAction>,
 }
 
@@ -155,10 +157,10 @@ pub struct WelcomeTemplates {
     pub list_and: String,
     /// The lead's first welcome when it is the whole team.
     pub team_solo: String,
-    /// How to reach a teammate: `@` in a message, `+` for its own thread.
-    pub reach_line: String,
-    /// The one sentence pointing at Discover.
-    pub discover_line: String,
+    /// How to talk to another agent; it names `/agent`.
+    pub change_line: String,
+    /// The button that opens the `/agent` card.
+    pub change_label: String,
 }
 
 impl WelcomeTemplates {
@@ -174,8 +176,8 @@ impl WelcomeTemplates {
             team_many: strings.get(KEY_AGENT_WELCOME_TEAM_MANY, locale),
             list_and: strings.get(KEY_AGENT_WELCOME_LIST_AND, locale),
             team_solo: strings.get(KEY_AGENT_WELCOME_TEAM_SOLO, locale),
-            reach_line: strings.get(KEY_AGENT_WELCOME_REACH_LINE, locale),
-            discover_line: strings.get(KEY_AGENT_WELCOME_DISCOVER_LINE, locale),
+            change_line: strings.get(KEY_AGENT_WELCOME_CHANGE_LINE, locale),
+            change_label: strings.get(KEY_AGENT_WELCOME_CHANGE_LABEL, locale),
         }
     }
 }
@@ -187,9 +189,6 @@ impl WelcomeTemplates {
 pub struct TeamIntro {
     /// The other members' titles, in team order.
     pub members: Vec<String>,
-    /// Say how to reach one — `@` in a message, `+` for its own thread: the
-    /// web app's composer has both, a messaging DM has neither.
-    pub reach: bool,
 }
 
 /// One starter a welcome offers.
@@ -217,7 +216,13 @@ pub struct WelcomeText {
     pub starters_title: Option<String>,
     /// The starters, slot by slot, at most [`MAX_STARTERS`].
     pub starters: Vec<Starter>,
+    /// The label of the button that opens the `/agent` card, on the lead's
+    /// first welcome; `None` on every other one.
+    pub change_label: Option<String>,
 }
+
+/// What the Change agent button sends: the caller's agents, one tap each.
+const CHANGE_AGENT: &str = "/agent";
 
 impl WelcomeText {
     /// Compose the welcome of the agent titled `title`, offering `starters`.
@@ -248,20 +253,20 @@ impl WelcomeText {
             content,
             starters_title,
             starters,
+            change_label: None,
         }
     }
 
     /// Introduce the rest of the team under the greeting: who else is on it,
-    /// how to reach them when there is someone to reach, then Discover. A
-    /// sentence the strings hold no words for is left out.
+    /// then how to talk to another agent, with the button that does it. A
+    /// sentence or a label the strings hold no words for is left out.
     pub fn introduce_team(&mut self, templates: &WelcomeTemplates, team: &TeamIntro) {
-        let reach = (team.reach && !team.members.is_empty()).then_some(&templates.reach_line);
-        let lines = [
-            Some(team_line(templates, &team.members)),
-            reach.cloned(),
-            Some(templates.discover_line.clone()),
-        ];
-        self.push_paragraphs(lines.into_iter().flatten());
+        self.push_paragraphs([
+            team_line(templates, &team.members),
+            templates.change_line.clone(),
+        ]);
+        let label = templates.change_label.trim();
+        self.change_label = (!label.is_empty()).then(|| label.to_owned());
     }
 
     /// Add each of `lines` as a paragraph of its own; a blank one is left out.
@@ -281,10 +286,13 @@ impl WelcomeText {
         self.starters.iter().map(|s| s.postback.clone()).collect()
     }
 
-    /// The starters as the controls the row carries. Each shows its label and
-    /// sends its postback, which the turn resolves into the command or the
-    /// words it stands for (carnet#828) — so a tap reaches the transcript as
-    /// those, and is counted as a tap rather than as typing.
+    /// The controls the welcome offers: the starters, then Change agent when
+    /// it has one. A starter shows its label and sends its postback, which the
+    /// turn resolves into the command or the words it stands for (carnet#828)
+    /// — so a tap reaches the transcript as those, and is counted as a tap
+    /// rather than as typing. Change agent sends the command itself.
+    ///
+    /// One list, since a stored row is read back with one block of controls.
     #[must_use]
     pub fn actions(&self) -> Vec<TurnAction> {
         self.starters
@@ -294,18 +302,30 @@ impl WelcomeText {
                 kind: ActionKind::Postback,
                 value: starter.postback.encode(),
             })
+            .chain(self.change_label.iter().map(|label| TurnAction {
+                label: label.clone(),
+                kind: ActionKind::Postback,
+                value: CHANGE_AGENT.to_owned(),
+            }))
             .collect()
     }
 
-    /// The welcome as a card whose buttons are the starters, for a channel
-    /// that draws buttons; `None` when it offers no starter.
+    /// The welcome as a card carrying [`Self::actions`], for a channel that
+    /// draws buttons; `None` when there is no button to draw.
     #[must_use]
     pub fn card(&self) -> Option<WelcomeCard> {
-        let lead_in = self.starters_title.as_deref()?;
+        let actions = self.actions();
+        if actions.is_empty() {
+            return None;
+        }
+        let body = self.starters_title.as_deref().map_or_else(
+            || self.content.clone(),
+            |lead_in| format!("{}\n\n{lead_in}", self.content),
+        );
         Some(WelcomeCard {
             title: self.title.clone(),
-            body: format!("{}\n\n{lead_in}", self.content),
-            actions: self.actions(),
+            body,
+            actions,
         })
     }
 
@@ -468,10 +488,7 @@ async fn first_welcome_team(
         .iter()
         .filter_map(|item| display_title(None, &item.agent.title))
         .collect();
-    Some(TeamIntro {
-        members,
-        reach: target.surface == SurfaceId::Web,
-    })
+    Some(TeamIntro { members })
 }
 
 /// The agent's Example Inputs as starters for the slots from `first_slot`,
@@ -866,57 +883,73 @@ mod tests {
             team_many: "{0} are on your team too.".to_owned(),
             list_and: "{0} and {1}".to_owned(),
             team_solo: "For now it's just me on your team.".to_owned(),
-            reach_line: "Mention one with @.".to_owned(),
-            discover_line: "More agents live in Discover.".to_owned(),
+            change_line: "Type /agent to change.".to_owned(),
+            change_label: "Change agent".to_owned(),
         }
     }
 
-    fn team(members: &[&str], reach: bool) -> TeamIntro {
+    fn team(members: &[&str]) -> TeamIntro {
         TeamIntro {
             members: members.iter().map(|m| (*m).to_owned()).collect(),
-            reach,
         }
     }
 
-    fn introduced(members: &[&str], reach: bool) -> String {
+    fn introduced(members: &[&str]) -> String {
         let mut text = WelcomeText::compose(&templates(), "Agent", None, None, Vec::new());
-        text.introduce_team(&templates(), &team(members, reach));
+        text.introduce_team(&templates(), &team(members));
         text.content
     }
 
     #[test]
-    fn the_first_welcome_names_the_team_then_how_to_reach_it_then_discover() {
+    fn the_first_welcome_names_the_team_then_how_to_change_agent() {
         assert_eq!(
-            introduced(&["Fuelling Agent"], true),
-            "Hi! Dravr's Agent here.\n\nFuelling Agent is on your team too.\n\nMention one with @.\n\nMore agents live in Discover."
+            introduced(&["Fuelling Agent"]),
+            "Hi! Dravr's Agent here.\n\nFuelling Agent is on your team too.\n\nType /agent to change."
         );
         assert_eq!(
-            introduced(&["Fuelling", "Recovery"], false),
-            "Hi! Dravr's Agent here.\n\nFuelling and Recovery are on your team too.\n\nMore agents live in Discover.",
-            "a DM has no + to press, so it is not told to"
+            introduced(&["Fuelling", "Recovery"]),
+            "Hi! Dravr's Agent here.\n\nFuelling and Recovery are on your team too.\n\nType /agent to change."
         );
-        assert!(introduced(&["A", "B", "C"], true).contains("A, B and C are on your team too."));
+        assert!(introduced(&["A", "B", "C"]).contains("A, B and C are on your team too."));
     }
 
     #[test]
-    fn a_lead_alone_says_so_and_has_nobody_to_reach() {
+    fn a_lead_alone_says_so_and_still_says_how_to_change_agent() {
         assert_eq!(
-            introduced(&[], true),
-            "Hi! Dravr's Agent here.\n\nFor now it's just me on your team.\n\nMore agents live in Discover."
+            introduced(&[]),
+            "Hi! Dravr's Agent here.\n\nFor now it's just me on your team.\n\nType /agent to change."
         );
     }
 
     #[test]
-    fn a_team_sentence_without_words_is_left_out() {
+    fn change_agent_is_the_first_welcomes_last_button_and_opens_the_agent_card() {
+        let mut text = WelcomeText::compose(&templates(), "Agent", None, None, examples(&["One?"]));
+        assert_eq!(text.actions().len(), 1, "no other welcome offers it");
+        text.introduce_team(&templates(), &team(&[]));
+        let actions = text.actions();
+        assert_eq!(actions.len(), 2);
+        assert_eq!(actions[1].label, "Change agent");
+        assert_eq!(actions[1].value, "/agent");
+        assert_eq!(text.postbacks().len(), 1, "it is not counted as a starter");
+
+        let mut bare = WelcomeText::compose(&templates(), "Agent", None, None, Vec::new());
+        bare.introduce_team(&templates(), &team(&[]));
+        let card = bare.card().expect("a button is enough for a card");
+        assert_eq!(card.body, bare.content, "no starter, so no lead-in to one");
+    }
+
+    #[test]
+    fn a_sentence_or_label_without_words_is_left_out() {
         let mut blank = templates();
-        blank.discover_line = String::new();
-        blank.reach_line = "  ".to_owned();
+        blank.change_line = "  ".to_owned();
+        blank.change_label = String::new();
         let mut text = WelcomeText::compose(&blank, "Agent", None, None, Vec::new());
-        text.introduce_team(&blank, &team(&["Fuelling"], true));
+        text.introduce_team(&blank, &team(&["Fuelling"]));
         assert_eq!(
             text.content,
             "Hi! Dravr's Agent here.\n\nFuelling is on your team too."
         );
+        assert_eq!(text.actions(), []);
     }
 
     fn samples(items: &[&str]) -> Vec<String> {

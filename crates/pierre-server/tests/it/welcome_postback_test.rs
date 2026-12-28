@@ -935,3 +935,45 @@ async fn a_turn_in_the_personal_thread_meets_the_team_once() {
         .unwrap()
         .is_done(MEET_TEAM));
 }
+
+/// `/agent`, which the first welcome's Change agent sends, answers that
+/// welcome: Meet your team is met, so the agent picked next does not repeat
+/// the first-run introduction (carnet#2200). Elsewhere it marks nothing.
+#[tokio::test]
+async fn change_agent_from_the_first_welcome_meets_the_team() {
+    let fx = newcomer("first-run-change-agent@test.com").await;
+    let (events, _guard) = capture_notify();
+    let repos = &fx.resources.common.repos;
+    let met = || async {
+        FirstRun::read(repos, fx.tenant_id, fx.user_id)
+            .await
+            .unwrap()
+            .is_done(MEET_TEAM)
+    };
+
+    let elsewhere = create_conversation(&fx, Some(&fx.agent_id)).await;
+    send(&fx, &elsewhere, &json!({ "content": "/agent" })).await;
+    assert!(!met().await, "not the personal thread");
+
+    let resp = AxumTestRequest::post("/api/chat/personal/topics")
+        .header("authorization", &fx.auth)
+        .json(&json!({ "agent_id": fx.agent_id }))
+        .send(ChatRoutes::routes(Arc::clone(&fx.resources)))
+        .await;
+    assert_eq!(resp.status_code(), StatusCode::CREATED);
+    let personal = resp.json::<Value>()["conversation"]["id"]
+        .as_str()
+        .expect("the personal thread")
+        .to_owned();
+    assert!(!met().await, "the welcome alone meets nobody");
+
+    send(&fx, &personal, &json!({ "content": "/agent" })).await;
+    assert!(met().await, "Change agent answers the welcome");
+    let completed = only(&events, "flow.completed");
+    assert_eq!(completed.field("flow"), MEET_TEAM);
+    assert_eq!(
+        completed.field("surface"),
+        "web_chat",
+        "bug: the flow is reported under a second name for the web app"
+    );
+}

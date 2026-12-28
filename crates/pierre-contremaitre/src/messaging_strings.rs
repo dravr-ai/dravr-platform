@@ -407,11 +407,11 @@ pub const KEY_AGENT_WELCOME_TEAM_MANY: &str = "messaging.agent_welcome.team_many
 pub const KEY_AGENT_WELCOME_LIST_AND: &str = "messaging.agent_welcome.list_and";
 /// Key: the lead's first welcome when it is the whole team. No placeholders.
 pub const KEY_AGENT_WELCOME_TEAM_SOLO: &str = "messaging.agent_welcome.team_solo";
-/// Key: how to reach a teammate — `@` in a message, `+` for a thread of its
-/// own. Said in the app only, where the composer has `+`. No placeholders.
-pub const KEY_AGENT_WELCOME_REACH_LINE: &str = "messaging.agent_welcome.reach_line";
-/// Key: the one sentence pointing at Discover. No placeholders.
-pub const KEY_AGENT_WELCOME_DISCOVER_LINE: &str = "messaging.agent_welcome.discover_line";
+/// Key: the lead's first welcome saying how to talk to another agent. It
+/// names `/agent`, so it holds where no button is drawn. No placeholders.
+pub const KEY_AGENT_WELCOME_CHANGE_LINE: &str = "messaging.agent_welcome.change_line";
+/// Key: the button under that welcome which opens the `/agent` card.
+pub const KEY_AGENT_WELCOME_CHANGE_LABEL: &str = "messaging.agent_welcome.change_label";
 /// Key: the lead's first welcome reading back synced history (carnet#1528).
 /// `{0}` = days read, `{1}` = sessions, `{2}` = the sports mix, as
 /// `Run 38, Ride 6`.
@@ -2143,8 +2143,11 @@ pub const KEY_AGENT_LIST_ITEM: &str = "commands.agent.list_item";
 /// Key: `/agent` list item for an agent that owns no catalogue handle yet.
 /// `{0}` = title, `{1}` = description.
 pub const KEY_AGENT_LIST_ITEM_NO_HANDLE: &str = "commands.agent.list_item_no_handle";
-/// Key: `/agent` list footer teaching the mention and the `/agent add` forms.
+/// Key: `/agent` list footer telling a tap (from now on) from a mention (one
+/// message).
 pub const KEY_AGENT_LIST_FOOTER: &str = "commands.agent.list_footer";
+/// Key: the `/agent` card's last button, which opens the catalogue.
+pub const KEY_AGENT_LIST_MORE_LABEL: &str = "commands.agent.list_more_label";
 /// Key: `/agent` description fallback when the agent has no description set.
 pub const KEY_AGENT_NO_DESCRIPTION: &str = "commands.agent.no_description";
 /// Key: `/agent add` in a group conversation / `/agent assign` success.

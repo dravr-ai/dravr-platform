@@ -240,7 +240,10 @@ describe('MessageItem reply-block switch', () => {
       created_at: '2026-10-02T10:00:00Z',
       actions: {
         title: 'Pour commencer, tu peux me demander :',
-        actions: starters.map((q) => ({ label: q, action_type: 'postback', value: q })),
+        actions: [
+          ...starters.map((q) => ({ label: q, action_type: 'postback', value: q })),
+          { label: "Changer d'agent", action_type: 'postback', value: '/agent' },
+        ],
       },
     };
 
@@ -262,6 +265,16 @@ describe('MessageItem reply-block switch', () => {
       label: starters[1],
       action_type: 'postback',
       value: starters[1],
+    });
+
+    // Changing agent is not one of the questions to ask: a row of its own (carnet#2200).
+    const change = screen.getByRole('button', { name: "Changer d'agent" });
+    expect(screen.getByTestId('welcome-starters')).not.toContainElement(change);
+    await user.click(change);
+    expect(onActionClick).toHaveBeenLastCalledWith({
+      label: "Changer d'agent",
+      action_type: 'postback',
+      value: '/agent',
     });
   });
 

@@ -747,6 +747,24 @@ async fn agent_list_shows_installed_agents_with_handles_and_no_uninstalled_syste
     }
 }
 
+/// An athlete answered by the default agent has joined none: `/agent`, which
+/// Change agent sends, still offers the catalogue as a tap (carnet#2200).
+#[tokio::test]
+async fn an_empty_agent_list_offers_the_catalogue() {
+    let resources = create_test_server_resources().await.unwrap();
+    let (_user_id, _tenant_id, auth) = seed_user_tenant(&resources, "no-agent@test.com").await;
+    let router = ChatRoutes::routes(Arc::clone(&resources));
+    let conv_id = create_conversation(router.clone(), &auth).await;
+
+    let body = send_command(router, &auth, &conv_id, "/agent").await;
+
+    let values: Vec<&str> = turn_actions(&body)
+        .iter()
+        .map(|a| a.value.as_str())
+        .collect();
+    assert_eq!(values, ["/discover"]);
+}
+
 /// carnet#1096/#1098: using a catalogue agent never puts it on the shelf.
 /// An athlete who chatted with an agent they never installed finds it neither
 /// in `/agent` nor by `/agent add @handle`.

@@ -1448,8 +1448,7 @@ function firstWelcomeRow(history: boolean) {
     w.can_see,
     history ? figures : null,
     fillTemplate(w.team_many, fillTemplate(w.list_and, 'Fuelling', 'Recovery')),
-    w.reach_line,
-    w.discover_line,
+    w.change_line,
   ]
     .filter((line): line is string => line !== null)
     .join('\n\n');
@@ -1462,11 +1461,14 @@ function firstWelcomeRow(history: boolean) {
     created_at: '2026-10-21T07:42:00Z',
     actions: {
       title: w.starters_title,
-      actions: starters.map((id, slot) => ({
-        label: corpus.use_cases[id].label,
-        action_type: 'postback',
-        value: `uc:${slot}:${id}`,
-      })),
+      actions: [
+        ...starters.map((id, slot) => ({
+          label: corpus.use_cases[id].label,
+          action_type: 'postback',
+          value: `uc:${slot}:${id}`,
+        })),
+        { label: w.change_label, action_type: 'postback', value: '/agent' },
+      ],
     },
   };
 }

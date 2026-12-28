@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Agent info for the open thread — title, @handle, category, description and the two agent actions
-// ABOUTME: Both actions are commands: removing sends /agent remove, editing opens the agent's Discover sheet
+// ABOUTME: Agent info for the open thread — title, @handle, category, description and the agent actions
+// ABOUTME: Changing sends /agent and removing sends /agent remove; editing opens the agent's Discover sheet
 
-import { AtSign, Pencil, UserMinus } from 'lucide-react';
+import { ArrowLeftRight, AtSign, Pencil, UserMinus } from 'lucide-react';
 import { COMMAND_DRAFTS } from '@pierre/shared-constants';
 import type { Agent } from '@pierre/shared-types';
 import { Button } from '../ui';
@@ -22,8 +22,9 @@ interface CoachInfoPanelProps {
 /**
  * Who this thread is talking to.
  *
- * The agent is not managed from chat: t('chat.removeFromChat') sends
- * `/agent remove` down the same command pipeline a typed command takes, and
+ * The agent is not managed from chat: t('chat.changeAgent') sends `/agent`,
+ * whose card swaps it in one tap, and t('chat.removeFromChat') sends
+ * `/agent remove`, both down the same command pipeline a typed command takes, and
  * editing leaves for the agent's Discover detail, which owns the edit sheet.
  * A system agent belongs to the catalogue, so it offers no edit.
  */
@@ -71,6 +72,17 @@ export default function CoachInfoPanel({
       )}
 
       <section className="space-y-2">
+        <Button
+          variant="secondary"
+          className="w-full"
+          onClick={() => onSendCommand(COMMAND_DRAFTS.agentList)}
+          data-testid="coach-info-change"
+        >
+          <span className="flex items-center justify-center gap-2">
+            <ArrowLeftRight className="w-4 h-4" aria-hidden="true" />
+            {t('chat.changeAgent')}
+          </span>
+        </Button>
         <Button
           variant="secondary"
           className="w-full"

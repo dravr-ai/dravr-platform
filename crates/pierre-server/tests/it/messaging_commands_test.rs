@@ -669,6 +669,11 @@ mod command_tests {
         };
 
         let response = AgentListHandler.execute(&ctx).await.unwrap();
+        let last = response.actions.last().expect("the card has buttons");
+        assert_eq!(
+            last.value, "/discover",
+            "the last button lists the agents not on the team"
+        );
 
         // Card body must not carry literal markdown emphasis — assert on the
         // merged text (title + body) because both flow to every channel.

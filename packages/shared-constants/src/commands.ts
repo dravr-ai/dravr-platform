@@ -19,6 +19,8 @@ export const COMMAND_PREFIX = '/';
 export const COMMAND_DRAFTS = {
   /** Binds an installed agent to the open conversation. */
   coachAdd: (handle: string): string => `${COMMAND_PREFIX}agent add ${MENTION_PREFIX}${handle}`,
+  /** Lists the athlete's agents, one tap to make any of them answer here. */
+  agentList: `${COMMAND_PREFIX}agent`,
   /** Detaches the conversation's agent. */
   coachRemove: `${COMMAND_PREFIX}agent remove`,
   /** Creates a coaching group and binds the thread to it. */

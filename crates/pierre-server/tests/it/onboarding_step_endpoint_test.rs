@@ -20,8 +20,8 @@ use serde_json::json;
 use common::{create_test_server_resources, create_test_user, generate_test_token};
 use helpers::axum_test::AxumTestRequest;
 use pierre_contremaitre::messaging_strings::{
-    format_template, KEY_AGENT_WELCOME_DISCOVER_LINE, KEY_AGENT_WELCOME_LIST_AND,
-    KEY_AGENT_WELCOME_REACH_LINE, KEY_AGENT_WELCOME_TEAM_MANY, KEY_AGENT_WELCOME_TEAM_SOLO,
+    format_template, KEY_AGENT_WELCOME_CHANGE_LINE, KEY_AGENT_WELCOME_LIST_AND,
+    KEY_AGENT_WELCOME_TEAM_MANY, KEY_AGENT_WELCOME_TEAM_SOLO,
 };
 use pierre_core::models::agents::{
     Agent, AgentCategory, AgentVisibility, CreateAgentRequest, CreateSystemAgentRequest,
@@ -948,7 +948,7 @@ async fn bare_athlete() -> (Arc<ServerContext>, axum::Router, String, Uuid, Tena
 
 /// Skip posts the lead's welcome into the personal thread, forged for it, as
 /// Start does: the first-run Meet your team turn is never missing. A lead
-/// alone says it is the whole team; there is nobody to reach yet.
+/// alone says it is the whole team, and how to change agent.
 #[tokio::test]
 async fn skip_opens_the_personal_thread_on_the_leads_welcome() {
     let (resources, router, token, user_id, tenant) = bare_athlete().await;
@@ -971,16 +971,14 @@ async fn skip_opens_the_personal_thread_on_the_leads_welcome() {
         .expect("Skip opens the thread on the lead's welcome");
     assert!(welcome.contains("Tempo Coach"), "{welcome}");
     let solo = said(&resources, user_id, KEY_AGENT_WELCOME_TEAM_SOLO).await;
-    let discover = said(&resources, user_id, KEY_AGENT_WELCOME_DISCOVER_LINE).await;
-    let reach = said(&resources, user_id, KEY_AGENT_WELCOME_REACH_LINE).await;
+    let change = said(&resources, user_id, KEY_AGENT_WELCOME_CHANGE_LINE).await;
     assert!(welcome.contains(&solo), "{welcome}");
-    assert!(welcome.contains(&discover), "{welcome}");
-    assert!(!welcome.contains(&reach), "nobody to reach: {welcome}");
+    assert!(welcome.contains(&change), "{welcome}");
 }
 
 /// Start names the rest of the team in the lead's welcome — the members it
-/// ticked and the agent the athlete already held — says how to reach them in
-/// the app, and a second write posts no second welcome.
+/// ticked and the agent the athlete already held — says how to change agent,
+/// and a second write posts no second welcome.
 #[tokio::test]
 async fn start_names_the_team_in_the_leads_welcome_once() {
     let (resources, router, token, user_id, tenant) = user_with_selected_agent().await;
@@ -1007,10 +1005,10 @@ async fn start_names_the_team_in_the_leads_welcome_once() {
             .any(|names| welcome.contains(&format_template(&many, &[names]))),
         "both teammates, named once: {welcome}"
     );
-    let reach = said(&resources, user_id, KEY_AGENT_WELCOME_REACH_LINE).await;
+    let change = said(&resources, user_id, KEY_AGENT_WELCOME_CHANGE_LINE).await;
     assert!(
-        welcome.contains(&reach),
-        "the web app says how to reach a teammate: {welcome}"
+        welcome.contains(&change),
+        "the welcome says how to change agent: {welcome}"
     );
 
     assert_eq!(

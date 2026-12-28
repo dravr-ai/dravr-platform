@@ -20,7 +20,7 @@ use serde_json::json;
 use common::{create_test_server_resources, create_test_user, generate_test_token};
 use helpers::axum_test::AxumTestRequest;
 use pierre_contremaitre::messaging_strings::{
-    format_template, KEY_AGENT_WELCOME_DISCOVER_LINE, KEY_AGENT_WELCOME_FIGURES_READ,
+    format_template, KEY_AGENT_WELCOME_CHANGE_LINE, KEY_AGENT_WELCOME_FIGURES_READ,
     KEY_AGENT_WELCOME_FIGURES_READ_ONE, KEY_AGENT_WELCOME_GOAL_WHY,
     KEY_AGENT_WELCOME_HISTORY_NEEDED, KEY_AGENT_WELCOME_TEAM_SOLO,
 };
@@ -199,7 +199,7 @@ async fn figures_opening(resources: &ServerContext, user_id: Uuid) -> String {
 }
 
 /// With nothing synced the welcome is the plain greeting: no figure line, and
-/// nothing asked — it ends on Discover, as the team introduction does.
+/// nothing asked — it ends on how to change agent, as the team introduction does.
 #[tokio::test]
 async fn a_welcome_with_no_history_says_no_figures() {
     let (resources, router, token, user_id, tenant) = athlete().await;
@@ -208,9 +208,9 @@ async fn a_welcome_with_no_history_says_no_figures() {
 
     let opening = figures_opening(&resources, user_id).await;
     assert!(!row.content.contains(&opening), "{}", row.content);
-    let discover = said(&resources, user_id, KEY_AGENT_WELCOME_DISCOVER_LINE).await;
+    let change = said(&resources, user_id, KEY_AGENT_WELCOME_CHANGE_LINE).await;
     assert!(
-        row.content.trim_end().ends_with(discover.trim()),
+        row.content.trim_end().ends_with(change.trim()),
         "the welcome asks no question: {}",
         row.content
     );
@@ -311,9 +311,9 @@ async fn the_welcome_leaves_the_figures_to_a_first_sync_post_that_already_spoke(
     let opening = figures_opening(&resources, user_id).await;
     assert!(!row.content.contains(&opening), "{}", row.content);
     let solo = said(&resources, user_id, KEY_AGENT_WELCOME_TEAM_SOLO).await;
-    let discover = said(&resources, user_id, KEY_AGENT_WELCOME_DISCOVER_LINE).await;
+    let change = said(&resources, user_id, KEY_AGENT_WELCOME_CHANGE_LINE).await;
     assert!(row.content.contains(&solo), "{}", row.content);
-    assert!(row.content.contains(&discover), "{}", row.content);
+    assert!(row.content.contains(&change), "{}", row.content);
 }
 
 /// The goal the athlete gave About you.

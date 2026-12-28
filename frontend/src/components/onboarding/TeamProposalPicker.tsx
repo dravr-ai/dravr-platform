@@ -31,8 +31,6 @@ export function TeamProposalPicker({ proposal, onSubmit, ...picker }: TeamPicker
   const [failed, setFailed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const readTraining = proposal.profile.has_profile && proposal.profile.total_activities > 0;
-
   const pick = async (picked: OnboardingSport) => {
     if (saving || picked === sport) return;
     setSaving(true);
@@ -60,7 +58,7 @@ export function TeamProposalPicker({ proposal, onSubmit, ...picker }: TeamPicker
 
   return (
     <div className="flex flex-col gap-7">
-      {readTraining ? null : (
+      {proposal.profile.has_profile ? null : (
         <section aria-busy={saving} data-testid="team-sport-question">
           <h2 id="team-sport-heading" className="text-sm font-semibold text-on-surface">
             {t('onboarding.primarySportLabel')}

@@ -61,11 +61,12 @@ const SLACK_CHANNEL: &str = "slack";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActionRoute {
     /// A `/command` postback from a messaging card, run through the command
-    /// system for the clicker.
+    /// system for the clicker, its text written over the card.
     Command,
     /// A button standing for the athlete's own words — a welcome starter's
-    /// suggestion postback, an agent's number on the onboarding proposal —
-    /// ingested as the message it spells, into the athlete's turn.
+    /// suggestion postback, an agent's number on the onboarding proposal, a
+    /// command answered by a card of its own ([`opens_a_card`]) — ingested as
+    /// the message it spells, into the athlete's turn.
     AthleteTurn,
     /// Anything else: an ops room's decision (approve/reject a sign-up,
     /// grant/decline coach access, raise a capped athlete to Enterprise),
@@ -77,12 +78,15 @@ impl ActionRoute {
     /// The route `action_id` takes.
     ///
     /// Only a value the athlete's turn knows how to read is routed there: a
-    /// suggestion postback the turn resolves back into its words, or the bare
-    /// number a pick from the proposal is. Everything else stays on the ops
-    /// path, which refuses it outside the ops channel, so an unknown button
-    /// never becomes something the athlete said.
+    /// suggestion postback the turn resolves back into its words, the bare
+    /// number a pick from the proposal is, or a command that
+    /// [`opens_a_card`]. Any other `/command` runs as a [`Self::Command`].
+    /// Everything else stays on the ops path, which refuses it outside the ops
+    /// channel, so an unknown button never becomes something the athlete said.
     fn of(action_id: &str) -> Self {
-        if action_id.starts_with('/') {
+        if opens_a_card(action_id) {
+            Self::AthleteTurn
+        } else if action_id.starts_with('/') {
             Self::Command
         } else if is_postback(action_id) || parse_choice(action_id).is_some() {
             Self::AthleteTurn
@@ -92,13 +96,25 @@ impl ActionRoute {
     }
 }
 
+/// Whether the command `action_id` spells is answered by a card to tap: the
+/// caller's agents, or a page of the catalogue (carnet#2200).
+///
+/// [`ActionRoute::Command`] writes a reply's text over the tapped card and
+/// keeps none of its buttons, which would leave the athlete a list saying to
+/// tap an agent with nothing to tap. As a typed message the command gets its
+/// own card, and the tapped one stays.
+fn opens_a_card(action_id: &str) -> bool {
+    matches!(action_id, "/agent" | "/discover") || action_id.starts_with("/discover more ")
+}
+
 /// Handle Slack interactive action payloads (button clicks)
 ///
 /// Routes three kinds of actions:
 /// - **Command postbacks**: `action_id` starts with `/` (e.g. `/agent add @handle`).
 ///   These come from messaging card buttons and are routed through the command system.
-/// - **The athlete's own words**: a welcome starter's suggestion postback or
-///   a numbered pick from the agent proposal (carnet#829). Ingested through
+/// - **The athlete's own words**: a welcome starter's suggestion postback, a
+///   numbered pick from the agent proposal (carnet#829), or a command that
+///   answers with a card of its own (`/agent`, `/discover`). Ingested through
 ///   the messaging webhook path as the message the button spells, so it
 ///   reaches the athlete's turn under the tenant whose Slack config verifies
 ///   it — the same session, gates and turn a typed message gets.
@@ -792,6 +808,22 @@ mod tests {
         ] {
             assert_eq!(ActionRoute::of(value), ActionRoute::AthleteTurn, "{value}");
         }
+    }
+
+    #[test]
+    fn a_command_that_answers_with_a_card_is_the_athletes_turn() {
+        for value in [
+            "/agent",
+            "/discover",
+            "/discover more 8",
+            "/discover more 8 recovery",
+        ] {
+            assert_eq!(ActionRoute::of(value), ActionRoute::AthleteTurn, "{value}");
+        }
+        assert_eq!(
+            ActionRoute::of("/discover install @coach"),
+            ActionRoute::Command
+        );
     }
 
     #[test]

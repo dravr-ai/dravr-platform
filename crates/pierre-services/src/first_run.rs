@@ -287,8 +287,9 @@ pub async fn after_athlete_turn(repos: &RepositoryRegistry, turn: AthleteTurn<'_
     observe_profile(repos, turn.user, turn.tenant, &first_run, turn.surface).await;
 }
 
-/// Mark Flow 1 for a starter tapped in the personal thread — a command
-/// starter runs no turn, so [`after_athlete_turn`] never sees it.
+/// Mark Flow 1 for a starter tapped in the personal thread, or for `/agent`
+/// answering a welcome there — a command runs no turn, so
+/// [`after_athlete_turn`] never sees it.
 pub async fn after_personal_tap(
     repos: &RepositoryRegistry,
     user: Uuid,

@@ -10,21 +10,24 @@ use pierre_core::errors::AppError;
 use pierre_core::markdown::strip_emphasis;
 use pierre_core::models::agents::{Agent, AgentHandle, ListAgentsFilter};
 use pierre_core::models::groups::GroupInviteKind;
-use pierre_core::models::{GroupRole, TenantId};
+use pierre_core::models::{GroupRole, MessageRecord, TenantId};
 use pierre_core::uuid_utils::parse_uuid;
 
 use pierre_contremaitre::messaging_strings::{
     KEY_AGENT_ADD_UNKNOWN, KEY_AGENT_ADD_USAGE, KEY_AGENT_ASSIGN_FORBIDDEN,
     KEY_AGENT_ASSIGN_NOT_A_MEMBER, KEY_AGENT_GROUP_UPDATED, KEY_AGENT_LIST_CARD_TITLE,
     KEY_AGENT_LIST_EMPTY, KEY_AGENT_LIST_FOOTER, KEY_AGENT_LIST_ITEM,
-    KEY_AGENT_LIST_ITEM_NO_HANDLE, KEY_AGENT_NO_DESCRIPTION, KEY_AGENT_REMOVED,
-    KEY_AGENT_REMOVE_GROUP_THREAD, KEY_AGENT_REMOVE_NOTHING, KEY_AGENT_USER_UPDATED,
+    KEY_AGENT_LIST_ITEM_NO_HANDLE, KEY_AGENT_LIST_MORE_LABEL, KEY_AGENT_NO_DESCRIPTION,
+    KEY_AGENT_REMOVED, KEY_AGENT_REMOVE_GROUP_THREAD, KEY_AGENT_REMOVE_NOTHING,
+    KEY_AGENT_USER_UPDATED,
 };
 use pierre_groups::group_agent::require_athlete_facing;
+use pierre_providers::ai_scope;
 use pierre_services::agent_selection::{
     bind_own_conversation, record_agent_selection, AgentSelectionSource,
 };
 use pierre_services::agents::{retain_visible_agents, user_sees_coach_tools};
+use pierre_services::first_run;
 use tracing::warn;
 
 use crate::group::{named_group, resolve_target_group};
@@ -33,6 +36,14 @@ use crate::{CallerGroupStanding, CommandHandler, PlatformCommandContext};
 
 /// Maximum number of agents offered as buttons on the list card.
 const MAX_AGENT_BUTTONS: usize = 8;
+
+/// What the list card's last button sends: the catalogue, for an agent the
+/// caller does not have yet.
+const BROWSE_CATALOGUE: &str = "/discover";
+
+/// How many of the thread's newest rows are searched for the welcome `/agent`
+/// answers.
+const WELCOME_SCAN_ROWS: i64 = 50;
 
 /// Handler for `/agent` (also `/agent list`, and the legacy `/agent` spellings) — the caller's own
 /// agent list as an interactive card.
@@ -48,6 +59,9 @@ pub struct AgentListHandler;
 #[async_trait]
 impl CommandHandler for AgentListHandler {
     async fn execute(&self, ctx: &PlatformCommandContext) -> Result<CommandResponse, AppError> {
+        if let Err(e) = meet_team_when_answering_a_welcome(ctx).await {
+            warn!(error = %e, "personal thread unreadable; /agent marks no first-run progress");
+        }
         let reg = ctx.ctx.messaging_strings_registry();
         let locale = ctx.locale.as_str();
         let mut agents = ctx
@@ -69,12 +83,27 @@ impl CommandHandler for AgentListHandler {
             .apply_translations(&mut agents, locale)
             .await?;
 
+        // A messaging channel refuses a whole card over one blank label, so a
+        // catalogue with no words for the button leaves it out.
+        let more_label = reg.render(KEY_AGENT_LIST_MORE_LABEL, locale, &[]);
+        let browse = (!more_label.trim().is_empty()).then(|| CommandAction {
+            label: more_label,
+            action_type: "postback".to_owned(),
+            value: BROWSE_CATALOGUE.to_owned(),
+        });
+
         if agents.is_empty() {
-            return Ok(CommandResponse::text(reg.render(
-                KEY_AGENT_LIST_EMPTY,
-                locale,
-                &[],
-            )));
+            // An athlete answered by the default agent has joined none, and
+            // still needs a tap that leads to another one.
+            let empty = reg.render(KEY_AGENT_LIST_EMPTY, locale, &[]);
+            return Ok(match browse {
+                Some(browse) => CommandResponse::card(
+                    reg.render(KEY_AGENT_LIST_CARD_TITLE, locale, &[]),
+                    empty,
+                    vec![browse],
+                ),
+                None => CommandResponse::text(empty),
+            });
         }
 
         let no_description = reg.render(KEY_AGENT_NO_DESCRIPTION, locale, &[]);
@@ -111,7 +140,7 @@ impl CommandHandler for AgentListHandler {
         body.push('\n');
         body.push_str(&reg.render(KEY_AGENT_LIST_FOOTER, locale, &[]));
 
-        let actions: Vec<CommandAction> = agents
+        let mut actions: Vec<CommandAction> = agents
             .iter()
             .take(MAX_AGENT_BUTTONS)
             .map(|item| CommandAction {
@@ -120,6 +149,7 @@ impl CommandHandler for AgentListHandler {
                 value: add_postback(&item.agent),
             })
             .collect();
+        actions.extend(browse);
 
         Ok(CommandResponse::card(
             reg.render(KEY_AGENT_LIST_CARD_TITLE, locale, &[]),
@@ -141,6 +171,56 @@ fn add_postback(agent: &Agent) -> String {
         || format!("/agent add {}", agent.id),
         |handle| format!("/agent add @{handle}"),
     )
+}
+
+/// Mark Meet your team when `/agent` answers a welcome in the caller's
+/// personal thread, as a tap on one of that welcome's starters does: the
+/// welcome's own Change agent sends it. The agent picked next then opens with
+/// its greeting alone instead of a second first-run welcome (carnet#2200). A
+/// thread no agent has opened yet marks nothing, so its first welcome still
+/// introduces the team.
+///
+/// # Errors
+///
+/// Returns the repository error when the thread cannot be read.
+async fn meet_team_when_answering_a_welcome(ctx: &PlatformCommandContext) -> Result<(), AppError> {
+    let Some(conversation_id) = ctx.conversation_id.as_deref() else {
+        return Ok(());
+    };
+    let repos = ctx.ctx.repos();
+    let user = ctx.user_id.to_string();
+    let tenant = ctx.conversation_tenant_id;
+    let personal = repos
+        .chat
+        .get_conversation(conversation_id, &user, tenant)
+        .await?
+        .is_some_and(|thread| thread.personal && thread.group_id.is_none());
+    if !personal {
+        return Ok(());
+    }
+    let welcomed = repos
+        .chat
+        .get_recent_messages(
+            conversation_id,
+            &user,
+            tenant,
+            WELCOME_SCAN_ROWS,
+            ai_scope::readable_policy(),
+        )
+        .await?
+        .iter()
+        .any(MessageRecord::is_agent_welcome);
+    if welcomed {
+        // Progress is reported under the surface's telemetry name, which for
+        // the app's own clients is not the channel's wire word.
+        let surface = match ctx.channel_type.as_str() {
+            "web" => "web_chat",
+            "mobile" => "mobile_chat",
+            channel => channel,
+        };
+        first_run::after_personal_tap(repos, ctx.user_id, ctx.tenant_id, surface).await;
+    }
+    Ok(())
 }
 
 /// Handler for `/agent add @handle` — bring an installed agent into this
@@ -322,8 +402,8 @@ pub(crate) async fn bind_agent(
 
 /// Point the conversation the command was typed in at `agent_id`, or at none:
 /// a room's, which then runs its group's agent ([`bind_own_conversation`]).
-/// A dispatch site with no conversation (a Slack button, the catalogue read)
-/// has nothing to bind.
+/// A dispatch site with no conversation (a Slack button in a chat with no
+/// session yet, the catalogue read) has nothing to bind.
 async fn bind_conversation_agent(
     ctx: &PlatformCommandContext,
     agent_id: Option<&str>,

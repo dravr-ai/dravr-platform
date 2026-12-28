@@ -502,12 +502,13 @@ test.describe('Athlete Home', () => {
     // it read of the synced history and its starters as links.
     const welcome = page.getByTestId('message-row').first();
     await expect(welcome).toContainText('I read your last 90 days: 46 sessions');
-    await expect(welcome).toContainText('More agents live in Discover');
+    await expect(welcome).toContainText('You can change any time: type /agent.');
     await expect(welcome.getByTestId('welcome-starters').getByRole('button')).toHaveText([
       'My last workout',
       'My last 6 weeks',
       'What can you see?',
     ]);
+    await expect(welcome.getByTestId('welcome-commands').getByRole('button')).toHaveText(['Change agent']);
     // A first arrival has no meter: the whole list is in Today.
     await expect(page.getByTestId('home-getting-started-meter')).toHaveCount(0);
 

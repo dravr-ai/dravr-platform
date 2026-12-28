@@ -172,6 +172,15 @@ describe('ConversationInfoPanel', () => {
     }
   });
 
+  it('sends /agent, the card that swaps the agent, from Change agent', async () => {
+    const user = userEvent.setup();
+    const handlers = renderPanel(conversation({ agent_id: 'coach-1' }));
+
+    await user.click(await screen.findByTestId('coach-info-change'));
+
+    expect(handlers.onSendCommand).toHaveBeenCalledWith('/agent');
+  });
+
   it('sends /agent remove when the agent is removed from the chat', async () => {
     const user = userEvent.setup();
     const handlers = renderPanel(conversation({ agent_id: 'coach-1' }));

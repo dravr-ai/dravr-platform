@@ -165,7 +165,8 @@ mod messaging_welcome {
     /// The welcome as Telegram gets it: a card, its body the greeting and no
     /// postback, its buttons the three starters the thread's row carries —
     /// those ranked from the athlete's state (carnet#828), Meet your team
-    /// first while that first-run flow is open (carnet#1099). The starters
+    /// first while that first-run flow is open (carnet#1099) — then Change
+    /// agent, which the first welcome alone offers (carnet#2200). The starters
     /// were counted as shown, since a tap can reach them.
     async fn assert_welcome_card(e2e: &CommandE2e, m: &Member, session: &str, conversation: &str) {
         let bodies = e2e.outbound_bodies_for_session(session).await;
@@ -178,7 +179,12 @@ mod messaging_welcome {
             "{welcome}"
         );
         let postbacks = welcome_postbacks(e2e, m, conversation).await;
-        assert_eq!(postbacks.len(), 3, "{postbacks:?}");
+        assert_eq!(
+            postbacks.len(),
+            4,
+            "three starters, then Change agent: {postbacks:?}"
+        );
+        assert_eq!(postbacks[3], "/agent", "{postbacks:?}");
         assert_eq!(
             postbacks[0], "uc:0:meet_team",
             "the open first-run flow leads, whatever the agent's domain (carnet#1099): {postbacks:?}"

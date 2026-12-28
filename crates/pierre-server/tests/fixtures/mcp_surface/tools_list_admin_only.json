@@ -4824,7 +4824,7 @@
   },
   {
     "name": "install_agent_from_store",
-    "description": "Install a published Agent Store agent into the athlete's team; it joins as itself, never as a copy. Call it only once the athlete has asked for that specific agent. An agent already on the team is returned as it is. To have it answer, pass the returned id to `activate_agent`.",
+    "description": "Install a published Agent Store agent into the athlete's team; it joins as itself, never as a copy. Call it only once the athlete has asked for that specific agent. An agent already on the team is returned as it is.",
     "inputSchema": {
       "properties": {
         "agent_id": {
@@ -5011,7 +5011,7 @@
         }
       ],
       "ai.dravr.vault/tool": {
-        "def_hash": "sha256:19177bc4bacfbd870508c62d23b906aedf67594786ba9902b758226bb33c5d7f"
+        "def_hash": "sha256:680c16ea50cce407b190bf2ef165f560471547b1c6173d1e78315b4bf8e362ac"
       }
     }
   },
