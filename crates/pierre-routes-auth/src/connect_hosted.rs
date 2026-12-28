@@ -21,7 +21,8 @@
 //!    so a card signs in with the account first by the admin's default order
 //!    and is OAuth-first only under the OAuth-first order while seats remain.
 //!    Any failed sign-in offers the Dravr sign-in extension where the browser
-//!    can run one, then the provider's OAuth while a seat is free, with a
+//!    can run one, or says how to use it on a computer where it cannot
+//!    (carnet#2192), then the provider's OAuth while a seat is free, with a
 //!    retry kept (carnet#1617). A refused grant goes back to the picker with a
 //!    retry, Strava's with its credential fallback.
 //! 3. Routes the user's choice to the session sign-in credential state machine
@@ -265,7 +266,8 @@ struct ConnectProviderCard {
     /// a failed sign-in offers the provider's OAuth for `target` after the
     /// sign-in extension step, so no browser dead-ends (carnet#1477,
     /// carnet#1617). Where no extension can run, the page says why the
-    /// sign-in failed and offers the OAuth beside the retry.
+    /// sign-in failed and how to use the extension on a computer
+    /// (carnet#2192), and offers the OAuth beside the retry.
     oauth_fallback: bool,
     /// The boxes a connect to this card still offers without requiring them,
     /// by key, as `/api/providers` serves its `connect_consents`: Garmin's AI

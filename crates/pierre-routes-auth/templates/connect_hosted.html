@@ -14,7 +14,8 @@
   page from the same cookie. A grant whose history is not in (Garmin)
   goes straight into the one-time credential sign-in that copies it
   (carnet#1472). A failed sign-in offers the Dravr sign-in extension where
-  the browser can run one, then the provider's OAuth while the card may fall
+  the browser can run one, or says how to use it on a computer where it
+  cannot (carnet#2192), then the provider's OAuth while the card may fall
   back to it, the retry kept (carnet#1617). The connect session the server
   exchanged for the burned link-token is embedded and sent as `Authorization: Bearer` on every API
   call; no URL this page builds carries it (carnet#1881). Passwords never leave
@@ -185,9 +186,10 @@
                 <div class="status-icon status-icon-error" aria-hidden="true">!</div>
                 <div><strong>{{t:hosted.picker.errorTitle}}</strong></div>
                 <p id="error-message"></p>
-                <p id="error-app-body" hidden></p>
-                <a class="btn btn-primary" id="error-app" hidden></a>
+                <p id="error-computer-body" hidden></p>
                 <button type="button" class="btn btn-primary" id="error-oauth" hidden></button>
+                <p id="error-app-body" hidden></p>
+                <a class="btn btn-secondary" id="error-app" hidden></a>
                 <button type="button" class="btn btn-secondary" id="retry-btn">{{t:hosted.picker.backToProviders}}</button>
             </div>
         </section>
@@ -689,37 +691,47 @@
             // the sign-in extension where this browser can run it and it has
             // not failed already, then the card's OAuth where it may fall
             // back to it, the retry always kept. Where no extension can run (a
-            // phone, a chat's in-app browser), the failure is shown with the
-            // OAuth beside the retry, never a silent jump to the provider's
-            // page. A dead link signs in to nothing, so it only says so.
+            // phone, a chat's in-app browser), the failure is shown with how
+            // to use the extension on a computer (carnet#2192) and the OAuth
+            // beside the retry, never a silent jump to the provider's page. A
+            // dead link signs in to nothing, so it only says so.
             function showFailure(failure) {
                 const f = failure || {};
                 const text = failureText(f);
                 if (f.status === 401) {
-                    showErrorPhase(text, false, false);
+                    showErrorPhase(text, { oauth: false, computer: false, app: false });
                     return;
                 }
                 if (extensionBrowser && !extensionTried) {
                     openExtensionStep(text, f.reason !== CONFIG.notRememberedReason);
                     return;
                 }
-                showErrorPhase(text, Boolean(credFallback), appDevice);
+                showErrorPhase(text, {
+                    oauth: Boolean(credFallback),
+                    computer: !extensionBrowser,
+                    app: appDevice,
+                });
             }
-            // `offerApp`: on an iPhone or iPad, the Dravr app's own sign-in
-            // for the card leads, the OAuth beside it (carnet#2065).
-            function showErrorPhase(text, offerOAuth, offerApp) {
+            // What `offers` under the failure, in this order: `computer`, where
+            // this browser cannot run the extension, says to use it on a
+            // computer (carnet#2192); `oauth`, the card's OAuth; `app`, on an
+            // iPhone or iPad, the Dravr app's own sign-in, for the athlete who
+            // has it (carnet#2065).
+            function showErrorPhase(text, offers) {
                 document.getElementById('error-message').textContent = text;
+                const computer = document.getElementById('error-computer-body');
+                computer.textContent = fmt(S.computerStepBody, credLabel);
+                computer.hidden = !offers.computer;
                 const app = document.getElementById('error-app');
                 const appBody = document.getElementById('error-app-body');
                 app.href = EXT ? EXT.appConnectLink(credTarget) : '#';
                 app.textContent = S.openInApp;
                 appBody.textContent = fmt(S.appStepBody, credLabel);
-                app.hidden = !offerApp;
-                appBody.hidden = !offerApp;
+                app.hidden = !offers.app;
+                appBody.hidden = !offers.app;
                 const oauth = document.getElementById('error-oauth');
                 oauth.textContent = fmt(S.continueWithProvider, credLabel);
-                oauth.hidden = !offerOAuth;
-                oauth.className = offerApp ? 'btn btn-secondary' : 'btn btn-primary';
+                oauth.hidden = !offers.oauth;
                 showPhase('error');
             }
 

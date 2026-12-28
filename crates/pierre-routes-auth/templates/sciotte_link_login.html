@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!-- ABOUTME: Hosted credential sign-in (usr/pwd from Dravr) a chat link opens: credentials, two-step verification and the TrainingPeaks notice -->
-<!-- ABOUTME: A failed sign-in offers the Dravr sign-in extension, then the provider's OAuth where the page may fall back to it (carnet#1617) -->
+<!-- ABOUTME: A failed sign-in offers the Dravr sign-in extension, or says how to use it on a computer (carnet#2192), then the provider's OAuth where the page may fall back to it (carnet#1617) -->
 <!-- ABOUTME: Styled by the shared Boreal sheet the renderer injects; the script runs the login state machine -->
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <!-- Copyright (c) 2026 dravr.ai -->
@@ -134,9 +134,10 @@
                 <div class="status-icon status-icon-error" aria-hidden="true">!</div>
                 <div><strong>{{t:hosted.common.loginFailed}}</strong></div>
                 <p id="error-message"></p>
-                <p id="error-app-body" hidden></p>
-                <a class="btn btn-primary" id="error-app" hidden></a>
+                <p id="error-computer-body" hidden></p>
                 <button type="button" class="btn btn-primary" id="error-oauth" hidden></button>
+                <p id="error-app-body" hidden></p>
+                <a class="btn btn-secondary" id="error-app" hidden></a>
                 <button type="button" class="btn btn-secondary" id="retry-btn">{{t:hosted.common.tryAgain}}</button>
             </div>
         </section>
@@ -281,37 +282,47 @@
             // not failed already, then the provider's OAuth where the page
             // may fall back to it, the retry always kept. Where no extension
             // can run (a phone, a chat's in-app browser), the failure is shown
-            // with the OAuth beside the retry, never a silent jump to the
+            // with how to use the extension on a computer (carnet#2192) and
+            // the OAuth beside the retry, never a silent jump to the
             // provider's page. A dead link signs in to nothing, so it only
             // says so.
             function showFailure(failure) {
                 const f = failure || {};
                 const text = failureText(f);
                 if (f.status === 401) {
-                    showErrorPhase(text, false, false);
+                    showErrorPhase(text, { oauth: false, computer: false, app: false });
                     return;
                 }
                 if (extensionBrowser && !extensionTried) {
                     openExtensionStep(text, f.reason !== CONFIG.notRememberedReason);
                     return;
                 }
-                showErrorPhase(text, CONFIG.oauthFallback, appDevice);
+                showErrorPhase(text, {
+                    oauth: CONFIG.oauthFallback,
+                    computer: !extensionBrowser,
+                    app: appDevice,
+                });
             }
-            // `offerApp`: on an iPhone or iPad, the Dravr app's own sign-in
-            // for this provider leads, the OAuth beside it (carnet#2065).
-            function showErrorPhase(text, offerOAuth, offerApp) {
+            // What `offers` under the failure, in this order: `computer`, where
+            // this browser cannot run the extension, says to use it on a
+            // computer (carnet#2192); `oauth`, this provider's OAuth; `app`, on an
+            // iPhone or iPad, the Dravr app's own sign-in, for the athlete who
+            // has it (carnet#2065).
+            function showErrorPhase(text, offers) {
                 document.getElementById('error-message').textContent = text;
+                const computer = document.getElementById('error-computer-body');
+                computer.textContent = S.computerStepBody;
+                computer.hidden = !offers.computer;
                 const app = document.getElementById('error-app');
                 const appBody = document.getElementById('error-app-body');
                 app.href = EXT ? EXT.appConnectLink(CONFIG.target) : '#';
                 app.textContent = S.openInApp;
                 appBody.textContent = S.appStepBody;
-                app.hidden = !offerApp;
-                appBody.hidden = !offerApp;
+                app.hidden = !offers.app;
+                appBody.hidden = !offers.app;
                 const oauth = document.getElementById('error-oauth');
                 oauth.textContent = S.continueWithProvider;
-                oauth.hidden = !offerOAuth;
-                oauth.className = offerApp ? 'btn btn-secondary' : 'btn btn-primary';
+                oauth.hidden = !offers.oauth;
                 showPhase('error');
             }
 

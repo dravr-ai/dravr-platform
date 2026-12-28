@@ -100,11 +100,12 @@ interface SciotteLoginModalProps {
    */
   historyMode?: boolean;
   /**
-   * The card's OAuth, while a seat is free (`oauthFallbackTarget`): the last
-   * step a failed sign-in offers, after the sign-in extension's step
-   * (carnet#1477, JF 2026-12-03). Secondary beside that step, so no browser
-   * dead-ends; primary once the extension was tried or cannot be. It
-   * receives the offered boxes ticked here, for the authorization to carry.
+   * The card's OAuth, while a seat is free (`oauthFallbackTarget`): the step
+   * a failed sign-in offers after the sign-in extension's, ahead of the Dravr
+   * app's (carnet#1477, JF 2026-12-03, carnet#2192). Secondary beside the
+   * extension's step, so no browser dead-ends; primary once the extension was
+   * tried or cannot be. It receives the offered boxes ticked here, for the
+   * authorization to carry.
    */
   onFallBackToOAuth?: (consents: readonly string[]) => void;
   /**
@@ -209,7 +210,8 @@ export default function SciotteLoginModal({
   // a person, and hands its cookies over. Where it is absent and this browser
   // can add it, the step links its store page. It is offered once per
   // opening: a failed or abandoned run is not offered again, except one
-  // refused for its missing remember-me cookie.
+  // refused for its missing remember-me cookie. A browser that cannot run it
+  // is told how to use it on a computer instead (carnet#2192).
   const browser = useMemo(() => signinExtensionBrowser(navigator.userAgent), []);
   // On an iPhone or iPad the Dravr app signs in on the provider's own page
   // (carnet#2065): no extension runs there.
@@ -1243,15 +1245,20 @@ export default function SciotteLoginModal({
                 </div>
                 <p className="text-error text-lg font-medium mb-2">{t('shell.sciotteLoginFailed')}</p>
                 <p className="text-on-surface/50 text-sm max-w-sm mb-4">{error}</p>
-                {/* Whatever failed, the next steps (JF 2026-12-03): the Dravr
-                    app on an iPhone or iPad (carnet#2065), else the sign-in
-                    extension's step, then the card's OAuth where it has one,
-                    then the retry. The OAuth stays beside the app or the
-                    extension step, so a device without either never dead-ends
-                    (carnet#1477), and leads when neither is offered. Each starts from the athlete's click, so the tab
-                    it opens is never a popup the browser blocks. */}
+                {/* Whatever failed, the next steps (JF 2026-12-03): the sign-in
+                    extension's step, or, where this browser cannot run it,
+                    how to use it on a computer (carnet#2192); then the card's
+                    OAuth where it has one, which leads when no extension step
+                    does (carnet#1477); then the Dravr app on an iPhone or
+                    iPad, for the athlete who has it (carnet#2065); then the
+                    retry. Each starts from the athlete's click, so the tab it
+                    opens is never a popup the browser blocks. */}
                 <div className="flex flex-col items-center gap-2">
-                  {appLink && !extensionStep && <DravrAppSigninStep link={appLink} providerLabel={providerLabel} />}
+                  {browser === null && !extensionReady && (
+                    <p className="text-sm text-on-surface/70 max-w-sm" data-testid="sciotte-computer-step">
+                      {t('app.signInOnComputerBody', { provider: providerLabel })}
+                    </p>
+                  )}
                   {extensionStep && (
                     <SigninExtensionStep
                       step={extensionStep}
@@ -1265,13 +1272,14 @@ export default function SciotteLoginModal({
                   )}
                   {fallBackToOAuth && (
                     <Button
-                      variant={extensionStep || extensionStepPending || appLink ? 'secondary' : 'primary'}
+                      variant={extensionStep || extensionStepPending ? 'secondary' : 'primary'}
                       onClick={fallBackToOAuth}
                       data-testid="sciotte-oauth-fallback"
                     >
                       {t('app.continueWithProvider', { provider: providerLabel })}
                     </Button>
                   )}
+                  {appLink && !extensionStep && <DravrAppSigninStep link={appLink} providerLabel={providerLabel} />}
                   <Button
                     variant="secondary"
                     onClick={() => {

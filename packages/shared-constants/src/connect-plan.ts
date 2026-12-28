@@ -228,7 +228,8 @@ export function signinExtensionBrowser(userAgent: string): SigninExtensionBrowse
 /**
  * Whether `userAgent` is an iPhone or iPad, where the Dravr app signs in on a
  * provider's own page: phones never get the extension, so after a failed
- * sign-in the app is the way in from the athlete's own device (carnet#2065).
+ * sign-in the app is the way in on this device, for the athlete who has it
+ * (carnet#2065); the extension on a computer is named first (carnet#2192).
  * iPadOS Safari presents as a Mac by default, so a "Macintosh" agent on a
  * touch screen (`maxTouchPoints` over 1, which no Mac reports) is an iPad.
  *
@@ -256,8 +257,9 @@ export function dravrAppConnectLink(target: SciotteTarget): string {
  * - `install`: it is not installed, and this browser can add it from its
  *   store;
  * - `null`: no step. The extension was tried already (a failed run is never
- *   offered again), or this browser cannot have it, and the card's OAuth (or
- *   the retry) is the next step.
+ *   offered again), and the card's OAuth (or the retry) is the next step; or
+ *   this browser cannot have it, and the window says how to use it on a
+ *   computer ahead of them (carnet#2192).
  */
 export type SignInExtensionStep = 'run' | 'install' | null;
 

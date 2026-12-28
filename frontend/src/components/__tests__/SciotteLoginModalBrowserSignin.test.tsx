@@ -67,6 +67,8 @@ const AGENTS = {
   firefox: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0',
   safari:
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15',
+  opera:
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 OPR/116.0.0.0',
 };
 
 // The extension's button, by its own label: it names the provider's page and
@@ -390,6 +392,28 @@ describe('SciotteLoginModal — the sign-in extension after a failed sign-in', (
     expect(await screen.findByTestId('sciotte-oauth-fallback')).toHaveClass('btn-primary');
     expect(screen.queryByTestId('sciotte-extension-step')).toBeNull();
     expect(browserSigninCatalog).not.toHaveBeenCalled();
+  });
+
+  // Opera has no store page here, yet runs an extension added from Chrome's:
+  // the window never tells that athlete their browser cannot run it.
+  it('never says the browser cannot run an extension that answers, before or after its run fails', async () => {
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(AGENTS.opera);
+    detectSigninExtension.mockResolvedValue('0.3.0');
+    signInWithExtension.mockRejectedValue(new Error('closed'));
+    const user = userEvent.setup();
+    renderModal({ onFallBackToOAuth: vi.fn() });
+
+    await logIn(user);
+    const run = await runButton();
+    expect(screen.queryByTestId('sciotte-computer-step')).toBeNull();
+    await user.click(run);
+
+    await screen.findByTestId('sciotte-oauth-fallback');
+    expect(screen.queryByTestId('sciotte-extension-step')).toBeNull();
+    expect(
+      screen.queryByTestId('sciotte-computer-step'),
+      'bug: a browser whose extension just ran was told it cannot run it',
+    ).toBeNull();
   });
 
   it('offers no store link when the server serves no store page, nor a run for a provider it has no page for', async () => {

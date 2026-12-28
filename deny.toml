@@ -37,9 +37,12 @@ ignore = [
     # parser stops past 100 nested arrays or dictionaries (MAX_NESTING_DEPTH).
     # Whatever an uploaded PDF still does to the parser ends the child
     # process, never the server.
-    # Mitigation: drop this entry when lopdf replaces ttf-parser or
-    # pdf-extract moves off it.
-    # Next Review: 2026-12-21
+    # Mitigation: lopdf 0.45 dropped ttf-parser. Drop this entry when a
+    # pdf-extract release takes lopdf 0.45 or later.
+    # Reviewed: 2026-12-28 — pdf-extract 0.12.1 is still the latest and asks
+    #   lopdf ^0.42, whose only ttf_parser call is still FontData::new;
+    #   pdf-extract names neither FontData nor add_font.
+    # Next Review: 2027-01-28
     "RUSTSEC-2026-0192",
 
     # -------------------------------------------------------------------------
@@ -62,7 +65,10 @@ ignore = [
     # Reviewed: 2026-11-24 — pprof 0.15.0 is still the latest and still asks
     #   inferno ^0.11 (crates.io), and the lock still resolves quick-xml
     #   0.26.0, dev-only; unchanged.
-    # Next Review: 2026-12-24
+    # Reviewed: 2026-12-28 — pprof 0.15.0 is still the latest and still asks
+    #   inferno ^0.11; quick-xml 0.26.0 has no normal or build dependent. The
+    #   other quick-xml in the lock, dravr-barrage's 0.42.0, has the fix.
+    # Next Review: 2027-01-28
     "RUSTSEC-2026-0194",
     "RUSTSEC-2026-0195",
 
@@ -93,7 +99,10 @@ ignore = [
     #   FIT decoder is barrage's change alone.
     #
     # Reviewed: 2026-11-22
-    # Next Review: 2026-12-22
+    # Reviewed: 2026-12-28 — chrono 0.4.46 is out and the notice still covers
+    #   every version; fitparser 0.12 (latest) still takes chrono ^0.4, and
+    #   dravr-barrage is still its only way into the build.
+    # Next Review: 2027-01-28
     "RUSTSEC-2026-0543",
 ]
 

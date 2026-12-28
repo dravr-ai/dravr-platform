@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Pins the /sign-in-check page — the provider it names from its token, how it shows the takeover ended, what it tells the iOS app
+// ABOUTME: Pins the /sign-in-check page — the provider it names from its token, how it shows the takeover ended, what it tells the iOS app, the computer step on a phone
 // ABOUTME: Red if a connected or closed takeover reads otherwise, or the iOS app's handler is not told the answer exactly
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -76,6 +76,43 @@ describe('SignInCheck', () => {
     expect(await screen.findByTestId('sign-in-check-closed')).toHaveTextContent(
       i18n.t('shell.sciotteTakeoverEnded', { provider: 'Garmin' }),
     );
+  });
+
+  // The robot check is where a captcha ends a phone's sign-in (carnet#2192).
+  describe('the way on after a check that did not connect', () => {
+    const IPHONE =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1';
+    const DESKTOP_CHROME =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    async function endOn(userAgent: string) {
+      vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(userAgent);
+      const socket = await running();
+      act(() => socket.serverClose());
+      await screen.findByTestId('sign-in-check-closed');
+    }
+
+    it('says to use the extension on a computer on an iPhone', async () => {
+      await endOn(IPHONE);
+      expect(screen.getByTestId('sign-in-check-computer')).toHaveTextContent(
+        i18n.t('app.signInOnComputerBody', { provider: 'Garmin' }),
+      );
+    });
+
+    it('says nothing of it in desktop Chrome, which runs the extension', async () => {
+      await endOn(DESKTOP_CHROME);
+      expect(screen.queryByTestId('sign-in-check-computer')).toBeNull();
+    });
+
+    it('says nothing of it in the iOS app, which words its own next step', async () => {
+      vi.stubGlobal('webkit', { messageHandlers: { dravrSignInCheck: { postMessage: vi.fn() } } });
+      await endOn(IPHONE);
+      expect(screen.queryByTestId('sign-in-check-computer')).toBeNull();
+    });
   });
 
   describe('in the iOS app', () => {

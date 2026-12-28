@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from '@pierre/i18n';
 import { describeApiError, takeoverTarget, takeoverTokenProvider, type TakeoverResult } from '@pierre/ui-logic';
-import { SCIOTTE_LOGIN_PRESETS } from '@pierre/shared-constants';
+import { SCIOTTE_LOGIN_PRESETS, signinExtensionBrowser } from '@pierre/shared-constants';
 import type { SciotteTakeoverOutcome, SignInCheckAppMessage } from '@pierre/shared-types';
 import TakeoverViewer from './takeover/TakeoverViewer';
 import { ALERT_TONE } from './ui';
@@ -47,6 +47,9 @@ export default function SignInCheck({ token }: SignInCheckProps) {
     const target = provider ? takeoverTarget(provider) : null;
     return target ? t(SCIOTTE_LOGIN_PRESETS[target].labelKey) : '';
   }, [token, t]);
+  // A browser that cannot run the sign-in extension is told how to use it on a
+  // computer (carnet#2192). The iOS app words its own next step.
+  const offerComputer = useMemo(() => signinExtensionBrowser(navigator.userAgent) === null && !appHandler(), []);
   const endedMessage = t('shell.sciotteTakeoverEnded', { provider: providerLabel });
   const [state, setState] = useState<CheckState>(() =>
     token ? { kind: 'running' } : { kind: 'closed', message: endedMessage },
@@ -121,6 +124,11 @@ export default function SignInCheck({ token }: SignInCheckProps) {
               </svg>
             </div>
             <p role="alert" className="text-on-surface text-sm max-w-sm mx-auto">{state.message}</p>
+            {offerComputer && providerLabel && (
+              <p className="text-on-surface-variant text-sm max-w-sm mx-auto mt-3" data-testid="sign-in-check-computer">
+                {t('app.signInOnComputerBody', { provider: providerLabel })}
+              </p>
+            )}
           </div>
         )}
       </main>

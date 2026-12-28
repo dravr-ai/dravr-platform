@@ -22,9 +22,10 @@
 //!   form POST carrying the page's sign-in session, never in a URL.
 //!
 //! A failed sign-in on the page offers the Dravr sign-in extension where the
-//! browser can run one (run it, or add it from its store), then the
-//! provider's OAuth where the provider has one and a seat is free, with the
-//! retry kept (carnet#1617). That OAuth start says the sign-in failed
+//! browser can run one (run it, or add it from its store), or says how to use
+//! it on a computer where it cannot (carnet#2192), then the provider's OAuth
+//! where the provider has one and a seat is free, with the retry kept
+//! (carnet#1617). That OAuth start says the sign-in failed
 //! (`sign_in_blocked`), so a dead grant is authorized instead of being sent
 //! back here. This page is where every chat reconnect link and every dead
 //! grant's OAuth start lands, so none of them dead-ends on a failed sign-in.

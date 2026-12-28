@@ -8,7 +8,8 @@
 //!
 //! The account sign-in goes first; any failure offers the extension where the
 //! browser can run one: run it when it answers, its store page when it does
-//! not. Where it installs from lives here once, served to the web and mobile
+//! not. Any other browser is told how to use it on a computer (carnet#2192).
+//! Where it installs from lives here once, served to the web and mobile
 //! clients in the browser-sign-in catalog (`extension_store_urls`) and
 //! embedded in the hosted sign-in and connect pages, which also carry
 //! [`HOSTED_EXTENSION_SCRIPT`] to reach it.

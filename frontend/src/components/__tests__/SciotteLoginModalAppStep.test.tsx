@@ -1,5 +1,5 @@
-// ABOUTME: carnet#2065 — a failed provider sign-in on an iPhone or iPad offers the Dravr app, which signs in on the provider's own page
-// ABOUTME: Pins the app step's link per provider, its place above the OAuth and the retry, and its absence on a desktop browser
+// ABOUTME: A failed provider sign-in where no extension runs says to use it on a computer (carnet#2192), and offers the Dravr app on an iPhone or iPad (carnet#2065)
+// ABOUTME: Pins the computer step's browsers, the app step's link per provider and its place after the OAuth, and the absence of both on desktop Chrome
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -9,6 +9,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import SciotteLoginModal from '../SciotteLoginModal';
 import { ThemeProvider } from '../../hooks/useTheme';
+import { i18n } from '@pierre/i18n';
 import type { SciotteTarget } from '@pierre/shared-types';
 
 const sciotteLogin = vi.fn();
@@ -34,6 +35,10 @@ vi.mock('../OAuthAppSetupModal', () => ({ default: () => null }));
 const AGENTS = {
   iphone:
     'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+  android:
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+  safari:
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15',
   chrome:
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
 };
@@ -53,7 +58,7 @@ async function failSignIn() {
   await user.click(screen.getByRole('button', { name: 'Log In' }));
 }
 
-describe('SciotteLoginModal — the Dravr app after a failed sign-in on an iPhone', () => {
+describe('SciotteLoginModal — a failed sign-in where no extension runs', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     browserSigninCatalog.mockResolvedValue({ providers: [], extension_store_urls: {} });
@@ -64,7 +69,7 @@ describe('SciotteLoginModal — the Dravr app after a failed sign-in on an iPhon
     vi.restoreAllMocks();
   });
 
-  it('links the app to the provider it failed on, ahead of the OAuth', async () => {
+  it('links the app to the provider it failed on, after the OAuth', async () => {
     vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(AGENTS.iphone);
     renderModal('garmin', vi.fn());
     await failSignIn();
@@ -74,10 +79,21 @@ describe('SciotteLoginModal — the Dravr app after a failed sign-in on an iPhon
     expect(screen.queryByTestId('sciotte-extension-step'), 'bug: a phone was offered the extension').toBeNull();
     const oauth = screen.getByTestId('sciotte-oauth-fallback');
     expect(
-      open.compareDocumentPosition(oauth) & Node.DOCUMENT_POSITION_FOLLOWING,
-      'bug: the OAuth came before the app step',
+      oauth.compareDocumentPosition(open) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'bug: the app step came before the OAuth',
     ).toBeTruthy();
-    expect(oauth.className, 'bug: the OAuth kept the primary place beside the app step').not.toMatch(/btn-primary/);
+    expect(oauth.className, 'bug: the OAuth lost the primary place to the app step').toMatch(/btn-primary/);
+    expect(open.className).not.toMatch(/btn-primary/);
+  });
+
+  it.each(['iphone', 'android', 'safari'] as const)('says to use the extension on a computer on %s', async (device) => {
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(AGENTS[device]);
+    renderModal('garmin', vi.fn());
+    await failSignIn();
+
+    expect(await screen.findByTestId('sciotte-computer-step')).toHaveTextContent(
+      i18n.t('app.signInOnComputerBody', { provider: 'Garmin' }),
+    );
   });
 
   it('links the app by the provider key the sign-in routes use', async () => {
@@ -95,5 +111,6 @@ describe('SciotteLoginModal — the Dravr app after a failed sign-in on an iPhon
 
     await screen.findByTestId('sciotte-oauth-fallback');
     expect(screen.queryByTestId('sciotte-app-step'), 'bug: a desktop browser was offered the app').toBeNull();
+    expect(screen.queryByTestId('sciotte-computer-step'), 'bug: desktop Chrome was sent to a computer').toBeNull();
   });
 });

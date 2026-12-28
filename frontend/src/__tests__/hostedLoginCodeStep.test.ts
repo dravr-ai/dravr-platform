@@ -4,7 +4,7 @@
 
 // ABOUTME: Runs both hosted sign-in pages' own scripts: a refused code keeps the page on its code step, empty and focused
 // ABOUTME: Pins the inline refusal, a lapsed or challenged sign-in, the pagehide cancel, a Garmin grant's history sign-in, the OAuth fallback, a Garmin sign-in that ends connected,
-// ABOUTME: a number match left for another method once the poll in flight answers, a look that gets no answer looked at again, a dropped login asked for again, the phone prompt's choice worded, the sign-in extension step every failure leads to, its browser rule matching the web app's (carnet#1617), and the Dravr app an iPhone is offered (carnet#2065)
+// ABOUTME: a number match left for another method once the poll in flight answers, a look that gets no answer looked at again, a dropped login asked for again, the phone prompt's choice worded, the sign-in extension step every failure leads to, its browser rule matching the web app's (carnet#1617), the extension on a computer where none can run (carnet#2192), and the Dravr app an iPhone is offered (carnet#2065)
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -64,6 +64,7 @@ function scriptStrings(page: Page): Record<string, string> {
     return {
       ...shared,
       extensionStepBody: fill(text('hosted.common.extensionStepBody'), PROVIDER),
+      computerStepBody: fill(text('hosted.common.computerStepBody'), PROVIDER),
       appStepBody: fill(text('hosted.common.appStepBody'), PROVIDER),
       openInApp: text('hosted.common.openInApp'),
       signInOnProviderPage: fill(text('hosted.common.signInOnProviderPage'), PROVIDER),
@@ -102,6 +103,7 @@ function scriptStrings(page: Page): Record<string, string> {
     historyCopying: text('hosted.picker.historyCopying'),
     oauthRetry: text('hosted.picker.oauthRetry'),
     extensionStepBody: text('hosted.common.extensionStepBody'),
+    computerStepBody: text('hosted.common.computerStepBody'),
     appStepBody: text('hosted.common.appStepBody'),
     openInApp: text('hosted.common.openInApp'),
     signInOnProviderPage: text('hosted.common.signInOnProviderPage'),
@@ -1130,10 +1132,10 @@ describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — the sign-i
     expect(view.navigations).toEqual([fallbackStart]);
   });
 
-  // On an iPhone or iPad no extension runs: the Dravr app signs in on the
-  // provider's own page, so its link leads and the OAuth steps aside
-  // (carnet#2065).
-  it('leads with the Dravr app on an iPhone, the OAuth beside it', async () => {
+  // Where no extension runs, the page says to use it on a computer
+  // (carnet#2192), and the OAuth leads. The Dravr app comes after it, for the
+  // athlete who has it (carnet#2065).
+  it('says to use the extension on a computer on an iPhone, the app after the OAuth', async () => {
     const view = failedSignIn(
       { status: 400, body: { details: { reason: 'login_challenge' } } },
       { userAgent: IPHONE_CHROME, oauthFallback: true },
@@ -1145,10 +1147,13 @@ describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — the sign-i
     expect(view.byId('error-app').textContent).toBe(text('hosted.common.openInApp'));
     expect(view.byId('error-app-body').textContent).toBe(named('hosted.common.appStepBody'));
     expect(view.visible('error-oauth')).toBe(true);
-    expect(view.byId('error-oauth').className, 'bug: the OAuth kept the lead beside the app').toContain('btn-secondary');
+    expect(view.visible('error-computer-body'), 'bug: a phone was not told about the extension').toBe(true);
+    expect(view.byId('error-computer-body').textContent).toBe(named('hosted.common.computerStepBody'));
+    expect(view.byId('error-oauth').className, 'bug: the app took the lead from the OAuth').toContain('btn-primary');
+    expect(view.byId('error-app').className).toContain('btn-secondary');
   });
 
-  it('offers no app on a desktop browser', async () => {
+  it('says to use the extension on a computer on desktop Safari, and offers no app', async () => {
     const view = failedSignIn(
       { status: 400, body: { details: { reason: 'login_challenge' } } },
       { userAgent: DESKTOP_SAFARI, oauthFallback: true },
@@ -1157,14 +1162,16 @@ describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — the sign-i
     await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
     expect(view.visible('error-app'), 'bug: a desktop browser was offered the app').toBe(false);
     expect(view.visible('error-app-body')).toBe(false);
+    expect(view.visible('error-computer-body'), 'bug: Safari was not told where the extension runs').toBe(true);
     expect(view.byId('error-oauth').className).toContain('btn-primary');
   });
 
-  it('offers no app when the link itself lapsed', async () => {
+  it('offers neither a computer nor the app when the link itself lapsed', async () => {
     const view = failedSignIn({ status: 401, body: {} }, { userAgent: IPHONE_CHROME, oauthFallback: true });
 
     await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
     expect(view.visible('error-app'), 'bug: a lapsed link offered the app').toBe(false);
+    expect(view.visible('error-computer-body'), 'bug: a lapsed link sent the athlete to a computer').toBe(false);
   });
 
   it('goes on to the OAuth once the extension failed, and never offers it again', async () => {
