@@ -311,19 +311,16 @@ macro_rules! impl_agents_repository {
                 if !self.agent_owned(agent_id, user_id, tenant_id).await? {
                     return Ok(None);
                 }
+                let (system_prompt, instructions) = request.prompt_after(&existing);
                 let title = request.title.as_ref().unwrap_or(&existing.title);
                 let description = request.description.clone().or(existing.description);
-                let system_prompt = request
-                    .system_prompt
-                    .as_ref()
-                    .unwrap_or(&existing.system_prompt);
                 let category = request.category.unwrap_or(existing.category);
                 let tags = request.tags.as_ref().unwrap_or(&existing.tags);
                 let sample_prompts = request
                     .sample_prompts
                     .as_ref()
                     .unwrap_or(&existing.sample_prompts);
-                let token_count = estimate_prompt_tokens(system_prompt);
+                let token_count = estimate_prompt_tokens(&system_prompt);
                 let startup_query: Option<String> = if request.startup_query.is_some() {
                     request
                         .startup_query
@@ -350,7 +347,6 @@ macro_rules! impl_agents_repository {
                 };
                 let purpose = request.purpose.clone().or(existing.purpose);
                 let when_to_use = request.when_to_use.clone().or(existing.when_to_use);
-                let instructions = request.instructions.clone().or(existing.instructions);
                 let example_inputs = request.example_inputs.clone().or(existing.example_inputs);
                 let example_outputs = request.example_outputs.clone().or(existing.example_outputs);
                 let success_criteria = request
@@ -362,11 +358,6 @@ macro_rules! impl_agents_repository {
                 let max_tool_iterations = request
                     .max_tool_iterations
                     .resolve(existing.max_tool_iterations);
-                // Updated instructions are the runtime prompt too.
-                let system_prompt = instructions
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(system_prompt);
 
                 let mut tx = self.begin_agent_write().await?;
                 Self::guard_coach_facing(&mut tx, agent_id, tags).await?;
@@ -386,7 +377,7 @@ macro_rules! impl_agents_repository {
                 let result = sqlx::query(UPDATE_AGENT_SQL)
                     .bind(title)
                     .bind(&description)
-                    .bind(system_prompt)
+                    .bind(&system_prompt)
                     .bind(category.as_str())
                     .bind(&tags_json)
                     .bind(&prompts_json)
@@ -717,8 +708,7 @@ macro_rules! impl_agents_repository {
                 let title = request.title.as_ref().unwrap_or(&existing.title);
                 let description = request.description.clone().or(existing.description);
                 let system_prompt = request
-                    .system_prompt
-                    .as_ref()
+                    .new_system_prompt()
                     .unwrap_or(&existing.system_prompt);
                 let category = request.category.unwrap_or(existing.category);
                 let tags = request.tags.as_ref().unwrap_or(&existing.tags);
@@ -970,7 +960,7 @@ macro_rules! impl_agents_repository {
                 // Only the owner may revert; refuse before anything is written,
                 // so a denied call leaves neither the agent nor its history
                 // touched.
-                let owned = self
+                let current = self
                     .fetch_one_agent(
                         sqlx::query(AGENT_OF_TENANT_SQL)
                             .bind(agent_id)
@@ -978,10 +968,8 @@ macro_rules! impl_agents_repository {
                         "get coach for revert",
                     )
                     .await?
-                    .is_some_and(|agent| agent.user_id == user_id);
-                if !owned {
-                    return Err(AppError::not_found(format!("Coach {agent_id}")));
-                }
+                    .filter(|agent| agent.user_id == user_id)
+                    .ok_or_else(|| AppError::not_found(format!("Coach {agent_id}")))?;
                 let snapshot = &target.content_snapshot;
                 let title = snapshot
                     .get("title")
@@ -1019,13 +1007,18 @@ macro_rules! impl_agents_repository {
                 Self::snapshot_agent(&mut tx, agent_id, user_id, Some(&summary)).await?;
                 let tags_json = serde_json::to_string(&tags)?;
                 let prompts_json = serde_json::to_string(&sample_prompts)?;
-                // A revert restores neither the purpose nor the instructions,
-                // and clears a description its version did not have.
+                // A revert leaves the purpose as it stands and clears a
+                // description its version did not have. Instructions are the
+                // prompt's second copy, so they follow it where there are any.
+                let instructions = current
+                    .instructions
+                    .filter(|text| !text.is_empty())
+                    .map(|_| system_prompt);
                 let words = [
                     Some(title),
                     Some(description.as_deref().unwrap_or_default()),
                     None,
-                    None,
+                    instructions,
                     Some(tags_json.as_str()),
                     Some(prompts_json.as_str()),
                 ];

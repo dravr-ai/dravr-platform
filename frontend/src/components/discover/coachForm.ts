@@ -20,7 +20,6 @@ export interface AgentFormData {
   // Structured sections for marketplace-quality agents
   purpose: string;
   when_to_use: string;
-  instructions: string;
   example_inputs: string;
   example_outputs: string;
   success_criteria: string;
@@ -53,7 +52,6 @@ export const DEFAULT_COACH_FORM_DATA: AgentFormData = {
   athlete_profile: false,
   purpose: '',
   when_to_use: '',
-  instructions: '',
   example_inputs: '',
   example_outputs: '',
   success_criteria: '',
@@ -78,7 +76,6 @@ export function coachToFormData(coach: Agent): AgentFormData {
     athlete_profile: dr?.athlete_profile ?? false,
     purpose: coach.purpose || '',
     when_to_use: coach.when_to_use || '',
-    instructions: coach.instructions || '',
     example_inputs: coach.example_inputs || '',
     example_outputs: coach.example_outputs || '',
     success_criteria: coach.success_criteria || '',
@@ -121,7 +118,6 @@ export function formDataToUpdateRequest(data: AgentFormData): UpdateAgentRequest
   // Pass structured sections when provided
   if (data.purpose.trim()) request.purpose = data.purpose.trim();
   if (data.when_to_use.trim()) request.when_to_use = data.when_to_use.trim();
-  if (data.instructions.trim()) request.instructions = data.instructions.trim();
   if (data.example_inputs.trim()) request.example_inputs = data.example_inputs.trim();
   if (data.example_outputs.trim()) request.example_outputs = data.example_outputs.trim();
   if (data.success_criteria.trim()) request.success_criteria = data.success_criteria.trim();

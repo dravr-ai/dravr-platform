@@ -732,7 +732,8 @@ pub struct UpdateAgentRequest {
     pub title: Option<String>,
     /// New description (if provided)
     pub description: Option<String>,
-    /// New system prompt (if provided)
+    /// New system prompt (if provided). When changed, also updates stored
+    /// `instructions`.
     pub system_prompt: Option<String>,
     /// New category (if provided)
     pub category: Option<AgentCategory>,
@@ -750,7 +751,7 @@ pub struct UpdateAgentRequest {
     pub purpose: Option<String>,
     /// New `when_to_use` (if provided)
     pub when_to_use: Option<String>,
-    /// New `instructions` (if provided). When set, also updates `system_prompt`.
+    /// New `instructions` (if provided). When changed, also updates `system_prompt`.
     pub instructions: Option<String>,
     /// New `example_inputs` (if provided)
     pub example_inputs: Option<String>,
@@ -768,6 +769,44 @@ pub struct UpdateAgentRequest {
     /// [`crate::constants::tool_execution`].
     #[serde(default, skip_serializing_if = "FieldUpdate::is_keep")]
     pub max_tool_iterations: FieldUpdate<i32>,
+}
+
+impl UpdateAgentRequest {
+    /// The `(system_prompt, instructions)` an edit of `stored` leaves behind.
+    ///
+    /// The two are one text: `system_prompt` is what a turn runs on, and
+    /// `instructions`, where an agent has them, are its copy in the structured
+    /// sections. The one the request changes becomes both, `instructions`
+    /// first when it changes both. A blank prompt is no change: an agent
+    /// always keeps one to run on. A client may send back a text it only read,
+    /// so one equal to the stored text is not a change; `instructions` are
+    /// compared without their edge whitespace, which such a client may trim.
+    #[must_use]
+    pub fn prompt_after(&self, stored: &Agent) -> (String, Option<String>) {
+        let kept = stored.instructions.as_deref().unwrap_or_default();
+        if let Some(new) = self
+            .instructions
+            .as_ref()
+            .filter(|new| !new.trim().is_empty() && new.trim() != kept.trim())
+        {
+            return (new.clone(), Some(new.clone()));
+        }
+        let prompt = self.new_system_prompt().unwrap_or(&stored.system_prompt);
+        let instructions = match self.instructions.as_deref() {
+            Some("") => Some(String::new()),
+            _ if !kept.is_empty() && *prompt != stored.system_prompt => Some(prompt.clone()),
+            _ => stored.instructions.clone(),
+        };
+        (prompt.clone(), instructions)
+    }
+
+    /// The `system_prompt` this request writes, `None` when absent or blank.
+    #[must_use]
+    pub fn new_system_prompt(&self) -> Option<&String> {
+        self.system_prompt
+            .as_ref()
+            .filter(|prompt| !prompt.trim().is_empty())
+    }
 }
 
 /// Filter options for listing agents
@@ -969,6 +1008,94 @@ mod tests {
         assert_eq!(
             first_athlete_facing(&catalogue).map(|a| a.id.to_string()),
             Some(ENDURANCE.to_owned())
+        );
+    }
+
+    /// What an edit of an agent holding `prompt` and `instructions` leaves.
+    fn edited(
+        prompt: &str,
+        instructions: Option<&str>,
+        request: serde_json::Value,
+    ) -> (String, Option<String>) {
+        let mut stored = agent(ENDURANCE, &[]);
+        prompt.clone_into(&mut stored.system_prompt);
+        stored.instructions = instructions.map(str::to_owned);
+        serde_json::from_value::<UpdateAgentRequest>(request)
+            .unwrap()
+            .prompt_after(&stored)
+    }
+
+    fn both(text: &str) -> (String, Option<String>) {
+        (text.to_owned(), Some(text.to_owned()))
+    }
+
+    #[test]
+    fn the_text_an_edit_changes_becomes_the_prompt_and_the_instructions() {
+        let old = Some("old");
+        assert_eq!(
+            edited("old", old, json!({"system_prompt": "new"})),
+            both("new")
+        );
+        assert_eq!(
+            edited("old", old, json!({"instructions": "new"})),
+            both("new")
+        );
+        assert_eq!(
+            edited(
+                "old",
+                old,
+                json!({"system_prompt": "new", "instructions": "old"})
+            ),
+            both("new"),
+            "instructions sent back unread overwrote the new prompt"
+        );
+        assert_eq!(
+            edited(
+                "old\n",
+                Some("old\n"),
+                json!({"system_prompt": "new", "instructions": "old"})
+            ),
+            both("new"),
+            "instructions sent back trimmed overwrote the new prompt"
+        );
+        assert_eq!(
+            edited(
+                "old",
+                old,
+                json!({"system_prompt": "a", "instructions": "b"})
+            ),
+            both("b")
+        );
+    }
+
+    #[test]
+    fn an_edit_that_changes_neither_text_keeps_both() {
+        let stored = ("live".to_owned(), Some("stale".to_owned()));
+        assert_eq!(edited("live", Some("stale"), json!({"title": "T"})), stored);
+        assert_eq!(
+            edited(
+                "live",
+                Some("stale"),
+                json!({"system_prompt": "live", "instructions": "stale"})
+            ),
+            stored
+        );
+    }
+
+    #[test]
+    fn a_blank_text_never_becomes_the_prompt() {
+        for request in [json!({"instructions": "  "}), json!({"system_prompt": ""})] {
+            assert_eq!(edited("old", Some("old"), request), both("old"));
+        }
+    }
+
+    #[test]
+    fn an_agent_without_instructions_gains_none_from_its_prompt() {
+        let request = json!({"system_prompt": "new"});
+        assert_eq!(edited("old", None, request), ("new".to_owned(), None));
+        assert_eq!(
+            edited("old", Some("old"), json!({"instructions": ""})),
+            ("old".to_owned(), Some(String::new()))
         );
     }
 

@@ -1178,10 +1178,12 @@ pub(crate) const GET_VERSION_SQL: &str = r"
 
 /// Restore a snapshot onto the agent. Owner-gated like `UPDATE_AGENT_SQL`:
 /// a non-owner in the same tenant matches no row, which closes the
-/// version-revert IDOR.
+/// version-revert IDOR. Instructions, where the agent has any, follow the
+/// restored prompt.
 pub(crate) const REVERT_AGENT_SQL: &str = r"
     UPDATE agents SET title = $1, description = $2, system_prompt = $3,
-        category = $4, tags = $5, sample_prompts = $6, token_count = $7, updated_at = $8
+        category = $4, tags = $5, sample_prompts = $6, token_count = $7, updated_at = $8,
+        instructions = CASE WHEN COALESCE(instructions, '') = '' THEN instructions ELSE $3 END
     WHERE id = $9 AND user_id = $10 AND tenant_id = $11
 ";
 

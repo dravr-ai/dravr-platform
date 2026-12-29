@@ -668,8 +668,8 @@ async fn an_owners_edit_of_a_copy_is_read_in_every_language() {
         );
     }
 
-    // A revert restores the first version's words, but neither the purpose
-    // nor the instructions, which it leaves as they stand.
+    // A revert restores the first version's words and its prompt, which the
+    // instructions follow; the purpose stays as it stands.
     let reverted = repos
         .agents
         .revert_to_version(&copy_id, 1, athlete, tenant)
@@ -693,6 +693,127 @@ async fn an_owners_edit_of_a_copy_is_read_in_every_language() {
         "title fr",
         "bug: editing a copy rewrote the catalogue agent's translation"
     );
+}
+
+/// The prompt an owner writes is the one their copy answers on, though the copy
+/// carries its origin's instructions, and the two texts never part.
+#[tokio::test]
+async fn an_owners_prompt_replaces_the_instructions_their_copy_carried() {
+    let (database, repos) = setup().await;
+    let (author, author_tenant) = user(&database, "author").await;
+    let (athlete, tenant) = user(&database, "athlete").await;
+    let origin =
+        publish_catalogue_agent(&repos, author, author_tenant, "Hill Coach", "You climb.").await;
+    let origin_id = origin.to_string();
+    let request =
+        |body: serde_json::Value| -> UpdateAgentRequest { serde_json::from_value(body).unwrap() };
+    let texts = |agent: &Agent| {
+        (
+            agent.system_prompt.clone(),
+            agent.instructions.clone().unwrap_or_default(),
+        )
+    };
+    let both = |text: &str| (text.to_owned(), text.to_owned());
+
+    let sectioned = repos
+        .agents
+        .update(
+            &origin_id,
+            author,
+            author_tenant,
+            &request(serde_json::json!({ "instructions": "You climb." })),
+            None,
+        )
+        .await
+        .unwrap()
+        .expect("the author owns the row");
+    assert_eq!(texts(&sectioned), both("You climb."));
+    overlay(&repos, origin, "fr").await;
+    let copy_id = repos
+        .agents
+        .fork_agent(&origin_id, athlete, tenant)
+        .await
+        .unwrap()
+        .id
+        .to_string();
+
+    for (prompt, body) in [
+        // What the `update_agent` tool sends.
+        (
+            "You descend.",
+            serde_json::json!({ "system_prompt": "You descend." }),
+        ),
+        // What a form that echoes the stored sections sends.
+        (
+            "You rest.",
+            serde_json::json!({ "system_prompt": "You rest.", "instructions": "You descend." }),
+        ),
+    ] {
+        let edited = repos
+            .agents
+            .update(&copy_id, athlete, tenant, &request(body), None)
+            .await
+            .unwrap()
+            .expect("the owner edits their copy");
+        assert_eq!(
+            texts(&edited),
+            both(prompt),
+            "bug: the owner's prompt was dropped"
+        );
+        assert_eq!(
+            words_in(&repos, &edited, "fr").await[3],
+            prompt,
+            "bug: French still reads the instructions the prompt replaced"
+        );
+    }
+
+    let reverted = repos
+        .agents
+        .revert_to_version(&copy_id, 1, athlete, tenant)
+        .await
+        .unwrap();
+    assert_eq!(texts(&reverted), both("You climb."));
+    assert_eq!(words_in(&repos, &reverted, "fr").await[3], "You climb.");
+    let renamed = repos
+        .agents
+        .update(
+            &copy_id,
+            athlete,
+            tenant,
+            &request(serde_json::json!({ "title": "Mes côtes" })),
+            None,
+        )
+        .await
+        .unwrap()
+        .expect("the owner edits their copy");
+    assert_eq!(
+        texts(&renamed),
+        both("You climb."),
+        "bug: a rename undid the revert"
+    );
+
+    let administered = repos
+        .agents
+        .update_system_agent(
+            &origin_id,
+            author_tenant,
+            &request(serde_json::json!({ "system_prompt": "You climb well." })),
+        )
+        .await
+        .unwrap()
+        .expect("the catalogue agent is the tenant's");
+    assert_eq!(texts(&administered), both("You climb well."));
+    let blanked = repos
+        .agents
+        .update_system_agent(
+            &origin_id,
+            author_tenant,
+            &request(serde_json::json!({ "system_prompt": "" })),
+        )
+        .await
+        .unwrap()
+        .expect("the catalogue agent is the tenant's");
+    assert_eq!(texts(&blanked), both("You climb well."));
 }
 
 /// A catalogue agent's translations come from its files: an edit of its own

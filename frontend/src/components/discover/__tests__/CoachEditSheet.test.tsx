@@ -11,7 +11,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Agent } from '@pierre/shared-types';
 import { i18n } from '@pierre/i18n';
 import CoachEditSheet from '../CoachEditSheet';
-import { DEFAULT_COACH_FORM_DATA, formDataToUpdateRequest, type AgentFormData } from '../coachForm';
+import { DEFAULT_COACH_FORM_DATA, coachToFormData, formDataToUpdateRequest, type AgentFormData } from '../coachForm';
 import { apiRefusal } from '../../../test/apiRefusal';
 
 const getCoach = vi.fn();
@@ -247,6 +247,16 @@ describe('CoachEditSheet', () => {
     expect(await screen.findByText("Couldn't load this agent")).toBeInTheDocument();
     expect(screen.getByText('Coach coach-tempo not found')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Edit Agent' })).not.toBeInTheDocument();
+  });
+});
+
+describe('agent form → update request prompt', () => {
+  it('sends the prompt it shows and not the stored instructions behind it', () => {
+    const stored = { title: COACH_TITLE, system_prompt: 'Old.', instructions: 'Old.' } as Agent;
+    const request = formDataToUpdateRequest({ ...coachToFormData(stored), system_prompt: 'New.' });
+
+    expect(request.system_prompt).toBe('New.');
+    expect('instructions' in request).toBe(false);
   });
 });
 

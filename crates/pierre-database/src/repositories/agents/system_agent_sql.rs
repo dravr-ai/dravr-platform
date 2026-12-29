@@ -56,10 +56,12 @@ pub(crate) const GET_SYSTEM_AGENT_SQL: &str = concat!(
     " FROM agents WHERE id = $1 AND tenant_id = $2 AND is_system = TRUE"
 );
 
-/// Update a system agent's content.
+/// Update a system agent's content. Its instructions, where it has any, follow
+/// the prompt.
 pub(crate) const UPDATE_SYSTEM_AGENT_SQL: &str = r"
     UPDATE agents SET title = $1, description = $2, system_prompt = $3,
-        category = $4, tags = $5, sample_prompts = $6, token_count = $7, updated_at = $8
+        category = $4, tags = $5, sample_prompts = $6, token_count = $7, updated_at = $8,
+        instructions = CASE WHEN COALESCE(instructions, '') = '' THEN instructions ELSE $3 END
     WHERE id = $9 AND tenant_id = $10 AND is_system = TRUE
 ";
 
