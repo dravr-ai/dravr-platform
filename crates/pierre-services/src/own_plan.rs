@@ -91,7 +91,8 @@ pub struct LiveWrite<'a> {
 ///
 /// Each human coach the athlete shares with is told of the dates it changed
 /// once the athlete has stopped changing them ([`plan_changed`]), on a wake
-/// queued through `wakes`; without it, the hourly sweep tells them.
+/// queued through `wakes`; without it, the hourly sweep tells them. A first
+/// plan changes none, and is not told.
 ///
 /// # Errors
 ///
@@ -108,7 +109,9 @@ pub async fn write_live_weeks(
     let tenant_id = tenant.to_string();
     let user_id = athlete.to_string();
     let starts: BTreeSet<&str> = write.weeks.iter().map(|week| week.week_start).collect();
-    let before = live_weeks_at(repos, &tenant_id, &user_id, &starts).await?;
+    let held = live_weeks_at(repos, &tenant_id, &user_id, &starts).await?;
+    let had_a_plan = held.is_some();
+    let before = held.unwrap_or_default();
     let laid_outline = write.outline.is_some();
     let saved = repos
         .training_plans
@@ -144,7 +147,9 @@ pub async fn write_live_weeks(
         );
     }
     let mut dates = plan_change_history::dates_changed(&before, &saved.weeks);
-    plan_changed(repos, wakes, (tenant, athlete), &before, &dates).await;
+    if had_a_plan {
+        plan_changed(repos, wakes, (tenant, athlete), &before, &dates).await;
+    }
     dates.extend_from_slice(write.marked);
     if laid_outline || !dates.is_empty() {
         let change = PlanChange {
@@ -157,27 +162,31 @@ pub async fn write_live_weeks(
     Ok(saved)
 }
 
-/// The athlete's live weeks whose `week_start` is in `starts`.
+/// The athlete's live weeks whose `week_start` is in `starts`; `None` when
+/// they have no live plan.
 async fn live_weeks_at(
     repos: &RepositoryRegistry,
     tenant_id: &str,
     user_id: &str,
     starts: &BTreeSet<&str>,
-) -> AppResult<Vec<PlanWeek>> {
+) -> AppResult<Option<Vec<PlanWeek>>> {
     let Some(plan) = repos
         .training_plans
         .get_active_plan(tenant_id, user_id)
         .await?
     else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
-    Ok(repos
+    let weeks = repos
         .training_plans
         .list_plan_weeks(tenant_id, user_id, &plan.id, false)
-        .await?
-        .into_iter()
-        .filter(|week| starts.contains(week.week_start.as_str()))
-        .collect())
+        .await?;
+    Ok(Some(
+        weeks
+            .into_iter()
+            .filter(|week| starts.contains(week.week_start.as_str()))
+            .collect(),
+    ))
 }
 
 /// Rebase the athlete's own overlay over a live write that turned `before`

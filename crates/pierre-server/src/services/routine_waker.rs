@@ -220,13 +220,15 @@ impl Wake {
         }
     }
 
-    /// A wake for the end of `athlete_id`'s quiet time at `fire_at`.
+    /// A wake for the end of `athlete_id`'s quiet time at `fire_at`, moved to
+    /// the end of that second. [`Self::task_id`] names a wake by its second,
+    /// so two changes in one second share a wake, which must come after both.
     #[must_use]
     pub fn own_plan_quiet(tenant_id: Uuid, athlete_id: Uuid, fire_at: Timestamp) -> Self {
         Self::OwnPlanQuiet {
             tenant_id,
             athlete_id,
-            fire_at_ms: fire_at.epoch_millis(),
+            fire_at_ms: (fire_at.epoch_millis().div_euclid(1000) + 1) * 1000,
         }
     }
 

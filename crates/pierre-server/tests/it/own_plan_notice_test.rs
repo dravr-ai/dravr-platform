@@ -15,6 +15,7 @@
 #![allow(missing_docs)]
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
@@ -26,11 +27,12 @@ use pierre_notifications::NotificationEvent;
 use pierre_services::data_access_requests::written_day;
 use pierre_services::own_plan_notice::QUIET_MINUTES;
 use serde_json::{json, Value};
+use tokio::time::sleep;
 
 use crate::coach_session_editor_route_test::{athletes_session, monday, ymd, Fixture, Person};
 use crate::helpers::axum_test::AxumTestRequest;
 use crate::messaging_fixtures::{CapturingChannel, FakeResolver};
-use crate::own_plan_routes_test::{self, expect, live_week, on, session};
+use crate::own_plan_routes_test::{self, expect, live_week, on};
 use crate::recording_post::RecordingPost;
 use crate::routine_harness::{run_until, QueuedWakes};
 
@@ -212,8 +214,8 @@ async fn a_wake_before_the_athlete_has_stopped_tells_no_one() {
     let coached = Coached::new().await;
     coached.rewrites(next(3), "athlete run", "Easy 30").await;
     let first = coached.wakes.pending()[0];
-    // Far enough apart that the two wakes are two moments.
-    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    // A wake is named by its second: far enough apart to be two wakes.
+    sleep(Duration::from_millis(1_100)).await;
     coached.rewrites(next(4), "athlete run", "Easy 30").await;
 
     let early = coached
@@ -255,6 +257,25 @@ async fn an_undone_change_is_not_told() {
         dates(&coached.one_notice().await),
         json!([ymd(next(4))]),
         "bug: a day put back is named beside the one that changed"
+    );
+}
+
+/// A first plan is no change of one: nothing waits to be told of the season
+/// the fixture's athlete saved.
+#[tokio::test]
+async fn a_first_plan_is_not_told() {
+    let fx = Fixture::new(true).await;
+    let waiting = fx
+        .res
+        .common
+        .repos
+        .own_plan_changes
+        .list_settled(after_quiet())
+        .await
+        .unwrap();
+    assert!(
+        waiting.is_empty(),
+        "bug: a first plan waits to be told as a change: {waiting:?}"
     );
 }
 
@@ -371,7 +392,10 @@ async fn an_athlete_with_no_coach_records_nothing() {
         .hand(
             &on(2),
             0,
-            json!({ "expect": expect("Easy 45"), "day": session(&on(2), "Easy 30") }),
+            json!({ "expect": expect("Easy 45"), "day": {
+                "rest": false, "sport": "run", "workout": "Easy 30", "duration_min": 30,
+                "intensity": "Z1",
+            } }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "fixture: the change lands: {body}");
