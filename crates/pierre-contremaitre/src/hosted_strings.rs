@@ -98,12 +98,8 @@ pub const KEY_HOSTED_COMMON_REMEMBER_SIGN_IN_HINT: &str = "hosted.common.remembe
 pub const KEY_HOSTED_COMMON_TRY_AGAIN: &str = "hosted.common.tryAgain";
 /// Key: "That didn't work. The Dravr extension signs you in on `{0}`'s own page, in this browser, and hands the session to Dravr."
 pub const KEY_HOSTED_COMMON_EXTENSION_STEP_BODY: &str = "hosted.common.extensionStepBody";
-/// Key: "If the Dravr app is on this iPhone, it signs you in on `{0}`'s own page and hands the session to Dravr."
-pub const KEY_HOSTED_COMMON_APP_STEP_BODY: &str = "hosted.common.appStepBody";
 /// Key: "This browser can't run the Dravr extension. On a computer, open app.dravr.ai in Chrome, Edge or Firefox, sign in to `{0}` there, and install the Dravr extension when Dravr offers it."
 pub const KEY_HOSTED_COMMON_COMPUTER_STEP_BODY: &str = "hosted.common.computerStepBody";
-/// Key: "Open in the Dravr app" No format placeholders.
-pub const KEY_HOSTED_COMMON_OPEN_IN_APP: &str = "hosted.common.openInApp";
 /// Key: "Sign in on `{0}`'s page"
 pub const KEY_HOSTED_COMMON_SIGN_IN_ON_PROVIDER_PAGE: &str = "hosted.common.signInOnProviderPage";
 /// Key: "Install the Dravr extension for `{0}`" — the browser, filled by the page's script.

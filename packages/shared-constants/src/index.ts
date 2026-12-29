@@ -256,8 +256,6 @@ export {
   cardStatus,
   connectPlan,
   credentialFallbackOnRefusal,
-  dravrAppConnectLink,
-  dravrAppDevice,
   oauthFallbackTarget,
   refusalReturnsToCard,
   signInExtensionStep,
