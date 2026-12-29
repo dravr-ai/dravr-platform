@@ -23,6 +23,7 @@ use std::env;
 use dravr_tronc::apple::{AppleKeyError, AppleP8Key};
 use tracing::{error, info};
 
+use crate::config::oauth::configured_credential;
 use crate::oauth2_server::first_party::MOBILE_TEAM_ID;
 
 /// The environment variable holding the APNs key's 10-character Key ID.
@@ -51,23 +52,29 @@ impl ApnsKeySetup {
     #[must_use]
     pub fn from_env() -> Self {
         Self::from_values(
-            env::var(APNS_KEY_ID_VAR).ok().as_deref(),
-            env::var(APNS_PRIVATE_KEY_VAR).ok().as_deref(),
+            env::var(APNS_KEY_ID_VAR).ok(),
+            env::var(APNS_PRIVATE_KEY_VAR).ok(),
         )
     }
 
-    /// The setup a key id and a PEM describe, a blank value counting as
-    /// absent.
+    /// The setup a key id and a PEM describe, a blank value or the
+    /// infrastructure's placeholder counting as absent
+    /// ([`configured_credential`]).
     #[must_use]
-    pub fn from_values(key_id: Option<&str>, private_key: Option<&str>) -> Self {
-        match (present(key_id), present(private_key)) {
+    fn from_values(key_id: Option<String>, private_key: Option<String>) -> Self {
+        match (
+            configured_credential(key_id),
+            configured_credential(private_key),
+        ) {
             (None, None) => Self::Off,
             (Some(_), None) => Self::Missing(APNS_PRIVATE_KEY_VAR),
             (None, Some(_)) => Self::Missing(APNS_KEY_ID_VAR),
-            (Some(key_id), Some(pem)) => match AppleP8Key::from_pem(MOBILE_TEAM_ID, key_id, pem) {
-                Ok(key) => Self::Ready(key),
-                Err(e) => Self::Refused(e),
-            },
+            (Some(key_id), Some(pem)) => {
+                match AppleP8Key::from_pem(MOBILE_TEAM_ID, &key_id, &pem) {
+                    Ok(key) => Self::Ready(key),
+                    Err(e) => Self::Refused(e),
+                }
+            }
         }
     }
 
@@ -109,52 +116,66 @@ fn log_push_off(why: &str) {
     error!("APNs push is off: {why}");
 }
 
-/// `value` trimmed, a blank one counting as absent.
-fn present(value: Option<&str>) -> Option<&str> {
-    value.map(str::trim).filter(|v| !v.is_empty())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::apple_oidc::tests::generated_p8;
 
+    /// What Terraform seeds both secrets with until the key is added.
+    const PLACEHOLDER: &str = "PLACEHOLDER_FILL_MANUALLY";
+
+    fn from_values(key_id: Option<&str>, private_key: Option<&str>) -> ApnsKeySetup {
+        ApnsKeySetup::from_values(
+            key_id.map(ToOwned::to_owned),
+            private_key.map(ToOwned::to_owned),
+        )
+    }
+
     #[test]
     fn push_is_off_unless_both_values_are_set() {
         assert!(
-            matches!(ApnsKeySetup::from_values(None, None), ApnsKeySetup::Off),
+            matches!(from_values(None, None), ApnsKeySetup::Off),
             "bug: no APNs variable set did not read as push off by choice"
         );
         assert!(
+            matches!(from_values(Some("  "), Some("")), ApnsKeySetup::Off),
+            "bug: blank APNs variables did not read as unset"
+        );
+        assert!(
             matches!(
-                ApnsKeySetup::from_values(Some("  "), Some("")),
+                from_values(Some(PLACEHOLDER), Some(PLACEHOLDER)),
                 ApnsKeySetup::Off
             ),
-            "bug: blank APNs variables did not read as unset"
+            "bug: the infrastructure's placeholders did not read as push off by choice"
         );
         let pem = generated_p8();
         assert!(
             matches!(
-                ApnsKeySetup::from_values(Some("KEY1234567"), None),
+                from_values(Some("KEY1234567"), None),
                 ApnsKeySetup::Missing(APNS_PRIVATE_KEY_VAR)
             ),
             "bug: a key id without its PEM did not name the missing PEM"
         );
         assert!(
             matches!(
-                ApnsKeySetup::from_values(None, Some(&pem)),
+                from_values(None, Some(&pem)),
                 ApnsKeySetup::Missing(APNS_KEY_ID_VAR)
             ),
             "bug: a PEM without its key id did not name the missing key id"
+        );
+        assert!(
+            matches!(
+                from_values(Some("KEY1234567"), Some(PLACEHOLDER)),
+                ApnsKeySetup::Missing(APNS_PRIVATE_KEY_VAR)
+            ),
+            "bug: a key id beside a placeholder PEM did not name the missing PEM"
         );
     }
 
     #[test]
     fn a_key_that_signs_turns_push_on_under_the_apps_team() {
         let one_line = generated_p8().replace('\n', "\\n");
-        let ApnsKeySetup::Ready(key) =
-            ApnsKeySetup::from_values(Some(" KEY1234567 "), Some(&one_line))
-        else {
+        let ApnsKeySetup::Ready(key) = from_values(Some(" KEY1234567 "), Some(&one_line)) else {
             panic!("bug: a signing key left push off");
         };
         assert_eq!(
@@ -173,7 +194,7 @@ mod tests {
     fn a_key_that_does_not_sign_leaves_push_off() {
         assert!(
             matches!(
-                ApnsKeySetup::from_values(Some("KEY1234567"), Some("not a pem")),
+                from_values(Some("KEY1234567"), Some("not a pem")),
                 ApnsKeySetup::Refused(AppleKeyError::NotAnEs256Key { .. })
             ),
             "bug: a PEM that does not sign turned push on"

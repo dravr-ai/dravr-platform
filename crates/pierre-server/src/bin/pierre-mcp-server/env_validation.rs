@@ -84,13 +84,13 @@ pub(crate) fn validate_required_environment() -> Result<()> {
         },
         EnvValidation {
             name: "APNS_KEY_ID",
-            value: env::var("APNS_KEY_ID").ok(),
+            value: credential_env("APNS_KEY_ID"),
             required: false,
             description: "Key ID of the APNs .p8 key the iOS app is pushed with, issued to the app's team and created for \"Sandbox & Production\" so development and TestFlight/App Store builds are both reached. Set together with APNS_PRIVATE_KEY; unset: no push, devices still register.",
         },
         EnvValidation {
             name: "APNS_PRIVATE_KEY",
-            value: env::var("APNS_PRIVATE_KEY").ok(),
+            value: credential_env("APNS_PRIVATE_KEY"),
             required: false,
             description: "PEM of the APNs .p8 key APNS_KEY_ID names (newlines kept or written as \\n). Set together with APNS_KEY_ID; a key that does not sign leaves push off.",
         },
