@@ -121,6 +121,12 @@
     "adminBody": "Un compte admin ne peut pas se supprimer lui-même. Un autre admin s’en charge."
   },
   "agents": {
+    "lead_offer": {
+      "ask": "Ton entraînement synchronisé, c'est surtout un sport : {0}. Veux-tu que {1} te réponde à partir de maintenant, à la place de {2} ?",
+      "keep": "Garder {0}",
+      "kept": "{0} reste. Pour changer plus tard, envoie /agent.",
+      "switch": "Oui, changer"
+    },
     "team_offer": {
       "add": "Ajouter {0} à mon équipe",
       "added": "{0} fait maintenant partie de ton équipe.",
@@ -6485,6 +6491,16 @@
       },
       "intervalsApiKeyLabel": "Clé API"
     },
+    "notificationDoor": {
+      "title": "Où Dravr te joint",
+      "app": "Cette app",
+      "chat": "Messageries",
+      "both": "Les deux",
+      "appHint": "Tes points réguliers, les messages de ton agent et la plupart des avis arrivent dans cette app, pas dans tes messageries.",
+      "chatHint": "Tes points réguliers et tes avis arrivent dans la messagerie où tu as écrit en dernier, et cette app reste silencieuse. Si aucune messagerie ne peut en recevoir un, il t’attend ici.",
+      "bothHint": "Les messages de ton agent, points réguliers compris, arrivent dans la messagerie où tu as écrit en dernier, ou dans cette app si aucune messagerie ne peut les recevoir. La plupart des autres avis arrivent aux deux endroits, mais cette app reste silencieuse 30 minutes après que tu as écrit dans une messagerie.",
+      "saveFailed": "Impossible d’enregistrer où Dravr te joint. Réessaie."
+    },
     "settings": {
       "signedInAs": "Connecté en tant que {{email}}",
       "version": "Version {{version}}",
@@ -6637,7 +6653,16 @@
         "kept": "{{name}} : plan gardé",
         "conflict": "Le plan de {{name}} a changé depuis cette proposition : décide sur le web.",
         "notCoached": "{{name}} ne partage plus son entraînement avec toi.",
-        "decisionFailed": "Ta réponse n'a pas pu être envoyée. Réessaie."
+        "decisionFailed": "Ta réponse n'a pas pu être envoyée. Réessaie.",
+        "needYou_one": "{{count}} a besoin de toi",
+        "needYou_other": "{{count}} ont besoin de toi",
+        "allClear": "Tout va bien",
+        "doingFine": "Tout roule",
+        "noReading": "Aucun entraînement à montrer",
+        "openRoom": "Ouvrir la salle de {{name}}",
+        "phaseWeek": "{{phase}}, semaine {{week}} sur {{total}}",
+        "raceOn": "{{race}}, {{date}}",
+        "strip": "Tes athlètes, ceux qui ont besoin de toi d'abord"
       },
       "athletes": {
         "all": "Tous tes athlètes",

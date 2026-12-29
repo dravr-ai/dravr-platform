@@ -13,6 +13,10 @@
 # push without the platform checked out.
 # rendered by the web or mobile client and takes i18next {{name}} placeholders.
 # requires every KEY_* to be listed here, and never the reverse: a key listed
+agents.lead_offer.ask
+agents.lead_offer.keep
+agents.lead_offer.kept
+agents.lead_offer.switch
 agents.team_offer.add
 agents.team_offer.added
 agents.team_offer.dismissed

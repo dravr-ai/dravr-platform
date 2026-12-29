@@ -121,6 +121,12 @@
     "adminBody": "Ein Admin-Konto kann sich nicht selbst löschen. Ein anderer Admin entfernt es."
   },
   "agents": {
+    "lead_offer": {
+      "ask": "Dein synchronisiertes Training ist vor allem eine Sportart: {0}. Soll dir ab jetzt {1} antworten, anstelle von {2}?",
+      "keep": "{0} behalten",
+      "kept": "{0} bleibt. Zum späteren Wechseln sende /agent.",
+      "switch": "Ja, wechseln"
+    },
     "team_offer": {
       "add": "{0} zu meinem Team hinzufügen",
       "added": "{0} ist jetzt in deinem Team.",
@@ -6485,6 +6491,16 @@
       },
       "intervalsApiKeyLabel": "API-Schlüssel"
     },
+    "notificationDoor": {
+      "title": "Wo Dravr dich erreicht",
+      "app": "Diese App",
+      "chat": "Chat-Apps",
+      "both": "Beides",
+      "appHint": "Deine Check-ins, die Nachrichten deines Agenten und die meisten Hinweise kommen in diese App, nicht in deine Chat-Apps.",
+      "chatHint": "Deine Check-ins und Hinweise gehen an den Chat, in dem du zuletzt geschrieben hast, und diese App bleibt still. Kann kein Chat etwas annehmen, wartet es hier auf dich.",
+      "bothHint": "Nachrichten deines Agenten, auch Check-ins, gehen an den Chat, in dem du zuletzt geschrieben hast, oder an diese App, wenn kein Chat sie annehmen kann. Die meisten anderen Hinweise gehen an beide, aber diese App bleibt 30 Minuten still, nachdem du in einem Chat geschrieben hast.",
+      "saveFailed": "Wo Dravr dich erreicht, konnte nicht gespeichert werden. Versuch es noch einmal."
+    },
     "settings": {
       "signedInAs": "Angemeldet als {{email}}",
       "version": "Version {{version}}",
@@ -6637,7 +6653,16 @@
         "kept": "{{name}}: Plan beibehalten",
         "conflict": "Der Plan von {{name}} hat sich seit diesem Vorschlag geändert: entscheide im Web.",
         "notCoached": "{{name}} teilt das Training nicht mehr mit dir.",
-        "decisionFailed": "Deine Antwort konnte nicht gesendet werden. Versuch es noch einmal."
+        "decisionFailed": "Deine Antwort konnte nicht gesendet werden. Versuch es noch einmal.",
+        "needYou_one": "{{count}} braucht dich",
+        "needYou_other": "{{count}} brauchen dich",
+        "allClear": "Alles in Ordnung",
+        "doingFine": "Läuft gut",
+        "noReading": "Kein Training zu zeigen",
+        "openRoom": "Raum von {{name}} öffnen",
+        "phaseWeek": "{{phase}}, Woche {{week}} von {{total}}",
+        "raceOn": "{{race}}, {{date}}",
+        "strip": "Deine Athleten, zuerst die, die dich brauchen"
       },
       "athletes": {
         "all": "Alle deine Athleten",

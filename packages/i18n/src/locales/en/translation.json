@@ -121,6 +121,12 @@
     "adminBody": "An admin account can't delete itself. Another admin removes it."
   },
   "agents": {
+    "lead_offer": {
+      "ask": "Your synced training is mostly one sport: {0}. Should {1} answer you from here on, in place of {2}?",
+      "keep": "Keep {0}",
+      "kept": "{0} stays. To change later, send /agent.",
+      "switch": "Yes, switch"
+    },
     "team_offer": {
       "add": "Add {0} to my team",
       "added": "{0} is on your team now.",
@@ -6485,6 +6491,16 @@
       },
       "intervalsApiKeyLabel": "API key"
     },
+    "notificationDoor": {
+      "title": "Where Dravr reaches you",
+      "app": "This app",
+      "chat": "Chat apps",
+      "both": "Both",
+      "appHint": "Your check-ins, your agent's messages and most notices come to this app, not to your chat apps.",
+      "chatHint": "Your check-ins and notices go to the chat you last wrote on, and this app stays quiet. If no chat can take one, it waits for you here.",
+      "bothHint": "Your agent's messages, check-ins included, go to the chat you last wrote on, or to this app when no chat can take them. Most other notices go to both, but this app stays quiet for 30 minutes after you write on a chat.",
+      "saveFailed": "Could not save where Dravr reaches you. Try again."
+    },
     "settings": {
       "signedInAs": "Signed in as {{email}}",
       "version": "Version {{version}}",
@@ -6637,7 +6653,16 @@
         "kept": "{{name}}: plan kept",
         "conflict": "{{name}}'s plan changed since this proposal: decide on the web.",
         "notCoached": "{{name}} no longer shares their training with you.",
-        "decisionFailed": "Your answer couldn't be sent. Try again."
+        "decisionFailed": "Your answer couldn't be sent. Try again.",
+        "needYou_one": "{{count}} needs you",
+        "needYou_other": "{{count}} need you",
+        "allClear": "All clear",
+        "doingFine": "Doing fine",
+        "noReading": "No training to show",
+        "openRoom": "Open {{name}}'s room",
+        "phaseWeek": "{{phase}}, week {{week}} of {{total}}",
+        "raceOn": "{{race}}, {{date}}",
+        "strip": "Your athletes, those who need you first"
       },
       "athletes": {
         "all": "All your athletes",
