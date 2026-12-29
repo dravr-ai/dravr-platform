@@ -257,6 +257,18 @@ const COMMIT = {
     subject:
       "fix(auth): align users.is_admin with role across DB + frontend + admin setup Migration normalizes is_admin = (role IN admin/super_admin); UserSettings gates on role (matches Dashboard); admin/setup writes role=Admin so bootstrap row doesn't drift.",
   },
+  b0373a0e2: {
+    sha: "b0373a0e2",
+    date: "2026-10-28",
+    subject:
+      "feat(feedback): Send feedback thread; every rating reaches the team",
+  },
+  "32cf154e7": {
+    sha: "32cf154e7",
+    date: "2026-11-05",
+    subject:
+      "feat(feedback): answer athlete feedback from Slack, screenshots too",
+  },
 } as const satisfies Record<string, TheoryCommit>;
 
 /** Exported for the staleness test, which checks every cited commit against git. */
@@ -591,6 +603,21 @@ export const SCREEN_THEORY: Readonly<Record<string, ScreenTheory>> = {
     ],
     since: "2026-11-04",
     commits: [COMMIT["19c01f6c0"], COMMIT["304c4ca17"]],
+  },
+  "user-feedback": {
+    question: "What did athletes tell us, and which reply was it about?",
+    theory:
+      "An athlete gives feedback three ways: a thumb on an agent reply, an emoji reaction on a channel message, and a message sent with Send feedback. The feedback room in Slack gets a short preview of each; this screen is where the whole of it is read back. Answering stays in Slack.",
+    computation: [
+      SCOPE_BAR,
+      "Two tables read as one list, newest first by time then id, 50 at a time: chat_message_feedback for thumbs and reactions, feedback_messages for what athletes wrote. A rating changed later counts from the change, and one the athlete took back is no longer here.",
+      "Reactions are stored as thumbs, so they read as thumbs. The source is the channel the rated reply went out on.",
+      "Only the reply the athlete rated or wrote about is shown, never the conversation around it. The agent is the one that answered, or the conversation's own for replies older than 2026-12-05.",
+      "Replied means the team has written in the athlete's feedback thread since the message, or about the rated reply.",
+      "Reading another tenant's feedback is recorded in the audit trail, once an hour per admin and scope.",
+    ],
+    since: "2026-10-28",
+    commits: [COMMIT["b0373a0e2"], COMMIT["32cf154e7"]],
   },
   settings: {
     question: "What can I change about my own admin account?",

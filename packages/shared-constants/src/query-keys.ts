@@ -438,6 +438,15 @@ export const QUERY_KEYS = {
       ['admin', 'claim-verdict', tenantId, verdictId] as const,
   },
 
+  // ==================== ADMIN - FEEDBACK ====================
+  adminFeedback: {
+    /** The list's pages: the tenant asked for, what is shown, and the athlete searched. */
+    pages: (tenantId: string, show: string, athlete: string) =>
+      ['admin', 'feedback', tenantId, show, athlete] as const,
+    detail: (kind: string, id: string) => ['admin', 'feedback-item', kind, id] as const,
+    image: (id: string) => ['admin', 'feedback-image', id] as const,
+  },
+
   // ==================== ADMIN - TOKENS ====================
   adminTokens: {
     all: ['admin-tokens'] as const,

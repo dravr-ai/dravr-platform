@@ -42,6 +42,7 @@ use feedback_reply_tap::{answer_feedback_tap, answer_reply_submission};
 pub use ops_decisions::{channel_matches, OpsDecisionActions};
 use ops_decisions::{
     parse_action_id, verify_ops_channel, ActionType, CoachAccessDecision, OpsAction,
+    FEEDBACK_OPEN_PREFIX,
 };
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::messaging::{ChannelType, OutgoingMessage};
@@ -68,6 +69,9 @@ enum ActionRoute {
     /// command answered by a card of its own ([`opens_a_card`]) — ingested as
     /// the message it spells, into the athlete's turn.
     AthleteTurn,
+    /// A button that only opens a page: Slack opened it already and reports
+    /// the tap, which is acknowledged and changes nothing.
+    Link,
     /// Anything else: an ops room's decision (approve/reject a sign-up,
     /// grant/decline coach access, raise a capped athlete to Enterprise),
     /// which refuses what it cannot parse.
@@ -90,6 +94,8 @@ impl ActionRoute {
             Self::Command
         } else if is_postback(action_id) || parse_choice(action_id).is_some() {
             Self::AthleteTurn
+        } else if action_id.starts_with(FEEDBACK_OPEN_PREFIX) {
+            Self::Link
         } else {
             Self::Ops
         }
@@ -163,6 +169,7 @@ pub(crate) async fn handle_slack_action(
         ActionRoute::AthleteTurn => {
             return webhooks::ingest(resources, adapters, SLACK_CHANNEL, headers, body).await;
         }
+        ActionRoute::Link => return Ok((StatusCode::OK, Json(json!({ "status": "ok" })))),
         ActionRoute::Ops => {}
     }
 

@@ -530,6 +530,17 @@ export {
   parseFeedbackUnread,
 } from './feedback.js';
 
+// What athletes told the team, as the admin Feedback screen reads it (carnet#2203)
+export type {
+  AdminFeedbackCursor,
+  AdminFeedbackDetail,
+  AdminFeedbackItem,
+  AdminFeedbackKind,
+  AdminFeedbackPage,
+  AdminFeedbackReply,
+  AdminFeedbackShow,
+} from './admin-feedback.js';
+
 // How often the coach checks in on its own: daily, three a week, weekly or off (carnet#831)
 export type { CheckInCadence, CheckInPreference } from './check-in.js';
 export { CHECK_IN_CADENCES, isCheckInCadence, parseCheckInPreference } from './check-in.js';

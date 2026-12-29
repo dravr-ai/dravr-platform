@@ -6,12 +6,14 @@
 
 import { test, expect, type Page } from '@playwright/test';
 import { setupDashboardMocks, loginToDashboard, mockAdminUserDrawer } from './test-helpers';
+import { mockAdminFeedback } from './admin-feedback-mocks';
 
 // The hash of every tab the admin rail offers. A table's body only exists once
 // it has rows, so the tabs that paint one get rows below: an empty state has no
 // table body to measure.
 const ADMIN_TABS = [
   'users',
+  'user-feedback',
   'agents',
   'agent-store',
   'configuration',
@@ -97,6 +99,7 @@ const USAGE_ANALYTICS = {
 };
 
 async function mockRows(page: Page) {
+  await mockAdminFeedback(page);
   // E2E Vite answers an unmocked path with index.html and a 200, which reaches a
   // tab as a string and crashes it; the tabs below paint their rows from these.
   await page.route('**/api/admin/audit-events**', (route) =>

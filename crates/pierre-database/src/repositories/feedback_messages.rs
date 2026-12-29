@@ -11,7 +11,8 @@
 //! reads or answers it. A team reply stays unread until the athlete opens the
 //! thread, which is what the web app's unread dot counts.
 //!
-//! Every statement is keyed by `tenant_id` and `user_id`.
+//! Every statement is keyed by `tenant_id` and `user_id`. An admin reads the
+//! threads through [`super::admin_feedback`], in an admin scope.
 
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;

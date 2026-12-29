@@ -42,6 +42,8 @@ pub mod device_web;
 /// The admin Engagement screen: activity tiers, agent leaderboard and published count in one scope.
 pub mod engagement;
 pub mod feature_flags;
+/// What athletes told the team, read back: list, one item, its screenshot.
+pub mod feedback;
 /// Admin endpoints for the Guardian security-policy configuration.
 pub mod guardian_config;
 pub mod harness_config;

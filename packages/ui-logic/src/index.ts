@@ -344,6 +344,7 @@ export {
   setStepMeasureOf,
   unresolvedTargetLine,
   updateStep,
+  useSettled,
 } from './sessionEditor';
 // The structure of a hand-written session: sets under one ×N, time or distance, targets the chips compose (carnet#1727)
 export {

@@ -35,6 +35,7 @@ use pierre_database::repositories::ProviderPurge;
 use pierre_database::RepositoryRegistry;
 use pierre_email::ResendEmailService;
 use pierre_groups::GroupService;
+use pierre_providers::originals::OriginalsStore;
 use pierre_runtime_context::AdminConfigLookup;
 use pierre_services::account_reset::AccountArchiveEraser;
 use pierre_services::coach_access::CoachAccessNotices;
@@ -110,6 +111,10 @@ pub struct AdminApiContext {
     /// composition root; `None` until wired, in which case the reset refuses
     /// rather than leave them behind).
     pub archive_eraser: Option<Arc<dyn AccountArchiveEraser>>,
+    /// The store of the files athletes sent, which the Feedback screen reads
+    /// a message's screenshot from (injected by the composition root; `None`
+    /// until wired, in which case the screenshot route answers unavailable).
+    pub originals: Option<Arc<OriginalsStore>>,
     /// The provider data purge the termination route deletes through: the
     /// tables and the activity store's records (injected by the composition
     /// root; `None` until wired, in which case the route refuses rather than
@@ -352,6 +357,7 @@ impl AdminApiContext {
             coach_access_notices: None,
             provider_disconnector: None,
             archive_eraser: None,
+            originals: None,
             provider_purge: None,
             live_activities: None,
             record_log: None,

@@ -4819,6 +4819,7 @@ dependencies = [
  "pierre-logging",
  "pierre-memory",
  "pierre-middleware",
+ "pierre-providers",
  "pierre-runtime-context",
  "pierre-services",
  "pierre-tool-runtime",

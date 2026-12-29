@@ -73,6 +73,7 @@ const DRAWN_TABS: ReadonlySet<string> = new Set([
   "harness-config",
   "memory-worker",
   "audit",
+  ADMIN_FEEDBACK_TAB,
   "impersonation-log",
   "prompts",
   "agents",
@@ -179,6 +180,7 @@ const MemoryExtractionMonitorTab = lazy(
 );
 const ImpersonationLogTab = lazy(() => import("./ImpersonationLogTab"));
 const AuditTrail = lazy(() => import("./AuditTrail"));
+const AdminFeedback = lazy(() => import("./AdminFeedback"));
 const CoachStoreManagement = lazy(() => import("./CoachStoreManagement"));
 const StoreScreen = lazy(() => import("./StoreScreen"));
 const BillingTab = lazy(() => import("./BillingTab"));
@@ -221,7 +223,7 @@ interface TabDefinition {
 import { DravrLogo } from "./DravrLogo";
 import { ConnectProviderBanner } from "./ConnectProviderBanner";
 import { IconRail, type ModeSwitch } from "./layout/IconRail";
-import { ArrowLeftRight } from "lucide-react";
+import { ArrowLeftRight, MessageSquare } from "lucide-react";
 import SettingsShell from "./settings/SettingsShell";
 import { SETTINGS_TABS, type SettingsTab } from "./settings/settingsTabs";
 import { parseSettingsSubview } from "./settings/settingsRoute";
@@ -248,6 +250,12 @@ import {
   feedbackReplyRoute,
   parseFeedbackAbout,
 } from "./feedback/feedbackRoute";
+import {
+  ADMIN_FEEDBACK_TAB,
+  adminFeedbackRoute,
+  parseAdminFeedback,
+  type AdminFeedbackRef,
+} from "./adminFeedbackRoute";
 import { actsAsAdmin, hasAdminRole } from "@pierre/shared-types";
 import type { FeedbackAbout } from "@pierre/shared-types";
 
@@ -554,6 +562,13 @@ export default function Dashboard({
   const [feedbackAbout, setFeedbackAbout] = useState<FeedbackAbout | null>(
     initialTabSeg === FEEDBACK_TAB ? parseFeedbackAbout(initialSubSeg) : null,
   );
+  // The feedback open on the admin's Feedback screen, from
+  // `#user-feedback/<kind>/<id>`, which the Slack card's button links.
+  const [adminFeedback, setAdminFeedback] = useState<AdminFeedbackRef | null>(
+    initialTabSeg === ADMIN_FEEDBACK_TAB
+      ? parseAdminFeedback(initialSubSeg)
+      : null,
+  );
   // The last route outside the feedback thread: the screen each feedback
   // message says it was sent from. Read when a message goes out, never while
   // rendering.
@@ -601,6 +616,8 @@ export default function Dashboard({
     }
     if (activeTab === "settings" && settingsTab)
       return `settings/${settingsTab}`;
+    if (activeTab === ADMIN_FEEDBACK_TAB && adminFeedback)
+      return adminFeedbackRoute(adminFeedback);
     if (activeTab === FEEDBACK_TAB && feedbackAbout) {
       return feedbackReplyRoute(
         feedbackAbout.conversation_id,
@@ -709,6 +726,9 @@ export default function Dashboard({
         pane === "privacy" ? (settingsSub?.dataAccessRequest ?? null) : null,
       );
       setFeedbackAbout(tab === FEEDBACK_TAB ? parseFeedbackAbout(sub) : null);
+      setAdminFeedback(
+        tab === ADMIN_FEEDBACK_TAB ? parseAdminFeedback(sub) : null,
+      );
     },
     [isAdminUser, servesPlan, usageClosed],
   );
@@ -807,6 +827,13 @@ export default function Dashboard({
           </svg>
         ),
         badge: pendingUsersCount > 0 ? pendingUsersCount : undefined,
+      },
+      // What athletes told the team: thumbs, reactions, written messages (carnet#2203).
+      {
+        id: ADMIN_FEEDBACK_TAB,
+        name: "Feedback",
+        section: "Platform",
+        icon: <MessageSquare className="w-5 h-5" aria-hidden="true" />,
       },
       {
         id: "agents",
@@ -2061,6 +2088,20 @@ export default function Dashboard({
               }
             >
               <MemoryExtractionMonitorTab />
+            </Suspense>
+          )}
+          {activeTab === ADMIN_FEEDBACK_TAB && (
+            <Suspense
+              fallback={
+                <div className="flex justify-center py-8">
+                  <div className="pierre-spinner"></div>
+                </div>
+              }
+            >
+              <AdminFeedback
+                open={adminFeedback}
+                onClose={() => setAdminFeedback(null)}
+              />
             </Suspense>
           )}
           {activeTab === "audit" && (

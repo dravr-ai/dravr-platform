@@ -18,12 +18,23 @@ use pierre_database::repositories::UserRepository;
 use pierre_email::ResendEmailService;
 use pierre_middleware::mask_email;
 use tracing::{info, warn};
+use uuid::Uuid;
 
 /// The admin console's user list under `frontend_url`, where pending accounts
 /// and coach-access requests are decided.
 #[must_use]
 pub fn console_users_url(frontend_url: &str) -> String {
     format!("{}/#users", frontend_url.trim_end_matches('/'))
+}
+
+/// One piece of athlete feedback on the admin console's Feedback screen under
+/// `frontend_url`. `kind` is `message` or `rating`, the table `id` is a row of.
+#[must_use]
+pub fn console_feedback_url(frontend_url: &str, kind: &str, id: Uuid) -> String {
+    format!(
+        "{}/#user-feedback/{kind}/{id}",
+        frontend_url.trim_end_matches('/')
+    )
 }
 
 /// The addresses of every active admin ([`User::is_active_admin`]): a

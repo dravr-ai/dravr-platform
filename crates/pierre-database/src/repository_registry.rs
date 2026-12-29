@@ -16,10 +16,10 @@ use crate::repositories::{
     A2ARepository, A2ATaskReaperRepository, AccountDeletionRepository, AccountResetRepository,
     ActivityBackfillJobRepository, ActivityCacheRepository, ActivityConversationRepository,
     ActivityRouteTrackRepository, ActivityStreamRepository, ActivityWriteIntentRepository,
-    AdminAuditRepository, AdminRepository, AgentDraftsRepository, AgentWrittenRecordRepository,
-    AgentsRepository, ApiKeyRepository, AppAttestKeyRepository, ArchiveErasureRepository,
-    AthleteGearRepository, AthleteNoticeClaimRepository, AthletePlaceRepository,
-    CalendarPreferenceRepository, CalendarSourceRepository, ChatRepository,
+    AdminAuditRepository, AdminFeedbackRepository, AdminRepository, AgentDraftsRepository,
+    AgentWrittenRecordRepository, AgentsRepository, ApiKeyRepository, AppAttestKeyRepository,
+    ArchiveErasureRepository, AthleteGearRepository, AthleteNoticeClaimRepository,
+    AthletePlaceRepository, CalendarPreferenceRepository, CalendarSourceRepository, ChatRepository,
     CheckInAnswerRepository, CheckInPreferenceRepository, ClaimVerdictRepository,
     CoachAccessRequestRepository, CoachAttentionDismissalRepository, CoachDataReadRepository,
     CoachReplyReviewRepository, CoachingGroupRepository, CommitmentRepository,
@@ -372,6 +372,8 @@ pub struct RepositoryRegistry {
     /// The admin audit trail: one row per admin write through the admin
     /// API, or `pierre-cli` straight to the database (carnet#1391).
     pub admin_audit: Arc<dyn AdminAuditRepository>,
+    /// What athletes told the team, as the admin Feedback screen reads it.
+    pub admin_feedback: Arc<dyn AdminFeedbackRepository>,
     /// The admin Engagement screen's reads, each in one admin scope.
     pub engagement: Arc<dyn EngagementRepository>,
     /// Provider-agnostic activity cache. Backs stale-while-revalidate reads on
@@ -552,6 +554,7 @@ impl RepositoryRegistry {
             account_reset: db.clone(),
             import_tombstones: db.clone(),
             admin_audit: db.clone(),
+            admin_feedback: db.clone(),
             engagement: db.clone(),
             agent_drafts: db,
         }
@@ -699,6 +702,7 @@ impl RepositoryRegistry {
             account_reset: db.clone(),
             import_tombstones: db.clone(),
             admin_audit: db.clone(),
+            admin_feedback: db.clone(),
             engagement: db.clone(),
             agent_drafts: db,
         }

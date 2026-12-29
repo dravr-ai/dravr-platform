@@ -61,6 +61,17 @@ test.describe('admin tabs — real cookie-auth backend (no mocks)', () => {
     await ctx.dispose();
   });
 
+  test('athlete feedback list returns 200 with its page and scope', async () => {
+    const { ctx, tenantId } = await loginAndAuthedRequest();
+    const r = await ctx.get(`/api/admin/feedback?tenant_id=${tenantId}&limit=10`);
+    expect(r.status()).toBe(200);
+    const body = await r.json();
+    expect(Array.isArray(body.items)).toBe(true);
+    expect(body).toHaveProperty('scope');
+    expect(body).toHaveProperty('next');
+    await ctx.dispose();
+  });
+
   test('memory worker metrics returns 200', async () => {
     const { ctx, tenantId } = await loginAndAuthedRequest();
     const r = await ctx.get(

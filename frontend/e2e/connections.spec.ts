@@ -311,7 +311,7 @@ test.describe('Connections Tab - API Tokens', () => {
     await page.waitForTimeout(300);
 
     // Should show back button
-    await expect(page.getByRole('button', { name: /Back/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /\bBack\b/ })).toBeVisible();
   });
 
   test('shows View Details button for each token', async ({ page }) => {
@@ -513,7 +513,7 @@ test.describe('Connections Tab - Tab Navigation', () => {
     await page.waitForTimeout(300);
 
     // Should be in create view
-    await expect(page.getByRole('button', { name: /Back/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /\bBack\b/ })).toBeVisible();
 
     // Switch to Connected Apps
     await page.locator('.tab-dark').getByText('Connected Apps').click();
@@ -675,7 +675,7 @@ test.describe('Connections Tab - API Token Usage Modal', () => {
       await page.waitForTimeout(500);
 
       // Click back button if visible
-      const backButton = page.getByRole('button', { name: /Back/i });
+      const backButton = page.getByRole('button', { name: /\bBack\b/ });
       if (await backButton.isVisible()) {
         await backButton.click();
         await page.waitForTimeout(500);

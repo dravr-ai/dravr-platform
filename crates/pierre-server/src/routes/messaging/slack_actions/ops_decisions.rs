@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use dravr_tronc::notify::NotifyActions;
 use pierre_contremaitre::notify_routing::ContremaitreRoutingProvider;
 use pierre_core::errors::{AppError, AppResult};
+use pierre_database::repositories::AdminFeedbackKind;
+use pierre_services::admin_mail::console_feedback_url;
 use serde_json::{json, Value};
 use tracing::warn;
 use uuid::Uuid;
@@ -86,6 +88,11 @@ const FEEDBACK_REPLY_PREFIX: &str = "feedback_reply:";
 /// [`FeedbackRef::encode`] follows it.
 const FEEDBACK_TEXT_PREFIX: &str = "feedback_text:";
 
+/// `action_id` prefix of the Open in admin link, followed by the feedback's
+/// encoded [`FeedbackRef`]. Slack opens the link itself and still reports the
+/// tap, which decides nothing.
+pub(super) const FEEDBACK_OPEN_PREFIX: &str = "feedback_open:";
+
 /// Read an ops button's `action_id` back: one of the prefixes
 /// [`OpsDecisionActions`] posts, followed by the id the tap acts on.
 pub(super) fn parse_action_id(action_id: &str) -> AppResult<OpsAction> {
@@ -151,13 +158,30 @@ const QUOTA_LIMIT_REACHED_EVENT: &str = "quota.limit_reached";
 /// what it acts on. A capped athlete a raise could not unlock gets none
 /// either ([`raise_can_lift`]). A feedback card's buttons name the feedback
 /// by kind, tenant, athlete and row ([`feedback_buttons`]).
-#[derive(Debug)]
-pub struct OpsDecisionActions;
+///
+/// A feedback card also links the feedback on the admin console, when the
+/// server has a frontend URL to link under.
+#[derive(Debug, Default)]
+pub struct OpsDecisionActions {
+    /// The deployment's frontend URL; `None` leaves the link off.
+    frontend_url: Option<String>,
+}
+
+impl OpsDecisionActions {
+    /// Buttons linking the console under `frontend_url`, when the server has
+    /// one.
+    #[must_use]
+    pub fn new(frontend_url: Option<&str>) -> Self {
+        Self {
+            frontend_url: frontend_url.map(ToOwned::to_owned),
+        }
+    }
+}
 
 impl NotifyActions for OpsDecisionActions {
     fn actions_for(&self, event: &str, fields: &HashMap<String, String>) -> Option<Vec<Value>> {
         if event == FEEDBACK_RECORDED_EVENT {
-            return feedback_buttons(fields);
+            return feedback_buttons(fields, self.frontend_url.as_deref());
         }
         let (id_field, buttons): (&str, &[DecisionButton]) = match event {
             PENDING_APPROVAL_EVENT => (
@@ -211,19 +235,33 @@ fn decision_button((prefix, label, style): DecisionButton, id: &str) -> Value {
     })
 }
 
+/// The kind the admin console's Feedback screen lists a card's feedback under.
+const fn console_kind(kind: FeedbackKind) -> AdminFeedbackKind {
+    match kind {
+        FeedbackKind::Thread => AdminFeedbackKind::Message,
+        FeedbackKind::Rating => AdminFeedbackKind::Rating,
+    }
+}
+
 /// The Reply and Show full text buttons of a `feedback.recorded` card, or
 /// none when the event does not name its feedback whole: a tap must say which
 /// row, in which tenant, for which athlete. Show full text is left off when
-/// the athlete wrote nothing.
-fn feedback_buttons(fields: &HashMap<String, String>) -> Option<Vec<Value>> {
+/// the athlete wrote nothing. Open in admin links the feedback's page on the
+/// console under `frontend_url`, and is left off without one.
+fn feedback_buttons(
+    fields: &HashMap<String, String>,
+    frontend_url: Option<&str>,
+) -> Option<Vec<Value>> {
     let uuid = |name: &str| fields.get(name).and_then(|raw| Uuid::parse_str(raw).ok());
     let feedback = FeedbackRef {
         kind: FeedbackKind::of_source(fields.get("source")?)?,
         tenant_id: uuid("tenant_id")?,
         user_id: uuid("user_id")?,
         id: uuid("feedback_id")?,
-    }
-    .encode();
+    };
+    let open = frontend_url
+        .map(|base| console_feedback_url(base, console_kind(feedback.kind).as_str(), feedback.id));
+    let feedback = feedback.encode();
     let mut buttons = vec![json!({
         "type": "button",
         "action_id": format!("{FEEDBACK_REPLY_PREFIX}{feedback}"),
@@ -238,6 +276,14 @@ fn feedback_buttons(fields: &HashMap<String, String>) -> Option<Vec<Value>> {
             "type": "button",
             "action_id": format!("{FEEDBACK_TEXT_PREFIX}{feedback}"),
             "text": { "type": "plain_text", "text": "Show full text" },
+        }));
+    }
+    if let Some(url) = open {
+        buttons.push(json!({
+            "type": "button",
+            "action_id": format!("{FEEDBACK_OPEN_PREFIX}{feedback}"),
+            "text": { "type": "plain_text", "text": "Open in admin" },
+            "url": url,
         }));
     }
     Some(buttons)
@@ -317,7 +363,7 @@ mod tests {
 
     /// The `action_id`s of the buttons posted under `event`.
     fn button_action_ids(event: &str, fields: &HashMap<String, String>) -> Option<Vec<String>> {
-        OpsDecisionActions
+        OpsDecisionActions::default()
             .actions_for(event, fields)
             .map(|buttons| {
                 buttons
@@ -333,7 +379,7 @@ mod tests {
         event: &str,
         fields: &HashMap<String, String>,
     ) -> Vec<(OpsAction, String, String, String)> {
-        OpsDecisionActions
+        OpsDecisionActions::default()
             .actions_for(event, fields)
             .unwrap()
             .iter()
@@ -523,7 +569,7 @@ mod tests {
                 user_id,
                 id,
             };
-            let buttons = OpsDecisionActions
+            let buttons = OpsDecisionActions::default()
                 .actions_for(FEEDBACK_RECORDED_EVENT, &fields)
                 .expect("feedback gets its buttons");
             let labels: Vec<&str> = buttons
@@ -562,9 +608,33 @@ mod tests {
     }
 
     #[test]
+    fn feedback_links_its_own_page_on_the_console_and_a_tap_on_the_link_decides_nothing() {
+        for (source, kind) in [
+            ("thread", "message"),
+            ("thumbs", "rating"),
+            ("reaction", "rating"),
+        ] {
+            let (fields, [_, _, id]) = feedback_fields(source, 0);
+            let buttons = OpsDecisionActions::new(Some("https://app.example.com/"))
+                .actions_for(FEEDBACK_RECORDED_EVENT, &fields)
+                .unwrap();
+            let link = buttons.last().unwrap();
+            assert_eq!(link["text"]["text"], "Open in admin", "{source}");
+            assert_eq!(
+                link["url"],
+                format!("https://app.example.com/#user-feedback/{kind}/{id}"),
+                "bug: the link must open this feedback: {source}"
+            );
+            let action_id = link["action_id"].as_str().unwrap();
+            assert!(action_id.len() <= 255, "Slack caps an action_id at 255");
+            assert_eq!(ActionRoute::of(action_id), ActionRoute::Link, "{source}");
+        }
+    }
+
+    #[test]
     fn feedback_without_words_offers_no_full_text_and_unnamed_feedback_no_buttons() {
         let (silent, _) = feedback_fields("thumbs", 0);
-        let labels: Vec<String> = OpsDecisionActions
+        let labels: Vec<String> = OpsDecisionActions::default()
             .actions_for(FEEDBACK_RECORDED_EVENT, &silent)
             .unwrap()
             .iter()

@@ -92,37 +92,64 @@ pub(super) fn require_platform_reach(
 /// The line an audit row carries when `scope` reaches past the tenant the
 /// caller acts in; `None` when the caller reads only their own.
 fn cross_tenant_read_summary(
+    read: CrossTenantRead,
     scope: AdminScope,
     admin_token: &ValidatedAdminToken,
 ) -> Option<String> {
+    let what = read.what();
     match scope {
-        AdminScope::AllTenants => Some("Read reply sentences across every tenant".to_owned()),
+        AdminScope::AllTenants => Some(format!("Read {what} across every tenant")),
         AdminScope::Tenant { tenant_id } => {
             let tenant = tenant_id.to_string();
             (admin_token.tenant_id.as_deref() != Some(tenant.as_str()))
-                .then(|| format!("Read reply sentences of tenant {tenant}"))
+                .then(|| format!("Read {what} of tenant {tenant}"))
         }
     }
 }
 
-/// The action key of a cross-tenant sentence read on the trail.
-const CROSS_TENANT_SENTENCES_READ: &str = "claim_sentences.read_cross_tenant";
+/// What a read that can reach past the caller's own tenant shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CrossTenantRead {
+    /// Sentences of agent replies, as a claim verdict quotes them.
+    ReplySentences,
+    /// What athletes told the team, and the replies they rated.
+    AthleteFeedback,
+}
+
+impl CrossTenantRead {
+    /// The read's action key on the trail.
+    const fn action(self) -> &'static str {
+        match self {
+            Self::ReplySentences => "claim_sentences.read_cross_tenant",
+            Self::AthleteFeedback => "athlete_feedback.read_cross_tenant",
+        }
+    }
+
+    /// What was read, as the trail's summary says it.
+    const fn what(self) -> &'static str {
+        match self {
+            Self::ReplySentences => "reply sentences",
+            Self::AthleteFeedback => "athlete feedback",
+        }
+    }
+}
 
 /// How long one recorded cross-tenant read stands for its repeats. The console
 /// refetches these screens every two minutes; a row per refetch buried every
 /// other action on the trail without saying anything the first row had not.
 const CROSS_TENANT_READ_WINDOW: Elapsed = Elapsed::hours(1);
 
-/// Record a read of reply sentences that reached past the caller's own tenant.
-/// A verdict quotes what an athlete was told, so another tenant's are on the
-/// trail. `target` says what came back.
+/// Record a read that reached past the caller's own tenant. A verdict quotes
+/// what an athlete was told and feedback is what they wrote, so another
+/// tenant's are on the trail. `target` says what came back.
 ///
 /// At most one row per admin, route and scope per
 /// [`CROSS_TENANT_READ_WINDOW`]: a repeat within it is the access already on
 /// the trail. A credential naming no admin (a service token) is recorded
 /// every time, since nothing tells its reads apart from another token's; so is
 /// any read whose check fails, as a trail with a repeat beats one with a gap.
-pub(crate) async fn audit_cross_tenant_sentences(
+pub(crate) async fn audit_cross_tenant_read(
+    read: CrossTenantRead,
     context: &AdminApiContext,
     admin_token: &ValidatedAdminToken,
     (peer, headers): (PeerAddress, &HeaderMap),
@@ -130,14 +157,14 @@ pub(crate) async fn audit_cross_tenant_sentences(
     scope: AdminScope,
     target: Value,
 ) {
-    let Some(summary) = cross_tenant_read_summary(scope, admin_token) else {
+    let Some(summary) = cross_tenant_read_summary(read, scope, admin_token) else {
         return;
     };
     let audit = context.repos.admin_audit.as_ref();
     if let Some(actor_user_id) = admin_token.operator_user_id {
         let key = RecentReadKey {
             actor_user_id,
-            action: CROSS_TENANT_SENTENCES_READ,
+            action: read.action(),
             route,
             summary: &summary,
             since: Timestamp::now() - CROSS_TENANT_READ_WINDOW,
@@ -161,7 +188,7 @@ pub(crate) async fn audit_cross_tenant_sentences(
         route,
         admin_token,
         &origin,
-        AuditDetail::new(CROSS_TENANT_SENTENCES_READ, summary).target(target),
+        AuditDetail::new(read.action(), summary).target(target),
     )
     .await;
 }

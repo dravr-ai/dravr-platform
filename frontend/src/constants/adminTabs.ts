@@ -17,5 +17,5 @@ export const ADMIN_ONLY_TABS: ReadonlySet<string> = new Set([
   'users', 'agents', 'agent-store', 'configuration', 'user-tools', 'prompts',
   'platform-settings', 'claim-verdicts', 'harness-config',
   'memory-worker', 'activity', 'engagement', 'connections',
-  'analytics', 'billing', 'impersonation-log', 'audit',
+  'analytics', 'billing', 'impersonation-log', 'audit', 'user-feedback',
 ]);

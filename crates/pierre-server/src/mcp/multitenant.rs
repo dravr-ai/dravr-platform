@@ -542,6 +542,8 @@ impl ProviderToolRouter {
             // with the same body the deleted-account sweep runs.
             admin_context.archive_eraser =
                 Some(Arc::new(ServerArchiveEraser::new(Arc::clone(resources))));
+            // The Feedback screen shows the screenshot a message carries.
+            admin_context.originals = Some(Arc::clone(&resources.common.originals));
             // The termination purge deletes the activity store's records too.
             admin_context.provider_purge = Some(Arc::clone(&resources.common.provider_purge));
             // The cache adoption copies the rows cached before every read

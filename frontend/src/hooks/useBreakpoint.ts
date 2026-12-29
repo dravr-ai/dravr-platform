@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 const QUERY_MOBILE = '(max-width: 767px)';
 const QUERY_TABLET = '(min-width: 768px) and (max-width: 1023px)';
 const QUERY_DESKTOP = '(min-width: 1024px)';
+const QUERY_WIDE = '(min-width: 1280px)';
 
 function readMatch(query: string): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -46,4 +47,9 @@ export function useIsTablet(): boolean {
 
 export function useIsDesktop(): boolean {
   return useMediaQuery(QUERY_DESKTOP);
+}
+
+/** Room for a list and what it opens side by side, with the console's sidebar beside them. */
+export function useIsWide(): boolean {
+  return useMediaQuery(QUERY_WIDE);
 }

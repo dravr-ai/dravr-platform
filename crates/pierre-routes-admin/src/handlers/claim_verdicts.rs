@@ -43,7 +43,7 @@ use pierre_database::repositories::{
 };
 use pierre_middleware::PeerAddress;
 
-use super::admin_scope::{audit_cross_tenant_sentences, console_read_scope};
+use super::admin_scope::{audit_cross_tenant_read, console_read_scope, CrossTenantRead};
 use crate::context::AdminApiContext;
 
 /// Longest disposition note accepted, in characters. A triage note is a
@@ -390,7 +390,8 @@ pub async fn handle_list_claim_verdicts(
         ?scope,
         "admin listed claim verdicts"
     );
-    audit_cross_tenant_sentences(
+    audit_cross_tenant_read(
+        CrossTenantRead::ReplySentences,
         &context,
         &admin_token,
         (peer, &headers),
@@ -458,7 +459,8 @@ pub async fn handle_list_verdicts_by_message(
     let status_counts = statuses_of(&verdicts);
     let rows: Vec<VerdictRow> = verdicts.into_iter().map(Into::into).collect();
     let total = rows.len();
-    audit_cross_tenant_sentences(
+    audit_cross_tenant_read(
+        CrossTenantRead::ReplySentences,
         &context,
         &admin_token,
         (peer, &headers),
@@ -509,7 +511,8 @@ pub async fn handle_get_claim_verdict(
         })?
         .ok_or_else(|| AppError::not_found(format!("Claim verdict {verdict_id}")))?;
 
-    audit_cross_tenant_sentences(
+    audit_cross_tenant_read(
+        CrossTenantRead::ReplySentences,
         &context,
         &admin_token,
         (peer, &headers),

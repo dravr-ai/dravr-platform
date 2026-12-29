@@ -28,6 +28,8 @@ pub mod activity_write_intents;
 pub mod admin;
 /// The admin audit trail (`SQLite`) backing `AdminAuditRepository`.
 pub mod admin_audit;
+/// The admin Feedback screen's scoped reads (`SQLite`) backing `AdminFeedbackRepository`.
+pub mod admin_feedback;
 /// Agent package artefacts — flavour, skeleton, workouts stored per agent (`SQLite`)
 pub mod agent_artefacts;
 /// Parked agent drafts (`SQLite`) backing `AgentDraftsRepository`.

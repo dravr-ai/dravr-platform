@@ -210,10 +210,12 @@ fn setup_configuration(args: &Args) -> Result<ServerConfig> {
     )));
     // Register the ops buttons: Approve/Reject under user.pending_approval,
     // Grant/Decline under coach_access.requested, Raise to Enterprise under
-    // quota.limit_reached; the Slack interactivity route that answers them is
-    // a messaging route.
+    // quota.limit_reached, Reply and the console link under feedback.recorded;
+    // the Slack interactivity route that answers them is a messaging route.
     #[cfg(feature = "client-messaging")]
-    pierre_logging::set_notify_actions(Arc::new(OpsDecisionActions));
+    pierre_logging::set_notify_actions(Arc::new(OpsDecisionActions::new(
+        config.frontend_url.as_deref(),
+    )));
     pierre_logging::init_from_env()?;
     info!("Starting Dravr API - Production Mode");
     info!("{}", config.summary());

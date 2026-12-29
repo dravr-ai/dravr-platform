@@ -12,7 +12,8 @@ import { ALL_TENANTS, useAdminScope } from '../hooks/useAdminScope';
 import type { AdminScope } from '../hooks/useAdminScope';
 import { Select } from './ui';
 
-export default function AdminScopeBar({ scope }: { scope: AdminScope | undefined }) {
+/** What the picker offers, and the pick every scoped screen shares. */
+function useScopeOptions() {
   const { requested, pick } = useAdminScope();
   const { data: tenants } = useQuery({
     queryKey: QUERY_KEYS.adminScoped.scopeTenants(),
@@ -35,6 +36,28 @@ export default function AdminScopeBar({ scope }: { scope: AdminScope | undefined
     ];
   }, [tenants, requested]);
 
+  return { tenants, options, requested, pick };
+}
+
+/** The tenant picker on its own, for a toolbar that has no room for the statement. */
+export function AdminScopeSelect({ className }: { className?: string }) {
+  const { options, requested, pick } = useScopeOptions();
+  return (
+    <div className={className}>
+      <Select
+        aria-label="Tenant scope"
+        size="sm"
+        options={options}
+        value={requested}
+        onChange={(event) => pick(event.target.value)}
+      />
+    </div>
+  );
+}
+
+export default function AdminScopeBar({ scope }: { scope: AdminScope | undefined }) {
+  const { tenants } = useScopeOptions();
+
   const statement = (() => {
     if (!scope) return null;
     if (scope.kind === 'all_tenants') return 'Showing every tenant on the platform.';
@@ -50,15 +73,7 @@ export default function AdminScopeBar({ scope }: { scope: AdminScope | undefined
       <p className="text-sm text-on-surface-variant" data-testid="admin-scope-statement">
         {statement}
       </p>
-      <div className="md:w-80">
-        <Select
-          aria-label="Tenant scope"
-          size="sm"
-          options={options}
-          value={requested}
-          onChange={(event) => pick(event.target.value)}
-        />
-      </div>
+      <AdminScopeSelect className="md:w-80" />
     </div>
   );
 }

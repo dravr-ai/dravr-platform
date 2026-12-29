@@ -29,8 +29,8 @@ use crate::handlers::contremaitre_admin;
 use crate::handlers::{
     admin_rate_limit_override, admin_scope, alpha_invitations, api_keys, audit_trail, barrage,
     claim_verdicts, coach_access, coach_seat_invitations, cohorts, connect_order, deletion_ledger,
-    device_auth, device_web, engagement, feature_flags, guardian_config, harness_config, health,
-    memory_worker, new_users, pre_approved_emails, provider_clone, provider_data, settings,
+    device_auth, device_web, engagement, feature_flags, feedback, guardian_config, harness_config,
+    health, memory_worker, new_users, pre_approved_emails, provider_clone, provider_data, settings,
     signup_codes, strava_pool, tokens, user_removal, user_role, users, website,
 };
 
@@ -149,6 +149,7 @@ impl AdminRoutes {
         let memory_worker_routes = Self::memory_worker_routes(context.clone());
         let scope_tenant_routes = Self::scope_tenant_routes(context.clone());
         let engagement_routes = Self::engagement_routes(context.clone());
+        let feedback_routes = Self::feedback_routes(context.clone());
         let harness_config_routes = Self::harness_config_routes(context.clone());
         let feature_flag_admin_routes = Self::feature_flag_admin_routes(context.clone());
         let rate_limit_override_routes = Self::rate_limit_override_routes(Arc::clone(&context));
@@ -160,6 +161,7 @@ impl AdminRoutes {
             .merge(memory_worker_routes)
             .merge(scope_tenant_routes)
             .merge(engagement_routes)
+            .merge(feedback_routes)
             .merge(harness_config_routes)
             .merge(feature_flag_admin_routes)
             .merge(rate_limit_override_routes)
@@ -171,6 +173,23 @@ impl AdminRoutes {
         drop(context);
 
         human_admin.layer(cookie_layer)
+    }
+
+    /// Feedback screen routes (cookie auth), all reads. The router prefers
+    /// the static `message` segment, so the screenshot route never shadows an
+    /// item's own.
+    fn feedback_routes(context: Arc<AdminApiContext>) -> Router {
+        Router::new()
+            .route("/api/admin/feedback", get(feedback::handle_list_feedback))
+            .route(
+                "/api/admin/feedback/{kind}/{id}",
+                get(feedback::handle_get_feedback),
+            )
+            .route(
+                "/api/admin/feedback/message/{id}/image",
+                get(feedback::handle_get_feedback_image),
+            )
+            .with_state(context)
     }
 
     /// Engagement screen route (cookie auth)

@@ -30,6 +30,8 @@ pub mod activity_write_intents;
 pub mod admin;
 /// The admin audit trail: one row per admin write (carnet#1391).
 pub mod admin_audit;
+/// The admin Feedback screen's scoped reads over both kinds of athlete feedback.
+pub mod admin_feedback;
 /// What a user write does, in its own transaction, to the credentials an account holds as an admin.
 pub(crate) mod admin_standing;
 /// Repository trait for agent package artefacts (flavour, skeleton, workouts beside an agent's prompt).
@@ -399,6 +401,10 @@ pub use admin::*;
 pub use admin_audit::{
     AdminAuditRepository, AuditEventFilter, AuditEventRecord, AuditOutcome, AuditSource,
     NewAuditEvent, RecentReadKey, SettledAuditEvent, AUDIT_PAGE_MAX,
+};
+pub use admin_feedback::{
+    AdminFeedbackCursor, AdminFeedbackDetail, AdminFeedbackFilter, AdminFeedbackItem,
+    AdminFeedbackKind, AdminFeedbackPage, AdminFeedbackReply, AdminFeedbackRepository,
 };
 pub use admin_standing::{StandingWrite, WithdrawnAdminCredentials};
 pub use agent_artefacts::*;

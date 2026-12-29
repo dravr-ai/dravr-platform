@@ -19,10 +19,12 @@ const SENSITIVE_QUERY_SEGMENTS: [&str; 6] =
 /// that are sensitive only as the whole name.
 ///
 /// An `OAuth` callback carries a live authorization `code` and `state`, a
-/// signed link its `signature`, a sign-in hint an `email`. As a segment each
+/// signed link its `signature`, a sign-in hint an `email`, the admin Feedback
+/// screen's search the name or email of an `athlete`. As a segment each
 /// of these words would also catch `country_code` or `state_filter`, so they
 /// are compared against the full lowercased name instead.
-const SENSITIVE_QUERY_NAMES: [&str; 7] = [
+const SENSITIVE_QUERY_NAMES: [&str; 8] = [
+    "athlete",
     "auth",
     "code",
     "email",
@@ -138,8 +140,9 @@ fn redact_query(query: &str) -> String {
 /// word (`api_key`, `access_token`, `webhook_secret`, `X-Api-Key`), or when
 /// the whole name is one of the exact names an `OAuth` callback or a signed
 /// link carries (`code`, `state`, `signature`, `session`, `jwt`, `auth`,
-/// `email`). The name is compared lowercased and percent-decoded, so
-/// `api%5Fkey` is the `api_key` a server reads.
+/// `email`) or an admin's search for an `athlete`. The name is compared
+/// lowercased and percent-decoded, so `api%5Fkey` is the `api_key` a server
+/// reads.
 ///
 /// # Examples
 ///
@@ -180,6 +183,7 @@ mod tests {
     #[test]
     fn exact_names_are_sensitive_only_as_the_whole_name() {
         for name in [
+            "athlete",
             "auth",
             "code",
             "email",
@@ -194,7 +198,13 @@ mod tests {
                 "{name}"
             );
         }
-        for name in ["country_code", "state_filter", "session_count", "author"] {
+        for name in [
+            "country_code",
+            "state_filter",
+            "session_count",
+            "author",
+            "athlete_id",
+        ] {
             assert!(!is_sensitive_query_name(name), "{name}");
         }
     }

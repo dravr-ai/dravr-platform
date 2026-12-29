@@ -4,11 +4,12 @@
 // ABOUTME: The athlete's feedback thread with the Dravr team — read through React Query, a sent message appended in place
 // ABOUTME: The team replies from Slack, so an open thread re-reads now and then and marks those replies read (carnet#1392)
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { QUERY_KEYS } from '@pierre/shared-constants';
 import type { FeedbackMessage, FeedbackThreadResponse, SendFeedbackRequest } from '@pierre/shared-types';
 import { feedbackApi } from '../services/api';
+import { useObjectUrl } from './useObjectUrl';
 
 /** How often an open thread looks for a reply from the team. */
 const THREAD_REFRESH_MS = 60_000;
@@ -67,12 +68,5 @@ export function useFeedbackImageUrl(messageId: string): FeedbackImageView {
     queryFn: () => feedbackApi.getImage(messageId),
     staleTime: Infinity,
   });
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    if (!image.data) return undefined;
-    const objectUrl = URL.createObjectURL(image.data);
-    setUrl(objectUrl);
-    return () => URL.revokeObjectURL(objectUrl);
-  }, [image.data]);
-  return { url, failed: image.isError };
+  return { url: useObjectUrl(image.data), failed: image.isError };
 }
