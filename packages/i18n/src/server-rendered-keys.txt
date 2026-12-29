@@ -975,6 +975,12 @@ notifications.event.low_recovery_score.body
 notifications.event.low_recovery_score.title
 notifications.event.overtraining_warning.body
 notifications.event.overtraining_warning.title
+notifications.event.own_plan_changed_coach.body
+notifications.event.own_plan_changed_coach.body_many
+notifications.event.own_plan_changed_coach.body_two
+notifications.event.own_plan_changed_coach.lock_body
+notifications.event.own_plan_changed_coach.lock_title
+notifications.event.own_plan_changed_coach.title
 notifications.event.passkey_added.body
 notifications.event.passkey_added.lock_body
 notifications.event.passkey_added.lock_title

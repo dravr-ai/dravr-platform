@@ -4255,6 +4255,14 @@
         "body_reconnect": "{0} te pide que vuelvas a iniciar sesión. Tu reloj conserva la sesión que ya tenía; cuando te reconectes, la próxima actualización de tu plan la enviará de nuevo.",
         "title": "Tu sesión no ha llegado a {0}"
       },
+      "own_plan_changed_coach": {
+        "title": "{0} ha cambiado su plan",
+        "body": "{0} ha cambiado un día de su plan: {1}.",
+        "body_two": "{0} ha cambiado dos días de su plan: {1} y {2}.",
+        "body_many": "{0} ha cambiado {1} días de su plan, del {2} al {3}.",
+        "lock_title": "Un atleta ha cambiado su plan",
+        "lock_body": "Un atleta ha cambiado su plan de entrenamiento. Abre Dravr para ver quién."
+      },
       "watch_push_failed_coach": {
         "body": "Una sesión del plan de {0} no ha llegado a {1}. {0} sabe qué hacer.",
         "title": "El reloj de {0} ha perdido una sesión",

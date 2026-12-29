@@ -4255,6 +4255,14 @@
         "body_reconnect": "{0} bittet dich, dich neu anzumelden. Deine Uhr behält die Einheit, die sie schon hatte; nach der erneuten Verbindung sendet die nächste Aktualisierung deines Plans sie erneut.",
         "title": "Deine Einheit ist nicht auf {0} angekommen"
       },
+      "own_plan_changed_coach": {
+        "title": "{0} hat den eigenen Plan geändert",
+        "body": "{0} hat einen Tag im eigenen Plan geändert: {1}.",
+        "body_two": "{0} hat zwei Tage im eigenen Plan geändert: {1} und {2}.",
+        "body_many": "{0} hat {1} Tage im eigenen Plan geändert, zwischen {2} und {3}.",
+        "lock_title": "Ein Trainingsplan wurde geändert",
+        "lock_body": "Ein Athlet hat den eigenen Trainingsplan geändert. Öffne Dravr, um zu sehen, wer."
+      },
       "watch_push_failed_coach": {
         "body": "Eine Einheit aus dem Plan von {0} ist nicht auf {1} angekommen. {0} weiß, was zu tun ist.",
         "title": "Die Uhr von {0} hat eine Einheit verpasst",

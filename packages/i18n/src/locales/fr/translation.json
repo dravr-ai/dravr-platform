@@ -4255,6 +4255,14 @@
         "body_reconnect": "{0} demande de te reconnecter. Ta montre garde la séance qu’elle avait déjà ; une fois reconnecté, la prochaine mise à jour de ton plan la renvoie.",
         "title": "Ta séance n’est pas arrivée sur {0}"
       },
+      "own_plan_changed_coach": {
+        "title": "{0} a modifié son plan",
+        "body": "{0} a modifié un jour de son plan : {1}.",
+        "body_two": "{0} a modifié deux jours de son plan : {1} et {2}.",
+        "body_many": "{0} a modifié {1} jours de son plan, du {2} au {3}.",
+        "lock_title": "Un athlète a modifié son plan",
+        "lock_body": "Un athlète a modifié son plan d’entraînement. Ouvre Dravr pour savoir lequel."
+      },
       "watch_push_failed_coach": {
         "body": "Une séance du plan de {0} n’est pas arrivée sur {1}. {0} sait quoi faire.",
         "title": "La montre de {0} a manqué une séance",

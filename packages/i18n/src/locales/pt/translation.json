@@ -4255,6 +4255,14 @@
         "body_reconnect": "{0} pede-te que voltes a iniciar sessão. O teu relógio mantém a sessão que já tinha; depois de te reconectares, a próxima atualização do teu plano volta a enviá-la.",
         "title": "A tua sessão não chegou a {0}"
       },
+      "own_plan_changed_coach": {
+        "title": "{0} alterou o seu plano",
+        "body": "{0} alterou um dia do seu plano: {1}.",
+        "body_two": "{0} alterou dois dias do seu plano: {1} e {2}.",
+        "body_many": "{0} alterou {1} dias do seu plano, entre {2} e {3}.",
+        "lock_title": "Um atleta alterou o seu plano",
+        "lock_body": "Um atleta alterou o seu plano de treino. Abre o Dravr para veres quem."
+      },
       "watch_push_failed_coach": {
         "body": "Uma sessão do plano de {0} não chegou a {1}. {0} sabe o que fazer.",
         "title": "O relógio de {0} falhou uma sessão",

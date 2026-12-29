@@ -4255,6 +4255,14 @@
         "body_reconnect": "{0} asks you to sign in again. Your watch keeps the session it already had; once you reconnect, the next update of your plan sends it again.",
         "title": "Your session didn't reach {0}"
       },
+      "own_plan_changed_coach": {
+        "title": "{0} changed their plan",
+        "body": "{0} changed one day of their plan: {1}.",
+        "body_two": "{0} changed two days of their plan: {1} and {2}.",
+        "body_many": "{0} changed {1} days of their plan, from {2} to {3}.",
+        "lock_title": "An athlete changed their plan",
+        "lock_body": "An athlete changed their own training plan. Open Dravr to see whose."
+      },
       "watch_push_failed_coach": {
         "body": "A session of {0}'s plan did not reach {1}. {0} was told what to do.",
         "title": "{0}'s watch missed a session",
