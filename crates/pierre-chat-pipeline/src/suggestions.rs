@@ -51,7 +51,7 @@ use dravr_tronc::dates::Timestamp;
 use pierre_contremaitre::messaging_strings::MessagingStringsRegistry;
 use pierre_contremaitre::use_case_catalogue::{is_use_case_id, UseCaseCatalogue, UseCaseRun};
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{ConversationRecord, InputSource, Pillar, TenantId};
+use pierre_core::models::{AgentHandle, ConversationRecord, InputSource, Pillar, TenantId};
 use pierre_database::RepositoryRegistry;
 use pierre_providers::ai_scope;
 use pierre_services::answering_agent::answering_agent;
@@ -65,10 +65,15 @@ use uuid::Uuid;
 
 use crate::agent_welcome::{localized_agent, starter_samples};
 use crate::envelope::TurnAction;
+use crate::lead_offer::{self, LeadOfferChoice, LEAD_OFFER_PREFIX};
 use crate::routine_card::{self, CardChoice, ROUTINE_CARD_PREFIX};
 use crate::stages::quick_replies::MAX_QUICK_REPLY_BYTES;
 use crate::surface_profile::SurfaceId;
 use crate::team_offer::{self, TeamOfferChoice, TEAM_OFFER_PREFIX};
+
+mod command_tap;
+
+pub use command_tap::{resolve_command_tap, CommandTap, TappedCommand};
 
 /// The `surface` an agent welcome's starters are reported under.
 pub(crate) const SURFACE_AGENT_WELCOME: &str = "agent_welcome";
@@ -95,6 +100,9 @@ pub(crate) const QR_PREFIX: &str = "qr:";
 /// The analytics identity of every quick reply: its words never reach an
 /// event.
 const QUICK_REPLY_USE_CASE: &str = "quick_reply";
+
+/// The analytics identity of the offer to switch who leads.
+const LEAD_OFFER_USE_CASE: &str = "lead_offer";
 
 /// The analytics identity of a routine card's buttons: a draft's claim token
 /// never reaches an event.
@@ -173,6 +181,13 @@ pub(crate) enum Postback {
         /// The newly covered pillar whose agent was offered.
         pillar: Pillar,
     },
+    /// A button of the one-time offer to switch who leads.
+    LeadOffer {
+        /// Which button was pressed.
+        choice: LeadOfferChoice,
+        /// The agent offered as the lead.
+        agent: AgentHandle,
+    },
     /// A button of the card a drafted routine is confirmed with.
     RoutineCard {
         /// Which button was pressed.
@@ -195,6 +210,7 @@ impl Postback {
             Self::QuickReply { position, text } => format!("{QR_PREFIX}{position}:{text}"),
             Self::GettingStarted { position, id } => getting_started_postback(*position, id),
             Self::TeamOffer { choice, pillar } => team_offer::encode(*choice, *pillar),
+            Self::LeadOffer { choice, agent } => lead_offer::encode(*choice, agent),
             Self::RoutineCard { choice, draft_id } => routine_card::encode(*choice, draft_id),
         }
     }
@@ -232,6 +248,10 @@ impl Postback {
             let (choice, pillar) = team_offer::parse(rest)?;
             return Some(Self::TeamOffer { choice, pillar });
         }
+        if let Some(rest) = text.strip_prefix(LEAD_OFFER_PREFIX) {
+            let (choice, agent) = lead_offer::parse(rest)?;
+            return Some(Self::LeadOffer { choice, agent });
+        }
         if let Some(rest) = text.strip_prefix(ROUTINE_CARD_PREFIX) {
             let (choice, draft_id) = routine_card::parse(rest)?;
             return Some(Self::RoutineCard { choice, draft_id });
@@ -249,6 +269,7 @@ impl Postback {
             Self::Example { index, .. } => format!("{EXAMPLE_PREFIX}{index}"),
             Self::TeamOffer { pillar, .. } => team_offer::exposure_id(*pillar),
             Self::QuickReply { .. } => QUICK_REPLY_USE_CASE.to_owned(),
+            Self::LeadOffer { .. } => LEAD_OFFER_USE_CASE.to_owned(),
             Self::RoutineCard { .. } => ROUTINE_CARD_USE_CASE.to_owned(),
             Self::UseCase { id, .. }
             | Self::NextStep { id, .. }
@@ -266,6 +287,7 @@ impl Postback {
             | Self::QuickReply { position, .. }
             | Self::GettingStarted { position, .. } => *position,
             Self::TeamOffer { choice, .. } => choice.position(),
+            Self::LeadOffer { choice, .. } => choice.position(),
             Self::RoutineCard { choice, .. } => choice.position(),
         }
     }
@@ -279,9 +301,10 @@ impl Postback {
             Self::UseCase { .. } | Self::GettingStarted { .. } => SuggestionSource::State,
             // An offer rides a walk's wrap-up, beside its next steps; a
             // routine card's buttons are the platform's, on the reply's end.
-            Self::NextStep { .. } | Self::TeamOffer { .. } | Self::RoutineCard { .. } => {
-                SuggestionSource::NextStep
-            }
+            Self::NextStep { .. }
+            | Self::TeamOffer { .. }
+            | Self::LeadOffer { .. }
+            | Self::RoutineCard { .. } => SuggestionSource::NextStep,
             Self::QuickReply { .. } => SuggestionSource::Model,
         }
     }
@@ -299,6 +322,7 @@ impl Postback {
             Self::NextStep { .. }
             | Self::QuickReply { .. }
             | Self::TeamOffer { .. }
+            | Self::LeadOffer { .. }
             | Self::RoutineCard { .. } => SURFACE_NEXT_STEP,
             Self::GettingStarted { .. } => SURFACE_GETTING_STARTED,
         }
@@ -314,18 +338,20 @@ impl Postback {
             Self::NextStep { .. }
             | Self::QuickReply { .. }
             | Self::TeamOffer { .. }
+            | Self::LeadOffer { .. }
             | Self::RoutineCard { .. } => InputSource::NextStep,
         }
     }
 
     /// The catalogue entry the suggestion stands for; `None` for an example,
-    /// a quick reply, an offer's link or a routine card's button.
+    /// a quick reply, an offer's button or a routine card's.
     #[must_use]
     pub(crate) fn catalogue_id(&self) -> Option<&str> {
         match self {
             Self::Example { .. }
             | Self::QuickReply { .. }
             | Self::TeamOffer { .. }
+            | Self::LeadOffer { .. }
             | Self::RoutineCard { .. } => None,
             Self::UseCase { id, .. }
             | Self::NextStep { id, .. }
@@ -386,6 +412,16 @@ pub(crate) enum Resolution {
         /// The postback that was tapped.
         postback: Postback,
     },
+    /// A button of the offer to switch who leads: "Yes" becomes the command
+    /// that switches, "Keep" the platform answers itself.
+    LeadOffer {
+        /// Which button was pressed.
+        choice: LeadOfferChoice,
+        /// The agent offered as the lead.
+        agent: AgentHandle,
+        /// The postback that was tapped.
+        postback: Postback,
+    },
     /// A button of a routine card, which the platform answers itself.
     RoutineCard {
         /// Which button was pressed.
@@ -437,6 +473,13 @@ pub(crate) async fn resolve(
             return Ok(Resolution::TeamOffer {
                 choice: *choice,
                 pillar: *pillar,
+                postback,
+            });
+        }
+        Postback::LeadOffer { choice, agent } => {
+            return Ok(Resolution::LeadOffer {
+                choice: *choice,
+                agent: agent.clone(),
                 postback,
             });
         }
@@ -603,72 +646,6 @@ pub(crate) async fn record_tap(
             warn!(error = %e, use_case = %id, "a use-case tap could not be recorded");
         }
     }
-}
-
-/// Who tapped a starter or a next step on a channel that routes commands
-/// itself.
-#[derive(Debug)]
-pub struct CommandTap {
-    /// The athlete who tapped.
-    pub user_id: Uuid,
-    /// The athlete's own tenant, where their exposures are counted.
-    pub user_tenant_id: TenantId,
-    /// Tenant of the thread the tap arrived in, reported with the tap.
-    pub conversation_tenant_id: TenantId,
-    /// The chat surface the tap arrived on.
-    pub surface: SurfaceId,
-}
-
-/// A tapped starter or next step that runs a command.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TappedCommand {
-    /// The command the catalogue entry runs, as the athlete would type it.
-    pub command: String,
-    /// How the athlete produced it: [`InputSource::UseCase`] for a starter,
-    /// [`InputSource::NextStep`] for a step a reply offered — so its reply
-    /// teaches the command it stood for.
-    pub input_source: InputSource,
-}
-
-/// The command a tapped catalogue entry runs, when `text` is the postback of
-/// a starter or a next step that runs one — reported and counted as a tap.
-///
-/// For a channel that routes a typed command itself before the turn — a
-/// messaging channel answers a command privately in a room and deletes its
-/// echo — so a tapped `/pillars` takes the same road as a typed one rather
-/// than the turn's. `None` for anything else, a prompt entry or an example
-/// included: the turn resolves those, and reports their taps, as it always
-/// has.
-pub async fn resolve_command_tap(
-    repos: &RepositoryRegistry,
-    tap: &CommandTap,
-    text: &str,
-) -> Option<TappedCommand> {
-    let postback = Postback::parse(text)?;
-    let UseCaseRun::Command(command) = &UseCaseCatalogue::pinned()
-        .get(postback.catalogue_id()?)?
-        .run
-    else {
-        return None;
-    };
-    let user_id = tap.user_id.to_string();
-    record_tap(
-        repos,
-        &SuggestionEvent {
-            user_id: &user_id,
-            tenant_id: tap.conversation_tenant_id,
-            surface: postback.surface(),
-            channel: tap.surface.as_str(),
-        },
-        &postback,
-        tap.user_tenant_id,
-        tap.user_id,
-    )
-    .await;
-    Some(TappedCommand {
-        command: command.clone(),
-        input_source: postback.input_source(),
-    })
 }
 
 /// Report Home's Getting started rows as shown to `user` on `surface`: one

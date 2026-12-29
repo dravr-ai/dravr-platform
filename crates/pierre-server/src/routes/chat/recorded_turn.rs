@@ -68,6 +68,7 @@ use std::time::Instant;
 use pierre_chat_pipeline::room_copy::copy_stored_reply;
 use pierre_chat_pipeline::suggestions::is_postback;
 use pierre_chat_pipeline::SurfaceId;
+use pierre_commands::plain_words;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{ConversationTurnId, TenantId};
 use pierre_core::permissions::impersonation::CredentialKind;
@@ -111,6 +112,13 @@ fn recordable_caller(
         && !is_postback(content)
 }
 
+/// Whether `content` is a command asked for in plain words, which only an
+/// athlete alone with their agent may do: in a room it is a question like any
+/// other, and its turn is recorded.
+fn plain_command(is_direct_message: bool, content: &str) -> bool {
+    is_direct_message && plain_words::command_for(content).is_some()
+}
+
 /// The Cloud Tasks runner a live turn is recorded on, when it is recorded.
 ///
 /// Only where Cloud Tasks delivers turns, and only in a build that mounts
@@ -127,7 +135,8 @@ pub(super) fn recording_runner<'a>(
             egress.caller.kind,
             egress.support_session.is_some(),
             &request.content,
-        ))
+        )
+        && !plain_command(egress.is_direct_message, &request.content))
     .then_some(runner)
 }
 
@@ -1026,6 +1035,19 @@ mod delivery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_words_are_a_command_only_outside_a_room() {
+        assert!(
+            plain_command(true, "Help!"),
+            "bug: a card asked for in plain words is recorded as a question"
+        );
+        assert!(
+            !plain_command(false, "Help!"),
+            "bug: a room's question is not recorded, so a lost instance loses its answer"
+        );
+        assert!(!plain_command(true, "how was my week?"));
+    }
 
     #[test]
     fn only_an_athletes_own_question_in_an_app_is_recorded() {

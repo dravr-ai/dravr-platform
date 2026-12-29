@@ -25,6 +25,7 @@ use pierre_core::models::agents::Agent;
 use pierre_core::models::messaging::{ChannelType, IncomingMessage, OutgoingMessage};
 use pierre_core::models::TenantId;
 use pierre_database::repositories::MessagingRepository;
+use pierre_services::lead_offer::settle_after_hand_pick;
 use pierre_services::messaging_broadcast::proactive_text;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -203,6 +204,7 @@ async fn apply_pick(params: &AgentChoiceParams<'_>, agent_id: &str) -> bool {
         warn!(error = %e, agent_id = %agent_id, "failed to bind coach from numeric reply");
         return false;
     }
+    settle_after_hand_pick(repos, params.user_tenant_id, params.user_id).await;
 
     // The offer is spent: the athlete answered it. A bare number from here on
     // is conversation — the agent's own "how many gels did you take?" gets

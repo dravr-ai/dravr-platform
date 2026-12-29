@@ -43,7 +43,7 @@ use tracing::{info, warn};
 use super::super::agui::MessagingAgUiWiring;
 use super::super::room_echo::{settle_free_text, FreeTextSettlement, PrivateAnswer};
 use super::super::PendingDispatch;
-use super::send_plain_reply;
+use super::closing_line::close_with_line;
 use crate::services::ask_privately::{push_in_app, sent_privately, ChatReach, PrivateReply};
 use crate::services::post_delivery::PostAthlete;
 use crate::tools::runtime_adapter::into_runtime;
@@ -94,14 +94,7 @@ pub(super) async fn held_from_the_room(
         locale: &envelope.locale,
         answer,
     });
-    // The line is no answer: no assistant row is pointed at for a reaction.
-    let finalized = match messaging_agui {
-        Some(wiring) => wiring.finalize_reply(&line, dispatch, None).await,
-        None => false,
-    };
-    if !finalized {
-        send_plain_reply(dispatch, channel_config, &line).await;
-    }
+    close_with_line(dispatch, messaging_agui, channel_config, &line).await;
     true
 }
 

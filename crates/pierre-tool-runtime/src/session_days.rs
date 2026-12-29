@@ -25,7 +25,7 @@ use dravr_tronc::dates::civil_clock;
 use dravr_tronc::dates::{CivilDate, Timestamp, Zone};
 use pierre_config::coach_home::CoachHomeConfig;
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{Activity, TenantId};
+use pierre_core::models::{Activity, SportProfile, TenantId};
 use pierre_providers::ai_scope;
 use pierre_providers::deduplication::{self, DedupConfig};
 use pierre_services::break_baseline;
@@ -192,6 +192,30 @@ pub(crate) async fn read_recordings(
     let kept = ai_scope::filter_activities(terms.as_ref(), rows);
     let complete = !cut && kept.len() == read;
     Ok((kept, complete))
+}
+
+/// The athlete's sport mix over the `window_days` before `today`, from the
+/// activities the store holds: every source's recordings of a workout count
+/// once, and no provider is read.
+///
+/// What the gates in force hold back is left out of the mix.
+///
+/// # Errors
+///
+/// Returns the repository error from the activity read.
+pub async fn stored_sport_profile(
+    resources: &Arc<dyn ToolRuntime>,
+    who: (Uuid, TenantId),
+    today: CivilDate,
+    window_days: u32,
+) -> AppResult<SportProfile> {
+    let first = today
+        .checked_sub_days(i64::from(window_days))
+        .unwrap_or(today);
+    let (kept, _) =
+        read_recordings(resources, who, (first, today), BASELINE_ACTIVITY_LIMIT).await?;
+    let (sessions, _) = deduplication::merge_duplicates(kept, &DedupConfig::from_env());
+    Ok(SportProfile::from_activities(&sessions, window_days))
 }
 
 /// The athlete's current break scored against their own training days over

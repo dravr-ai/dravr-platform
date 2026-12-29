@@ -95,6 +95,7 @@ use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::{config_adapter_resolver, AdapterResolver};
+use crate::services::lead_offer::offer_when_due;
 use crate::services::platform_post::{PlatformPost, PostAccess, PostSurface};
 use crate::services::post_delivery::{
     post_in_app, post_to_dm, Destination, LandedPush, PostAthlete, PostEnd, PostIntent,
@@ -150,12 +151,32 @@ impl FirstSyncPoster {
     }
 
     /// Post the coach's first message to the athlete about `provider`'s data,
-    /// once per athlete.
+    /// once per athlete, then offer the agent for the sport that data shows
+    /// as their lead when that is due ([`offer_when_due`]).
     async fn post_first_sync(&self, user_id: Uuid, tenant_id: TenantId, provider: &str) {
         let Some(resources) = self.ctx.upgrade() else {
             return;
         };
-        let Some(lease) = claim_first_post(&resources, user_id, tenant_id, provider).await else {
+        self.post_once(&resources, user_id, tenant_id, provider)
+            .await;
+        Box::pin(offer_when_due(
+            &resources,
+            self.resolver.as_ref(),
+            PostAthlete { user_id, tenant_id },
+            Timestamp::now(),
+        ))
+        .await;
+    }
+
+    /// The first post itself, unless it was already made.
+    async fn post_once(
+        &self,
+        resources: &Arc<ServerContext>,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        provider: &str,
+    ) {
+        let Some(lease) = claim_first_post(resources, user_id, tenant_id, provider).await else {
             return;
         };
         let display = backend_resolver::brand_name(&global_registry(), provider)
@@ -167,22 +188,22 @@ impl FirstSyncPoster {
             tenant_id,
             provider,
         };
-        let prompt = |locale: &str| first_sync_prompt(&resources, locale, &display);
+        let prompt = |locale: &str| first_sync_prompt(resources, locale, &display);
 
         // Decided before any turn runs, as a routine's post: nowhere while the
         // account owes the Terms, else the athlete's door, then the DM they
         // last wrote from when its window is open; a held DM gets no turn.
-        let destination = Destination::resolve(&resources, athlete, Timestamp::now()).await;
+        let destination = Destination::resolve(resources, athlete, Timestamp::now()).await;
         if destination.withheld() {
             debug!(user_id = %user_id, purpose = PostPurpose::FirstSync.as_str(), "First post withheld: the account owes the Terms; no turn ran");
-            release_first_post(&resources, user_id, tenant_id, &lease).await;
+            release_first_post(resources, user_id, tenant_id, &lease).await;
             return;
         }
         let dm = destination.into_dm(tenant_id, PostPurpose::FirstSync.as_str());
         // A DM writing into the personal thread posts into the thread the app
         // shows, so the app gets no second post (carnet#840).
         let dm_is_the_thread = match &dm {
-            Some(dm) => dm.shares_personal_thread(&resources, athlete).await,
+            Some(dm) => dm.shares_personal_thread(resources, athlete).await,
             None => false,
         };
 
@@ -190,7 +211,7 @@ impl FirstSyncPoster {
             Some(dm) => {
                 let surface = PostSurface::Channel(dm.channel_type);
                 let posted = post_to_dm(
-                    &resources,
+                    resources,
                     self.post.as_ref(),
                     self.resolver.as_ref(),
                     athlete,
@@ -222,7 +243,7 @@ impl FirstSyncPoster {
             None
         } else {
             post_in_app(
-                &resources,
+                resources,
                 self.post.as_ref(),
                 athlete,
                 &prompt,
@@ -248,9 +269,9 @@ impl FirstSyncPoster {
         }
 
         if posted_in_app == Some(true) || posted_to_dm == Some(true) {
-            mark_first_post_posted(&resources, user_id, tenant_id, &lease).await;
+            mark_first_post_posted(resources, user_id, tenant_id, &lease).await;
         } else {
-            release_first_post(&resources, user_id, tenant_id, &lease).await;
+            release_first_post(resources, user_id, tenant_id, &lease).await;
         }
     }
 

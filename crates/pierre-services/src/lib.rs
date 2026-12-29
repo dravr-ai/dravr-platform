@@ -223,6 +223,10 @@ pub mod conversation_forge;
 /// or a group.
 pub mod default_agent;
 
+/// Whether an athlete's lead fits the sport they mostly train, and which
+/// agent would (carnet#2207).
+pub mod lead_offer;
+
 /// The rule table that picks the agents beside an athlete's lead
 /// (carnet#1097).
 pub mod team_rules;

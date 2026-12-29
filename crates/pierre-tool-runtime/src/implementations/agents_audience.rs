@@ -8,9 +8,10 @@ use pierre_core::errors::AppResult;
 use pierre_core::models::agents::Agent;
 use pierre_core::models::TenantId;
 use pierre_services::agent_selection::{
-    bind_own_conversation, record_agent_selection, AgentSelectionSource,
+    bind_own_conversation, record_agent_switch, AgentSelectionSource,
 };
 use pierre_services::agents::{is_hidden_coach_tool, retain_visible_agents};
+use pierre_services::lead_offer::settle_after_hand_pick;
 use tracing::warn;
 
 use crate::context::ToolExecutionContext;
@@ -75,9 +76,20 @@ pub(super) async fn activate_visible_agent(
     if is_hidden_coach_tool(agents, users.as_ref(), agent_id, ctx.user_id, tenant_id).await? {
         return Ok(None);
     }
+    let from = ctx
+        .resources
+        .data()
+        .repos()
+        .tenants
+        .get_selected_agent(tenant_id, ctx.user_id)
+        .await?;
     let activated = agents
         .activate_agent(agent_id, ctx.user_id, tenant_id)
         .await?;
+    // The activation moved the lead whether or not a conversation is open.
+    if activated.is_some() {
+        settle_after_hand_pick(ctx.resources.data().repos(), tenant_id, ctx.user_id).await;
+    }
     if let (Some(_), Some(conversation_id)) = (&activated, ctx.conversation_id.as_deref()) {
         bind_own_conversation(
             ctx.resources.data().repos().chat.as_ref(),
@@ -89,12 +101,13 @@ pub(super) async fn activate_visible_agent(
         )
         .await?;
         // The switch is saved: a failed usage count must not report it undone.
-        if let Err(e) = record_agent_selection(
+        if let Err(e) = record_agent_switch(
             agents,
             agent_id,
             ctx.user_id,
             tenant_id,
             AgentSelectionSource::ChatRequest,
+            from.as_deref(),
         )
         .await
         {

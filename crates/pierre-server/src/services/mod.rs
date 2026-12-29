@@ -236,6 +236,11 @@ pub(crate) mod routine_claim;
 #[cfg(feature = "client-messaging")]
 pub(crate) mod routine_change_offer;
 
+/// The one-time offer to hand the lead to the agent for the athlete's main
+/// sport (carnet#2207).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod lead_offer;
+
 /// The gates every unprompted post passes, read per kind and trigger
 /// (ADR-036).
 #[cfg(feature = "client-messaging")]

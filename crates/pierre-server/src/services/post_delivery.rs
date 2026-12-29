@@ -52,7 +52,9 @@ use std::fmt;
 
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp, Zone};
 use pierre_chat_pipeline::hooks::{ClosingCard, ReplyAdmission, StoredAs, ToolOffer};
+use pierre_chat_pipeline::stages::command_persistence::actions_content_blocks;
 use pierre_chat_pipeline::thread_title::preview_text;
+use pierre_chat_pipeline::TurnAction;
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{PostPurpose, TenantId};
 use pierre_core::transport::TransportPolicy;
@@ -68,7 +70,9 @@ use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::AdapterResolver;
-use crate::services::backfill_delivery::{ChannelDelivery, InAppDelivery, ResolvedRoute};
+use crate::services::backfill_delivery::{
+    ChannelDelivery, DerivedNotice, InAppDelivery, ResolvedRoute,
+};
 use crate::services::conversation_title::fresh_title_fallback;
 #[cfg(feature = "client-notifications")]
 use crate::services::messaging_ingress::block_render::WRITTEN_BY_PLATFORM;
@@ -85,12 +89,8 @@ pub(crate) use destination::Destination;
 use held::record_held;
 pub(crate) use held::{held_and_unread, HeldPost};
 
-/// How long an unposted, unreleased once-claim is a post under way.
-///
-/// Past it, the instance holding the claim is presumed gone and the next
-/// trigger retakes it: a post is a turn or two, minutes at the very most, so
-/// an athlete still hears from the coach within the quarter hour.
-pub(crate) const POST_CLAIM_LEASE: Elapsed = Elapsed::minutes(15);
+/// How long a post's claim is honoured ([`PostPurpose::CLAIM_LEASE`]).
+pub(crate) const POST_CLAIM_LEASE: Elapsed = PostPurpose::CLAIM_LEASE;
 
 /// Why a post on a DM whose window closed was not sent there, as
 /// `messaging.proactive_held` reports it.
@@ -708,6 +708,9 @@ pub(crate) struct Said<'a> {
     pub provenance: &'a Provenance,
 }
 
+/// A message's text and the buttons it ends on.
+pub(crate) type Worded = (String, Vec<TurnAction>);
+
 /// Say `text` in the one destination a post owed once gets, with no model
 /// turn.
 ///
@@ -726,21 +729,47 @@ pub(crate) async fn say_to_one(
     text: &(dyn Fn(&str) -> Option<String> + Sync),
     said: Said<'_>,
 ) -> Option<PostSurface> {
+    let words = |locale: &str| text(locale).map(|body| (body, Vec::new()));
+    ask_one(resources, resolver, athlete, destination, &words, said).await
+}
+
+/// [`say_to_one`] for a message that ends on buttons: `words` gives its text
+/// and its actions for a locale.
+///
+/// A DM whose channel draws no buttons is passed over for the app's thread:
+/// the question cannot be answered there.
+pub(crate) async fn ask_one(
+    resources: &ServerContext,
+    resolver: &dyn AdapterResolver,
+    athlete: PostAthlete,
+    destination: Destination,
+    words: &(dyn Fn(&str) -> Option<Worded> + Sync),
+    said: Said<'_>,
+) -> Option<PostSurface> {
     if destination.withheld() {
         debug!(user_id = %athlete.user_id, purpose = said.purpose.as_str(), "Platform message withheld: the account owes the Terms; nothing said");
         return None;
     }
-    say_where_reachable(resources, resolver, athlete, destination, text, said).await
+    say_where_reachable(resources, resolver, athlete, destination, words, said).await
 }
 
-/// [`say_to_one`] for a destination that is not withheld: its open DM, or
+/// `actions` as the stored message carries them; `None` for words alone, and
+/// (logged) when they cannot be encoded.
+fn stored_actions(actions: &[TurnAction]) -> Option<String> {
+    actions_content_blocks(None, actions)
+        .inspect_err(|e| warn!(error = %e, "Platform message: its buttons could not be stored"))
+        .ok()
+        .flatten()
+}
+
+/// [`ask_one`] for a destination that is not withheld: its open DM, or
 /// the athlete's in-app thread.
 async fn say_where_reachable(
     resources: &ServerContext,
     resolver: &dyn AdapterResolver,
     athlete: PostAthlete,
     destination: Destination,
-    text: &(dyn Fn(&str) -> Option<String> + Sync),
+    words: &(dyn Fn(&str) -> Option<Worded> + Sync),
     said: Said<'_>,
 ) -> Option<PostSurface> {
     let store = InAppDelivery {
@@ -763,17 +792,27 @@ async fn say_where_reachable(
             Some(athlete.user_id),
         )
         .await;
-        // No words in the DM's language: the app's thread, in the athlete's
-        // own, is still a destination.
-        if let Some(body) = text(&locale) {
+        let draws_buttons = messaging_render_profile(dm.channel_type, &locale)
+            .render
+            .blocks
+            .action_buttons;
+        // No words in the DM's language, or a question its channel cannot
+        // draw: the app's thread, in the athlete's own, is still a
+        // destination.
+        let worded = words(&locale).filter(|(_, actions)| draws_buttons || actions.is_empty());
+        if let Some((body, actions)) = worded {
+            let blocks = stored_actions(&actions);
             let stored = store
                 .persist_derived(
                     athlete.user_id,
                     athlete.tenant_id,
                     &dm.conversation_id,
-                    body.clone(),
-                    0,
-                    &sources,
+                    DerivedNotice {
+                        body: &body,
+                        count: 0,
+                        ai_consent_sources: &sources,
+                        content_blocks: blocks.as_deref(),
+                    },
                 )
                 .await?;
             let surface = PostSurface::Channel(dm.channel_type);
@@ -782,7 +821,7 @@ async fn say_where_reachable(
                 resolver,
                 purpose: said.purpose.as_str(),
             };
-            let reply = RenderedReply::plain(body);
+            let reply = RenderedReply::plain_with_actions(body, &actions);
             let sent = delivery
                 .send(
                     ResolvedRoute {
@@ -807,7 +846,8 @@ async fn say_where_reachable(
         }
     }
     let locale = resolve_user_locale(resources.common.repos.users.as_ref(), athlete.user_id).await;
-    let body = text(&locale)?;
+    let (body, actions) = words(&locale)?;
+    let blocks = stored_actions(&actions);
     let line = preview_text(&body);
     let thread = personal_thread(resources, athlete).await?;
     let stored = store
@@ -815,9 +855,12 @@ async fn say_where_reachable(
             athlete.user_id,
             athlete.tenant_id,
             &thread.id,
-            body,
-            0,
-            &sources,
+            DerivedNotice {
+                body: &body,
+                count: 0,
+                ai_consent_sources: &sources,
+                content_blocks: blocks.as_deref(),
+            },
         )
         .await;
     let Some(stored) = stored else {

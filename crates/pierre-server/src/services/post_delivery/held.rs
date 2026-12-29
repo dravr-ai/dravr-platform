@@ -27,13 +27,16 @@ use std::fmt;
 use std::sync::Arc;
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
-use pierre_chat_pipeline::{AssistantTurn, ReplyBlock, ScenePublishRequest};
+use pierre_chat_pipeline::{
+    ActionKind, AssistantTurn, ReplyBlock, ScenePublishRequest, TurnAction,
+};
 use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_HELD_LEAD_IN;
 use pierre_core::models::messaging::ChannelType;
-use pierre_core::models::PostPurpose;
+use pierre_core::models::{PersistedReplyBlock, PostPurpose, ACTIONS_BLOCK_TYPE};
 use pierre_database::repositories::UnpostedClaim;
 use pierre_services::athlete_clock::athlete_zone;
 use pierre_services::legal_acceptance::send_held;
+use serde_json::Value;
 use tracing::{debug, warn};
 
 use super::PostAthlete;
@@ -160,7 +163,8 @@ impl HeldPost {
     }
 
     /// The post laid out for `channel` in `locale`: the lead-in, its text,
-    /// then its charts as images, as a live reply on that channel is. `None`
+    /// then its charts as images and the buttons it ends on, as a live reply on
+    /// that channel is. A channel that draws no buttons gets the words. `None`
     /// when the stored post cannot be read (logged) or is gone.
     pub(crate) async fn render(
         &self,
@@ -210,6 +214,11 @@ impl HeldPost {
             }),
             None => Vec::new(),
         };
+        let buttons = if profile.render.blocks.action_buttons {
+            stored_buttons(message.content_blocks.as_deref())
+        } else {
+            None
+        };
         let strings = &resources.mcp.messaging_strings_registry;
         let lead_in = strings.get(KEY_PLATFORM_POST_HELD_LEAD_IN, locale);
         let mut blocks = vec![ReplyBlock::Prose {
@@ -220,6 +229,7 @@ impl HeldPost {
             mime_type: chart.mime_type,
             caption: chart.caption,
         }));
+        blocks.extend(buttons);
         let assistant = AssistantTurn {
             message,
             blocks,
@@ -233,6 +243,34 @@ impl HeldPost {
             locale,
         ))
     }
+}
+
+/// The buttons a stored post ends on, read back from its `content_blocks`;
+/// `None` for a post that carries none, or whose entry does not read (logged).
+fn stored_buttons(stored: Option<&str>) -> Option<ReplyBlock> {
+    let entries: Vec<Value> = serde_json::from_str(stored?)
+        .inspect_err(|e| warn!(error = %e, "Held post: its stored blocks are unreadable"))
+        .ok()?;
+    let entry = entries
+        .into_iter()
+        .find(|entry| entry.get("type").and_then(Value::as_str) == Some(ACTIONS_BLOCK_TYPE))?;
+    let block = serde_json::from_value::<PersistedReplyBlock>(entry)
+        .inspect_err(|e| warn!(error = %e, "Held post: its stored buttons are unreadable"))
+        .ok()?;
+    let PersistedReplyBlock::Actions { title, actions } = block else {
+        return None;
+    };
+    Some(ReplyBlock::Actions {
+        title,
+        actions: actions
+            .into_iter()
+            .map(|action| TurnAction {
+                label: action.label,
+                kind: ActionKind::from_wire(&action.action_type),
+                value: action.value,
+            })
+            .collect(),
+    })
 }
 
 /// The posts held off `athlete`'s chats since their local midnight before
@@ -373,4 +411,53 @@ async fn release(
             warn!(error = %e, "Held post: the record could not be released");
             false
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use pierre_chat_pipeline::stages::command_persistence::actions_content_blocks;
+
+    use super::*;
+
+    #[test]
+    fn a_held_question_keeps_the_buttons_it_was_stored_with() {
+        let button = |label: &str, value: &str| TurnAction {
+            label: label.to_owned(),
+            kind: ActionKind::Postback,
+            value: value.to_owned(),
+        };
+        let asked = vec![
+            button("Yes, switch", "lo:yes:road-running-agent"),
+            button("Keep Mobility", "lo:no:road-running-agent"),
+        ];
+        let stored = actions_content_blocks(None, &asked)
+            .expect("the buttons encode")
+            .expect("two buttons are stored");
+        let Some(ReplyBlock::Actions { title, actions }) = stored_buttons(Some(&stored)) else {
+            panic!("bug: the question follows with nothing to answer it with");
+        };
+        assert_eq!(title, None, "bug: the buttons gained a title");
+        let read: Vec<(&str, &str)> = actions
+            .iter()
+            .map(|action| (action.label.as_str(), action.value.as_str()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("Yes, switch", "lo:yes:road-running-agent"),
+                ("Keep Mobility", "lo:no:road-running-agent"),
+            ],
+            "bug: the buttons were not read back as stored"
+        );
+    }
+
+    #[test]
+    fn a_post_of_words_or_charts_has_no_buttons() {
+        for stored in [None, Some(r#"[{"type":"line","title":"Load"}]"#)] {
+            assert!(
+                stored_buttons(stored).is_none(),
+                "bug: buttons were read from {stored:?}"
+            );
+        }
+    }
 }

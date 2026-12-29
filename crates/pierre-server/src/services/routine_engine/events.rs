@@ -83,6 +83,7 @@ use crate::services::check_in_post::RoutinePoster;
 use crate::services::coach_routine::{run_coach_landing, CoachLanding};
 use crate::services::custom_routine::{run_custom_routine, CustomRun, LandedFiring};
 use crate::services::landing_read::{read_session, SessionRead};
+use crate::services::lead_offer::offer_when_due;
 use crate::services::post_delivery::{Destination, PostAthlete};
 use crate::services::routine_change_offer::{self, ChangeOffer};
 use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
@@ -140,6 +141,40 @@ struct Landing<'a> {
     /// The athlete's own clock.
     zone: &'a Zone,
     now: Timestamp,
+}
+
+/// Log what one landing did: the athlete's own routines it fired, and why the
+/// built-in reaction did not post.
+fn log_landing(athlete: PostAthlete, session: &LandedSession, report: &LandingReport) {
+    if !report.routines.is_empty() {
+        let posted = report
+            .routines
+            .iter()
+            .filter(|(_, outcome)| matches!(outcome, WakeOutcome::Posted(_)))
+            .count();
+        info!(
+            user_id = %athlete.user_id,
+            provider = %session.provider,
+            activity_id = %session.activity_id,
+            fired = report.routines.len(),
+            posted,
+            "Landing: the athlete's own routines ran for this activity"
+        );
+    }
+    match report.reaction {
+        Landed::Skipped(reason) => info!(
+            user_id = %athlete.user_id,
+            provider = %session.provider,
+            activity_id = %session.activity_id,
+            reason = reason.as_str(),
+            "Landing post skipped"
+        ),
+        Landed::Digest => info!(
+            user_id = %athlete.user_id,
+            "Landing post: no coach thread; the landing goes to the digest"
+        ),
+        Landed::Posted(..) | Landed::Withheld => {}
+    }
 }
 
 impl RoutineEngine {
@@ -245,7 +280,8 @@ impl RoutineEngine {
     }
 
     /// Run one landing at `now`: the routines `session` fires for `user_id`,
-    /// then the built-in reaction.
+    /// then the built-in reaction, then the one-time offer to switch who
+    /// leads when it is due ([`offer_when_due`]).
     ///
     /// Exposed, beside [`Self::activity_landed`], so integration tests drive
     /// one landing at the instant they choose.
@@ -258,36 +294,27 @@ impl RoutineEngine {
     ) -> LandingReport {
         let athlete = PostAthlete { user_id, tenant_id };
         let report = self.fire_landing(athlete, &session, now).await;
-        if !report.routines.is_empty() {
-            let posted = report
-                .routines
-                .iter()
-                .filter(|(_, outcome)| matches!(outcome, WakeOutcome::Posted(_)))
-                .count();
-            info!(
-                user_id = %athlete.user_id,
-                provider = %session.provider,
-                activity_id = %session.activity_id,
-                fired = report.routines.len(),
-                posted,
-                "Landing: the athlete's own routines ran for this activity"
-            );
-        }
-        match report.reaction {
-            Landed::Skipped(reason) => info!(
-                user_id = %athlete.user_id,
-                provider = %session.provider,
-                activity_id = %session.activity_id,
-                reason = reason.as_str(),
-                "Landing post skipped"
-            ),
-            Landed::Digest => info!(
-                user_id = %athlete.user_id,
-                "Landing post: no coach thread; the landing goes to the digest"
-            ),
-            Landed::Posted(..) | Landed::Withheld => {}
-        }
+        log_landing(athlete, &session, &report);
+        self.offer_lead(athlete, &session, now).await;
         report
+    }
+
+    /// Offer `athlete` a better lead after a landing, if that is due. An
+    /// athlete's first data is the first-sync post's, which offers after
+    /// itself.
+    async fn offer_lead(&self, athlete: PostAthlete, session: &LandedSession, now: Timestamp) {
+        if session.first_in_store {
+            return;
+        }
+        if let Some(resources) = self.ctx.upgrade() {
+            Box::pin(offer_when_due(
+                &resources,
+                self.resolver.as_ref(),
+                athlete,
+                now,
+            ))
+            .await;
+        }
     }
 
     async fn fire_landing(

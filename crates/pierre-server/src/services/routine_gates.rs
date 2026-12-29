@@ -317,7 +317,7 @@ async fn writing(
 /// A conversation that cannot be read (logged) counts as quiet: the live
 /// reply reads the same store, so an unreadable one is not a conversation in
 /// progress.
-async fn wrote_where_it_lands(
+pub(crate) async fn wrote_where_it_lands(
     resources: &ServerContext,
     who: Recipient<'_>,
     now: Timestamp,

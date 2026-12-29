@@ -37,12 +37,15 @@ mod messaging_welcome {
     use uuid::Uuid;
 
     use crate::common::create_test_server_resources_with_chat_provider;
+    use crate::helpers::agent_fixtures::publish_catalogue_agent;
     use crate::helpers::command_e2e::{CommandE2e, Member, RoomE2e, RouterLlm};
     use pierre_contremaitre::messaging_strings::{DEFAULT_LOCALE, KEY_USE_CASES_NEXT_TIME};
     use pierre_core::models::agents::{AgentCategory, CreateAgentRequest};
     use pierre_core::models::groups::GroupRespondMode;
     use pierre_core::models::onboarding::GuidedFlow;
-    use pierre_core::models::{PersistedReplyBlock, AGENT_WELCOME_FINISH_REASON};
+    use pierre_core::models::{
+        ActivityBuilder, PersistedReplyBlock, PostPurpose, SportType, AGENT_WELCOME_FINISH_REASON,
+    };
     use pierre_database::repositories::{
         MessagingRepository, PendingAgentDraft, AGENT_PROPOSAL_ACTION,
     };
@@ -271,6 +274,62 @@ mod messaging_welcome {
         assert_welcome_card(&e2e, &member, &session, &conversation).await;
     }
 
+    /// A numeric pick is a pick by hand: made once an activity is stored, it
+    /// settles the offer to switch who leads (carnet#2207).
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn a_numeric_pick_once_activities_are_in_settles_the_lead_offer() {
+        let e2e = start().await;
+        let (member, _, _) = primed_member(&e2e).await;
+        let agent = tempo_agent(&e2e, &member).await;
+        let repos = &e2e.resources.common.repos;
+        let run = ActivityBuilder::new(
+            "run-1",
+            "Workout",
+            SportType::Run,
+            Timestamp::now() - Elapsed::days(1),
+            3_600,
+            "strava",
+        )
+        .build();
+        repos
+            .activity_cache
+            .upsert_activities(
+                member.user_id,
+                &member.home_tenant,
+                "strava",
+                slice::from_ref(&run),
+            )
+            .await
+            .unwrap();
+        repos
+            .messaging
+            .mark_agent_proposal_sent(
+                e2e.bot_tenant,
+                "telegram",
+                &member.channel_user_id,
+                slice::from_ref(&agent),
+            )
+            .await
+            .unwrap();
+
+        e2e.send_dm(&member, "1").await;
+
+        let settled = repos
+            .platform_post_claims
+            .platform_post_posted_at(
+                member.home_tenant,
+                member.user_id,
+                PostPurpose::LeadOffer.as_str(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            settled.is_some(),
+            "bug: an athlete who just picked their agent by number may be asked to change it"
+        );
+    }
+
     /// A tapped starter that runs a command is answered by the command on the
     /// channel's own road, before the turn: `uc:<slot>:about_me_more` runs
     /// `/pillars` — the walk opens, no model runs, nothing is stored for the
@@ -338,6 +397,49 @@ mod messaging_welcome {
                 .any(|e| e.use_case_id == "about_me_more" && e.tapped_at.is_some()),
             "the tap is recorded against the starter: {exposures:?}"
         );
+    }
+
+    /// "Yes, switch" on the offer to change who leads runs `/agent add` inside
+    /// the turn, and the new agent still opens the thread on the channel, as
+    /// after a typed command.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn a_tapped_lead_switch_delivers_the_new_agents_welcome() {
+        let e2e = start().await;
+        let (member, session, _) = primed_member(&e2e).await;
+        let repos = &e2e.resources.common.repos;
+        let publish = |title| {
+            publish_catalogue_agent(
+                repos,
+                member.user_id,
+                member.home_tenant,
+                title,
+                "You coach athletes.",
+            )
+        };
+        // The offer names another agent than the one that leads, so one leads.
+        let lead = publish("Mobility Agent").await;
+        publish("Road Running Agent").await;
+        repos
+            .tenants
+            .set_selected_agent(member.home_tenant, member.user_id, Some(&lead.to_string()))
+            .await
+            .unwrap();
+        let baseline = e2e.outbound_count_for_session(&session).await;
+
+        e2e.send_dm(&member, "lo:yes:road-running-agent").await;
+
+        // The confirmation, then the welcome.
+        e2e.wait_outbound_for_session(&session, baseline + 2).await;
+        let types = e2e.outbound_types_for_session(&session).await;
+        assert_eq!(
+            types.last().map(String::as_str),
+            Some("card"),
+            "bug: the new agent's welcome never reached the channel: {types:?}"
+        );
+        let bodies = e2e.outbound_bodies_for_session(&session).await;
+        let welcome = bodies.last().expect("the welcome was ledgered");
+        assert!(welcome.contains("Road Running Agent"), "{welcome}");
     }
 
     /// Regression: the pick never spent the proposal, so every later bare

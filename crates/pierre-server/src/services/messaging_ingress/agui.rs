@@ -121,12 +121,14 @@ impl MessagingAgUiWiring {
 
     /// Stop mirroring pipeline progress into the placeholder.
     ///
-    /// Called before writing a terminal notice into it. The consumer renders
-    /// whatever AG-UI events are still queued, so left running it can follow
-    /// the notice with a stale "assembling the prompt…" — putting the athlete
-    /// back to waiting on the answer they were just told is not coming. The
-    /// happy path does not need this: the pipeline's own events are what it
-    /// is rendering, and they stop when the reply is ready.
+    /// For a turn that leaves the placeholder without writing its last words
+    /// into it: a drain handing it to the next run, or a reply with no words
+    /// about to delete it. The consumer renders whatever AG-UI events are
+    /// still queued, so left running it would keep editing that message.
+    /// [`Self::finalize_reply`] needs no such call, and must not follow one
+    /// where it can be avoided: the adapter orders its final edit after a
+    /// status edit in flight, and aborting the consumer abandons that edit
+    /// while the channel may still apply it.
     pub(super) fn stop_status_updates(&self) {
         if let Some(handle) = self.status_consumer.as_ref() {
             handle.abort();

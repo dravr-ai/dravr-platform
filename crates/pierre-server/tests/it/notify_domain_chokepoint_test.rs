@@ -29,6 +29,7 @@ use crate::helpers;
 use std::sync::Arc;
 
 use common::{create_test_server_resources, create_test_user_with_plan};
+use helpers::agent_fixtures::select_own_agent;
 use helpers::notify_capture::{capture_notify, named, only};
 use pierre_commands::agent::AgentAddHandler;
 use pierre_commands::{CommandHandler, ConversationRotation, PlatformCommandContext};
@@ -46,6 +47,7 @@ use pierre_services::messaging_group_bind::{
     fallback_group_name, refresh_channel_group_title, resolve_or_create_channel_group,
     ChannelChatBinding,
 };
+use pierre_services::personal_thread::{find_personal_thread, open_topic, TopicOpening};
 use pierre_test_support::group_tier::NoGroupCoachingTier;
 use pierre_test_support::log_capture::{capture_target, drain, CapturedEvents};
 use serde_json::json;
@@ -809,6 +811,15 @@ async fn slash_coach_add_emits_coach_selected() {
         tool_runtime: Arc::<ServerContext>::clone(&res),
     };
 
+    select_own_agent(&res.common.repos, user_id, tenant_id).await;
+    let previous = res
+        .common
+        .repos
+        .tenants
+        .get_selected_agent(tenant_id, user_id)
+        .await
+        .unwrap()
+        .expect("the athlete's own agent leads");
     let (events, _guard) = capture_notify();
     AgentAddHandler.execute(&ctx).await.unwrap();
 
@@ -817,4 +828,57 @@ async fn slash_coach_add_emits_coach_selected() {
     assert_eq!(selected.field("user_id"), user_id.to_string());
     assert_eq!(selected.field("tenant_id"), tenant_id.to_string());
     assert_eq!(selected.field("source"), "slash_command");
+    assert_eq!(
+        selected.field("from_agent"),
+        previous,
+        "bug: a switch does not say who led before"
+    );
+}
+
+/// A topic opened with another agent in the personal thread changes who leads
+/// as `/agent add` does, so its event names the lead it replaced too.
+#[tokio::test]
+async fn a_topic_with_another_agent_says_who_led_before() {
+    let (res, user_id, tenant_id, agent_id) =
+        chat_fixture("coach-topic-switch@test.com", "professional").await;
+    let repos = &res.common.repos;
+    let user = user_id.to_string();
+    select_own_agent(repos, user_id, tenant_id).await;
+    let previous = repos
+        .tenants
+        .get_selected_agent(tenant_id, user_id)
+        .await
+        .unwrap()
+        .expect("the athlete's own agent leads");
+    let conversation = repos
+        .chat
+        .create_conversation(&user, tenant_id, "Mine", "mock-model", None, None)
+        .await
+        .unwrap();
+    repos
+        .chat
+        .designate_personal_conversation(&conversation.id, &user, tenant_id)
+        .await
+        .unwrap();
+    let thread = find_personal_thread(repos, &user, tenant_id)
+        .await
+        .unwrap()
+        .expect("the designated thread");
+
+    let (events, _guard) = capture_notify();
+    let opening = TopicOpening {
+        agent_id: Some(&agent_id),
+        guided_flow: false,
+    };
+    open_topic(repos, &thread, &user, tenant_id, opening)
+        .await
+        .unwrap();
+
+    let selected = only(&events, "agent.selected");
+    assert_eq!(selected.field("agent_slug"), agent_id);
+    assert_eq!(
+        selected.field("from_agent"),
+        previous,
+        "bug: a topic that switched the lead does not say who led before"
+    );
 }

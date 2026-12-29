@@ -26,6 +26,7 @@
 //!
 //! [`AgentCategory`]: pierre_core::models::agents::AgentCategory
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::hash::BuildHasher;
@@ -35,7 +36,7 @@ use pierre_contremaitre::messaging_strings::{
     KEY_AGENTS_TEAM_REASON_FUELLING, KEY_AGENTS_TEAM_REASON_MOBILITY,
     KEY_AGENTS_TEAM_REASON_RECOVERY,
 };
-use pierre_core::models::{Dossier, Pillar, SportProfile, SportType, LONG_SESSION_MIN};
+use pierre_core::models::{Agent, Dossier, Pillar, SportProfile, SportType, LONG_SESSION_MIN};
 use pierre_memory::{FactKind, PredicateCode};
 use serde::{Deserialize, Serialize};
 
@@ -212,6 +213,27 @@ pub fn cold_start_rank(handle: Option<&str>) -> usize {
             .unwrap_or(COLD_START_LEAD_ORDER.len()),
         None => COLD_START_LEAD_ORDER.len(),
     }
+}
+
+/// The order agents scored for a sport are offered in, best first.
+///
+/// Best score, then the cold-start lead order, then the fewest activities
+/// asked (an athlete who has synced little is better served by the
+/// road-running agent than the ultra one), then the title and the handle:
+/// never an id, which would make the lead an accident of UUID generation.
+#[must_use]
+pub fn cold_start_order(a: (&Agent, f32), b: (&Agent, f32)) -> Ordering {
+    let rank = |agent: &Agent| cold_start_rank(agent.handle.as_deref());
+    b.1.partial_cmp(&a.1)
+        .unwrap_or(Ordering::Equal)
+        .then_with(|| rank(a.0).cmp(&rank(b.0)))
+        .then_with(|| {
+            a.0.prerequisites
+                .min_activities
+                .cmp(&b.0.prerequisites.min_activities)
+        })
+        .then_with(|| a.0.title.cmp(&b.0.title))
+        .then_with(|| a.0.handle.cmp(&b.0.handle))
 }
 
 /// Whether an agent may lead a cold start. RED-S never does.

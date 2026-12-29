@@ -20,9 +20,12 @@
 //! test still exercises our ingress; only the egress is removed.
 
 use std::collections::HashSet;
+use std::net::SocketAddr;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use async_trait::async_trait;
+use axum::routing::post;
+use axum::{Json, Router};
 use dravr_canot::channel::{dm_redirect, MessagingChannel};
 use dravr_canot::channels::telegram::transport::TelegramTransport;
 use dravr_canot::error::{MessagingError, MessagingResult};
@@ -35,7 +38,8 @@ use pierre_core::models::messaging::{
     OutgoingMessage, SenderIdentityChange,
 };
 use pierre_services::channel_adapters::ChannelAdapterFactory;
-use serde_json::Value;
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
 
 /// Where an offline factory sends the status placeholder, the calls of the
 /// adapters it builds and the linking route's destination lookup: a
@@ -444,4 +448,41 @@ impl ChannelAdapterFactory for OfflineSendAdapters {
     fn destination_api_base(&self, _channel_type: ChannelType) -> Option<String> {
         Some(REFUSED_STATUS_API.to_owned())
     }
+}
+
+/// The message id [`telegram_status_api`] gives the status placeholder.
+pub(crate) const TELEGRAM_PLACEHOLDER_ID: i64 = 4242;
+
+/// A Telegram Bot API stand-in whose placeholder opens as message
+/// [`TELEGRAM_PLACEHOLDER_ID`]: its base URL, and the text of every edit made
+/// on that placeholder, oldest first.
+pub(crate) async fn telegram_status_api() -> (String, Arc<Mutex<Vec<String>>>) {
+    let edits = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&edits);
+    let opened =
+        || Json(json!({ "ok": true, "result": { "message_id": TELEGRAM_PLACEHOLDER_ID } }));
+    let app = Router::new()
+        .route(
+            "/bot{token}/sendMessage",
+            post(move |Json(_body): Json<Value>| async move { opened() }),
+        )
+        .route(
+            "/bot{token}/editMessageText",
+            post(move |Json(body): Json<Value>| {
+                let recorded = Arc::clone(&recorded);
+                async move {
+                    recorded
+                        .lock()
+                        .unwrap()
+                        .push(body["text"].as_str().unwrap_or_default().to_owned());
+                    opened()
+                }
+            }),
+        );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (format!("http://{addr}"), edits)
 }

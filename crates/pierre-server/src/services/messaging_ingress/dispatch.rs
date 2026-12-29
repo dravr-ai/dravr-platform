@@ -17,9 +17,10 @@ use pierre_database::backends::MessagingRepository;
 use tracing::{error, info, warn};
 
 use super::scene_publisher::{athlete_color_scheme, MessagingScenePublisher};
+use pierre_chat_pipeline::agent_welcome::PostedWelcome;
 use pierre_chat_pipeline::{
-    self, CommandPersistence, InputSource, PipelineHooks, ServedTurn, SurfaceProfile, TurnOrigin,
-    TurnRequest,
+    self, CommandPersistence, InputSource, PipelineHooks, RenderCapabilities, ServedTurn,
+    SurfaceProfile, TurnOrigin, TurnRequest,
 };
 use pierre_contremaitre::messaging_strings::{
     format_template, KEY_EMPTY_REPLY, KEY_ERROR_GENERIC, KEY_QUOTA_EXCEEDED, KEY_TURN_INTERRUPTED,
@@ -47,18 +48,20 @@ use super::resume::{
     finish_turn_record, hand_off_drained_turn, keep_turn_lease, leased_turn, note_placeholder,
     release_turn_for_retry, DrainHandOff,
 };
-use super::slash::command_body;
+use super::slash::{command_body, welcome_content};
 use super::turn_guard::{
     new_correlation_id, run_bounded, run_guarded, TurnInterruption, TurnOutcome,
 };
 use super::{build_messaging_profile, outbound_retry, PendingDispatch};
 
+mod closing_line;
 mod reply_delivery;
 mod room_hold;
 use crate::services::conversation_turn_lock::{acquire_turn_lock, evict_idle_turn_lock};
 use crate::services::failed_turn_notice::{close_failed_turn, FailedTurn, TurnThread};
 use crate::services::turn_lease::{LeasedTurn, MAX_TURN_ATTEMPTS};
 use crate::services::turn_runner::turn_watchdog;
+use closing_line::{close_with_line, send_plain_reply};
 use pierre_chat_pipeline::turn_stop::TurnStop;
 use pierre_services::onboarding_gate::user_has_connected_provider;
 use pierre_services::user_status_gate::messaging_key_for_status;
@@ -193,6 +196,7 @@ pub(super) fn reply_message(
 /// send) without branching.
 async fn report_dispatch_failure(
     dispatch: &PendingDispatch,
+    messaging_agui: Option<&MessagingAgUiWiring>,
     channel_config: &ChannelConfig,
     err: &AppError,
 ) {
@@ -218,7 +222,7 @@ async fn report_dispatch_failure(
         .messaging_strings_registry
         .get(KEY_ERROR_GENERIC, &dispatch.locale);
     let user_message = format_template(&template, &[&short_id]);
-    send_plain_reply(dispatch, channel_config, &user_message).await;
+    close_with_line(dispatch, messaging_agui, channel_config, &user_message).await;
 }
 
 /// The thread a messaging turn writes into, as its closing notice addresses
@@ -235,18 +239,9 @@ fn failed_turn_thread(dispatch: &PendingDispatch) -> TurnThread<'_> {
 
 /// Close a turn that was cut short and will not be run again.
 ///
-/// The placeholder is the whole point. On a channel with status streaming the
-/// athlete is looking at "génération de la réponse…", and that text is only
-/// ever *replaced* — by the finished reply, at the end of a turn that reaches
-/// its end. A turn that does not reach its end leaves it standing, and a
-/// standing placeholder is indistinguishable from a slow answer, so the
-/// athlete waits for something that is never coming. That is what the
-/// 2026-08-26 group chart ask still shows (registre#109).
-///
-/// So the notice goes *into* the placeholder when there is one, which both
-/// tells the athlete and retires the lie. Where there is no placeholder
-/// (`WhatsApp`, Messenger — neither can edit a sent message) it is a plain
-/// reply, which is the same thing those channels do for every other notice.
+/// The notice goes into the placeholder where one is open
+/// ([`close_with_line`]): a "génération de la réponse…" left standing is what
+/// the 2026-08-26 group chart ask still shows (registre#109).
 ///
 /// Reached by a watchdog interruption, and by a drain interruption only once
 /// the turn has no attempt left or could not be recorded — a drain with an
@@ -283,22 +278,7 @@ async fn close_interrupted_turn(
         .messaging_strings_registry
         .get(KEY_TURN_INTERRUPTED, &dispatch.locale);
 
-    // `None` for the assistant message id: no assistant row exists — the turn
-    // never got far enough to write one — so an emoji on this notice resolves
-    // to nothing to rate, exactly as for every other non-coaching reply.
-    let closed_placeholder = match messaging_agui {
-        Some(wiring) => {
-            // Silence progress first: this notice is terminal, and a queued
-            // status event rendered after it would put the athlete back to
-            // waiting on an answer that is not coming.
-            wiring.stop_status_updates();
-            wiring.finalize_reply(&notice, dispatch, None).await
-        }
-        None => false,
-    };
-    if !closed_placeholder {
-        send_plain_reply(dispatch, channel_config, &notice).await;
-    }
+    close_with_line(dispatch, messaging_agui, channel_config, &notice).await;
 }
 
 /// Decide what an interrupted turn owes: a hand-off or a closing notice.
@@ -361,6 +341,7 @@ fn attempts_exhausted(dispatch: &PendingDispatch) -> bool {
 /// fallback only for a quota-shaped error the map somehow does not know.
 async fn send_quota_denial_reply(
     dispatch: &PendingDispatch,
+    messaging_agui: Option<&MessagingAgUiWiring>,
     channel_config: &ChannelConfig,
     err: &AppError,
 ) {
@@ -395,7 +376,7 @@ async fn send_quota_denial_reply(
             let key = messaging_key_for_status(err.code).unwrap_or(KEY_QUOTA_EXCEEDED);
             strings.get(key, &dispatch.locale)
         });
-    send_plain_reply(dispatch, channel_config, &body).await;
+    close_with_line(dispatch, messaging_agui, channel_config, &body).await;
 }
 
 /// Dispatch a message through the LLM pipeline and send the response back via the channel
@@ -841,7 +822,7 @@ async fn serve_turn(
         // and log at WARN — paging on-call for a budget working as designed
         // is how real faults get tuned out.
         TurnOutcome::QuotaDenied(e) => {
-            send_quota_denial_reply(dispatch, channel_config, &e).await;
+            send_quota_denial_reply(dispatch, messaging_agui, channel_config, &e).await;
             return Served::Ended(TurnClose::Finished);
         }
         // Includes a panic caught inside any pipeline stage: the athlete gets
@@ -867,14 +848,12 @@ async fn serve_turn(
                 &dispatch.locale,
             )
             .await;
-            report_dispatch_failure(dispatch, channel_config, &e).await;
+            report_dispatch_failure(dispatch, messaging_agui, channel_config, &e).await;
             return Served::Ended(TurnClose::Finished);
         }
-        // Cut short with nothing to deliver. Unlike every arm above it,
-        // this one has a placeholder still open on the channel, so the
-        // wiring goes with it — a drain hands the turn off and leaves the
-        // placeholder for the resumed run, a watchdog replaces it with the
-        // notice rather than arriving underneath it.
+        // Cut short with nothing to deliver: a drain hands the turn off and
+        // leaves the placeholder for the resumed run, a watchdog replaces it
+        // with the notice.
         //
         // Safe cast: a turn's elapsed milliseconds cannot approach u64::MAX.
         #[allow(clippy::cast_possible_truncation)]
@@ -897,8 +876,8 @@ async fn serve_turn(
     // arrived, say — or when a tapped suggestion stood for it, which only the
     // turn service resolves. Its reply is account state, not coaching: send
     // the text, with any next steps listed under it as a typed command's
-    // are, and stop rather than handing the athlete an LLM answer to a
-    // command.
+    // are, then the welcome of an agent the command put in the thread, and
+    // stop rather than handing the athlete an LLM answer to a command.
     let dispatch_result = match dispatch_result {
         ServedTurn::Pipeline(envelope) => *envelope,
         ServedTurn::Command { command, .. } => {
@@ -907,7 +886,14 @@ async fn serve_turn(
                 &dispatch.resources.mcp.messaging_strings_registry,
                 &dispatch.locale,
             );
-            send_plain_reply(dispatch, channel_config, &body).await;
+            close_with_line(dispatch, messaging_agui, channel_config, &body).await;
+            send_welcome(
+                dispatch,
+                channel_config,
+                &profile.render,
+                command.welcome.as_ref(),
+            )
+            .await;
             return Served::Ended(TurnClose::Finished);
         }
     };
@@ -944,32 +930,14 @@ async fn serve_turn(
     // formulate a response while the chart it had drawn was discarded. Both
     // halves empty is the case Telegram actually rejects.
     if rendered.is_empty() {
-        warn!(
-            conversation_id = %dispatch.session.conversation,
-            // The corpus reports these as "the coach returned nothing", which
-            // is true of the delivered reply and says nothing about where it
-            // was lost. These fields separate a model that produced no blocks
-            // from a turn whose blocks this surface could not draw.
-            blocks = dispatch_result.assistant.blocks.len(),
-            finish_reason = dispatch_result.assistant.message.finish_reason.as_deref().unwrap_or("none"),
-            content_len = dispatch_result.assistant.message.content.len(),
-            quota_notice = rendered.notice.is_some(),
-            "LLM returned empty response, sending fallback"
-        );
-        // The turn's own language, not the athlete's stored preference: the
-        // fallback stands in for the reply that did not arrive, so it speaks
-        // the language that reply would have been written in.
-        let empty_reply = dispatch
-            .resources
-            .mcp
-            .messaging_strings_registry
-            .get(KEY_EMPTY_REPLY, &dispatch_result.locale);
-        send_plain_reply(dispatch, channel_config, &empty_reply).await;
-        // The usage line is not the reply, but the athlete is still close to
-        // the cap: it follows the fallback rather than vanishing with the turn.
-        if let Some(notice) = rendered.notice.as_deref() {
-            send_plain_reply(dispatch, channel_config, notice).await;
-        }
+        send_empty_reply(
+            dispatch,
+            messaging_agui,
+            channel_config,
+            &dispatch_result,
+            rendered.notice.as_deref(),
+        )
+        .await;
         return Served::Ended(TurnClose::Finished);
     }
 
@@ -993,40 +961,71 @@ async fn serve_turn(
     Served::Answered
 }
 
-/// Send one plain-text body back to the athlete, outside the envelope path.
-///
-/// Everything the platform says when the turn produced no reply to lay out: a
-/// failure apology with its correlation id, a quota denial, the empty-reply
-/// fallback, a slash-command answer. Each of those is a finished sentence
-/// already in the athlete's language, so there is nothing to render — only to
-/// address and send.
-async fn send_plain_reply(dispatch: &PendingDispatch, channel_config: &ChannelConfig, body: &str) {
-    let reply_target =
-        reply_recipient(dispatch.conversation_id.as_deref(), &dispatch.sender_id).to_owned();
+/// Answer a turn whose reply came back empty: the fallback line, then the
+/// usage `notice` the turn carried.
+async fn send_empty_reply(
+    dispatch: &PendingDispatch,
+    messaging_agui: Option<&MessagingAgUiWiring>,
+    channel_config: &ChannelConfig,
+    turn: &pierre_chat_pipeline::TurnEnvelope,
+    notice: Option<&str>,
+) {
+    warn!(
+        conversation_id = %dispatch.session.conversation,
+        // The corpus reports these as "the coach returned nothing", which
+        // is true of the delivered reply and says nothing about where it
+        // was lost. These fields separate a model that produced no blocks
+        // from a turn whose blocks this surface could not draw.
+        blocks = turn.assistant.blocks.len(),
+        finish_reason = turn.assistant.message.finish_reason.as_deref().unwrap_or("none"),
+        content_len = turn.assistant.message.content.len(),
+        quota_notice = notice.is_some(),
+        "LLM returned empty response, sending fallback"
+    );
+    // The turn's own language, not the athlete's stored preference: the
+    // fallback stands in for the reply that did not arrive, so it speaks
+    // the language that reply would have been written in.
+    let empty_reply = dispatch
+        .resources
+        .mcp
+        .messaging_strings_registry
+        .get(KEY_EMPTY_REPLY, &turn.locale);
+    close_with_line(dispatch, messaging_agui, channel_config, &empty_reply).await;
+    // The usage line is not the reply, but the athlete is still close to
+    // the cap: it follows the fallback rather than vanishing with the turn.
+    if let Some(notice) = notice {
+        send_plain_reply(dispatch, channel_config, notice).await;
+    }
+}
 
+/// Send the welcome of the agent a tapped command put in the thread, as a
+/// typed command's follows its answer: ledgered against its own chat row.
+/// Nothing is sent when the command put none there.
+async fn send_welcome(
+    dispatch: &PendingDispatch,
+    channel_config: &ChannelConfig,
+    render: &RenderCapabilities,
+    welcome: Option<&PostedWelcome>,
+) {
+    let Some(welcome) = welcome else {
+        return;
+    };
     let outgoing = OutgoingMessage {
         channel_type: dispatch.channel_type,
-        recipient_id: reply_target,
-        content: MessageContent::Text {
-            body: body.to_owned(),
-        },
-        // Error replies emit a fresh turn id — the chat pipeline never
-        // reached the point where a turn would have been recorded, so
-        // there's no upstream id to thread. The platform records a
-        // terminal failed turn under this id so admins can correlate.
+        recipient_id: reply_recipient(dispatch.conversation_id.as_deref(), &dispatch.sender_id)
+            .to_owned(),
+        content: welcome_content(render, welcome),
         turn_id: CanotTurnId::new(),
-        reply_to: answer_reply_to(
-            dispatch.channel_type,
-            &dispatch.channel_message_id,
-            dispatch.thread_id.as_deref(),
-        ),
+        reply_to: None,
         thread_id: dispatch.thread_id.clone(),
     };
-
-    // Nothing here is a coaching answer — an apology, a quota denial, a slash
-    // command's account state — so the row carries no assistant message id and
-    // an emoji on it resolves to nothing to rate.
-    send_outbound_response(dispatch, channel_config, &outgoing, None).await;
+    send_outbound_response(
+        dispatch,
+        channel_config,
+        &outgoing,
+        Some(&welcome.message.id),
+    )
+    .await;
 }
 
 /// Send one outbound message and persist the result.

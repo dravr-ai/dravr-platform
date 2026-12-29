@@ -12,6 +12,8 @@
 //! same purpose is what the post's LLM calls are charged to in `llm_usage`
 //! (carnet#2025), the one post that takes no claim included.
 
+use dravr_tronc::dates::Elapsed;
+
 /// What a platform post is for: the key its claim is taken under.
 ///
 /// An athlete gets each such post once however many triggers fire for it —
@@ -67,6 +69,11 @@ pub enum PostPurpose {
     /// most once a week, so the routine engine's daily cap leaves it out of
     /// its count.
     LegalAsk,
+    /// The one-time offer to hand the lead to the agent for the sport the
+    /// athlete's first activities show (carnet#2207). Its claim is also
+    /// settled, with nothing sent, once the lead already fits, so the routine
+    /// engine's daily cap leaves it out of its count.
+    LeadOffer,
 }
 
 impl PostPurpose {
@@ -74,6 +81,13 @@ impl PostPurpose {
     /// claimed under. A purpose claimed per item — a landing reaction per
     /// ride — names the item instead.
     pub const NO_SUBJECT: &'static str = "";
+
+    /// How long a claim taken but neither posted nor released is honoured.
+    ///
+    /// Past it, the instance holding the claim is presumed gone and the next
+    /// trigger retakes it: a post is a turn or two, minutes at the very most,
+    /// so an athlete still hears from the coach within the quarter hour.
+    pub const CLAIM_LEASE: Elapsed = Elapsed::minutes(15);
 
     /// The purpose as its claim row stores it. Persisted values: rows already
     /// carry them, so they never change.
@@ -91,6 +105,7 @@ impl PostPurpose {
             Self::BackfillComplete => "backfill_complete",
             Self::AnswerPrivately => "answer_privately",
             Self::LegalAsk => "legal_ask",
+            Self::LeadOffer => "lead_offer",
         }
     }
 }

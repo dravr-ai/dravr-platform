@@ -24,10 +24,11 @@ use pierre_contremaitre::messaging_strings::{
 use pierre_groups::group_agent::require_athlete_facing;
 use pierre_providers::ai_scope;
 use pierre_services::agent_selection::{
-    bind_own_conversation, record_agent_selection, AgentSelectionSource,
+    bind_own_conversation, record_agent_switch, AgentSelectionSource,
 };
 use pierre_services::agents::{retain_visible_agents, user_sees_coach_tools};
 use pierre_services::first_run;
+use pierre_services::lead_offer::settle_after_hand_pick;
 use tracing::warn;
 
 use crate::group::{named_group, resolve_target_group};
@@ -369,13 +370,16 @@ pub(crate) async fn bind_agent(
     let agent_id = agent_id.as_str();
 
     if ctx.is_direct_message {
-        ctx.ctx
-            .repos()
-            .tenants
+        let tenants = &ctx.ctx.repos().tenants;
+        let from = tenants
+            .get_selected_agent(ctx.tenant_id, ctx.user_id)
+            .await?;
+        tenants
             .set_selected_agent(ctx.tenant_id, ctx.user_id, Some(agent_id))
             .await?;
         bind_conversation_agent(ctx, Some(agent_id)).await?;
-        record_slash_selection(ctx, agent_id).await;
+        record_slash_selection(ctx, agent_id, from.as_deref()).await;
+        settle_after_hand_pick(ctx.ctx.repos(), ctx.tenant_id, ctx.user_id).await;
         return Ok(AgentBinding::Personal);
     }
 
@@ -618,13 +622,17 @@ impl CommandHandler for AgentAssignHandler {
 /// caller, so a failed usage bump must not turn a working command into an
 /// error reply. The agent's visibility is verified by the caller's lookup, so
 /// the recorder's "not visible" branch is unreachable here.
-async fn record_slash_selection(ctx: &PlatformCommandContext, agent_id: &str) {
-    if let Err(e) = record_agent_selection(
+///
+/// `from` is the agent the athlete had selected until now; `None` for a
+/// group, whose agent is not one athlete's selection.
+async fn record_slash_selection(ctx: &PlatformCommandContext, agent_id: &str, from: Option<&str>) {
+    if let Err(e) = record_agent_switch(
         ctx.ctx.repos().agents.as_ref(),
         agent_id,
         ctx.user_id,
         ctx.tenant_id,
         AgentSelectionSource::SlashCommand,
+        from,
     )
     .await
     {
@@ -664,7 +672,7 @@ async fn update_group_agent(
 
     // Shared by `/agent add` (group conversation) and `/agent assign`, so
     // both surfaces record the selection exactly once.
-    record_slash_selection(ctx, agent_id).await;
+    record_slash_selection(ctx, agent_id, None).await;
 
     Ok(())
 }

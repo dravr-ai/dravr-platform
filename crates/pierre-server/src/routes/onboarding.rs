@@ -35,7 +35,11 @@ use crate::routes::chat::welcome_onboarding_lead;
 #[cfg(feature = "client-chat")]
 use crate::routes::getting_started::get_getting_started;
 use crate::services::archive_import::ops as archive_ops;
+#[cfg(feature = "client-messaging")]
+use crate::services::lead_offer::settle_deliberate_choice;
 use crate::services::memory_facts;
+#[cfg(feature = "client-messaging")]
+use crate::services::post_delivery::PostAthlete;
 use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::models::TenantId;
 use pierre_middleware::extract_auth_from_headers;
@@ -578,6 +582,28 @@ async fn welcome_lead(
 ) {
 }
 
+/// A lead picked at the team step against a sport Dravr already knew is
+/// never offered a replacement (carnet#2207).
+#[cfg(feature = "client-messaging")]
+async fn settle_lead_offer(
+    resources: &Arc<ServerContext>,
+    user_id: uuid::Uuid,
+    tenant_id: TenantId,
+    lead: &str,
+) {
+    settle_deliberate_choice(resources, PostAthlete { user_id, tenant_id }, lead).await;
+}
+
+/// A build with no proactive posts makes no lead offer to settle.
+#[cfg(not(feature = "client-messaging"))]
+async fn settle_lead_offer(
+    _resources: &Arc<ServerContext>,
+    _user_id: uuid::Uuid,
+    _tenant_id: TenantId,
+    _lead: &str,
+) {
+}
+
 /// `PUT /api/me/onboarding/steps/{step_id}` — persist a step's completion status.
 ///
 /// Durable, server-side onboarding progress: the web/mobile flows call this as
@@ -650,6 +676,11 @@ pub async fn handle_step_put(
             req.agent_id.as_deref(),
         )
         .await?;
+        if step_id == intake::STEP_COACH_PROPOSAL && req.status == intake::STATUS_COMPLETE {
+            if let Some(lead) = req.agent_id.as_deref().filter(|id| !id.is_empty()) {
+                settle_lead_offer(&resources, auth.user_id, active_tenant, lead).await;
+            }
+        }
         // The team step's lead opens the personal thread, on Skip as on Start.
         // Never for an outside client: the personal thread is first-party
         // only, and an outside client neither forges nor writes in it

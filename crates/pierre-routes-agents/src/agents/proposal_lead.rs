@@ -10,35 +10,19 @@ use std::collections::HashSet;
 use pierre_core::models::agents::AgentListItem;
 use pierre_services::team_rules;
 
-/// The deterministic proposal order: best score first, then (on a cold
-/// start) the cold-start lead order and the fewest activities asked, then the
-/// title — never an id, which would make the lead an accident of UUID
-/// generation.
+/// The deterministic proposal order: [`team_rules::cold_start_order`] on a
+/// cold start; otherwise best score first, then the title and the handle,
+/// never an id.
 pub(super) fn proposal_order(
     a: &(AgentListItem, f32),
     b: &(AgentListItem, f32),
     cold_start: bool,
 ) -> Ordering {
-    let rank = |item: &AgentListItem| {
-        if cold_start {
-            team_rules::cold_start_rank(item.agent.handle.as_deref())
-        } else {
-            0
-        }
-    };
-    // On a cold start an agent asking fewer activities fits an athlete who
-    // has synced none better: the road-running agent before the ultra one.
-    let floor = |item: &AgentListItem| {
-        if cold_start {
-            item.agent.prerequisites.min_activities
-        } else {
-            0
-        }
-    };
+    if cold_start {
+        return team_rules::cold_start_order((&a.0.agent, a.1), (&b.0.agent, b.1));
+    }
     b.1.partial_cmp(&a.1)
         .unwrap_or(Ordering::Equal)
-        .then_with(|| rank(&a.0).cmp(&rank(&b.0)))
-        .then_with(|| floor(&a.0).cmp(&floor(&b.0)))
         .then_with(|| a.0.agent.title.cmp(&b.0.agent.title))
         .then_with(|| a.0.agent.handle.cmp(&b.0.agent.handle))
 }

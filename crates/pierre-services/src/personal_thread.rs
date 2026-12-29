@@ -52,12 +52,13 @@ use pierre_database::RepositoryRegistry;
 use pierre_llm::config::LlmChain;
 use tracing::{info, warn};
 
-use crate::agent_selection::AgentSelectionSource;
+use crate::agent_selection::{record_agent_switch, AgentSelectionSource};
 use crate::agents::require_bindable_agent;
 use crate::conversation_forge::{
-    forge_conversation, fresh_title_fallback, record_agent_usage, resolve_conversation_model,
-    start_guided_flow, ForgeAgent, ForgeParams, SlotQuota,
+    forge_conversation, fresh_title_fallback, resolve_conversation_model, start_guided_flow,
+    ForgeAgent, ForgeParams, SlotQuota,
 };
+use crate::lead_offer::settle_after_hand_pick;
 
 /// The athlete's personal thread in `tenant_id`, when they have one.
 ///
@@ -689,20 +690,28 @@ async fn rebind_agent(
     // they talk to, as `/agent add` makes it: their messaging DM writes into
     // this thread and rebinds it to the selection on every turn (carnet#840).
     // A coach's thread about an athlete is work, never the coach's own pick.
+    let mut from = None;
     if thread.personal {
+        from = repos.tenants.get_selected_agent(tenant_id, user).await?;
         repos
             .tenants
             .set_selected_agent(tenant_id, user, Some(agent_id))
             .await?;
+        settle_after_hand_pick(repos, tenant_id, user).await;
     }
-    record_agent_usage(
-        repos,
+    // The switch is saved: a failed usage count must not report it undone.
+    if let Err(e) = record_agent_switch(
+        repos.agents.as_ref(),
         agent_id,
-        user_id,
+        user,
         tenant_id,
         AgentSelectionSource::ChatConversation,
+        from.as_deref(),
     )
-    .await;
+    .await
+    {
+        warn!(error = %e, agent_id, "personal thread: the switch's usage could not be recorded");
+    }
     Ok(true)
 }
 

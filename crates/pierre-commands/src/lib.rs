@@ -63,6 +63,8 @@ pub mod onboarding;
 pub mod parser;
 /// Handlers for /confirm and /deny — resolve a parked agent draft.
 pub mod pending_confirm;
+/// The asks an athlete may write in plain words instead of a command.
+pub mod plain_words;
 /// `/plan` — deterministic display of the athlete's stored training plan.
 pub mod plan;
 /// Privacy consent commands (view, enable, disable analytics)

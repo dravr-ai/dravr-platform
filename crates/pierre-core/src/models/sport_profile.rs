@@ -112,6 +112,29 @@ impl SportProfile {
             .map(|(sport, _)| sport.clone())
     }
 
+    /// The sport most of these activities are in, as [`Self::primary_sport`]
+    /// names it; `None` when no sport holds at least `min_activities` of them
+    /// and more than half.
+    ///
+    /// Counted by family, as the primary sport is: a rider split across three
+    /// bikes rides. An even split has no main sport, and neither do labels
+    /// that resolve to no known sport.
+    #[must_use]
+    pub fn main_sport(&self, min_activities: u32) -> Option<SportType> {
+        let sport = resolve_sport_type(&self.primary_sport()?)?;
+        let head = sport_family_head(&sport).unwrap_or_else(|| sport.clone());
+        let in_family: u32 = self
+            .sport_counts
+            .iter()
+            .filter(|(label, _)| {
+                resolve_sport_type(label).is_some_and(|s| sport_matches_family(&s, &head))
+            })
+            .map(|(_, &count)| count)
+            .sum();
+        (in_family >= min_activities && in_family.saturating_mul(2) > self.total_activities)
+            .then_some(sport)
+    }
+
     /// The set of [`SportType`]s the user is actively training.
     ///
     /// A sport qualifies when it clears either an absolute floor
@@ -243,4 +266,51 @@ pub fn sport_wire_label(sport: &SportType) -> String {
 /// serde representation of [`SportType`].
 fn canonical_sport_label(activity: &Activity) -> String {
     sport_wire_label(activity.sport_type())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile(counts: &[(&str, u32)]) -> SportProfile {
+        SportProfile {
+            total_activities: counts.iter().map(|(_, count)| count).sum(),
+            window_days: 90,
+            sport_counts: counts
+                .iter()
+                .map(|(label, count)| ((*label).to_owned(), *count))
+                .collect(),
+            longest_session_min: 60,
+        }
+    }
+
+    #[test]
+    fn the_main_sport_holds_more_than_half_and_enough_activities() {
+        assert_eq!(
+            profile(&[("run", 8), ("ride", 3)]).main_sport(3),
+            Some(SportType::Run)
+        );
+        assert_eq!(
+            profile(&[("run", 2)]).main_sport(3),
+            None,
+            "bug: two runs were taken for an athlete's sport"
+        );
+        assert_eq!(
+            profile(&[("run", 5), ("ride", 5)]).main_sport(3),
+            None,
+            "bug: an even split was given a main sport"
+        );
+        assert_eq!(profile(&[]).main_sport(0), None);
+    }
+
+    #[test]
+    fn the_main_sport_counts_a_family_split_across_labels() {
+        let rider = profile(&[
+            ("mountain_bike", 4),
+            ("gravel_ride", 3),
+            ("ride", 2),
+            ("run", 5),
+        ]);
+        assert_eq!(rider.main_sport(3), Some(SportType::MountainBike));
+    }
 }

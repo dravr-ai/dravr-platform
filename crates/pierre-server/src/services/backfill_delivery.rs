@@ -416,6 +416,23 @@ impl ChannelDelivery<'_> {
     }
 }
 
+/// A notice the platform wrote from the athlete's data, ready to store.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DerivedNotice<'a> {
+    /// Its words.
+    pub body: &'a str,
+    /// How many activities it lists or counts.
+    pub count: usize,
+    /// The AI-consent keys of what it was derived from, so a consent
+    /// withdrawn later keeps the row from the history a model reads, as it
+    /// does a reply derived from the same data.
+    pub ai_consent_sources: &'a [String],
+    /// The stored form of the buttons it ends on
+    /// ([`pierre_chat_pipeline::stages::command_persistence::actions_content_blocks`]);
+    /// `None` for words alone.
+    pub content_blocks: Option<&'a str>,
+}
+
 /// Writes a completion notice into a first-party conversation.
 pub(crate) struct InAppDelivery<'a> {
     /// Repository registry — the conversation the notice is persisted into.
@@ -482,23 +499,31 @@ impl InAppDelivery<'_> {
         body: String,
         count: usize,
     ) -> Option<String> {
-        self.persist_derived(user_id, tenant_id, conversation_id, body, count, &[])
+        let notice = DerivedNotice {
+            body: &body,
+            count,
+            ai_consent_sources: &[],
+            content_blocks: None,
+        };
+        self.persist_derived(user_id, tenant_id, conversation_id, notice)
             .await
     }
 
     /// [`Self::persist`] for a notice the platform wrote from the athlete's
-    /// provider data: `ai_consent_sources` are the AI-consent keys of what it
-    /// was derived from, so a consent withdrawn later keeps the row from the
-    /// history a model reads, as it does a reply derived from the same data.
+    /// provider data ([`DerivedNotice`]).
     pub(crate) async fn persist_derived(
         &self,
         user_id: Uuid,
         tenant_id: TenantId,
         conversation_id: &str,
-        body: String,
-        count: usize,
-        ai_consent_sources: &[String],
+        notice: DerivedNotice<'_>,
     ) -> Option<String> {
+        let DerivedNotice {
+            body,
+            count,
+            ai_consent_sources,
+            content_blocks,
+        } = notice;
         let transport_policy = self.transport_policy;
         let owner = user_id.to_string();
         let answered_by = self.thread_agent(conversation_id, &owner, tenant_id).await;
@@ -507,14 +532,14 @@ impl InAppDelivery<'_> {
             conversation_id,
             user_id: &owner,
             role: "assistant",
-            content: &body,
+            content: body,
             // Platform-authored, like a command reply: no model answered and no
             // tokens were spent, so no model is attributed.
             token_count: None,
             finish_reason: None,
             prompt_tokens: None,
             model: None,
-            content_blocks: None,
+            content_blocks,
             transport_policy,
             channel_type: None,
             about_user_id: None,

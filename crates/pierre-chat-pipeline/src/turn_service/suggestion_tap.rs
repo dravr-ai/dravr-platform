@@ -6,18 +6,20 @@
 
 //! The suggestion-tap step of the turn ladder (carnet#828, carnet#830,
 //! carnet#1099): a postback becomes the words it stands for, or a one-line
-//! platform answer when it no longer resolves, is an add-to-team link, or is
-//! a button of a routine card (carnet#1793).
+//! platform answer when it no longer resolves, is an add-to-team link, is a
+//! button of a routine card (carnet#1793), or keeps the lead when a switch was
+//! offered (carnet#2207).
 
 use pierre_contremaitre::messaging_strings::KEY_USE_CASES_UNAVAILABLE;
 use pierre_core::errors::AppResult;
-use pierre_core::models::{CarriedRead, ConversationRecord, ACTIONS_BLOCK_TYPE};
+use pierre_core::models::{AgentHandle, CarriedRead, ConversationRecord, ACTIONS_BLOCK_TYPE};
 use pierre_database::repositories::{UNATTRIBUTED_READ_KEY, UNKNOWN_MARK_KEY};
 use pierre_services::first_run;
 use serde_json::Value;
 use tracing::warn;
 
 use super::{CommandTurn, TurnRequest};
+use crate::lead_offer::{self, LeadOfferChoice};
 use crate::next_steps::StepsAfter;
 use crate::routine_card::{self, CardTap};
 use crate::stages::history_scope;
@@ -96,40 +98,8 @@ pub(super) async fn resolve_suggestion_tap(
     match resolution {
         Resolution::NotAPostback => Ok(TapOutcome::Proceed { steps_after: None }),
         Resolution::Resolved { content, postback } => {
-            // Read before this tap is recorded, which would make every tap
-            // look like a repeat.
-            let steps_after = match postback.catalogue_id() {
-                Some(id) => match StepsAfter::on_first_tap(id) {
-                    Some(after) if !ever_tapped(ctx, request, id).await => Some(after),
-                    _ => None,
-                },
-                None => None,
-            };
-            let user_id = request.user_id.to_string();
-            suggestions::record_tap(
-                &ctx.repos,
-                &SuggestionEvent {
-                    user_id: &user_id,
-                    tenant_id: request.conversation_tenant_id,
-                    surface: postback.surface(),
-                    channel: profile.surface.as_str(),
-                },
-                &postback,
-                request.tool_tenant_id,
-                request.user_id,
-            )
-            .await;
-            if conversation.is_some_and(|thread| thread.personal) {
-                first_run::after_personal_tap(
-                    &ctx.repos,
-                    request.user_id,
-                    request.tool_tenant_id,
-                    profile.surface.as_str(),
-                )
-                .await;
-            }
-            request.content = content;
-            request.input_source = postback.input_source();
+            let steps_after =
+                take_words(ctx, request, conversation, profile, (content, postback)).await;
             Ok(TapOutcome::Proceed { steps_after })
         }
         Resolution::Unresolvable { postback } => {
@@ -148,20 +118,7 @@ pub(super) async fn resolve_suggestion_tap(
             pillar,
             postback,
         } => {
-            let user_id = request.user_id.to_string();
-            suggestions::record_tap(
-                &ctx.repos,
-                &SuggestionEvent {
-                    user_id: &user_id,
-                    tenant_id: request.conversation_tenant_id,
-                    surface: postback.surface(),
-                    channel: profile.surface.as_str(),
-                },
-                &postback,
-                request.tool_tenant_id,
-                request.user_id,
-            )
-            .await;
+            record_tap(ctx, request, profile, &postback).await;
             let text = team_offer::answer(
                 &ctx.repos,
                 &ctx.messaging_strings_registry,
@@ -177,25 +134,20 @@ pub(super) async fn resolve_suggestion_tap(
             .await;
             Ok(TapOutcome::Answered(Box::new(platform_line(text))))
         }
+        Resolution::LeadOffer {
+            choice,
+            agent,
+            postback,
+        } => {
+            record_tap(ctx, request, profile, &postback).await;
+            answer_lead_offer(ctx, request, profile, choice, (&agent, &postback)).await
+        }
         Resolution::RoutineCard {
             choice,
             draft_id,
             postback,
         } => {
-            let user_id = request.user_id.to_string();
-            suggestions::record_tap(
-                &ctx.repos,
-                &SuggestionEvent {
-                    user_id: &user_id,
-                    tenant_id: request.conversation_tenant_id,
-                    surface: postback.surface(),
-                    channel: profile.surface.as_str(),
-                },
-                &postback,
-                request.tool_tenant_id,
-                request.user_id,
-            )
-            .await;
+            record_tap(ctx, request, profile, &postback).await;
             // Answered here, before any model reads the turn: only a press
             // its owner sent reaches a draft, never text a model wrote.
             let text = routine_card::answer(
@@ -215,6 +167,96 @@ pub(super) async fn resolve_suggestion_tap(
             Ok(TapOutcome::Answered(Box::new(platform_line(text))))
         }
     }
+}
+
+/// Put the words a tapped suggestion stands for in the turn's place, and
+/// report the tap. Returns the transition the turn completes, if any.
+async fn take_words(
+    ctx: &ChatPipelineContext,
+    request: &mut TurnRequest<'_>,
+    conversation: Option<&ConversationRecord>,
+    profile: &SurfaceProfile,
+    (content, postback): (String, Postback),
+) -> Option<StepsAfter> {
+    // Read before this tap is recorded, which would make every tap look like
+    // a repeat.
+    let steps_after = match postback.catalogue_id() {
+        Some(id) => match StepsAfter::on_first_tap(id) {
+            Some(after) if !ever_tapped(ctx, request, id).await => Some(after),
+            _ => None,
+        },
+        None => None,
+    };
+    record_tap(ctx, request, profile, &postback).await;
+    if conversation.is_some_and(|thread| thread.personal) {
+        first_run::after_personal_tap(
+            &ctx.repos,
+            request.user_id,
+            request.tool_tenant_id,
+            profile.surface.as_str(),
+        )
+        .await;
+    }
+    request.content = content;
+    request.input_source = postback.input_source();
+    steps_after
+}
+
+/// Answer a button of the lead offer: a switch goes on as the `/agent add`
+/// it stands for, and keeping the lead is one platform line (carnet#2207).
+async fn answer_lead_offer(
+    ctx: &ChatPipelineContext,
+    request: &mut TurnRequest<'_>,
+    profile: &SurfaceProfile,
+    choice: LeadOfferChoice,
+    (agent, postback): (&AgentHandle, &Postback),
+) -> AppResult<TapOutcome> {
+    let offered_to = (request.user_id, request.tool_tenant_id);
+    let answer = match choice {
+        LeadOfferChoice::Switch => {
+            // `/agent add` is the one switch: the ladder runs it next, as if
+            // the athlete had typed it.
+            if let Some(command) = lead_offer::accept(&ctx.repos, offered_to, agent).await? {
+                request.content = command;
+                request.input_source = postback.input_source();
+                return Ok(TapOutcome::Proceed { steps_after: None });
+            }
+            unavailable_suggestion(ctx, &profile.locale)
+        }
+        LeadOfferChoice::Keep => platform_line(
+            lead_offer::kept(
+                &ctx.repos,
+                &ctx.messaging_strings_registry,
+                offered_to,
+                &profile.locale,
+            )
+            .await?,
+        ),
+    };
+    Ok(TapOutcome::Answered(Box::new(answer)))
+}
+
+/// Report the athlete's tap on `postback`, and count a catalogue entry's.
+async fn record_tap(
+    ctx: &ChatPipelineContext,
+    request: &TurnRequest<'_>,
+    profile: &SurfaceProfile,
+    postback: &Postback,
+) {
+    let user_id = request.user_id.to_string();
+    suggestions::record_tap(
+        &ctx.repos,
+        &SuggestionEvent {
+            user_id: &user_id,
+            tenant_id: request.conversation_tenant_id,
+            surface: postback.surface(),
+            channel: profile.surface.as_str(),
+        },
+        postback,
+        request.tool_tenant_id,
+        request.user_id,
+    )
+    .await;
 }
 
 /// Whether the model quick reply `postback` was offered by a reply that drew

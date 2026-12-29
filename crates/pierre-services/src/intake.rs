@@ -111,7 +111,7 @@ pub const STEP_CHECK_IN: &str = "check_in";
 
 /// The onboarding step that proposes the athlete's team; its Start and its
 /// Skip both name the lead agent (carnet#1101).
-pub(crate) const STEP_COACH_PROPOSAL: &str = "coach_proposal";
+pub const STEP_COACH_PROPOSAL: &str = "coach_proposal";
 
 /// One question in the intake, in the order it is asked.
 ///

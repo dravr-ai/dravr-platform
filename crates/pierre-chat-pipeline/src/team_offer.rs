@@ -167,7 +167,11 @@ async fn offerable_agent(
 
 /// `agent`'s name in `locale`, or its canonical name when no translation
 /// can be read.
-async fn localized_name(repos: &RepositoryRegistry, mut agent: Agent, locale: &str) -> String {
+pub(crate) async fn localized_name(
+    repos: &RepositoryRegistry,
+    mut agent: Agent,
+    locale: &str,
+) -> String {
     if let Err(e) = repos
         .agents
         .translate_agents(slice::from_mut(&mut agent), locale)
@@ -325,25 +329,42 @@ async fn join_offered(
     let Some(agent) = offerable_agent(repos, offer_for, pillar).await? else {
         return Ok(None);
     };
+    join_as(repos, &agent, offer_for.user_id, offer_for.tenant_id).await?;
+    Ok(Some(localized_name(repos, agent, offer_for.locale).await))
+}
+
+/// Put the offered `agent` on `user_id`'s team through the one Store install
+/// path; a member already converges.
+///
+/// # Errors
+///
+/// Returns the refusal of an agent the athlete may not be given, the
+/// repository error of a read, or the install's.
+pub(crate) async fn join_as(
+    repos: &RepositoryRegistry,
+    agent: &Agent,
+    user_id: Uuid,
+    tenant_id: TenantId,
+) -> AppResult<()> {
     let id = agent.id.to_string();
     require_bindable_agent(
         repos.agents.as_ref(),
         repos.users.as_ref(),
         &id,
-        offer_for.user_id,
-        offer_for.tenant_id,
+        user_id,
+        tenant_id,
     )
     .await?;
-    let coach_tools = coach_tools_for(repos.users.as_ref(), offer_for.user_id).await;
+    let coach_tools = coach_tools_for(repos.users.as_ref(), user_id).await;
     join_team(
         &AgentRepos::from_registry(repos),
         &id,
-        offer_for.user_id,
-        offer_for.tenant_id,
+        user_id,
+        tenant_id,
         coach_tools,
     )
     .await?;
-    Ok(Some(localized_name(repos, agent, offer_for.locale).await))
+    Ok(())
 }
 
 #[cfg(test)]

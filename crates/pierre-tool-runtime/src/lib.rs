@@ -173,6 +173,8 @@ pub mod security;
 /// An athlete's recorded training days, read for the checks that score them
 #[cfg(feature = "tools-data")]
 mod session_days;
+#[cfg(feature = "tools-data")]
+pub use session_days::stored_sport_profile;
 /// Refusals the conversation's state caused, kept from replaying as facts (carnet#2041).
 pub mod state_refusal;
 /// How a curable step-up refusal says the athlete approves: re-authorize, or in the Dravr app (carnet#1833).

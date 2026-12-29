@@ -11,6 +11,7 @@ use std::sync::Arc;
 use dravr_canot::channel::MessagingChannel;
 use dravr_canot::rich_text::{parse_markdown, render_rich_text};
 use dravr_canot::turn::ConversationTurnId as CanotTurnId;
+use pierre_commands::plain_words;
 use pierre_core::models::messaging::{CardAction, ChannelType, MessageContent, OutgoingMessage};
 use pierre_core::models::TenantId;
 use pierre_core::transport::Transport;
@@ -314,8 +315,10 @@ pub(super) async fn try_handle_slash_command(
         .as_ref()
         .map_or(text, |tapped| tapped.command.as_str());
 
-    // Fast path: not a command. Avoids any lookup.
-    if !text.trim().starts_with('/') {
+    // Fast path: not a command, nor plain words that ask for one. Avoids any
+    // lookup.
+    let plain = is_direct_message && plain_words::command_for(text).is_some();
+    if !plain && !text.trim().starts_with('/') {
         return None;
     }
 

@@ -139,6 +139,27 @@ pub async fn record_agent_selection(
     tenant_id: TenantId,
     source: AgentSelectionSource,
 ) -> AppResult<bool> {
+    record_agent_switch(agents, agent_id, user_id, tenant_id, source, None).await
+}
+
+/// [`record_agent_selection`] for an athlete changing who answers them.
+///
+/// `from` is the agent they had selected until now, carried on the event as
+/// `from_agent` so a switch can be told apart from a first or repeated pick
+/// (carnet#2207). Without one, or when it is `agent_id` again, the event
+/// carries no `from_agent`.
+///
+/// # Errors
+///
+/// Returns the database error if the usage bump fails.
+pub async fn record_agent_switch(
+    agents: &dyn AgentsRepository,
+    agent_id: &str,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    source: AgentSelectionSource,
+    from: Option<&str>,
+) -> AppResult<bool> {
     let recorded = agents.record_usage(agent_id, user_id, tenant_id).await?;
     if !recorded {
         warn!(
@@ -160,6 +181,7 @@ pub async fn record_agent_selection(
         tenant_id = %tenant_id,
         agent_slug = %agent_id,
         source = source.as_str(),
+        from_agent = from.filter(|from| *from != agent_id),
         "user selected coach"
     );
     Ok(true)

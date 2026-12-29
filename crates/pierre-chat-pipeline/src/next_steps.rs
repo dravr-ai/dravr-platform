@@ -409,6 +409,7 @@ impl NextSteps {
                     | Postback::UseCase { .. }
                     | Postback::GettingStarted { .. }
                     | Postback::TeamOffer { .. }
+                    | Postback::LeadOffer { .. }
                     | Postback::RoutineCard { .. } => {}
                 }
                 step

@@ -59,7 +59,9 @@ mod quick_reply_delivery {
     use crate::helpers::agent_fixtures::{publish_catalogue_agent, select_own_agent};
     use crate::helpers::axum_test::AxumTestRequest;
     use crate::helpers::drained_turn::{create_active_user, ParkedProvider};
-    use crate::helpers::offline_channel::{Egress, OfflineSendAdapters};
+    use crate::helpers::offline_channel::{
+        telegram_status_api, Egress, OfflineSendAdapters, TELEGRAM_PLACEHOLDER_ID,
+    };
 
     const SIGNING_SECRET: &str = "quick_reply_delivery_secret";
     const SLACK_USER: &str = "U0QUICKREPLY";
@@ -77,8 +79,6 @@ mod quick_reply_delivery {
     /// The athlete's Telegram id, which is also their private chat's id.
     const TELEGRAM_CHAT: i64 = 777_001;
     const TELEGRAM_USER: &str = "777001";
-    /// The `message_id` the stand-in Telegram API gives the placeholder.
-    const TELEGRAM_PLACEHOLDER_ID: i64 = 4242;
 
     /// What the turn sent, as the athlete reads each message.
     #[derive(Debug, PartialEq, Eq)]
@@ -734,40 +734,6 @@ mod quick_reply_delivery {
         );
     }
 
-    /// A Telegram Bot API stand-in whose placeholder opens as message
-    /// [`TELEGRAM_PLACEHOLDER_ID`], recording the text of every edit made on
-    /// it.
-    async fn telegram_api() -> (String, Arc<Mutex<Vec<String>>>) {
-        let edits = Arc::new(Mutex::new(Vec::new()));
-        let recorded = Arc::clone(&edits);
-        let app = Router::new()
-            .route(
-                "/bot{token}/sendMessage",
-                post(|Json(_body): Json<Value>| async move {
-                    Json(json!({ "ok": true, "result": { "message_id": TELEGRAM_PLACEHOLDER_ID } }))
-                }),
-            )
-            .route(
-                "/bot{token}/editMessageText",
-                post(move |Json(body): Json<Value>| {
-                    let recorded = Arc::clone(&recorded);
-                    async move {
-                        recorded
-                            .lock()
-                            .unwrap()
-                            .push(body["text"].as_str().unwrap_or_default().to_owned());
-                        Json(json!({ "ok": true, "result": { "message_id": TELEGRAM_PLACEHOLDER_ID } }))
-                    }
-                }),
-            );
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr: SocketAddr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        (format!("http://{addr}"), edits)
-    }
-
     /// The messages of the reply turn that sent the quick-reply card, once
     /// it has (~10 s): every send under that card's turn id, in order. What
     /// the platform appends after a reply under a turn of its own — the
@@ -1062,7 +1028,7 @@ mod quick_reply_delivery {
             "quick-reply-buttons-telegram@example.com",
         )
         .await;
-        let (api_base, edits) = telegram_api().await;
+        let (api_base, edits) = telegram_status_api().await;
         let adapters = Arc::new(OfflineSendAdapters::on_api_base(&api_base));
         athlete
             .write(Arc::<OfflineSendAdapters>::clone(&adapters))

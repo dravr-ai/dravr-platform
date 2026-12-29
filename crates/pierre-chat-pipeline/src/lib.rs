@@ -49,6 +49,9 @@ mod follow_through;
 mod guided;
 pub mod hooks;
 pub mod language;
+/// The one-time offer to hand the lead to the agent for the athlete's main
+/// sport: its words, its two buttons and what each tap does (carnet#2207).
+pub mod lead_offer;
 pub mod mcp_bridge;
 pub mod next_steps;
 pub mod quota_policy;

@@ -139,6 +139,20 @@ impl RenderedReply {
         }
     }
 
+    /// [`Self::plain`], ended on `actions`: the buttons follow the words on a
+    /// card headed by the product, as they do under a pipeline reply no agent
+    /// wrote. No action leaves the words alone.
+    #[must_use]
+    pub fn plain_with_actions(body: String, actions: &[TurnAction]) -> Self {
+        let mut reply = Self::plain(body);
+        if !actions.is_empty() {
+            reply
+                .attachments
+                .push(closing_card(None, card_actions(actions)));
+        }
+        reply
+    }
+
     /// Every message of the reply, in the order a channel sends them: the
     /// words first, then the attachments — the cards answering the words, the
     /// charts, the reconnect control — and the notice last.

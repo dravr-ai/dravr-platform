@@ -359,6 +359,19 @@ pub const KEY_AGENTS_TEAM_REASON_RECOVERY: &str = "agents.team_reason.recovery";
 /// placeholders.
 pub const KEY_AGENTS_TEAM_REASON_MOBILITY: &str = "agents.team_reason.mobility";
 
+// ── Lead offer keys ───────────────────────────────────────────────────────
+// The one-time offer to hand the lead to the agent for the sport an athlete's
+// first activities show (carnet#2207).
+/// Key: the offer. `{0}` = the sport, `{1}` = the agent offered, `{2}` = the
+/// agent that leads now.
+pub const KEY_AGENTS_LEAD_OFFER_ASK: &str = "agents.lead_offer.ask";
+/// Key: the button that switches. No placeholders.
+pub const KEY_AGENTS_LEAD_OFFER_SWITCH: &str = "agents.lead_offer.switch";
+/// Key: the button that keeps the lead. `{0}` = the agent that leads now.
+pub const KEY_AGENTS_LEAD_OFFER_KEEP: &str = "agents.lead_offer.keep";
+/// Key: the one line answering a kept lead. `{0}` = the agent that leads.
+pub const KEY_AGENTS_LEAD_OFFER_KEPT: &str = "agents.lead_offer.kept";
+
 // ── Team offer keys ───────────────────────────────────────────────────────
 // The quiet offer the pillars walk's wrap-up makes when a newly covered
 // pillar has an agent the athlete's team lacks (carnet#1097).

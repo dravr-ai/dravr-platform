@@ -714,7 +714,7 @@ pub fn forged_title(group_name: Option<&str>, agent_title: Option<&str>, fallbac
 
 /// Best-effort `agent_assignments.use_count++` through the shared recorder,
 /// which also emits `agent.selected`.
-pub(crate) async fn record_agent_usage(
+async fn record_agent_usage(
     repos: &RepositoryRegistry,
     agent_id: &str,
     user_id: &str,

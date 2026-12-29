@@ -37,6 +37,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use pierre_commands::dispatch::{try_dispatch, DispatchOutcome, DispatchRequest};
+use pierre_commands::plain_words;
 use pierre_commands::RotatedTo;
 use pierre_contremaitre::messaging_strings::{MessagingStringsRegistry, KEY_USE_CASES_NEXT_TIME};
 use pierre_core::errors::AppResult;
@@ -700,7 +701,8 @@ async fn execute_turn(
     Ok(ServedTurn::Pipeline(Box::new(envelope)))
 }
 
-/// Try to answer `request.text` as a slash command.
+/// Try to answer `request.text` as a slash command, typed as one or asked for
+/// in plain words ([`plain_words`]).
 ///
 /// `Ok(None)` means the text was not a command and the caller should run a
 /// coaching turn (or, at a messaging ingress, persist the message and
@@ -738,13 +740,28 @@ pub async fn dispatch_slash(
     .await
 }
 
+/// The command `request` runs: its own text when that is a slash command, or
+/// the one its plain words ask for (carnet#2208).
+///
+/// Plain words count only from an athlete alone with their agent on one of
+/// Dravr's surfaces, since a room's "help" may be meant for the room.
+fn command_text<'a>(request: &SlashRequest<'a>) -> Option<&'a str> {
+    if request.text.trim_start().starts_with('/') {
+        return Some(request.text);
+    }
+    if !request.is_direct_message || !request.transport.is_first_party() {
+        return None;
+    }
+    plain_words::command_for(request.text)
+}
+
 async fn dispatch_slash_tracked(
     ctx: &ChatPipelineContext,
     request: &SlashRequest<'_>,
 ) -> AppResult<Option<CommandTurn>> {
-    if !request.text.trim_start().starts_with('/') {
+    let Some(text) = command_text(request) else {
         return Ok(None);
-    }
+    };
     let (Some(command_registry), Some(handler_registry)) = (
         ctx.command_registry.as_ref(),
         ctx.command_handler_registry.as_ref(),
@@ -778,7 +795,7 @@ async fn dispatch_slash_tracked(
                 conversation_id: Some(request.conversation_id),
                 conversation_tenant_id: request.conversation_tenant_id,
                 sender_id: request.sender_id,
-                text: request.text,
+                text,
                 tool_runtime: &ctx.tool_runtime,
                 origin: request.origin,
             }),
