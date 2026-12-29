@@ -186,10 +186,22 @@
             };
             const S = CONFIG.strings;
 
-            // The sign-in extension, where this browser can run it (desktop
-            // Chrome, Edge or Firefox): its store, else null.
+            // The sign-in extension's store for this browser (desktop Chrome,
+            // Edge or Firefox), else null.
             const EXT = window.DravrSigninExtension;
             const extensionBrowser = EXT ? EXT.browserKind(navigator.userAgent) : null;
+            // A browser with no store page here may still have the extension
+            // (Opera installs it from Chrome's store): one that answers is
+            // offered to run, as the web window does. A failure shown before
+            // the answer came is shown again with it.
+            let extensionAnswered = false;
+            let lastFailure = null;
+            if (EXT && !extensionBrowser) {
+                void EXT.detect().then((version) => {
+                    extensionAnswered = version !== null;
+                    if (extensionAnswered && currentPhase === 'error') showFailure(lastFailure);
+                });
+            }
             // An iPhone or iPad: the Dravr app signs in on the provider's page.
             const appDevice = EXT ? EXT.appDevice(navigator.userAgent, navigator.maxTouchPoints) : false;
             // The extension ran and failed on this page: it is not offered
@@ -288,18 +300,20 @@
             // says so.
             function showFailure(failure) {
                 const f = failure || {};
+                lastFailure = f;
                 const text = failureText(f);
                 if (f.status === 401) {
                     showErrorPhase(text, { oauth: false, computer: false, app: false });
                     return;
                 }
-                if (extensionBrowser && !extensionTried) {
+                const canRunExtension = extensionBrowser !== null || extensionAnswered;
+                if (canRunExtension && !extensionTried) {
                     openExtensionStep(text, f.reason !== CONFIG.notRememberedReason);
                     return;
                 }
                 showErrorPhase(text, {
                     oauth: CONFIG.oauthFallback,
-                    computer: !extensionBrowser,
+                    computer: !canRunExtension,
                     app: appDevice,
                 });
             }
@@ -366,8 +380,9 @@
                 const oauth = document.getElementById('extension-oauth');
                 oauth.textContent = S.continueWithProvider;
                 oauth.hidden = !CONFIG.oauthFallback;
-                setExtensionAction(null);
+                setExtensionAction(extensionAnswered ? true : null);
                 showPhase('extension');
+                if (extensionAnswered) return;
                 const version = await EXT.detect();
                 if (currentPhase === 'extension') setExtensionAction(version !== null);
             }
@@ -375,9 +390,11 @@
             // added it"; null: neither yet, while the page asks.
             function setExtensionAction(installed) {
                 const install = document.getElementById('extension-install');
-                install.href = CONFIG.extensionStoreUrls[extensionBrowser] || CONFIG.extensionStoreUrls.chrome;
-                // The ask names the browser it is added to: "for Chrome".
-                install.textContent = S.installExtensionFor.split('{0}').join(EXT.browserName(extensionBrowser));
+                if (extensionBrowser) {
+                    install.href = CONFIG.extensionStoreUrls[extensionBrowser] || CONFIG.extensionStoreUrls.chrome;
+                    // The ask names the browser it is added to: "for Chrome".
+                    install.textContent = S.installExtensionFor.split('{0}').join(EXT.browserName(extensionBrowser));
+                }
                 document.getElementById('extension-run').hidden = installed !== true;
                 install.hidden = installed !== false;
                 document.getElementById('extension-installed').hidden = installed !== false;

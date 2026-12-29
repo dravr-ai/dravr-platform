@@ -126,7 +126,7 @@ const DESKTOP_SAFARI =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15';
 const IPHONE_CHROME =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1';
-/** Opera installs from no Chrome Web Store of its own: no extension step. */
+/** Opera has no store page here: the extension step shows only when the extension answers. */
 const DESKTOP_OPERA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 OPR/115.0.0.0';
 
@@ -134,10 +134,12 @@ const DESKTOP_OPERA =
  * A stand-in for the extension's content script (`extensions/dravr-signin/bridge.js`):
  * it answers the page's bridge messages as the extension would. `installed`
  * can flip mid-test, as an athlete adding it does; `answer` is what a sign-in
- * run posts back; `signins` records each run's request.
+ * run posts back; `signins` records each run's request; `pongAfterMs` delays
+ * its answer to a ping.
  */
 type FakeExtension = {
   installed: boolean;
+  pongAfterMs?: number;
   answer: { type: 'signed_in'; provider: string; cookies: unknown[] } | { type: 'failed'; reason: string };
   signins: unknown[];
 };
@@ -241,7 +243,7 @@ function open(
         payload?: { type: string };
       }) => {
         if (!extension?.installed || message?.channel !== 'dravr-signin' || message.to !== 'extension') return;
-        const reply = (kind: string, payload?: unknown) =>
+        const reply = (kind: string, payload?: unknown, afterMs = 0) =>
           setTimeout(() => {
             window.dispatchEvent(
               new window.MessageEvent('message', {
@@ -250,10 +252,10 @@ function open(
                 origin: window.location.origin,
               }),
             );
-          }, 0);
+          }, afterMs);
         if (message.kind === 'open') reply('opened');
         if (message.kind !== 'message' || !message.payload) return;
-        if (message.payload.type === 'ping') reply('message', { type: 'pong', version: '0.3.0' });
+        if (message.payload.type === 'ping') reply('message', { type: 'pong', version: '0.3.0' }, extension.pongAfterMs);
         if (message.payload.type === 'signin') {
           extension.signins.push(message.payload);
           reply('message', extension.answer);
@@ -1058,14 +1060,54 @@ describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — the sign-i
     ['Safari', DESKTOP_SAFARI],
     ['Opera', DESKTOP_OPERA],
     ['a phone', IPHONE_CHROME],
-  ])('skips the step on %s: the failure, the OAuth beside the retry', async (_name, userAgent) => {
-    const view = failedSignIn({ status: 200, body: { status: 'failed' } }, { userAgent, extension: extension(true), oauthFallback: true });
+  ])('skips the step on %s without the extension: the failure, the OAuth beside the retry', async (_name, userAgent) => {
+    const view = failedSignIn({ status: 200, body: { status: 'failed' } }, { userAgent, extension: extension(false), oauthFallback: true });
 
     await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
     expect(view.visible('phase-extension')).toBe(false);
     expect(view.visible('error-oauth')).toBe(true);
     view.byId('error-oauth').click();
     expect(view.navigations).toEqual([fallbackStart]);
+  });
+
+  // carnet#2206: Opera runs the extension from Chrome's store, and the page
+  // told an athlete who had it that the browser could not.
+  it('runs the extension an Opera already has, and never says the browser cannot', async () => {
+    const ext = extension(true, { type: 'failed', provider: 'coros', reason: 'cancelled' });
+    const view = open(page, { [LOGIN]: [{ status: 200, body: { status: 'failed' } }], [CATALOGUE]: catalogueAnswers({ providers: [COROS_ENTRY] }) }, corosCard(true), '', {
+      userAgent: DESKTOP_OPERA,
+      extension: ext,
+      oauthFallback: true,
+    });
+    // The page asks the extension as it loads.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (page === 'connect_hosted') {
+      (view.document.querySelector('.provider-card') as HTMLButtonElement).click();
+    }
+    (view.byId('email') as HTMLInputElement).value = 'athlete@example.com';
+    (view.byId('password') as HTMLInputElement).value = 'not-a-real-password';
+    view.submit('login-form');
+
+    await vi.waitFor(() => expect(view.visible('extension-run')).toBe(true));
+    expect(view.visible('extension-install')).toBe(false);
+
+    view.byId('extension-run').click();
+    await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
+    expect(ext.signins).toHaveLength(1);
+    expect(view.visible('error-computer-body'), 'bug: an Opera whose extension ran was told it cannot run it').toBe(false);
+  });
+
+  it('offers the run once the extension answers after the failure is already on screen', async () => {
+    const view = failedSignIn(
+      { status: 400, body: { details: { reason: 'login_challenge' } } },
+      { userAgent: DESKTOP_OPERA, extension: { ...extension(true), pongAfterMs: 400 }, oauthFallback: true },
+    );
+    await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
+    expect(view.visible('error-computer-body')).toBe(true);
+
+    await vi.waitFor(() => expect(view.visible('extension-run')).toBe(true));
+    expect(view.visible('phase-error'), 'bug: an Opera whose extension answered late was told it cannot run it').toBe(false);
+    expect(view.byId('extension-failure').textContent).toBe(named('hosted.common.signInChallenged'));
   });
 
   // On a phone the provider's app can take the OAuth consent and hand the
