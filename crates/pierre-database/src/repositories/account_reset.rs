@@ -280,6 +280,7 @@ account_reset_tables!(
     "check_in_answers",
     "notification_doors",
     "athlete_notice_claims",
+    "own_plan_changes_untold",
     "routine_run_items" where "CAST(owner_user_id AS TEXT) = $1 OR CAST(athlete_user_id AS TEXT) = $1",
     "routine_runs" where "CAST(owner_user_id AS TEXT) = $1",
     "routines" where "CAST(owner_user_id AS TEXT) = $1 OR (scope = 'athlete' AND scope_ref = $1)",

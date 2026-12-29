@@ -50,7 +50,9 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::coach_plan_draft::{coach_plan_view, CoachDraftTarget};
+use crate::own_plan_notice::plan_changed;
 use crate::plan_change_history::{self, record_plan_change, PlanChange};
+use crate::user_routines::RoutineScheduler;
 
 /// A write to the athlete's live plan: the bundle the live save path
 /// persists, and who made it for the history.
@@ -87,6 +89,10 @@ pub struct LiveWrite<'a> {
 /// the dates it marks; a write that names none and laid no outline records
 /// nothing.
 ///
+/// Each human coach the athlete shares with is told of the dates it changed
+/// once the athlete has stopped changing them ([`plan_changed`]), on a wake
+/// queued through `wakes`; without it, the hourly sweep tells them.
+///
 /// # Errors
 ///
 /// The repository errors of the live save and of the read before it. A
@@ -94,6 +100,7 @@ pub struct LiveWrite<'a> {
 /// answered and recorded as it landed.
 pub async fn write_live_weeks(
     repos: &RepositoryRegistry,
+    wakes: Option<&dyn RoutineScheduler>,
     tenant: TenantId,
     athlete: Uuid,
     write: LiveWrite<'_>,
@@ -137,6 +144,7 @@ pub async fn write_live_weeks(
         );
     }
     let mut dates = plan_change_history::dates_changed(&before, &saved.weeks);
+    plan_changed(repos, wakes, (tenant, athlete), &before, &dates).await;
     dates.extend_from_slice(write.marked);
     if laid_outline || !dates.is_empty() {
         let change = PlanChange {
@@ -346,6 +354,7 @@ pub enum ProposalAccept {
 /// The errors of the plan view and of [`write_live_weeks`].
 pub async fn accept_proposal(
     repos: &RepositoryRegistry,
+    wakes: Option<&dyn RoutineScheduler>,
     tenant: TenantId,
     athlete: Uuid,
     date: CivilDate,
@@ -416,6 +425,7 @@ pub async fn accept_proposal(
         .collect();
     write_live_weeks(
         repos,
+        wakes,
         tenant,
         athlete,
         LiveWrite {
@@ -481,8 +491,10 @@ pub async fn clear_sent_marks(
         if !cleared {
             continue;
         }
+        // The marks are no training, so there is no change to tell a coach.
         write_live_weeks(
             repos,
+            None,
             tenant,
             athlete,
             LiveWrite {

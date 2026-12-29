@@ -40,8 +40,8 @@ use crate::events::{
     NotificationActionSpec, SubjectAthlete, ACTION_DONE_WITHOUT_WATCH, ACTION_NOT_DONE,
     ACTION_OPEN_COACH_HOME, ACTION_OPEN_PROVIDER_APP, ACTION_RECONNECT,
     COACH_ACCESS_DECLINE_REASON_PARAM, OFF_ROSTER_CAUSE_APP_ACCESS, OFF_ROSTER_CAUSE_PARAM,
-    PROPOSAL_SESSION_PARAM, PROPOSAL_WATCH_UPDATED_PARAM, SUBJECT_ATHLETE_DATA_KEY,
-    WATCH_PUSH_CAUSE_PARAM, WATCH_PUSH_CAUSE_RECONNECT,
+    OWN_PLAN_CHANGED_DATES_PARAM, PROPOSAL_SESSION_PARAM, PROPOSAL_WATCH_UPDATED_PARAM,
+    SUBJECT_ATHLETE_DATA_KEY, WATCH_PUSH_CAUSE_PARAM, WATCH_PUSH_CAUSE_RECONNECT,
 };
 use crate::models::{NotificationActionType, NotificationCategory, TenantId};
 use crate::{EventDispatch, NotificationEvent, NotificationService, PushTier, RoomDelivery};
@@ -909,6 +909,31 @@ pub async fn trigger_watch_push_failed_coach(
         NotificationCategory::Coach,
         NotificationEvent::WatchPushFailedCoach,
         json!({ "athlete_name": athlete_name, "provider_name": provider_name }),
+        about_member(athlete_id, athlete_name),
+        None,
+    );
+    deliver(service, dispatch, PushTier::P2).await;
+}
+
+/// Trigger the notice telling a human coach, `coach_id`, that the athlete
+/// changed `dates` (`YYYY-MM-DD`, ascending) of their own plan.
+///
+/// It names the athlete and the dates, never what is planned on them, and
+/// opens the athlete. P2: the change already applies.
+pub async fn trigger_own_plan_changed_coach(
+    service: &Arc<NotificationService>,
+    coach_id: Uuid,
+    tenant_id: TenantId,
+    athlete_id: Uuid,
+    athlete_name: &str,
+    dates: &[String],
+) {
+    let dispatch = plan_notice(
+        coach_id,
+        tenant_id,
+        NotificationCategory::Coach,
+        NotificationEvent::OwnPlanChangedCoach,
+        json!({ "athlete_name": athlete_name, OWN_PLAN_CHANGED_DATES_PARAM: dates }),
         about_member(athlete_id, athlete_name),
         None,
     );

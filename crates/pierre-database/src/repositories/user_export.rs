@@ -430,6 +430,7 @@ user_export_tables_sql!(
     "user_check_in_preferences" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 5, key: [uuid "tenant_id", uuid "user_id"] },
     "check_in_answers" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [uuid "id"] },
     "athlete_notice_claims" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [uuid "tenant_id", uuid "user_id", text "kind", text "subject"] },
+    "own_plan_changes_untold" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [uuid "tenant_id", uuid "user_id", text "plan_date"] },
     "notification_doors" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 50, key: [uuid "tenant_id", uuid "user_id", text "room_key"] },
     "routines" { rows: [uuid "owner_user_id"], tenant: "tenant_id", except: [], page: 50, key: [uuid "id"] },
     "routine_runs" { rows: [uuid "owner_user_id"], tenant: "tenant_id", except: ["missed_unreadable", "missed_off"], page: 100, key: [uuid "id"] },

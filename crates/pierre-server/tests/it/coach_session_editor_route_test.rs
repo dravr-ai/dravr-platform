@@ -70,17 +70,17 @@ const FAMILY: &str = "vo2max_short";
 
 #[derive(Debug, Clone)]
 pub(crate) struct Person {
-    id: Uuid,
-    tenant: TenantId,
+    pub(crate) id: Uuid,
+    pub(crate) tenant: TenantId,
     pub(crate) auth: String,
 }
 
 /// A group owned by `owner` and coached by `coach`, the subject a consenting
 /// member, and the coach's thread about them.
 pub(crate) struct Fixture {
-    res: Arc<ServerContext>,
-    owner: Person,
-    coach: Person,
+    pub(crate) res: Arc<ServerContext>,
+    pub(crate) owner: Person,
+    pub(crate) coach: Person,
     pub(crate) subject: Person,
     thread: String,
 }

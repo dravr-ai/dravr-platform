@@ -34,12 +34,12 @@ use crate::repositories::{
     LlmCredentialRepository, LlmUsageRepository, McpTaskRepository, MemoryExtractionJobRepository,
     MessagingRepository, MobilityRepository, NotificationDoorRepository, NotificationRepository,
     OAuth2ServerRepository, OAuthClientStateRepository, OAuthGrantEventRepository,
-    OAuthStandingPolicyRepository, OAuthTokenRepository, PasskeyCeremonyRepository,
-    PasskeyEnrolmentLinkRepository, PasswordResetRepository, PeerDataReadRepository,
-    PersonaDigestReturnRepository, PersonalBestRepository, PlanChangeEventRepository,
-    PlatformPostClaimRepository, PlaybookRepository, PreApprovedEmailRepository,
-    PrescribedWorkoutRepository, ProductUpdatesRepository, ProfileRepository,
-    ProviderConnectionRepository, ProviderDataRepository, PushedDataRepository,
+    OAuthStandingPolicyRepository, OAuthTokenRepository, OwnPlanChangeRepository,
+    PasskeyCeremonyRepository, PasskeyEnrolmentLinkRepository, PasswordResetRepository,
+    PeerDataReadRepository, PersonaDigestReturnRepository, PersonalBestRepository,
+    PlanChangeEventRepository, PlatformPostClaimRepository, PlaybookRepository,
+    PreApprovedEmailRepository, PrescribedWorkoutRepository, ProductUpdatesRepository,
+    ProfileRepository, ProviderConnectionRepository, ProviderDataRepository, PushedDataRepository,
     ReactionPreferencesRepository, RecipeRepository, RecoveryRepository, ReplyLedgerRepository,
     ReplyOverageSettingsRepository, ResumableTurnRepository, RouteSummaryRepository,
     RoutineConsentRepository, RoutineRepository, RoutineRunRepository, SecurityRepository,
@@ -192,6 +192,9 @@ pub struct RepositoryRegistry {
     /// The notices an athlete is owed exactly once: claimed before they are
     /// sent, a question's answer recorded once (carnet#1858)
     pub athlete_notice_claims: Arc<dyn AthleteNoticeClaimRepository>,
+    /// The dates of their own plan an athlete changed that their human coach
+    /// is not told of yet (carnet#2216)
+    pub own_plan_changes: Arc<dyn OwnPlanChangeRepository>,
     /// What makes the platform speak first, and when each fires next (ADR-036)
     pub routines: Arc<dyn RoutineRepository>,
     /// What each firing of a routine did, and the athletes a brief listed
@@ -475,6 +478,7 @@ impl RepositoryRegistry {
             check_in_answers: db.clone(),
             notification_doors: db.clone(),
             athlete_notice_claims: db.clone(),
+            own_plan_changes: db.clone(),
             routines: db.clone(),
             routine_runs: db.clone(),
             routine_consents: db.clone(),
@@ -623,6 +627,7 @@ impl RepositoryRegistry {
             check_in_answers: db.clone(),
             notification_doors: db.clone(),
             athlete_notice_claims: db.clone(),
+            own_plan_changes: db.clone(),
             routines: db.clone(),
             routine_runs: db.clone(),
             routine_consents: db.clone(),

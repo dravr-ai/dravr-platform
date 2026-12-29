@@ -214,6 +214,8 @@ pub mod notifications;
 pub mod oauth;
 /// Shared statements and body for the OAuth client states minted per authorization round trip.
 pub mod oauth_client_state;
+/// The plan dates an athlete changed that their coach is not told of yet (carnet#2216)
+pub mod own_plan_changes_untold;
 /// Repository traits, statements and shared bodies for passkeys, their ceremonies and enrolment links (carnet#1849).
 pub mod passkeys;
 /// Shared statements and body for password-reset tokens: issue, consume once under a lockout, invalidate, rate-limit.
@@ -499,6 +501,7 @@ pub use mobility::*;
 pub use notification_doors::NotificationDoorRepository;
 pub use notifications::*;
 pub use oauth::*;
+pub use own_plan_changes_untold::{ChangedPlanDate, OwnPlanChangeRepository};
 pub use passkeys::{
     NewPasskeyEnrolmentLink, PasskeyCeremony, PasskeyCeremonyKind, PasskeyCeremonyRepository,
     PasskeyEnrolmentLink, PasskeyEnrolmentLinkRepository, PasskeyLinkPurpose, UserPasskey,

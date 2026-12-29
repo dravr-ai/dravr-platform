@@ -193,7 +193,7 @@ fn landing_week(weeks: &[PlanWeek], date: CivilDate) -> Result<WeekWrite, DraftD
 ///
 /// The errors of [`write_live_weeks`].
 async fn save_live(
-    repos: &RepositoryRegistry,
+    runtime: &Arc<dyn ToolRuntime>,
     own: &OwnPlan,
     weeks: &[WeekWrite],
     kind: PlanChangeKind,
@@ -214,7 +214,8 @@ async fn save_live(
         source_conversation_id: None,
     });
     let saved = write_live_weeks(
-        repos,
+        runtime.repos(),
+        runtime.routine_scheduler(),
         own.tenant,
         own.athlete,
         LiveWrite {
@@ -244,7 +245,7 @@ async fn save_live(
 /// Save `edited` over `week` as the athlete's `kind` of write, reported as
 /// `reported` once saved, or answer the outcome that leaves nothing written.
 async fn save_edited(
-    repos: &RepositoryRegistry,
+    runtime: &Arc<dyn ToolRuntime>,
     own: &OwnPlan,
     week: &PlanWeek,
     edited: Edited,
@@ -253,7 +254,15 @@ async fn save_edited(
 ) -> AppResult<DraftDayOutcome> {
     match edited {
         Ok(days) => {
-            save_live(repos, own, &[WeekWrite::over(week, days)], kind, &[], false).await?;
+            save_live(
+                runtime,
+                own,
+                &[WeekWrite::over(week, days)],
+                kind,
+                &[],
+                false,
+            )
+            .await?;
             if let Some((change, family)) = reported {
                 own_plan_telemetry::session_changed(own, change, family);
             }
@@ -352,7 +361,7 @@ pub async fn save_own_day(
         );
         let days = placed(&week.days, Some(index), made.day)?;
         let kind = PlanChangeKind::DayEdit;
-        save_edited(repos, own, &week, Ok(days), kind, Some(reported)).await
+        save_edited(runtime, own, &week, Ok(days), kind, Some(reported)).await
     };
     as_own_write(repos, own, write).await
 }
@@ -383,7 +392,7 @@ pub async fn save_own_hand_day(
         let edited = hand_edited(&week.days, date, at, request, &rest_label)?;
         let reported = hand_reported(request);
         let kind = PlanChangeKind::DayEdit;
-        save_edited(repos, own, &week, edited, kind, Some(reported)).await
+        save_edited(runtime, own, &week, edited, kind, Some(reported)).await
     };
     as_own_write(repos, own, write).await
 }
@@ -412,7 +421,7 @@ pub async fn restore_own_day(
         let reported = session_at(&week.days, date, at).map(restore_reported);
         let edited = restored(&week.days, &date.to_string(), at)?;
         let kind = PlanChangeKind::DayRestore;
-        save_edited(repos, own, &week, edited, kind, reported).await
+        save_edited(runtime, own, &week, edited, kind, reported).await
     };
     as_own_write(repos, own, write).await
 }
@@ -444,7 +453,7 @@ pub async fn remove_own_day(
         });
         let edited = removed(&week.days, &date.to_string(), at);
         let kind = PlanChangeKind::DayRemove;
-        save_edited(repos, own, &week, edited, kind, reported).await
+        save_edited(runtime, own, &week, edited, kind, reported).await
     };
     as_own_write(repos, own, write).await
 }
@@ -486,7 +495,7 @@ pub async fn save_own_call(
         };
         let weeks = [WeekWrite::over(&week, days)];
         let kind = PlanChangeKind::CoachCall;
-        save_live(repos, own, &weeks, kind, &[date], false).await?;
+        save_live(runtime, own, &weeks, kind, &[date], false).await?;
         Ok(DraftDayOutcome::Saved)
     };
     as_own_write(repos, own, write).await
@@ -559,7 +568,15 @@ pub async fn add_own_session(
         };
         let days = added(&week.days, day)?;
         let week = WeekWrite { days, ..week };
-        save_live(repos, own, &[week], PlanChangeKind::DayAdd, &[], lay_season).await?;
+        save_live(
+            runtime,
+            own,
+            &[week],
+            PlanChangeKind::DayAdd,
+            &[],
+            lay_season,
+        )
+        .await?;
         own_plan_telemetry::session_added(own, reported);
         Ok(DraftDayOutcome::Saved)
     };
@@ -644,7 +661,7 @@ pub async fn move_own_session(
                 WeekWrite { days, ..landing },
             ]
         };
-        save_live(repos, own, &weeks, PlanChangeKind::DayMove, &[], false).await?;
+        save_live(runtime, own, &weeks, PlanChangeKind::DayMove, &[], false).await?;
         own_plan_telemetry::session_moved(own, origin, date, to, family);
         Ok(DraftDayOutcome::Saved)
     };

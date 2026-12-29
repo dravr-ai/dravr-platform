@@ -145,6 +145,8 @@ pub mod notification_doors;
 mod oauth_client_state;
 /// OAuth completion notification repository implementation
 pub mod oauth_notifications;
+/// The plan dates an athlete changed that their coach is not told of yet (`PostgreSQL`)
+pub mod own_plan_changes_untold;
 /// Passkeys, their `WebAuthn` ceremonies and enrolment links (Postgres)
 pub mod passkeys;
 /// One-time password reset tokens issued by admins and the self-service flow

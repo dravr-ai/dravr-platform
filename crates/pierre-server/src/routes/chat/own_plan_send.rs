@@ -164,8 +164,10 @@ pub(super) async fn accept_own_proposal(
     let date = plan_date(&raw_date)?;
     let own = caller.own;
     let repos = &resources.common.repos;
+    let runtime = into_runtime(&resources);
+    let wakes = runtime.routine_scheduler();
     if let ProposalAccept::Accepted(group) =
-        accept_proposal(repos, own.tenant, own.athlete, date).await?
+        accept_proposal(repos, wakes, own.tenant, own.athlete, date).await?
     {
         own_plan_telemetry::proposal_answered(repos, &own, ProposalAnswer::Accepted, &group).await;
     }

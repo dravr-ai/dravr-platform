@@ -89,6 +89,11 @@ const PUSH_EVENT_FIELD: &str = "event";
 /// feed's own `data` names it.
 const PUSH_ROUTE_FIELDS: [&str; 3] = ["screen", "action", "id"];
 
+/// The push routing field naming the athlete a coach's notice is about, by
+/// id: a coach's decision push sends it back, and a tap on any other opens
+/// that athlete.
+pub(crate) const PUSH_ATHLETE_FIELD: &str = "athlete_user_id";
+
 /// JSON key marking a persisted notification the persona policy withheld from
 /// every channel.
 ///
@@ -1109,13 +1114,19 @@ async fn account_open(apns: &Apns, user_id: Uuid, notification_id: Uuid) -> bool
 }
 
 /// `push` with the string-valued [`PUSH_ROUTE_FIELDS`] of `route` added as
-/// routing fields, so a tap opens where the feed's row would. Nothing else
-/// of the event leaves the server: its parameters may name people.
+/// routing fields, and the id of the athlete it is about
+/// ([`PUSH_ATHLETE_FIELD`]), so a tap opens where the feed's row would.
+/// Nothing else of the event leaves the server, the athlete's name included:
+/// its parameters may name people.
 fn with_route(push: &PushOptions, route: &serde_json::Value) -> PushOptions {
-    PUSH_ROUTE_FIELDS
+    let push = PUSH_ROUTE_FIELDS
         .into_iter()
         .filter_map(|key| Some((key, route.get(key)?.as_str()?)))
-        .fold(push.clone(), |push, (key, value)| push.field(key, value))
+        .fold(push.clone(), |push, (key, value)| push.field(key, value));
+    match SubjectAthlete::from_data(Some(route)) {
+        Some(athlete) => push.field(PUSH_ATHLETE_FIELD, athlete.id.to_string()),
+        None => push,
+    }
 }
 
 /// What a phone's lock screen shows of `request`, or `None` when nothing

@@ -55,6 +55,10 @@ pub enum SystemJob {
     /// nothing synced by the evening of their own day, once. Runs every hour,
     /// because an evening is each athlete's own (carnet#1858).
     SessionSync,
+    /// The coaches' notices of an athlete's own plan change whose wake was
+    /// lost (carnet#2216): every hour, it settles the athletes who have left
+    /// their plan alone long enough.
+    OwnPlanChanges,
     /// The coach digest's 15 h default (carnet#1856): every hour, since 15:00
     /// comes at a different hour in each athlete's zone, it keeps the coach's
     /// plan on the proposals their silence decided.
@@ -70,9 +74,10 @@ pub enum SystemJob {
 
 impl SystemJob {
     /// Every system job.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::PersonaDigest,
         Self::SessionSync,
+        Self::OwnPlanChanges,
         Self::CoachDefault,
         Self::CohortReminder,
         Self::ReplyOverage,
@@ -84,6 +89,7 @@ impl SystemJob {
         match self {
             Self::PersonaDigest => "persona_digest",
             Self::SessionSync => "session_sync",
+            Self::OwnPlanChanges => "own_plan_changes",
             Self::CoachDefault => "coach_default",
             Self::CohortReminder => "cohort_reminder",
             Self::ReplyOverage => "reply_overage",
@@ -103,13 +109,16 @@ impl SystemJob {
             Self::CohortReminder => 16,
             Self::ReplyOverage => 8,
             // Hourly jobs run on the hour; see [`Self::is_hourly`].
-            Self::SessionSync | Self::CoachDefault => 0,
+            Self::SessionSync | Self::OwnPlanChanges | Self::CoachDefault => 0,
         }
     }
 
     /// Whether the job runs every hour, on the hour, rather than once a day.
     const fn is_hourly(self) -> bool {
-        matches!(self, Self::SessionSync | Self::CoachDefault)
+        matches!(
+            self,
+            Self::SessionSync | Self::OwnPlanChanges | Self::CoachDefault
+        )
     }
 
     /// How long after a run is due a missed one still runs: [`Self::WINDOW`]
@@ -180,6 +189,17 @@ pub enum Wake {
         /// while this is still its next firing.
         fire_at_ms: i64,
     },
+    /// An athlete has left their own plan alone long enough for their human
+    /// coaches to be told of the change (carnet#2216). A change made since
+    /// queued a wake of its own, and this one then does nothing.
+    OwnPlanQuiet {
+        /// The athlete's own tenant.
+        tenant_id: Uuid,
+        /// The athlete.
+        athlete_id: Uuid,
+        /// When the quiet time ends, as epoch milliseconds.
+        fire_at_ms: i64,
+    },
     /// A system job's run.
     System {
         /// The job.
@@ -200,6 +220,16 @@ impl Wake {
         }
     }
 
+    /// A wake for the end of `athlete_id`'s quiet time at `fire_at`.
+    #[must_use]
+    pub fn own_plan_quiet(tenant_id: Uuid, athlete_id: Uuid, fire_at: Timestamp) -> Self {
+        Self::OwnPlanQuiet {
+            tenant_id,
+            athlete_id,
+            fire_at_ms: fire_at.epoch_millis(),
+        }
+    }
+
     /// A wake for `job`'s run at `fire_at`.
     #[must_use]
     pub fn system(job: SystemJob, fire_at: Timestamp) -> Self {
@@ -213,7 +243,9 @@ impl Wake {
     #[must_use]
     pub const fn fire_at_ms(self) -> i64 {
         match self {
-            Self::Routine { fire_at_ms, .. } | Self::System { fire_at_ms, .. } => fire_at_ms,
+            Self::Routine { fire_at_ms, .. }
+            | Self::OwnPlanQuiet { fire_at_ms, .. }
+            | Self::System { fire_at_ms, .. } => fire_at_ms,
         }
     }
 
@@ -231,6 +263,7 @@ impl Wake {
         let at = self.fire_at_ms().div_euclid(1000);
         match self {
             Self::Routine { routine_id, .. } => format!("routine-{routine_id}-{at}"),
+            Self::OwnPlanQuiet { athlete_id, .. } => format!("own-plan-{athlete_id}-{at}"),
             Self::System { job, .. } => format!("system-{}-{at}", job.as_str()),
         }
     }
