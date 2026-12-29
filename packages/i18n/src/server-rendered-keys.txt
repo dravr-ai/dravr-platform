@@ -604,7 +604,6 @@ messaging.agent_proposal.welcome_generic
 messaging.agent_welcome.can_see
 messaging.agent_welcome.change_label
 messaging.agent_welcome.change_line
-messaging.agent_welcome.discover_line
 messaging.agent_welcome.figures_distance_time
 messaging.agent_welcome.figures_last
 messaging.agent_welcome.figures_per_week
@@ -617,7 +616,6 @@ messaging.agent_welcome.greeting
 messaging.agent_welcome.greeting_no_role
 messaging.agent_welcome.history_needed
 messaging.agent_welcome.list_and
-messaging.agent_welcome.reach_line
 messaging.agent_welcome.starters_title
 messaging.agent_welcome.team_many
 messaging.agent_welcome.team_one
