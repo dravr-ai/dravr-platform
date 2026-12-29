@@ -3049,7 +3049,8 @@
       "signInOnProviderPage": "Auf der Seite von {0} anmelden",
       "installExtensionFor": "Dravr-Erweiterung für {0} installieren",
       "extensionInstalled": "Ich habe sie hinzugefügt",
-      "continueWithProvider": "Weiter mit {0}"
+      "continueWithProvider": "Weiter mit {0}",
+      "connectsTo": "Wird mit dem Dravr-Konto {0} verbunden"
     },
     "picker": {
       "pageTitle": "Dienst verbinden - Dravr",
@@ -3144,6 +3145,23 @@
       "doneBody": "Danke. Du kannst zurück in deinen Chat gehen. Wenn deine letzte Nachricht keine Antwort bekommen hat, sende sie noch einmal.",
       "askTitle": "Nutzungsbedingungen und Datenschutz",
       "askIntro": "Nimm dir einen Moment Zeit, um die Nutzungsbedingungen und die Datenschutzerklärung von Dravr zu lesen und ihnen zuzustimmen."
+    },
+    "connectOwner": {
+      "title": "Melde dich bei Dravr an, um fortzufahren",
+      "body": "Was du hier verbindest, geht an das Dravr-Konto {0}, und wer dieses Konto nutzt, sieht die Daten. Melde dich bei diesem Konto an, um fortzufahren. Wenn es nicht deines ist, schließe diese Seite.",
+      "signIn": "Bei Dravr anmelden",
+      "cancel": "Abbrechen",
+      "passwordHint": "Noch kein Passwort, oder eine Anmeldeschaltfläche, die sich hier nicht öffnet? Lege mit der E-Mail-Adresse deines Dravr-Kontos ein Passwort fest und komm dann auf diese Seite zurück.",
+      "setPassword": "Passwort festlegen",
+      "otherAccount": "Du bist bei Dravr als {0} angemeldet, aber diese Verbindung wurde von einem anderen Dravr-Konto gestartet, {1}. Es wurde nichts verbunden. Wenn {1} auch dir gehört, melde dich dort an, um fortzufahren.",
+      "lapsedTitle": "Diese Anmeldung ist nicht mehr offen",
+      "lapsedBody": "Es wurde nichts verbunden. Geh zurück zu Dravr und starte die Verbindung neu."
+    },
+    "linkChat": {
+      "title": "Öffne {0}, um abzuschließen",
+      "body": "Du bist bei Dravr als {0} angemeldet. Es ist noch nichts verknüpft. Öffne {1} über die Schaltfläche unten: Nur das {1}-Konto, mit dem du es öffnest, wird verknüpft, und dieses Konto kann deine Daten sehen.",
+      "open": "{0} öffnen",
+      "scan": "Ist {0} auf deinem Handy? Scanne damit diesen Code."
     }
   },
   "humanCoach": {

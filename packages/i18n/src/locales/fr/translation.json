@@ -3049,7 +3049,8 @@
       "signInOnProviderPage": "Se connecter sur la page de {0}",
       "installExtensionFor": "Installer l'extension Dravr pour {0}",
       "extensionInstalled": "C'est fait, je l'ai ajoutée",
-      "continueWithProvider": "Continuer avec {0}"
+      "continueWithProvider": "Continuer avec {0}",
+      "connectsTo": "Relié au compte Dravr {0}"
     },
     "picker": {
       "pageTitle": "Connecter un service - Dravr",
@@ -3144,6 +3145,23 @@
       "doneBody": "Merci. Vous pouvez retourner à votre conversation. Si votre dernier message est resté sans réponse, renvoyez-le.",
       "askTitle": "Conditions et confidentialité de Dravr",
       "askIntro": "Prenez un moment pour lire les Conditions d'utilisation et la Politique de confidentialité de Dravr, puis acceptez-les."
+    },
+    "connectOwner": {
+      "title": "Connecte-toi à Dravr pour continuer",
+      "body": "Ce que tu connectes ici va au compte Dravr {0}, et la personne qui utilise ce compte en verra les données. Connecte-toi à ce compte pour continuer. S’il n’est pas à toi, ferme cette page.",
+      "signIn": "Se connecter à Dravr",
+      "cancel": "Annuler",
+      "passwordHint": "Pas encore de mot de passe, ou un bouton de connexion qui ne s’ouvre pas ici ? Choisis un mot de passe avec l’adresse e-mail de ton compte Dravr, puis reviens à cette page.",
+      "setPassword": "Choisir un mot de passe",
+      "otherAccount": "Tu es connecté à Dravr en tant que {0}, mais cette connexion a été lancée depuis un autre compte Dravr, {1}. Rien n’a été connecté. Si {1} est aussi à toi, connecte-toi à ce compte pour continuer.",
+      "lapsedTitle": "Cette connexion n’est plus ouverte",
+      "lapsedBody": "Rien n’a été connecté. Retourne dans Dravr et relance la connexion."
+    },
+    "linkChat": {
+      "title": "Ouvre {0} pour terminer",
+      "body": "Tu es connecté à Dravr en tant que {0}. Rien n’est encore lié. Ouvre {1} avec le bouton ci-dessous : seul le compte {1} avec lequel tu l’ouvres sera lié, et ce compte pourra voir tes données.",
+      "open": "Ouvrir {0}",
+      "scan": "{0} est sur ton téléphone ? Scanne ce code avec lui."
     }
   },
   "humanCoach": {

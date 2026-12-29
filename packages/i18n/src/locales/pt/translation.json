@@ -3049,7 +3049,8 @@
       "signInOnProviderPage": "Entrar na página de {0}",
       "installExtensionFor": "Instalar a extensão Dravr para {0}",
       "extensionInstalled": "Já a adicionei",
-      "continueWithProvider": "Continuar com {0}"
+      "continueWithProvider": "Continuar com {0}",
+      "connectsTo": "Liga-se à conta Dravr {0}"
     },
     "picker": {
       "pageTitle": "Ligar um serviço - Dravr",
@@ -3144,6 +3145,23 @@
       "doneBody": "Obrigado. Podes voltar ao teu chat. Se a tua última mensagem ficou sem resposta, envia-a de novo.",
       "askTitle": "Termos e privacidade do Dravr",
       "askIntro": "Reserve um momento para ler os Termos e a Política de Privacidade do Dravr e aceitá-los."
+    },
+    "connectOwner": {
+      "title": "Inicia sessão no Dravr para continuar",
+      "body": "O que ligares aqui vai para a conta Dravr {0}, e quem usar essa conta verá os dados. Inicia sessão nessa conta para continuar. Se não for tua, fecha esta página.",
+      "signIn": "Iniciar sessão no Dravr",
+      "cancel": "Cancelar",
+      "passwordHint": "Ainda não tens palavra-passe, ou um botão de início de sessão não abre aqui? Define uma palavra-passe com o e-mail da tua conta Dravr e volta a esta página.",
+      "setPassword": "Definir uma palavra-passe",
+      "otherAccount": "Tens sessão iniciada no Dravr como {0}, mas esta ligação foi iniciada a partir de outra conta Dravr, {1}. Nada foi ligado. Se {1} também for tua, inicia sessão nela para continuar.",
+      "lapsedTitle": "Este início de sessão já não está aberto",
+      "lapsedBody": "Nada foi ligado. Volta ao Dravr e inicia a ligação de novo."
+    },
+    "linkChat": {
+      "title": "Abre o {0} para concluir",
+      "body": "Tens sessão iniciada no Dravr como {0}. Ainda não há nada ligado. Abre o {1} com o botão abaixo: só a conta do {1} com que o abrires fica ligada, e essa conta poderá ver os teus dados.",
+      "open": "Abrir o {0}",
+      "scan": "Tens o {0} no telemóvel? Lê este código com ele."
     }
   },
   "humanCoach": {

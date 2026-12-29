@@ -3049,7 +3049,8 @@
       "signInOnProviderPage": "Sign in on {0}'s page",
       "installExtensionFor": "Install the Dravr extension for {0}",
       "extensionInstalled": "I've added it",
-      "continueWithProvider": "Continue with {0}"
+      "continueWithProvider": "Continue with {0}",
+      "connectsTo": "Connects to the Dravr account {0}"
     },
     "picker": {
       "pageTitle": "Connect a provider - Dravr",
@@ -3144,6 +3145,23 @@
       "doneBody": "Thanks. You can go back to your chat. If your last message got no answer, send it again.",
       "askTitle": "Dravr's Terms and Privacy Policy",
       "askIntro": "Take a moment to read Dravr's Terms and Privacy Policy and agree to them."
+    },
+    "connectOwner": {
+      "title": "Sign in to Dravr to continue",
+      "body": "What you connect here goes to the Dravr account {0}, and whoever uses that account will see its data. Sign in to that account to continue. If it isn't yours, close this page.",
+      "signIn": "Sign in to Dravr",
+      "cancel": "Cancel",
+      "passwordHint": "No password yet, or a sign-in button that won't open here? Set a password with the email address of your Dravr account, then come back to this page.",
+      "setPassword": "Set a password",
+      "otherAccount": "You are signed in to Dravr as {0}, but this connection was started from another Dravr account, {1}. Nothing was connected. If {1} is yours too, sign in to it to continue.",
+      "lapsedTitle": "This sign-in is no longer open",
+      "lapsedBody": "Nothing was connected. Go back to Dravr and start the connection again."
+    },
+    "linkChat": {
+      "title": "Open {0} to finish",
+      "body": "You are signed in to Dravr as {0}. Nothing is linked yet. Open {1} with the button below: only the {1} account you open it with is linked, and that account will be able to see your data.",
+      "open": "Open {0}",
+      "scan": "Is {0} on your phone? Scan this code with it."
     }
   },
   "humanCoach": {

@@ -3049,7 +3049,8 @@
       "signInOnProviderPage": "Iniciar sesión en la página de {0}",
       "installExtensionFor": "Instalar la extensión de Dravr para {0}",
       "extensionInstalled": "Ya la he añadido",
-      "continueWithProvider": "Continuar con {0}"
+      "continueWithProvider": "Continuar con {0}",
+      "connectsTo": "Se conecta a la cuenta de Dravr {0}"
     },
     "picker": {
       "pageTitle": "Conectar un servicio - Dravr",
@@ -3144,6 +3145,23 @@
       "doneBody": "Gracias. Puedes volver a tu chat. Si tu último mensaje se quedó sin respuesta, envíalo de nuevo.",
       "askTitle": "Términos y privacidad de Dravr",
       "askIntro": "Tómate un momento para leer los Términos y la Política de privacidad de Dravr y aceptarlos."
+    },
+    "connectOwner": {
+      "title": "Inicia sesión en Dravr para continuar",
+      "body": "Lo que conectes aquí va a la cuenta de Dravr {0}, y quien use esa cuenta verá sus datos. Inicia sesión en esa cuenta para continuar. Si no es tuya, cierra esta página.",
+      "signIn": "Iniciar sesión en Dravr",
+      "cancel": "Cancelar",
+      "passwordHint": "¿Aún no tienes contraseña, o un botón de inicio de sesión no se abre aquí? Elige una contraseña con el correo de tu cuenta de Dravr y vuelve a esta página.",
+      "setPassword": "Elegir una contraseña",
+      "otherAccount": "Has iniciado sesión en Dravr como {0}, pero esta conexión se inició desde otra cuenta de Dravr, {1}. No se ha conectado nada. Si {1} también es tuya, inicia sesión en ella para continuar.",
+      "lapsedTitle": "Este inicio de sesión ya no está abierto",
+      "lapsedBody": "No se ha conectado nada. Vuelve a Dravr e inicia la conexión de nuevo."
+    },
+    "linkChat": {
+      "title": "Abre {0} para terminar",
+      "body": "Has iniciado sesión en Dravr como {0}. Todavía no hay nada vinculado. Abre {1} con el botón de abajo: solo se vincula la cuenta de {1} con la que lo abras, y esa cuenta podrá ver tus datos.",
+      "open": "Abrir {0}",
+      "scan": "¿Tienes {0} en el teléfono? Escanea este código con él."
     }
   },
   "humanCoach": {

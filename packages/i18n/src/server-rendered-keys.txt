@@ -424,6 +424,7 @@ hosted.common.checkPhone
 hosted.common.computerStepBody
 hosted.common.connected
 hosted.common.connectingTo
+hosted.common.connectsTo
 hosted.common.continueWithProvider
 hosted.common.credentialsNote
 hosted.common.emailLabel
@@ -468,6 +469,15 @@ hosted.connectConfirm.cancel
 hosted.connectConfirm.connect
 hosted.connectConfirm.otherAccount
 hosted.connectConfirm.title
+hosted.connectOwner.body
+hosted.connectOwner.cancel
+hosted.connectOwner.lapsedBody
+hosted.connectOwner.lapsedTitle
+hosted.connectOwner.otherAccount
+hosted.connectOwner.passwordHint
+hosted.connectOwner.setPassword
+hosted.connectOwner.signIn
+hosted.connectOwner.title
 hosted.error.generic
 hosted.error.heading
 hosted.error.importTombstoned
@@ -509,6 +519,10 @@ hosted.legalAccept.submit
 hosted.legalAccept.terms
 hosted.legalAccept.title
 hosted.legalAccept.updatedIntro
+hosted.linkChat.body
+hosted.linkChat.open
+hosted.linkChat.scan
+hosted.linkChat.title
 hosted.login.dataAvailable
 hosted.login.pageTitle
 hosted.picker.backToProviders
