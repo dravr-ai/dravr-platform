@@ -19,6 +19,8 @@
 //! incident corpus run 47800422648). Its messages go out, and the placeholder
 //! — which has no words to become — is deleted after them.
 
+use std::slice;
+
 use pierre_core::models::messaging::{ChannelConfig, MessageContent};
 use pierre_core::models::ConversationTurnId;
 use tracing::{info, warn};
@@ -120,6 +122,30 @@ pub(super) async fn deliver_reply(
             failed,
             "messaging reply handed to the channel"
         );
+    }
+}
+
+/// Send a card that is the turn's whole answer, then take the placeholder
+/// down as a reply with no words does.
+///
+/// The card is a command's, no coaching answer, so no assistant message is
+/// pointed at and an emoji on it rates nothing.
+pub(super) async fn deliver_card(
+    dispatch: &PendingDispatch,
+    messaging_agui: Option<&MessagingAgUiWiring>,
+    channel_config: &ChannelConfig,
+    card: MessageContent,
+) {
+    let placeholder =
+        messaging_agui.and_then(|wiring| wiring.placeholder_message_id().map(|id| (wiring, id)));
+    if let Some((wiring, _)) = placeholder {
+        wiring.stop_status_updates();
+    }
+    let message = reply_message(dispatch, dispatch.turn_id, card);
+    send_outbound_response(dispatch, channel_config, &message, None).await;
+    if let Some((wiring, id)) = placeholder {
+        let stand_in = placeholder_stand_in(slice::from_ref(&message.content));
+        close_wordless_placeholder(dispatch, wiring, id, channel_config, &stand_in).await;
     }
 }
 

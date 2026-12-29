@@ -45,7 +45,8 @@ pub(super) fn switch_refusal(ctx: &ToolExecutionContext) -> Option<&'static str>
         (true, Some(true)) | (false, None) => None,
         (true, _) => Some(
             "This conversation is shared, and its agent is the group's: nothing changed. An \
-             owner or admin of the group changes it by typing /agent.",
+             owner or admin of the group changes it by typing /agent add and the agent's \
+             @handle in the group.",
         ),
         (false, Some(_)) => Some(
             "The agent of a coach's thread about an athlete is not changed from here: nothing \

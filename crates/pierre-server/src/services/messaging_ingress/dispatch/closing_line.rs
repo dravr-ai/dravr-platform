@@ -49,9 +49,9 @@ pub(super) async fn close_with_line(
 ///
 /// Everything the platform says when the turn produced no reply to lay out: a
 /// failure apology with its correlation id, a quota denial, the empty-reply
-/// fallback, a slash-command answer. Each of those is a finished sentence
-/// already in the athlete's language, so there is nothing to render — only to
-/// address and send.
+/// fallback, a slash command's untitled answer. Each of those is a finished
+/// sentence already in the athlete's language, so there is nothing to render —
+/// only to address and send.
 pub(super) async fn send_plain_reply(
     dispatch: &PendingDispatch,
     channel_config: &ChannelConfig,

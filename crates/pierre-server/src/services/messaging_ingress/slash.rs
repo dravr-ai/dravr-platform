@@ -521,7 +521,7 @@ pub(super) async fn try_handle_slash_command(
 /// same answer with its actions written out as text by [`card_or_rich_text`].
 /// The next steps a reply offers carry no card title, so they are listed
 /// under its text by [`command_body`].
-fn command_content(
+pub(super) fn command_content(
     render: &RenderCapabilities,
     strings: &MessagingStringsRegistry,
     locale: &str,

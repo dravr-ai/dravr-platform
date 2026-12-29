@@ -42,6 +42,7 @@ mod messaging_welcome {
     use pierre_contremaitre::messaging_strings::{DEFAULT_LOCALE, KEY_USE_CASES_NEXT_TIME};
     use pierre_core::models::agents::{AgentCategory, CreateAgentRequest};
     use pierre_core::models::groups::GroupRespondMode;
+    use pierre_core::models::messaging::MessageContent;
     use pierre_core::models::onboarding::GuidedFlow;
     use pierre_core::models::{
         ActivityBuilder, PersistedReplyBlock, PostPurpose, SportType, AGENT_WELCOME_FINISH_REASON,
@@ -440,6 +441,48 @@ mod messaging_welcome {
         let bodies = e2e.outbound_bodies_for_session(&session).await;
         let welcome = bodies.last().expect("the welcome was ledgered");
         assert!(welcome.contains("Road Running Agent"), "{welcome}");
+    }
+
+    /// Regression: an agent's "Change agent" quick reply runs `/agent` inside
+    /// the turn, and its list reached the channel as text ending "tap an
+    /// agent" with nothing to tap. The tap answers with the card a typed
+    /// `/agent` does.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn a_tapped_change_agent_reply_lists_the_agents_as_buttons() {
+        let e2e = start().await;
+        let (member, session, _) = primed_member(&e2e).await;
+        tempo_agent(&e2e, &member).await;
+        let baseline = e2e.outbound_count_for_session(&session).await;
+        e2e.llm
+            .set_turn_replies(&["Tap to choose.\n\n```dravr-actions\n[\"Change agent\"]\n```"]);
+        e2e.send_dm(&member, "Who else could answer me here?").await;
+        // The words: the button's card has no body, which the count leaves out.
+        e2e.wait_outbound_for_session(&session, baseline + 1).await;
+        let turns_before = e2e.llm.turn_calls.load(Ordering::SeqCst);
+
+        e2e.send_dm(&member, "qr:0:Change agent").await;
+
+        e2e.wait_outbound_for_session(&session, baseline + 2).await;
+        let offered = e2e.adapters.sends().iter().any(|message| {
+            matches!(&message.content, MessageContent::Card { actions, .. }
+                if actions.iter().any(|action| action.value == "qr:0:Change agent"))
+        });
+        assert!(offered, "bug: the reply never offered the button tapped");
+        let types = e2e.outbound_types_for_session(&session).await;
+        assert_eq!(
+            types.last().map(String::as_str),
+            Some("card"),
+            "bug: the agents came with nothing to tap: {types:?}"
+        );
+        let bodies = e2e.outbound_bodies_for_session(&session).await;
+        let list = bodies.last().expect("the list was ledgered");
+        assert!(list.contains(TITLE), "bug: not the agents' list: {list}");
+        assert_eq!(
+            e2e.llm.turn_calls.load(Ordering::SeqCst),
+            turns_before,
+            "bug: the tap reached the model"
+        );
     }
 
     /// Regression: the pick never spent the proposal, so every later bare

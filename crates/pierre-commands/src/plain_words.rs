@@ -72,7 +72,25 @@ pub fn command_for(text: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    use pierre_contremaitre::messaging_strings::{
+        MessagingStringsRegistry, KEY_AGENT_WELCOME_CHANGE_LABEL,
+    };
+
     use super::*;
+
+    /// The agents offer this label as a quick reply, whose tap sends the words.
+    #[test]
+    fn the_change_agent_label_opens_the_list_in_every_locale() {
+        let strings = MessagingStringsRegistry::new();
+        for locale in ["en", "fr", "es", "de", "pt"] {
+            let label = strings.get(KEY_AGENT_WELCOME_CHANGE_LABEL, locale);
+            assert_eq!(
+                command_for(&label),
+                Some(AGENT),
+                "bug: {label} is a question"
+            );
+        }
+    }
 
     #[test]
     fn the_whole_ask_is_read_in_every_locale() {

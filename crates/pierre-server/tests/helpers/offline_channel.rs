@@ -355,6 +355,15 @@ impl OfflineSendAdapters {
         }
     }
 
+    /// [`Self::refusing_sends`] on `api_base`, so the status placeholder still
+    /// opens and shows what the turn said when it could not send.
+    pub(crate) fn refusing_sends_on(api_base: &str) -> Self {
+        Self {
+            refuses_sends: true,
+            ..Self::on_api_base(api_base)
+        }
+    }
+
     /// Every call out of the process an adapter of this factory took, in order.
     pub(crate) fn egress(&self) -> Vec<Egress> {
         self.sent.lock().unwrap().clone()

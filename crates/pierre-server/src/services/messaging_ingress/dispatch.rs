@@ -48,13 +48,14 @@ use super::resume::{
     finish_turn_record, hand_off_drained_turn, keep_turn_lease, leased_turn, note_placeholder,
     release_turn_for_retry, DrainHandOff,
 };
-use super::slash::{command_body, welcome_content};
+use super::slash::welcome_content;
 use super::turn_guard::{
     new_correlation_id, run_bounded, run_guarded, TurnInterruption, TurnOutcome,
 };
 use super::{build_messaging_profile, outbound_retry, PendingDispatch};
 
 mod closing_line;
+mod command_reply;
 mod reply_delivery;
 mod room_hold;
 use crate::services::conversation_turn_lock::{acquire_turn_lock, evict_idle_turn_lock};
@@ -62,6 +63,7 @@ use crate::services::failed_turn_notice::{close_failed_turn, FailedTurn, TurnThr
 use crate::services::turn_lease::{LeasedTurn, MAX_TURN_ATTEMPTS};
 use crate::services::turn_runner::turn_watchdog;
 use closing_line::{close_with_line, send_plain_reply};
+use command_reply::close_with_command;
 use pierre_chat_pipeline::turn_stop::TurnStop;
 use pierre_services::onboarding_gate::user_has_connected_provider;
 use pierre_services::user_status_gate::messaging_key_for_status;
@@ -875,23 +877,18 @@ async fn serve_turn(
     // already answer it — the catalog was unavailable when the message
     // arrived, say — or when a tapped suggestion stood for it, which only the
     // turn service resolves. Its reply is account state, not coaching: send
-    // the text, with any next steps listed under it as a typed command's
-    // are, then the welcome of an agent the command put in the thread, and
-    // stop rather than handing the athlete an LLM answer to a command.
+    // it as a typed command's is sent, then the welcome of an agent the
+    // command put in the thread, and stop rather than handing the athlete an
+    // LLM answer to a command.
     let dispatch_result = match dispatch_result {
         ServedTurn::Pipeline(envelope) => *envelope,
         ServedTurn::Command { command, .. } => {
-            let body = command_body(
-                &command,
-                &dispatch.resources.mcp.messaging_strings_registry,
-                &dispatch.locale,
-            );
-            close_with_line(dispatch, messaging_agui, channel_config, &body).await;
-            send_welcome(
+            close_with_command(
                 dispatch,
+                messaging_agui,
                 channel_config,
                 &profile.render,
-                command.welcome.as_ref(),
+                *command,
             )
             .await;
             return Served::Ended(TurnClose::Finished);
