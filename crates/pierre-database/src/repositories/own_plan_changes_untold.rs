@@ -13,6 +13,8 @@
 //! athlete's rows in one statement, so of two deliveries reaching the same
 //! changes only one gets them, and tells.
 
+use std::fmt::Display;
+
 use async_trait::async_trait;
 use dravr_tronc::dates::{CivilDate, Timestamp};
 use pierre_core::errors::{AppError, AppResult};
@@ -70,9 +72,14 @@ pub(crate) const RECORD_CHANGED_SQL: &str = r"
                 ELSE own_plan_changes_untold.changed_at_ms END
             ";
 
+/// The stamp is checked on the row taken as well as over the athlete's rows:
+/// on Postgres a delete that waited for a concurrent
+/// [`RECORD_CHANGED_SQL`] checks the updated row again but not the subquery,
+/// and would otherwise take a date that had just changed.
 pub(crate) const TAKE_SETTLED_SQL: &str = r"
             DELETE FROM own_plan_changes_untold
             WHERE tenant_id = $1 AND user_id = $2
+              AND changed_at_ms <= $3
               AND NOT EXISTS (
                 SELECT 1 FROM own_plan_changes_untold later
                 WHERE later.tenant_id = $1 AND later.user_id = $2
@@ -88,7 +95,7 @@ pub(crate) const LIST_SETTLED_SQL: &str = r"
             ";
 
 /// The error for a read or write of this table that failed.
-pub(crate) fn own_plan_change_error(action: &str, e: impl std::fmt::Display) -> AppError {
+pub(crate) fn own_plan_change_error(action: &str, e: impl Display) -> AppError {
     AppError::database(format!(
         "Failed to {action} an athlete's own plan changes: {e}"
     ))

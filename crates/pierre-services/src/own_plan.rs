@@ -50,7 +50,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::coach_plan_draft::{coach_plan_view, CoachDraftTarget};
-use crate::own_plan_notice::plan_changed;
+use crate::own_plan_notice;
 use crate::plan_change_history::{self, record_plan_change, PlanChange};
 use crate::user_routines::RoutineScheduler;
 
@@ -90,9 +90,10 @@ pub struct LiveWrite<'a> {
 /// nothing.
 ///
 /// Each human coach the athlete shares with is told of the dates it changed
-/// once the athlete has stopped changing them ([`plan_changed`]), on a wake
-/// queued through `wakes`; without it, the hourly sweep tells them. A first
-/// plan changes none, and is not told.
+/// once the athlete has stopped changing them
+/// ([`own_plan_notice::plan_changed`]), on a wake queued through `wakes`;
+/// without it, the hourly sweep tells them. A first plan changes none, and is
+/// not told.
 ///
 /// # Errors
 ///
@@ -148,7 +149,7 @@ pub async fn write_live_weeks(
     }
     let mut dates = plan_change_history::dates_changed(&before, &saved.weeks);
     if had_a_plan {
-        plan_changed(repos, wakes, (tenant, athlete), &before, &dates).await;
+        own_plan_notice::plan_changed(repos, wakes, (tenant, athlete), &before, &dates).await;
     }
     dates.extend_from_slice(write.marked);
     if laid_outline || !dates.is_empty() {

@@ -33,7 +33,7 @@ use std::sync::Arc;
 
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::TenantId;
+use pierre_core::models::{TenantId, User};
 use pierre_database::repositories::ChangedPlanDate;
 use pierre_database::RepositoryRegistry;
 use pierre_memory::training_plans::{training_content, PlanWeek};
@@ -53,22 +53,25 @@ pub const QUIET_MINUTES: i64 = 15;
 const QUIET: Elapsed = Elapsed::minutes(QUIET_MINUTES);
 
 /// The fingerprint of the sessions `weeks` hold on `date`: equal for two
-/// states of the date with the same training, whoever marked either.
+/// states of the date with the same training, whoever marked either and in
+/// whatever order the date lists them, since a session moved away and back
+/// comes back last.
 ///
 /// # Errors
 ///
 /// An internal error when a session does not serialize.
 fn fingerprint(weeks: &[PlanWeek], date: CivilDate) -> AppResult<String> {
     let dated = date.to_string();
-    let sessions: Vec<_> = weeks
+    let mut sessions = weeks
         .iter()
         .flat_map(|week| &week.days)
         .filter(|day| day.date == dated)
-        .map(training_content)
-        .collect();
-    let content = serde_json::to_vec(&sessions)
+        .map(|day| serde_json::to_string(&training_content(day)))
+        .collect::<Result<Vec<_>, _>>()
         .map_err(|e| AppError::internal(format!("a planned day did not serialize: {e}")))?;
-    Ok(hex::encode(Sha256::digest(content)))
+    sessions.sort_unstable();
+    // One JSON text holds no raw line break, so the join is unambiguous.
+    Ok(hex::encode(Sha256::digest(sessions.join("\n"))))
 }
 
 /// Record that the athlete's live plan changed on `dates`, which `before`
@@ -138,7 +141,8 @@ async fn record(
 ///
 /// # Errors
 ///
-/// The repository errors of taking the dates and of reading the live plan.
+/// The repository errors of taking the dates and of reading the live plan and
+/// the athlete.
 pub async fn settle_own_plan_change(
     repos: &RepositoryRegistry,
     notifications: Option<&Arc<NotificationService>>,
@@ -148,9 +152,12 @@ pub async fn settle_own_plan_change(
     let Some(service) = notifications else {
         return Ok(0);
     };
-    // Read before the dates are taken: a plan that cannot be read leaves them
-    // for the next sweep.
+    // Read before the dates are taken: a plan or an athlete that cannot be
+    // read leaves them for the next sweep.
     let live = live_weeks(repos, (tenant, athlete)).await?;
+    let Some(user) = repos.users.get_global(athlete).await? else {
+        return Ok(0);
+    };
     let taken = repos
         .own_plan_changes
         .take_settled(tenant, athlete, now - QUIET)
@@ -164,7 +171,7 @@ pub async fn settle_own_plan_change(
     if differ.is_empty() {
         return Ok(0);
     }
-    Ok(tell_coaches(repos, service, athlete, &differ).await)
+    Ok(tell_coaches(repos, service, &user, &differ).await)
 }
 
 /// The weeks of the athlete's live plan; none when they have no plan.
@@ -191,21 +198,11 @@ async fn live_weeks(
 async fn tell_coaches(
     repos: &RepositoryRegistry,
     service: &Arc<NotificationService>,
-    athlete: Uuid,
+    athlete: &User,
     dates: &[String],
 ) -> usize {
-    let coaches = sharing_coaches(repos, athlete).await;
-    if coaches.is_empty() {
-        return 0;
-    }
-    let athlete_name = match repos.users.get_global(athlete).await {
-        Ok(Some(user)) => person_name(&user),
-        Ok(None) => return 0,
-        Err(e) => {
-            warn!(user_id = %athlete, error = %e, "Own plan notice: the athlete is unreadable; the coaches are not told");
-            return 0;
-        }
-    };
+    let coaches = sharing_coaches(repos, athlete.id).await;
+    let athlete_name = person_name(athlete);
     let mut told: Vec<Uuid> = Vec::new();
     for sharing in &coaches {
         if told.contains(&sharing.coach.id) {
@@ -220,7 +217,7 @@ async fn tell_coaches(
             service,
             sharing.coach.id,
             NoticeTenantId(tenant),
-            athlete,
+            athlete.id,
             &athlete_name,
             dates,
         )

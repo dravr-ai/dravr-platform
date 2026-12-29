@@ -528,13 +528,12 @@ impl NotificationEvent {
     ///
     /// A lock screen is read by whoever holds the phone, so a personal
     /// record and a fitness improvement show no number; the watch failure a
-    /// coach is told of, an athlete's own plan change, the link (delegation) notices and the notices a
-    /// coach's plan, thresholds and proposal replies raise name no one; and
-    /// a data-request reminder names no company, and a passkey notice does
-    /// not name the passkey. Neither key takes a
-    /// parameter. The stored row, the app and a
-    /// linked chat keep the full words. No arm is a wildcard, so a new event
-    /// is classified here too.
+    /// coach is told of, an athlete's own plan change, the link (delegation)
+    /// notices and the notices a coach's plan, thresholds and proposal replies
+    /// raise name no one; and a data-request reminder names no company, and a
+    /// passkey notice does not name the passkey. Neither key takes a
+    /// parameter. The stored row, the app and a linked chat keep the full
+    /// words. No arm is a wildcard, so a new event is classified here too.
     #[must_use]
     pub const fn lock_screen_keys(self) -> Option<(&'static str, &'static str)> {
         match self {

@@ -27,7 +27,7 @@ use pierre_notifications::NotificationEvent;
 use pierre_services::data_access_requests::written_day;
 use pierre_services::own_plan_notice::QUIET_MINUTES;
 use serde_json::{json, Value};
-use tokio::time::sleep;
+use tokio::time;
 
 use crate::coach_session_editor_route_test::{athletes_session, monday, ymd, Fixture, Person};
 use crate::helpers::axum_test::AxumTestRequest;
@@ -87,6 +87,16 @@ impl Coached {
         self.writes(
             AxumTestRequest::post(&format!("/api/me/plan/days/{}/0/restore", ymd(date)))
                 .json(&json!({ "expect": { "sport": "run", "workout": now } })),
+        )
+        .await;
+    }
+
+    /// The athlete moves the session at `n` on `from`, the one their season
+    /// was laid with, to `to`.
+    async fn moves(&self, from: &str, n: u32, to: &str) {
+        self.writes(
+            AxumTestRequest::post(&format!("/api/me/plan/days/{from}/{n}/move"))
+                .json(&json!({ "to_date": to, "expect": athletes_session() })),
         )
         .await;
     }
@@ -175,7 +185,11 @@ async fn a_run_of_changes_is_one_notice_naming_the_days_that_differ() {
     coached.quiet().await;
 
     let notice = coached.one_notice().await;
-    assert_eq!(dates(&notice), json!([ymd(next(3)), ymd(next(5))]));
+    assert_eq!(
+        dates(&notice),
+        json!([ymd(next(3)), ymd(next(5))]),
+        "bug: the notice does not name the two days that differ"
+    );
     assert!(
         notice.title.contains("Nadia Subject"),
         "bug: the title does not name the athlete: {}",
@@ -215,7 +229,7 @@ async fn a_wake_before_the_athlete_has_stopped_tells_no_one() {
     coached.rewrites(next(3), "athlete run", "Easy 30").await;
     let first = coached.wakes.pending()[0];
     // A wake is named by its second: far enough apart to be two wakes.
-    sleep(Duration::from_millis(1_100)).await;
+    time::sleep(Duration::from_millis(1_100)).await;
     coached.rewrites(next(4), "athlete run", "Easy 30").await;
 
     let early = coached
@@ -223,7 +237,11 @@ async fn a_wake_before_the_athlete_has_stopped_tells_no_one() {
         .handle(first, first.fire_at().unwrap())
         .await
         .unwrap();
-    assert_eq!(early, WakeOutcome::Stale);
+    assert_eq!(
+        early,
+        WakeOutcome::Stale,
+        "bug: a wake ran while a later change stood"
+    );
     assert!(
         coached.told(&coached.fx.coach).await.is_empty(),
         "bug: the first change's wake told while a later one stood"
@@ -232,7 +250,8 @@ async fn a_wake_before_the_athlete_has_stopped_tells_no_one() {
     coached.quiet().await;
     assert_eq!(
         dates(&coached.one_notice().await),
-        json!([ymd(next(3)), ymd(next(4))])
+        json!([ymd(next(3)), ymd(next(4))]),
+        "bug: the later wake does not tell of both changes"
     );
 }
 
@@ -257,6 +276,39 @@ async fn an_undone_change_is_not_told() {
         dates(&coached.one_notice().await),
         json!([ymd(next(4))]),
         "bug: a day put back is named beside the one that changed"
+    );
+}
+
+/// On a day of two sessions, one moved to another day and back is undone,
+/// though it comes back after the other: no one is told.
+#[tokio::test]
+async fn a_session_moved_away_and_back_is_not_told() {
+    let coached = Coached::new().await;
+    let (day, other) = (ymd(next(3)), ymd(next(5)));
+    coached
+        .writes(
+            AxumTestRequest::post(&format!("/api/me/plan/days/{day}/sessions")).json(&json!({
+                "day": {
+                    "rest": false, "sport": "run", "workout": "Evening jog",
+                    "duration_min": 20, "intensity": "Z1",
+                },
+            })),
+        )
+        .await;
+    coached.quiet().await;
+    assert_eq!(
+        coached.told(&coached.fx.coach).await.len(),
+        1,
+        "fixture: the added session is told"
+    );
+
+    coached.moves(&day, 0, &other).await;
+    coached.moves(&other, 1, &day).await;
+    coached.quiet().await;
+    assert_eq!(
+        coached.told(&coached.fx.coach).await.len(),
+        1,
+        "bug: a session moved away and back was told"
     );
 }
 
@@ -296,7 +348,10 @@ async fn a_mark_that_changes_no_training_is_not_told() {
         coached.wakes.queued()
     );
     coached.quiet().await;
-    assert!(coached.told(&coached.fx.coach).await.is_empty());
+    assert!(
+        coached.told(&coached.fx.coach).await.is_empty(),
+        "bug: a mark that changes no training was told"
+    );
 }
 
 /// The same wake delivered twice, as Cloud Tasks may, tells once; the hourly
@@ -309,11 +364,13 @@ async fn a_wake_delivered_twice_tells_once() {
     let at = wake.fire_at().unwrap();
     assert_eq!(
         coached.engine().handle(wake, at).await.unwrap(),
-        WakeOutcome::Ran
+        WakeOutcome::Ran,
+        "bug: the wake told no one"
     );
     assert_eq!(
         coached.engine().handle(wake, at).await.unwrap(),
-        WakeOutcome::Stale
+        WakeOutcome::Stale,
+        "bug: the wake delivered again told again"
     );
     let sweep = after_quiet();
     coached
@@ -353,7 +410,11 @@ async fn a_lost_wake_is_told_by_the_hourly_sweep() {
         .handle(Wake::system(SystemJob::OwnPlanChanges, sweep), sweep)
         .await
         .unwrap();
-    assert_eq!(dates(&coached.one_notice().await), json!([ymd(next(3))]));
+    assert_eq!(
+        dates(&coached.one_notice().await),
+        json!([ymd(next(3))]),
+        "bug: the sweep does not name the day changed"
+    );
 }
 
 /// Who is told is read when the notice goes out: a coach the athlete stopped
@@ -422,6 +483,10 @@ fn a_day_reads_as_each_language_writes_it() {
         ("de", "Donnerstag, 7. Januar"),
         ("pt", "quinta-feira, 7 de janeiro"),
     ] {
-        assert_eq!(written_day(thursday, locale), written, "{locale}");
+        assert_eq!(
+            written_day(thursday, locale),
+            written,
+            "bug: the day is miswritten in {locale}"
+        );
     }
 }
