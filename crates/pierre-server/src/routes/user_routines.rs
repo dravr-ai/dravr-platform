@@ -61,10 +61,12 @@
 //!
 //! ## Refusals
 //!
-//! `400` for a field out of range or one the routine has no such setting
-//! for; `404` for a routine that is not the caller's, whoever's it is; `409`
-//! with `details.reason` `routine_limit` when a resume would pass the limit
-//! (`details.active`, `details.max`), or `use_check_in_cadence` as above.
+//! `403` with `details.reason` `external_transport` for an outside client, an
+//! API key included, on every route here; `400` for a field out of range or one
+//! the routine has no such setting for; `404` for a routine that is not the
+//! caller's, whoever's it is; `409` with `details.reason` `routine_limit` when
+//! a resume would pass the limit (`details.active`, `details.max`), or
+//! `use_check_in_cadence` as above.
 //!
 //! ## Tenants
 //!
@@ -77,6 +79,7 @@ use axum::extract::{Path, State};
 use axum::routing::{get, patch};
 use axum::{Json, Router};
 use dravr_tronc::dates::{Timestamp, Weekday, Zone};
+use pierre_auth::auth::AuthResult;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::check_in::CHECK_IN_HOUR;
 use pierre_core::models::{
@@ -94,12 +97,14 @@ use pierre_services::user_routines::{
     self, BuiltinChange, BuiltinRoutines, Change, ChangeOrigin, Listed, Owner, Removed,
     RoutineScheduler, Written,
 };
+use pierre_tool_runtime::first_party_tools::EXTERNAL_TRANSPORT_REASON;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
 use crate::routes::coach_brief::{change_brief, BriefChange};
+use crate::routes::own_screens::served_to_outside_client;
 
 /// A day of the week, as the wire spells it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -528,7 +533,7 @@ pub struct RoutineRemoval {
 pub struct UserRoutinesRoutes;
 
 impl UserRoutinesRoutes {
-    /// The routines routes. Each requires a session; a caller reads and
+    /// The routines routes, served on Dravr's own screens; a caller reads and
     /// changes only their own routines.
     pub fn routes(resources: Arc<ServerContext>) -> Router {
         Router::new()
@@ -539,6 +544,26 @@ impl UserRoutinesRoutes {
             )
             .with_state(resources)
     }
+}
+
+/// Refuse an outside client. A routine carries its owner's own words, when
+/// each check on them runs and, for a coach, the athlete it is about: Dravr's
+/// own screens show it, and an AI tool its owner connected reads the ones it
+/// may through the MCP tools.
+///
+/// # Errors
+///
+/// `PermissionDenied`, with the reason `external_transport`.
+fn refuse_outside(auth: &AuthResult) -> AppResult<()> {
+    if !served_to_outside_client(auth) {
+        return Ok(());
+    }
+    let mut error = AppError::new(
+        ErrorCode::PermissionDenied,
+        "Your routines are read and changed in Dravr's own app or channels, not over this interface.",
+    );
+    error.details = Some(Box::new(json!({ "reason": EXTERNAL_TRANSPORT_REASON })));
+    Err(error)
 }
 
 /// The caller as the routines service knows them: acting in the request's
@@ -563,6 +588,7 @@ async fn handle_list(
     auth: AuthenticatedUser,
 ) -> AppResult<Json<RoutineList>> {
     let repos = &resources.common.repos;
+    refuse_outside(&auth)?;
     let owner = owner_of(&resources, &auth).await?;
     let zone = user_routines::owner_zone(repos, owner.user_id).await?;
     let mut listed = user_routines::listed(repos, owner).await?;
@@ -596,6 +622,7 @@ async fn handle_update(
     Json(update): Json<RoutineUpdate>,
 ) -> AppResult<Json<RoutineItem>> {
     let repos = &resources.common.repos;
+    refuse_outside(&auth)?;
     let owner = owner_of(&resources, &auth).await?;
     let change = update.change().map_err(refused)?;
     let written = user_routines::change(
@@ -629,6 +656,7 @@ async fn handle_remove(
     auth: AuthenticatedUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<RoutineRemoval>> {
+    refuse_outside(&auth)?;
     let owner = owner_of(&resources, &auth).await?;
     let removed =
         user_routines::remove(&resources.common.repos, owner, id, ChangeOrigin::Dravr).await?;

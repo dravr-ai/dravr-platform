@@ -6,7 +6,12 @@
 
 use std::sync::Arc;
 
-use axum::{extract::State, http::StatusCode, response::IntoResponse, Extension, Json};
+use axum::{
+    extract::State,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    Extension, Json,
+};
 use serde_json::{json, to_value, Value};
 use tracing::info;
 
@@ -39,6 +44,21 @@ const SIGNUP_DESCRIPTION: &str = "open is the kill switch for every self-serve s
 const AUTO_APPROVAL_DESCRIPTION: &str = "When enabled, all new registrations are auto-approved. \
      When disabled, only emails from auto_approve_domains are auto-approved.";
 
+/// Refuse a caller that may not read or change these settings. Each applies to
+/// every tenant's sign-ups, so past `ManageUsers` the credential must reach the
+/// whole platform, as an admin's console session, a device login and a
+/// super-admin token do ([`ValidatedAdminToken::require_global_scope`]).
+///
+/// # Errors
+/// What the scope rule refuses.
+fn deny_outside_the_platform(admin_token: &ValidatedAdminToken) -> AppResult<Option<Response>> {
+    if let Some(denied) = deny_without_manage_users(admin_token) {
+        return Ok(Some(denied.into_response()));
+    }
+    admin_token.require_global_scope()?;
+    Ok(None)
+}
+
 /// Handle getting the effective auto-approval setting.
 ///
 /// `AUTO_APPROVE_USERS` in the environment outranks the stored row, so the
@@ -48,8 +68,8 @@ pub(crate) async fn handle_get_auto_approval(
     State(context): State<Arc<AdminApiContext>>,
     Extension(admin_token): Extension<ValidatedAdminToken>,
 ) -> AppResult<impl IntoResponse> {
-    if let Some(denied) = deny_without_manage_users(&admin_token) {
-        return Ok(denied.into_response());
+    if let Some(denied) = deny_outside_the_platform(&admin_token)? {
+        return Ok(denied);
     }
 
     info!(
@@ -86,8 +106,8 @@ pub(crate) async fn handle_set_auto_approval(
     Extension(admin_token): Extension<ValidatedAdminToken>,
     Json(request): Json<UpdateAutoApprovalRequest>,
 ) -> AppResult<impl IntoResponse> {
-    if let Some(denied) = deny_without_manage_users(&admin_token) {
-        return Ok(denied.into_response());
+    if let Some(denied) = deny_outside_the_platform(&admin_token)? {
+        return Ok(denied);
     }
 
     let before = get_auto_approval_settings(&context.database, &context.app_behavior).await?;
@@ -220,8 +240,8 @@ pub(crate) async fn handle_get_signup_settings(
     State(context): State<Arc<AdminApiContext>>,
     Extension(admin_token): Extension<ValidatedAdminToken>,
 ) -> AppResult<impl IntoResponse> {
-    if let Some(denied) = deny_without_manage_users(&admin_token) {
-        return Ok(denied.into_response());
+    if let Some(denied) = deny_outside_the_platform(&admin_token)? {
+        return Ok(denied);
     }
     let settings = signup_settings(&context).await?;
     Ok(json_response(
@@ -243,8 +263,8 @@ pub(crate) async fn handle_set_signup_settings(
     Extension(admin_token): Extension<ValidatedAdminToken>,
     Json(request): Json<UpdateSignupSettingsRequest>,
 ) -> AppResult<impl IntoResponse> {
-    if let Some(denied) = deny_without_manage_users(&admin_token) {
-        return Ok(denied.into_response());
+    if let Some(denied) = deny_outside_the_platform(&admin_token)? {
+        return Ok(denied);
     }
     let before = signup_settings(&context).await?;
     set_signup_policy(
@@ -289,8 +309,8 @@ pub(crate) async fn handle_reset_signup_count(
     State(context): State<Arc<AdminApiContext>>,
     Extension(admin_token): Extension<ValidatedAdminToken>,
 ) -> AppResult<impl IntoResponse> {
-    if let Some(denied) = deny_without_manage_users(&admin_token) {
-        return Ok(denied.into_response());
+    if let Some(denied) = deny_outside_the_platform(&admin_token)? {
+        return Ok(denied);
     }
     reset_ceiling_count(&context.database, admin_token.operator_user_id).await?;
     let settings = signup_settings(&context).await?;

@@ -25,20 +25,23 @@
 //!   cookie.
 //! - The link opened again in the same browser resumes that browser's
 //!   session; in any other browser it is refused as already opened.
+//! - A page that takes a credential or starts a connect is shown only to the
+//!   holder of the account the session names ([`admit_owner`]): whoever else a
+//!   link reached is asked to sign in to that account (carnet#2197).
 //! - Every state-changing call carries the session in its body or its
 //!   `Authorization` header, never the cookie, so a cross-site page that
 //!   rides the cookie can only render a page it cannot read.
 
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::response::{Html, IntoResponse, Response};
 use pierre_auth::security::cookies::{
     get_cookie_value, host_cookie_name, SameSitePolicy, SecureCookieConfig,
 };
 use pierre_contremaitre::hosted_strings::{
     KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_ERROR_LINK_ALREADY_OPENED,
-    KEY_HOSTED_ERROR_MALFORMED_LINK,
+    KEY_HOSTED_ERROR_LOAD_FAILED, KEY_HOSTED_ERROR_MALFORMED_LINK,
 };
-use pierre_core::errors::AppResult;
+use pierre_core::errors::{AppError, AppResult};
 use pierre_middleware::provider_link_token::{
     mint_connect_session_token, verify_connect_session_token, verify_link_token,
     ProviderLinkTokenClaims, CONNECT_PROVIDER,
@@ -50,6 +53,10 @@ use uuid::Uuid;
 
 use dravr_tronc::dates::Timestamp;
 
+use crate::connect_hosted_templates::render_connect_error_page;
+use crate::hosted_page::{locale_for_claims, PageStrings};
+use crate::owner_proof::{cookies_secure, masked_email, page_for_owner};
+use crate::short_link::preferred_locale;
 use crate::AuthRoutesContext;
 
 /// Prefix of a connect session cookie's name, which ends in the session's
@@ -100,10 +107,18 @@ pub(crate) struct RefusedLink {
     pub claims: Option<Box<ProviderLinkTokenClaims>>,
 }
 
-/// Whether the deployment serves HTTPS, so the cookie takes `Secure` and the
-/// `__Host-` prefix.
-fn cookies_secure(resources: &AuthRoutesContext) -> bool {
-    resources.config.base_url.starts_with("https://")
+/// Why a connect link stayed closed in this browser.
+pub(crate) enum ClosedLink {
+    /// Nobody opens it here, for this reason.
+    Refused(RefusedLink),
+    /// The sign-in its account's holder goes on from ([`admit_owner`]).
+    AwaitsOwner(Box<Response>),
+}
+
+impl From<RefusedLink> for ClosedLink {
+    fn from(refused: RefusedLink) -> Self {
+        Self::Refused(refused)
+    }
 }
 
 /// The name the connect session cookie of page `page_id` is set and read
@@ -197,18 +212,60 @@ pub(crate) async fn admit_claims_holder(
     admit_link_holder(resources, user_id).await
 }
 
-/// Open the connect link `token`: verify it, admit the athlete it names
-/// ([`admit_link_holder`]), exchange it for a connect session, and burn it.
+/// The path and query of `uri`, the page a browser asked this server for:
+/// never the host the request named.
+pub(crate) fn asked_for(uri: &Uri) -> String {
+    uri.path_and_query()
+        .map_or_else(|| uri.path().to_owned(), ToString::to_string)
+}
+
+/// Admit the browser asking for `path`, a hosted page that connects something
+/// to `user_id`, once it is that account's: its masked address, which the page
+/// names above anything it asks for.
+///
+/// # Errors
+/// The page to answer with instead, boxed so the `Err` side stays small: the
+/// sign-in to that account, which returns to `path`
+/// ([`crate::owner_proof`]), or a link-error page in `strings`' locale when
+/// the account cannot be read.
+pub(crate) async fn admit_owner(
+    resources: &AuthRoutesContext,
+    headers: &HeaderMap,
+    path: String,
+    strings: &PageStrings<'_>,
+    user_id: Uuid,
+) -> Result<String, Box<Response>> {
+    let failed = |e: AppError| {
+        warn!(user_id = %user_id, error = %e, "Hosted page refused: could not tell whose browser it is");
+        Box::new(
+            Html(render_connect_error_page(
+                strings,
+                KEY_HOSTED_ERROR_LOAD_FAILED,
+            ))
+            .into_response(),
+        )
+    };
+    match page_for_owner(resources, headers, user_id, path).await {
+        Ok(None) => masked_email(resources, user_id).await.map_err(failed),
+        Ok(Some(sign_in)) => Err(Box::new(sign_in)),
+        Err(e) => Err(failed(e)),
+    }
+}
+
+/// Open the connect link `token` of the page at `path`: verify it, admit the
+/// athlete it names ([`admit_link_holder`]) and this browser as theirs
+/// ([`admit_owner`]), exchange it for a connect session, and burn it.
 ///
 /// A link already burned resumes this browser's own session when the cookie
 /// names the same athlete, tenant and channel; anywhere else it is refused.
 /// A link whose athlete is refused is not spent: it opens once they may be
-/// served.
+/// served. Neither is one that reached somebody else.
 pub(crate) async fn open_connect_link(
     resources: &AuthRoutesContext,
     headers: &HeaderMap,
+    path: String,
     token: &str,
-) -> Result<OpenedLink, RefusedLink> {
+) -> Result<OpenedLink, ClosedLink> {
     let claims =
         verify_link_token(token, &resources.admin_jwt_secret, CONNECT_PROVIDER).map_err(|e| {
             warn!(error = %e, "Rejected a hosted connect link: invalid link-token");
@@ -218,22 +275,32 @@ pub(crate) async fn open_connect_link(
             }
         })?;
 
-    if let Err(message_key) = admit_claims_holder(resources, &claims).await {
-        return Err(RefusedLink {
-            message_key,
-            claims: Some(Box::new(claims)),
-        });
-    }
+    let refused = |message_key: &'static str| RefusedLink {
+        message_key,
+        claims: Some(Box::new(claims.clone())),
+    };
+    admit_claims_holder(resources, &claims)
+        .await
+        .map_err(refused)?;
+    let user_id =
+        Uuid::parse_str(&claims.sub).map_err(|_| refused(KEY_HOSTED_ERROR_MALFORMED_LINK))?;
 
     // Minted before the burn, so a link that cannot be exchanged is not
     // spent by the failed open.
     let minted = mint_connect_session_token(&claims, &resources.admin_jwt_secret).map_err(|e| {
         warn!(user_id = %claims.sub, error = %e, "Hosted connect link not exchangeable for a session");
-        RefusedLink {
-            message_key: KEY_HOSTED_ERROR_INVALID_LINK,
-            claims: Some(Box::new(claims.clone())),
-        }
+        refused(KEY_HOSTED_ERROR_INVALID_LINK)
     })?;
+
+    let strings = PageStrings::new(
+        &resources.messaging_strings,
+        locale_for_claims(resources, &claims)
+            .await
+            .unwrap_or_else(|| preferred_locale(headers).to_owned()),
+    );
+    admit_owner(resources, headers, path, &strings, user_id)
+        .await
+        .map_err(ClosedLink::AwaitsOwner)?;
 
     // SECURITY: burn the jti on the first open, so a copy of the link (a
     // forwarded message, a browser history) opens nothing (carnet#1881).
@@ -248,10 +315,7 @@ pub(crate) async fn open_connect_link(
             });
         }
         warn!(jti = %claims.jti, user_id = %claims.sub, channel = %claims.channel, error = %e, "Hosted connect link already opened elsewhere");
-        return Err(RefusedLink {
-            message_key: KEY_HOSTED_ERROR_LINK_ALREADY_OPENED,
-            claims: Some(Box::new(claims)),
-        });
+        return Err(refused(KEY_HOSTED_ERROR_LINK_ALREADY_OPENED).into());
     }
 
     let session = ConnectSession {

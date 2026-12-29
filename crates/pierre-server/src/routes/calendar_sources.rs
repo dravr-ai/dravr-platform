@@ -15,10 +15,11 @@
 //!   app's URL) must be on the redirect allowlist.
 //! - `GET /api/calendar-sources/callback/{kind}` — where the provider sends
 //!   the athlete back; the state row names them. It finishes in a browser
-//!   signed in as them, and asks first in one with no session (carnet#2197).
+//!   signed in as them, and has any other sign in as them first (carnet#2197).
 //!   Redirects to `return_to`, else the web app's `/oauth-callback` page,
 //!   with `provider=calendar_<kind>&success=…`.
-//! - `POST /api/calendar-sources/connect/confirm` — that page's answer.
+//! - `GET /api/calendar-sources/connect/resume` — where that sign-in goes on;
+//!   `POST` gives the connect up.
 //! - `PUT /api/me/calendar-sources/{id}/selection` with `{"calendars": […]}` —
 //!   the provider calendar ids that count; answers as `GET` does.
 //! - `DELETE /api/me/calendar-sources/{id}` — withdraw the grant and forget
@@ -33,10 +34,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::extract::{Form, Path, Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, put};
 use axum::{Json, Router};
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
@@ -44,7 +45,9 @@ use pierre_core::feature_flags::FeatureKey;
 use pierre_core::models::TenantId;
 use pierre_database::repositories::{CalendarSource, CalendarSourceKind, CalendarSourceStatus};
 use pierre_middleware::extractors::AuthenticatedUser;
-use pierre_routes_auth::connect_confirm::{hold_for_starter, ConnectConfirmForm, PendingConnect};
+use pierre_routes_auth::owner_proof::{
+    held_callback, hold_for_owner, lapsed_page, release_callback, resumable_callback, HeldCallback,
+};
 use pierre_runtime_context::{require_tenant, AdminConfigLookup};
 use pierre_services::athlete_clock::athlete_zone;
 use pierre_services::calendar_digest::{read_horizon_days, CalendarDigest, DigestReader};
@@ -109,21 +112,12 @@ const MAX_SELECTED_CALENDARS: usize = 25;
 /// The longest calendar id a selection may name; Google's are well under it.
 const MAX_CALENDAR_ID_LEN: usize = 256;
 
-/// Where a calendar connect's confirmation is posted.
-const CONFIRM_PATH: &str = "/api/calendar-sources/connect/confirm";
+/// Where a held calendar callback goes on, or is given up.
+const RESUME_PATH: &str = "/api/calendar-sources/connect/resume";
 
 /// The kinds a provider's callback connects; a link is pasted, not authorized.
 const CONNECTED_KINDS: [CalendarSourceKind; 2] =
     [CalendarSourceKind::Google, CalendarSourceKind::Microsoft];
-
-/// What the confirmation page calls `kind`'s provider.
-const fn calendar_label(kind: CalendarSourceKind) -> &'static str {
-    match kind {
-        CalendarSourceKind::Google => "Google Calendar",
-        CalendarSourceKind::Microsoft => "Outlook",
-        CalendarSourceKind::Link => "iCalendar",
-    }
-}
 
 /// The kind a path names, or 404.
 fn path_kind(kind: &str) -> AppResult<CalendarSourceKind> {
@@ -264,30 +258,62 @@ async fn callback(
     let Ok(kind) = path_kind(&kind) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    answer_callback(&resources, kind, &params, &headers, false).await
+    answer_callback(&resources, kind, &params, &headers).await
 }
 
-/// `POST /api/calendar-sources/connect/confirm`: the reader answered the page
-/// that a callback outside the starter's session shows ([`hold_for_starter`]).
-async fn confirm(
+/// `GET /api/calendar-sources/connect/resume`: the browser signed in to the
+/// account the callback it holds belongs to ([`pierre_routes_auth::owner_proof`]).
+/// A connect that lapsed meanwhile is not redeemed: the page says to start it
+/// again.
+async fn resume(
     State(resources): State<Arc<ServerContext>>,
     headers: HeaderMap,
-    Form(form): Form<ConnectConfirmForm>,
-) -> Response {
-    let Some(kind) = CONNECTED_KINDS
-        .into_iter()
-        .find(|kind| state_provider(*kind) == form.provider)
-    else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    answer_callback(
+) -> AppResult<Response> {
+    let held = resumable_callback(&resources.auth_routes_context(), &headers, RESUME_PATH).await?;
+    answer_held(&resources, &headers, held, HeldCallback::into_params).await
+}
+
+/// `POST /api/calendar-sources/connect/resume`: the reader gave the callback
+/// this browser holds up.
+async fn decline(
+    State(resources): State<Arc<ServerContext>>,
+    headers: HeaderMap,
+) -> AppResult<Response> {
+    let held = held_callback(&resources.auth_routes_context(), &headers, RESUME_PATH);
+    answer_held(
         &resources,
-        kind,
-        &form.into_callback_params(),
         &headers,
-        true,
+        held,
+        HeldCallback::into_declined_params,
     )
     .await
+}
+
+/// Answer `held`, the callback this browser holds, with the query `params_of`
+/// makes of it, and forget it.
+async fn answer_held(
+    resources: &Arc<ServerContext>,
+    headers: &HeaderMap,
+    held: Option<HeldCallback>,
+    params_of: fn(HeldCallback) -> HashMap<String, String>,
+) -> AppResult<Response> {
+    let auth = resources.auth_routes_context();
+    let held = held.and_then(|held| {
+        CONNECTED_KINDS
+            .into_iter()
+            .find(|kind| state_provider(*kind) == held.provider)
+            .map(|kind| (kind, held))
+    });
+    let Some((kind, held)) = held else {
+        return Ok(release_callback(
+            &auth,
+            headers,
+            RESUME_PATH,
+            lapsed_page(&auth, headers)?,
+        ));
+    };
+    let response = answer_callback(resources, kind, &params_of(held), headers).await;
+    Ok(release_callback(&auth, headers, RESUME_PATH, response))
 }
 
 /// Finish the callback `params` carry, or answer with the page that holds it.
@@ -296,7 +322,6 @@ async fn answer_callback(
     kind: CalendarSourceKind,
     params: &HashMap<String, String>,
     headers: &HeaderMap,
-    confirmed: bool,
 ) -> Response {
     let provider = state_provider(kind);
     let frontend_base = resources
@@ -324,15 +349,14 @@ async fn answer_callback(
             |base| redirect(&oauth_return_url(&base, provider, false, Some(error))),
         );
     };
-    let pending = PendingConnect {
-        provider,
-        label: calendar_label(kind),
-        state,
-        code,
-        confirm_path: CONFIRM_PATH,
-        confirmed,
+    let held = HeldCallback {
+        provider: provider.to_owned(),
+        state: state.to_owned(),
+        code: code.clone(),
+        scope: None,
+        resume_path: RESUME_PATH.to_owned(),
     };
-    match hold_for_starter(&resources.auth_routes_context(), headers, &pending).await {
+    match hold_for_owner(&resources.auth_routes_context(), headers, held).await {
         Ok(None) => {}
         Ok(Some(page)) => return page,
         Err(e) => return connect_failed(frontend_base, provider, &e),
@@ -473,16 +497,19 @@ async fn delete_source(
 pub struct CalendarSourceRoutes;
 
 impl CalendarSourceRoutes {
-    /// The athlete's routes (a session), the provider callback and
-    /// its confirmation (none).
+    /// The athlete's routes (a session), the provider callback and where a
+    /// held one resumes (the browser's proof of the account).
     pub fn routes(resources: Arc<ServerContext>) -> Router {
         Router::new()
             .route("/api/me/calendar-sources", get(list_sources))
             .route("/api/me/calendar-sources/digest", get(get_digest))
             .route("/api/me/calendar-sources/connect/{kind}", get(start))
             .route("/api/calendar-sources/callback/{kind}", get(callback))
-            // `CONFIRM_PATH`, written out for the route scan.
-            .route("/api/calendar-sources/connect/confirm", post(confirm))
+            // `RESUME_PATH`, written out for the route scan.
+            .route(
+                "/api/calendar-sources/connect/resume",
+                get(resume).post(decline),
+            )
             .route(
                 "/api/me/calendar-sources/{id}/selection",
                 put(put_selection),

@@ -21,6 +21,7 @@ use pierre_config::environment::{
 };
 use pierre_config::product_updates_email::{ProductUpdatesEmailConfig, RESEND_API_ORIGIN};
 use pierre_core::config::fitness::{FitnessConfig, WeatherApiConfig};
+use pierre_core::constant_time::UNSET_SECRET_PLACEHOLDER;
 use secrecy::{ExposeSecret, SecretString};
 
 const TIMEOUT_VARS: [&str; 6] = [
@@ -213,8 +214,8 @@ fn startup_captures_the_sciotte_service_and_admin_settings() {
 }
 
 /// Channel credentials: the environment's are captured by the startup reader
-/// and by nothing else, an empty one names no channel, and Debug never prints
-/// one. Called from the one env-writing test.
+/// and by nothing else, an empty, blank or unfilled one names no channel, and
+/// Debug never prints one. Called from the one env-writing test.
 fn assert_channel_credentials_read_at_startup() {
     const VARS: [(&str, &str); 7] = [
         ("TELEGRAM_BOT_TOKEN", "1600:telegram-bot"),
@@ -289,6 +290,16 @@ fn assert_channel_credentials_read_at_startup() {
         "bug: Debug of the channel credentials printed a secret"
     );
 
+    for unfilled in [" \n", UNSET_SECRET_PLACEHOLDER] {
+        env::set_var("TELEGRAM_WEBHOOK_SECRET", unfilled);
+        assert!(
+            ChannelCredentials::from_env()
+                .telegram_webhook_secret
+                .is_none(),
+            "bug: {unfilled:?} was read as a channel's webhook secret"
+        );
+    }
+
     for (key, _) in VARS {
         env::remove_var(key);
     }
@@ -362,6 +373,15 @@ fn assert_webhook_secrets_read_at_startup() {
         secrets.whoop_secret.is_none(),
         "a blank WHOOP secret is no secret"
     );
+    for var in ["WHOOP_WEBHOOK_SECRET", "RESEND_WEBHOOK_SECRET"] {
+        env::set_var(var, UNSET_SECRET_PLACEHOLDER);
+    }
+    let unfilled = WebhookSecrets::from_env();
+    assert!(
+        unfilled.whoop_secret.is_none() && unfilled.resend_secret.is_none(),
+        "bug: the infrastructure's placeholder was read as a webhook secret"
+    );
+    env::remove_var("RESEND_WEBHOOK_SECRET");
     env::set_var("WHOOP_WEBHOOK_SECRET", "whoop-829");
     assert_eq!(
         WebhookSecrets::from_env()

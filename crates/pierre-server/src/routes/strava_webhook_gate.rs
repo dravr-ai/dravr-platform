@@ -7,17 +7,20 @@
 //! Guards on `POST /webhooks/strava`.
 //!
 //! Strava does not sign push events, and the route is public, so a body is
-//! only a claim. Two things stand between that claim and a fetch that spends
-//! the shared Strava app's read quota with an athlete's token (carnet#557):
+//! only a claim. What an event says is gone is checked with Strava before
+//! anything is erased ([`pierre_services::strava_claims`]). Two things stand
+//! between an event and a fetch that spends the shared Strava app's read
+//! quota with an athlete's token (carnet#557):
 //!
 //! - **The subscription id.** Every genuine event carries the id Strava gave
 //!   back when `pierre-cli strava-webhook subscribe` registered the app's one
 //!   subscription. The server reads the registered ids from
 //!   `STRAVA_WEBHOOK_SUBSCRIPTION_ID` (comma-separated, one per app that
-//!   subscribed) and refuses any other. Unset, every event is refused: an
-//!   unguarded route is the bug, not a default.
-//! - **A per-owner debounce.** Subscription ids are small integers, so the
-//!   check raises the bar without closing the door. The fetch reads a
+//!   subscribed). An event for any other is acknowledged like every event,
+//!   logged and dropped. Unset, every event is refused: an unguarded route is
+//!   the bug, not a default.
+//! - **A per-owner debounce.** The id is no credential, so it does not
+//!   bound how often an owner is named. The fetch reads a
 //!   week-long window, so a second event inside [`OWNER_FETCH_WINDOW`] learns
 //!   nothing the first fetch did not; it is folded into one trailing fetch at
 //!   the window's end, which still picks up an activity uploaded in between.
@@ -40,20 +43,19 @@ pub const SUBSCRIPTION_ID_VAR: &str = "STRAVA_WEBHOOK_SUBSCRIPTION_ID";
 /// The shortest gap between two webhook-triggered fetches for one owner.
 pub const OWNER_FETCH_WINDOW: Duration = Duration::from_mins(5);
 
-/// Why an event naming `subscription_id` is refused, or `None` to accept it.
+/// What to answer an event naming `subscription_id` that is not acted on, or
+/// `None` to act on it.
 ///
 /// `registered` holds the subscription ids this deployment registered with
 /// Strava ([`SUBSCRIPTION_ID_VAR`], as the server's config read it). 503 while
 /// it holds none — unset, or the Secret Manager placeholder a fresh deployment
-/// starts with (Strava retries, and the refusal is this deployment's to fix);
-/// 403 for an id this deployment did not register.
+/// starts with (Strava retries, and the refusal is this deployment's to fix).
+/// 200 for an id this deployment did not register, the answer a registered
+/// one gets: the warning is what says the event was dropped.
 #[must_use]
-pub fn subscription_refusal(subscription_id: u64, registered: &[u64]) -> Option<StatusCode> {
+pub fn answer_without_acting(subscription_id: u64, registered: &[u64]) -> Option<StatusCode> {
     if registered.is_empty() {
-        warn!(
-            "Strava webhook refused: {SUBSCRIPTION_ID_VAR} is unset, so no event can be told \
-             from a forgery"
-        );
+        warn!("Strava webhook refused: {SUBSCRIPTION_ID_VAR} is unset, so no event can be placed");
         return Some(StatusCode::SERVICE_UNAVAILABLE);
     }
     if registered.contains(&subscription_id) {
@@ -61,9 +63,9 @@ pub fn subscription_refusal(subscription_id: u64, registered: &[u64]) -> Option<
     }
     warn!(
         subscription_id = %subscription_id,
-        "Strava webhook refused: not this deployment's subscription"
+        "Strava webhook dropped: not this deployment's subscription"
     );
-    Some(StatusCode::FORBIDDEN)
+    Some(StatusCode::OK)
 }
 
 /// When a webhook-triggered fetch for one owner may run.

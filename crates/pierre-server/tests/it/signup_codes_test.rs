@@ -1110,7 +1110,7 @@ async fn the_admin_routes_mint_once_list_by_hint_and_revoke() {
 #[tokio::test]
 async fn the_reset_restarts_the_daily_count_and_keeps_the_limit() {
     let resources = create_test_server_resources().await.unwrap();
-    let bearer = admin_bearer(&resources, vec![AdminPermission::ManageUsers]).await;
+    let bearer = platform_bearer(&resources).await;
     register(auth_routes(&resources), "before-reset@example.com", None).await;
     let existing = resources
         .common
@@ -1213,7 +1213,7 @@ async fn an_admin_revokes_a_coachs_code() {
 #[tokio::test]
 async fn a_reset_older_than_a_day_changes_nothing() {
     let resources = create_test_server_resources().await.unwrap();
-    let bearer = admin_bearer(&resources, vec![AdminPermission::ManageUsers]).await;
+    let bearer = platform_bearer(&resources).await;
     register(auth_routes(&resources), "inside-the-day@example.com", None).await;
     let day_count = resources
         .common

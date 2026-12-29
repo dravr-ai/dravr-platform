@@ -373,8 +373,24 @@ pub trait MessagingRepository: Send + Sync {
     ///
     /// Cross-tenant query justified for webhook authentication: the inbound webhook
     /// carries no Pierre auth token, so we must try each tenant's signing secret
-    /// to identify the caller.
+    /// to identify the caller. The deployment's platform-scope configs come
+    /// first, the most recently seeded ahead, and each config says so in its
+    /// `platform_scope`.
     async fn get_configs_by_channel_type(&self, channel_type: &str) -> AppResult<Vec<Value>>;
+
+    /// The configs of tenants *other* than `tenant_id` that hold an identity
+    /// on `channel_type`: the active ones, and the deployment's platform-scope
+    /// ones whether active or not.
+    ///
+    /// For an identity the database cannot compare because it is sealed at
+    /// rest, Discord's public key being the one there is. Cross-tenant as
+    /// [`Self::get_configs_by_channel_type`] is, and the caller never returns
+    /// what it reads to a user.
+    async fn list_competing_channel_configs(
+        &self,
+        tenant_id: TenantId,
+        channel_type: &str,
+    ) -> AppResult<Vec<Value>>;
 
     /// Returns `true` when an active config for `channel_type` exists under a
     /// tenant *other* than `tenant_id` that shares the same external identity —
@@ -383,9 +399,9 @@ pub trait MessagingRepository: Send + Sync {
     /// Telegram/Discord).
     ///
     /// Registering the same identity under two tenants makes both configs verify
-    /// the same inbound webhook signature, so `get_configs_by_channel_type`
-    /// returns multiple matches and tenant routing becomes order-dependent. The
-    /// registration path calls this to reject the collision up front. The check
+    /// the same inbound webhook signature, and the webhook refuses a body two
+    /// workspaces verify. The registration path calls this to reject the
+    /// collision up front. The check
     /// excludes `tenant_id` itself so a tenant can freely update its own config.
     async fn channel_identity_claimed_by_other_tenant(
         &self,
@@ -653,24 +669,6 @@ pub trait MessagingRepository: Send + Sync {
         channel_type: &str,
         channel_user_id: &str,
     ) -> AppResult<Option<Value>>;
-
-    /// Resolve the tenant that OWNS the channel link for a channel identity,
-    /// regardless of which tenant is asking.
-    ///
-    /// Cross-tenant by necessity (mirrors `get_configs_by_channel_type`): the
-    /// backfill-completion push runs under the user's OWN tenant but must load
-    /// the channel config + outbound adapter from the BOT/channel-owner tenant.
-    /// The channel link is the authoritative
-    /// `(channel_type, channel_user_id) -> owner tenant` map, so this resolves
-    /// that owner when the caller does not already hold it. Returns the earliest
-    /// link's tenant if a channel identity is (rarely) bound under more than one
-    /// bot tenant, and `None` when no link exists (a single-tenant self-host
-    /// where the session's own tenant already owns the config).
-    async fn get_channel_link_tenant(
-        &self,
-        channel_type: &str,
-        channel_user_id: &str,
-    ) -> AppResult<Option<TenantId>>;
 
     /// List every channel link that names `user_id`, under whichever tenant
     /// holds it.

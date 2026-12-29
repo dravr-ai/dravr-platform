@@ -33,13 +33,16 @@ use pierre_core::models::messaging::{
     ChannelConfig, ChannelType, DeliveryReceipt, MessageContent, OutgoingMessage,
 };
 use pierre_core::models::{AddMessageParams, AnsweringAgent, PostPurpose, TenantId};
+use pierre_database::repositories::SessionChat;
 use pierre_database::RepositoryRegistry;
+use pierre_services::messaging_broadcast::resolve_linked_targets;
 use pierre_services::messaging_window::{channel_allows_proactive, session_last_inbound};
 use serde_json::Value;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::services::adapter_resolver::AdapterResolver;
+use crate::services::channel_bot::config_tenant;
 use crate::services::messaging_ingress::addressing::reply_recipient;
 use crate::services::messaging_ingress::block_render::{channel_ceiling, fan_out, RenderedReply};
 use crate::services::messaging_ingress::outbound_persist::{
@@ -105,8 +108,9 @@ pub(crate) struct ResolvedRoute {
 impl ResolvedRoute {
     /// The route to the exact chat a messaging `session` row names, as
     /// `get_session_by_pierre_conversation_id` projects it, for the session's
-    /// own tenant `tenant_id`. `None` when the row lacks channel routing or
-    /// names a channel this build does not know.
+    /// own tenant `tenant_id` and the athlete `user_id` the notice is for.
+    /// `None` when the row lacks channel routing or names a channel this
+    /// build does not know.
     ///
     /// `channel_conversation_id` keys the group/DM split: it holds a group's
     /// native chat id and is NULL for a DM (one DM per user; `reply_recipient`
@@ -118,6 +122,7 @@ impl ResolvedRoute {
         repos: &RepositoryRegistry,
         session: &Value,
         tenant_id: TenantId,
+        user_id: Uuid,
     ) -> Option<Self> {
         // `id` is the `messaging_sessions.id` column: the session a notice
         // queued for retry after a failed send is persisted under.
@@ -134,8 +139,14 @@ impl ResolvedRoute {
             warn!(channel = %channel_str, "Proactive notice: the session names an unknown channel");
             return None;
         };
-        let channel_tenant_id =
-            channel_owner_tenant(repos, channel_str, channel_user_id, tenant_id).await;
+        let chat =
+            SessionChat::from_column(session.get("is_direct_message").and_then(Value::as_bool));
+        let channel_tenant_id = if chat == SessionChat::Room {
+            // A room's session is filed under the bot that sits in it.
+            tenant_id
+        } else {
+            channel_owner_tenant(repos, user_id, channel_type, channel_user_id, tenant_id).await
+        };
         Some(Self {
             session_id: session_id.to_owned(),
             channel_str: channel_str.to_owned(),
@@ -157,25 +168,50 @@ impl ResolvedRoute {
 }
 
 /// The tenant that owns the channel config and outbound adapter for the
-/// athlete `channel_user_id` on `channel_str`: the bot's tenant when they
-/// write to an admin-owned bot (from the channel link, the authoritative
-/// channel identity to tenant map), which differs from the session's own
-/// tenant `session_tenant`. With no link (a self-host where the user owns
-/// the bot) the session's tenant owns the config.
+/// direct chat `(channel, channel_user_id)` of the athlete `user_id`: the
+/// bot's tenant when they write to an admin-owned bot, which differs from the
+/// session's own tenant `session_tenant`.
+///
+/// Read off the athlete's own links, so a link another workspace holds for
+/// the same chat under another account decides nothing. When they linked the
+/// chat through several bots, the one that serves them
+/// (`resolve_channel_config`: their workspace's own, else the deployment's)
+/// sends, or the latest linked when none of them does. With no link (a
+/// self-host where the user owns the bot) the session's tenant owns the
+/// config.
 async fn channel_owner_tenant(
     repos: &RepositoryRegistry,
-    channel_str: &str,
+    user_id: Uuid,
+    channel: ChannelType,
     channel_user_id: &str,
     session_tenant: TenantId,
 ) -> TenantId {
-    repos
-        .messaging
-        .get_channel_link_tenant(channel_str, channel_user_id)
+    let messaging = repos.messaging.as_ref();
+    // Oldest link first, as the repository lists them.
+    let linked: Vec<TenantId> = resolve_linked_targets(messaging, user_id)
         .await
-        .inspect_err(|e| warn!(error = %e, "Proactive notice: channel-link tenant lookup failed"))
+        .into_iter()
+        .filter(|link| link.channel_type == channel && link.recipient_id == channel_user_id)
+        .map(|link| link.tenant_id)
+        .collect();
+    let latest = match linked.as_slice() {
+        [] => return session_tenant,
+        [only] => return *only,
+        [.., latest] => *latest,
+    };
+    let serving = messaging
+        .resolve_channel_config(session_tenant, &channel.to_string())
+        .await
+        .inspect_err(
+            |e| warn!(error = %e, "Proactive notice: the config serving the athlete could not be read"),
+        )
         .ok()
         .flatten()
-        .unwrap_or(session_tenant)
+        .as_ref()
+        .and_then(config_tenant);
+    serving
+        .filter(|tenant| linked.contains(tenant))
+        .unwrap_or(latest)
 }
 
 /// Where the messages of one proactive notice a channel took are recorded:

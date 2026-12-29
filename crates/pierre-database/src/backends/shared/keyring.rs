@@ -111,9 +111,10 @@ impl fmt::Display for KeyFamily {
 pub enum SealDomain {
     /// A platform column the sweep re-seals and the rotation counts.
     Stored(StoredSecretKind),
-    /// A hosted sign-in's transaction cookie (Google or Apple, told apart
-    /// by its AAD): client-held, bounded by its TTL, never stored by the
-    /// platform.
+    /// A sign-in's cookie, told apart by its AAD: the hosted login page's
+    /// Google or Apple transaction, or the sign-in that proves whose browser
+    /// a connect is in and the proof it leaves. Client-held, bounded by its
+    /// TTL, never stored by the platform.
     SignInTransaction,
     /// An archive import's export link: stored by barrage, counted through
     /// its external holder.

@@ -26,9 +26,13 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::Row;
 use uuid::Uuid;
 
-use common::{create_test_server_resources, create_test_user_with_plan, generate_test_token};
+use common::{
+    create_api_key_thread, create_test_server_resources, create_test_user_with_plan,
+    generate_test_token, issue_test_api_key,
+};
 use helpers::axum_test::AxumTestRequest;
 use helpers::impersonation::{assert_refusal_audited, impersonation_of};
+use pierre_auth::auth::OWN_SESSION_REQUIRED;
 use pierre_core::models::ParticipantRole;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::chat::{
@@ -681,4 +685,52 @@ async fn backfill_on_postgres(url: &str) {
     assert_eq!(rows[0].get::<Timestamp, _>("added_at"), planted_at);
     assert_eq!(rows[1].get::<Uuid, _>("user_id"), user_b);
     assert_eq!(rows[1].get::<String, _>("tenant_id"), "tenant-b");
+}
+
+/// Someone added keeps reading the thread after the key is revoked, so even
+/// on a thread the key opened, the owner's own session adds them.
+#[tokio::test]
+async fn an_api_key_adds_nobody_to_the_thread_it_opened() {
+    let fx = setup().await;
+    let tenant = fx
+        .res
+        .common
+        .repos
+        .tenants
+        .list_for_user(fx.owner_id)
+        .await
+        .unwrap()
+        .first()
+        .expect("test setup bug: the owner has no tenant")
+        .id;
+    let key = issue_test_api_key(&fx.res.agent.database, fx.owner_id, "script")
+        .await
+        .unwrap();
+    let thread = create_api_key_thread(&fx.res, fx.owner_id, tenant, "Script")
+        .await
+        .unwrap();
+
+    let refused = AxumTestRequest::post(&format!("/api/chat/conversations/{thread}/participants"))
+        .header("authorization", &key)
+        .json(&json!({ "user_id": fx.member_id.to_string() }))
+        .send(fx.router.clone())
+        .await;
+    let body = refused.body_text();
+    assert_eq!(
+        refused.status_code(),
+        StatusCode::FORBIDDEN,
+        "bug: an API key added a participant: {body}"
+    );
+    assert!(body.contains(OWN_SESSION_REQUIRED), "{body}");
+    assert_eq!(
+        list_participants(&fx, &thread, &key).await.len(),
+        1,
+        "bug: the refused request added someone"
+    );
+
+    assert_eq!(
+        add_participant(&fx, &thread, &fx.owner_auth, fx.member_id).await,
+        StatusCode::CREATED,
+        "bug: the owner's own session no longer adds a participant"
+    );
 }

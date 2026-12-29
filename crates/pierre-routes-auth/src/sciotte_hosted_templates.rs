@@ -24,11 +24,11 @@ use std::iter;
 use pierre_contremaitre::hosted_strings::{
     KEY_GARMIN_RELAY_CONSENT_INTRO, KEY_GARMIN_RELAY_CONSENT_TITLE,
     KEY_HOSTED_COMMON_ACCOUNT_TITLE, KEY_HOSTED_COMMON_COMPUTER_STEP_BODY,
-    KEY_HOSTED_COMMON_CONNECTING_TO, KEY_HOSTED_COMMON_CONTINUE_WITH_PROVIDER,
-    KEY_HOSTED_COMMON_CREDENTIALS_NOTE, KEY_HOSTED_COMMON_EMAIL_LABEL,
-    KEY_HOSTED_COMMON_EMAIL_OR_USERNAME_LABEL, KEY_HOSTED_COMMON_EXTENSION_STEP_BODY,
-    KEY_HOSTED_COMMON_INSTALL_EXTENSION_FOR, KEY_HOSTED_COMMON_LINKED_FROM,
-    KEY_HOSTED_COMMON_LOADING, KEY_HOSTED_COMMON_OTP_LABEL_NAMED,
+    KEY_HOSTED_COMMON_CONNECTING_TO, KEY_HOSTED_COMMON_CONNECTS_TO,
+    KEY_HOSTED_COMMON_CONTINUE_WITH_PROVIDER, KEY_HOSTED_COMMON_CREDENTIALS_NOTE,
+    KEY_HOSTED_COMMON_EMAIL_LABEL, KEY_HOSTED_COMMON_EMAIL_OR_USERNAME_LABEL,
+    KEY_HOSTED_COMMON_EXTENSION_STEP_BODY, KEY_HOSTED_COMMON_INSTALL_EXTENSION_FOR,
+    KEY_HOSTED_COMMON_LINKED_FROM, KEY_HOSTED_COMMON_LOADING, KEY_HOSTED_COMMON_OTP_LABEL_NAMED,
     KEY_HOSTED_COMMON_REMEMBER_SIGN_IN_HINT, KEY_HOSTED_COMMON_SIGN_IN_CHALLENGED,
     KEY_HOSTED_COMMON_SIGN_IN_EXPIRED, KEY_HOSTED_COMMON_SIGN_IN_NOT_REMEMBERED,
     KEY_HOSTED_COMMON_SIGN_IN_ON_PROVIDER_PAGE, KEY_HOSTED_COMMON_SIGN_IN_REJECTED,
@@ -301,6 +301,8 @@ pub(crate) fn fill_consent(
 
 /// What the hosted sign-in page embeds.
 pub(crate) struct LoginPage<'a> {
+    /// The Dravr account the sign-in connects to, by its masked address.
+    pub account: &'a str,
     /// The sign-in session the page signs in with.
     pub link_token: &'a str,
     /// The provider signed in to (strava / garmin / trainingpeaks / coros).
@@ -330,6 +332,7 @@ pub(crate) struct LoginPage<'a> {
 #[must_use]
 pub(crate) fn render_login_page(strings: &PageStrings<'_>, page: &LoginPage<'_>) -> String {
     let LoginPage {
+        account,
         link_token,
         target,
         channel,
@@ -409,6 +412,10 @@ pub(crate) fn render_login_page(strings: &PageStrings<'_>, page: &LoginPage<'_>)
         .replace(
             "{{SUBTITLE}}",
             &strings.html(KEY_HOSTED_COMMON_SUBTITLE_NAMED, &[target_label]),
+        )
+        .replace(
+            "{{CONNECTS_TO}}",
+            &strings.html(KEY_HOSTED_COMMON_CONNECTS_TO, &[account]),
         )
         .replace(
             "{{LINKED_FROM}}",
@@ -753,6 +760,7 @@ mod tests {
             "picker",
             render_connect_page(
                 &strings,
+                "a***@example.com",
                 "token",
                 "web",
                 ("tenant", "signature"),
@@ -765,6 +773,7 @@ mod tests {
                 render_login_page(
                     &strings,
                     &LoginPage {
+                        account: "a***@example.com",
                         link_token: "token",
                         target,
                         channel: "web",

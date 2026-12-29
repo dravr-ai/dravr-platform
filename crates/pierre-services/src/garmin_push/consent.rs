@@ -153,9 +153,13 @@ async fn purge_kind(
 }
 
 /// `deregistrations`: the owner's Garmin connection is withdrawn, its data
-/// purged with the attestation row the chokepoint writes.
+/// purged with the attestation row the chokepoint writes. A stored batch can
+/// run hours after it was received, so a connection made since is left.
 pub(super) async fn deregister(batch: &OwnerBatch<'_>, records: usize) -> AppResult<BatchOutcome> {
-    batch.host.deregister(batch.owner).await?;
+    batch
+        .host
+        .deregister(batch.owner, batch.received_at)
+        .await?;
     Ok(BatchOutcome {
         stored: records,
         ..BatchOutcome::default()

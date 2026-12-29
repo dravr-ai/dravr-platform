@@ -19,6 +19,7 @@ mod group_chat_connect_tests {
 
     use axum::http::StatusCode;
     use dravr_tronc::dates::Timestamp;
+    use pierre_auth::auth::OWN_SESSION_REQUIRED;
     use pierre_contremaitre::legal_strings::KEY_LEGAL_CARD_GROUP;
     use pierre_core::models::groups::{
         CoachConsents, CoachingGroup, GroupDigestMode, GroupMember, GroupRespondMode, GroupRole,
@@ -35,7 +36,7 @@ mod group_chat_connect_tests {
 
     use crate::common::{
         create_test_server_resources_with_chat_provider,
-        create_test_server_resources_with_chat_provider_on_adapters,
+        create_test_server_resources_with_chat_provider_on_adapters, issue_test_api_key,
     };
     use crate::helpers::axum_test::AxumTestRequest;
     use crate::helpers::command_e2e::{
@@ -766,6 +767,60 @@ mod group_chat_connect_tests {
         );
         let (status, _) = rest(&e2e, "DELETE", &group, &coach_token, None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "nothing left to disconnect");
+    }
+
+    /// The owner's API key reads the panel and may disconnect, but the code
+    /// that ties a chat to the group takes the owner's own session.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn a_connect_code_takes_the_owners_own_session() {
+        let e2e = start().await;
+        let coach = e2e.linked_member(true).await;
+        let group = web_group(&e2e, &coach, "Les Rouleurs").await;
+        let key = issue_test_api_key(&e2e.resources.agent.database, coach.user_id, "owner")
+            .await
+            .unwrap();
+        let session = format!("Bearer {}", token_for(&e2e, &coach).await);
+        let path = format!("/api/groups/{}/chat-connection", group.id);
+        let send = |request: AxumTestRequest, credential: &str| {
+            request
+                .header("authorization", credential)
+                .send(MessagingRoutes::routes_with_adapters(
+                    Arc::clone(&e2e.resources),
+                    Arc::<OfflineSendAdapters>::clone(&e2e.adapters),
+                ))
+        };
+        let connect = || AxumTestRequest::post(&path).json(&json!({ "channel": "telegram" }));
+
+        let refused = send(connect(), &key).await;
+        assert_eq!(
+            refused.status_code(),
+            StatusCode::FORBIDDEN,
+            "bug: an API key was handed a connect code"
+        );
+        let body = refused.text();
+        assert!(body.contains(OWN_SESSION_REQUIRED), "{body}");
+
+        let served = send(connect(), &session).await;
+        let status = served.status_code();
+        let body = served.text();
+        assert!(
+            status != StatusCode::FORBIDDEN && !body.contains(OWN_SESSION_REQUIRED),
+            "bug: the owner's own session was refused with {status}: {body}"
+        );
+
+        let read = send(AxumTestRequest::get(&path), &key).await;
+        assert_eq!(
+            read.status_code(),
+            StatusCode::OK,
+            "bug: the owner's API key no longer reads the panel"
+        );
+        let nothing = send(AxumTestRequest::delete(&path), &key).await;
+        assert_eq!(
+            nothing.status_code(),
+            StatusCode::NOT_FOUND,
+            "bug: a disconnect over an API key is refused rather than answered"
+        );
     }
 
     /// A test whose platform posts (the group chat poster) land in the same

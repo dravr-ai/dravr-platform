@@ -1,5 +1,5 @@
 // ABOUTME: The provider OAuth callback: redeems the state, exchanges the code and sends the browser back
-// ABOUTME: Also takes the answer to the confirmation a callback outside the starter's session is held for
+// ABOUTME: Holds one that lands outside its account's browser, and finishes or drops it once that browser has signed in
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use axum::{
-    extract::{Form, Path, Query, State},
+    extract::{Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -15,18 +15,20 @@ use pierre_contremaitre::consent_strings::{KEY_ERROR_TITLE, KEY_ERROR_TRY_AGAIN}
 use pierre_contremaitre::MessagingStringsRegistry;
 use pierre_core::errors::AppError;
 use pierre_mcp_transport::oauth_flow_manager::OAuthTemplateRenderer;
-use pierre_providers::backend_resolver;
 use pierre_services::oauth_flow::{OAuthService, ParsedOAuthState};
 use pierre_services::oauth_redirects;
 use tracing::{error, field::Empty, info, warn};
 
-use crate::connect_confirm::{
-    hold_for_starter, ConnectConfirmForm, PendingConnect, CONNECT_CONFIRM_PATH,
-};
 use crate::connect_failure::{report_connect_failed, SignInFailure, SignInPath};
 use crate::oauth_connect::queue_connect_follow_ups;
+use crate::owner_proof::{
+    held_callback, hold_for_owner, lapsed_page, release_callback, resumable_callback, HeldCallback,
+};
 use crate::short_link::preferred_locale;
 use crate::AuthRoutesContext;
+
+/// Where a held callback goes on, or is given up.
+const RESUME_PATH: &str = "/api/oauth/connect/resume";
 
 /// `GET /api/oauth/callback/{provider}`: the provider sent the browser back.
 pub(crate) async fn handle_oauth_callback(
@@ -35,20 +37,52 @@ pub(crate) async fn handle_oauth_callback(
     Query(params): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    answer_callback(&resources, &provider, &params, &headers, false).await
+    answer_callback(&resources, &provider, &params, &headers).await
 }
 
-/// `POST /api/oauth/connect/confirm`: the reader answered the page that a
-/// callback outside the starter's session shows
-/// ([`crate::connect_confirm::hold_for_starter`]).
-pub(crate) async fn handle_connect_confirm(
+/// `GET /api/oauth/connect/resume`: the browser signed in to the account the
+/// callback it holds belongs to ([`crate::owner_proof`]). A connect that
+/// lapsed meanwhile is not redeemed: the page says to start it again.
+pub(crate) async fn handle_connect_resume(
     State(resources): State<AuthRoutesContext>,
     headers: HeaderMap,
-    Form(form): Form<ConnectConfirmForm>,
 ) -> Result<Response, AppError> {
-    let provider = form.provider.clone();
-    let params = form.into_callback_params();
-    answer_callback(&resources, &provider, &params, &headers, true).await
+    let Some(held) = resumable_callback(&resources, &headers, RESUME_PATH).await? else {
+        let lapsed = lapsed_page(&resources, &headers)?;
+        return Ok(release_callback(&resources, &headers, RESUME_PATH, lapsed));
+    };
+    let provider = held.provider.clone();
+    let response = answer_callback(&resources, &provider, &held.into_params(), &headers)
+        .await
+        .unwrap_or_else(IntoResponse::into_response);
+    Ok(release_callback(
+        &resources,
+        &headers,
+        RESUME_PATH,
+        response,
+    ))
+}
+
+/// `POST /api/oauth/connect/resume`: the reader gave the callback this browser
+/// holds up, which ends the connect as declining at the provider does.
+pub(crate) async fn handle_connect_decline(
+    State(resources): State<AuthRoutesContext>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let Some(held) = held_callback(&resources, &headers, RESUME_PATH) else {
+        return lapsed_page(&resources, &headers);
+    };
+    let provider = held.provider.clone();
+    let declined = held.into_declined_params();
+    let response = answer_callback(&resources, &provider, &declined, &headers)
+        .await
+        .unwrap_or_else(IntoResponse::into_response);
+    Ok(release_callback(
+        &resources,
+        &headers,
+        RESUME_PATH,
+        response,
+    ))
 }
 
 /// Finish the callback `params` carry, or answer with the page that holds it.
@@ -66,7 +100,6 @@ async fn answer_callback(
     provider: &str,
     params: &HashMap<String, String>,
     headers: &HeaderMap,
-    confirmed: bool,
 ) -> Result<Response, AppError> {
     let oauth_routes = OAuthService::new(resources.data.clone(), resources.config.clone());
     let failure_text = FailureText {
@@ -87,17 +120,14 @@ async fn answer_callback(
 
     // Before the state is spent or the code exchanged: is this the browser of
     // the account that started the connect?
-    let label =
-        backend_resolver::brand_name(&resources.provider_registry, provider).unwrap_or(provider);
-    let pending = PendingConnect {
-        provider,
-        label,
-        state,
-        code,
-        confirm_path: CONNECT_CONFIRM_PATH,
-        confirmed,
+    let held = HeldCallback {
+        provider: provider.to_owned(),
+        state: state.clone(),
+        code: code.clone(),
+        scope: params.get("scope").cloned(),
+        resume_path: RESUME_PATH.to_owned(),
     };
-    match hold_for_starter(resources, headers, &pending).await {
+    match hold_for_owner(resources, headers, held).await {
         Ok(None) => {}
         Ok(Some(page)) => return Ok(page),
         Err(e) => {
@@ -114,7 +144,9 @@ async fn answer_callback(
     // A state that does not redeem never names a redirect: the failure goes to
     // the frontend or the error page, never to a URL the caller chose.
     let parsed_state = match oauth_routes.redeem_state(state, provider).await {
-        Ok(parsed_state) => parsed_state,
+        Ok(parsed_state) => {
+            parsed_state.with_granted_scope(params.get("scope").map(String::as_str))
+        }
         Err(e) => {
             return Ok(callback_failure_response(
                 frontend_url.as_deref(),

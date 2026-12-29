@@ -80,13 +80,11 @@ impl ChannelCredentials {
             whatsapp_app_secret: named("META_WHATSAPP_APP_SECRET"),
             whatsapp_access_token: named("META_WHATSAPP_ACCESS_TOKEN"),
             whatsapp_phone_number_id: env::var("META_WHATSAPP_PHONE_NUMBER_ID").ok(),
-            whatsapp_verify_token: configured_secret("META_WHATSAPP_VERIFY_TOKEN")
-                .map(SecretString::from),
+            whatsapp_verify_token: named("META_WHATSAPP_VERIFY_TOKEN"),
             messenger_app_secret: named("META_MESSENGER_APP_SECRET"),
             messenger_page_access_token: named("META_MESSENGER_PAGE_ACCESS_TOKEN"),
             messenger_page_id: env::var("META_MESSENGER_PAGE_ID").ok(),
-            messenger_verify_token: configured_secret("META_MESSENGER_VERIFY_TOKEN")
-                .map(SecretString::from),
+            messenger_verify_token: named("META_MESSENGER_VERIFY_TOKEN"),
             discord_bot_token: named("DISCORD_BOT_TOKEN"),
             discord_public_key: named("DISCORD_PUBLIC_KEY"),
             discord_application_id: env::var("DISCORD_APPLICATION_ID").ok(),
@@ -94,11 +92,9 @@ impl ChannelCredentials {
     }
 }
 
-/// The credential `var` names, or `None` when it is unset or empty: the rule
-/// the channel seed and the menu publishers have always skipped a channel on.
+/// The credential `var` names, or `None` when it is unset
+/// ([`configured_secret`]): the channel seed and the menu publishers skip a
+/// channel on it.
 fn named(var: &str) -> Option<SecretString> {
-    env::var(var)
-        .ok()
-        .filter(|value| !value.is_empty())
-        .map(SecretString::from)
+    configured_secret(var).map(SecretString::from)
 }

@@ -516,6 +516,10 @@ jobs:
           # that run after a sign-in-heavy file with 429; the window itself is
           # pinned by the server's own tests, not by this lane.
           OAUTH_AUTHORIZE_RATE_LIMIT_RPM: "100000"
+          # The specs that connect an outside app register it from that address
+          # as well; the registration window (10 a minute) is the server's own
+          # tests' to pin.
+          OAUTH_REGISTER_RATE_LIMIT_RPM: "100000"
           # The web app signs in through the hosted login page and receives its
           # code at <FRONTEND_URL>/auth/callback, which the server accepts only
           # on its configured web origin (carnet#787): the SPA Vite serves.
@@ -527,6 +531,13 @@ jobs:
           # home-sync.real.spec.ts starts a scripted stand-in for the session-read
           # service on this port and connects its athlete's Strava through it.
           DRAVR_SCIOTTE_REMOTE_URL: "http://127.0.0.1:8097"
+          # connect-link-accounts.real.spec.ts starts a stand-in for the
+          # Intervals.icu API on this port and finishes a connect against it.
+          INTERVALS_ICU_CLIENT_ID: "test_client_id_ci"
+          INTERVALS_ICU_CLIENT_SECRET: "test_client_secret_ci"
+          PIERRE_INTERVALS_ICU_TOKEN_URL: "http://127.0.0.1:8099/api/oauth/token"
+          PIERRE_INTERVALS_ICU_API_BASE_URL: "http://127.0.0.1:8099"
+          PIERRE_INTERVALS_ICU_REVOKE_URL: "http://127.0.0.1:8099/api/v1/disconnect-app"
           # The route request's own bound, shortened so the spec's hung-detail
           # case answers in seconds; the spec reads the same value below.
           PIERRE_HOME_ROUTE_ANSWER_SECS: "5"

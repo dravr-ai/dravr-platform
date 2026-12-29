@@ -33,7 +33,9 @@
 //! order: an account outside the caller's tenant answers 404 as a missing
 //! one does, before the rank rule, so a bound token never learns that an
 //! account outside its tenant is an admin; then the rank (403); then an
-//! account held in the caller's tenant and in another too (403).
+//! account held in the caller's tenant and in another too (403). Issuing and
+//! revoking an account's API key take a bound token through the same read
+//! (`handlers::api_keys`).
 
 use std::sync::Arc;
 

@@ -124,8 +124,8 @@ async fn handle_register_app<C: IdentityCtx + MiddlewareCtx>(
     auth: AuthenticatedUser,
     Json(request): Json<RegisterUserOAuthAppRequest>,
 ) -> Result<Response, AppError> {
-    // An OAuth app outlives the support session that would register it.
-    auth.refuse_impersonation(
+    // An OAuth app outlives the credential that would register it.
+    auth.require_own_session_for(
         IdentityCtx::repos(&*resources).admin_audit.as_ref(),
         "register an OAuth app",
     )

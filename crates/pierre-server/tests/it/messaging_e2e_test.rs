@@ -22,13 +22,15 @@ mod messaging_e2e_tests {
     use crate::common::create_test_server_resources;
     use crate::helpers::axum_test::AxumTestRequest;
     use crate::helpers::link_page;
+    use crate::helpers::linking_at::LinkingAt;
     use axum::http::StatusCode;
     use dravr_tronc::dates::{Elapsed, Timestamp};
     use hmac::{Hmac, Mac};
     use pierre_core::constants::legal::{PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION};
     use pierre_core::models::{Tenant, TenantId, User};
     use pierre_database::backends::{
-        CreateLinkStateParams, MessagingRepository, UpsertChannelConfigParams,
+        CreateChannelLinkParams, CreateLinkStateParams, MessagingRepository,
+        UpsertChannelConfigParams,
     };
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
@@ -153,7 +155,6 @@ mod messaging_e2e_tests {
 
         let (user_id, tenant_id) =
             create_e2e_user(&resources, "tg_e2e@example.com", "TgPass123!").await;
-        let _ = user_id;
 
         // Step 1: Configure Telegram channel
         let tg_secret = "tg_e2e_webhook_secret";
@@ -220,7 +221,10 @@ mod messaging_e2e_tests {
         );
 
         // Step 5: POST login credentials
-        let router = MessagingRoutes::routes(Arc::clone(&resources));
+        let router = MessagingRoutes::routes_with_adapters(
+            Arc::clone(&resources),
+            LinkingAt::stand_in_bots().await,
+        );
         let form_data = [
             ("code", code.as_str()),
             ("email", "tg_e2e@example.com"),
@@ -228,22 +232,33 @@ mod messaging_e2e_tests {
             ("action", "login"),
         ];
 
-        let resp = link_page::sign_in_and_confirm(router, &form_data).await;
-
-        assert_eq!(resp.status(), 200);
-        let html = resp.text();
+        let html = link_page::sign_in(router, &form_data).await;
+        link_page::assert_starts_own_link(db, &html, tenant_id, "telegram", user_id).await;
         assert!(
-            html.contains("<h1>Account Linked!</h1>"),
-            "Should show success page, got: {}",
-            html.split("</head>").last().unwrap_or(&html)
+            html.contains("https://t.me/standin_bot?start="),
+            "the page opens the bot the link came from: {html}"
         );
 
-        // Step 6: Verify channel link was created in DB
-        let link = db
-            .get_channel_link(tenant_id, "telegram", sender_id)
-            .await
-            .unwrap();
-        assert!(link.is_some(), "Channel link should exist after auth");
+        // Step 6: The chat the page's link was sent to is linked by nobody's
+        // sign-in. The athlete's own chat is, once they answer the bot's
+        // question there (`messaging_pairing_confirm_test`).
+        assert!(
+            db.get_channel_link(tenant_id, "telegram", sender_id)
+                .await
+                .unwrap()
+                .is_none(),
+            "bug: signing in links the chat its link was sent to"
+        );
+        db.create_channel_link(&CreateChannelLinkParams {
+            id: &Uuid::new_v4().to_string(),
+            tenant_id,
+            user_id: &user_id.to_string(),
+            channel_type: "telegram",
+            channel_user_id: sender_id,
+            display_name: None,
+        })
+        .await
+        .unwrap();
 
         // Step 7: Send webhook from now-linked user → webhook accepted
         // Note: Session creation may fail in test env (requires a PIERRE_LLM_CHAIN head model for
@@ -348,7 +363,7 @@ mod messaging_e2e_tests {
         let resources = create_test_server_resources().await.unwrap();
         let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
 
-        let (_user_id, tenant_id) =
+        let (user_id, tenant_id) =
             create_e2e_user(&resources, "slack_e2e@example.com", "SlackPass123!").await;
 
         // Step 1: Configure Slack channel
@@ -359,7 +374,7 @@ mod messaging_e2e_tests {
             tenant_id,
             channel_type: "slack",
             api_key: Some("xoxb-e2e-slack-token"),
-            api_secret: None,
+            api_secret: Some("slack-e2e-client-secret"),
             webhook_secret: Some(signing_secret),
             verify_token: None,
             account_id: None,
@@ -457,22 +472,15 @@ mod messaging_e2e_tests {
             ("password", "SlackPass123!"),
             ("action", "login"),
         ];
-        let resp = link_page::sign_in_and_confirm(router, &form_data).await;
-
-        assert_eq!(resp.status(), 200);
-        let html = resp.text();
+        let html = link_page::sign_in(router, &form_data).await;
+        link_page::assert_starts_own_link(db, &html, tenant_id, "slack", user_id).await;
         assert!(
-            html.contains("<h1>Account Linked!</h1>"),
-            "Slack auth should succeed, got: {}",
-            html.split("</head>").last().unwrap_or(&html)
+            db.get_channel_link(tenant_id, "slack", sender_id)
+                .await
+                .unwrap()
+                .is_none(),
+            "bug: signing in links the chat its link was sent to"
         );
-
-        // Step 6: Verify channel link exists
-        let link = db
-            .get_channel_link(tenant_id, "slack", sender_id)
-            .await
-            .unwrap();
-        assert!(link.is_some(), "Slack channel link should exist");
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -550,7 +558,10 @@ mod messaging_e2e_tests {
         let code =
             create_e2e_link_state(db, tenant_id, "whatsapp", sender_id, Some("WhatsAppUser")).await;
 
-        let router = MessagingRoutes::routes(Arc::clone(&resources));
+        let router = MessagingRoutes::routes_with_adapters(
+            Arc::clone(&resources),
+            LinkingAt::stand_in_bots().await,
+        );
         let form_data = [
             ("code", code.as_str()),
             ("email", "wa_new_user@example.com"),
@@ -562,24 +573,22 @@ mod messaging_e2e_tests {
             ("display_name", "WhatsApp E2E User"),
         ];
 
-        let resp = link_page::sign_in_and_confirm(router, &form_data).await;
-
-        assert_eq!(resp.status(), 200);
-        let html = resp.text();
-        assert!(
-            html.contains("<h1>Account Linked!</h1>"),
-            "Registration should succeed, got: {}",
-            html.split("</head>").last().unwrap_or(&html)
-        );
-
-        // Step 4: Verify channel link was created
-        let link = db
-            .get_channel_link(tenant_id, "whatsapp", sender_id)
+        let html = link_page::sign_in(router, &form_data).await;
+        let user = resources
+            .common
+            .repos
+            .users
+            .get_by_email("wa_new_user@example.com")
             .await
-            .unwrap();
+            .unwrap()
+            .expect("the registration creates the account");
+        link_page::assert_starts_own_link(db, &html, tenant_id, "whatsapp", user.id).await;
         assert!(
-            link.is_some(),
-            "WhatsApp channel link should exist after registration"
+            db.get_channel_link(tenant_id, "whatsapp", sender_id)
+                .await
+                .unwrap()
+                .is_none(),
+            "bug: signing in links the chat its link was sent to"
         );
     }
 
@@ -592,7 +601,7 @@ mod messaging_e2e_tests {
         let resources = create_test_server_resources().await.unwrap();
         let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
 
-        let (_user_id, tenant_id) =
+        let (user_id, tenant_id) =
             create_e2e_user(&resources, "fb_e2e@example.com", "FbPass123!").await;
 
         // Step 1: Configure Messenger channel
@@ -659,22 +668,15 @@ mod messaging_e2e_tests {
             ("password", "FbPass123!"),
             ("action", "login"),
         ];
-        let resp = link_page::sign_in_and_confirm(router, &form_data).await;
-
-        assert_eq!(resp.status(), 200);
-        let html = resp.text();
+        let html = link_page::sign_in(router, &form_data).await;
+        link_page::assert_starts_own_link(db, &html, tenant_id, "messenger", user_id).await;
         assert!(
-            html.contains("<h1>Account Linked!</h1>"),
-            "Messenger auth should succeed, got: {}",
-            html.split("</head>").last().unwrap_or(&html)
+            db.get_channel_link(tenant_id, "messenger", sender_id)
+                .await
+                .unwrap()
+                .is_none(),
+            "bug: signing in links the chat its link was sent to"
         );
-
-        // Step 4: Verify channel link
-        let link = db
-            .get_channel_link(tenant_id, "messenger", sender_id)
-            .await
-            .unwrap();
-        assert!(link.is_some(), "Messenger channel link should exist");
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -943,11 +945,12 @@ mod messaging_e2e_tests {
         let resources = create_test_server_resources().await.unwrap();
         let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
 
-        let (_user_id, tenant_id) =
+        let (user_id, tenant_id) =
             create_e2e_user(&resources, "reuse@example.com", "ReusePass123!").await;
+        link_page::messenger_bot(db, tenant_id).await;
 
         let code =
-            create_e2e_link_state(db, tenant_id, "telegram", "tg-reuse", Some("Reuser")).await;
+            create_e2e_link_state(db, tenant_id, "messenger", "fb-reuse", Some("Reuser")).await;
 
         // First auth succeeds
         let router = MessagingRoutes::routes(Arc::clone(&resources));
@@ -957,14 +960,8 @@ mod messaging_e2e_tests {
             ("password", "ReusePass123!"),
             ("action", "login"),
         ];
-        let resp = link_page::sign_in_and_confirm(router, &form_data).await;
-        assert_eq!(resp.status(), 200);
-        let html = resp.text();
-        assert!(
-            html.contains("<h1>Account Linked!</h1>"),
-            "First auth should succeed, got: {}",
-            html.split("</head>").last().unwrap_or(&html)
-        );
+        let html = link_page::sign_in(router, &form_data).await;
+        link_page::assert_starts_own_link(db, &html, tenant_id, "messenger", user_id).await;
 
         // Second auth with same code should fail
         let router = MessagingRoutes::routes(Arc::clone(&resources));

@@ -21,7 +21,8 @@
 //!   proposal: `validate` publishes it, `keep` keeps their plan on every
 //!   proposed date.
 //!
-//! Only a coach who may read a roster reaches any of them. The brief is the
+//! Only a coach who may read a roster reaches any of them, and an outside
+//! client, an API key included, reaches none. The brief is the
 //! built-in routine the engine gives every coach; a coach the engine has not
 //! reconciled yet gets theirs on first read.
 
@@ -34,6 +35,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use dravr_tronc::dates::{CivilDate, Timestamp};
+use pierre_auth::auth::AuthResult;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::{
     BriefSettings, Routine, RoutineKind, RoutineRun, RoutineScope, RoutineState, RoutineTrigger,
@@ -54,6 +56,7 @@ use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
 use crate::routes::coach_roster::{roster_groups, RosterReader, RosterWindow};
+use crate::routes::own_screens::served_to_outside_client;
 use crate::services::coach_digest::{
     decide, read_digest, Decided, Decision, DigestView, DigestWords,
 };
@@ -203,13 +206,31 @@ fn digest_outside() -> AppError {
     error
 }
 
+/// Refuse an outside client on the brief: its settings and its last run say
+/// which athletes the coach leaves out and how many needed them.
+///
+/// # Errors
+///
+/// `PermissionDenied`, with the reason `external_transport`.
+fn refuse_outside(auth: &AuthResult) -> AppResult<()> {
+    if !served_to_outside_client(auth) {
+        return Ok(());
+    }
+    let mut error = AppError::new(
+        ErrorCode::PermissionDenied,
+        "The morning brief is read and changed in Dravr's own app or channels, not over this interface.",
+    );
+    error.details = Some(Box::new(json!({ "reason": EXTERNAL_TRANSPORT_REASON })));
+    Err(error)
+}
+
 /// Mount-helper for the brief's routes.
 #[derive(Debug)]
 pub struct CoachBriefRoutes;
 
 impl CoachBriefRoutes {
-    /// The brief's routes. Each requires a session; only a coach who may read
-    /// a roster reaches them.
+    /// The brief's routes, served on Dravr's own screens; only a coach who may
+    /// read a roster reaches them.
     pub fn routes(resources: Arc<ServerContext>) -> Router {
         Router::new()
             .route("/api/coach/brief", get(handle_get).put(handle_put))
@@ -226,12 +247,15 @@ impl CoachBriefRoutes {
 ///
 /// # Errors
 ///
-/// 403 when the caller may not read a roster; the repository error otherwise.
+/// 403 when the caller may not read a roster or is an outside client; the
+/// repository error otherwise.
 pub async fn handle_get(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
 ) -> Result<Response, AppError> {
-    let coach = auth.into_inner().user_id;
+    let auth = auth.into_inner();
+    refuse_outside(&auth)?;
+    let coach = auth.user_id;
     roster_groups(&resources.common.repos, coach).await?;
     let routine = coach_brief(&resources, coach).await?;
     let body = respond(&resources, &routine).await?;
@@ -242,14 +266,16 @@ pub async fn handle_get(
 ///
 /// # Errors
 ///
-/// 403 when the caller may not read a roster, invalid input for an hour
-/// before 05:00 or past 23; the repository error otherwise.
+/// 403 when the caller may not read a roster or is an outside client, invalid
+/// input for an hour before 05:00 or past 23; the repository error otherwise.
 pub async fn handle_put(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
     Json(change): Json<BriefChange>,
 ) -> Result<Response, AppError> {
-    let coach = auth.into_inner().user_id;
+    let auth = auth.into_inner();
+    refuse_outside(&auth)?;
+    let coach = auth.user_id;
     roster_groups(&resources.common.repos, coach).await?;
     let routine = coach_brief(&resources, coach).await?;
     let updated = change_brief(&resources, &routine, &change, ChangeOrigin::Dravr).await?;
@@ -316,13 +342,15 @@ pub(crate) async fn change_brief(
 ///
 /// # Errors
 ///
-/// 403 when the caller may not read a roster.
+/// 403 when the caller may not read a roster or is an outside client.
 pub async fn handle_opened(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
     Json(body): Json<OpenedRequest>,
 ) -> Result<Response, AppError> {
-    let coach = auth.into_inner().user_id;
+    let auth = auth.into_inner();
+    refuse_outside(&auth)?;
+    let coach = auth.user_id;
     roster_groups(&resources.common.repos, coach).await?;
     record_acted(&resources, coach, body.athlete_user_id, ActedOn::Opened).await;
     Ok(StatusCode::NO_CONTENT.into_response())

@@ -8,7 +8,7 @@
 //!
 //! The boundary this file used to pin sat between a plain admin and the
 //! tier above it. That tier is gone: the boundary is now between a user and an
-//! admin, and it is held by `require_admin`, which `cookie_admin_middleware`
+//! admin, and it is held by `require_admin_session`, which `cookie_admin_middleware`
 //! calls before it builds this credential (`console_user_management_test`
 //! drives it through the router, where a database exists).
 

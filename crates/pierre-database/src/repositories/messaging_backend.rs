@@ -187,6 +187,24 @@ macro_rules! impl_messaging_repository {
                     .collect()
             }
 
+            async fn list_competing_channel_configs(
+                &self,
+                tenant_id: TenantId,
+                channel_type: &str,
+            ) -> AppResult<Vec<Value>> {
+                let rows = sqlx::query(COMPETING_CHANNEL_CONFIGS_SQL)
+                    .bind(channel_type)
+                    .bind(tenant_id.to_string())
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to list competing configs: {e}"))
+                    })?;
+                rows.iter()
+                    .map(|row| channel_config_json(self, row))
+                    .collect()
+            }
+
             async fn channel_identity_claimed_by_other_tenant(
                 &self,
                 tenant_id: TenantId,
@@ -727,24 +745,6 @@ macro_rules! impl_messaging_repository {
                     .await
                     .map_err(|e| AppError::database(format!("Failed to get channel link: {e}")))?;
                 row.as_ref().map(channel_link_json).transpose()
-            }
-
-            async fn get_channel_link_tenant(
-                &self,
-                channel_type: &str,
-                channel_user_id: &str,
-            ) -> AppResult<Option<TenantId>> {
-                let row = sqlx::query(CHANNEL_LINK_TENANT_SQL)
-                    .bind(channel_type)
-                    .bind(channel_user_id)
-                    .fetch_optional(self.pool())
-                    .await
-                    .map_err(|e| {
-                        AppError::database(format!("Failed to resolve channel link tenant: {e}"))
-                    })?;
-                row.as_ref()
-                    .map(|r| $ids::read(r, "tenant_id").map(TenantId::from_uuid))
-                    .transpose()
             }
 
             async fn list_channel_links_for_user(&self, user_id: &str) -> AppResult<Vec<Value>> {

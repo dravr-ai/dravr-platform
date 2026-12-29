@@ -20,6 +20,7 @@
 use crate::common;
 use crate::helpers;
 
+use crate::helpers::starter_browser::owners_routes;
 use common::{create_test_server_resources, create_test_user_with_email};
 use helpers::axum_test::AxumTestRequest;
 use helpers::hosted_signin::{
@@ -29,7 +30,6 @@ use pierre_middleware::provider_link_token::{
     mint_connect_link_token, mint_link_token, verify_connect_session_token,
     MintProviderLinkTokenArgs,
 };
-use pierre_routes_auth::AuthRoutes;
 use serde_json::{json, Value};
 
 const REFUSAL: &str = "This login link is for another provider; ask for a fresh link for this one";
@@ -61,7 +61,7 @@ async fn no_route_mints_connects_or_disconnects_with_a_link_token() {
     )
     .unwrap();
     let bearer = format!("Bearer {token}");
-    let routes = || AuthRoutes::routes(resources.auth_routes_context());
+    let routes = || owners_routes(resources.auth_routes_context());
 
     let connect = AxumTestRequest::post("/api/providers/sciotte/connect")
         .header("authorization", &bearer)
@@ -130,7 +130,7 @@ async fn a_provider_link_token_signs_in_only_to_its_own_platform() {
             "target": "trainingpeaks",
             "tos_consent": true,
         }))
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     assert_eq!(response.status(), 403);
     let body: Value = response.json();
@@ -156,7 +156,7 @@ async fn a_provider_link_token_signs_in_only_to_its_own_platform() {
             "password": "secret",
             "target": "garmin",
         }))
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     assert_ne!(
         response.status(),
@@ -202,7 +202,7 @@ async fn a_copied_link_token_signs_in_to_nothing() {
         &resources.auth.admin_jwt_secret,
     )
     .unwrap();
-    let routes = || AuthRoutes::routes(resources.auth_routes_context());
+    let routes = || owners_routes(resources.auth_routes_context());
     // A target the link does not name: a bearer the route accepts reaches
     // the platform check and is refused there, one it does not stops at auth.
     let login = |bearer: String| {
@@ -315,7 +315,7 @@ async fn a_connect_token_opens_no_hosted_sign_in_page() {
         "/providers/signin?token={}",
         urlencoding::encode(&connect)
     ))
-    .send(AuthRoutes::routes(resources.auth_routes_context()))
+    .send(owners_routes(resources.auth_routes_context()))
     .await
     .text();
     assert!(
@@ -353,7 +353,7 @@ async fn a_copied_connect_link_signs_in_to_nothing() {
         &resources.auth.admin_jwt_secret,
     )
     .unwrap();
-    let routes = || AuthRoutes::routes(resources.auth_routes_context());
+    let routes = || owners_routes(resources.auth_routes_context());
     let login = |bearer: &str| {
         AxumTestRequest::post("/api/providers/sciotte/login")
             .header("authorization", &format!("Bearer {bearer}"))
@@ -520,7 +520,7 @@ async fn a_planted_connect_session_never_takes_over_the_athletes_picker() {
             .id;
         athletes.push((user_id, tenant_id));
     }
-    let routes = || AuthRoutes::routes(resources.auth_routes_context());
+    let routes = || owners_routes(resources.auth_routes_context());
     // Open a fresh link for `who` in the browser: the page it lands on and
     // the cookie it stores.
     let open = |who: usize| {

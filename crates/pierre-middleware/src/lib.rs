@@ -49,8 +49,12 @@ pub mod tenant_path;
 pub use admin_guard::cookie_admin_middleware;
 /// Build the role-derived `ValidatedAdminToken` for a cookie-authenticated admin
 pub use admin_guard::cookie_admin_token;
+/// Refuse the admin console to an outside client acting for an admin
+pub use admin_guard::refuse_outside_admin;
 /// Require admin privileges for a user
 pub use admin_guard::require_admin;
+/// Require an admin signed in to Dravr
+pub use admin_guard::require_admin_session;
 
 // Authentication middleware
 

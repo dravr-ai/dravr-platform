@@ -120,9 +120,7 @@ fn log_push_off(why: &str) {
 mod tests {
     use super::*;
     use crate::apple_oidc::tests::generated_p8;
-
-    /// What Terraform seeds both secrets with until the key is added.
-    const PLACEHOLDER: &str = "PLACEHOLDER_FILL_MANUALLY";
+    use pierre_core::constant_time::UNSET_SECRET_PLACEHOLDER as PLACEHOLDER;
 
     fn from_values(key_id: Option<&str>, private_key: Option<&str>) -> ApnsKeySetup {
         ApnsKeySetup::from_values(

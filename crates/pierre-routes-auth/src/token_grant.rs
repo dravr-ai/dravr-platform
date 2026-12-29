@@ -6,7 +6,7 @@
 
 use axum::{
     extract::{rejection::FormRejection, Form, State},
-    http::{HeaderMap, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -35,6 +35,12 @@ use pierre_auth::dto::auth::{
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_services::auth::AuthService;
 
+/// The header a browser says where a request comes from in.
+const SEC_FETCH_SITE: &str = "sec-fetch-site";
+
+/// Its value for a page of another site.
+const CROSS_SITE: &str = "cross-site";
+
 /// Handle the first-party `OAuth2` token request.
 ///
 /// Two grants, both for Dravr's own web and mobile apps. RFC 6749 §4.1.3,
@@ -55,6 +61,9 @@ use pierre_services::auth::AuthService;
 /// the code. Evidence that is present must verify; see
 /// [`check_device_evidence`].
 ///
+/// The answer signs a browser in, so a request another site's page made is
+/// refused before its grant is read ([`sent_by_another_site`]).
+///
 /// The password grant (RFC 6749 §4.3) is not served: RFC 9700 §2.4 forbids
 /// it, and it let anything holding a password become Dravr's own app.
 ///
@@ -66,7 +75,7 @@ use pierre_services::auth::AuthService;
 ///
 /// Response format: RFC 6749 Section 5.1 compliant JSON
 #[tracing::instrument(
-    skip(resources, request),
+    skip(resources, headers, request),
     fields(
         route = "oauth2_token",
         grant_type = Empty,
@@ -79,8 +88,23 @@ use pierre_services::auth::AuthService;
 )]
 pub(crate) async fn handle_oauth2_token(
     State(resources): State<AuthRoutesContext>,
+    headers: HeaderMap,
     request: Result<Form<OAuth2TokenRequest>, FormRejection>,
 ) -> Result<Response, AppError> {
+    if sent_by_another_site(
+        &headers,
+        &resources
+            .config
+            .oauth2_server
+            .first_party_redirects
+            .web_origins,
+    ) {
+        warn!("OAuth2 token request refused: another site's page sent it");
+        return Ok(oauth2_error(
+            "invalid_request",
+            "This endpoint does not answer a request another site's page makes.",
+        ));
+    }
     // RFC 6749 §5.2: a malformed or missing-parameter token request must be
     // answered with an `invalid_request` JSON error, not the framework's bare
     // 422 text body (which also leaks internal field names like `username`).
@@ -226,6 +250,27 @@ pub(crate) async fn handle_oauth2_token(
         }
         Err(e) => Ok(grant_error_response(e)),
     }
+}
+
+/// Whether another site's page made this request: one that is not the web app
+/// or this server on one of `own_origins`.
+///
+/// The endpoint takes a form and answers with the session cookie, so without
+/// this a page elsewhere could sign a browser in to an account its holder never
+/// chose. `Sec-Fetch-Site` is the browser's own word, which no page can set. A
+/// browser too old to send it still names the page in `Origin`, as `null` when
+/// it will not say which; an app or a tool sends neither.
+fn sent_by_another_site(headers: &HeaderMap, own_origins: &[String]) -> bool {
+    let origin = headers.get(header::ORIGIN);
+    let from_elsewhere = headers
+        .get(SEC_FETCH_SITE)
+        .map_or_else(|| origin.is_some(), |site| site == CROSS_SITE);
+    let is_own = origin.is_some_and(|origin| {
+        own_origins
+            .iter()
+            .any(|own| origin == own.trim_end_matches('/'))
+    });
+    from_elsewhere && !is_own
 }
 
 /// Whether a sign-in asked for a refresh token.
@@ -405,4 +450,65 @@ fn record_signed_in_user(response: &LoginResponse) {
     // tenant_id is optional on UserInfo; only record when present so the
     // span shows an empty field rather than a literal "None".
     record_identity(&response.user.user_id, response.user.tenant_id.as_deref());
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::HeaderValue;
+
+    use super::*;
+
+    /// Whether a request saying `site` and `origin` counts as another site's.
+    fn refused(site: Option<&'static str>, origin: Option<&'static str>) -> bool {
+        let mut headers = HeaderMap::new();
+        if let Some(site) = site {
+            headers.insert(SEC_FETCH_SITE, HeaderValue::from_static(site));
+        }
+        if let Some(origin) = origin {
+            headers.insert(header::ORIGIN, HeaderValue::from_static(origin));
+        }
+        sent_by_another_site(
+            &headers,
+            &[
+                "https://app.dravr.test".to_owned(),
+                "https://api.dravr.test/".to_owned(),
+            ],
+        )
+    }
+
+    #[test]
+    fn a_browser_that_names_no_site_is_judged_by_its_origin() {
+        for foreign in [
+            "https://elsewhere.example",
+            "https://app.dravr.test.elsewhere.example",
+            "http://app.dravr.test",
+            "null",
+        ] {
+            assert!(refused(None, Some(foreign)), "bug: {foreign} is admitted");
+        }
+        for own in ["https://app.dravr.test", "https://api.dravr.test"] {
+            assert!(!refused(None, Some(own)), "bug: {own} is refused");
+        }
+    }
+
+    #[test]
+    fn an_app_or_a_tool_names_neither_and_is_admitted() {
+        assert!(!refused(None, None), "bug: a native client is locked out");
+    }
+
+    #[test]
+    fn a_browser_that_names_a_site_is_taken_at_its_word() {
+        for unnamed in [None, Some("null")] {
+            assert!(
+                refused(Some("cross-site"), unnamed),
+                "bug: another site's page is admitted with the origin {unnamed:?}"
+            );
+        }
+        for site in ["cross-site", "same-origin"] {
+            assert!(
+                !refused(Some(site), Some("https://app.dravr.test")),
+                "bug: the web app is refused when the browser says {site}"
+            );
+        }
+    }
 }

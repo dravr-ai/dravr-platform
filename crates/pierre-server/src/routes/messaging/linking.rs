@@ -4,18 +4,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-use axum::extract::{Form, Path, Query, State};
+use axum::extract::{Form, Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::{Extension, Json};
-use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_auth::http::oauth_client;
 use pierre_core::errors::messaging::MessagingError;
-use pierre_core::models::messaging::{ChannelType, LinkingMethod, LINK_CODE_TTL_MINUTES};
+use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{TenantId, UserStatus};
-use pierre_database::backends::{
-    CreateChannelLinkParams, CreateLinkStateParams, MessagingRepository, TenantRepository,
-};
+use pierre_database::backends::{MessagingRepository, TenantRepository};
 use pierre_services::channel_adapters::ChannelAdapterFactory;
 use rand::Rng;
 use secrecy::SecretString;
@@ -32,20 +29,18 @@ pub(crate) mod chat_return;
 mod destination;
 mod link_account;
 mod oauth_link;
+mod own_chat;
 
 use super::templates;
 use crate::mcp::resources::ServerContext;
 use crate::services::ops_slack::SLACK_API_ORIGIN;
-use destination::build_linking_url;
 pub(crate) use destination::can_complete_a_link;
 pub(crate) use destination::telegram_add_to_group_url;
 use link_account::{accept_owed_terms, resolve_user_from_form};
-use oauth_link::{complete_oauth_link, pending_oauth_link, require_starter, signed_in_account};
+pub(crate) use oauth_link::{link_callback, link_decline, link_resume};
+use own_chat::{link_own_chat, start_link, Bot};
 use pierre_auth::auth::AuthResult;
 use pierre_core::errors::AppError;
-use pierre_middleware::provider_link_token::{
-    mint_chat_link_confirm_token, verify_chat_link_confirm_token,
-};
 use pierre_middleware::{extract_auth_from_headers, extract_auth_owing_terms, PeerAddress};
 use pierre_runtime_context::{resolve_tenant, tenant::require, TenantMode};
 
@@ -176,7 +171,8 @@ pub(crate) fn qr_svg_for(url: &str) -> Option<String> {
 /// POST /api/messaging/link/init/:channel
 ///
 /// Initiates channel linking by generating a verification code and returning
-/// a platform-specific linking URL. Requires JWT authentication.
+/// a platform-specific linking URL. Requires the account's own signed-in
+/// session.
 ///
 /// The bot is the one that serves the caller's tenant, per
 /// `MessagingRepository::resolve_channel_config` — the tenant's own when it
@@ -192,22 +188,16 @@ pub(crate) async fn init_channel_link(
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, AppError> {
     let auth = extract_auth_from_headers(&headers, &resources).await?;
-    // A linked chat keeps acting as the athlete after the support session ends.
-    auth.refuse_impersonation(
+    // A linked chat keeps acting as the athlete, on one of Dravr's own
+    // surfaces, after the credential that started it ends.
+    auth.require_own_session_for(
         resources.common.repos.admin_audit.as_ref(),
         "link a messaging channel",
     )
     .await?;
     let caller_tenant_id = resolve_tenant_id(&auth, &resources).await?;
-    let user_id = auth.user_id.to_string();
-
     let channel_type = ChannelType::from_str(&channel)
         .map_err(|_| AppError::invalid_input(format!("Unknown messaging channel: {channel}")))?;
-
-    let method = channel_type.linking_method();
-    let code = generate_link_code();
-    let expires_at = Timestamp::now() + Elapsed::minutes(LINK_CODE_TTL_MINUTES);
-    let id = Uuid::new_v4().to_string();
 
     let db: &dyn MessagingRepository = resources.common.repos.messaging.as_ref();
 
@@ -230,114 +220,18 @@ pub(crate) async fn init_channel_link(
         .and_then(|raw| TenantId::parse_str(raw).ok())
         .ok_or_else(|| AppError::internal("Channel config carries no valid tenant_id"))?;
 
-    // Build the URL before storing the code, so a config that cannot produce
-    // one leaves no redeemable state behind.
-    let linking_url = build_linking_url(
-        channel_type,
-        &code,
-        &config,
-        &resources.common.config.base_url,
-        resources
-            .common
-            .config
-            .external_services
-            .meta_graph_api_base
-            .as_deref(),
-        adapters.as_ref(),
-    )
-    .await?;
-
-    let params = CreateLinkStateParams {
-        id: &id,
-        tenant_id: bot_tenant_id,
-        user_id: Some(&user_id),
-        channel_type: &channel,
-        code: &code,
-        method: &method.to_string(),
-        channel_user_id: None,
-        sender_name: None,
-        expires_at: &expires_at.to_rfc3339(),
-    };
-    db.create_link_state(&params).await?;
-    let expires_at_str = expires_at.to_rfc3339();
-
-    info!(
-        channel = %channel,
-        method = %method,
-        user_id = %user_id,
-        "Initiated channel linking"
-    );
-
-    // QR only for deep-link channels — OAuth flows redirect in the same browser.
-    let qr_svg = match method {
-        LinkingMethod::DeepLink => qr_svg_for(&linking_url),
-        LinkingMethod::OAuth => None,
-    };
-
-    let response = LinkInitResponse {
-        channel: channel_type.to_string(),
-        method: method.to_string(),
-        code: match method {
-            LinkingMethod::DeepLink => Some(code),
-            LinkingMethod::OAuth => None,
-        },
-        linking_url,
-        expires_at: expires_at_str,
-        qr_svg,
-    };
-
-    Ok((StatusCode::OK, Json(json!(response))))
-}
-
-/// GET /api/messaging/link/callback/:channel
-///
-/// The provider's redirect after an OAuth link's authorize step.
-///
-/// The identity comes only from the provider's code exchange. The link code
-/// proves which Dravr account is linking, never which channel identity: an
-/// id taken from the query string would let any holder of their own code bind
-/// someone else's Slack or Discord id to their account, and every later DM
-/// from that id would then run as theirs (carnet#1577).
-///
-/// The link completes only for the account that started it (carnet#1580): in
-/// a browser signed in as that account. See [`oauth_link`].
-///
-/// The link state is checked before the provider is called, so a stale,
-/// unknown, cross-channel or foreign code costs no exchange.
-pub(crate) async fn link_callback(
-    State(resources): State<Arc<ServerContext>>,
-    Extension(adapters): Extension<Arc<dyn ChannelAdapterFactory>>,
-    Path(channel): Path<String>,
-    Query(query): Query<LinkCallbackQuery>,
-    headers: HeaderMap,
-) -> Result<Response, AppError> {
-    // Validate channel type early (reject unknown channels before DB operations)
-    ChannelType::from_str(&channel)
-        .map_err(|_| AppError::invalid_input(format!("Unknown messaging channel: {channel}")))?;
-
-    let state_code = query
-        .state
-        .as_deref()
-        .ok_or_else(|| AppError::invalid_input("Missing state parameter with linking code"))?;
-
-    let db: &dyn MessagingRepository = resources.common.repos.messaging.as_ref();
-    let pending = pending_oauth_link(db, state_code, &channel).await?;
-
-    let oauth_code = query.code.as_deref().ok_or_else(|| {
-        AppError::invalid_input("Callback carried no OAuth code, so there is no identity to link.")
-    })?;
-    require_starter(signed_in_account(&resources, &headers).await?, &pending)?;
-
-    let linked = complete_oauth_link(
+    let response = start_link(
         &resources,
         adapters.as_ref(),
-        &channel,
-        state_code,
-        oauth_code,
-        &pending,
+        &Bot {
+            channel_type,
+            tenant_id: bot_tenant_id,
+            config: &config,
+        },
+        auth.user_id,
     )
     .await?;
-    Ok((StatusCode::OK, Json(linked)).into_response())
+    Ok((StatusCode::OK, Json(json!(response))))
 }
 
 /// GET /api/messaging/links
@@ -521,11 +415,12 @@ pub(crate) async fn channel_link_page(
 /// POST /messaging/link/auth
 ///
 /// Handles login or registration from the channel link page.
-/// On success, renders the page that names the chat account and asks before
-/// linking it ([`channel_link_confirm`]); nothing is linked yet.
+/// On success, renders the page that opens the athlete's own chat app, where
+/// the link is made once they answer yes ([`own_chat`]); nothing is linked yet.
 /// On failure, re-renders the login page with an error message.
 pub(crate) async fn channel_link_auth(
     State(resources): State<Arc<ServerContext>>,
+    Extension(adapters): Extension<Arc<dyn ChannelAdapterFactory>>,
     peer: PeerAddress,
     headers: HeaderMap,
     Form(form): Form<ChannelLinkAuthForm>,
@@ -542,10 +437,6 @@ pub(crate) async fn channel_link_auth(
         .unwrap_or("messaging")
         .to_owned();
     let sender_name = link_state["sender_name"].as_str();
-    let channel_user_id = link_state["channel_user_id"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
     let tenant_id_str = link_state["tenant_id"]
         .as_str()
         .unwrap_or_default()
@@ -572,169 +463,98 @@ pub(crate) async fn channel_link_auth(
         }
     };
 
-    // For login (existing user), verify the bot that issued this code serves
-    // them (see `bot_serves_user`), then take the Terms they owe. For
-    // register (new user), skip — they were just created with the box
-    // recorded, and have no tenants yet.
+    // A new account was just created with the box recorded, and has no
+    // tenants yet; one that signs in is checked first.
     if form.action != "register" {
-        let serves = match bot_serves_user(&resources, user_id, tenant_id, &channel).await {
-            Ok(serves) => serves,
-            Err(e) => {
-                error!(error = %e, "Failed to check the bot's reach during link auth");
+        let bot = (tenant_id, channel.as_str());
+        match admit_account(&resources, &form, (user_id, user_status), bot).await {
+            Ok(()) => {}
+            Err(SignInRefusal::Fault) => {
                 return templates::render_link_error_page(LINK_FAULT).into_response();
             }
-        };
-
-        if !serves {
-            warn!(
-                user_id = %user_id,
-                tenant_id = %tenant_id,
-                "Channel's bot does not serve this user"
-            );
-            return templates::render_link_login_page(
-                &resources.mcp.messaging_strings_registry,
-                &channel,
-                sender_name,
-                &form.code,
-                Some("Cannot link to this channel. Your account does not belong to this organization."),
-            )
-            .into_response();
-        }
-
-        // An active account that owes the Terms ticks the box here, and it
-        // is recorded before the link is made (carnet#1081).
-        if let Err(msg) = accept_owed_terms(&resources, &form, user_id, user_status).await {
-            return templates::render_link_login_page(
-                &resources.mcp.messaging_strings_registry,
-                &channel,
-                sender_name,
-                &form.code,
-                Some(&msg),
-            )
-            .into_response();
+            Err(SignInRefusal::TryAgain(msg)) => {
+                return templates::render_link_login_page(
+                    &resources.mcp.messaging_strings_registry,
+                    &channel,
+                    sender_name,
+                    &form.code,
+                    Some(&msg),
+                )
+                .into_response();
+            }
         }
     }
 
-    // Signing in links nothing: whoever sent this link chose the chat account
-    // it names, so the athlete is shown that account and asked first.
-    confirm_page(
+    // Signing in links nothing, and never the chat this link came from:
+    // whoever sent the link chose that one. The athlete goes on to their own.
+    match link_own_chat(
         &resources,
-        user_id,
-        &form,
+        adapters.as_ref(),
+        &form.code,
         &channel,
-        &channel_user_id,
-        sender_name,
+        tenant_id,
+        user_id,
     )
-}
-
-/// The page asking a signed-in athlete whether the chat account is theirs.
-fn confirm_page(
-    resources: &ServerContext,
-    user_id: Uuid,
-    form: &ChannelLinkAuthForm,
-    channel: &str,
-    channel_user_id: &str,
-    sender_name: Option<&str>,
-) -> Response {
-    match mint_chat_link_confirm_token(user_id, &form.code, &resources.auth.admin_jwt_secret) {
-        Ok(token) => uncached(templates::render_link_confirm_page(
-            channel,
-            sender_name,
-            channel_user_id,
+    .await
+    {
+        Ok(link) => uncached(templates::render_link_chat_page(
+            &resources.mcp.messaging_strings_registry,
+            &link.channel,
             &form.email,
-            &token,
+            &link.linking_url,
+            link.qr_svg.as_deref(),
         )),
         Err(e) => {
-            error!(error = %e, "Failed to mint the link page's confirmation");
+            error!(error = %e, channel = %channel, "Link page could not start the athlete's own link");
             templates::render_link_error_page(LINK_FAULT).into_response()
         }
     }
 }
 
-/// `page`, kept out of every cache: it carries a live token.
+/// Why an account that signed in on the link page goes no further.
+enum SignInRefusal {
+    /// Something failed here.
+    Fault,
+    /// The page is shown again, saying this.
+    TryAgain(String),
+}
+
+/// Let the account that signed in go on to its own chat: the bot that issued
+/// the code, its tenant and channel, must serve it ([`bot_serves_user`]).
+///
+/// An active account that owes the Terms ticks the box here, and it is
+/// recorded before the link is made (carnet#1081).
+async fn admit_account(
+    resources: &Arc<ServerContext>,
+    form: &ChannelLinkAuthForm,
+    (user_id, user_status): (Uuid, UserStatus),
+    (tenant_id, channel): (TenantId, &str),
+) -> Result<(), SignInRefusal> {
+    let serves = bot_serves_user(resources, user_id, tenant_id, channel)
+        .await
+        .map_err(|e| {
+            error!(error = %e, "Failed to check the bot's reach during link auth");
+            SignInRefusal::Fault
+        })?;
+    if !serves {
+        warn!(
+            user_id = %user_id,
+            tenant_id = %tenant_id,
+            "Channel's bot does not serve this user"
+        );
+        return Err(SignInRefusal::TryAgain(
+            "Cannot link to this channel. Your account does not belong to this organization."
+                .to_owned(),
+        ));
+    }
+    accept_owed_terms(resources, form, user_id, user_status)
+        .await
+        .map_err(SignInRefusal::TryAgain)
+}
+
+/// `page`, kept out of every cache: it carries a live link.
 fn uncached(page: Html<String>) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], page).into_response()
-}
-
-/// The confirmation the link page posts once the athlete has signed in
-#[derive(Deserialize)]
-pub(crate) struct ChannelLinkConfirmForm {
-    /// Who signed in, and for which link code, signed by [`channel_link_auth`]
-    token: String,
-}
-
-impl fmt::Debug for ChannelLinkConfirmForm {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ChannelLinkConfirmForm")
-            .field("token", &"[REDACTED]")
-            .finish()
-    }
-}
-
-/// POST /messaging/link/confirm
-///
-/// Links the chat account a link code names to the Dravr account that signed
-/// in for it, once the athlete has confirmed both. The account comes from the
-/// signed token alone, and the code is spent by the link.
-pub(crate) async fn channel_link_confirm(
-    State(resources): State<Arc<ServerContext>>,
-    Form(form): Form<ChannelLinkConfirmForm>,
-) -> Response {
-    match confirm_link(&resources, &form.token).await {
-        Ok((channel, status)) => {
-            templates::render_link_success_page(&channel, status).into_response()
-        }
-        Err(refusal) => templates::render_link_error_page(refusal).into_response(),
-    }
-}
-
-/// Make the link a confirmation token names, returning its channel and the
-/// account's status. A link that is not made returns the error page's text.
-async fn confirm_link(
-    resources: &ServerContext,
-    token: &str,
-) -> Result<(String, UserStatus), &'static str> {
-    let (user_id, code) = verify_chat_link_confirm_token(token, &resources.auth.admin_jwt_secret)
-        .map_err(|e| {
-        warn!(error = %e, "Refused a chat link confirmation");
-        LINK_EXPIRED
-    })?;
-    let db: &dyn MessagingRepository = resources.common.repos.messaging.as_ref();
-    let link_state = db
-        .get_link_state(&code)
-        .await
-        .map_err(|e| {
-            error!(error = %e, "Failed to read the link state of a confirmation");
-            LINK_FAULT
-        })?
-        .ok_or(LINK_EXPIRED)?;
-    let field = |name: &str| link_state[name].as_str().ok_or(LINK_FAULT);
-    let channel = field("channel_type")?;
-    let channel_user_id = field("channel_user_id")?;
-    let tenant_id = TenantId::parse_str(field("tenant_id")?).map_err(|_| LINK_FAULT)?;
-    let status = resources
-        .common
-        .repos
-        .users
-        .get_global(user_id)
-        .await
-        .map_err(|e| {
-            error!(error = %e, "Failed to read the account of a link confirmation");
-            LINK_FAULT
-        })?
-        .ok_or(LINK_EXPIRED)?
-        .user_status;
-    complete_link_and_respond(
-        db,
-        &code,
-        user_id,
-        tenant_id,
-        channel,
-        channel_user_id,
-        link_state["sender_name"].as_str(),
-    )
-    .await?;
-    Ok((channel.to_owned(), status))
 }
 
 /// Whether the bot that issued a link code — the config `channel` holds under
@@ -776,51 +596,6 @@ async fn bot_serves_user(
         }
     }
     Ok(false)
-}
-
-/// Complete the link state and create the permanent channel link, or return
-/// the words the error page says why it could not be made in
-async fn complete_link_and_respond(
-    db: &dyn MessagingRepository,
-    code: &str,
-    user_id: Uuid,
-    tenant_id: TenantId,
-    channel: &str,
-    channel_user_id: &str,
-    sender_name: Option<&str>,
-) -> Result<(), &'static str> {
-    let user_id_str = user_id.to_string();
-
-    // Complete the link state (set user_id, mark used)
-    if let Err(e) = db.complete_link_state(code, &user_id_str).await {
-        warn!(error = %e, user_id = %user_id_str, channel = %channel, "Failed to complete link state");
-        return Err("This link has already been used or has expired. Please request a new link.");
-    }
-
-    // Create the permanent channel link
-    let link_id = Uuid::new_v4().to_string();
-    let link_params = CreateChannelLinkParams {
-        id: &link_id,
-        tenant_id,
-        user_id: &user_id_str,
-        channel_type: channel,
-        channel_user_id,
-        display_name: sender_name,
-    };
-
-    if let Err(e) = db.create_channel_link(&link_params).await {
-        warn!(error = %e, "Failed to create channel link after auth");
-        return Err("This channel identity is already linked to an account.");
-    }
-
-    info!(
-        channel = %channel,
-        user_id = %user_id_str,
-        channel_user_id = %channel_user_id,
-        "Channel linked via webhook-initiated auth flow"
-    );
-
-    Ok(())
 }
 
 /// Exchange an OAuth authorization code for the sender's id on that platform.

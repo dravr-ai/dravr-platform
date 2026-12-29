@@ -18,6 +18,7 @@
 
 use std::sync::Arc;
 
+use crate::helpers::starter_browser::owners_routes;
 use axum::http::StatusCode;
 use axum::Router;
 use pierre_contremaitre::hosted_strings::KEY_HOSTED_ERROR_LEGAL_REQUIRED;
@@ -29,7 +30,6 @@ use pierre_middleware::provider_link_token::{
     mint_connect_link_token, mint_import_link_token, mint_link_token, verify_link_token,
     MintProviderLinkTokenArgs, CONNECT_PROVIDER, HOSTED_SIGNIN_PATH,
 };
-use pierre_routes_auth::AuthRoutes;
 use pierre_test_support::account::accept_current_terms;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -83,7 +83,7 @@ async fn the_connect_picker_refuses_an_owing_account_and_keeps_its_link() {
     let resources = common::create_test_server_resources().await.unwrap();
     let athlete = owing_athlete(&resources, "picker").await;
     let link = connect_link(&resources, athlete.user.id, athlete.tenant_id);
-    let routes = || AuthRoutes::routes(resources.auth_routes_context());
+    let routes = || owners_routes(resources.auth_routes_context());
     let open = || {
         AxumTestRequest::get(&format!(
             "/providers/connect?token={}",
@@ -127,7 +127,7 @@ async fn open_sign_in(resources: &ServerContext, link: &str) -> (u16, String) {
         "{HOSTED_SIGNIN_PATH}?token={}",
         urlencoding::encode(link)
     ))
-    .send(AuthRoutes::routes(resources.auth_routes_context()))
+    .send(owners_routes(resources.auth_routes_context()))
     .await;
     (response.status(), response.text())
 }
@@ -197,7 +197,7 @@ async fn sign_in(resources: &ServerContext, user_id: Uuid, tenant: TenantId) -> 
             "target": "garmin",
             "tos_consent": true,
         }))
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     (response.status(), response.json())
 }
@@ -230,7 +230,7 @@ async fn ask_connected(resources: &ServerContext, user_id: Uuid, tenant: TenantI
     let response = AxumTestRequest::post("/api/providers/signin/connected")
         .header("authorization", &format!("Bearer {session}"))
         .json(&json!({ "target": "garmin" }))
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     (response.status(), response.json())
 }
@@ -306,7 +306,7 @@ async fn connect_oauth_start(
 ) -> (u16, Option<String>, String) {
     let response = AxumTestRequest::post("/api/providers/connect/oauth-init")
         .form(&[("token", session), ("provider", "strava")])
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     (
         response.status(),
@@ -358,7 +358,7 @@ async fn sign_in_oauth_start(
 ) -> (u16, Option<String>, String) {
     let response = AxumTestRequest::post("/api/providers/signin/oauth-init")
         .form(&[("token", session), ("locale", "en")])
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     (
         response.status(),
@@ -416,7 +416,7 @@ async fn the_sign_ins_oauth_start_refuses_an_owing_account_and_starts_once_accep
 async fn open_page(resources: &ServerContext, url: &str, cookie: &str) -> (u16, String) {
     let response = AxumTestRequest::get(url)
         .header("cookie", cookie)
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     (response.status(), response.text())
 }
@@ -437,7 +437,7 @@ async fn submit_blank_key(resources: &ServerContext, session: &str) -> (u16, Str
             ("athlete_id", "i123456"),
             ("api_key", "   "),
         ])
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     (response.status(), response.text())
 }
@@ -546,7 +546,7 @@ async fn the_import_page_refuses_an_owing_account_and_serves_it_once_accepted() 
 fn routes_under(resources: &ServerContext, required: LegalRequirement) -> Router {
     let mut context = resources.auth_routes_context();
     context.auth_middleware = Arc::new(gate_under(resources, required));
-    AuthRoutes::routes(context)
+    owners_routes(context)
 }
 
 /// A picker session opened before a Terms bump outlives it: once the bump's

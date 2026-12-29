@@ -16,6 +16,7 @@ use std::str::FromStr;
 use tracing::{error, field, field::Empty, info, warn, Span};
 
 use crate::email_verification::issue_verification_email;
+use crate::owner_proof::clear_proof;
 use crate::password_attempts::meter_password_attempt;
 use crate::registration_sign_in::{registration_sign_in_code, PublicRegisterResponse};
 use crate::signup_code::{hold_link_invite, join_coach_group, meter_signup_code};
@@ -350,12 +351,13 @@ pub(crate) async fn handle_firebase_login(
 
 /// Handle user logout
 ///
-/// Clears the cookies a web session lives in. A device that holds a refresh
-/// token names it in the body, and its whole family is revoked here: the
-/// phone forgets the token, and after this so does the server, so a copy
-/// taken from the phone earlier stops working too. Revocation is by the
-/// token alone, which the presenter had to hold, so no bearer is required —
-/// a client whose JWT already lapsed can still log out.
+/// Clears the cookies a web session lives in, and what the browser proved for
+/// a connect. A device that holds a refresh token names it in the body, and
+/// its whole family is revoked here: the phone forgets the token, and after
+/// this so does the server, so a copy taken from the phone earlier stops
+/// working too. Revocation is by the token alone, which the presenter had to
+/// hold, so no bearer is required — a client whose JWT already lapsed can
+/// still log out.
 pub(crate) async fn handle_logout(
     State(resources): State<AuthRoutesContext>,
     request: Option<Json<LogoutRequest>>,
@@ -371,6 +373,7 @@ pub(crate) async fn handle_logout(
     // Build response with cleared cookies
     let mut headers = HeaderMap::new();
     clear_auth_cookie(&mut headers);
+    clear_proof(&resources, &mut headers);
 
     Ok((
         StatusCode::OK,

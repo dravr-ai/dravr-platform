@@ -187,8 +187,9 @@ pub(crate) struct RequestOrigin<'a> {
     pub address: Option<IpAddr>,
 }
 
-/// Who acted on a route that authenticates inside its handler: the signed-in
-/// admin the cookie layer would admit, or `None` when no credential does.
+/// Who acted on a route that authenticates inside its handler: the admin
+/// whose credential the request carried, admitted or refused, or `None` when
+/// it carried no admin's.
 async fn resolve_from_headers<C: MiddlewareCtx>(
     headers: &HeaderMap,
     recorder: &AuditRecorder<C>,

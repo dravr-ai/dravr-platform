@@ -682,11 +682,11 @@ impl GroupRoutes {
         Json(body): Json<UpdateRoleBody>,
     ) -> Result<Response, AppError> {
         let auth = auth.into_inner();
-        // A promotion outlives the support session that made it: the new
-        // admin mints invites and manages members afterwards. A demotion
-        // narrows who manages the group, so it is still served.
+        // A promotion outlives the credential that made it: the new admin
+        // mints invites and manages members afterwards. A demotion narrows
+        // who manages the group, so it is still served.
         if body.role != GroupRole::Member {
-            auth.refuse_impersonation(
+            auth.require_own_session_for(
                 resources.repos().admin_audit.as_ref(),
                 "promote a group member",
             )
@@ -762,10 +762,13 @@ impl GroupRoutes {
         Json(body): Json<UpdatePeerConsentBody>,
     ) -> Result<Response, AppError> {
         let auth = auth.into_inner();
-        // A consent is the athlete's own; a support session withdraws, never grants.
+        // A consent is the athlete's own; any other credential withdraws, never grants.
         if body.consent {
-            auth.refuse_impersonation(resources.repos().admin_audit.as_ref(), "grant peer sharing")
-                .await?;
+            auth.require_own_session_for(
+                resources.repos().admin_audit.as_ref(),
+                "grant peer sharing",
+            )
+            .await?;
         }
 
         // Verify caller is a member
@@ -908,8 +911,8 @@ impl GroupRoutes {
         Json(body): Json<CreateInviteBody>,
     ) -> Result<Response, AppError> {
         let auth = auth.into_inner();
-        // An invite code admits whoever holds it after the support session ends.
-        auth.refuse_impersonation(
+        // An invite code admits whoever holds it after the credential that minted it ends.
+        auth.require_own_session_for(
             resources.repos().admin_audit.as_ref(),
             "create a group invite",
         )
@@ -1090,15 +1093,22 @@ impl GroupRoutes {
 
     /// PUT `/api/groups/:group_id/coach` — The caller, the group's owner
     /// holding coach access, becomes the coach of their coachless group
-    /// (carnet#1650). 403 for a caller who is not the owner or lacks coach
-    /// access, 409 for a group that has a coach, 404 for an unknown group,
-    /// another tenant's or an archived one.
+    /// (carnet#1650). 403 for a caller who is not the owner, lacks coach
+    /// access or is not on their own signed-in session, 409 for a group that
+    /// has a coach, 404 for an unknown group, another tenant's or an archived
+    /// one.
     async fn handle_claim_coach<C: GroupsCtx + MiddlewareCtx>(
         State(resources): State<Arc<C>>,
         auth: AuthenticatedUser,
         Path(group_id): Path<String>,
     ) -> Result<Response, AppError> {
         let auth = auth.into_inner();
+        // The coach reads every sharing member after the credential ends.
+        auth.require_own_session_for(
+            resources.repos().admin_audit.as_ref(),
+            "become a group's coach",
+        )
+        .await?;
         let tenant_id = require_tenant(&resources, &auth).await?;
         // Only the room line is wanted: the owner asked for this themselves,
         // so no notice or mail goes out.

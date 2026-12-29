@@ -85,8 +85,6 @@ pub mod chat_return;
 /// The roster probe an Intervals.icu key link owes, queued to run in a request
 /// of its own (carnet#1920).
 pub mod coach_access_probe;
-/// Whose browser may finish a connect, and the page the others get (carnet#2197).
-pub mod connect_confirm;
 /// The `provider.connect_failed` event every sign-in path reports through.
 mod connect_failure;
 /// What a provider connect owes after it answers, queued to run in a request
@@ -121,13 +119,15 @@ mod invite_preview;
 mod legal_acceptance;
 mod login;
 mod oauth;
-/// The provider OAuth callback and the answer to its confirmation page.
+/// The provider OAuth callback, and one held until its account signs in.
 mod oauth_callback;
 /// What a provider's OAuth callback starts once its grant is stored.
 mod oauth_connect;
 /// What an OAuth start carries, and the notice precondition it passes
 mod oauth_start;
 mod originals_export;
+/// Whose browser goes on with a connect, and the sign-in that proves it (carnet#2197).
+pub mod owner_proof;
 /// The athlete's passkeys: list, emailed enrolment link, cancel, removal (carnet#1849)
 mod passkeys;
 mod password_attempts;
@@ -585,12 +585,19 @@ impl AuthRoutes {
                 "/api/oauth/callback/{provider}",
                 get(oauth_callback::handle_oauth_callback),
             )
-            // The confirmation a callback outside the starter's session shows
-            // posts here (carnet#2197). The path is `CONNECT_CONFIRM_PATH`,
-            // written out for the route scan.
+            // A callback landing outside its account's browser is held until
+            // that browser signs in (carnet#2197): the login page returns to
+            // the first (`first_party::OWNER_CALLBACK_PATH`, written out for
+            // the route scan), and the callback goes on, or is given up, at
+            // the second.
             .route(
-                "/api/oauth/connect/confirm",
-                post(oauth_callback::handle_connect_confirm),
+                "/api/oauth/owner/callback",
+                get(owner_proof::handle_owner_callback),
+            )
+            .route(
+                "/api/oauth/connect/resume",
+                get(oauth_callback::handle_connect_resume)
+                    .post(oauth_callback::handle_connect_decline),
             )
             .route("/api/providers", get(oauth::handle_providers_status))
             // OAuth launch — 302s the browser to the provider (requires auth).

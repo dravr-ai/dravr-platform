@@ -308,6 +308,20 @@ jobs:
             exit 1
           fi
 
+      # rust-setup removes the image's own swap file to reclaim disk, and the
+      # server crate then compiles beside its test binaries in 16 GB of memory
+      # with no cushion: twice on 2026-12-29 (runs 52611373702 and 52615000143)
+      # the runner was shut down in that phase, with no error from cargo. The
+      # disk has room (above). The step after the build prints what was used.
+      - name: Give the build a swap file
+        if: steps.proven.outputs.skip != 'true'
+        run: |
+          sudo fallocate -l 16G /swapfile-build
+          sudo chmod 600 /swapfile-build
+          sudo mkswap /swapfile-build
+          sudo swapon /swapfile-build
+          free -m
+
       - name: Select, pack and build the lane's test binaries
         if: steps.proven.outputs.skip != 'true'
         # Lane contract (carnet#154 of 2026-08-31, scoped by JF's carnet#1282
@@ -488,6 +502,13 @@ jobs:
             printf '::error::no test binary was built for %s — refusing to report green over a test file that would not run.\n' "${UNMAPPED[@]}"
             exit 1
           fi
+
+      - name: Report the build's memory
+        if: always() && steps.proven.outputs.skip != 'true'
+        run: |
+          free -m
+          swapon --show
+          awk '/^pswp(in|out)/' /proc/vmstat
 
       - name: Upload the lane's test binaries
         if: steps.proven.outputs.skip != 'true'

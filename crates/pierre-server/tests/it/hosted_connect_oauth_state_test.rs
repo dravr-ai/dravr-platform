@@ -23,6 +23,7 @@ use crate::helpers;
 
 use std::sync::Arc;
 
+use crate::helpers::starter_browser::owners_routes;
 use axum::http::{header, StatusCode};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
@@ -33,7 +34,6 @@ use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::provider_link_token::{
     mint_connect_link_token, verify_link_token, CONNECT_PROVIDER,
 };
-use pierre_routes_auth::AuthRoutes;
 use url::Url;
 use uuid::Uuid;
 
@@ -65,7 +65,7 @@ async fn setup() -> (Arc<ServerContext>, Uuid, TenantId) {
 
 async fn get(resources: &Arc<ServerContext>, uri: &str) -> AxumTestResponse {
     AxumTestRequest::get(uri)
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await
 }
 

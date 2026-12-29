@@ -8,8 +8,9 @@
 //!
 //! Hosts the `/api/admin/*` REST surface that the browser admin UI calls.
 //! Unlike `/admin/*` routes (admin service-token auth via `pierre-routes-admin`),
-//! these routes accept standard user JWT/cookie authentication and gate on
-//! `users.role = 'admin'` via [`pierre_middleware::admin_guard::require_admin`].
+//! these routes accept a signed-in user session (JWT or cookie) and gate on
+//! `users.role = 'admin'` via
+//! [`pierre_middleware::admin_guard::require_admin_session`].
 //!
 //! Endpoints covered:
 //! - Admin roles (`users/{id}/promote`, `users/{id}/demote`)
@@ -62,7 +63,7 @@ use pierre_database::RepositoryRegistry;
 use pierre_llm::config::LlmChain;
 use pierre_middleware::tenant_path::TenantPath;
 use pierre_middleware::{
-    cookie_admin_token, extract_auth_from_headers, require_admin, McpAuthMiddleware,
+    cookie_admin_token, extract_auth_from_headers, require_admin_session, McpAuthMiddleware,
 };
 use pierre_runtime_context::{scope_caller, DataContext};
 use pierre_services::admin_ops::{self, AccountCaller, AdminStandingLost};
@@ -77,7 +78,7 @@ use pierre_tool_runtime::tool_selection::ToolSelectionService;
 /// the router.
 ///
 /// Implements [`pierre_runtime_context::MiddlewareCtx`] so cookie-auth
-/// helpers ([`extract_auth_from_headers`], [`require_admin`]) work against
+/// helpers ([`extract_auth_from_headers`], [`require_admin_session`]) work against
 /// this context directly.
 #[derive(Clone)]
 pub struct WebAdminContext {
@@ -338,7 +339,7 @@ impl WebAdminRoutes {
         let auth = extract_auth_from_headers(headers, &ctx).await?;
 
         // Verify admin privileges using centralized guard
-        let admin = require_admin(auth.user_id, &resources.repos.users).await?;
+        let admin = require_admin_session(&auth, &resources.repos.users).await?;
 
         Ok((auth, admin))
     }

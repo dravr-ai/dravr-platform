@@ -123,12 +123,27 @@ function getSignupCodeParam(): string | null {
   return parseSignupCode(window.location.search, window.location.hash);
 }
 
+/**
+ * Whether the current URL is the set-a-password link: /forgot-password. A
+ * connect's sign-in page sends the athlete here when they have no password yet.
+ */
+function isForgotPasswordPath(): boolean {
+  return window.location.pathname === '/forgot-password';
+}
+
 type AuthView = 'login' | 'register' | 'forgot-password' | 'reset-password';
+
+/** The form the link that opened the app names. */
+function linkedAuthView(): AuthView {
+  if (isRegisterPath()) return 'register';
+  if (isForgotPasswordPath()) return 'forgot-password';
+  return 'login';
+}
 
 function AppContent() {
   const { t } = useTranslation();
   const { user, isAuthenticated, isLoading, viewMode, impersonation } = useAuth();
-  const [authView, setAuthView] = useState<AuthView>(() => (isRegisterPath() ? 'register' : 'login'));
+  const [authView, setAuthView] = useState<AuthView>(linkedAuthView);
   const [registrationMessage, setRegistrationMessage] = useState<string | null>(null);
   // Read once, before the effect below cleans the create-account link.
   const [signupCodeFromLink] = useState<string | null>(getSignupCodeParam);
@@ -233,12 +248,12 @@ function AppContent() {
     };
   }, [user?.id, user?.analytics_consent]);
 
-  // Clean the create-account link once the form is chosen, so a reload after
+  // Clean the link that named a form once the form is chosen, so a reload after
   // switching to sign-in does not reopen it and a signed-in user lands on '/'.
   // The signup code it may carry is already in state, and leaves the address
   // bar with the rest of the link.
   useEffect(() => {
-    if (isRegisterPath()) {
+    if (isRegisterPath() || isForgotPasswordPath()) {
       window.history.replaceState({}, document.title, '/');
     }
   }, []);
@@ -269,8 +284,8 @@ function AppContent() {
   }, []);
 
   // Login takeover (ADR-034). Rendered before every auth branch: the hosted
-  // sign-in pages and the iOS app's web view open it with no session, and
-  // its token is all the takeover socket asks for.
+  // sign-in pages and the iOS app's web view open it with no web session. The
+  // takeover socket checks whose browser it is, from the cookies it is sent.
   // Loaded on demand: only a takeover link opens it, so its viewer stays out
   // of every other page's first paint.
   if (takeoverToken !== undefined) {

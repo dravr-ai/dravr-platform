@@ -14,11 +14,11 @@
 
 use pierre_contremaitre::hosted_strings::{
     KEY_HOSTED_COMMON_ACCOUNT_TITLE, KEY_HOSTED_COMMON_COMPUTER_STEP_BODY,
-    KEY_HOSTED_COMMON_CONNECTING_TO, KEY_HOSTED_COMMON_CONTINUE_WITH_PROVIDER,
-    KEY_HOSTED_COMMON_CREDENTIALS_NOTE, KEY_HOSTED_COMMON_EMAIL_LABEL,
-    KEY_HOSTED_COMMON_EMAIL_OR_USERNAME_LABEL, KEY_HOSTED_COMMON_EXTENSION_STEP_BODY,
-    KEY_HOSTED_COMMON_INSTALL_EXTENSION_FOR, KEY_HOSTED_COMMON_LINKED_FROM,
-    KEY_HOSTED_COMMON_LOADING, KEY_HOSTED_COMMON_OTP_LABEL_NAMED,
+    KEY_HOSTED_COMMON_CONNECTING_TO, KEY_HOSTED_COMMON_CONNECTS_TO,
+    KEY_HOSTED_COMMON_CONTINUE_WITH_PROVIDER, KEY_HOSTED_COMMON_CREDENTIALS_NOTE,
+    KEY_HOSTED_COMMON_EMAIL_LABEL, KEY_HOSTED_COMMON_EMAIL_OR_USERNAME_LABEL,
+    KEY_HOSTED_COMMON_EXTENSION_STEP_BODY, KEY_HOSTED_COMMON_INSTALL_EXTENSION_FOR,
+    KEY_HOSTED_COMMON_LINKED_FROM, KEY_HOSTED_COMMON_LOADING, KEY_HOSTED_COMMON_OTP_LABEL_NAMED,
     KEY_HOSTED_COMMON_REMEMBER_SIGN_IN_HINT, KEY_HOSTED_COMMON_SIGN_IN_CHALLENGED,
     KEY_HOSTED_COMMON_SIGN_IN_EXPIRED, KEY_HOSTED_COMMON_SIGN_IN_NOT_REMEMBERED,
     KEY_HOSTED_COMMON_SIGN_IN_ON_PROVIDER_PAGE, KEY_HOSTED_COMMON_SIGN_IN_REJECTED,
@@ -52,7 +52,8 @@ const INTERVALS_ICU_TEMPLATE: &str = include_str!("../templates/connect_interval
 /// The brand the Intervals.icu form names its account by.
 const INTERVALS_ICU_LABEL: &str = "Intervals.icu";
 
-/// Render the hosted connect picker in the athlete's locale, embedding the
+/// Render the hosted connect picker in the athlete's locale, naming the Dravr
+/// account it connects to by `account`, its masked address, and embedding the
 /// connect session token, the originating channel, and the provider cards
 /// the page renders.
 ///
@@ -65,6 +66,7 @@ const INTERVALS_ICU_LABEL: &str = "Intervals.icu";
 #[must_use]
 pub(crate) fn render_connect_page(
     strings: &PageStrings<'_>,
+    account: &str,
     link_token: &str,
     channel: &str,
     (tenant, chat_sig): (&str, &str),
@@ -136,6 +138,10 @@ pub(crate) fn render_connect_page(
     );
     sciotte_hosted_templates::fill_consent(&page, true, None)
         .replace(
+            "{{CONNECTS_TO}}",
+            &strings.html(KEY_HOSTED_COMMON_CONNECTS_TO, &[account]),
+        )
+        .replace(
             "{{LINKED_FROM}}",
             &strings.html(KEY_HOSTED_COMMON_LINKED_FROM, &[&channel_label]),
         )
@@ -163,6 +169,8 @@ pub(crate) fn render_connect_page(
 
 /// What the hosted Intervals.icu page carries from the picker that opened it.
 pub(crate) struct IntervalsIcuPage<'page> {
+    /// The Dravr account the page connects to, by its masked address.
+    pub account: &'page str,
     /// The connect session, posted by both of the page's forms.
     pub link_token: &'page str,
     /// The picker page the Back link returns to.
@@ -210,6 +218,10 @@ pub(crate) fn render_intervals_icu_form(
             } else {
                 "btn-primary"
             },
+        )
+        .replace(
+            "{{CONNECTS_TO}}",
+            &strings.html(KEY_HOSTED_COMMON_CONNECTS_TO, &[page.account]),
         )
         .replace(
             "{{LINKED_FROM}}",

@@ -13,10 +13,11 @@ use serde::{Deserialize, Serialize};
 /// What an inbound webhook must present, as the environment configured it at
 /// startup.
 ///
-/// Every secret is `None` when its variable is unset or blank
-/// ([`configured_secret`]): the verifier then refuses every request rather
-/// than accept one signed or matched against an empty value. The secrets are
-/// [`SecretString`]s: never serialized, and `Debug` prints a redaction.
+/// Every secret is `None` when its variable is unset, blank or still the
+/// infrastructure's placeholder ([`configured_secret`]): the verifier then
+/// refuses every request rather than accept one signed or matched against an
+/// empty value. The secrets are [`SecretString`]s: never serialized, and
+/// `Debug` prints a redaction.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WebhookSecrets {
     /// `STRAVA_WEBHOOK_VERIFY_TOKEN`: what Strava's subscription handshake
@@ -24,7 +25,7 @@ pub struct WebhookSecrets {
     #[serde(skip)]
     pub strava_verify_token: Option<SecretString>,
     /// `STRAVA_WEBHOOK_SUBSCRIPTION_ID`: the comma-separated subscription ids
-    /// this deployment registered; an event naming another is refused, and
+    /// this deployment registered; an event naming another is dropped, and
     /// every event is refused while it is empty.
     pub strava_subscription_ids: Vec<u64>,
     /// `WAHOO_WEBHOOK_TOKEN`: the token a Wahoo workout summary carries.

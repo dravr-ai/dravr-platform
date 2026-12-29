@@ -13,12 +13,14 @@
 //! retried — clients are required by the spec to acknowledge with a 2xx and
 //! deduplicate.
 
-use std::sync::LazyLock;
+use std::future::Future;
+use std::sync::{Arc, LazyLock};
 
 use dravr_tronc::http_client::guard::{FetchPolicy, GuardError, GuardedClient, GuardedResponse};
 use pierre_core::models::a2a::A2APushNotificationConfig;
 use reqwest::header::{HeaderValue, AUTHORIZATION};
 use secrecy::ExposeSecret;
+use tokio::task::JoinSet;
 use tracing::{debug, warn};
 
 use crate::protocol_types::StreamResponse;
@@ -48,14 +50,38 @@ pub async fn validate_webhook_url(url: &str) -> Result<(), String> {
     client.validate(url).await.map_err(|e| e.to_string())
 }
 
-/// Deliver a task update to every registered webhook of the task.
+/// Deliver a task update to every registered webhook of the task, all at
+/// once.
+///
+/// A receiver that never answers holds up no other, and the whole list ends
+/// within one request's cap: a task holds at most
+/// [`MAX_PUSH_CONFIGS_PER_TASK`](pierre_core::models::a2a::MAX_PUSH_CONFIGS_PER_TASK)
+/// of them, so that is also the most requests it opens.
 ///
 /// The body is the `ProtoJSON` [`StreamResponse`] frame. Authentication uses
 /// the stored per-config material: `authentication{scheme, credentials}`
 /// wins; a bare `token` is sent as `Authorization: Bearer <token>`.
 pub async fn deliver_task_update(configs: &[A2APushNotificationConfig], event: &StreamResponse) {
-    for config in configs {
-        deliver_to_config(config, event).await;
+    let event = Arc::new(event.clone());
+    deliver_each(configs, |config| {
+        let event = Arc::clone(&event);
+        async move { deliver_to_config(&config, &event).await }
+    })
+    .await;
+}
+
+/// Run `deliver` for every config at once and wait for all of them. Dropped
+/// mid-wait, it drops the deliveries still in flight with it.
+async fn deliver_each<F, Fut>(configs: &[A2APushNotificationConfig], deliver: F)
+where
+    F: Fn(A2APushNotificationConfig) -> Fut,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let mut deliveries: JoinSet<()> = configs.iter().cloned().map(deliver).collect();
+    while let Some(ended) = deliveries.join_next().await {
+        if let Err(e) = ended {
+            warn!(error = %e, "an A2A push notification delivery did not finish");
+        }
     }
 }
 
@@ -140,8 +166,13 @@ fn log_delivery_result(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
     use dravr_tronc::dates::Timestamp;
     use serde_json::json;
+    use tokio::sync::Barrier;
+    use tokio::time::timeout;
 
     use super::*;
 
@@ -172,6 +203,44 @@ mod tests {
                 "bug: the webhook guard must refuse {url} for the documented reason"
             );
         }
+    }
+
+    fn config(id: usize) -> A2APushNotificationConfig {
+        A2APushNotificationConfig {
+            config_id: format!("config-{id}"),
+            task_id: "task-1".to_owned(),
+            url: "https://receiver.example/hook".to_owned(),
+            token: None,
+            auth_scheme: None,
+            auth_credentials: None,
+            created_at: Timestamp::now(),
+            updated_at: Timestamp::now(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_receiver_that_does_not_answer_holds_up_no_other() {
+        let configs: Vec<_> = (0..4).map(config).collect();
+        // Every delivery waits until all of them have started: one after
+        // another, the first would wait forever.
+        let all_started = Arc::new(Barrier::new(configs.len()));
+        let delivered = Arc::new(AtomicUsize::new(0));
+        let deliveries = deliver_each(&configs, |_config| {
+            let (all_started, delivered) = (Arc::clone(&all_started), Arc::clone(&delivered));
+            async move {
+                all_started.wait().await;
+                delivered.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        assert!(
+            timeout(Duration::from_secs(5), deliveries).await.is_ok(),
+            "bug: one delivery waited for another"
+        );
+        assert_eq!(
+            delivered.load(Ordering::SeqCst),
+            configs.len(),
+            "bug: a registered receiver was not delivered to"
+        );
     }
 
     #[tokio::test]

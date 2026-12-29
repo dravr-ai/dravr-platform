@@ -720,9 +720,16 @@ export type SciotteLoginResponse =
       provider: string;
       /**
        * The web app's takeover page, `/sign-in-check#token=…`: the takeover
-       * token rides in the fragment, read with the token-link parser.
+       * token rides in the fragment, read with the token-link parser. It
+       * opens only for the account signing in: in a browser, its web session.
        */
       takeover_url: string;
+      /**
+       * A `Set-Cookie` value the iOS app puts in the web view it opens
+       * `takeover_url` in, which holds no web session. Absent from a hosted
+       * page's sign-in; a browser has no use for it.
+       */
+      takeover_cookie?: string;
     };
 
 /**

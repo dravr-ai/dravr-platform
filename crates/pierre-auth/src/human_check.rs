@@ -204,14 +204,12 @@ mod tests {
     use axum::http::StatusCode;
     use axum::routing::post;
     use axum::{Json, Router};
+    use pierre_core::constant_time::UNSET_SECRET_PLACEHOLDER as PLACEHOLDER;
     use serde_json::{json, Value};
     use tokio::net::TcpListener;
     use tokio::sync::Mutex;
 
     use super::*;
-
-    /// What the infrastructure stores in a secret until its real value is added.
-    const PLACEHOLDER: &str = "PLACEHOLDER_FILL_MANUALLY";
 
     fn keys(site: Option<&str>, secret: Option<&str>) -> Option<TurnstileCheck> {
         TurnstileCheck::from_keys(

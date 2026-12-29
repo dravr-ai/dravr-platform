@@ -54,7 +54,7 @@ mod session_token;
 pub use delegated_token::{TokenLineage, OAUTH_ACCESS_TOKEN_LIFETIME_SECS};
 pub use method::{
     refuse_support_session, AuthMethod, ImpersonationGrant, IMPERSONATION_REFUSED_ACTION,
-    IMPERSONATION_WRITE_REFUSED,
+    IMPERSONATION_WRITE_REFUSED, OWN_SESSION_REQUIRED,
 };
 
 /// Convert a duration to a human-readable format

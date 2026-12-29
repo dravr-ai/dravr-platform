@@ -396,7 +396,9 @@ pub use activity_cache::*;
 pub use activity_conversations::*;
 pub use activity_route_tracks::*;
 pub use activity_streams::*;
-pub use activity_write_intents::{ActivityWriteIntent, ActivityWriteIntentRepository};
+pub use activity_write_intents::{
+    ActivityWriteIntent, ActivityWriteIntentRepository, CLAIM_KIND_PREFIX,
+};
 pub use admin::*;
 pub use admin_audit::{
     AdminAuditRepository, AuditEventFilter, AuditEventRecord, AuditOutcome, AuditSource,

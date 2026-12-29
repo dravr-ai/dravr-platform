@@ -26,6 +26,8 @@ pub const KEY_HOSTED_COMMON_SUBTITLE: &str = "hosted.common.subtitle";
 pub const KEY_HOSTED_COMMON_SUBTITLE_NAMED: &str = "hosted.common.subtitleNamed";
 /// Key: "Linked from `{0}`"
 pub const KEY_HOSTED_COMMON_LINKED_FROM: &str = "hosted.common.linkedFrom";
+/// Key: "Connects to the Dravr account `{0}`" `{0}` is the account's masked email.
+pub const KEY_HOSTED_COMMON_CONNECTS_TO: &str = "hosted.common.connectsTo";
 /// Key: "your chat app" No format placeholders.
 pub const KEY_HOSTED_COMMON_YOUR_CHAT_APP: &str = "hosted.common.yourChatApp";
 /// Key: "Back" No format placeholders.
@@ -325,18 +327,36 @@ pub const KEY_HOSTED_LEGAL_ACCEPT_SUBMIT: &str = "hosted.legalAccept.submit";
 /// Key: "Tick the box to continue." No format placeholders.
 pub const KEY_HOSTED_LEGAL_ACCEPT_REQUIRED: &str = "hosted.legalAccept.required";
 
-// ── The account a connect goes to, asked before it is stored (carnet#2197) ──
+// ── The sign-in a connect asks of a browser that has not proved whose it is (carnet#2197) ──
 
-/// Key: "Connect this `{0}` account?" `{0}` is the provider.
-pub const KEY_HOSTED_CONNECT_CONFIRM_TITLE: &str = "hosted.connectConfirm.title";
-/// Key: "The `{0}` account you just signed in to will be connected to the Dravr account `{1}`, and whoever uses that Dravr account will see your `{0}` data. Continue only if that Dravr account is yours." `{0}` is the provider, `{1}` the Dravr account's masked email.
-pub const KEY_HOSTED_CONNECT_CONFIRM_BODY: &str = "hosted.connectConfirm.body";
-/// Key: "Yes, connect it" No format placeholders.
-pub const KEY_HOSTED_CONNECT_CONFIRM_CONNECT: &str = "hosted.connectConfirm.connect";
+/// Key: "Sign in to Dravr to continue" No format placeholders.
+pub const KEY_HOSTED_CONNECT_OWNER_TITLE: &str = "hosted.connectOwner.title";
+/// Key: "What you connect here goes to the Dravr account `{0}`, and whoever uses that account will see its data. Sign in to that account to continue. If it isn't yours, close this page." `{0}` is the Dravr account's masked email.
+pub const KEY_HOSTED_CONNECT_OWNER_BODY: &str = "hosted.connectOwner.body";
+/// Key: "Sign in to Dravr" No format placeholders.
+pub const KEY_HOSTED_CONNECT_OWNER_SIGN_IN: &str = "hosted.connectOwner.signIn";
 /// Key: "Cancel" No format placeholders.
-pub const KEY_HOSTED_CONNECT_CONFIRM_CANCEL: &str = "hosted.connectConfirm.cancel";
-/// Key: "This browser is signed in to Dravr as `{0}`, but the connection was started from another Dravr account, `{1}`. Nothing was connected. If both accounts are yours, sign out of Dravr in this browser, then reload this page." Both slots are masked emails.
-pub const KEY_HOSTED_CONNECT_CONFIRM_OTHER_ACCOUNT: &str = "hosted.connectConfirm.otherAccount";
+pub const KEY_HOSTED_CONNECT_OWNER_CANCEL: &str = "hosted.connectOwner.cancel";
+/// Key: "No password yet, or a sign-in button that won't open here? Set a password with the email address of your Dravr account, then come back to this page." No format placeholders.
+pub const KEY_HOSTED_CONNECT_OWNER_PASSWORD_HINT: &str = "hosted.connectOwner.passwordHint";
+/// Key: "Set a password" No format placeholders.
+pub const KEY_HOSTED_CONNECT_OWNER_SET_PASSWORD: &str = "hosted.connectOwner.setPassword";
+/// Key: "You are signed in to Dravr as `{0}`, but this connection was started from another Dravr account, `{1}`. Nothing was connected. If `{1}` is yours too, sign in to it to continue." Both slots are masked emails.
+pub const KEY_HOSTED_CONNECT_OWNER_OTHER_ACCOUNT: &str = "hosted.connectOwner.otherAccount";
+/// Key: "This sign-in is no longer open" No format placeholders.
+pub const KEY_HOSTED_CONNECT_OWNER_LAPSED_TITLE: &str = "hosted.connectOwner.lapsedTitle";
+/// Key: "Nothing was connected. Go back to Dravr and start the connection again." No format placeholders.
+pub const KEY_HOSTED_CONNECT_OWNER_LAPSED_BODY: &str = "hosted.connectOwner.lapsedBody";
+/// Heading of the page a chat's link shows after its sign-in. `{0}` is the
+/// chat app.
+pub const KEY_HOSTED_LINK_CHAT_TITLE: &str = "hosted.linkChat.title";
+/// What that page asks: to open the reader's own chat app. `{0}` is the Dravr
+/// account, `{1}` the chat app.
+pub const KEY_HOSTED_LINK_CHAT_BODY: &str = "hosted.linkChat.body";
+/// Its button. `{0}` is the chat app.
+pub const KEY_HOSTED_LINK_CHAT_OPEN: &str = "hosted.linkChat.open";
+/// The line above its QR code. `{0}` is the chat app.
+pub const KEY_HOSTED_LINK_CHAT_SCAN: &str = "hosted.linkChat.scan";
 
 // ── The hosted import page (carnet#1221) ──
 //

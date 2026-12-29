@@ -113,6 +113,7 @@ async fn start_stripe(
 #[cfg(test)]
 mod tests {
     use pierre_auth::config::configured_credential;
+    use pierre_core::constant_time::UNSET_SECRET_PLACEHOLDER;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio::spawn;
@@ -132,8 +133,8 @@ mod tests {
         for vars in [
             &[][..],
             &[
-                (SECRET_KEY, "PLACEHOLDER_FILL_MANUALLY"),
-                (WEBHOOK_SECRET, "PLACEHOLDER_FILL_MANUALLY"),
+                (SECRET_KEY, UNSET_SECRET_PLACEHOLDER),
+                (WEBHOOK_SECRET, UNSET_SECRET_PLACEHOLDER),
                 (PROMOTION_FOUNDINGCOACH, "promo_1"),
             ],
         ] {

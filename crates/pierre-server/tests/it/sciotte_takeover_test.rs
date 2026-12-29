@@ -9,7 +9,9 @@
 //! `/sign-in-check` carrying a takeover token in its fragment; the page opens
 //! `/ws/providers/sciotte/takeover` offering that token as a subprotocol
 //! (never in the URL, which request logs keep), and the platform relays it to
-//! the service's own takeover socket. These tests run the platform's real routes
+//! the service's own takeover socket. The socket opens only for the athlete:
+//! in a browser that is theirs, or in the app that posted the sign-in, whose
+//! answer hands it a cookie for its web view. These tests run the platform's real routes
 //! against a loopback stand-in of the service (a test double, per the
 //! repo's mock rule), on a thread of its own so it outlives each test's
 //! runtime.
@@ -34,6 +36,8 @@ use axum::{Json, Router};
 use common::{create_test_user_with_email, generate_test_token};
 use futures_util::{SinkExt, StreamExt};
 use helpers::axum_test::AxumTestRequest;
+use helpers::hosted_signin::connect_session;
+use helpers::starter_browser::{session_cookie, sign_in_from, word_the_sign_in, Browser};
 use pierre_core::constants::oauth::providers::provider_terms_version;
 use pierre_core::constants::oauth_providers::SCIOTTE_GARMIN;
 use pierre_core::models::TenantId;
@@ -249,7 +253,10 @@ struct Athlete {
     resources: Arc<ServerContext>,
     user_id: Uuid,
     tenant_id: TenantId,
+    email: String,
     bearer: String,
+    /// The `Cookie` header of the athlete's own browser.
+    browser: String,
     platform: SocketAddr,
 }
 
@@ -283,12 +290,10 @@ impl Athlete {
     }
 
     async fn on(resources: Arc<ServerContext>) -> Self {
-        let (user_id, user) = create_test_user_with_email(
-            &resources.agent.database,
-            &format!("athlete-{}@example.com", Uuid::new_v4()),
-        )
-        .await
-        .unwrap();
+        let email = format!("athlete-{}@example.com", Uuid::new_v4());
+        let (user_id, user) = create_test_user_with_email(&resources.agent.database, &email)
+            .await
+            .unwrap();
         if let Some(version) = provider_terms_version(SCIOTTE_GARMIN) {
             resources
                 .common
@@ -309,6 +314,7 @@ impl Athlete {
             .expect("user has a tenant")
             .id;
         let bearer = format!("Bearer {}", generate_test_token(&resources, &user).await);
+        let browser = session_cookie(&resources, user_id).await;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let platform = listener.local_addr().unwrap();
         let app = AuthRoutes::routes(resources.auth_routes_context());
@@ -317,12 +323,24 @@ impl Athlete {
             resources,
             user_id,
             tenant_id,
+            email,
             bearer,
+            browser,
             platform,
         }
     }
 
     async fn login(&self, email: &str, attempt_id: Option<&str>) -> (u16, Value) {
+        self.login_with(&self.bearer, email, attempt_id).await
+    }
+
+    /// [`Self::login`], posted with `bearer`.
+    async fn login_with(
+        &self,
+        bearer: &str,
+        email: &str,
+        attempt_id: Option<&str>,
+    ) -> (u16, Value) {
         let mut body = json!({
             "email": email,
             "password": "not-a-real-password",
@@ -333,7 +351,7 @@ impl Athlete {
             body["attempt_id"] = json!(attempt_id);
         }
         let resp = AxumTestRequest::post("/api/providers/sciotte/login")
-            .header("authorization", &self.bearer)
+            .header("authorization", bearer)
             .json(&body)
             .send(AuthRoutes::routes(self.resources.auth_routes_context()))
             .await;
@@ -356,6 +374,11 @@ impl Athlete {
 
     /// A takeover login; its takeover token, read off the link's fragment.
     async fn park(&self, email: &str, attempt_id: &str) -> String {
+        self.park_in_the_app(email, attempt_id).await.0
+    }
+
+    /// [`Self::park`], with the cookie the app puts in its web view.
+    async fn park_in_the_app(&self, email: &str, attempt_id: &str) -> (String, String) {
         let (status, body) = self.login(email, Some(attempt_id)).await;
         assert_eq!(status, 200, "{body}");
         assert_eq!(body["status"], "takeover_required", "{body}");
@@ -368,26 +391,84 @@ impl Athlete {
             .split_once("#token=")
             .expect("the token rides in the fragment");
         assert!(page.ends_with("/sign-in-check"), "{url}");
-        urlencoding::decode(token).unwrap().into_owned()
+        let cookie = body["takeover_cookie"]
+            .as_str()
+            .and_then(|set| set.split(';').next())
+            .expect("the app is handed its web view's cookie");
+        (
+            urlencoding::decode(token).unwrap().into_owned(),
+            cookie.to_owned(),
+        )
     }
 
-    /// Open the takeover socket as the page does: the token offered as a
-    /// subprotocol beside the fixed one, nothing in the URL.
+    /// Open the takeover socket as the page does in the athlete's own browser:
+    /// the token offered as a subprotocol beside the fixed one, nothing in the
+    /// URL.
     async fn open(&self, token: &str) -> Result<Viewer, WsError> {
-        self.open_offering(&format!("{TAKEOVER_PROTOCOL}, {TAKEOVER_PROTOCOL}.{token}"))
+        self.open_holding(token, &self.browser).await
+    }
+
+    /// [`Self::open`], in a browser or a web view holding `cookies`.
+    async fn open_holding(&self, token: &str, cookies: &str) -> Result<Viewer, WsError> {
+        let protocols = format!("{TAKEOVER_PROTOCOL}, {TAKEOVER_PROTOCOL}.{token}");
+        self.connect(&protocols, cookies)
             .await
             .map(|(socket, _)| socket)
     }
 
-    /// Open the takeover socket offering `protocols` as its
-    /// `Sec-WebSocket-Protocol`, answering the upgrade response too.
+    /// Open the takeover socket in the athlete's own browser, offering
+    /// `protocols` as its `Sec-WebSocket-Protocol`, answering the upgrade
+    /// response too.
     async fn open_offering(&self, protocols: &str) -> Result<(Viewer, WsResponse), WsError> {
+        self.connect(protocols, &self.browser).await
+    }
+
+    async fn connect(
+        &self,
+        protocols: &str,
+        cookies: &str,
+    ) -> Result<(Viewer, WsResponse), WsError> {
         let mut request = self.socket_request("");
-        request.headers_mut().insert(
+        let headers = request.headers_mut();
+        headers.insert(
             "sec-websocket-protocol",
             HeaderValue::from_str(protocols).unwrap(),
         );
+        if !cookies.is_empty() {
+            headers.insert("cookie", HeaderValue::from_str(cookies).unwrap());
+        }
         connect_async(request).await
+    }
+
+    /// The takeover token a hosted page's sign-in, `attempt_id`, is handed.
+    fn hosted_token(&self, attempt_id: &str) -> String {
+        mint_takeover_link_token(
+            &MintTakeoverTokenArgs {
+                user_id: self.user_id,
+                tenant_id: self.tenant_id.as_uuid(),
+                provider: SCIOTTE_GARMIN,
+                attempt_id,
+                link: Some(TakeoverLink {
+                    channel: "telegram".to_owned(),
+                    channel_thread: None,
+                    target: CONNECT_PROVIDER.to_owned(),
+                }),
+            },
+            &self.resources.auth_routes_context().admin_jwt_secret,
+        )
+        .unwrap()
+    }
+
+    /// The connect link a chat sends the athlete.
+    fn connect_link(&self) -> String {
+        mint_connect_link_token(
+            self.user_id,
+            self.tenant_id.as_uuid(),
+            "telegram",
+            None,
+            &self.resources.auth_routes_context().admin_jwt_secret,
+        )
+        .unwrap()
     }
 
     /// The upgrade request of the takeover socket, with `query` after its path.
@@ -643,21 +724,7 @@ async fn a_hosted_takeover_sign_in_carries_no_grant_authorization_url() {
     let attempt_id = attempt();
     athlete.park(&email(CHALLENGED), &attempt_id).await;
     // The takeover token the picker's sign-in would have been handed.
-    let token = mint_takeover_link_token(
-        &MintTakeoverTokenArgs {
-            user_id: athlete.user_id,
-            tenant_id: athlete.tenant_id.as_uuid(),
-            provider: SCIOTTE_GARMIN,
-            attempt_id: &attempt_id,
-            link: Some(TakeoverLink {
-                channel: "telegram".to_owned(),
-                channel_thread: None,
-                target: CONNECT_PROVIDER.to_owned(),
-            }),
-        },
-        &athlete.resources.auth_routes_context().admin_jwt_secret,
-    )
-    .unwrap();
+    let token = athlete.hosted_token(&attempt_id);
     let mut viewer = athlete.open(&token).await.expect("the relay upgrades");
 
     let answer = sign_in_through(&mut viewer).await;
@@ -715,14 +782,7 @@ async fn a_cancelled_attempts_sign_in_is_refused_even_through_the_relay() {
 async fn a_token_that_is_not_a_takeover_token_opens_nothing() {
     let athlete = Athlete::new().await;
     athlete.park(&email(CHALLENGED), &attempt()).await;
-    let connect = mint_connect_link_token(
-        athlete.user_id,
-        athlete.tenant_id.as_uuid(),
-        "slack",
-        None,
-        &athlete.resources.auth_routes_context().admin_jwt_secret,
-    )
-    .unwrap();
+    let connect = athlete.connect_link();
     for token in [connect.as_str(), "not-a-token"] {
         match athlete.open(token).await {
             Err(WsError::Http(response)) => assert_eq!(
@@ -742,8 +802,15 @@ async fn a_token_that_is_not_a_takeover_token_opens_nothing() {
 async fn a_token_for_someone_without_a_parked_sign_in_reaches_no_flow() {
     let athlete = Athlete::new().await;
     athlete.park(&email(CHALLENGED), &attempt()).await;
-    // A takeover token for another athlete, who parked nothing.
-    let stranger = Uuid::new_v4();
+    // A takeover token for another athlete, in their own browser, who parked
+    // nothing.
+    let (stranger, _) = create_test_user_with_email(
+        &athlete.resources.agent.database,
+        &format!("stranger-{}@example.com", Uuid::new_v4()),
+    )
+    .await
+    .unwrap();
+    let theirs = session_cookie(&athlete.resources, stranger).await;
     let token = mint_takeover_link_token(
         &MintTakeoverTokenArgs {
             user_id: stranger,
@@ -755,7 +822,7 @@ async fn a_token_for_someone_without_a_parked_sign_in_reaches_no_flow() {
         &athlete.resources.auth_routes_context().admin_jwt_secret,
     )
     .unwrap();
-    match athlete.open(&token).await {
+    match athlete.open_holding(&token, &theirs).await {
         Err(WsError::Http(response)) => assert_eq!(
             response.status(),
             400,
@@ -919,4 +986,168 @@ async fn a_socket_offering_no_token_opens_nothing() {
             other.map(|_| ())
         ),
     }
+}
+
+// ============================================================================
+// Whose check it is
+// ============================================================================
+
+/// The socket is refused as unauthenticated.
+fn assert_refused(opened: Result<Viewer, WsError>, holding: &str) {
+    match opened {
+        Err(WsError::Http(response)) => assert_eq!(
+            response.status(),
+            401,
+            "bug: a socket holding {holding} is not refused as unauthenticated"
+        ),
+        other => panic!(
+            "bug: a socket holding {holding} opens the check: {:?}",
+            other.map(|_| ())
+        ),
+    }
+}
+
+/// The app's web view holds no session: what opens the check there is the
+/// cookie the app was handed when it posted the sign-in.
+#[tokio::test]
+async fn the_app_that_posted_the_sign_in_finishes_it_in_its_web_view() {
+    let athlete = Athlete::new().await;
+    let (token, cookie) = athlete
+        .park_in_the_app(&email(CHALLENGED), &attempt())
+        .await;
+
+    let mut viewer = athlete
+        .open_holding(&token, &cookie)
+        .await
+        .expect("the app's web view opens its check");
+
+    sign_in_through(&mut viewer).await;
+    assert!(
+        athlete.holds_garmin_session().await,
+        "the session is stored"
+    );
+}
+
+/// A refusal leaves the parked sign-in as it was: the athlete still finishes
+/// it.
+#[tokio::test]
+async fn a_check_opens_nowhere_but_with_its_athlete() {
+    let athlete = Athlete::new().await;
+    let attempt_id = attempt();
+    let (token, _) = athlete
+        .park_in_the_app(&email(CHALLENGED), &attempt_id)
+        .await;
+    let (someone_else, _) = create_test_user_with_email(
+        &athlete.resources.agent.database,
+        &format!("someone-else-{}@example.com", Uuid::new_v4()),
+    )
+    .await
+    .unwrap();
+    let theirs = session_cookie(&athlete.resources, someone_else).await;
+
+    assert_refused(athlete.open_holding(&token, "").await, "the token alone");
+    assert_refused(
+        athlete.open_holding(&token, &theirs).await,
+        "another account's session",
+    );
+
+    let key = athlete.cancel_key(&attempt_id);
+    assert!(
+        !reader().0.cancels.lock().unwrap().contains(&key),
+        "bug: a refused socket ends the athlete's sign-in"
+    );
+    let mut viewer = athlete.open(&token).await.expect("the athlete's own opens");
+    sign_in_through(&mut viewer).await;
+}
+
+/// The app's cookie counts for its own attempt, from the cookie alone.
+#[tokio::test]
+async fn the_apps_cookie_opens_its_own_check_and_nothing_else() {
+    let athlete = Athlete::new().await;
+    let (_, earlier) = athlete
+        .park_in_the_app(&email(CHALLENGED), &attempt())
+        .await;
+    let attempt_id = attempt();
+    let (token, cookie) = athlete
+        .park_in_the_app(&email(CHALLENGED), &attempt_id)
+        .await;
+    let (_, value) = cookie.split_once('=').unwrap();
+
+    assert_refused(
+        athlete.open_holding(&token, &earlier).await,
+        "an earlier attempt's cookie",
+    );
+    assert_refused(
+        athlete
+            .open_holding(&athlete.hosted_token(&attempt_id), &cookie)
+            .await,
+        "the app's cookie on a hosted page's check",
+    );
+    let offered = format!(
+        "{TAKEOVER_PROTOCOL}, {TAKEOVER_PROTOCOL}.{token}, {TAKEOVER_PROTOCOL}.{}",
+        value.replace(['=', '/', '+'], "-")
+    );
+    assert_refused(
+        athlete
+            .connect(&offered, "")
+            .await
+            .map(|(socket, _)| socket),
+        "its value anywhere but in the cookie",
+    );
+}
+
+/// A hosted page opened from a chat holds no web session: its browser signed in
+/// to the account on the page, and goes on to the check with that.
+#[tokio::test]
+async fn a_browser_that_signed_in_on_a_hosted_page_finishes_its_check() {
+    let mut config = common::test_server_config_with_sciotte_usr_pwd_garmin(&reader().1);
+    // Where the sign-in returns: an origin the web app signs in on.
+    config
+        .base_url
+        .clone_from(&config.oauth2_server.first_party_redirects.web_origins[0]);
+    let resources = common::create_test_server_resources_with_config(config)
+        .await
+        .unwrap();
+    word_the_sign_in(&resources);
+    let athlete = Athlete::on(resources).await;
+    let routes = || AuthRoutes::routes(athlete.resources.auth_routes_context());
+    let mut browser = Browser::default();
+    let link = athlete.connect_link();
+    let page = browser
+        .send(
+            routes(),
+            AxumTestRequest::get(&format!("/providers/connect?token={link}")),
+        )
+        .await
+        .text();
+    sign_in_from(&athlete.resources, &mut browser, &page, &athlete.email).await;
+
+    let session = connect_session(
+        &link,
+        &athlete.resources.auth_routes_context().admin_jwt_secret,
+    );
+    let (status, answer) = athlete
+        .login_with(
+            &format!("Bearer {session}"),
+            &email(CHALLENGED),
+            Some(&attempt()),
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert!(
+        answer.get("takeover_cookie").is_none(),
+        "bug: a hosted page is handed the app's cookie: {answer}"
+    );
+    let token = answer["takeover_url"]
+        .as_str()
+        .and_then(|url| url.split_once("#token="))
+        .map(|(_, token)| urlencoding::decode(token).unwrap().into_owned())
+        .expect("the check's link");
+
+    assert_refused(athlete.open_holding(&token, "").await, "the token alone");
+    let mut viewer = athlete
+        .open_holding(&token, &browser.cookie_header())
+        .await
+        .expect("the browser that signed in opens the check");
+    sign_in_through(&mut viewer).await;
 }

@@ -24,7 +24,8 @@
 macro_rules! channel_config_columns {
     () => {
         "id, tenant_id, channel_type, api_key, api_secret, webhook_secret, \
-         verify_token, account_id, phone_number, bot_token, is_active, created_at, updated_at"
+         verify_token, account_id, phone_number, bot_token, is_active, platform_scope, \
+         created_at, updated_at"
     };
 }
 
@@ -67,10 +68,23 @@ pub(crate) const LIST_CHANNEL_CONFIGS_SQL: &str = r"
 
 /// Every active config for a channel type, across tenants: the inbound
 /// webhook carries no Pierre auth, so each tenant's signing secret is tried.
+/// Platform-scope rows come first, the most recently seeded ahead, as
+/// [`RESOLVE_CHANNEL_CONFIG_SQL`] ranks them.
 pub(crate) const CONFIGS_BY_CHANNEL_TYPE_SQL: &str = concat!(
     "SELECT ",
     channel_config_columns!(),
     " FROM messaging_channel_configs WHERE channel_type = $1 AND is_active = TRUE \
+     ORDER BY CASE WHEN platform_scope = TRUE THEN 0 ELSE 1 END, updated_at DESC, id"
+);
+
+/// Every config another tenant holds for a channel type whose identity is
+/// taken: the active ones, and the deployment's own whether active or not.
+pub(crate) const COMPETING_CHANNEL_CONFIGS_SQL: &str = concat!(
+    "SELECT ",
+    channel_config_columns!(),
+    " FROM messaging_channel_configs \
+     WHERE channel_type = $1 AND tenant_id <> $2 \
+       AND (is_active = TRUE OR platform_scope = TRUE) \
      ORDER BY created_at, id"
 );
 
@@ -310,17 +324,6 @@ pub(crate) const GET_CHANNEL_LINK_SQL: &str = r"
             SELECT id, tenant_id, user_id, channel_type, channel_user_id, display_name, linked_at
             FROM messaging_channel_links
             WHERE tenant_id = $1 AND channel_type = $2 AND channel_user_id = $3
-            ";
-
-/// The tenant that owns the earliest link for a channel identity, across
-/// tenants: the backfill push runs under the athlete's tenant but sends
-/// through the bot tenant's channel config.
-pub(crate) const CHANNEL_LINK_TENANT_SQL: &str = r"
-            SELECT tenant_id
-            FROM messaging_channel_links
-            WHERE channel_type = $1 AND channel_user_id = $2
-            ORDER BY linked_at
-            LIMIT 1
             ";
 
 /// Every link a user holds, with the link's own locale override.

@@ -220,6 +220,8 @@ pub async fn retract_activities(
 /// nothing left to name it. Never run by a retraction that a later read
 /// undoes — a write taken back, a window evicted on an empty answer — whose
 /// activity comes back under the same id and finds its rows.
+/// An activity its grant may no longer see is no such retraction: it is
+/// erased, and starts afresh if it is shown again.
 ///
 /// A run's personal bests and scan go under any key of the run's service
 /// (`precedence::same_service_keys` of its origin), once no other key's

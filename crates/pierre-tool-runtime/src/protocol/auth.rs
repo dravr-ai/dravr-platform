@@ -40,6 +40,8 @@ mod single_flight;
 /// The refresh of a stored token: descriptor-driven, single-flight, compare-and-swap
 mod token_refresh;
 
+pub use token_refresh::GrantStanding;
+
 /// The OAuth client a stored token is signed by.
 pub(crate) struct SigningClient {
     /// The client's id: the app a provider counts the token's calls against.

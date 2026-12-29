@@ -78,6 +78,8 @@ struct Fixture {
     /// athlete's link there.
     bot: TenantId,
     channel: Arc<CapturingChannel>,
+    /// The bots the reporter sent through.
+    resolver: Arc<FakeResolver>,
     reporter: ServerCommitmentReporter,
 }
 
@@ -87,13 +89,17 @@ async fn fixture(captured: ChannelType) -> Fixture {
     let (_, bot) = seed_user(&resources.agent.database).await;
     let channel = Arc::new(CapturingChannel::for_channel(captured));
     let resolver = Arc::new(FakeResolver::new(Arc::<CapturingChannel>::clone(&channel)));
-    let reporter = ServerCommitmentReporter::new(Arc::clone(&resources), resolver);
+    let reporter = ServerCommitmentReporter::new(
+        Arc::clone(&resources),
+        Arc::<FakeResolver>::clone(&resolver),
+    );
     Fixture {
         resources,
         user,
         tenant,
         bot,
         channel,
+        resolver,
         reporter,
     }
 }
@@ -573,6 +579,42 @@ async fn a_verdict_counted_from_garmin_sessions_never_reaches_the_group() {
     assert!(
         f.stored_in_group(&group).await.is_empty(),
         "nothing is stored in the group's conversation"
+    );
+}
+
+/// A group's verdict is said by the bot that sits in the group, whatever
+/// other workspace linked the athlete's chat id before it.
+#[tokio::test]
+async fn a_group_verdict_is_said_by_the_bot_in_the_group() {
+    let f = fixture(ChannelType::Telegram).await;
+    let db = &f.resources.agent.database;
+    let (other_user, other_tenant) = seed_user(db).await;
+    seed_channel_link(
+        db,
+        &other_user.to_string(),
+        other_tenant,
+        "telegram",
+        "tg-user-11",
+    )
+    .await;
+    let group = f
+        .group(
+            "telegram",
+            "tg-user-11",
+            "-1007770011",
+            Timestamp::now() - Elapsed::hours(3),
+        )
+        .await;
+    let mut commitment = labeled(f.tenant, f.user, CommitmentOutcome::Met, 3, 3);
+    commitment.conversation_id = Some(group);
+
+    f.reporter.report(&commitment).await;
+
+    assert_eq!(f.recipients(), vec!["-1007770011".to_owned()]);
+    assert_eq!(
+        f.resolver.resolved.lock().unwrap().as_slice(),
+        &[(f.bot, "telegram".to_owned())],
+        "bug: another workspace's bot was asked to speak in the group"
     );
 }
 

@@ -59,15 +59,12 @@ impl ContremaitreConfig {
     pub fn from_env() -> Option<Self> {
         let repo = env::var("CONTREMAITRE_REPO").ok()?;
 
-        let github_pat = match env::var("CONTREMAITRE_GITHUB_PAT") {
-            Ok(pat) if !pat.is_empty() => pat,
-            _ => {
-                warn!(
-                    "CONTREMAITRE_REPO is set but CONTREMAITRE_GITHUB_PAT is missing — \
-                     contremaitre disabled"
-                );
-                return None;
-            }
+        let Some(github_pat) = configured_secret("CONTREMAITRE_GITHUB_PAT") else {
+            warn!(
+                "CONTREMAITRE_REPO is set but CONTREMAITRE_GITHUB_PAT is missing — \
+                 contremaitre disabled"
+            );
+            return None;
         };
 
         let webhook_secret = configured_secret("CONTREMAITRE_WEBHOOK_SECRET").unwrap_or_else(|| {

@@ -113,6 +113,16 @@ test.describe('Registration Page - Create-account link', () => {
     await expect(page).toHaveURL((url) => url.pathname === '/');
   });
 
+  // A connect's sign-in page sends an athlete with no password here (carnet#2197).
+  test('/forgot-password opens the set-a-password form and cleans the URL', async ({ page }) => {
+    await setupBasicMocks(page);
+    await page.goto('/forgot-password');
+
+    await expect(page.locator('input[name="email"]')).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('input[name="displayName"]')).not.toBeVisible();
+    await expect(page).toHaveURL((url) => url.pathname === '/');
+  });
+
   test('a reload after the link lands on sign-in', async ({ page }) => {
     await setupBasicMocks(page);
     await page.goto('/register');

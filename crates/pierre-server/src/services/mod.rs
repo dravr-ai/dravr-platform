@@ -98,6 +98,10 @@ pub mod gear_ledger;
 /// An uploaded lab report read into pending FHIR Observations for the athlete's review (carnet#1544)
 pub mod lab_documents;
 
+/// Which workspace's bot a stored channel config names, and which one a socket receives as
+#[cfg(feature = "client-messaging")]
+pub mod channel_bot;
+
 /// Discord Gateway WebSocket client — bridges real-time messages and reactions to the webhook pipeline
 #[cfg(feature = "client-messaging")]
 pub mod discord_gateway;
@@ -331,9 +335,6 @@ pub mod coaching_workers;
 /// fetches, so a quiet athlete's window still gets counted.
 pub mod commitment_refresher;
 
-/// The disconnect chokepoint for a withdrawn OAuth grant, and the reconnect
-/// notice of the grant-only athlete it served (carnet#1494).
-pub mod grant_withdrawal;
 /// Assembles and starts the Strava seat reclaimer (carnet#505).
 pub mod seat_reclaim_worker;
 

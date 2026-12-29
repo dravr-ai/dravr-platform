@@ -65,15 +65,14 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     // The hosted connect picker's OAuth start: a form POST authorized by the
     // connect session in its body, which a cross-site page cannot hold.
     "/api/providers/connect/oauth-init",
-    // The page a provider callback shows outside the starter's session
-    // (carnet#2197), for fitness providers and for calendars: an HTML form
-    // cannot send the header. The single-use state and the provider's code in
-    // its body are what a forging page cannot hold together.
-    "/api/oauth/connect/confirm",
-    "/api/calendar-sources/connect/confirm",
-    // The chat link page's confirmation (carnet#2197): an HTML form carrying a
-    // short-lived signed proof of the sign-in it follows.
-    "/messaging/link/confirm",
+    // The cancel button of the page a provider callback shows outside its
+    // account's browser (carnet#2197), for fitness providers, for calendars
+    // and for chat apps: an HTML form cannot send the header. What it gives up
+    // is read from a sealed `SameSite=Lax` cookie, which a cross-site form
+    // never sends.
+    "/api/oauth/connect/resume",
+    "/api/calendar-sources/connect/resume",
+    "/api/messaging/link/resume",
 ];
 
 /// Validate the CSRF token on a state-changing HTTP request.

@@ -25,8 +25,9 @@
 //! a webhook, so the Gateway client in dravr-canot requests the reaction
 //! intents, decodes `MESSAGE_REACTION_ADD` / `MESSAGE_REACTION_REMOVE`, and
 //! hands them over as [`InboundReaction`]s. The webhook paths call
-//! [`apply_reactions`] on the parsed body; the two socket paths hand their
-//! stream to [`consume_reactions`]. All of them land in the same write.
+//! [`apply_reactions`] on the parsed body with the workspace that body
+//! verified for; the two socket paths hand [`consume_reactions`] their stream
+//! and the bot the socket runs for. All of them land in the same write.
 //!
 //! # Who is allowed to rate
 //!
@@ -37,6 +38,14 @@
 //! repository's own ownership gate would refuse the write anyway; the guard
 //! here is what keeps a group room from turning every refusal into a logged
 //! error.
+//!
+//! A reaction names a message by the channel's id alone, and any workspace's
+//! bot can report one. It speaks for the athlete only when they linked their
+//! chat through that bot: the workspace the reaction was verified for holds a
+//! link for the reactor, and the link names the athlete's own account.
+//! Anything else is dropped, whether it would set a rating or clear one. The
+//! check is on the link, never on the session's workspace: a DM's session is
+//! filed under the athlete's own, which is not the platform bot's.
 
 use std::slice;
 use std::sync::Arc;
@@ -44,12 +53,13 @@ use std::sync::Arc;
 use dravr_canot::channels::descriptor_for;
 use dravr_canot::descriptor::ChannelDescriptor;
 use pierre_core::models::messaging::{ChannelType, InboundReaction, ReactionAction};
-use pierre_core::models::UpsertMessageFeedbackParams;
+use pierre_core::models::{TenantId, UpsertMessageFeedbackParams};
 use pierre_database::repositories::{MessagingRepository, ReactionFeedbackTarget};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use crate::mcp::resources::ServerContext;
+use crate::services::channel_bot::SocketBot;
 use crate::services::feedback_events::{self, FeedbackRecorded, FeedbackSource};
 
 /// Emoji and channel-native reaction names that read as approval.
@@ -138,13 +148,18 @@ pub fn rating_for_emoji(emoji: &str) -> Option<&'static str> {
 }
 
 /// Apply every reaction in one webhook payload to the feedback store.
+/// `bot_tenant` is the workspace whose bot the payload was verified for.
 ///
 /// Removals are applied before additions. One Telegram `message_reaction`
 /// update reports the reactor's whole reaction set before and after, so
 /// swapping 👍 for 👎 arrives as an addition and a removal together —
 /// clearing first is what leaves the athlete on the rating they just chose
 /// rather than on nothing.
-pub async fn apply_reactions(resources: &Arc<ServerContext>, reactions: &[InboundReaction]) {
+pub async fn apply_reactions(
+    resources: &Arc<ServerContext>,
+    bot_tenant: TenantId,
+    reactions: &[InboundReaction],
+) {
     for reaction in reactions
         .iter()
         .filter(|r| matches!(r.action, ReactionAction::Removed))
@@ -154,7 +169,7 @@ pub async fn apply_reactions(resources: &Arc<ServerContext>, reactions: &[Inboun
                 .filter(|r| matches!(r.action, ReactionAction::Added)),
         )
     {
-        apply_one(resources, reaction).await;
+        apply_one(resources, bot_tenant, reaction).await;
     }
 }
 
@@ -162,7 +177,8 @@ pub async fn apply_reactions(resources: &Arc<ServerContext>, reactions: &[Inboun
 ///
 /// Slack Socket Mode and the Discord Gateway push reactions as they happen
 /// rather than posting a body to a webhook, so each hands the receiving end of
-/// its reaction channel here. `source` names the feed in the log lines.
+/// its reaction channel here, with the `bot` its socket runs for. `source`
+/// names the feed in the log lines.
 ///
 /// A reaction whose channel does not declare inbound reactions is dropped
 /// without a write: the descriptor is the channel's own statement of what it
@@ -170,18 +186,24 @@ pub async fn apply_reactions(resources: &Arc<ServerContext>, reactions: &[Inboun
 /// reason.
 pub async fn consume_reactions(
     resources: Arc<ServerContext>,
+    bot: SocketBot,
     source: &'static str,
     mut rx: mpsc::Receiver<InboundReaction>,
 ) {
     while let Some(reaction) = rx.recv().await {
-        apply_streamed(&resources, source, &reaction).await;
+        apply_streamed(&resources, &bot, source, &reaction).await;
     }
     info!(source, "reaction consumer stopped");
 }
 
 /// Apply one streamed reaction, unless its channel declares no inbound
-/// reactions.
-async fn apply_streamed(resources: &Arc<ServerContext>, source: &str, reaction: &InboundReaction) {
+/// reactions or no stored config is the socket's bot.
+async fn apply_streamed(
+    resources: &Arc<ServerContext>,
+    bot: &SocketBot,
+    source: &str,
+    reaction: &InboundReaction,
+) {
     debug!(
         source,
         channel = %reaction.channel_type,
@@ -197,16 +219,25 @@ async fn apply_streamed(resources: &Arc<ServerContext>, source: &str, reaction: 
         );
         return;
     }
-    apply_reactions(resources, slice::from_ref(reaction)).await;
+    let Some((bot_tenant, _config)) = bot.config(resources.common.repos.messaging.as_ref()).await
+    else {
+        return;
+    };
+    apply_reactions(resources, bot_tenant, slice::from_ref(reaction)).await;
 }
 
 /// Resolve one reaction to a chat message and write (or clear) the rating.
 ///
 /// Every way this can decline — an emoji that is not a rating, a channel
 /// message the platform never sent, a reactor who is not the conversation's
-/// athlete — is a logged no-op. A reaction is unsolicited input on a message
-/// that may be months old; none of those cases is a fault to surface.
-async fn apply_one(resources: &Arc<ServerContext>, reaction: &InboundReaction) {
+/// athlete, a bot the athlete did not link — is a logged no-op. A reaction is
+/// unsolicited input on a message that may be months old; none of those cases
+/// is a fault to surface.
+async fn apply_one(
+    resources: &Arc<ServerContext>,
+    bot_tenant: TenantId,
+    reaction: &InboundReaction,
+) {
     let Some(rating) = rating_for_emoji(&reaction.emoji) else {
         debug!(
             channel = %reaction.channel_type,
@@ -219,18 +250,70 @@ async fn apply_one(resources: &Arc<ServerContext>, reaction: &InboundReaction) {
         return;
     };
 
-    if reaction.reactor_id != target.channel_user_id {
-        info!(
-            channel = %reaction.channel_type,
-            conversation_id = %target.conversation_id,
-            "reaction came from a room member who is not the conversation's athlete; not recorded"
-        );
+    if !is_the_athletes(resources, bot_tenant, reaction, &target).await {
         return;
     }
 
     match reaction.action {
         ReactionAction::Added => record_rating(resources, &target, rating, reaction).await,
         ReactionAction::Removed => clear_rating(resources, &target, reaction).await,
+    }
+}
+
+/// Whether `reaction` is the conversation's athlete's own, sent through a bot
+/// they linked. One that is not is logged.
+async fn is_the_athletes(
+    resources: &Arc<ServerContext>,
+    bot_tenant: TenantId,
+    reaction: &InboundReaction,
+    target: &ReactionFeedbackTarget,
+) -> bool {
+    if reaction.reactor_id != target.channel_user_id {
+        info!(
+            channel = %reaction.channel_type,
+            conversation_id = %target.conversation_id,
+            "reaction came from a room member who is not the conversation's athlete; not recorded"
+        );
+        return false;
+    }
+
+    if !linked_through(resources, bot_tenant, reaction, target).await {
+        info!(
+            channel = %reaction.channel_type,
+            tenant_id = %bot_tenant,
+            conversation_id = %target.conversation_id,
+            "reaction came through a bot the conversation's athlete is not linked to; not recorded"
+        );
+        return false;
+    }
+    true
+}
+
+/// Whether the bot of `bot_tenant` holds the reactor's link to the account
+/// `target`'s conversation belongs to. A failed read is logged and answers
+/// no: nothing then says the reaction is the athlete's.
+async fn linked_through(
+    resources: &Arc<ServerContext>,
+    bot_tenant: TenantId,
+    reaction: &InboundReaction,
+    target: &ReactionFeedbackTarget,
+) -> bool {
+    match resources
+        .common
+        .repos
+        .messaging
+        .get_channel_link(
+            bot_tenant,
+            &reaction.channel_type.to_string(),
+            &reaction.reactor_id,
+        )
+        .await
+    {
+        Ok(link) => link.is_some_and(|link| link["user_id"] == target.user_id.as_str()),
+        Err(e) => {
+            warn!(error = %e, "reaction: the reactor's channel link could not be read");
+            false
+        }
     }
 }
 

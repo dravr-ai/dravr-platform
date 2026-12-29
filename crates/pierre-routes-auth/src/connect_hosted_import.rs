@@ -33,22 +33,23 @@
 //! with the web and mobile import screens.
 
 use axum::extract::{Query, State};
-use axum::http::{header, HeaderMap};
+use axum::http::{header, HeaderMap, Uri};
 use axum::response::{Html, IntoResponse, Response};
 use pierre_contremaitre::hosted_strings::{
     IMPORT_GARMIN_FAILURES, IMPORT_GARMIN_REFUSALS, IMPORT_STRAVA_FAILURES, IMPORT_STRAVA_REFUSALS,
-    KEY_HOSTED_COMMON_LINKED_FROM, KEY_HOSTED_ERROR_GENERIC, KEY_HOSTED_ERROR_INVALID_LINK,
-    KEY_HOSTED_ERROR_LINK_ALREADY_OPENED, KEY_HOSTED_ERROR_MALFORMED_LINK,
-    KEY_HOSTED_ERROR_MISSING_TOKEN, KEY_HOSTED_IMPORT_DONE_TITLE, KEY_HOSTED_IMPORT_NOT_IMPORTED,
-    KEY_HOSTED_IMPORT_PROGRESS, KEY_HOSTED_IMPORT_STOPPED, KEY_IMPORT_GARMIN_INTRO,
-    KEY_IMPORT_GARMIN_IN_PROGRESS, KEY_IMPORT_GARMIN_LINK_HINT, KEY_IMPORT_GARMIN_LINK_LABEL,
-    KEY_IMPORT_GARMIN_PROGRESS_STARTING, KEY_IMPORT_GARMIN_STEP1_BODY,
-    KEY_IMPORT_GARMIN_STEP1_OPEN, KEY_IMPORT_GARMIN_STEP1_TITLE, KEY_IMPORT_GARMIN_STEP2_TITLE,
-    KEY_IMPORT_STATE_AWAITING_LINK, KEY_IMPORT_STATE_DOWNLOADING, KEY_IMPORT_STATE_QUEUED,
-    KEY_IMPORT_STRAVA_GENERIC_ERROR, KEY_IMPORT_STRAVA_INTRO, KEY_IMPORT_STRAVA_IN_PROGRESS,
-    KEY_IMPORT_STRAVA_LINK_LABEL, KEY_IMPORT_STRAVA_PROGRESS_STARTING, KEY_IMPORT_STRAVA_STARTING,
-    KEY_IMPORT_STRAVA_STEP1_BODY, KEY_IMPORT_STRAVA_STEP1_OPEN, KEY_IMPORT_STRAVA_STEP1_TITLE,
-    KEY_IMPORT_STRAVA_STEP2_TITLE, KEY_IMPORT_UNAVAILABLE,
+    KEY_HOSTED_COMMON_CONNECTS_TO, KEY_HOSTED_COMMON_LINKED_FROM, KEY_HOSTED_ERROR_GENERIC,
+    KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_ERROR_LINK_ALREADY_OPENED,
+    KEY_HOSTED_ERROR_MALFORMED_LINK, KEY_HOSTED_ERROR_MISSING_TOKEN, KEY_HOSTED_IMPORT_DONE_TITLE,
+    KEY_HOSTED_IMPORT_NOT_IMPORTED, KEY_HOSTED_IMPORT_PROGRESS, KEY_HOSTED_IMPORT_STOPPED,
+    KEY_IMPORT_GARMIN_INTRO, KEY_IMPORT_GARMIN_IN_PROGRESS, KEY_IMPORT_GARMIN_LINK_HINT,
+    KEY_IMPORT_GARMIN_LINK_LABEL, KEY_IMPORT_GARMIN_PROGRESS_STARTING,
+    KEY_IMPORT_GARMIN_STEP1_BODY, KEY_IMPORT_GARMIN_STEP1_OPEN, KEY_IMPORT_GARMIN_STEP1_TITLE,
+    KEY_IMPORT_GARMIN_STEP2_TITLE, KEY_IMPORT_STATE_AWAITING_LINK, KEY_IMPORT_STATE_DOWNLOADING,
+    KEY_IMPORT_STATE_QUEUED, KEY_IMPORT_STRAVA_GENERIC_ERROR, KEY_IMPORT_STRAVA_INTRO,
+    KEY_IMPORT_STRAVA_IN_PROGRESS, KEY_IMPORT_STRAVA_LINK_LABEL,
+    KEY_IMPORT_STRAVA_PROGRESS_STARTING, KEY_IMPORT_STRAVA_STARTING, KEY_IMPORT_STRAVA_STEP1_BODY,
+    KEY_IMPORT_STRAVA_STEP1_OPEN, KEY_IMPORT_STRAVA_STEP1_TITLE, KEY_IMPORT_STRAVA_STEP2_TITLE,
+    KEY_IMPORT_UNAVAILABLE,
 };
 use pierre_core::constants::oauth_providers::{GARMIN_ARCHIVE, STRAVA_ARCHIVE};
 use pierre_core::html::{escape_html_attribute, with_hosted_page_css};
@@ -59,7 +60,7 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::connect_hosted_templates::render_connect_error_page;
-use crate::connect_session::{admit_link_holder, session_from_cookie};
+use crate::connect_session::{admit_link_holder, admit_owner, asked_for, session_from_cookie};
 use crate::hosted_page::{locale_for_reader, script_json, PageStrings};
 use crate::short_link::preferred_locale;
 use crate::AuthRoutesContext;
@@ -173,6 +174,7 @@ fn error_page(resources: &AuthRoutesContext, locale: &str, message_key: &str) ->
 pub(crate) async fn handle_connect_import_page(
     State(resources): State<AuthRoutesContext>,
     headers: HeaderMap,
+    uri: Uri,
     Query(query): Query<ConnectImportQuery>,
 ) -> Response {
     let browser_locale = preferred_locale(&headers);
@@ -201,6 +203,11 @@ pub(crate) async fn handle_connect_import_page(
     if let Err(message_key) = admit_link_holder(&resources, user_id).await {
         return error_page(&resources, strings.locale(), message_key);
     }
+    let account = match admit_owner(&resources, &headers, asked_for(&uri), &strings, user_id).await
+    {
+        Ok(account) => account,
+        Err(page) => return *page,
+    };
     let requested = query.source.as_deref().unwrap_or(STRAVA_ARCHIVE);
     match import_page_for(&resources, &claims, requested) {
         Ok((source, import_token)) => {
@@ -216,6 +223,7 @@ pub(crate) async fn handle_connect_import_page(
                 Html(render_import_page(
                     &strings,
                     &ImportPage {
+                        account: &account,
                         back_url: &back_url,
                         import_token: &import_token,
                         channel: &claims.channel,
@@ -251,6 +259,8 @@ fn import_page_for(
 
 /// What one rendering of the import page carries.
 struct ImportPage<'a> {
+    /// The Dravr account the import goes to, by its masked address.
+    account: &'a str,
     /// The picker page the Back link returns to, by its page id.
     back_url: &'a str,
     /// The import token the page's script calls the import routes with.
@@ -304,6 +314,10 @@ fn render_import_page(strings: &PageStrings<'_>, page: &ImportPage<'_>) -> Strin
         .replace("{{LINK_LABEL}}", &strings.html(source.link_label, &[]))
         .replace("{{LINK_HINT}}", &line(source.link_hint))
         .replace("{{AWAITING_LINE}}", &line(source.awaiting_link))
+        .replace(
+            "{{CONNECTS_TO}}",
+            &strings.html(KEY_HOSTED_COMMON_CONNECTS_TO, &[page.account]),
+        )
         .replace(
             "{{LINKED_FROM}}",
             &strings.html(

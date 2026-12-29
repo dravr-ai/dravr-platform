@@ -28,6 +28,7 @@ use tracing::{debug, info, warn};
 type SlackWs = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 use crate::mcp::resources::ServerContext;
+use crate::services::channel_bot::SocketBot;
 use crate::services::messaging_ingress;
 use crate::services::messaging_ingress::reactions;
 use crate::services::ops_slack;
@@ -86,14 +87,20 @@ pub fn start_slack_socket_mode(resources: &Arc<ServerContext>) {
         warn!("Slack Socket Mode: producer loop exited");
     });
 
+    let bot = SocketBot::new(
+        ChannelType::Slack,
+        resources.common.config.webhooks.slack_bot_token.clone(),
+    );
     let processor_resources = Arc::clone(resources);
+    let processor_bot = bot.clone();
     tokio::spawn(async move {
-        process_socket_messages(processor_resources, rx).await;
+        process_socket_messages(processor_resources, processor_bot, rx).await;
     });
 
     let reaction_resources = Arc::clone(resources);
     tokio::spawn(async move {
-        reactions::consume_reactions(reaction_resources, "Slack Socket Mode", reaction_rx).await;
+        reactions::consume_reactions(reaction_resources, bot, "Slack Socket Mode", reaction_rx)
+            .await;
     });
 
     info!(
@@ -396,6 +403,7 @@ pub async fn parse_socket_payload(
 /// persist + dispatch path the webhook handler uses.
 async fn process_socket_messages(
     resources: Arc<ServerContext>,
+    bot: SocketBot,
     mut rx: mpsc::Receiver<IncomingMessage>,
 ) {
     while let Some(message) = rx.recv().await {
@@ -404,7 +412,7 @@ async fn process_socket_messages(
             channel_message_id = %message.channel_message_id,
             "Slack Socket Mode: received message"
         );
-        let Some((tenant_id, adapter)) = resolve_slack_config(&resources).await else {
+        let Some((tenant_id, adapter)) = resolve_slack_config(&resources, &bot).await else {
             continue;
         };
         dispatch_message(&resources, tenant_id, adapter, message).await;
@@ -412,21 +420,20 @@ async fn process_socket_messages(
     info!("Slack Socket Mode: consumer stopped");
 }
 
-/// Resolve the Slack `ChannelConfig` row and build its adapter through the
-/// context's factory, the one every other Slack sender builds through.
+/// Resolve the Slack `ChannelConfig` row the socket's `bot` is stored in and
+/// build its adapter through the context's factory, the one every other Slack
+/// sender builds through.
 ///
 /// The `tenant_id` comes from the row so the ingress layer can scope
 /// tenant-owned conversation state.
 async fn resolve_slack_config(
     resources: &ServerContext,
+    bot: &SocketBot,
 ) -> Option<(TenantId, Arc<dyn MessagingChannel>)> {
     let data = resources.data();
     let db: &dyn MessagingRepository = data.repos().messaging.as_ref();
-    let configs = db.get_configs_by_channel_type("slack").await.ok()?;
-    let config = configs.first()?;
-    let tenant_id_str = config.get("tenant_id").and_then(|v| v.as_str())?;
-    let tenant_id = TenantId::parse_str(tenant_id_str).ok()?;
-    match socket_adapter(resources.mcp.channel_adapters.as_ref(), config) {
+    let (tenant_id, config) = bot.config(db).await?;
+    match socket_adapter(resources.mcp.channel_adapters.as_ref(), &config) {
         Ok(adapter) => Some((tenant_id, adapter)),
         Err(e) => {
             warn!(

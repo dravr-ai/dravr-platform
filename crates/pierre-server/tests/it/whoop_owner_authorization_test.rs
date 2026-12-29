@@ -33,6 +33,7 @@ use secrecy::SecretString;
 
 use std::sync::Arc;
 
+use crate::helpers::starter_browser::owners_routes;
 use axum::Router;
 use common::{create_test_server_resources, create_test_user, create_test_user_with_email};
 use dravr_tronc::dates::{Elapsed, Timestamp};
@@ -48,7 +49,6 @@ use pierre_core::models::{ConnectionType, TenantId, TenantOAuthCredentials, User
 use pierre_database::repositories::SyncCursorRow;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::provider_link_token::mint_connect_link_token;
-use pierre_routes_auth::AuthRoutes;
 use pierre_services::provider_notice::{outstanding_notice, require_notice_accepted};
 use pierre_tool_runtime::implementations::connection::{
     is_notice_refusal, mint_oauth_authorize_url, ConnectProviderTool,
@@ -130,7 +130,7 @@ async fn accepted(resources: &Arc<ServerContext>, user_id: Uuid) -> Option<Strin
 }
 
 fn routes(resources: &Arc<ServerContext>) -> Router {
-    AuthRoutes::routes(resources.auth_routes_context())
+    owners_routes(resources.auth_routes_context())
 }
 
 /// The web launch route: `(status, Location header, JSON body)`.

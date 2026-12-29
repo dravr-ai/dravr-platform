@@ -31,6 +31,7 @@ use axum::Router;
 use common::{create_test_server_resources_with_config, create_test_user, test_server_config};
 use helpers::axum_test::AxumTestRequest;
 use pierre_auth::config::{configured_credential, OAuthProviderConfig};
+use pierre_core::constant_time::UNSET_SECRET_PLACEHOLDER as PLACEHOLDER;
 use pierre_core::constants::oauth::providers::WHOOP;
 use pierre_core::models::{TenantId, User};
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -38,9 +39,6 @@ use pierre_routes_auth::AuthRoutes;
 use pierre_routes_identity::UserOAuthAppRoutes;
 use serde_json::{json, Value};
 use url::Url;
-
-/// What dravr-chantier `infra/modules/secrets/main.tf` seeds an unfilled secret with.
-const PLACEHOLDER: &str = "PLACEHOLDER_FILL_MANUALLY";
 
 /// The retired domain an old mobile build stored as an own app's redirect.
 const STALE_REDIRECT: &str = "https://pierre.fit/api/oauth/callback/whoop";

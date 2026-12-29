@@ -374,10 +374,10 @@ async fn deliver_sync(
 /// computes the HMAC-SHA256 of the request body using the webhook secret and
 /// verifies it matches using constant-time comparison.
 ///
-/// An unset `secret` (empty or whitespace only, `is_unset_secret`) rejects
-/// every request, as the startup warning for an unset
-/// `CONTREMAITRE_WEBHOOK_SECRET` says: anyone can compute an HMAC under the
-/// empty key or a lone newline, so a signature made with it proves no one.
+/// An unset `secret` (blank, or the infrastructure's placeholder,
+/// `is_unset_secret`) rejects every request, as the startup warning for an
+/// unset `CONTREMAITRE_WEBHOOK_SECRET` says: a signature made under a value
+/// that is no secret proves no one.
 ///
 /// # Errors
 ///

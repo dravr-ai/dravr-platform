@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use pierre_core::constant_time::configured_value;
 use pierre_core::constants::provider_seats::{
     GARMIN_SEAT_CAPACITY_DEFAULT, STRAVA_OAUTH_SEAT_CAP_DEFAULT,
 };
@@ -614,11 +615,16 @@ impl OAuth2ServerConfig {
             base_url.as_deref(),
             http_port,
         );
+        let other_origins: Vec<String> = previous_frontend_origins
+            .iter()
+            .chain(base_url.as_ref())
+            .cloned()
+            .collect();
         let first_party_redirects = FirstPartyRedirects {
             web_origins: first_party_web_origins(
                 env::var("FRONTEND_URL").ok().as_deref(),
                 &issuer_url,
-                previous_frontend_origins,
+                &other_origins,
             ),
         };
         Self {
@@ -960,10 +966,6 @@ fn callback_uri_under(base_url: Option<&str>, provider: &str, http_port: u16) ->
     format!("{base_url}/api/oauth/callback/{provider}")
 }
 
-/// The value dravr-chantier `infra/modules/secrets/main.tf` seeds every out-of-band secret
-/// with until a real one is added in Secret Manager.
-const UNSET_SECRET_PLACEHOLDER: &str = "PLACEHOLDER_FILL_MANUALLY";
-
 /// A provider credential from the environment, `None` when it is unset,
 /// blank, or still the infrastructure's placeholder.
 ///
@@ -976,12 +978,12 @@ pub fn credential_env(key: &str) -> Option<String> {
     configured_credential(env::var(key).ok())
 }
 
-/// The credential `raw` carries once trimmed, unless it is blank or the
-/// placeholder: how startup reads every provider credential it is handed.
+/// The credential `raw` carries once trimmed, unless it is unset
+/// ([`configured_value`]): how startup reads every provider credential it is
+/// handed.
 #[must_use]
 pub fn configured_credential(raw: Option<String>) -> Option<String> {
-    let value = raw?.trim().to_owned();
-    (!value.is_empty() && value != UNSET_SECRET_PLACEHOLDER).then_some(value)
+    configured_value(raw).map(|value| value.trim().to_owned())
 }
 
 /// Get environment variable or default value
@@ -992,6 +994,7 @@ fn env_var_or(key: &str, default: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pierre_core::constant_time::UNSET_SECRET_PLACEHOLDER;
 
     #[test]
     fn a_placeholder_or_blank_credential_reads_as_unset() {

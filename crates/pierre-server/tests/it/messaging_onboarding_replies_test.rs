@@ -33,6 +33,7 @@ use pierre_config::environment::{
 };
 use pierre_core::models::messaging::{ChannelType, MessageContent};
 use pierre_core::models::TenantId;
+use pierre_database::backends::UpsertChannelConfigParams;
 use pierre_database::repositories::MessagingRepository;
 use pierre_mcp_server::mcp::resources::{ServerContext, ServerContextOptions};
 use pierre_mcp_server::services::messaging_ingress::create_link_and_prompt;
@@ -195,6 +196,50 @@ async fn the_link_in_the_prompt_resolves_to_a_real_link_state() {
         state.is_some(),
         "the code handed to the user must resolve to a stored link state, got code: {code}"
     );
+}
+
+/// A Slack or Discord bot with no client secret can finish no link on the web,
+/// so its sender is not sent to a page that only fails; one with the secret is.
+#[tokio::test]
+async fn a_bot_that_cannot_finish_a_link_sends_no_link() {
+    let (resources, tenant) = context_with_tenant().await.expect("setup failed");
+    let db: &dyn MessagingRepository = resources.common.repos.messaging.as_ref();
+
+    for (secret, linked) in [(None, false), (Some("client-secret"), true)] {
+        db.upsert_channel_config(&UpsertChannelConfigParams {
+            id: "slack-bot",
+            tenant_id: tenant,
+            channel_type: "slack",
+            api_key: Some("client-id"),
+            api_secret: secret,
+            webhook_secret: Some("signing-secret"),
+            verify_token: None,
+            account_id: None,
+            phone_number: None,
+            bot_token: None,
+            is_active: true,
+        })
+        .await
+        .expect("the bot is configured");
+
+        let reply = create_link_and_prompt(
+            &resources,
+            db,
+            tenant,
+            ChannelType::Slack,
+            "slack-sender",
+            None,
+            "en",
+        )
+        .await;
+        let body = reply_text(&reply.content);
+        assert_eq!(
+            body.contains("/messaging/link/"),
+            linked,
+            "bug: with a client secret: {linked}, the reply is: {body}"
+        );
+        assert!(!body.is_empty(), "bug: the sender gets no answer");
+    }
 }
 
 /// Every channel a stranger can write from must get a reply addressed to them.

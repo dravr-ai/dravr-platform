@@ -12,11 +12,12 @@ use dravr_canot::channels::discord::gateway::{start_gateway, GatewayConfig, Gate
 use pierre_core::models::messaging::{ChannelType, InboundReaction, IncomingMessage};
 use pierre_core::models::TenantId;
 use pierre_database::repositories::MessagingRepository;
-use serde_json::Value;
+use secrecy::SecretString;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::mcp::resources::ServerContext;
+use crate::services::channel_bot::SocketBot;
 use crate::services::messaging_ingress;
 use crate::services::messaging_ingress::reactions;
 
@@ -46,6 +47,10 @@ pub fn start_discord_gateway(resources: &Arc<ServerContext>) {
         }
     };
 
+    let bot = SocketBot::new(
+        ChannelType::Discord,
+        Some(SecretString::from(bot_token.clone())),
+    );
     let config = gateway_config(
         bot_token,
         resources.mcp.channel_adapters.discord_gateway_url(),
@@ -63,13 +68,14 @@ pub fn start_discord_gateway(resources: &Arc<ServerContext>) {
     });
 
     let processor_resources = Arc::clone(resources);
+    let processor_bot = bot.clone();
     tokio::spawn(async move {
-        process_gateway_messages(processor_resources, rx).await;
+        process_gateway_messages(processor_resources, processor_bot, rx).await;
     });
 
     let reaction_resources = Arc::clone(resources);
     tokio::spawn(async move {
-        reactions::consume_reactions(reaction_resources, "Discord Gateway", reaction_rx).await;
+        reactions::consume_reactions(reaction_resources, bot, "Discord Gateway", reaction_rx).await;
     });
 
     info!("Discord Gateway: started");
@@ -98,6 +104,7 @@ fn gateway_config(bot_token: String, gateway_url: Option<String>) -> GatewayConf
 /// Process incoming messages from the Gateway mpsc channel
 async fn process_gateway_messages(
     resources: Arc<ServerContext>,
+    bot: SocketBot,
     mut rx: mpsc::Receiver<IncomingMessage>,
 ) {
     while let Some(message) = rx.recv().await {
@@ -106,7 +113,7 @@ async fn process_gateway_messages(
             sender_name = ?message.sender_name,
             "Discord Gateway: received message"
         );
-        let Some((tenant_id, adapter)) = resolve_channel_config(&resources).await else {
+        let Some((tenant_id, adapter)) = resolve_channel_config(&resources, &bot).await else {
             continue;
         };
         dispatch_message(&resources, tenant_id, adapter, message).await;
@@ -114,28 +121,30 @@ async fn process_gateway_messages(
     info!("Discord Gateway: message processor stopped");
 }
 
-/// Load the Discord channel config from DB and construct an adapter through
-/// the factory the context was built on, as the webhook routes do.
+/// Load the config the Gateway's `bot` is stored in and construct its adapter
+/// through the factory the context was built on, as the webhook routes do.
 async fn resolve_channel_config(
     resources: &ServerContext,
+    bot: &SocketBot,
 ) -> Option<(TenantId, Arc<dyn MessagingChannel>)> {
     let data = resources.data();
     let db: &dyn MessagingRepository = data.repos().messaging.as_ref();
-    let configs = db.get_configs_by_channel_type("discord").await.ok()?;
-    let config = configs.first()?;
-    let tenant_id = parse_tenant_id(config)?;
-    let adapter = resources
+    let (tenant_id, config) = bot.config(db).await?;
+    match resources
         .mcp
         .channel_adapters
-        .build(ChannelType::Discord, config)
-        .ok()?;
-    Some((tenant_id, adapter))
-}
-
-/// Extract and parse `tenant_id` from a channel config JSON value
-fn parse_tenant_id(config: &Value) -> Option<TenantId> {
-    let tenant_id_str = config.get("tenant_id").and_then(|v| v.as_str())?;
-    TenantId::parse_str(tenant_id_str).ok()
+        .build(ChannelType::Discord, &config)
+    {
+        Ok(adapter) => Some((tenant_id, adapter)),
+        Err(e) => {
+            warn!(
+                tenant_id = %tenant_id,
+                error = %e,
+                "Discord Gateway: the stored Discord config builds no adapter"
+            );
+            None
+        }
+    }
 }
 
 /// Persist the message and spawn LLM dispatch tasks

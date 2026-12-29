@@ -13,26 +13,52 @@ use crate::protocol_types::{
 use crate::{push, A2ARequest, A2AResponse};
 use dravr_tronc::dates::Timestamp;
 use dravr_tronc::error::{INTERNAL_ERROR, SERVER_ERROR_START};
-use pierre_core::models::a2a::A2APushNotificationConfig;
+use pierre_core::models::a2a::{A2APushNotificationConfig, MAX_PUSH_CONFIGS_PER_TASK};
 use serde_json::{from_value, json, to_value, Map, Value};
 use tracing::error;
 use uuid::Uuid;
 
+/// A push notification configuration whose address was admitted
+/// ([`A2AServer::admit_push_config`]); only one of these is stored.
+pub(super) struct AdmittedPushConfig(PushNotificationConfigInput);
+
 impl A2AServer {
-    /// Validate and persist a push notification configuration on a task.
+    /// Admit the push notification configuration a client sent: its address
+    /// must be one the server may post to. A send admits its inline one
+    /// before it opens a task, so a refusal leaves no task behind.
+    pub(super) async fn admit_push_config(
+        input: PushNotificationConfigInput,
+        request_id: Option<&Value>,
+    ) -> Result<AdmittedPushConfig, Box<A2AResponse>> {
+        match push::validate_webhook_url(&input.url).await {
+            Ok(()) => Ok(AdmittedPushConfig(input)),
+            Err(reason) => Err(Box::new(Self::invalid_params(
+                format!("Invalid push notification URL: {reason}"),
+                request_id.cloned(),
+            ))),
+        }
+    }
+
+    /// [`Self::admit_push_config`] for the configuration a send carries, when
+    /// it carries one.
+    pub(super) async fn admit_inline_push_config(
+        input: Option<PushNotificationConfigInput>,
+        request_id: Option<&Value>,
+    ) -> Result<Option<AdmittedPushConfig>, Box<A2AResponse>> {
+        match input {
+            Some(input) => Self::admit_push_config(input, request_id).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Persist an admitted push notification configuration on a task, unless
+    /// the task already holds [`MAX_PUSH_CONFIGS_PER_TASK`] others.
     pub(super) async fn store_push_config(
         resources: &A2AResources,
         task_id: &str,
-        input: PushNotificationConfigInput,
+        AdmittedPushConfig(input): AdmittedPushConfig,
         request_id: Option<&Value>,
     ) -> Result<TaskPushNotificationConfig, Box<A2AResponse>> {
-        if let Err(reason) = push::validate_webhook_url(&input.url).await {
-            return Err(Box::new(Self::invalid_params(
-                format!("Invalid push notification URL: {reason}"),
-                request_id.cloned(),
-            )));
-        }
-
         let now = Timestamp::now();
         let record = A2APushNotificationConfig {
             config_id: input.id.unwrap_or_else(|| Uuid::new_v4().to_string()),
@@ -48,7 +74,7 @@ impl A2AServer {
             updated_at: now,
         };
 
-        resources
+        let stored = resources
             .ctx
             .repos()
             .a2a
@@ -63,6 +89,15 @@ impl A2AServer {
                 ))
             })?;
 
+        if !stored {
+            return Err(Box::new(Self::invalid_params(
+                format!(
+                    "A task holds at most {MAX_PUSH_CONFIGS_PER_TASK} push notification configs; \
+                     replace or delete one"
+                ),
+                request_id.cloned(),
+            )));
+        }
         Ok(Self::wire_push_config(&record))
     }
 
@@ -108,13 +143,11 @@ impl A2AServer {
             return *err;
         }
 
-        match Self::store_push_config(
-            resources,
-            &params.task_id,
-            params.config,
-            request.id.as_ref(),
-        )
-        .await
+        let config = match Self::admit_push_config(params.config, request.id.as_ref()).await {
+            Ok(config) => config,
+            Err(err) => return *err,
+        };
+        match Self::store_push_config(resources, &params.task_id, config, request.id.as_ref()).await
         {
             Ok(config) => match to_value(&config) {
                 Ok(value) => Self::ok(value, request.id),

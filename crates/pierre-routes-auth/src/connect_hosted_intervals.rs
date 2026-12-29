@@ -43,7 +43,7 @@ use secrecy::ExposeSecret;
 use std::fmt;
 
 use axum::extract::{Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Response};
 use axum::Form;
 use pierre_contremaitre::hosted_strings::{
@@ -63,7 +63,9 @@ use uuid::Uuid;
 
 use crate::chat_return::chat_return_signature;
 use crate::connect_hosted_templates::{self, IntervalsIcuPage};
-use crate::connect_session::{admit_link_holder, session_from_cookie, session_from_token};
+use crate::connect_session::{
+    admit_link_holder, admit_owner, asked_for, session_from_cookie, session_from_token,
+};
 use crate::hosted_page::{locale_for_reader, PageStrings};
 use crate::intervals_icu::{link_intervals_icu_account, IntervalsLinkError};
 use crate::oauth::authorizing_client_resolves;
@@ -204,6 +206,7 @@ fn link_error_page(
 pub(crate) async fn handle_intervals_icu_form_page(
     State(resources): State<AuthRoutesContext>,
     headers: HeaderMap,
+    uri: Uri,
     Query(query): Query<IntervalsPageQuery>,
 ) -> Response {
     let session = query
@@ -226,18 +229,33 @@ pub(crate) async fn handle_intervals_icu_form_page(
     };
     match admitted {
         Ok(identity) => {
-            let locale = identity.locale(&resources).await;
+            let strings = PageStrings::new(
+                &resources.messaging_strings,
+                identity.locale(&resources).await,
+            );
+            let account = match admit_owner(
+                &resources,
+                &headers,
+                asked_for(&uri),
+                &strings,
+                identity.user_id,
+            )
+            .await
+            {
+                Ok(account) => account,
+                Err(page) => return *page,
+            };
             let offers_authorize = identity.offers_authorize(&resources).await;
             info!(
                 user_id = %identity.user_id,
                 channel = %identity.channel,
-                locale = %locale,
+                locale = strings.locale(),
                 offers_authorize,
                 "Rendered hosted Intervals.icu connect form"
             );
-            let strings = PageStrings::new(&resources.messaging_strings, locale);
             let consents = offered_consents(query.consents.as_deref());
             let page = IntervalsIcuPage {
+                account: &account,
                 link_token: session.token.expose_secret(),
                 page_id: &identity.page_id,
                 channel: &identity.channel,
@@ -284,6 +302,22 @@ pub(crate) async fn handle_intervals_icu_form_submit(
         }
     };
 
+    // The answer writes the form again, so it is held to what opened it: a
+    // browser that is not the account's signs in, and starts from a fresh form.
+    let strings = PageStrings::new(
+        &resources.messaging_strings,
+        identity.locale(&resources).await,
+    );
+    let form_page = format!(
+        "/providers/connect/intervals_icu?p={}",
+        encode(&identity.page_id)
+    );
+    let account =
+        match admit_owner(&resources, &headers, form_page, &strings, identity.user_id).await {
+            Ok(account) => account,
+            Err(page) => return *page,
+        };
+
     match link_intervals_icu_account(
         &resources,
         identity.user_id,
@@ -306,7 +340,7 @@ pub(crate) async fn handle_intervals_icu_form_submit(
                 "/providers/connect/success?channel={}&target={}&locale={}&tenant={}&chat_sig={}",
                 encode(&identity.channel),
                 INTERVALS_ICU,
-                encode(&identity.locale(&resources).await),
+                encode(strings.locale()),
                 identity.tenant_id,
                 chat_return_signature(
                     &resources.admin_jwt_secret,
@@ -316,7 +350,7 @@ pub(crate) async fn handle_intervals_icu_form_submit(
             );
             (StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response()
         }
-        Err(e) => refused_form(&resources, &form, &identity, e).await,
+        Err(e) => refused_form(&resources, &strings, &account, &form, &identity, e).await,
     }
 }
 
@@ -348,6 +382,8 @@ fn refusal(e: IntervalsLinkError) -> (&'static str, AppError) {
 /// failure carries.
 async fn refused_form(
     resources: &AuthRoutesContext,
+    strings: &PageStrings<'_>,
+    account: &str,
     form: &IntervalsIcuConnectForm,
     identity: &ConnectIdentity,
     e: IntervalsLinkError,
@@ -359,11 +395,10 @@ async fn refused_form(
         warn!(user_id = %identity.user_id, error = %e, "Hosted connect: Intervals.icu credentials refused");
     }
     let status = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
-    let locale = identity.locale(resources).await;
     let offers_authorize = identity.offers_authorize(resources).await;
-    let strings = PageStrings::new(&resources.messaging_strings, locale);
     let consents = offered_consents(form.consents.as_deref());
     let page = IntervalsIcuPage {
+        account,
         link_token: &form.token,
         page_id: &identity.page_id,
         channel: &identity.channel,
@@ -375,7 +410,7 @@ async fn refused_form(
         // first render is.
         [(header::CACHE_CONTROL, "no-store")],
         Html(connect_hosted_templates::render_intervals_icu_form(
-            &strings,
+            strings,
             &page,
             offers_authorize,
             form.athlete_id.trim(),

@@ -1,5 +1,5 @@
 // ABOUTME: The disconnect chokepoint for a withdrawn OAuth grant, telling a grant-only athlete to sign in again
-// ABOUTME: Wraps OAuthService for the seat reclaimer and the Strava deauthorization webhook (carnet#1494)
+// ABOUTME: Wraps OAuthService for the seat reclaimer and a provider's report of a withdrawn grant (carnet#1494)
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -16,6 +16,10 @@
 //! withdrawal that fails part way has already told the athlete, and a
 //! redelivered, retried or concurrent event finds the claim taken, or the
 //! row gone, and sends nothing.
+//!
+//! A provider's report is about one grant ([`WithdrawnGrant`]): once the
+//! athlete has connected again, [`GrantWithdrawal::withdraw`] leaves the
+//! newer grant connected, and tells them nothing.
 
 use std::fmt;
 use std::sync::Arc;
@@ -23,13 +27,14 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use pierre_core::errors::AppResult;
 use pierre_core::models::TenantId;
-use pierre_services::oauth_flow::OAuthService;
+use pierre_services::oauth_flow::{OAuthService, WithdrawnGrant};
 use pierre_services::provider_revocation::{DisconnectReason, RevocationOutcome};
 use pierre_services::user_removal::ProviderDisconnector;
-use pierre_tool_runtime::protocol::reauth_notice::notify_grant_withdrawn;
-use pierre_tool_runtime::runtime::ToolRuntime;
 use tracing::info;
 use uuid::Uuid;
+
+use super::reauth_notice::notify_grant_withdrawn;
+use crate::runtime::ToolRuntime;
 
 /// [`OAuthService`]'s disconnect, followed by the reconnect notice of a
 /// grant-only athlete whose grant a seat reclaim or a revocation withdrew.
@@ -49,6 +54,70 @@ impl GrantWithdrawal {
     #[must_use]
     pub const fn new(service: OAuthService, runtime: Arc<dyn ToolRuntime>) -> Self {
         Self { service, runtime }
+    }
+
+    /// Withdraw `grant`, which `provider` reported withdrawn on its side,
+    /// from `user_id` in `tenant_id`: the notice, then the disconnect with
+    /// [`DisconnectReason::ProviderRevoked`]. Does nothing, and answers
+    /// [`RevocationOutcome::NoGrant`], once another grant is the one held.
+    ///
+    /// # Errors
+    /// Returns an error when the grant held now cannot be read, or the
+    /// disconnect fails part way: calling it again finishes it.
+    pub async fn withdraw(
+        &self,
+        user_id: Uuid,
+        provider: &str,
+        tenant_id: TenantId,
+        grant: &WithdrawnGrant,
+    ) -> AppResult<RevocationOutcome> {
+        // Before the notice, which an athlete who connected again is not
+        // owed; the disconnect reads it once more under the clear lock.
+        if !self
+            .service
+            .holds_withdrawn_grant(user_id, tenant_id, provider, grant)
+            .await?
+        {
+            info!(
+                user_id = %user_id,
+                provider = %provider,
+                "The withdrawn grant is no longer the one held; nothing is disconnected"
+            );
+            return Ok(RevocationOutcome::NoGrant);
+        }
+        self.tell(
+            user_id,
+            provider,
+            tenant_id,
+            DisconnectReason::ProviderRevoked,
+        )
+        .await;
+        self.service
+            .disconnect_withdrawn_grant(user_id, provider, tenant_id, grant)
+            .await
+    }
+
+    /// Tell the athlete the grant served alone to sign in again.
+    ///
+    /// Before the delete: the notice is claimed on the grant's connection
+    /// row, which the disconnect removes, and sent on the won claim, so a
+    /// disconnect that fails part way has already told the athlete.
+    async fn tell(
+        &self,
+        user_id: Uuid,
+        provider: &str,
+        tenant_id: TenantId,
+        reason: DisconnectReason,
+    ) {
+        let notice = notify_grant_withdrawn(&self.runtime, user_id, tenant_id, provider).await;
+        info!(
+            user_id = %user_id,
+            provider = %provider,
+            reason = reason.as_str(),
+            told = notice.claimed,
+            chat_channels = notice.chat_channels,
+            "Grant withdrawn: the reconnect notice beside its session, if any"
+        );
     }
 }
 
@@ -70,19 +139,8 @@ impl ProviderDisconnector for GrantWithdrawal {
         tenant_id: TenantId,
         reason: DisconnectReason,
     ) -> AppResult<RevocationOutcome> {
-        // Before the delete: the notice is claimed on the grant's connection
-        // row, which the disconnect removes, and sent on the won claim, so a
-        // disconnect that fails part way has already told the athlete.
         if withdraws_without_asking(reason) {
-            let notice = notify_grant_withdrawn(&self.runtime, user_id, tenant_id, provider).await;
-            info!(
-                user_id = %user_id,
-                provider = %provider,
-                reason = reason.as_str(),
-                told = notice.claimed,
-                chat_channels = notice.chat_channels,
-                "Grant withdrawn: the reconnect notice beside its session, if any"
-            );
+            self.tell(user_id, provider, tenant_id, reason).await;
         }
         self.service
             .disconnect(user_id, provider, tenant_id, reason)

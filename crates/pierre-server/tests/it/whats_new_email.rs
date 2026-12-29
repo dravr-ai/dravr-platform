@@ -7,6 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use crate::admin_token_routes_test;
 use crate::common;
 use crate::helpers;
 
@@ -32,7 +33,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use helpers::axum_test::AxumTestRequest;
 use pierre_auth::dto::auth::RegisterRequest;
 use pierre_config::environment::{ProductUpdatesEmailConfig, ServerConfig};
-use pierre_core::admin::models::{AdminPermission, CreateAdminTokenRequest};
+use pierre_core::admin::models::AdminPermission;
 use pierre_core::feature_flags::FeatureKey;
 use pierre_core::models::{
     LegalAcceptanceInput, ProductUpdateConsentSource, ProductUpdateEmailFrequency,
@@ -48,7 +49,7 @@ use pierre_services::product_update_contacts::{ContactSync, ProductUpdateContact
 use pierre_services::user_removal::{remove_user, ExternalIdentities, UserRemoval};
 use pierre_services::whats_new_email::WhatsNewMailer;
 use ring::hmac;
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -665,25 +666,14 @@ fn content() -> WhatsNewContent {
 }
 
 async fn admin(resources: &Arc<ServerContext>) -> (Router, String) {
-    let token = resources
-        .common
-        .repos
-        .admin
-        .create_token(
-            &CreateAdminTokenRequest {
-                service_name: format!("whats-new-{}", Uuid::new_v4().simple()),
-                service_description: None,
-                permissions: Some(vec![AdminPermission::ManageConfiguration]),
-                expires_in_days: Some(1),
-                is_super_admin: false,
-                tenant_id: None,
-                operator_user_id: None,
-            },
-            &resources.auth.admin_jwt_secret,
-            &*resources.auth.jwks_manager,
-        )
-        .await
-        .unwrap();
+    let token = admin_token_routes_test::mint(
+        resources,
+        "whats-new",
+        vec![AdminPermission::ManageConfiguration],
+        true,
+    )
+    .await
+    .unwrap();
     let auth = AdminAuthService::new(
         Arc::clone(&resources.common.repos.admin),
         Arc::clone(&resources.common.repos.users),
@@ -691,7 +681,7 @@ async fn admin(resources: &Arc<ServerContext>) -> (Router, String) {
     );
     (
         WhatsNewRoutes::admin_routes(Arc::clone(resources), auth),
-        format!("Bearer {}", token.jwt_token.expose_secret()),
+        admin_token_routes_test::bearer(&token),
     )
 }
 

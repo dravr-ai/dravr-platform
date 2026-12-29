@@ -25,6 +25,7 @@ use crate::common;
 use crate::helpers;
 use secrecy::{ExposeSecret, SecretString};
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -79,6 +80,8 @@ pub(crate) struct MockIntervals {
     requests: Mutex<Vec<String>>,
     /// The form fields of every code exchange.
     pub(crate) exchanges: Mutex<Vec<HashMap<String, String>>>,
+    /// Whether its token answer leaves the granted scope out, as Strava's does.
+    pub(crate) names_no_scope: AtomicBool,
 }
 
 impl MockIntervals {
@@ -113,12 +116,15 @@ pub(crate) async fn mock_intervals() -> (String, Arc<MockIntervals>) {
                 let recorder = Arc::clone(&token_recorder);
                 async move {
                     recorder.exchanges.lock().unwrap().push(form);
-                    Json(json!({
+                    let mut token = json!({
                         "token_type": "Bearer",
                         "access_token": "icu-oauth-token",
-                        "scope": REQUESTED_SCOPES,
                         "athlete": { "id": "2049151", "name": "Test Athlete" }
-                    }))
+                    });
+                    if !recorder.names_no_scope.load(Ordering::Relaxed) {
+                        token["scope"] = json!(REQUESTED_SCOPES);
+                    }
+                    Json(token)
                 }
             }),
         )
@@ -152,7 +158,7 @@ pub(crate) async fn mock_intervals() -> (String, Arc<MockIntervals>) {
 
 /// The config of a server whose Intervals.icu exchange, reads and revocation
 /// all reach the mock at `base`, under the server's own app.
-fn config_pointed_at(base: &str) -> ServerConfig {
+pub(crate) fn config_pointed_at(base: &str) -> ServerConfig {
     let mut config = common::test_server_config_with_app(PROVIDER, CLIENT_ID, "icu_secret");
     common::set_provider_endpoints(
         &mut config,
@@ -173,7 +179,7 @@ pub(crate) async fn context_pointed_at(base: &str) -> Arc<ServerContext> {
 }
 
 /// A server context built over `config`.
-async fn context_over(config: ServerConfig) -> Arc<ServerContext> {
+pub(crate) async fn context_over(config: ServerConfig) -> Arc<ServerContext> {
     common::create_test_server_resources_with_config(config)
         .await
         .unwrap()

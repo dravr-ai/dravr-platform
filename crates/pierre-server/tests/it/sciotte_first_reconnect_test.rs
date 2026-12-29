@@ -42,24 +42,24 @@ use crate::reconnect_prompt_on_served_turn_test::{
 
 use std::sync::Arc;
 
+use crate::helpers::starter_browser::owners_routes;
 use dravr_tronc::dates::Elapsed;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::constants::oauth::providers as oauth_providers;
 use pierre_core::models::{ActivityBuilder, ConnectionStatus, SportType, TenantId};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_mcp_server::mcp::resources::ServerContext;
-use pierre_mcp_server::services::grant_withdrawal::GrantWithdrawal;
 use pierre_middleware::provider_link_token::{
     mint_connect_link_token, mint_connect_oauth_init_url, verify_link_token,
     MintProviderLinkTokenArgs, HOSTED_SIGNIN_PATH,
 };
 use pierre_providers::backend_resolver;
 use pierre_providers::spi::ProviderCapabilities;
-use pierre_routes_auth::AuthRoutes;
 use pierre_services::oauth_flow::OAuthService;
 use pierre_services::provider_revocation::DisconnectReason;
 use pierre_services::user_removal::ProviderDisconnector;
 use pierre_tool_runtime::implementations::oauth_authorize::with_grant_link;
+use pierre_tool_runtime::protocol::grant_withdrawal::GrantWithdrawal;
 use pierre_tool_runtime::protocols::{UniversalRequest, UniversalToolExecutor};
 use pierre_tool_runtime::runtime::ToolRuntime;
 use serde_json::Value;
@@ -110,7 +110,7 @@ fn hosted_sign_in_token(resources: &Arc<ServerContext>, url: &str) -> String {
 async fn garmin_card(resources: &Arc<ServerContext>, token: &str) -> Value {
     let resp = AxumTestRequest::get("/api/providers")
         .header("authorization", &format!("Bearer {token}"))
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     let body: Value = serde_json::from_str(&resp.text()).unwrap();
     body["providers"]
@@ -175,7 +175,7 @@ async fn an_oauth_start_of_a_dead_grant_answers_with_the_hosted_sign_in() {
     let mobile_init = || {
         AxumTestRequest::get("/api/oauth/mobile/init/garmin")
             .header("authorization", &format!("Bearer {token}"))
-            .send(AuthRoutes::routes(resources.auth_routes_context()))
+            .send(owners_routes(resources.auth_routes_context()))
     };
     let live: Value = serde_json::from_str(&mobile_init().await.text()).unwrap();
     let live_url = live["authorization_url"].as_str().unwrap_or_default();
@@ -203,7 +203,7 @@ async fn an_oauth_start_of_a_dead_grant_answers_with_the_hosted_sign_in() {
 
     let resp = AxumTestRequest::get("/api/oauth/authorize/garmin")
         .header("authorization", &format!("Bearer {token}"))
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     assert_eq!(resp.status(), 302, "{}", resp.text());
     let location = resp.header("location").expect("a redirect");
@@ -232,7 +232,7 @@ async fn an_oauth_start_after_a_blocked_sign_in_authorizes_a_dead_grant() {
 
     let resp = AxumTestRequest::get("/api/oauth/mobile/init/garmin?sign_in_blocked=true")
         .header("authorization", &format!("Bearer {token}"))
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     assert_eq!(resp.status(), 200, "{}", resp.text());
     let started: Value = serde_json::from_str(&resp.text()).unwrap();
@@ -244,7 +244,7 @@ async fn an_oauth_start_after_a_blocked_sign_in_authorizes_a_dead_grant() {
 
     let resp = AxumTestRequest::get("/api/oauth/authorize/garmin?sign_in_blocked=true")
         .header("authorization", &format!("Bearer {token}"))
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     assert_eq!(resp.status(), 302, "{}", resp.text());
     let location = resp.header("location").expect("a redirect");
@@ -596,7 +596,7 @@ async fn an_oauth_start_of_a_dead_garmin_grant_beside_a_live_session_authorizes_
 
     let resp = AxumTestRequest::get("/api/oauth/mobile/init/garmin")
         .header("authorization", &format!("Bearer {token}"))
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     assert_eq!(resp.status(), 200, "{}", resp.text());
     let started: Value = serde_json::from_str(&resp.text()).unwrap();
@@ -629,7 +629,7 @@ async fn the_grant_writes_link_opens_garmins_authorization_beside_a_live_session
         )
         .unwrap();
         let resp = AxumTestRequest::get(&link)
-            .send(AuthRoutes::routes(resources.auth_routes_context()))
+            .send(owners_routes(resources.auth_routes_context()))
             .await;
         assert_eq!(resp.status(), 302, "{}", resp.text());
         resp.header("location").unwrap_or_default().to_owned()
@@ -682,7 +682,7 @@ async fn the_hosted_picker_offers_no_garmin_grant_on_a_connected_card() {
             urlencoding::encode(&token)
         ))
         .header("accept-language", "en")
-        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+        .send_opening_link(owners_routes(resources.auth_routes_context()))
     };
 
     let (user_id, _user, tenant, _token) = athlete(&resources).await;

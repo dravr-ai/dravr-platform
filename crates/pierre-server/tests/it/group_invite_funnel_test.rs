@@ -19,7 +19,8 @@
 //! 4. the coach's list carries a funnel per invite, lapsed holds excluded,
 //!    from one tenant-scoped query;
 //! 5. the claim attaches the owner as coach through the grant's own attach,
-//!    with the grant's room line, and refuses as 403 / 409 / 404.
+//!    with the grant's room line, and refuses as 403 / 409 / 404, a support
+//!    session included.
 
 use crate::common;
 use crate::held_group_invite_test::{
@@ -37,6 +38,7 @@ use axum::Router;
 use common::create_test_server_resources;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use helpers::axum_test::AxumTestRequest;
+use helpers::impersonation::{assert_refusal_audited, assert_support_refused, impersonation_of};
 use pierre_config::constants::oauth_rate_limiting::INVITE_PREVIEW_ATTEMPTS;
 use pierre_contremaitre::messaging_strings::KEY_COACH_ACCESS_ROOM_LINE_COACH;
 use pierre_core::models::groups::GroupInviteKind;
@@ -698,6 +700,28 @@ async fn a_claim_is_refused_without_ownership_or_coach_access_or_over_a_coach() 
     let (status, body) = claim(&resources, owner.group_id, &owner.auth).await;
     assert_eq!(status, 409, "{body}");
     assert_eq!(owner.coach_user_id(&resources).await, Some(staff.id));
+}
+
+/// The seat stays after a support session ends, so an admin acting as the
+/// owner takes it for no one; the owner's own session still does.
+#[tokio::test]
+async fn a_support_session_claims_no_coach_seat() {
+    let resources = create_test_server_resources().await.unwrap();
+    let owner = Coach::new(&resources, 10).await;
+    let support = impersonation_of(&resources, &owner.auth).await;
+
+    let (status, body) = claim(&resources, owner.group_id, &support).await;
+    assert_support_refused(status, &body.to_string(), "become a group's coach");
+    assert_eq!(
+        owner.coach_user_id(&resources).await,
+        None,
+        "the refusal left the seat empty"
+    );
+    assert_refusal_audited(&resources, owner.id, "become a group's coach").await;
+
+    let (status, body) = claim(&resources, owner.group_id, &owner.auth).await;
+    assert_eq!(status, 200, "the owner's own session claims it: {body}");
+    assert_eq!(owner.coach_user_id(&resources).await, Some(owner.id));
 }
 
 #[tokio::test]

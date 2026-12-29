@@ -173,6 +173,10 @@ pub mod security;
 /// An athlete's recorded training days, read for the checks that score them
 #[cfg(feature = "tools-data")]
 mod session_days;
+/// Checks with Strava what its push events said is gone, and erases only what Strava confirms;
+/// gated with the sweep that runs it
+#[cfg(feature = "tools-data")]
+mod strava_claims;
 #[cfg(feature = "tools-data")]
 pub use session_days::stored_sport_profile;
 /// Refusals the conversation's state caused, kept from replaying as facts (carnet#2041).

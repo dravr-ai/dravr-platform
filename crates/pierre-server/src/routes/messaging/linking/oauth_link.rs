@@ -1,5 +1,5 @@
 // ABOUTME: Completes a Slack/Discord OAuth link only for the Dravr account that started it
-// ABOUTME: The provider's redirect completes it only in a browser signed in as the starting account
+// ABOUTME: The provider's redirect completes it in a browser that is that account's; any other signs in to it first
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -11,32 +11,41 @@
 //! else's authorize URL completes it: the account that started the link sends
 //! the URL to another person, that person approves on Slack or Discord, and
 //! their channel identity is linked to the sender, whose account then answers
-//! their DMs. So a link completes only for a caller signed in as the account
-//! that started it: the provider redirects the browser to the callback, which
-//! carries the web app's session cookie (the callback is on the web app's
-//! origin), and the callback completes the link when that session is the
-//! starter's.
+//! their DMs. So a link completes only in a browser that is the starter's
+//! ([`pierre_routes_auth::owner_proof`]): its web session is theirs (the
+//! callback is on the web app's origin), or its holder signs in to their
+//! account first, and the link then resumes at [`RESUME_PATH`].
 //!
 //! Every refusal happens before the provider is called and leaves the link
 //! state unconsumed.
 
+use std::str::FromStr;
 use std::sync::Arc;
 
-use axum::http::HeaderMap;
-use pierre_core::errors::{AppError, ErrorCode};
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use pierre_core::errors::AppError;
+use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::TenantId;
 use pierre_database::backends::{CreateChannelLinkParams, MessagingRepository};
-use pierre_middleware::extract_auth_from_headers;
+use pierre_routes_auth::owner_proof::{
+    held_callback, hold_unless_owner, lapsed_page, release_callback, HeldCallback,
+};
 use pierre_services::channel_adapters::ChannelAdapterFactory;
 use serde_json::{json, Value};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-use super::exchange_oauth_identity;
+use super::{exchange_oauth_identity, LinkCallbackQuery};
 use crate::mcp::resources::ServerContext;
 
+/// Where a held link callback goes on, or is given up.
+const RESUME_PATH: &str = "/api/messaging/link/resume";
+
 /// A live OAuth link state, read without consuming it.
-pub(super) struct PendingOAuthLink {
+struct PendingOAuthLink {
     /// The tenant the state, and the link, are stored under.
     pub tenant_id: TenantId,
     /// The account that started the link.
@@ -49,7 +58,7 @@ pub(super) struct PendingOAuthLink {
 ///
 /// Refuses an unknown, used or expired code, a code started for another
 /// channel, and a state with no starting account.
-pub(super) async fn pending_oauth_link(
+async fn pending_oauth_link(
     db: &dyn MessagingRepository,
     state_code: &str,
     channel: &str,
@@ -96,54 +105,132 @@ pub(super) async fn pending_oauth_link(
     Ok(PendingOAuthLink { tenant_id, starter })
 }
 
-/// The account the request's session is signed in as, `None` when it carries
-/// no session or one that no longer authenticates.
+/// GET /api/messaging/link/callback/:channel
 ///
-/// # Errors
+/// The provider's redirect after an OAuth link's authorize step.
 ///
-/// Passes a spent request budget and a server fault through: neither says
-/// that nobody is signed in.
-pub(super) async fn signed_in_account(
-    resources: &Arc<ServerContext>,
-    headers: &HeaderMap,
-) -> Result<Option<Uuid>, AppError> {
-    match extract_auth_from_headers(headers, resources).await {
-        Ok(auth) => {
-            auth.refuse_impersonation(
-                resources.common.repos.admin_audit.as_ref(),
-                "complete a messaging channel link",
-            )
-            .await?;
-            Ok(Some(auth.user_id))
-        }
-        Err(e) if e.code == ErrorCode::RateLimitExceeded || e.is_server_fault() => Err(e),
-        Err(_) => Ok(None),
-    }
+/// The identity comes only from the provider's code exchange. The link code
+/// proves which Dravr account is linking, never which channel identity: an
+/// id taken from the query string would let any holder of their own code bind
+/// someone else's Slack or Discord id to their account, and every later DM
+/// from that id would then run as theirs (carnet#1577).
+///
+/// The link completes only for the account that started it (carnet#1580): any
+/// other browser is answered with the sign-in to that account.
+///
+/// The link state is checked before the provider is called, so a stale,
+/// unknown, cross-channel or foreign code costs no exchange.
+pub(crate) async fn link_callback(
+    State(resources): State<Arc<ServerContext>>,
+    Extension(adapters): Extension<Arc<dyn ChannelAdapterFactory>>,
+    Path(channel): Path<String>,
+    Query(query): Query<LinkCallbackQuery>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    answer_callback(&resources, adapters.as_ref(), &channel, query, &headers).await
 }
 
-/// Refuse a caller who is not signed in as the account that started the link.
+/// GET /api/messaging/link/resume
 ///
-/// # Errors
-///
-/// Returns `PermissionDenied` when `caller` is `None` or another account.
-pub(super) fn require_starter(
-    caller: Option<Uuid>,
-    pending: &PendingOAuthLink,
-) -> Result<(), AppError> {
-    if caller == Some(pending.starter) {
-        return Ok(());
+/// The sign-in is done: finish the callback this browser holds. A link that
+/// lapsed meanwhile cannot be: the page says to start it again.
+pub(crate) async fn link_resume(
+    State(resources): State<Arc<ServerContext>>,
+    Extension(adapters): Extension<Arc<dyn ChannelAdapterFactory>>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let auth = resources.auth_routes_context();
+    let Some(held) = held_callback(&auth, &headers, RESUME_PATH) else {
+        return lapsed_page(&auth, &headers);
+    };
+    let db: &dyn MessagingRepository = resources.common.repos.messaging.as_ref();
+    if db.get_link_state(&held.state).await?.is_none() {
+        return Ok(release_callback(
+            &auth,
+            &headers,
+            RESUME_PATH,
+            lapsed_page(&auth, &headers)?,
+        ));
     }
-    warn!(
-        starter = %pending.starter,
-        signed_in = caller.is_some(),
-        "Refused an OAuth link completed outside the session that started it"
-    );
-    // The refusal names no account: the caller may be the person the link
-    // was forwarded to.
-    Err(AppError::new(
-        ErrorCode::PermissionDenied,
-        "This link was started from another Dravr account, or from a browser that is not signed in to it. Start the link again from the Dravr app you want to link.",
+    let query = LinkCallbackQuery {
+        state: Some(held.state),
+        code: Some(held.code),
+    };
+    let response = answer_callback(
+        &resources,
+        adapters.as_ref(),
+        &held.provider,
+        query,
+        &headers,
+    )
+    .await
+    .unwrap_or_else(IntoResponse::into_response);
+    Ok(release_callback(&auth, &headers, RESUME_PATH, response))
+}
+
+/// POST /api/messaging/link/resume
+///
+/// The reader gave the callback this browser holds up: its link code is
+/// spent, and nothing is linked.
+pub(crate) async fn link_decline(
+    State(resources): State<Arc<ServerContext>>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let auth = resources.auth_routes_context();
+    if let Some(held) = held_callback(&auth, &headers, RESUME_PATH) {
+        let db: &dyn MessagingRepository = resources.common.repos.messaging.as_ref();
+        match pending_oauth_link(db, &held.state, &held.provider).await {
+            Ok(pending) => {
+                db.consume_link_state(&held.state, pending.tenant_id)
+                    .await?;
+            }
+            // Unread is not over: the reader is told it failed, and may try again.
+            Err(e) if e.is_server_fault() => return Err(e),
+            Err(e) => debug!(error = %e, "The link given up was already over"),
+        }
+    }
+    Ok(release_callback(
+        &auth,
+        &headers,
+        RESUME_PATH,
+        lapsed_page(&auth, &headers)?,
     ))
+}
+
+/// Finish the callback `query` carries for `channel`, or answer with the page
+/// that holds it.
+async fn answer_callback(
+    resources: &Arc<ServerContext>,
+    adapters: &dyn ChannelAdapterFactory,
+    channel: &str,
+    query: LinkCallbackQuery,
+    headers: &HeaderMap,
+) -> Result<Response, AppError> {
+    // Validate channel type early (reject unknown channels before DB operations)
+    ChannelType::from_str(channel)
+        .map_err(|_| AppError::invalid_input(format!("Unknown messaging channel: {channel}")))?;
+    let state = query
+        .state
+        .ok_or_else(|| AppError::invalid_input("Missing state parameter with linking code"))?;
+    let db: &dyn MessagingRepository = resources.common.repos.messaging.as_ref();
+    let pending = pending_oauth_link(db, &state, channel).await?;
+    let code = query.code.ok_or_else(|| {
+        AppError::invalid_input("Callback carried no OAuth code, so there is no identity to link.")
+    })?;
+
+    let held = HeldCallback {
+        provider: channel.to_owned(),
+        state: state.clone(),
+        code: code.clone(),
+        scope: None,
+        resume_path: RESUME_PATH.to_owned(),
+    };
+    let auth = resources.auth_routes_context();
+    if let Some(page) = hold_unless_owner(&auth, headers, pending.starter, held).await? {
+        return Ok(page);
+    }
+    let linked = complete_oauth_link(resources, adapters, channel, &state, &code, &pending).await?;
+    Ok((StatusCode::OK, Json(linked)).into_response())
 }
 
 /// Exchange the provider's code, consume the link state and store the link.
@@ -155,7 +242,7 @@ pub(super) fn require_starter(
 ///
 /// Returns `AppError` when the provider refuses the code, the state was
 /// consumed meanwhile, or the link cannot be stored.
-pub(super) async fn complete_oauth_link(
+async fn complete_oauth_link(
     resources: &Arc<ServerContext>,
     adapters: &dyn ChannelAdapterFactory,
     channel: &str,

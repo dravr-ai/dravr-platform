@@ -470,6 +470,9 @@ pub mod retention_sweep;
 /// The Firebase identity deletion outbox: settles each attempt, sweeps the rest
 pub mod firebase_identity_outbox;
 
+/// What a Strava push event says is gone, recorded until Strava itself was asked about it
+pub mod strava_claims;
+
 /// What a Strava reconnect owes the grants it replaces: a guarded store, then revocation
 pub mod strava_reconnect;
 

@@ -14,10 +14,11 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
-use crate::routes::messaging::linking::generate_link_code;
+use crate::routes::messaging::linking::{can_complete_a_link, generate_link_code};
 use crate::services::conversation_title::fresh_title_fallback;
 use pierre_contremaitre::messaging_strings::{
-    format_template, KEY_LINK_FALLBACK_PROMPT, KEY_LINK_INITIAL_PROMPT,
+    format_template, KEY_LINK_EMAIL_NOT_CONFIGURED, KEY_LINK_FALLBACK_PROMPT,
+    KEY_LINK_INITIAL_PROMPT,
 };
 use pierre_core::errors::AppError;
 use pierre_middleware::redaction::mask_recipient;
@@ -33,7 +34,7 @@ use pierre_services::messaging_group_bind::{
 use pierre_services::personal_thread::{resolve_dm_thread, PersonalForge};
 
 use super::linking::hydrate_analytics_consent;
-use super::ResolvedSession;
+use super::{emit_unlinked_prompted, ResolvedSession};
 
 /// Bundle of inbound-chat metadata threaded through the session-resolution
 /// chain. Carries the platform-side chat id and (when the transport
@@ -982,7 +983,35 @@ async fn resolve_group_for_retrofit(
     }
 }
 
+/// Whether the bot `tenant_id` runs on `channel_type` has the credentials its
+/// link page needs to finish a link ([`can_complete_a_link`]).
+///
+/// A Slack or Discord bot set from the environment has no client secret, say,
+/// so its sender is linked by the emailed code alone. A config that cannot be
+/// read, or is not there, is left for the page itself to answer for.
+async fn link_can_finish(
+    db: &dyn MessagingRepository,
+    tenant_id: TenantId,
+    channel_type: ChannelType,
+) -> bool {
+    let channel = channel_type.to_string();
+    match db.get_channel_config(tenant_id, &channel).await {
+        Ok(Some(config)) if !can_complete_a_link(channel_type, &config) => {
+            warn!(%channel, "Unlinked user: this bot lacks the credentials to finish a link with, and no email service sends a code; nobody can link here");
+            false
+        }
+        Ok(_) => true,
+        Err(e) => {
+            warn!(%channel, error = %e, "Unlinked user: the bot's credentials could not be read; sending the link");
+            true
+        }
+    }
+}
+
 /// Create a link state and return a prompt message with a clickable login URL
+///
+/// A bot whose link page could never finish a link sends no URL: the reply
+/// says to ask the deployment's admin instead.
 ///
 /// Generates a 32-character cryptographic code with a 10-minute TTL, stores it
 /// in the database, and constructs a message with a clickable URL for the user,
@@ -1002,6 +1031,15 @@ pub async fn create_link_and_prompt(
     sender_name: Option<&str>,
     locale: &str,
 ) -> OutgoingMessage {
+    if !link_can_finish(db, tenant_id, channel_type).await {
+        let body = resources
+            .mcp
+            .messaging_strings_registry
+            .get(KEY_LINK_EMAIL_NOT_CONFIGURED, locale);
+        emit_unlinked_prompted(tenant_id, channel_type, "no_link");
+        return proactive_text(channel_type, sender_id.to_owned(), body);
+    }
+    emit_unlinked_prompted(tenant_id, channel_type, "link_url");
     let code = generate_link_code();
     let expires_at = Timestamp::now() + Elapsed::minutes(LINK_CODE_TTL_MINUTES);
     let id = Uuid::new_v4().to_string();

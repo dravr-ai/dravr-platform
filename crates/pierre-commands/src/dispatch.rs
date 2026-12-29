@@ -9,12 +9,15 @@ use std::sync::Arc;
 
 use dravr_canot::commands::{CommandMatcher, CommandRegistry, CommandResponse};
 use pierre_contremaitre::messaging_strings::KEY_UNKNOWN_COMMAND;
-use pierre_core::errors::{AppError, AppResult};
+use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::{TenantId, TurnOrigin};
+use pierre_providers::ai_scope;
 use pierre_runtime_context::CommandCtx;
 use pierre_services::conversation_forge::reactivate_for_turn;
 use pierre_tool_runtime::context::refuse_in_support_session;
+use pierre_tool_runtime::first_party_tools::EXTERNAL_TRANSPORT_REASON;
 use pierre_tool_runtime::runtime::ToolRuntime;
+use serde_json::json;
 use tracing::info;
 use uuid::Uuid;
 
@@ -199,8 +202,8 @@ impl fmt::Debug for DispatchOutcome {
 /// ([`crate::CommandHandler::outlives_support_session`]); `None` for anything
 /// else, including text that is not a command. Parses exactly as
 /// [`try_dispatch`] does, so the command it names is the one that would run.
-/// A surface that serves an admin's support session asks this before the turn
-/// starts and refuses the command there.
+/// A surface that serves an admin's support session or an outside client asks
+/// this before the turn starts and refuses the command there.
 #[must_use]
 pub fn command_outliving_support_session(
     text: &str,
@@ -218,6 +221,19 @@ pub fn command_outliving_support_session(
         .map(|_| parsed.name)
 }
 
+/// The refusal of a command kept on Dravr's own surfaces: one whose effect
+/// outlives the credential that typed it, asked for by an outside client such
+/// as an API key.
+#[must_use]
+pub fn outside_command_refused() -> AppError {
+    let mut error = AppError::new(
+        ErrorCode::PermissionDenied,
+        "Run this command in Dravr's own app or a linked chat, not over this interface.",
+    );
+    error.details = Some(Box::new(json!({ "reason": EXTERNAL_TRANSPORT_REASON })));
+    error
+}
+
 /// Try to execute `text` as a slash command.
 ///
 /// This is the single dispatch authority for every chat surface — messaging
@@ -228,10 +244,12 @@ pub fn command_outliving_support_session(
 ///
 /// # Errors
 ///
-/// Returns an error if the handler itself returns an error, and the
-/// `max_active_conversations` refusal when a command that carries its thread
-/// on (see [`crate::CommandHandler::resumes_thread`]) is typed into an
-/// archived thread at the cap — the handler never runs.
+/// Returns an error if the handler itself returns an error. The handler never
+/// runs for a support session or an outside client typing a command that
+/// outlives them (see [`crate::CommandHandler::outlives_support_session`]),
+/// nor at the `max_active_conversations` cap for a command that carries its
+/// archived thread on (see [`crate::CommandHandler::resumes_thread`]): each
+/// answers with its refusal.
 pub async fn try_dispatch(req: DispatchRequest<'_>) -> AppResult<DispatchOutcome> {
     // Fast path: not a slash command.
     if !req.text.trim().starts_with('/') {
@@ -318,7 +336,9 @@ pub async fn try_dispatch(req: DispatchRequest<'_>) -> AppResult<DispatchOutcome
 
 /// Refuse a command whose effect outlives the session when the turn runs in
 /// an admin's support session
-/// ([`pierre_tool_runtime::context::SUPPORT_SESSION`]), audited (carnet#1634).
+/// ([`pierre_tool_runtime::context::SUPPORT_SESSION`]), audited (carnet#1634),
+/// or is served to an outside client. A handler holds no credential, so the
+/// transport the surface declared says which.
 ///
 /// Asked on the text the dispatcher parsed, so a tapped suggestion whose
 /// words are such a command is refused too: the chat route's own check reads
@@ -336,7 +356,11 @@ async fn refuse_outliving_command(
         ctx.user_id,
         &format!("run the {command} command"),
     )
-    .await
+    .await?;
+    if ai_scope::served_outside(false) {
+        return Err(outside_command_refused());
+    }
+    Ok(())
 }
 
 /// Run `handler` for the turn, in the conversation it runs in, behind the

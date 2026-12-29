@@ -1,5 +1,5 @@
 // ABOUTME: Webhook endpoints for provider push events (WHOOP, Strava, Wahoo, Garmin) — validate, resolve the owner, sync
-// ABOUTME: Strava: a write fetches and scans new runs, a delete evicts the row, a deauthorization disconnects; WHOOP syncs
+// ABOUTME: Strava: a write fetches and scans new runs, a delete or a deauthorization is recorded to be checked; WHOOP syncs
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -28,15 +28,12 @@ use uuid::Uuid;
 
 use pierre_core::constant_time::matches_configured_secret;
 use pierre_core::constants::oauth_providers;
+use pierre_core::errors::AppResult;
 use pierre_core::models::{Activity, TenantId};
-use pierre_providers::backend_resolver::{activity_origin, backend_pair_for};
 use pierre_providers::core::ActivityQueryParams;
-use pierre_services::oauth_flow::OAuthService;
-use pierre_services::owed_deletion;
 use pierre_services::personal_bests::is_measured_sport;
-use pierre_services::provider_revocation::DisconnectReason;
+use pierre_services::strava_claims;
 use pierre_services::sync_failure_notice::{health_sync_failure_is_told, sync_pass_landed};
-use pierre_services::user_removal::ProviderDisconnector;
 use pierre_services::webhook_owner::{resolve_webhook_owner, WebhookOwner, WebhookTarget};
 use pierre_tool_runtime::activity_fetch::read_exact_backend;
 use pierre_tool_runtime::runtime::ToolRuntime;
@@ -44,10 +41,9 @@ use pierre_tool_runtime::runtime::ToolRuntime;
 use crate::mcp::resources::ServerContext;
 #[cfg(feature = "provider-garmin")]
 use crate::routes::garmin_webhook;
-use crate::routes::strava_webhook_gate::{subscription_refusal, STRAVA_OWNER_FETCH_GATE};
+use crate::routes::strava_webhook_gate::{answer_without_acting, STRAVA_OWNER_FETCH_GATE};
 #[cfg(feature = "provider-wahoo")]
 use crate::routes::wahoo_webhook::wahoo_event;
-use crate::services::grant_withdrawal::GrantWithdrawal;
 use crate::services::personal_best_seed::exact_provider;
 use owner_sync::OwnerSync;
 
@@ -164,9 +160,9 @@ impl WebhookRoutes {
     /// A body that fails validation is refused with 401 and nothing is
     /// synced; an unparseable one with 400; a missing secret with 503.
     ///
-    /// A `WHOOP_WEBHOOK_SECRET` that is set but blank is a missing secret,
-    /// refused here before the orchestrator runs: a signature under the
-    /// empty key is one anyone can make.
+    /// A `WHOOP_WEBHOOK_SECRET` that is blank, or still the infrastructure's
+    /// placeholder, is a missing secret (`is_unset_secret`), refused here
+    /// before the orchestrator runs: a signature under it proves no sender.
     async fn handle_whoop_event(
         State(resources): State<Arc<ServerContext>>,
         headers: HeaderMap,
@@ -263,27 +259,19 @@ impl WebhookRoutes {
     /// the sync [`owner_sync::start`] starts (see [`sync_strava_owner`]),
     /// inside a Cloud Tasks delivery of its own where turns run on Cloud
     /// Tasks; the fetch writes
-    /// through to the activity cache with the freshness mark. A delete
-    /// evicts the activity's cached row ([`evict_deleted_strava_activity`])
-    /// and fetches nothing. An athlete event whose `updates` carry
-    /// `"authorized": "false"` means the athlete revoked Dravr on Strava's
-    /// side: they are disconnected and their Strava data purged
-    /// ([`disconnect_deauthorized_strava_owner`]). Other athlete events are
+    /// through to the activity cache with the freshness mark.
+    ///
+    /// A delete, and an athlete event whose `updates` carry
+    /// `"authorized": "false"` (the athlete revoked Dravr on Strava's side),
+    /// say something is gone. They are recorded before the event is answered
+    /// and checked with Strava by the resume sweep, which erases what Strava
+    /// confirms ([`record_strava_claim`]). Other athlete events are
     /// acknowledged and left alone.
     ///
-    /// The eviction and the purge are awaited before the event is answered.
-    /// A delete whose owner could not be looked up, or whose erasure failed,
-    /// is answered 503, so Strava pushes it again (up to three attempts in
-    /// all) and the next attempt finishes it; one that names no owner here
-    /// is answered 200.
-    /// Strava never resends an event it got a 200 for, so work left to run
-    /// after the answer — where a Cloud Run instance with `cpu_idle` has no
-    /// CPU for it and may be reaped — would leave a deleted ride cached, or
-    /// data the athlete withdrew, for good (carnet#1352).
-    ///
     /// An event whose `subscription_id` is not one this deployment
-    /// registered is refused with 403, and every event with 503 while
-    /// `STRAVA_WEBHOOK_SUBSCRIPTION_ID` is unset (see `strava_webhook_gate`).
+    /// registered is acknowledged and dropped, and every event is answered
+    /// 503 while `STRAVA_WEBHOOK_SUBSCRIPTION_ID` is unset (see
+    /// `strava_webhook_gate`).
     async fn strava_event(resources: &Arc<ServerContext>, body: &[u8]) -> StatusCode {
         let event: StravaWebhookEvent = match serde_json::from_slice(body) {
             Ok(e) => e,
@@ -303,27 +291,15 @@ impl WebhookRoutes {
             "Received Strava webhook event"
         );
 
-        // Strava does not sign events: the registered subscription id is the
-        // one thing a genuine event carries that a forger must guess.
-        if let Some(refusal) = subscription_refusal(
+        if let Some(answer) = answer_without_acting(
             event.subscription_id,
             &resources.common.config.webhooks.strava_subscription_ids,
         ) {
-            return refusal;
+            return answer;
         }
 
-        if event.is_deauthorization() {
-            disconnect_deauthorized_strava_owner(resources, &event).await;
-            return StatusCode::OK;
-        }
-        if event.is_activity_delete() {
-            return match evict_deleted_strava_activity(resources, &event).await {
-                ErasureOutcome::Done => StatusCode::OK,
-                // Strava pushes an event again, up to three attempts in all,
-                // when it is not answered 200: the next attempt erases what
-                // this one could not.
-                ErasureOutcome::Failed => StatusCode::SERVICE_UNAVAILABLE,
-            };
+        if event.is_deauthorization() || event.is_activity_delete() {
+            return record_strava_claim(resources, &event).await;
         }
         if !event.is_activity_write() {
             return StatusCode::OK;
@@ -545,244 +521,67 @@ async fn sync_strava_owner(resources: &Arc<ServerContext>, event: &StravaWebhook
     }
 }
 
-/// Erase an activity the athlete deleted on Strava.
+/// Record that a Strava event said something of its owner's is gone, for the
+/// resume sweep to ask Strava about ([`pierre_services::strava_claims`]).
 ///
-/// Nothing is fetched: the activity is gone. It is erased through the
-/// activity store ([`LiveActivityStore::erase`]), which forgets its record,
-/// remembers the deletion so no later read of Strava brings it back, and
-/// stops serving it: its cached row, its samples and its gear attribution.
-/// Kept, the row would stay on Home and in the coach's answers, and every
-/// later refresh of its window that Strava answers empty — the athlete
-/// deleted their only ride of the month — would be judged an empty answer
-/// over cached rides and reported as a failed sync.
+/// Strava signs nothing, and can deliver an event after the athlete connected
+/// again, so an event erases nothing itself: what it names goes once Strava
+/// confirms it, and stays when Strava still has it.
 ///
-/// Every key Strava's runs are read under is erased: the grant's, and the
-/// session's (`backend_pair_for`) when it holds its own copy of the run
-/// under the same id. Left, that copy would still be served, and would keep
-/// the personal best the run set, which goes with the run's last copy.
-///
-/// The pair of shoes the run was attributed to lets it go first, or hands it
-/// to another provider's copy of the same workout; the row is evicted even
-/// when that release fails, since a row kept past its deletion costs every
-/// refresh of its window, where a kept attribution costs only the pair's
-/// total.
-///
-/// Each key's erasure deletes its cached row and what is kept beside it in
-/// one transaction, so a failed one leaves the copy served whole and is
-/// answered [`ErasureOutcome::Failed`]: Strava then pushes the event again,
-/// and the next attempt finds the copy and erases it. A session copy that
-/// cannot be read is a failure too, never taken for no copy, and so is an
-/// owner the store could not be read for, never taken for no owner (that
-/// one is answered 200: nobody here holds the run). A grant's row that no
-/// longer decodes is erased all the same: the deletion never needs it to.
-///
-/// [`LiveActivityStore::erase`]: pierre_services::live_activities::LiveActivityStore::erase
-async fn evict_deleted_strava_activity(
-    resources: &ServerContext,
-    event: &StravaWebhookEvent,
-) -> ErasureOutcome {
+/// The row is written before the event is answered, since Strava never
+/// resends one it got a 200 for. An owner that could not be looked up, or a
+/// row that could not be written, is answered 503, so Strava pushes the event
+/// again (up to three attempts in all). An event that names no owner here is
+/// answered 200, and so is one past the bound on what an athlete may have
+/// waiting.
+async fn record_strava_claim(resources: &ServerContext, event: &StravaWebhookEvent) -> StatusCode {
     let owner_id = event.owner_id.to_string();
-    // An owner the store could not be read for is not "no owner": Strava
-    // pushes the event again for the next attempt to find them.
-    let Ok(owner) = lookup_owner(resources, "strava", &owner_id).await else {
-        return ErasureOutcome::Failed;
+    let Ok(owner) = lookup_owner(resources, oauth_providers::STRAVA, &owner_id).await else {
+        return StatusCode::SERVICE_UNAVAILABLE;
     };
     let Some(WebhookOwner {
         user_id, tenant_id, ..
     }) = owner
     else {
-        return ErasureOutcome::Done;
+        return StatusCode::OK;
     };
     let Ok(tenant) = TenantId::parse_str(&tenant_id) else {
-        warn!(user_id = %user_id, "webhook owner carries an unparseable tenant id");
-        return ErasureOutcome::Done;
+        error!(user_id = %user_id, "Strava webhook: the owner carries an unparseable tenant id; the event is not recorded");
+        return StatusCode::OK;
     };
-    let activity_id = event.object_id.to_string();
-    let mut outcome = ErasureOutcome::Done;
-    for key in backend_pair_for(oauth_providers::STRAVA) {
-        if erase_strava_copy(resources, user_id, tenant, &key, &activity_id).await
-            == ErasureOutcome::Failed
-        {
-            outcome = ErasureOutcome::Failed;
-        }
-    }
-    outcome
+    let repos = &resources.common.repos;
+    let now = Timestamp::now();
+    let recorded = if event.is_deauthorization() {
+        strava_claims::record_withdrawal(repos, tenant, user_id, now)
+            .await
+            .map(|()| true)
+    } else {
+        let activity_id = event.object_id.to_string();
+        strava_claims::record_deletion(repos, tenant, user_id, &activity_id, now).await
+    };
+    answer_claim(user_id, event, recorded)
 }
 
-/// Erase the copy of Strava's activity `activity_id` cached under `key`.
-///
-/// The grant's own key is always erased; a mirror key only when it holds a
-/// copy of that run ([`holds_strava_copy`]). A copy that could not be read
-/// or erased answers [`ErasureOutcome::Failed`].
-async fn erase_strava_copy(
-    resources: &ServerContext,
+/// What a Strava event is answered once its claim is `recorded`: `false` when
+/// the athlete had too many waiting for it to be.
+fn answer_claim(
     user_id: Uuid,
-    tenant: TenantId,
-    key: &str,
-    activity_id: &str,
-) -> ErasureOutcome {
-    if key != oauth_providers::STRAVA {
-        match holds_strava_copy(resources, user_id, tenant, key, activity_id).await {
-            Ok(true) => {}
-            Ok(false) => return ErasureOutcome::Done,
-            Err(()) => {
-                owe_unreadable_copy(resources, user_id, tenant, key, activity_id).await;
-                return ErasureOutcome::Failed;
-            }
-        }
-    }
-    match resources
-        .common
-        .live_activities
-        .erase(user_id, tenant, key, activity_id)
-        .await
-    {
-        Ok(held) => {
-            info!(
-                user_id = %user_id,
-                activity_id = %activity_id,
-                source = %key,
-                held,
-                "Strava webhook: deleted activity erased"
-            );
-            ErasureOutcome::Done
-        }
-        Err(e) => {
-            warn!(
-                user_id = %user_id,
-                activity_id = %activity_id,
-                source = %key,
-                error = %e,
-                "Strava webhook: deleted activity could not be erased; Strava is asked to push it again"
-            );
-            ErasureOutcome::Failed
-        }
-    }
-}
-
-/// Whether a Strava delete was erased under every key that holds a copy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ErasureOutcome {
-    /// Every copy is erased, or there was none to erase: the event is done.
-    Done,
-    /// A copy could not be erased, or could not be read, or the owner could
-    /// not be looked up: the event is answered so Strava pushes it again.
-    Failed,
-}
-
-/// Owe the erase of the mirror key `key`'s copy of Strava's activity
-/// `activity_id`, which could not be read: past Strava's redeliveries the
-/// resume sweep reads the copy again and erases it once it reads as
-/// Strava's (carnet#2034).
-async fn owe_unreadable_copy(
-    resources: &ServerContext,
-    user_id: Uuid,
-    tenant: TenantId,
-    key: &str,
-    activity_id: &str,
-) {
-    if let Err(e) = owed_deletion::record(
-        &resources.common.repos,
-        owed_deletion::ERASE_STRAVA_COPY,
-        tenant,
-        user_id,
-        key,
-        activity_id,
-    )
-    .await
-    {
-        warn!(user_id = %user_id, activity_id = %activity_id, source = %key, error = %e, "Strava webhook: an unreadable session copy's erase could not be owed; only Strava's redelivery re-runs it");
-    }
-}
-
-/// Whether the mirror key `key` holds a cached copy of Strava's activity
-/// `activity_id`: the session's read of the run the grant's copy is, under
-/// the same id. The bare mirror stamp can carry another service's rows,
-/// whose ids name nothing of Strava's, so a row read from elsewhere is left.
-/// `Err` when the row cannot be read.
-async fn holds_strava_copy(
-    resources: &ServerContext,
-    user_id: Uuid,
-    tenant: TenantId,
-    key: &str,
-    activity_id: &str,
-) -> Result<bool, ()> {
-    match resources
-        .common
-        .repos
-        .activity_cache
-        .get_cached_activity(user_id, &tenant, key, activity_id)
-        .await
-    {
-        Ok(cached) => Ok(cached.is_some_and(|activity| {
-            activity_origin(activity.provider(), activity.source()) == oauth_providers::STRAVA
-        })),
-        Err(e) => {
-            warn!(
-                user_id = %user_id,
-                activity_id = %activity_id,
-                source = %key,
-                error = %e,
-                "Strava webhook: the session's copy of a deleted activity could not be read"
-            );
-            Err(())
-        }
-    }
-}
-
-/// Withdraw an athlete who revoked Dravr's access on Strava's side.
-///
-/// Strava's API agreement makes the athlete's consent withdrawal a deletion
-/// obligation, and the deauthorization event is how Strava says it happened.
-/// The owner's grant is disconnected through the same chokepoint as their
-/// own disconnect, with [`DisconnectReason::ProviderRevoked`]: the grant is
-/// already gone, so nothing is sent upstream, and its token, its connection
-/// and every row Strava contributed are deleted, with the purge's attestation
-/// row. Their sign-in session, if they hold one, keeps serving them; an
-/// athlete the grant served alone is told to sign in again
-/// ([`GrantWithdrawal`]). A failure is logged at ERROR, since it leaves data
-/// the athlete withdrew.
-async fn disconnect_deauthorized_strava_owner(
-    resources: &Arc<ServerContext>,
     event: &StravaWebhookEvent,
-) {
-    let owner_id = event.owner_id.to_string();
-    let Some(WebhookOwner {
-        user_id, tenant_id, ..
-    }) = resolve_owner(resources, "strava", &owner_id).await
-    else {
-        return;
-    };
-    let Ok(tenant) = TenantId::parse_str(&tenant_id) else {
-        error!(
-            user_id = %user_id,
-            "Strava deauthorization: the webhook owner carries an unparseable tenant id; nothing was deleted"
-        );
-        return;
-    };
-    // The grant alone goes: a sign-in session of the athlete's keeps serving
-    // them, and an athlete the grant served alone is told to sign in again
-    // (carnet#1494).
-    let runtime: Arc<dyn ToolRuntime> = Arc::<ServerContext>::clone(resources);
-    let withdrawal = GrantWithdrawal::new(
-        OAuthService::new(resources.data(), Arc::clone(&resources.common.config)),
-        runtime,
-    );
-    match withdrawal
-        .disconnect(user_id, "strava", tenant, DisconnectReason::ProviderRevoked)
-        .await
-    {
-        Ok(_) => info!(
-            user_id = %user_id,
-            tenant_id = %tenant,
-            "Strava deauthorization: the athlete's Strava grant is disconnected and its data deleted"
-        ),
-        Err(e) => error!(
-            user_id = %user_id,
-            tenant_id = %tenant,
-            error = %e,
-            "Strava deauthorization: the disconnect failed; the athlete's Strava data may remain"
-        ),
+    recorded: AppResult<bool>,
+) -> StatusCode {
+    match recorded {
+        Ok(true) => {
+            info!(user_id = %user_id, object_type = %event.object_type, "Strava webhook: what the event says is gone is checked with Strava");
+            StatusCode::OK
+        }
+        Ok(false) => {
+            warn!(user_id = %user_id, "Strava webhook: a deletion of an activity Dravr does not hold is dropped; too many of the athlete's already wait");
+            StatusCode::OK
+        }
+        Err(e) => {
+            error!(user_id = %user_id, error = %e, "Strava webhook: what the event says is gone could not be recorded; Strava is asked to push it again");
+            StatusCode::SERVICE_UNAVAILABLE
+        }
     }
 }
 

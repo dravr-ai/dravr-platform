@@ -39,7 +39,7 @@ use webauthn_authenticator_rs::WebauthnAuthenticator;
 
 use crate::common::{
     create_test_server_resources_with_config, create_test_user_with_email, generate_test_token,
-    loopback_email_service, test_server_config,
+    issue_test_api_key, loopback_email_service, test_server_config,
 };
 use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 
@@ -926,6 +926,36 @@ async fn another_accounts_link_ceremony_and_passkey_are_refused() {
         f.stored(alice.id).await.len(),
         1,
         "Alice gained none either"
+    );
+}
+
+/// A passkey outlives the credential that asked for it, so an API key gets no
+/// link.
+#[tokio::test]
+async fn a_link_is_asked_for_from_the_accounts_own_session() {
+    let f = fixture().await;
+    let athlete = f.athlete("passkey-own-session@example.com").await;
+    let key = issue_test_api_key(&f.resources.agent.database, athlete.id, "passkey")
+        .await
+        .unwrap();
+    let refused = AxumTestRequest::post("/api/user/passkeys/enrolment")
+        .header("authorization", &key)
+        .json(&json!({ "purpose": "enrol" }))
+        .send(f.router())
+        .await;
+    assert_eq!(
+        refused.status_code(),
+        StatusCode::FORBIDDEN,
+        "bug: an API key asked for a passkey link"
+    );
+    assert!(
+        f.mailbox.sent().is_empty(),
+        "bug: the refused request sent a link"
+    );
+    assert_eq!(
+        f.request_link(&athlete, "enrol").await.status_code(),
+        StatusCode::ACCEPTED,
+        "bug: the account's own session was refused"
     );
 }
 

@@ -24,11 +24,13 @@
 //! 6. the confirmation link is claimed only by the page's button, so a
 //!    scanner following it spends nothing, a second press answers as the
 //!    first, and an expired link re-sends from itself;
-//! 7. the admin settings route reads and writes all three knobs.
+//! 7. the admin settings route reads and writes all three knobs, for a
+//!    credential that reaches the whole platform and no other.
 
+use crate::admin_token_routes_test::{bearer, mint, mint_bound};
 use crate::common;
 use crate::helpers;
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -48,18 +50,21 @@ use pierre_config::environment::{
     AppBehaviorConfig, BackupConfig, DatabaseConfig, DatabaseUrl, Environment, SecurityConfig,
     SecurityHeadersConfig, ServerConfig,
 };
-use pierre_core::admin::models::{AdminPermission, CreateAdminTokenRequest};
+use pierre_core::admin::models::{AdminPermission, AdminPermissions};
 use pierre_core::constants::legal::{
     MIN_AGE, PRIVACY_ACCEPTANCE_VERSION, PRIVACY_URL, TERMS_ACCEPTANCE_VERSION, TERMS_URL,
 };
-use pierre_core::models::{InvitationKind, UserStatus};
+use pierre_core::models::{InvitationKind, TenantId, UserStatus};
+use pierre_database::database::system_settings::SETTING_SIGNUP_DAILY_LIMIT_RESET_AT;
 use pierre_mcp_server::constants::system_config::STARTER_MONTHLY_LIMIT;
 use pierre_mcp_server::mcp::resources::{ServerContext, ServerContextOptions};
 use pierre_routes_admin::{AdminApiContext, AdminApiContextInit, AdminRoutes};
 use pierre_routes_auth::AuthRoutes;
 use pierre_services::invitation::{self, InviteOutcome};
 use pierre_services::link_token::generate_link_token;
-use pierre_services::signup_policy::{set_signup_policy, SignupPolicyUpdate, SIGNUP_PAUSED};
+use pierre_services::signup_policy::{
+    resolve_signup_policy, set_signup_policy, SignupPolicyUpdate, SIGNUP_PAUSED,
+};
 use pierre_test_support::account::accept_current_terms;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -1065,33 +1070,32 @@ fn admin_api(resources: &Arc<ServerContext>, human_check_configured: bool) -> Ro
     AdminRoutes::routes(context)
 }
 
+/// A super-admin token's header, as `pierre-cli` sends.
+async fn platform_bearer(resources: &Arc<ServerContext>) -> String {
+    let token = mint(
+        resources,
+        "signup-settings",
+        AdminPermissions::super_admin().to_vec(),
+        true,
+    )
+    .await
+    .unwrap();
+    bearer(&token)
+}
+
+/// The header of a token bound to no tenant, without the super-admin flag.
 async fn admin_bearer(resources: &Arc<ServerContext>, permissions: Vec<AdminPermission>) -> String {
-    let token = resources
-        .common
-        .repos
-        .admin
-        .create_token(
-            &CreateAdminTokenRequest {
-                service_name: "signup-settings".to_owned(),
-                service_description: None,
-                permissions: Some(permissions),
-                expires_in_days: Some(1),
-                is_super_admin: false,
-                tenant_id: None,
-                operator_user_id: None,
-            },
-            resources.auth.admin_jwt_secret.as_ref(),
-            &resources.auth.jwks_manager,
-        )
-        .await
-        .unwrap();
-    format!("Bearer {}", token.jwt_token.expose_secret())
+    bearer(
+        &mint(resources, "signup-settings", permissions, false)
+            .await
+            .unwrap(),
+    )
 }
 
 #[tokio::test]
 async fn the_admin_route_reads_and_writes_every_knob() {
     let resources = Arc::new(context().await);
-    let bearer = admin_bearer(&resources, vec![AdminPermission::ManageUsers]).await;
+    let bearer = platform_bearer(&resources).await;
 
     let shown: Value = AxumTestRequest::get("/admin/settings/signup")
         .header("authorization", &bearer)
@@ -1132,7 +1136,7 @@ async fn the_admin_route_reads_and_writes_every_knob() {
 #[tokio::test]
 async fn the_admin_route_refuses_an_out_of_range_ceiling_and_a_token_without_manage_users() {
     let resources = Arc::new(context().await);
-    let bearer = admin_bearer(&resources, vec![AdminPermission::ManageUsers]).await;
+    let bearer = platform_bearer(&resources).await;
     let response = AxumTestRequest::put("/admin/settings/signup")
         .header("authorization", &bearer)
         .json(&json!({ "daily_limit": -1 }))
@@ -1151,5 +1155,68 @@ async fn the_admin_route_refuses_an_out_of_range_ceiling_and_a_token_without_man
         signup_config(auth_routes(&resources)).await["open"],
         true,
         "a refused write changes nothing"
+    );
+}
+
+/// The settings apply to every tenant's sign-ups, so `ManageUsers` alone does
+/// not reach them: a token without the super-admin flag, bound to one tenant
+/// or to none, neither reads nor changes them, nor restarts the count.
+#[tokio::test]
+async fn the_admin_route_refuses_a_token_that_does_not_reach_the_platform() {
+    let resources = Arc::new(context().await);
+    let manage_users = || vec![AdminPermission::ManageUsers];
+    let unbound = admin_bearer(&resources, manage_users()).await;
+    let bound = mint_bound(
+        &resources,
+        "tenant-desk",
+        manage_users(),
+        TenantId::generate(),
+    )
+    .await
+    .unwrap();
+    let policy = resolve_signup_policy(&resources.agent.database).await;
+
+    for (who, token) in [("unbound", unbound), ("bound", bearer(&bound))] {
+        for (what, request) in [
+            ("read", AxumTestRequest::get("/admin/settings/signup")),
+            (
+                "write",
+                AxumTestRequest::put("/admin/settings/signup").json(&json!({
+                    "open": false, "daily_limit": 0, "activate_on_verified_email": true
+                })),
+            ),
+            (
+                "reset",
+                AxumTestRequest::post("/admin/settings/signup/reset").json(&json!({})),
+            ),
+        ] {
+            let response = request
+                .header("authorization", &token)
+                .send(admin_api(&resources, true))
+                .await;
+            let status = response.status();
+            let answer = response.body_text();
+            assert_eq!(status, 403, "{what}, {who}: {answer}");
+            assert!(
+                answer.contains("applies to the whole platform"),
+                "{what}, {who}: refused by the scope rule, not by a permission: {answer}"
+            );
+        }
+    }
+
+    assert_eq!(
+        resolve_signup_policy(&resources.agent.database).await,
+        policy,
+        "a refused write changes no setting"
+    );
+    assert!(
+        resources
+            .agent
+            .database
+            .get_system_setting(SETTING_SIGNUP_DAILY_LIMIT_RESET_AT)
+            .await
+            .unwrap()
+            .is_none(),
+        "a refused reset restarts no count"
     );
 }

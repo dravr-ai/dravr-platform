@@ -25,6 +25,7 @@ use secrecy::ExposeSecret;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use crate::helpers::starter_browser::owners_routes;
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::StatusCode;
 use axum::Router;
@@ -44,7 +45,6 @@ use pierre_middleware::provider_link_token::{
     mint_connect_link_token, mint_link_token, verify_connect_session_token,
     MintProviderLinkTokenArgs,
 };
-use pierre_routes_auth::AuthRoutes;
 use pierre_services::provider_notice::consent_state;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -151,7 +151,7 @@ async fn setup_over(base_url: &str, config: ServerConfig) -> Fixture {
     context.provider_registry = Arc::new(registry);
 
     Fixture {
-        router: AuthRoutes::routes(context),
+        router: owners_routes(context),
         resources,
         user_id,
         tenant_id,

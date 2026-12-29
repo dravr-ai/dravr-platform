@@ -239,8 +239,10 @@ pub trait LiveActivityStore: Send + Sync {
     ) -> AppResult<bool>;
 
     /// Drop the store's copy of `activity_id` without refusing it later:
-    /// the athlete deleted a file they uploaded and may upload it again.
-    /// It stops being served first. Returns whether the store held it.
+    /// the athlete deleted a file they uploaded and may upload it again, or
+    /// made private an activity the grant that read it may no longer see.
+    /// What is kept beside it goes too, and does not come back with it. It
+    /// stops being served first. Returns whether the store held it.
     ///
     /// # Errors
     ///

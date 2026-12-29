@@ -21,12 +21,12 @@ use pierre_middleware::redaction::mask_recipient;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashSet;
 use std::str::FromStr;
 use std::sync::Arc;
 use tracing::{debug, error, field, info, warn, Span};
 
 use crate::mcp::resources::ServerContext;
+use crate::services::channel_bot::{config_discord_key, is_platform_scope};
 use crate::services::messaging_ingress;
 use crate::services::messaging_ingress::reactions;
 use crate::services::messaging_ingress::window_failure::{
@@ -71,6 +71,12 @@ pub struct MetaVerifyQuery {
     pub verify_token: SecretString,
 }
 
+/// The channel a webhook path segment names, whatever its letter case.
+fn webhook_channel(segment: &str) -> Result<ChannelType, AppError> {
+    ChannelType::from_str(segment)
+        .map_err(|_| AppError::invalid_input(format!("Unknown messaging channel: {segment}")))
+}
+
 /// Handle Meta webhook verification (GET request)
 ///
 /// Meta sends `GET /webhook?hub.mode=subscribe&hub.verify_token=TOKEN&hub.challenge=CHALLENGE`
@@ -82,9 +88,9 @@ pub struct MetaVerifyQuery {
 /// Supports both Messenger and `WhatsApp` channels.
 ///
 /// # Errors
-/// Returns an error when `hub.mode` isn't `subscribe`, no channel config exists
-/// for the channel, none of them stores a verify token, or the presented verify
-/// token matches none of them.
+/// Returns an error when `hub.mode` isn't `subscribe`, the path names no
+/// channel, no channel config exists for it, none of them stores a verify
+/// token, or the presented verify token matches none of them.
 pub async fn verify_webhook(
     State(resources): State<Arc<ServerContext>>,
     Path(channel): Path<String>,
@@ -97,6 +103,7 @@ pub async fn verify_webhook(
         )));
     }
 
+    let channel = webhook_channel(&channel)?.to_string();
     let db: &dyn MessagingRepository = resources.common.repos.messaging.as_ref();
     let configs = db.get_configs_by_channel_type(&channel).await?;
 
@@ -169,8 +176,9 @@ pub async fn verify_webhook(
 /// emitted while the turn is in flight.
 ///
 /// # Errors
-/// Returns an error when the webhook signature verifies against no channel
-/// config (or ambiguously matches multiple tenants) or the payload can't be parsed.
+/// Returns an error when the path names no channel, the webhook signature
+/// verifies against no channel config (or matches several workspaces and
+/// nothing says which one it is for) or the payload can't be parsed.
 #[tracing::instrument(
     skip_all,
     fields(
@@ -186,6 +194,8 @@ pub async fn handle_webhook(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<impl IntoResponse, AppError> {
+    let channel = webhook_channel(&channel)?.to_string();
+
     // Slack retries webhooks after 3 seconds with X-Slack-Retry-Num header.
     // DB idempotency prevents duplicates, but rejecting retries early avoids
     // redundant signature verification and DB lookups.
@@ -225,8 +235,8 @@ pub async fn handle_webhook(
 /// # Errors
 ///
 /// Returns the verification refusal when no tenant's config verifies the
-/// body, or more than one does, and the parse error when it carries no
-/// payload the channel's adapter reads.
+/// body, or several do and nothing says which one it is for, and the parse
+/// error when it carries no payload the channel's adapter reads.
 pub(crate) async fn ingest(
     resources: &Arc<ServerContext>,
     adapters: &dyn ChannelAdapterFactory,
@@ -300,7 +310,8 @@ pub(crate) async fn ingest(
     // Applied before the dispatch spawn so a payload carrying only reactions
     // finishes its work inside the request.
     if !verification.reactions.is_empty() {
-        reactions::apply_reactions(resources, &verification.reactions).await;
+        reactions::apply_reactions(resources, verification.tenant_id, &verification.reactions)
+            .await;
     }
 
     // Each turn is recorded and handed to the runner before the 200 below
@@ -495,8 +506,8 @@ fn log_whatsapp_delivery_statuses(channel: &str, body: &Bytes) -> Vec<WhatsappDe
 /// Resolve tenant by matching webhook signature against DB channel configs
 ///
 /// Queries all active configs for the channel type, constructs a temporary adapter
-/// for each, and tries signature verification. The first config whose signature
-/// passes identifies the tenant.
+/// for each, and tries signature verification. [`resolve_workspace`] says which
+/// of the configs that verified the body is for.
 async fn parse_and_verify(
     resources: &ServerContext,
     adapters: &dyn ChannelAdapterFactory,
@@ -504,8 +515,7 @@ async fn parse_and_verify(
     headers: &HeaderMap,
     body: &Bytes,
 ) -> Result<WebhookVerification, AppError> {
-    let channel_type = ChannelType::from_str(channel)
-        .map_err(|_| AppError::invalid_input(format!("Unknown messaging channel: {channel}")))?;
+    let channel_type = webhook_channel(channel)?;
 
     let db: &dyn MessagingRepository = resources.common.repos.messaging.as_ref();
     let configs = db.get_configs_by_channel_type(channel).await?;
@@ -516,12 +526,6 @@ async fn parse_and_verify(
         )));
     }
 
-    // Collect every config whose signing secret verifies this webhook. With a
-    // correctly de-duplicated channel identity exactly one tenant should match.
-    // If the signature verifies for configs owned by MORE THAN ONE tenant, two
-    // tenants share an identity+secret and routing would be nondeterministic
-    // (a cross-tenant message-leak path) — fail closed rather than route to
-    // whichever config the DB happened to return first.
     let matches = collect_verified_matches(
         adapters,
         channel_type,
@@ -530,28 +534,17 @@ async fn parse_and_verify(
         headers,
         body,
     )?;
-
-    let distinct_tenants: HashSet<TenantId> = matches.iter().map(|(t, _)| *t).collect();
-    if distinct_tenants.len() > 1 {
-        error!(
-            channel = %channel_type,
-            match_count = matches.len(),
-            tenant_count = distinct_tenants.len(),
-            "Webhook signature verified for configs owned by multiple tenants — ambiguous cross-tenant routing, rejecting"
-        );
-        return Err(AppError::auth_invalid(
-            "Ambiguous channel configuration: identity claimed by multiple tenants",
-        ));
-    }
-
-    let Some((tenant_id, adapter)) = matches.into_iter().next() else {
+    if matches.is_empty() {
         warn!(
             channel = %channel_type,
             config_count = configs.len(),
             "No matching channel configuration for webhook signature"
         );
         return Err(AppError::auth_invalid("No matching channel configuration"));
-    };
+    }
+    let VerifiedMatch {
+        tenant_id, adapter, ..
+    } = resolve_workspace(db, channel_type, matches, body).await?;
 
     let messages = adapter.receive(headers, body).await.map_err(|e| {
         warn!(channel = %channel_type, error = %e, "Failed to parse inbound webhook");
@@ -622,22 +615,119 @@ async fn parse_reactions(
     }
 }
 
-/// A verified webhook config: its owning tenant paired with the constructed
-/// channel adapter whose signature check passed.
-type VerifiedMatch = (TenantId, Arc<dyn MessagingChannel>);
+/// A stored config whose signing secret verified the webhook.
+struct VerifiedMatch<'config> {
+    /// The tenant that owns the config.
+    tenant_id: TenantId,
+    /// The adapter built from it, whose signature check passed.
+    adapter: Arc<dyn MessagingChannel>,
+    /// The config itself.
+    config: &'config Value,
+}
+
+/// The one workspace a verified webhook is for.
+///
+/// # Errors
+///
+/// Fails closed when [`choose_match`] cannot tell, or when the workspace it
+/// names holds the deployment's own Discord key: routing the body to either
+/// could hand one workspace another's messages.
+async fn resolve_workspace<'config>(
+    db: &dyn MessagingRepository,
+    channel_type: ChannelType,
+    matches: Vec<VerifiedMatch<'config>>,
+    body: &Bytes,
+) -> Result<VerifiedMatch<'config>, AppError> {
+    let match_count = matches.len();
+    if let Some(chosen) = choose_match(channel_type, matches, body) {
+        if !holds_the_platforms_discord_key(db, channel_type, &chosen).await? {
+            return Ok(chosen);
+        }
+    }
+    error!(
+        channel = %channel_type,
+        match_count,
+        "Webhook signature verified for a channel identity several workspaces hold; rejecting"
+    );
+    Err(AppError::auth_invalid(
+        "Ambiguous channel configuration: identity claimed by multiple tenants",
+    ))
+}
+
+/// Which of the configs that verified a webhook it is for, or `None` when
+/// nothing says.
+///
+/// The deployment's own bot comes first: a workspace that stored the same
+/// credential takes nothing from it. `matches` keeps the repository's order,
+/// so between two platform-scope configs (an `ADMIN_EMAIL` change can leave
+/// two) the most recently seeded wins, as everywhere else.
+///
+/// Between workspaces, only Discord names the recipient in the signed body:
+/// its `webhook_secret` is a public key anyone can store, and `application_id`
+/// says whose interaction it is. That is read to separate several matches and
+/// never held against a single one, whose stored application id may be
+/// mistyped.
+fn choose_match<'config>(
+    channel_type: ChannelType,
+    mut matches: Vec<VerifiedMatch<'config>>,
+    body: &Bytes,
+) -> Option<VerifiedMatch<'config>> {
+    if let Some(platform) = matches
+        .iter()
+        .position(|verified| is_platform_scope(verified.config))
+    {
+        return Some(matches.swap_remove(platform));
+    }
+    if matches.len() > 1 && channel_type == ChannelType::Discord {
+        let payload: Value = serde_json::from_slice(body).ok()?;
+        let application_id = payload.get("application_id").and_then(Value::as_str)?;
+        matches.retain(|verified| {
+            verified
+                .config
+                .get("account_id")
+                .and_then(Value::as_str)
+                .is_some_and(|stored| stored.trim() == application_id)
+        });
+    }
+    if matches.len() == 1 {
+        matches.pop()
+    } else {
+        None
+    }
+}
+
+/// Whether `chosen` is a workspace's Discord config holding the key of a
+/// platform-scope config that verified nothing itself, being switched off or
+/// too incomplete to build an adapter. The application is the deployment's,
+/// so its interactions are no workspace's.
+async fn holds_the_platforms_discord_key(
+    db: &dyn MessagingRepository,
+    channel_type: ChannelType,
+    chosen: &VerifiedMatch<'_>,
+) -> Result<bool, AppError> {
+    if channel_type != ChannelType::Discord || is_platform_scope(chosen.config) {
+        return Ok(false);
+    }
+    let key = config_discord_key(chosen.config);
+    Ok(db
+        .list_competing_channel_configs(chosen.tenant_id, &channel_type.to_string())
+        .await?
+        .iter()
+        .any(|other| is_platform_scope(other) && config_discord_key(other) == key))
+}
 
 /// Build adapters for each active config and return those whose signing secret
-/// verifies the webhook, paired with their owning tenant. Configs with missing
+/// verifies the webhook, in the order they were read. Configs with missing
 /// credentials are skipped.
-fn collect_verified_matches(
+fn collect_verified_matches<'config>(
     adapters: &dyn ChannelAdapterFactory,
     channel_type: ChannelType,
-    configs: &[Value],
+    configs: &'config [Value],
     allowed_bot_ids: &[String],
     headers: &HeaderMap,
     body: &Bytes,
-) -> Result<Vec<VerifiedMatch>, AppError> {
-    let mut matches: Vec<VerifiedMatch> = Vec::new();
+) -> Result<Vec<VerifiedMatch<'config>>, AppError> {
+    let mut matches: Vec<VerifiedMatch<'config>> = Vec::new();
     for config in configs {
         let enriched = enrich_slack_bot_allow_list(channel_type, config, allowed_bot_ids);
         let adapter_config = enriched.as_ref().unwrap_or(config);
@@ -665,7 +755,11 @@ fn collect_verified_matches(
                     "Channel config has invalid tenant_id: {tenant_id_str}"
                 ))
             })?;
-            matches.push((tenant_id, adapter));
+            matches.push(VerifiedMatch {
+                tenant_id,
+                adapter,
+                config,
+            });
         }
     }
     Ok(matches)

@@ -392,8 +392,9 @@ fn emit_message_received(user_id: &str, tenant_id: TenantId, channel: &str, cont
 ///
 /// Pre-link event — there is no Pierre user yet. Operational tier: the sink
 /// keys on the hashed tenant and never forwards a user dimension, so we emit
-/// `tenant_id` inline and omit `user_id`. `prompt_type` is `otp` or `link_url`.
-fn emit_unlinked_prompted(tenant_id: TenantId, channel: &str, prompt_type: &str) {
+/// `tenant_id` inline and omit `user_id`. `prompt_type` is `otp`, `link_url`, or
+/// `no_link` when the bot has no way to link anyone.
+fn emit_unlinked_prompted(tenant_id: TenantId, channel: ChannelType, prompt_type: &str) {
     info!(
         target: "notify",
         event = "messaging.unlinked_prompted",
@@ -978,15 +979,9 @@ async fn send_unlinked_user_prompt(
     adapter: &Arc<dyn MessagingChannel>,
     message: &IncomingMessage,
 ) {
-    let prompt_type = if resources.common.email_service.is_some() {
-        "otp"
-    } else {
-        "link_url"
-    };
-    emit_unlinked_prompted(tenant_id, channel, prompt_type);
-
     let mut prompt = if resources.common.email_service.is_some() {
         info!(channel = %channel, sender_id = %mask_recipient(&message.sender_id), "Unlinked user, starting OTP flow");
+        emit_unlinked_prompted(tenant_id, channel_type, "otp");
         start_otp_flow(
             resources,
             db,

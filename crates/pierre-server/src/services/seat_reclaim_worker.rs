@@ -12,12 +12,12 @@ use pierre_runtime_context::AdminConfigLookup;
 use pierre_services::oauth_flow::OAuthService;
 use pierre_services::strava_seat_reclaim::{start_strava_seat_reclaimer, StravaSeatReclaimer};
 use pierre_services::user_removal::ProviderDisconnector;
+use pierre_tool_runtime::protocol::grant_withdrawal::GrantWithdrawal;
 use pierre_tool_runtime::runtime::ToolRuntime;
 use tracing::warn;
 
 use crate::config::admin::AdminConfigService;
 use crate::mcp::resources::ServerContext;
-use crate::services::grant_withdrawal::GrantWithdrawal;
 
 /// Start the Strava seat reclaimer.
 ///
