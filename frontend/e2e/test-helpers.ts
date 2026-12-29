@@ -1429,8 +1429,8 @@ function englishCorpus(): WelcomeCorpus {
 /**
  * The lead's first welcome as the server writes it at the team step
  * (carnet#1528): the greeting and the role, what it can see, the figure line
- * read from synced history when `history` is set, the team, how to reach it,
- * and Discover, with its three ranked starters as the row's
+ * read from synced history when `history` is set, the team, and how to change
+ * who leads, with its three ranked starters and "Change agent" as the row's
  * actions. Every sentence is the English corpus's, so the mock reads what the
  * server would write.
  */
