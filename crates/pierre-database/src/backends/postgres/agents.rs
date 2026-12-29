@@ -28,7 +28,7 @@ use crate::repositories::agent_rows::postgres::{
 use crate::repositories::agent_rows::{column, instant, token_count_bind};
 use crate::repositories::agents::fork_sql::{
     COUNT_FORK_AS_INSTALL_SQL, FORK_AGENT_SQL, FORK_TRANSLATIONS_SQL, MOVE_MEMBERSHIP_SQL,
-    OWNED_COPY_OF_SQL, RESELECT_FORK_SQL,
+    OWNED_COPY_OF_SQL, RESELECT_FORK_SQL, RESTATE_TRANSLATIONS_SQL,
 };
 use crate::repositories::agents::reference::{agent_reference_error, agent_write_error};
 use crate::repositories::agents::release::{

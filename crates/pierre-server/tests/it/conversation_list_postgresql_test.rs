@@ -25,6 +25,7 @@ use pierre_core::permissions::UserRole;
 use pierre_core::transport::TransportPolicy;
 use pierre_database::backends::factory::Database;
 use pierre_database::repositories::SubjectThreads;
+use pierre_database::seed_models::SeedAgentTranslation;
 use pierre_database::RepositoryRegistry;
 use pierre_test_support::db::create_test_db;
 use uuid::Uuid;
@@ -369,6 +370,46 @@ async fn test_pg_list_rows_carry_kind_facts_preview_paging_and_unread() {
     );
     assert!(group_row.last_message.is_none());
     assert_eq!(group_row.unread_count, 0);
+
+    // The athlete reads French: once the agent has a French title, both rows
+    // it answers in carry that one.
+    repos
+        .seeder
+        .seed_upsert_agent_translation(&SeedAgentTranslation {
+            agent_id: agent_id.clone(),
+            locale: "fr".to_owned(),
+            title: Some("Agent Récupération".to_owned()),
+            description: None,
+            purpose: None,
+            instructions: None,
+            source_sha: None,
+            tags: None,
+            sample_prompts: None,
+        })
+        .await
+        .unwrap();
+    let translated = repos
+        .chat
+        .list_conversations(
+            &athlete,
+            tenant,
+            10,
+            0,
+            TransportPolicy::FirstPartyOnly,
+            SubjectThreads::All,
+        )
+        .await
+        .unwrap();
+    let titles: Vec<Option<&str>> = translated
+        .items
+        .iter()
+        .map(|row| row.agent_title.as_deref())
+        .collect();
+    assert_eq!(
+        titles,
+        [Some("Agent Récupération"), Some("Agent Récupération"), None],
+        "bug: a French reader's list names the agent in English"
+    );
 
     assert_eq!(page.items[2].channel_type.as_deref(), Some("telegram"));
 

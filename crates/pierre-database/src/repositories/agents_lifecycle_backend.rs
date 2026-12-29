@@ -187,6 +187,26 @@ macro_rules! impl_agent_lifecycle {
                 Ok(())
             }
 
+            /// Carry an edit's new `words` into the agent's translation
+            /// overlays, in the order `RESTATE_TRANSLATIONS_SQL` reads them.
+            /// Runs in the edit's transaction, before the row changes.
+            async fn restate_translations(
+                conn: &mut <<$row as sqlx::Row>::Database as sqlx::Database>::Connection,
+                agent_id: &str,
+                words: [Option<&str>; 6],
+            ) -> AppResult<()> {
+                let mut query = sqlx::query(RESTATE_TRANSLATIONS_SQL);
+                for word in words {
+                    query = query.bind(word);
+                }
+                query
+                    .bind(agent_id)
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(|e| agent_write_error("restate coach translations", &e))?;
+                Ok(())
+            }
+
             /// The body of [`AgentsRepository::create_version`], on the
             /// connection of the write it precedes.
             async fn snapshot_agent(

@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::hash::BuildHasher;
+use std::slice;
 
 use serde::Deserialize;
 
@@ -27,6 +28,7 @@ use pierre_database::database::repositories::TenantRepository;
 use pierre_database::database::repositories::UserRepository;
 use pierre_database::repositories::CoachTools;
 use pierre_groups::group_agent::require_athlete_facing;
+use tracing::warn;
 use uuid::Uuid;
 
 /// A missing prerequisite for an agent, protocol-agnostic
@@ -677,4 +679,20 @@ pub async fn require_room_agent(
     let agent = require_bindable_agent(agents, users, agent_id, user_id, tenant_id).await?;
     require_athlete_facing(&agent)?;
     Ok(agent)
+}
+
+/// `agent`'s name in `locale`, or its canonical name when its translation
+/// cannot be read.
+pub async fn localized_name(
+    agents: &dyn AgentsRepository,
+    mut agent: Agent,
+    locale: &str,
+) -> String {
+    if let Err(e) = agents
+        .translate_agents(slice::from_mut(&mut agent), locale)
+        .await
+    {
+        warn!(error = %e, agent_id = %agent.id, locale, "agent's translation unreadable; using its canonical name");
+    }
+    agent.title
 }

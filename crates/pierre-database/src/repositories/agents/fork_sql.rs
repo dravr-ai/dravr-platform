@@ -51,6 +51,32 @@ pub(crate) const FORK_TRANSLATIONS_SQL: &str = r"
     FROM agent_translations WHERE agent_id = $2
 ";
 
+/// Carry an owner's edit into their agent's translation overlays, so the words
+/// they wrote are read in every language.
+///
+/// Runs before the edit, inside its transaction: a field (`$1` title, `$2`
+/// description, `$3` purpose, `$4` instructions, `$5` tags, `$6` sample
+/// prompts) replaces its overlay when it differs from the stored row of agent
+/// `$7`, and a field left as it was, or bound null, keeps its translation. A
+/// catalogue agent's overlays are the seeder's, and stay as its files say.
+pub(crate) const RESTATE_TRANSLATIONS_SQL: &str = r"
+    UPDATE agent_translations SET
+        title = CASE WHEN a.title <> $1 THEN $1 ELSE agent_translations.title END,
+        description = CASE WHEN COALESCE(a.description, '') <> $2
+            THEN $2 ELSE agent_translations.description END,
+        purpose = CASE WHEN COALESCE(a.purpose, '') <> $3
+            THEN $3 ELSE agent_translations.purpose END,
+        instructions = CASE WHEN COALESCE(a.instructions, '') <> $4
+            THEN $4 ELSE agent_translations.instructions END,
+        tags = CASE WHEN COALESCE(a.tags, '[]') <> $5
+            THEN $5 ELSE agent_translations.tags END,
+        sample_prompts = CASE WHEN COALESCE(a.sample_prompts, '[]') <> $6
+            THEN $6 ELSE agent_translations.sample_prompts END
+    FROM agents a
+    WHERE a.id = agent_translations.agent_id AND agent_translations.agent_id = $7
+      AND a.is_system = FALSE
+";
+
 /// Count a fork as an install of its published origin `$2` when the user
 /// (`$3`) was not already a member of it: the install count is members plus
 /// live copies, and uninstalling the copy later takes one away. A member's

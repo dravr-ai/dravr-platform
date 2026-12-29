@@ -27,8 +27,6 @@
 //! re-checks every rule above and joins the team through the one Store
 //! install path ([`join_team`]); "Not now" records the dismissal.
 
-use std::slice;
-
 use dravr_tronc::dates::Timestamp;
 use pierre_contremaitre::messaging_strings::{
     MessagingStringsRegistry, KEY_AGENTS_TEAM_OFFER_ADDED, KEY_AGENTS_TEAM_OFFER_DISMISSED,
@@ -39,7 +37,7 @@ use pierre_core::models::{Agent, AgentHandle, Pillar, TenantId};
 use pierre_database::views::AgentRepos;
 use pierre_database::RepositoryRegistry;
 use pierre_services::agent_store::join_team;
-use pierre_services::agents::{coach_tools_for, require_bindable_agent};
+use pierre_services::agents::{coach_tools_for, localized_name, require_bindable_agent};
 use pierre_services::conversation_forge::selected_or_system_agent;
 use pierre_services::team_rules::{agent_for_pillar, RED_S_AGENT_HANDLE};
 use tracing::warn;
@@ -165,23 +163,6 @@ async fn offerable_agent(
     Ok(Some(agent))
 }
 
-/// `agent`'s name in `locale`, or its canonical name when no translation
-/// can be read.
-pub(crate) async fn localized_name(
-    repos: &RepositoryRegistry,
-    mut agent: Agent,
-    locale: &str,
-) -> String {
-    if let Err(e) = repos
-        .agents
-        .translate_agents(slice::from_mut(&mut agent), locale)
-        .await
-    {
-        warn!(error = %e, agent_id = %agent.id, "offered agent's translation unreadable; offering its canonical name");
-    }
-    agent.title
-}
-
 /// The agent the wrap-up of a walk that covered `covered` offers, if any.
 ///
 /// Best-effort: an athlete whose exposures or Store cannot be read is
@@ -211,7 +192,7 @@ pub(crate) async fn pick(
             Ok(Some(agent)) => {
                 return Some(OfferedAgent {
                     pillar,
-                    name: localized_name(repos, agent, offer_for.locale).await,
+                    name: localized_name(repos.agents.as_ref(), agent, offer_for.locale).await,
                 });
             }
             Ok(None) => {}
@@ -330,7 +311,9 @@ async fn join_offered(
         return Ok(None);
     };
     join_as(repos, &agent, offer_for.user_id, offer_for.tenant_id).await?;
-    Ok(Some(localized_name(repos, agent, offer_for.locale).await))
+    Ok(Some(
+        localized_name(repos.agents.as_ref(), agent, offer_for.locale).await,
+    ))
 }
 
 /// Put the offered `agent` on `user_id`'s team through the one Store install

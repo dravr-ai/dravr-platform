@@ -26,12 +26,13 @@ use pierre_contremaitre::messaging_strings::{
 use pierre_core::errors::AppResult;
 use pierre_core::models::{AgentHandle, TenantId};
 use pierre_database::RepositoryRegistry;
+use pierre_services::agents::localized_name;
 use pierre_services::conversation_forge::selected_or_system_agent;
 use uuid::Uuid;
 
 use crate::envelope::{ActionKind, TurnAction};
 use crate::suggestions::{emit_shown, Postback, SuggestionEvent};
-use crate::team_offer::{join_as, localized_name};
+use crate::team_offer::join_as;
 
 /// What a lead offer's postback opens with: `lo:<choice>:<handle>`.
 pub(crate) const LEAD_OFFER_PREFIX: &str = "lo:";
@@ -203,7 +204,7 @@ pub(crate) async fn kept(
     let Some(lead) = lead else {
         return Ok(strings.get(KEY_USE_CASES_UNAVAILABLE, locale));
     };
-    let name = localized_name(repos, lead, locale).await;
+    let name = localized_name(repos.agents.as_ref(), lead, locale).await;
     Ok(strings.render(KEY_AGENTS_LEAD_OFFER_KEPT, locale, &[&name]))
 }
 

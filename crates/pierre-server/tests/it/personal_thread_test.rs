@@ -32,6 +32,7 @@ use pierre_core::models::{
 };
 use pierre_core::transport::TransportPolicy;
 use pierre_database::repositories::MemberReplay;
+use pierre_database::seed_models::SeedAgentTranslation;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::chat::{
     ChatRoutes, ConversationListResponse, ConversationResponse, MessageResponse,
@@ -146,15 +147,24 @@ async fn create_thread(router: axum::Router, auth: &str, title: &str) -> String 
     conversation.id
 }
 
-/// What `GET /api/chat/personal` finds; `None` before the athlete has one.
-async fn get_personal(router: axum::Router, auth: &str) -> Option<ConversationResponse> {
+/// The answer of `GET /api/chat/personal`.
+async fn read_personal(router: axum::Router, auth: &str) -> PersonalThreadResponse {
     let resp = AxumTestRequest::get("/api/chat/personal")
         .header("authorization", auth)
         .send(router)
         .await;
     assert_eq!(resp.status_code(), StatusCode::OK);
-    let body: PersonalThreadResponse = resp.json();
-    body.conversation
+    resp.json()
+}
+
+/// The thread it finds; `None` before the athlete has one.
+async fn get_personal(router: axum::Router, auth: &str) -> Option<ConversationResponse> {
+    read_personal(router, auth).await.conversation
+}
+
+/// Who it says answers in the thread.
+async fn who_leads(router: axum::Router, auth: &str) -> Option<String> {
+    read_personal(router, auth).await.agent_title
 }
 
 async fn open_topic(
@@ -1141,5 +1151,95 @@ async fn a_new_chat_is_its_own_conversation_and_leaves_the_personal_thread_alone
         rows_after.iter().map(|row| &row.id).collect::<Vec<_>>(),
         rows_before.iter().map(|row| &row.id).collect::<Vec<_>>(),
         "nothing was written into it"
+    );
+}
+
+/// The thread's header names the agent that answers there, in the reader's
+/// language, and follows a switch (carnet#2209).
+#[tokio::test]
+async fn the_personal_thread_names_the_agent_that_leads() {
+    let resources = create_test_server_resources().await.unwrap();
+    let (user_id, tenant_id, auth) = seed_athlete(&resources, "who-leads@test.com").await;
+    let router = ChatRoutes::routes(Arc::clone(&resources));
+    let tempo = seed_agent(&resources, user_id, tenant_id, "Tempo Agent").await;
+    let hills = seed_agent(&resources, user_id, tenant_id, "Hill Agent").await;
+    assert_eq!(
+        who_leads(router.clone(), &auth).await,
+        None,
+        "no thread, so no one leads it"
+    );
+
+    open_topic(router.clone(), &auth, json!({ "agent_id": tempo })).await;
+    assert_eq!(
+        who_leads(router.clone(), &auth).await.as_deref(),
+        Some("Tempo Agent"),
+        "bug: the header does not name the agent the thread is bound to"
+    );
+
+    open_topic(router.clone(), &auth, json!({ "agent_id": hills })).await;
+    assert_eq!(
+        who_leads(router.clone(), &auth).await.as_deref(),
+        Some("Hill Agent"),
+        "bug: the header names the agent the athlete left"
+    );
+
+    for (locale, title) in [("fr", "Agent Côtes"), ("en", "Hills, overlaid")] {
+        resources
+            .common
+            .repos
+            .seeder
+            .seed_upsert_agent_translation(&SeedAgentTranslation {
+                agent_id: hills.clone(),
+                locale: locale.to_owned(),
+                title: Some(title.to_owned()),
+                description: None,
+                purpose: None,
+                instructions: None,
+                source_sha: None,
+                tags: None,
+                sample_prompts: None,
+            })
+            .await
+            .unwrap();
+    }
+    // English is the agent's own row: its `en` overlay names it nowhere.
+    for (locale, title) in [("fr", "Agent Côtes"), ("en", "Hill Agent")] {
+        resources
+            .common
+            .repos
+            .users
+            .update_locale(user_id, locale)
+            .await
+            .unwrap();
+        assert_eq!(
+            who_leads(router.clone(), &auth).await.as_deref(),
+            Some(title),
+            "bug: the header names the agent in another language than {locale}"
+        );
+        let resp = AxumTestRequest::get("/api/chat/conversations")
+            .header("authorization", &auth)
+            .send(router.clone())
+            .await;
+        let list: ConversationListResponse = resp.json();
+        assert_eq!(
+            list.conversations[0].agent_title.as_deref(),
+            Some(title),
+            "bug: the list and the header name one agent two ways in {locale}"
+        );
+    }
+
+    // The athlete's selection still names an agent; the thread does not.
+    let thread = get_personal(router.clone(), &auth).await.unwrap().id;
+    resources
+        .common
+        .repos
+        .chat
+        .set_conversation_agent_id(&thread, None, tenant_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        who_leads(router, &auth).await,
+        None,
+        "bug: a thread no agent answers in is headed with one"
     );
 }

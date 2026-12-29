@@ -205,10 +205,16 @@ macro_rules! impl_agents_helpers {
                     overlays.insert(
                         id,
                         AgentFieldOverlay {
-                            title: row.try_get("title").ok(),
-                            description: row.try_get("description").ok(),
-                            purpose: row.try_get("purpose").ok(),
-                            instructions: row.try_get("instructions").ok(),
+                            title: row.try_get::<Option<String>, _>("title").ok().flatten(),
+                            description: row
+                                .try_get::<Option<String>, _>("description")
+                                .ok()
+                                .flatten(),
+                            purpose: row.try_get::<Option<String>, _>("purpose").ok().flatten(),
+                            instructions: row
+                                .try_get::<Option<String>, _>("instructions")
+                                .ok()
+                                .flatten(),
                             tags: row
                                 .try_get::<Option<String>, _>("tags")
                                 .ok()

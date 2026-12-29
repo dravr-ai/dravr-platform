@@ -372,13 +372,24 @@ macro_rules! impl_agents_repository {
                 Self::guard_coach_facing(&mut tx, agent_id, tags).await?;
                 // Snapshot before the change, carrying the caller's summary.
                 Self::snapshot_agent(&mut tx, agent_id, user_id, change_summary).await?;
+                let tags_json = serde_json::to_string(tags)?;
+                let prompts_json = serde_json::to_string(sample_prompts)?;
+                let words = [
+                    Some(title.as_str()),
+                    description.as_deref(),
+                    purpose.as_deref(),
+                    instructions.as_deref(),
+                    Some(tags_json.as_str()),
+                    Some(prompts_json.as_str()),
+                ];
+                Self::restate_translations(&mut tx, agent_id, words).await?;
                 let result = sqlx::query(UPDATE_AGENT_SQL)
                     .bind(title)
                     .bind(&description)
                     .bind(system_prompt)
                     .bind(category.as_str())
-                    .bind(serde_json::to_string(tags)?)
-                    .bind(serde_json::to_string(sample_prompts)?)
+                    .bind(&tags_json)
+                    .bind(&prompts_json)
                     .bind(token_count_bind(token_count))
                     .bind(Timestamp::now())
                     .bind(agent_id)
@@ -1006,14 +1017,27 @@ macro_rules! impl_agents_repository {
                 let mut tx = self.begin_agent_write().await?;
                 Self::guard_coach_facing(&mut tx, agent_id, &tags).await?;
                 Self::snapshot_agent(&mut tx, agent_id, user_id, Some(&summary)).await?;
+                let tags_json = serde_json::to_string(&tags)?;
+                let prompts_json = serde_json::to_string(&sample_prompts)?;
+                // A revert restores neither the purpose nor the instructions,
+                // and clears a description its version did not have.
+                let words = [
+                    Some(title),
+                    Some(description.as_deref().unwrap_or_default()),
+                    None,
+                    None,
+                    Some(tags_json.as_str()),
+                    Some(prompts_json.as_str()),
+                ];
+                Self::restate_translations(&mut tx, agent_id, words).await?;
 
                 let result = sqlx::query(REVERT_AGENT_SQL)
                     .bind(title)
                     .bind(&description)
                     .bind(system_prompt)
                     .bind(category)
-                    .bind(serde_json::to_string(&tags)?)
-                    .bind(serde_json::to_string(&sample_prompts)?)
+                    .bind(&tags_json)
+                    .bind(&prompts_json)
                     .bind(token_count_bind(estimate_prompt_tokens(system_prompt)))
                     .bind(Timestamp::now())
                     .bind(agent_id)

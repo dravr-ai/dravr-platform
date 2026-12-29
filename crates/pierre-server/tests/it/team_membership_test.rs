@@ -25,12 +25,13 @@ use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::ErrorCode;
 use pierre_core::field_update::FieldUpdate;
 use pierre_core::models::agents::{
-    AgentAssignment, AgentCategory, AgentHandle, AgentVisibility, CreateAgentRequest,
+    Agent, AgentAssignment, AgentCategory, AgentHandle, AgentVisibility, CreateAgentRequest,
     ListAgentsFilter, UpdateAgentRequest,
 };
 use pierre_core::models::groups::{GroupDigestMode, GroupRespondMode, UpdateGroupRequest};
 use pierre_core::models::{CoachingGroup, TenantId};
 use pierre_database::backends::factory::{Database, DatabaseBackend};
+use pierre_database::seed_models::SeedAgentTranslation;
 use pierre_database::RepositoryRegistry;
 use pierre_test_support::db::create_concurrent_test_db;
 use tokio::time;
@@ -555,6 +556,198 @@ async fn a_fork_copies_every_runtime_column_and_takes_the_membership_and_selecti
             .install_count,
         1,
         "a member's fork moves their install, it adds none"
+    );
+}
+
+/// `agent`'s words as a reader in `locale` meets them: title, description,
+/// purpose, instructions, tags, sample prompts.
+async fn words_in(repos: &RepositoryRegistry, agent: &Agent, locale: &str) -> [String; 6] {
+    let mut read = [agent.clone()];
+    repos
+        .agents
+        .translate_agents(&mut read, locale)
+        .await
+        .unwrap();
+    let [agent] = read;
+    [
+        agent.title,
+        agent.description.unwrap_or_default(),
+        agent.purpose.unwrap_or_default(),
+        agent.instructions.unwrap_or_default(),
+        agent.tags.join(","),
+        agent.sample_prompts.join(","),
+    ]
+}
+
+/// Give `agent_id` an overlay in `locale` whose six fields each say so.
+async fn overlay(repos: &RepositoryRegistry, agent_id: Uuid, locale: &str) {
+    let word = |field: &str| format!("{field} {locale}");
+    repos
+        .seeder
+        .seed_upsert_agent_translation(&SeedAgentTranslation {
+            agent_id: agent_id.to_string(),
+            locale: locale.to_owned(),
+            title: Some(word("title")),
+            description: Some(word("description")),
+            purpose: Some(word("purpose")),
+            instructions: Some(word("instructions")),
+            source_sha: None,
+            tags: Some(vec![word("tag")]),
+            sample_prompts: Some(vec![word("prompt")]),
+        })
+        .await
+        .unwrap();
+}
+
+/// A copy carries its origin's translations. What its owner then writes is read
+/// in every language, and what they left alone keeps its translation.
+#[tokio::test]
+async fn an_owners_edit_of_a_copy_is_read_in_every_language() {
+    let (database, repos) = setup().await;
+    let (author, author_tenant) = user(&database, "author").await;
+    let (athlete, tenant) = user(&database, "athlete").await;
+    let origin =
+        publish_catalogue_agent(&repos, author, author_tenant, "Hill Coach", "You climb.").await;
+    for locale in ["fr", "es"] {
+        overlay(&repos, origin, locale).await;
+    }
+    let copy = repos
+        .agents
+        .fork_agent(&origin.to_string(), athlete, tenant)
+        .await
+        .unwrap();
+    let copy_id = copy.id.to_string();
+    let edit = |request: serde_json::Value| {
+        let request: UpdateAgentRequest = serde_json::from_value(request).unwrap();
+        let (agents, id) = (Arc::clone(&repos.agents), copy_id.clone());
+        async move {
+            agents
+                .update(&id, athlete, tenant, &request, None)
+                .await
+                .unwrap()
+                .expect("the owner edits their copy")
+        }
+    };
+
+    let renamed = edit(serde_json::json!({ "title": "Mes côtes" })).await;
+    for locale in ["fr", "es"] {
+        assert_eq!(
+            words_in(&repos, &renamed, locale).await,
+            [
+                "Mes côtes".to_owned(),
+                format!("description {locale}"),
+                format!("purpose {locale}"),
+                format!("instructions {locale}"),
+                format!("tag {locale}"),
+                format!("prompt {locale}"),
+            ],
+            "bug: a rename is read in {locale} as the name it replaced, or took other words along"
+        );
+    }
+
+    let rewritten = edit(serde_json::json!({
+        "description": "my description",
+        "purpose": "my purpose",
+        "instructions": "my instructions",
+        "tags": ["mine"],
+        "sample_prompts": ["my prompt"],
+    }))
+    .await;
+    for locale in ["fr", "es"] {
+        assert_eq!(
+            words_in(&repos, &rewritten, locale).await,
+            [
+                "Mes côtes",
+                "my description",
+                "my purpose",
+                "my instructions",
+                "mine",
+                "my prompt"
+            ],
+            "bug: a field the owner rewrote is not read in {locale} as they wrote it"
+        );
+    }
+
+    // A revert restores the first version's words, but neither the purpose
+    // nor the instructions, which it leaves as they stand.
+    let reverted = repos
+        .agents
+        .revert_to_version(&copy_id, 1, athlete, tenant)
+        .await
+        .unwrap();
+    assert_eq!(
+        words_in(&repos, &reverted, "fr").await,
+        words_in(&repos, &reverted, "en").await,
+        "bug: a revert left the undone words in French"
+    );
+    assert_eq!(reverted.title, "Hill Coach");
+
+    let catalogue = repos
+        .agents
+        .get_by_id(&origin.to_string(), author, author_tenant)
+        .await
+        .unwrap()
+        .expect("the origin is still there");
+    assert_eq!(
+        words_in(&repos, &catalogue, "fr").await[0],
+        "title fr",
+        "bug: editing a copy rewrote the catalogue agent's translation"
+    );
+}
+
+/// A catalogue agent's translations come from its files: an edit of its own
+/// row leaves them alone.
+#[tokio::test]
+async fn an_edit_of_a_catalogue_agent_keeps_its_translations() {
+    let (database, repos) = setup().await;
+    let (author, tenant) = user(&database, "author").await;
+    let origin = publish_catalogue_agent(&repos, author, tenant, "Hill Coach", "You climb.").await;
+    overlay(&repos, origin, "fr").await;
+
+    let rename: UpdateAgentRequest =
+        serde_json::from_value(serde_json::json!({ "title": "Climbing Coach" })).unwrap();
+    let renamed = repos
+        .agents
+        .update(&origin.to_string(), author, tenant, &rename, None)
+        .await
+        .unwrap()
+        .expect("the author owns the row");
+    assert_eq!(renamed.title, "Climbing Coach");
+    assert_eq!(words_in(&repos, &renamed, "fr").await[0], "title fr");
+}
+
+/// An overlay that leaves a field null leaves the agent's own word visible.
+#[tokio::test]
+async fn a_null_overlay_field_reads_the_agents_own_word() {
+    let (database, repos) = setup().await;
+    let (author, tenant) = user(&database, "author").await;
+    let origin = publish_catalogue_agent(&repos, author, tenant, "Hill Coach", "You climb.").await;
+    repos
+        .seeder
+        .seed_upsert_agent_translation(&SeedAgentTranslation {
+            agent_id: origin.to_string(),
+            locale: "fr".to_owned(),
+            title: None,
+            description: None,
+            purpose: Some("Grimper".to_owned()),
+            instructions: None,
+            source_sha: None,
+            tags: None,
+            sample_prompts: None,
+        })
+        .await
+        .unwrap();
+    let agent = repos
+        .agents
+        .get_by_id(&origin.to_string(), author, tenant)
+        .await
+        .unwrap()
+        .expect("the author reads it");
+    let words = words_in(&repos, &agent, "fr").await;
+    assert_eq!(
+        words[..3],
+        ["Hill Coach", "Description for Hill Coach", "Grimper"],
+        "bug: a null overlay blanked the agent's own words"
     );
 }
 

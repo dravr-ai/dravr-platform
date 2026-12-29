@@ -84,7 +84,10 @@ macro_rules! not_coach_facing_in_room {
 /// the current agent of the row's group, or of the group a coach's thread
 /// about an athlete is bound through, and that group admits the reader.
 /// Otherwise, in a room, its group's current agent, `ro`, on the same
-/// admission. An agent written for coaches is never named in a room.
+/// admission. An agent written for coaches is never named in a room. Its title
+/// is the one written in the reader's language, else its canonical one, which
+/// is the English one: an `en` overlay is never read, as in
+/// [`AgentsRepository::translate_agents`](super::agents::AgentsRepository::translate_agents).
 ///
 /// A thread bound to one athlete names them through the same join a group
 /// row names its group by: their display name and email come back for the
@@ -98,7 +101,8 @@ pub(crate) const LIST_CONVERSATIONS_SQL: &str = concat!(
            su.display_name AS subject_display_name, su.email AS subject_email,
            g.name AS group_name,
            CASE WHEN bo.id IS NULL THEN ro.slug ELSE bo.slug END AS agent_handle,
-           CASE WHEN bo.id IS NULL THEN ro.title ELSE bo.title END AS agent_title,
+           COALESCE(tr.title, CASE WHEN bo.id IS NULL THEN ro.title ELSE bo.title END)
+             AS agent_title,
            (SELECT COUNT(*) FROM chat_messages m
              WHERE m.conversation_id = c.id AND m.role IN ('user', 'assistant')
                AND (m.first_party_only = FALSE OR $6)) AS message_count,
@@ -151,6 +155,9 @@ pub(crate) const LIST_CONVERSATIONS_SQL: &str = concat!(
     group_admits_reader!("g"),
     r"
     LEFT JOIN users su ON su.id = c.subject_user_id
+    LEFT JOIN users reader ON reader.id = p.user_id
+    LEFT JOIN agent_translations tr
+      ON tr.agent_id = COALESCE(bo.id, ro.id) AND tr.locale = reader.locale AND tr.locale <> 'en'
     WHERE p.user_id = $1
       AND p.tenant_id = c.tenant_id
       AND (c.tenant_id = $2 OR c.group_id IS NOT NULL)

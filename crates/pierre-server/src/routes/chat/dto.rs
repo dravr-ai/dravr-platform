@@ -572,6 +572,11 @@ pub struct PersonalThreadResponse {
     /// The thread; `null` for an athlete who has none yet — nothing is forged
     /// for a look, so Home opens on its empty pane.
     pub conversation: Option<ConversationResponse>,
+    /// The title, in the caller's language, of the agent that answers in the
+    /// thread. `null` with no thread, and when no agent answers there or it
+    /// cannot be read (carnet#2209).
+    #[serde(default)]
+    pub agent_title: Option<String>,
 }
 
 /// Request to open a new topic in the caller's personal thread — Home's "+"
@@ -631,7 +636,7 @@ pub struct ConversationSummaryResponse {
     /// when one does and it has a handle: in a room bound to none, its group's.
     #[serde(default)]
     pub agent_handle: Option<String>,
-    /// That agent's title.
+    /// That agent's title, in the reader's language when it has one there.
     #[serde(default)]
     pub agent_title: Option<String>,
     /// Coaching group the conversation is scoped to, if any.

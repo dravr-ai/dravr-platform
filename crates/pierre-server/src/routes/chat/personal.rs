@@ -13,12 +13,16 @@ use axum::{
     Json,
 };
 use pierre_core::errors::AppError;
-use pierre_core::models::TenantId;
+use pierre_core::models::{ConversationRecord, TenantId};
 use pierre_middleware::AuthenticatedUser;
+use pierre_services::agents::localized_name;
+use pierre_services::answering_agent::answering_agent;
+use pierre_services::locale::resolve_user_locale;
 use pierre_services::personal_thread::{
     find_personal_thread, open_topic, resolve_personal_thread, PersonalForge, TopicOpening,
 };
 use pierre_tool_runtime::derived_content;
+use tracing::warn;
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
@@ -58,12 +62,35 @@ pub(super) async fn get_personal_thread(
         tenant_id,
     )
     .await?;
-    let conversation = match conversation {
-        Some(conv) => Some(conversation_response(&resources, conv).await),
-        None => None,
+    let response = match conversation {
+        Some(conv) => PersonalThreadResponse {
+            agent_title: leading_agent_title(&resources, &conv, auth.user_id, tenant_id).await,
+            conversation: Some(conversation_response(&resources, conv).await),
+        },
+        None => PersonalThreadResponse {
+            conversation: None,
+            agent_title: None,
+        },
     };
-    let response = PersonalThreadResponse { conversation };
     Ok((StatusCode::OK, Json(response)).into_response())
+}
+
+/// The title, in `user_id`'s language, of the agent that answers in their
+/// personal `thread` ([`answering_agent`]). `None` when nobody does, and when
+/// the agent cannot be read: the thread still opens, its header names no one.
+async fn leading_agent_title(
+    resources: &ServerContext,
+    thread: &ConversationRecord,
+    user_id: Uuid,
+    tenant_id: TenantId,
+) -> Option<String> {
+    let repos = &resources.common.repos;
+    let agent = answering_agent(repos, thread, &user_id.to_string(), tenant_id)
+        .await
+        .inspect_err(|e| warn!(error = %e, conversation_id = %thread.id, "Personal thread: its agent is unreadable"))
+        .ok()??;
+    let locale = resolve_user_locale(repos.users.as_ref(), user_id).await;
+    Some(localized_name(repos.agents.as_ref(), agent, &locale).await)
 }
 
 /// Open a new topic in the caller's personal thread — onboarding's Start, and
