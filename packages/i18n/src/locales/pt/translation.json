@@ -3109,13 +3109,6 @@
       "importTombstoned": "Esta conta pertencia a uma conta Dravr eliminada. Recomeça com ela na app Dravr antes de a ligares aqui.",
       "legalRequired": "Antes de continuares, lê os Termos e a Política de Privacidade do Dravr e aceita-os. Envia uma mensagem direta ao Dravr e ele responde-te com o link."
     },
-    "connectConfirm": {
-      "title": "Ligar esta conta {0}?",
-      "body": "A conta {0} em que acabaste de iniciar sessão será ligada à conta Dravr {1}, e quem usar essa conta Dravr verá os teus dados de {0}. Continua apenas se essa conta Dravr for tua.",
-      "connect": "Sim, ligar",
-      "cancel": "Cancelar",
-      "otherAccount": "Este navegador tem sessão iniciada no Dravr como {0}, mas a ligação foi iniciada a partir de outra conta Dravr, {1}. Nada foi ligado. Se as duas contas forem tuas, termina a sessão do Dravr neste navegador e volta a carregar esta página."
-    },
     "import": {
       "detailsInApp": "Abra o Dravr para ver quais atividades não foram importadas e por quê.",
       "doneTitle": "Atividades importadas: {0}",
