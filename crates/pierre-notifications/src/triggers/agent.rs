@@ -20,9 +20,9 @@ use crate::events::{
     AGENT_MESSAGE_PREVIEW_TITLE_PARAM,
 };
 use crate::models::{NotificationActionType, NotificationCategory, TenantId};
+use crate::push_route::PUSH_ATHLETE_FIELD;
 use crate::{
     EventDispatch, NotificationEvent, NotificationService, PushOptions, PushTier, RoomDelivery,
-    PUSH_ATHLETE_FIELD,
 };
 
 /// The notification category the app registers for the day's check-in: its

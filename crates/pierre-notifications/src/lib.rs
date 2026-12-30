@@ -65,6 +65,8 @@ pub mod events;
 /// The persona push-tier ladder, per-user push policy, and the
 /// [`PersonaPolicyGate`] SPI the dispatch facade resolves policies through.
 pub mod policy;
+/// Where a tap on a push opens: the routing fields its route gives it.
+mod push_route;
 
 /// Event-shaped helpers that declare a product event and fire it through
 /// [`NotificationService::dispatch_event`], so every product event reaches
@@ -83,16 +85,6 @@ pub use policy::{DigestCadence, PersonaPolicyGate, PushPolicy, PushTier};
 /// (`check_in`, `coach_digest`, …): every push carries it beside the `v` and
 /// `notification_id` dravr-commere sets.
 const PUSH_EVENT_FIELD: &str = "event";
-
-/// The route keys a product event's push carries as routing fields when its
-/// route sets them as strings: where tapping the notification opens, as the
-/// feed's own `data` names it.
-const PUSH_ROUTE_FIELDS: [&str; 3] = ["screen", "action", "id"];
-
-/// The push routing field naming the athlete a coach's notice is about, by
-/// id: a coach's decision push sends it back, and a tap on any other opens
-/// that athlete.
-pub(crate) const PUSH_ATHLETE_FIELD: &str = "athlete_user_id";
 
 /// JSON key marking a persisted notification the persona policy withheld from
 /// every channel.
@@ -664,7 +656,7 @@ impl NotificationService {
             bypass_frequency_cap: dispatch.bypass_frequency_cap,
             transport_policy: events::push_policy(dispatch.transport_policy),
         };
-        let push = with_route(push, &dispatch.route);
+        let push = push_route::with_route(push, &dispatch.route);
         self.route(&request, tier, fan_out, room, &push, lock_screen.as_ref())
             .await
     }
@@ -1110,22 +1102,6 @@ async fn account_open(apns: &Apns, user_id: Uuid, notification_id: Uuid) -> bool
             );
             false
         }
-    }
-}
-
-/// `push` with the string-valued [`PUSH_ROUTE_FIELDS`] of `route` added as
-/// routing fields, and the id of the athlete it is about
-/// ([`PUSH_ATHLETE_FIELD`]), so a tap opens where the feed's row would.
-/// Nothing else of the event leaves the server, the athlete's name included:
-/// its parameters may name people.
-fn with_route(push: &PushOptions, route: &serde_json::Value) -> PushOptions {
-    let push = PUSH_ROUTE_FIELDS
-        .into_iter()
-        .filter_map(|key| Some((key, route.get(key)?.as_str()?)))
-        .fold(push.clone(), |push, (key, value)| push.field(key, value));
-    match SubjectAthlete::from_data(Some(route)) {
-        Some(athlete) => push.field(PUSH_ATHLETE_FIELD, athlete.id.to_string()),
-        None => push,
     }
 }
 
