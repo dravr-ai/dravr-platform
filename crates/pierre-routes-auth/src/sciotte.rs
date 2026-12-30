@@ -811,7 +811,7 @@ pub fn friendly_login_challenge_message(provider: &str) -> String {
         .unwrap_or("Your fitness account");
     format!(
         "{display} asked for an extra security check our servers can't pass right now. \
-         To connect now, sign in from your own device with one of the other options. \
+         To connect now, use another way to sign in if one is shown here. \
          Otherwise, try again in a little while."
     )
 }

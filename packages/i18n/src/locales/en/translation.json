@@ -802,10 +802,7 @@
     "signInExtensionStepBody": "That didn't work. The Dravr extension signs you in on {{provider}}'s own page, in this browser, and hands the session to Dravr.",
     "installSigninExtensionFor": "Install the Dravr extension for {{browser}}",
     "signInOnComputerBody": "This browser can't run the Dravr extension. On a computer, open app.dravr.ai in Chrome, Edge or Firefox, sign in to {{provider}} there, and install the Dravr extension when Dravr offers it.",
-    "signInAppStepBody": "If the Dravr app is on this iPhone or iPad, it signs you in on {{provider}}'s own page and hands the session to Dravr.",
-    "openInDravrApp": "Open in the Dravr app",
-    "signinExtensionInstalled": "I've added it",
-    "signInProviderPageStepBody": "That didn't work. Sign in on {{provider}}'s own page instead, right here in the app."
+    "signinExtensionInstalled": "I've added it"
   },
   "auth": {
     "activatesOnConfirm": "Your account activates as soon as the address is confirmed",
@@ -3036,7 +3033,7 @@
       "loginFailed": "Login failed",
       "signInRejected": "{0} didn't accept that sign-in. Check your details and try again.",
       "signInUnavailable": "We couldn't sign you in to {0} right now. This is usually temporary — please try again in a few minutes.",
-      "signInChallenged": "{0} asked for an extra security check our servers can't pass right now. To connect now, sign in from your own device with one of the other options. Otherwise, try again in a little while.",
+      "signInChallenged": "{0} asked for an extra security check our servers can't pass right now. To connect now, use another way to sign in if one is shown here. Otherwise, try again in a little while.",
       "signInPaused": "{0} sign-in is paused while we move to {0}'s official connection.",
       "signInExpired": "This sign-in is no longer active. Please start the sign-in again.",
       "signInNotRemembered": "This {0} sign-in would have stopped working within hours, so Dravr didn't keep it. Sign out of {0} in this browser, then sign in again with \"Remember Me\" ticked. If {0} asks for a security code, tick \"Remember this browser\" too.",
@@ -3044,8 +3041,6 @@
       "extensionStepBody": "That didn't work. The Dravr extension signs you in on {0}'s own page, in this browser, and hands the session to Dravr.",
       "rememberSignInHint": "On {0}'s page, tick \"Remember Me\". If {0} asks for a security code, tick \"Remember this browser\" too. Already signed in to {0} in this browser? Sign out of it first.",
       "computerStepBody": "This browser can't run the Dravr extension. On a computer, open app.dravr.ai in Chrome, Edge or Firefox, sign in to {0} there, and install the Dravr extension when Dravr offers it.",
-      "appStepBody": "If the Dravr app is on this iPhone or iPad, it signs you in on {0}'s own page and hands the session to Dravr.",
-      "openInApp": "Open in the Dravr app",
       "signInOnProviderPage": "Sign in on {0}'s page",
       "installExtensionFor": "Install the Dravr extension for {0}",
       "extensionInstalled": "I've added it",

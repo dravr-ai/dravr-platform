@@ -417,7 +417,6 @@ healthFields.verification_status
 healthFields.vo2max_ml_kg_min
 healthFields.weight_kg
 hosted.common.accountTitle
-hosted.common.appStepBody
 hosted.common.back
 hosted.common.checkNotification
 hosted.common.checkPhone
@@ -439,7 +438,6 @@ hosted.common.loggingInAria
 hosted.common.loginFailed
 hosted.common.mayTakeTime
 hosted.common.noPromptHint
-hosted.common.openInApp
 hosted.common.otpLabelNamed
 hosted.common.otpTitle
 hosted.common.passwordLabel

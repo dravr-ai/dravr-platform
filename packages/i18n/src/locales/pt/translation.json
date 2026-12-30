@@ -802,10 +802,7 @@
     "signInExtensionStepBody": "Não funcionou. A extensão Dravr inicia sessão na própria página de {{provider}}, neste navegador, e passa a sessão para o Dravr.",
     "installSigninExtensionFor": "Instalar a extensão Dravr para {{browser}}",
     "signInOnComputerBody": "Este navegador não consegue usar a extensão Dravr. Num computador, abre app.dravr.ai no Chrome, Edge ou Firefox, inicia aí sessão em {{provider}} e instala a extensão Dravr quando o Dravr a propuser.",
-    "signInAppStepBody": "Se o app Dravr estiver neste iPhone ou iPad, ele inicia sessão na própria página de {{provider}} e passa a sessão para o Dravr.",
-    "openInDravrApp": "Abrir no app Dravr",
-    "signinExtensionInstalled": "Já a adicionei",
-    "signInProviderPageStepBody": "Não funcionou. Inicia antes sessão na própria página de {{provider}}, aqui mesmo na app."
+    "signinExtensionInstalled": "Já a adicionei"
   },
   "auth": {
     "activatesOnConfirm": "A tua conta fica ativa assim que o endereço for confirmado",
@@ -3036,7 +3033,7 @@
       "loginFailed": "Não foi possível entrar",
       "signInRejected": "{0} não aceitou esse início de sessão. Verifica os teus dados e tenta de novo.",
       "signInUnavailable": "De momento não foi possível iniciar sessão em {0}. Costuma ser temporário — tenta de novo dentro de alguns minutos.",
-      "signInChallenged": "{0} pediu uma verificação de segurança adicional que os nossos servidores não conseguem passar de momento. Para ligares já a tua conta, inicia sessão a partir do teu próprio dispositivo com uma das outras opções. Caso contrário, tenta de novo daqui a pouco.",
+      "signInChallenged": "{0} pediu uma verificação de segurança adicional que os nossos servidores não conseguem passar de momento. Para ligares já a tua conta, usa outra forma de iniciar sessão, se aparecer alguma aqui. Caso contrário, tenta de novo daqui a pouco.",
       "signInPaused": "O início de sessão em {0} está em pausa enquanto mudamos para a ligação oficial do {0}.",
       "signInExpired": "Este início de sessão já não está ativo. Começa de novo.",
       "signInNotRemembered": "Este início de sessão em {0} deixaria de funcionar em poucas horas, por isso o Dravr não o guardou. Termina a sessão de {0} neste navegador e volta a iniciá-la com «Remember Me» assinalado. Se {0} pedir um código de segurança, assinala também «Remember this browser».",
@@ -3044,8 +3041,6 @@
       "extensionStepBody": "Não funcionou. A extensão Dravr inicia sessão na própria página de {0}, neste navegador, e passa a sessão para o Dravr.",
       "rememberSignInHint": "Na página de {0}, assinala «Remember Me». Se {0} pedir um código de segurança, assinala também «Remember this browser». Já tens a sessão de {0} iniciada neste navegador? Termina-a primeiro.",
       "computerStepBody": "Este navegador não consegue usar a extensão Dravr. Num computador, abre app.dravr.ai no Chrome, Edge ou Firefox, inicia aí sessão em {0} e instala a extensão Dravr quando o Dravr a propuser.",
-      "appStepBody": "Se o app Dravr estiver neste iPhone ou iPad, ele inicia sessão na própria página de {0} e passa a sessão para o Dravr.",
-      "openInApp": "Abrir no app Dravr",
       "signInOnProviderPage": "Entrar na página de {0}",
       "installExtensionFor": "Instalar a extensão Dravr para {0}",
       "extensionInstalled": "Já a adicionei",
