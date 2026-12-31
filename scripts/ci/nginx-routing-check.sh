@@ -405,6 +405,8 @@ expect_status "a compressed /64" "$(spend "2001:db8::1, $LB6" POST /oauth2/regis
 expect_status "the same /64 with its zeros written out" "$(as_client "2001:db8:0:0:1::, $LB6" POST /oauth2/register)" 429
 expect_status "a /64 whose fourth group is zero" "$(spend "2001:db8:5::1, $LB6" POST /oauth2/register 12)" "11x200 1x429"
 expect_status "the same /64 with that zero written out" "$(as_client "2001:db8:5:0:a:b:c:d, $LB6" POST /oauth2/register)" 429
+expect_status "a /64 with zeros in the middle" "$(spend "2001:0:0:5::7, $LB6" POST /oauth2/register 12)" "11x200 1x429"
+expect_status "the same /64 with those zeros compressed" "$(as_client "2001::5:7:7:7:7, $LB6" POST /oauth2/register)" 429
 expect_status "a wider neighbour of it" "$(as_client "2001:db9::1, $LB6" POST /oauth2/register)" 200
 
 # The refusal itself: Retry-After, a JSON body, the security headers.
