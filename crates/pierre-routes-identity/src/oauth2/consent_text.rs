@@ -7,6 +7,7 @@
 use std::fmt;
 
 use axum::http::{header, HeaderMap};
+use pierre_auth::oauth2_server::cimd::HOST_SILENT_DESCRIPTION;
 use pierre_auth::oauth2_server::models::OAuth2Error;
 use pierre_contremaitre::consent_strings::{
     KEY_CONSENT_SCOPE_FITNESS_READ, KEY_CONSENT_SCOPE_FITNESS_READ_PRESET,
@@ -192,6 +193,9 @@ impl<'a> ConsentText<'a> {
         match description {
             None => self.html(KEY_ERROR_TRY_AGAIN, &[]),
             Some(text) if self.locale == FALLBACK_LOCALE => escape_html_attribute(text),
+            // `invalid_client` on the wire, but the app may work later: "not
+            // recognized" would send the reader away for good.
+            Some(HOST_SILENT_DESCRIPTION) => self.html(KEY_ERROR_UNAVAILABLE, &[]),
             Some(_) => self.html(refusal_kind(&error.error), &[]),
         }
     }
@@ -223,6 +227,7 @@ fn refusal_kind(code: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pierre_auth::oauth2_server::cimd::CimdError;
     use pierre_contremaitre::consent_strings::{KEY_CONSENT_ALLOW, KEY_CONSENT_LEAD};
 
     #[test]
@@ -290,6 +295,22 @@ mod tests {
         assert!(french.contains("demande de connexion"), "{french}");
         let english = ConsentText::new(&registry, "en").refusal(&technical);
         assert_eq!(english, "Missing client_id parameter");
+    }
+
+    #[test]
+    fn a_silent_metadata_url_says_so_in_english_and_asks_to_retry_in_french() {
+        let registry = MessagingStringsRegistry::new();
+        let silent = CimdError::Status(503).into_oauth2_error();
+        let english = ConsentText::new(&registry, "en").refusal(&silent);
+        assert!(
+            english.contains("metadata URL did not respond"),
+            "{english}"
+        );
+        let french = ConsentText::new(&registry, "fr").refusal(&silent);
+        assert_eq!(
+            french,
+            ConsentText::new(&registry, "fr").html(KEY_ERROR_UNAVAILABLE, &[])
+        );
     }
 
     #[test]

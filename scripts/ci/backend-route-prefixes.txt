@@ -19,7 +19,8 @@
 # proxied    = reaches the backend via the nginx alternation
 # edge       = served by nginx itself, deliberately not proxied
 # unproxied  = a real backend route family the nginx alternation does not carry,
-#              so through the edge it serves the SPA shell with a 200
+#              so through the edge it serves the SPA shell with a 200, or a 404
+#              when $scanner_path in nginx.conf names it
 .well-known   # proxied
 a2a           # proxied
 admin         # proxied

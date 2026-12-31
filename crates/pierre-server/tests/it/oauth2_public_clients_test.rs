@@ -25,6 +25,7 @@ use axum::extract::connect_info::MockConnectInfo;
 use axum::Router;
 use base64::{engine::general_purpose, Engine as _};
 use dravr_tronc::dates::{Elapsed, Timestamp};
+use dravr_tronc::http_client::guard::GuardError;
 use pierre_auth::auth::AuthManager;
 use pierre_auth::config::OAuth2ServerConfig;
 use pierre_auth::oauth2_server::cimd::{client_from_document, CimdError, MetadataFetcher};
@@ -351,13 +352,19 @@ async fn stale_client_failing_with(error: CimdError) -> (Env, String) {
 
 #[tokio::test]
 async fn a_known_client_keeps_working_while_its_documents_host_is_down() {
-    let (env, url) = stale_client_failing_with(CimdError::Status(503)).await;
-    let checked = env
-        .server
-        .check_authorize_request(&authorize_request(&url, REDIRECT, None))
-        .await
-        .unwrap();
-    assert!(checked.unstored_client.is_none());
+    for error in [
+        CimdError::Status(503),
+        CimdError::Fetch(GuardError::TotalTimeout),
+        CimdError::FetcherUnavailable(GuardError::Transport("no TLS backend".to_owned())),
+    ] {
+        let (env, url) = stale_client_failing_with(error).await;
+        let checked = env
+            .server
+            .check_authorize_request(&authorize_request(&url, REDIRECT, None))
+            .await
+            .unwrap();
+        assert!(checked.unstored_client.is_none());
+    }
 }
 
 #[tokio::test]
@@ -371,15 +378,44 @@ async fn a_known_client_whose_document_is_gone_is_refused() {
     assert_eq!(error.error, "invalid_client");
 }
 
+/// Anyone can name a host that never answers, so that is a 400 and never the
+/// 5xx the server's error alerts count (carnet#2182).
 #[tokio::test]
-async fn a_new_client_whose_documents_host_is_down_is_told_to_retry() {
+async fn a_new_client_whose_documents_host_is_down_is_refused_without_a_server_error() {
+    for cause in [
+        CimdError::Status(503),
+        CimdError::Fetch(GuardError::TotalTimeout),
+        CimdError::Fetch(GuardError::Transport("connection refused".to_owned())),
+    ] {
+        let url = document_url();
+        let env = env_with(Arc::new(FailingFetcher(cause.clone()))).await;
+        let AuthorizeRejection::ShownToUser(error) =
+            rejection_of(&env, authorize_request(&url, REDIRECT, None)).await
+        else {
+            panic!("shown to the user");
+        };
+        assert_eq!(error.http_status().as_u16(), 400, "{cause}");
+        assert_eq!(error.error, "invalid_client", "{cause}");
+        let description = error.error_description.unwrap();
+        assert!(
+            description.contains("metadata URL did not respond"),
+            "{cause}: {description}"
+        );
+    }
+}
+
+/// A fetcher this server could not build is its own fault, and stays a 5xx.
+#[tokio::test]
+async fn a_new_client_is_told_to_retry_when_the_fetcher_could_not_be_built() {
     let url = document_url();
-    let env = env_with(Arc::new(FailingFetcher(CimdError::Status(503)))).await;
+    let cause = CimdError::FetcherUnavailable(GuardError::Transport("no TLS backend".to_owned()));
+    let env = env_with(Arc::new(FailingFetcher(cause))).await;
     let AuthorizeRejection::ShownToUser(error) =
         rejection_of(&env, authorize_request(&url, REDIRECT, None)).await
     else {
         panic!("shown to the user");
     };
+    assert_eq!(error.http_status().as_u16(), 503);
     assert_eq!(error.error, "temporarily_unavailable");
 }
 

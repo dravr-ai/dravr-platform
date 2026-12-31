@@ -68,6 +68,10 @@ const MAX_REDIRECT_URIS: usize = 20;
 /// The longest `client_id` URL accepted.
 const MAX_CLIENT_ID_LEN: usize = 2048;
 
+/// What a new client is told when its document's host failed. An English error
+/// page shows it whole, so it is worded for the person connecting the app.
+pub const HOST_SILENT_DESCRIPTION: &str = "The client's metadata URL did not respond with a document. Go back to the app and try again later.";
+
 /// The longest display name kept.
 const MAX_CLIENT_NAME_LEN: usize = 200;
 
@@ -85,6 +89,8 @@ pub enum CimdError {
     InvalidUrl(&'static str),
     /// The guard refused the fetch or it failed in transport.
     Fetch(GuardError),
+    /// This server's own fetcher could not be built, so no URL can be read.
+    FetcherUnavailable(GuardError),
     /// The document server answered something other than 200.
     Status(u16),
     /// The body is not a JSON object of the expected shape.
@@ -102,6 +108,9 @@ impl fmt::Display for CimdError {
         match self {
             Self::InvalidUrl(why) => write!(f, "client_id is not a usable metadata URL: {why}"),
             Self::Fetch(error) => write!(f, "client metadata document not fetched: {error}"),
+            Self::FetcherUnavailable(error) => {
+                write!(f, "client metadata documents cannot be fetched: {error}")
+            }
             Self::Status(code) => {
                 write!(f, "client metadata document answered HTTP {code}")
             }
@@ -118,28 +127,36 @@ impl fmt::Display for CimdError {
 impl Error for CimdError {}
 
 impl CimdError {
-    /// The `OAuth2` error an authorization request is refused with: the
-    /// caller's mistake as `invalid_client`, and a server fault as such.
+    /// The `OAuth2` error an authorization request is refused with: a fault of
+    /// this server as a 5xx, and everything else as `invalid_client` (400).
+    ///
+    /// A document host that is down is not this server's fault. The sender
+    /// chooses the URL, so a 5xx would let anyone raise the server's error
+    /// alerts by naming a host that never answers (carnet#2182).
     #[must_use]
     pub fn into_oauth2_error(self) -> OAuth2Error {
-        if self.is_transient() {
-            return OAuth2Error::temporarily_unavailable(
-                "The client metadata document could not be fetched",
-            );
-        }
         match self {
             Self::Store(_) => OAuth2Error::server_error("The client could not be registered"),
+            Self::FetcherUnavailable(_) => OAuth2Error::temporarily_unavailable(
+                "The client metadata document could not be fetched",
+            ),
+            _ if self.is_transient() => OAuth2Error {
+                error_description: Some(HOST_SILENT_DESCRIPTION.to_owned()),
+                ..OAuth2Error::invalid_client()
+            },
             _ => OAuth2Error::invalid_client(),
         }
     }
 
-    /// Whether the document's host may simply be down, as opposed to having
-    /// answered that the document is gone or having served one that is refused.
+    /// Whether the document may be readable later, so a stored client keeps
+    /// serving: its host or this server's fetcher is down, as opposed to the
+    /// document being gone or refused.
     #[must_use]
     pub const fn is_transient(&self) -> bool {
         matches!(
             self,
             Self::Fetch(GuardError::Transport(_) | GuardError::TotalTimeout)
+                | Self::FetcherUnavailable(_)
                 | Self::Status(500..=599)
         )
     }
@@ -191,7 +208,7 @@ impl GuardedFetcher {
         let client = GuardedClient::builder(FetchPolicy::webhook())
             .limits(Self::limits())
             .build()
-            .map_err(CimdError::Fetch)?;
+            .map_err(CimdError::FetcherUnavailable)?;
         Ok(Self {
             client,
             enforce_public_https: true,
@@ -449,12 +466,12 @@ fn remember(client_id: &str) {
 
 /// A fetcher that refuses everything, standing in when the guarded client
 /// could not be built (its TLS backend failed to initialise).
-struct UnavailableFetcher(GuardError);
+struct UnavailableFetcher(CimdError);
 
 #[async_trait]
 impl MetadataFetcher for UnavailableFetcher {
     async fn fetch(&self, _url: &str) -> Result<Vec<u8>, CimdError> {
-        Err(CimdError::Fetch(self.0.clone()))
+        Err(self.0.clone())
     }
 }
 
@@ -462,8 +479,7 @@ impl MetadataFetcher for UnavailableFetcher {
 static PRODUCTION_FETCHER: LazyLock<Arc<dyn MetadataFetcher>> =
     LazyLock::new(|| match GuardedFetcher::try_new() {
         Ok(fetcher) => Arc::new(fetcher),
-        Err(CimdError::Fetch(error)) => Arc::new(UnavailableFetcher(error)),
-        Err(other) => Arc::new(UnavailableFetcher(GuardError::Transport(other.to_string()))),
+        Err(error) => Arc::new(UnavailableFetcher(error)),
     });
 
 /// The fetcher production uses: the SSRF-guarded one.
@@ -1130,24 +1146,27 @@ mod tests {
 
     #[test]
     fn a_server_fault_and_a_caller_mistake_are_told_apart() {
-        assert_eq!(
-            CimdError::ClientIdMismatch.into_oauth2_error().error,
-            "invalid_client"
-        );
-        assert_eq!(
-            CimdError::Fetch(GuardError::DeniedAddress)
-                .into_oauth2_error()
-                .error,
-            "invalid_client"
-        );
-        assert_eq!(
-            CimdError::Store("x".to_owned()).into_oauth2_error().error,
-            "server_error"
-        );
-        assert_eq!(
-            CimdError::Status(503).into_oauth2_error().error,
-            "temporarily_unavailable"
-        );
+        let down = GuardError::Transport("down".to_owned());
+        let silent = Some(HOST_SILENT_DESCRIPTION);
+        let refused = Some("Client authentication failed");
+        // A host the sender chose never costs this server a 5xx.
+        for (cause, description) in [
+            (CimdError::Status(503), silent),
+            (CimdError::Fetch(GuardError::TotalTimeout), silent),
+            (CimdError::Fetch(down.clone()), silent),
+            (CimdError::Status(404), refused),
+            (CimdError::ClientIdMismatch, refused),
+            (CimdError::Fetch(GuardError::DeniedAddress), refused),
+        ] {
+            let error = cause.clone().into_oauth2_error();
+            assert_eq!(error.error, "invalid_client", "{cause}");
+            assert_eq!(error.http_status().as_u16(), 400, "{cause}");
+            assert_eq!(error.error_description.as_deref(), description, "{cause}");
+        }
+        let store = CimdError::Store("x".to_owned()).into_oauth2_error();
+        assert_eq!(store.http_status().as_u16(), 500);
+        let unbuilt = CimdError::FetcherUnavailable(down).into_oauth2_error();
+        assert_eq!(unbuilt.http_status().as_u16(), 503);
     }
 
     #[test]
