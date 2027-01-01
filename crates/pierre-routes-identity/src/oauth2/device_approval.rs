@@ -84,10 +84,10 @@ impl DeviceApprovalRoutes {
     /// context.
     pub fn routes(context: OAuth2Context) -> Router {
         Router::new()
-            .route(DEVICE_APPROVAL_PATH, get(handle_page))
-            .route(REVIEW_PATH, post(handle_review))
-            .route(OPTIONS_PATH, post(handle_options))
-            .route(DECIDE_PATH, post(handle_decision))
+            .route("/admin/device", get(handle_page))
+            .route("/admin/device/review", post(handle_review))
+            .route("/admin/device/approval/options", post(handle_options))
+            .route("/admin/device/approve-web", post(handle_decision))
             .with_state(context)
     }
 }
