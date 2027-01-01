@@ -65,11 +65,11 @@ use crate::oauth2_rate_limited::page_refusal;
 use crate::passkey_enrol::CSRF_HEADER;
 
 /// The consent form's field carrying the ceremony id the options answered.
-const FIELD_PASSKEY_CEREMONY: &str = "passkey_ceremony_id";
+pub(super) const FIELD_PASSKEY_CEREMONY: &str = "passkey_ceremony_id";
 
 /// The consent form's field carrying the browser's `PublicKeyCredential`,
 /// as JSON.
-const FIELD_PASSKEY_RESPONSE: &str = "passkey_response";
+pub(super) const FIELD_PASSKEY_RESPONSE: &str = "passkey_response";
 
 /// What an approval ceremony's binding starts with, before the screen's
 /// review digest.
@@ -107,6 +107,12 @@ pub struct PasskeyApprovals {
     pub settings_url: String,
 }
 
+/// `at` as a reader in `zone` reads it.
+pub(super) fn local_time(at: Timestamp, zone: &Zone) -> String {
+    zone.format(at, "%Y-%m-%d %H:%M %Z")
+        .unwrap_or_else(|_| at.to_rfc3339())
+}
+
 /// The refusal of an approval posted with no passkey confirmation: the
 /// athlete's passkeys say whether one was simply missing or none can confirm.
 async fn missing_proof_refusal(
@@ -122,8 +128,8 @@ async fn missing_proof_refusal(
 }
 
 /// Finish the approval ceremony `ceremony_id` of `user_id` under `binding`
-/// with the browser's `response`: the consent screen's confirmation and an
-/// ask's approval in the Dravr app (carnet#1833) alike. Answers the instant
+/// with the browser's `response`: the consent screen's confirmation, an
+/// ask's approval in the Dravr app (carnet#1833) and a CLI login's alike. Answers the instant
 /// it verified, which the approval records as its `auth_time`.
 ///
 /// # Errors
@@ -326,9 +332,7 @@ impl OAuth2Routes {
                 settings_url: approvals.settings_url.clone(),
             },
             Err(PasskeyError::OnlyHeldPasskeys { approves_after }) => PasskeyGate::Held {
-                until: zone
-                    .format(approves_after, "%Y-%m-%d %H:%M %Z")
-                    .unwrap_or_else(|_| approves_after.to_rfc3339()),
+                until: local_time(approves_after, zone),
             },
             Err(e) => {
                 error!(user_id = %user_id, error = %e, "The athlete's passkeys could not be read for the consent screen");

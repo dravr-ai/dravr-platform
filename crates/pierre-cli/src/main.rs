@@ -268,6 +268,10 @@ enum Command {
 #[derive(Subcommand)]
 enum AuthCommand {
     /// Log in to a remote pierre-server via the device flow, caching the token
+    ///
+    /// Opens the approval page in a browser. An admin signs in there (password,
+    /// Google or Apple), types the code shown here, and confirms with a passkey.
+    /// The login lasts 30 days.
     Login {
         /// Public base URL of the deployed pierre-server (its frontend origin)
         ///
@@ -288,7 +292,11 @@ enum AuthCommand {
     /// Show the current cached login
     Status,
 
-    /// Approve a pending device login (super-admin)
+    /// Break glass: approve a pending device login with a super-admin token
+    ///
+    /// A login is normally approved in the browser, with a passkey. Use this
+    /// when no admin holds a passkey that may approve: a new passkey waits 24
+    /// hours first. It takes a cached super-admin login or --token.
     Approve {
         /// The user code shown by the admin's `auth login`
         user_code: String,

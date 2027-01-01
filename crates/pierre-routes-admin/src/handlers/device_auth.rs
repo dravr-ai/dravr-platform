@@ -10,10 +10,11 @@
 //! 1. `POST /admin/device/authorization` (public) — the CLI gets a `device_code`
 //!    + short `user_code` and starts polling. Who started it is recorded for
 //!    the admin who decides.
-//! 2. An admin approves via `POST /admin/device/approve` (super-admin
-//!    token), naming the `user_code`. This route's authority is the token, so
-//!    approval reuses `admin_auth_middleware` rather than a cookie session;
-//!    the browser page that signs an admin in is `device_web`.
+//! 2. An admin opens `GET /admin/device` in a browser, types the `user_code`
+//!    and approves with a passkey: that page is the authorization server's
+//!    (`pierre_routes_identity::oauth2::DeviceApprovalRoutes`). Break glass,
+//!    when no admin holds a usable passkey: `POST /admin/device/approve`, whose
+//!    authority is a super-admin token, read by `admin_auth_middleware`.
 //! 3. `POST /admin/device/token` (public) — once approved, the CLI's next poll
 //!    mints a fresh super-admin token (the same [`create_token`] path
 //!    `pierre-cli token generate --super-admin` uses) and the row is deleted
@@ -48,6 +49,7 @@ use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 use uuid::Uuid;
 
+use pierre_auth::oauth2_server::first_party::DEVICE_APPROVAL_PATH;
 use pierre_auth::oauth2_server::DeviceLoginEndpoint;
 use pierre_core::admin::models::{
     CreateAdminTokenRequest, ValidatedAdminToken, DEVICE_CLI_SERVICE_PREFIX, DEVICE_CLI_TOKEN_DAYS,
@@ -82,7 +84,6 @@ struct DeviceAuthorizationResponse {
     device_code: String,
     user_code: String,
     verification_uri: String,
-    verification_uri_complete: String,
     expires_in: i64,
     interval: i64,
 }
@@ -279,8 +280,12 @@ pub async fn handle_device_authorization(
         .create_device_authorization(&record)
         .await?;
 
-    let verification_uri = format!("{}/admin/device", context.base_url.trim_end_matches('/'));
-    let verification_uri_complete = format!("{verification_uri}?user_code={user_code}");
+    // RFC 8628 §3.3.1's `verification_uri_complete` is left out on purpose:
+    // the admin types the code, so a link cannot carry it.
+    let verification_uri = format!(
+        "{}{DEVICE_APPROVAL_PATH}",
+        context.base_url.trim_end_matches('/')
+    );
 
     info!("Device authorization started");
 
@@ -290,7 +295,6 @@ pub async fn handle_device_authorization(
             device_code,
             user_code,
             verification_uri,
-            verification_uri_complete,
             expires_in: DEVICE_CODE_TTL_SECS,
             interval: DEVICE_POLL_INTERVAL_SECS,
         }),

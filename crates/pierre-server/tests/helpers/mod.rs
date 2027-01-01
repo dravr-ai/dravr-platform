@@ -29,6 +29,8 @@ pub(crate) mod consent_form;
 pub(crate) mod contremaitre_checkout;
 /// Every date in a response body with its path, and the seeding the response date goldens share.
 pub(crate) mod date_golden;
+/// An admin approving a CLI login on its page, with a passkey.
+pub(crate) mod device_approval;
 /// Providers that hang, a `WhatsApp` athlete and the outbound ledger, for the
 /// suites that interrupt a live turn (drain, watchdog).
 #[cfg(feature = "client-messaging")]

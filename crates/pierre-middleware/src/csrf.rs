@@ -31,10 +31,13 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     "/api/auth/logout",
     "/api/auth/register",
     "/api/auth/firebase",
-    // Browser device-approval: credential-gated (email/password in the body), so a
-    // cross-site attacker cannot forge it — no ambient session is trusted here.
+    // The device approval page's two forms: HTML forms cannot send the header,
+    // so each carries its own synchronizer token, which its handler checks. An
+    // approval also takes a passkey assertion made for that one login.
+    "/admin/device/review",
     "/admin/device/approve-web",
-    // The OAuth login form: credential-gated like the device approval above.
+    // The OAuth login form: the email and password in its body are what
+    // authorizes it, and no ambient session is trusted.
     "/oauth2/login",
     // Sign in with Apple's return: Apple's form_post is a cross-site POST that
     // cannot carry the header (and on HTTPS the web app's SameSite=None

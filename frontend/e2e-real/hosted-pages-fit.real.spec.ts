@@ -148,7 +148,6 @@ test.describe('hosted pages fit a phone', () => {
       const plainPages: [string, string][] = [
         ['the authorize error page', '/oauth2/authorize'],
         ['the sign-in page', `/oauth2/login?ui_locales=${lang}`],
-        ['the CLI device approval page', '/admin/device?user_code=ABCD-EFGH'],
         ['the connect link error page', '/providers/connect?token=junk'],
         ['the connect success page', `/providers/connect/success?target=garmin&channel=telegram&locale=${lang}`],
         ['the sign-in link error page', '/providers/signin?token=junk'],
@@ -164,6 +163,14 @@ test.describe('hosted pages fit a phone', () => {
           await expectFits(page, `${name} (${lang})`);
         });
       }
+
+      test('the CLI device approval page fits', async ({ page }) => {
+        // Signed out, it sends the browser to the hosted sign-in and back.
+        await page.goto(`${PIERRE_URL}/admin/device?user_code=ABCD-EFGH`);
+        await signIn(page, ADMIN_EMAIL, ADMIN_PASSWORD);
+        await expect(page.locator('input[name="user_code"]')).toHaveValue('');
+        await expectFits(page, `the CLI device approval page (${lang})`);
+      });
 
       test('the sign-in error page fits', async ({ page }) => {
         await page.goto(authorizeUrl(clientId, lang));

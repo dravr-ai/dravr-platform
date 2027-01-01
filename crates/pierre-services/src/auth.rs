@@ -496,7 +496,7 @@ impl AuthService {
         let stored = found.as_ref().map(|user| user.password_hash.clone());
         let is_valid = verify_password_at_constant_cost(request.password.clone(), stored).await?;
         let Some(user) = found else {
-            debug!(email = %request.email, "Login refused: no such account");
+            debug!("Login refused: no account holds the address");
             return Err(AppError::auth_invalid("Invalid email or password"));
         };
 

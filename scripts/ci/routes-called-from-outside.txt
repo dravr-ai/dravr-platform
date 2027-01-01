@@ -66,7 +66,9 @@
 /providers/connect/import               The athlete's browser: the import step the server-rendered connect page links to
 /api/providers/connect/oauth-init/{provider}  The athlete's browser: the OAuth start link a reconnect notice carries (mint_connect_oauth_init_url)
 /admin/device                           The admin's browser: the verification URL a CLI device login prints
-/admin/device/approve-web               The admin's browser: the form of the server-rendered /admin/device page
+/admin/device/review                    The admin's browser: the code form of the server-rendered /admin/device page
+/admin/device/approval/options          The admin's browser: the passkey ceremony that page's script asks for
+/admin/device/approve-web               The admin's browser: the decision form of the same page
 
 # --- Requests this deployment schedules to itself
 /internal/turns/{turn_id}/run       Cloud Tasks: the task the turn runner enqueues for a recorded messaging or in-app chat turn
