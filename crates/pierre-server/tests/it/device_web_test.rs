@@ -21,6 +21,7 @@ use tracing::Level;
 
 use crate::common;
 use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
+use crate::helpers::consent_form::hidden_field;
 use crate::helpers::device_approval::{app, approve, decide, device_proof, hosted_session, review};
 use crate::helpers::passkey::{enrol_passkey, enrol_passkey_held_until, passkeys_on};
 
@@ -266,7 +267,7 @@ async fn a_proof_approves_only_the_login_it_was_made_for() {
 async fn every_refusal_leaves_the_login_pending_and_one_signal() {
     let resources = server().await;
     let admin = account(&resources, "admin@example.com", UserRole::Admin).await;
-    enrol_passkey(&resources, &admin).await;
+    let mut passkey = enrol_passkey(&resources, &admin).await;
     let athlete = account(&resources, "athlete@example.com", UserRole::User).await;
     let (_, user_code) = start_login(&resources).await;
     let admin_cookie = hosted_session(&resources, &admin);
@@ -274,6 +275,19 @@ async fn every_refusal_leaves_the_login_pending_and_one_signal() {
     let page = review(&resources, (&admin_cookie, &admin), &user_code)
         .await
         .text();
+    let proof = device_proof(
+        &resources,
+        (&admin_cookie, &admin),
+        &user_code,
+        &mut passkey,
+    )
+    .await;
+    let others_token = resources
+        .auth
+        .csrf_manager
+        .generate_token(athlete.id)
+        .unwrap();
+    let forged_page = page.replace(&hidden_field(&page, "csrf_token").unwrap(), &others_token);
 
     common::init_test_logging();
     let (events, guard) = log_capture::capture_events();
@@ -288,6 +302,18 @@ async fn every_refusal_leaves_the_login_pending_and_one_signal() {
         "another account's token",
         403,
         review(&resources, (&admin_cookie, &athlete), &user_code).await,
+    ));
+    answers.push((
+        "a good proof with another account's token",
+        403,
+        decide(
+            &resources,
+            &admin_cookie,
+            &forged_page,
+            "approve",
+            Some(&proof),
+        )
+        .await,
     ));
     answers.push((
         "no proof",
@@ -323,6 +349,13 @@ async fn every_refusal_leaves_the_login_pending_and_one_signal() {
         }
     }
     assert_eq!(status_of(&resources, &user_code).await, "pending");
+
+    let taken = decide(&resources, &admin_cookie, &page, "approve", Some(&proof)).await;
+    assert_eq!(
+        taken.status(),
+        200,
+        "the control: the same proof with the page's own token"
+    );
 }
 
 /// With no passkey, and with one still on hold, the review says what to do
