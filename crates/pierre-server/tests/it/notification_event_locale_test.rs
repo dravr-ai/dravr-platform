@@ -442,6 +442,7 @@ mod notification_event_locale_tests {
             NotificationEvent::PersonalRecord,
             NotificationEvent::FitnessImprovement,
             NotificationEvent::WatchPushFailedCoach,
+            NotificationEvent::OwnPlanChangedCoach,
             NotificationEvent::DelegationProposed,
             NotificationEvent::DelegationConfirmed,
             NotificationEvent::DelegationDeclined,
@@ -460,6 +461,7 @@ mod notification_event_locale_tests {
         // screen.
         let named = [
             NotificationEvent::WatchPushFailedCoach,
+            NotificationEvent::OwnPlanChangedCoach,
             NotificationEvent::DelegationProposed,
             NotificationEvent::DelegationConfirmed,
             NotificationEvent::DelegationDeclined,

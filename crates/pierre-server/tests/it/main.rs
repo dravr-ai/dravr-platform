@@ -809,6 +809,7 @@ mod outside_turn_learning_test;
 mod owed_deletion_test;
 mod own_overpass_test;
 mod own_plan_call_test;
+mod own_plan_notice_test;
 mod own_plan_routes_test;
 mod own_plan_telemetry_test;
 mod own_plan_thread_test;

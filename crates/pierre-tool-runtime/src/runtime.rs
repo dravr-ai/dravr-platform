@@ -520,7 +520,9 @@ pub trait ToolRuntime: Send + Sync + 'static {
     }
 
     /// Optional seam into the routine engine, through which a routine an
-    /// outside AI tool resumed has its next firing queued (carnet#1794).
+    /// outside AI tool resumed has its next firing queued (carnet#1794), and a
+    /// change to the athlete's own plan the wake that tells their coach
+    /// (carnet#2216).
     /// Defaults to `None` — a build without the engine writes the row with
     /// its next firing and the engine's reconcile queues the wake; the
     /// production `ServerContext` overrides it.

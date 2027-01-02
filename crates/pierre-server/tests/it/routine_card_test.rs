@@ -242,6 +242,10 @@ impl RoutineScheduler for RecordingScheduler {
             .unwrap()
             .push((tenant_id, routine_id, fire));
     }
+
+    async fn own_plan_quiet_at(&self, _tenant: TenantId, athlete: Uuid, _quiet_at: Timestamp) {
+        panic!("bug: a routine card changed the plan of athlete {athlete}");
+    }
 }
 
 /// One person in the test: who they are and the conversation they write in.

@@ -20,6 +20,7 @@ use crate::events::{
     AGENT_MESSAGE_PREVIEW_TITLE_PARAM,
 };
 use crate::models::{NotificationActionType, NotificationCategory, TenantId};
+use crate::push_route::PUSH_ATHLETE_FIELD;
 use crate::{
     EventDispatch, NotificationEvent, NotificationService, PushOptions, PushTier, RoomDelivery,
 };
@@ -37,10 +38,6 @@ const CHECK_IN_DATE_FIELD: &str = "check_in_date";
 /// the one proposal waiting: « Valider » (`validate`) and « Garder »
 /// (`keep`), each behind the device's authentication.
 const COACH_DECISION_PUSH_CATEGORY: &str = "coach_decision";
-
-/// The routing field naming the athlete whose proposal a decision push is
-/// about, which the app sends back as the decision's `athlete_user_id`.
-const DECISION_ATHLETE_FIELD: &str = "athlete_user_id";
 
 /// The routing field naming the version of the proposal a decision push is
 /// about, which the app sends back as the decision's `proposal`.
@@ -242,7 +239,7 @@ pub async fn trigger_coach_digest(
         PushOptions::default()
             .category(COACH_DECISION_PUSH_CATEGORY)
             .expires_at(decision.expires_at)
-            .field(DECISION_ATHLETE_FIELD, decision.athlete_user_id.to_string())
+            .field(PUSH_ATHLETE_FIELD, decision.athlete_user_id.to_string())
             .field(DECISION_PROPOSAL_FIELD, decision.proposal)
     });
     deliver_in_app(service, dispatch, RoomDelivery::personal(), &push).await;

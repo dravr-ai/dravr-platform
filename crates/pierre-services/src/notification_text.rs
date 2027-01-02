@@ -42,9 +42,10 @@ use pierre_notifications::events::{
     action_label_key, NotificationEvent, AGENT_MESSAGE_PREVIEW_PARAM,
     AGENT_MESSAGE_PREVIEW_TITLE_PARAM, COACH_ACCESS_DECLINE_REASON_PARAM,
     DATA_ACCESS_COMPANY_PARAM, DATA_ACCESS_DUE_ON_PARAM, DATA_ACCESS_REFERENCE_PARAM,
-    OFF_ROSTER_CAUSE_APP_ACCESS, OFF_ROSTER_CAUSE_PARAM, PLAN_PROPOSAL_APPROVED_WATCH_BODY_KEY,
-    PROPOSAL_WATCH_UPDATED_PARAM, WATCH_PUSH_CAUSE_PARAM, WATCH_PUSH_CAUSE_RECONNECT,
-    WATCH_PUSH_RECONNECT_BODY_KEY,
+    OFF_ROSTER_CAUSE_APP_ACCESS, OFF_ROSTER_CAUSE_PARAM, OWN_PLAN_CHANGED_DATES_PARAM,
+    OWN_PLAN_CHANGED_MANY_BODY_KEY, OWN_PLAN_CHANGED_TWO_BODY_KEY,
+    PLAN_PROPOSAL_APPROVED_WATCH_BODY_KEY, PROPOSAL_WATCH_UPDATED_PARAM, WATCH_PUSH_CAUSE_PARAM,
+    WATCH_PUSH_CAUSE_RECONNECT, WATCH_PUSH_RECONNECT_BODY_KEY,
 };
 use serde_json::{Map, Value};
 
@@ -155,6 +156,7 @@ impl<'a> NotificationTextRenderer<'a> {
             NotificationEvent::CoachPhysiologySet => self.coach_physiology_set_body(params),
             NotificationEvent::PlanProposalApproved => self.approved_body(params),
             NotificationEvent::WatchPushFailed => self.watch_push_failed_body(params),
+            NotificationEvent::OwnPlanChangedCoach => self.own_plan_changed_body(params),
             NotificationEvent::DelegationOffRoster
             | NotificationEvent::DelegationOffCoachRoster => self.off_roster_body(event, params),
             NotificationEvent::DataAccessRequestDueSoon
@@ -292,6 +294,40 @@ impl<'a> NotificationTextRenderer<'a> {
             NotificationEvent::WatchPushFailed.body_key()
         };
         self.line(key, &[&param_text(params.get("provider_name"))])
+    }
+
+    /// The body telling a coach which dates of their own plan an athlete
+    /// changed: one or two dates named, more counted from the first to the
+    /// last. A stored date that does not parse is shown as stored.
+    fn own_plan_changed_body(&self, params: &Map<String, Value>) -> String {
+        let athlete = param_text(params.get("athlete_name"));
+        let dates: Vec<String> = params
+            .get(OWN_PLAN_CHANGED_DATES_PARAM)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|stored| {
+                let stored = param_text(Some(stored));
+                CivilDate::parse_from_str(&stored, "%Y-%m-%d").map_or(stored, |date| {
+                    data_access_requests::written_day(date, self.locale)
+                })
+            })
+            .collect();
+        match dates.as_slice() {
+            [] => self.line(
+                NotificationEvent::OwnPlanChangedCoach.title_key(),
+                &[&athlete],
+            ),
+            [day] => self.line(
+                NotificationEvent::OwnPlanChangedCoach.body_key(),
+                &[&athlete, day],
+            ),
+            [first, second] => self.line(OWN_PLAN_CHANGED_TWO_BODY_KEY, &[&athlete, first, second]),
+            [first, .., last] => self.line(
+                OWN_PLAN_CHANGED_MANY_BODY_KEY,
+                &[&athlete, &dates.len().to_string(), first, last],
+            ),
+        }
     }
 
     /// A roster drop's body: the one naming the athlete's app-access setting

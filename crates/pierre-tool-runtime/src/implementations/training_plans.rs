@@ -984,6 +984,7 @@ impl McpTool<dyn ToolRuntime> for SaveTrainingPlanTool {
             // what it wrote (carnet#1841).
             let bundle = write_live_weeks(
                 repos,
+                context.resources.routine_scheduler(),
                 tenant,
                 scope.user_id,
                 LiveWrite {

@@ -95,6 +95,8 @@ use pierre_providers::registry::global_registry;
 use pierre_services::athlete_notices::ask_unsynced_sessions;
 #[cfg(feature = "client-notifications")]
 use pierre_services::notification_digest_scheduler;
+#[cfg(feature = "client-notifications")]
+use pierre_services::own_plan_notice::{settle_own_plan_change, settle_own_plan_changes};
 use pierre_services::user_routines::RoutineScheduler;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -347,8 +349,36 @@ impl RoutineEngine {
                 self.fire(TenantId::from_uuid(tenant_id), routine_id, fire_at, now)
                     .await
             }
+            Wake::OwnPlanQuiet {
+                tenant_id,
+                athlete_id,
+                ..
+            } => {
+                let athlete = (TenantId::from_uuid(tenant_id), athlete_id);
+                // Never before the end of the quiet time, however early the
+                // queue delivers.
+                self.tell_own_plan_change(athlete, now.max(fire_at)).await
+            }
             Wake::System { job, .. } => Ok(self.run_system(job, fire_at, now).await),
         }
+    }
+
+    /// Tell the human coaches of `athlete`, under their tenant, what they
+    /// changed on their own plan, when it has been left alone long enough.
+    async fn tell_own_plan_change(
+        &self,
+        athlete: (TenantId, Uuid),
+        now: Timestamp,
+    ) -> AppResult<WakeOutcome> {
+        let Some(resources) = self.ctx.upgrade() else {
+            return Ok(WakeOutcome::Stale);
+        };
+        let told = settle_one_plan_change(&resources, athlete, now).await?;
+        Ok(if told > 0 {
+            WakeOutcome::Ran
+        } else {
+            WakeOutcome::Stale
+        })
     }
 
     /// Fire `routine_id` for the firing at `fire_at`, at `now`.
@@ -751,6 +781,7 @@ impl RoutineEngine {
         match job {
             SystemJob::PersonaDigest => run_persona_digest(&resources).await,
             SystemJob::SessionSync => run_session_sync(&resources).await,
+            SystemJob::OwnPlanChanges => run_own_plan_changes(&resources, now).await,
             SystemJob::CoachDefault => {
                 Box::pin(keep_plans_at_default(&resources, now)).await;
             }
@@ -818,6 +849,11 @@ impl RoutineScheduler for RoutineEngine {
         self.queue_logged(Wake::routine(tenant_id.as_uuid(), routine_id, fire))
             .await;
     }
+
+    async fn own_plan_quiet_at(&self, tenant_id: TenantId, athlete: Uuid, quiet_at: Timestamp) {
+        self.queue_logged(Wake::own_plan_quiet(tenant_id.as_uuid(), athlete, quiet_at))
+            .await;
+    }
 }
 
 /// Run the persona digest: the notifications an armed persona policy held
@@ -845,6 +881,59 @@ async fn run_persona_digest(resources: &ServerContext) {
 #[cfg(not(feature = "client-notifications"))]
 async fn run_persona_digest(_resources: &ServerContext) {
     debug!("Persona digest: push notifications are not compiled in; nothing to return");
+}
+
+/// Tell one athlete's human coaches of their own plan change; how many were
+/// told.
+#[cfg(feature = "client-notifications")]
+async fn settle_one_plan_change(
+    resources: &ServerContext,
+    athlete: (TenantId, Uuid),
+    now: Timestamp,
+) -> AppResult<usize> {
+    settle_own_plan_change(
+        &resources.common.repos,
+        resources.common.notification_service.as_ref(),
+        athlete,
+        now,
+    )
+    .await
+}
+
+/// Without push notifications compiled in there is no coach to tell.
+#[cfg(not(feature = "client-notifications"))]
+async fn settle_one_plan_change(
+    _resources: &ServerContext,
+    _athlete: (TenantId, Uuid),
+    _now: Timestamp,
+) -> AppResult<usize> {
+    debug!("Own plan notice: push notifications are not compiled in; no one to tell");
+    Ok(0)
+}
+
+/// Tell the coaches of every athlete whose own plan change was never told:
+/// its wake was lost (carnet#2216). Best-effort.
+#[cfg(feature = "client-notifications")]
+async fn run_own_plan_changes(resources: &ServerContext, now: Timestamp) {
+    let swept = settle_own_plan_changes(
+        &resources.common.repos,
+        resources.common.notification_service.as_ref(),
+        now,
+    )
+    .await;
+    match swept {
+        Ok(0) => {}
+        Ok(told) => info!(told, "Own plan notice: coaches told by the hourly sweep"),
+        Err(e) => {
+            warn!(error = %e, "Own plan notice: the sweep failed; the next one tells what this one did not");
+        }
+    }
+}
+
+/// Without push notifications compiled in there is no coach to tell.
+#[cfg(not(feature = "client-notifications"))]
+async fn run_own_plan_changes(_resources: &ServerContext, _now: Timestamp) {
+    debug!("Own plan notice: push notifications are not compiled in; no one to tell");
 }
 
 /// Run the evening question: ask each athlete once whose planned session of

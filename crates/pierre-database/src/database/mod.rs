@@ -145,6 +145,8 @@ pub mod notification_doors;
 mod oauth_client_state;
 /// OAuth callback notification handling
 pub mod oauth_notifications;
+/// The plan dates an athlete changed that their coach is not told of yet (`SQLite`)
+pub mod own_plan_changes_untold;
 /// Passkeys, their `WebAuthn` ceremonies and enrolment links (`SQLite`)
 pub mod passkeys;
 /// Password reset token management for admin-initiated password resets

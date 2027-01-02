@@ -35,8 +35,8 @@ mod notification_apns_push_tests {
     };
     use pierre_notifications::models::{NotificationCategory, RegisterApnsDevice};
     use pierre_notifications::triggers::{
-        trigger_check_in, trigger_coach_digest, trigger_routine_post, CheckInPush, DigestDecision,
-        PostPreview,
+        trigger_check_in, trigger_coach_digest, trigger_own_plan_changed_coach,
+        trigger_routine_post, CheckInPush, DigestDecision, PostPreview,
     };
     use pierre_notifications::{
         DeviceSignIns, DispatchRequest, DoorGate, EventDispatch, NotificationChannelSink,
@@ -926,6 +926,10 @@ mod notification_apns_push_tests {
                 json!({ "athlete_name": "SENTINEL Ada", "provider_name": "Garmin" }),
             ),
             (
+                NotificationEvent::OwnPlanChangedCoach,
+                json!({ "athlete_name": "SENTINEL Ada", "dates": ["2026-12-31"] }),
+            ),
+            (
                 NotificationEvent::DelegationProposed,
                 json!({ "coach_name": "SENTINEL Ada", "group_name": "G", "platform_name": "Garmin" }),
             ),
@@ -1025,6 +1029,39 @@ mod notification_apns_push_tests {
                 "bug: the app's row lost {event:?}'s own words"
             );
         }
+    }
+
+    /// A coach's notice about one athlete pushes that athlete's id, which a
+    /// tap opens, and never their name or the days they changed.
+    #[tokio::test]
+    async fn a_notice_about_an_athlete_pushes_their_id_and_not_their_name() {
+        let pushing = Pushing::new(BOTH).await;
+        pushing.register("phone", true, LIVE).await;
+        let athlete = Uuid::new_v4();
+
+        trigger_own_plan_changed_coach(
+            &pushing.service,
+            pushing.user_id,
+            pushing.tenant_id,
+            athlete,
+            "SENTINEL Ada",
+            &["2026-12-31".to_owned()],
+        )
+        .await;
+
+        let requests = pushing.requests();
+        assert_eq!(requests.len(), 1, "bug: the notice did not push once");
+        assert_eq!(
+            requests[0].body["dravr"]["athlete_user_id"],
+            athlete.to_string(),
+            "bug: a tap cannot open the athlete: {}",
+            requests[0].body
+        );
+        let pushed = requests[0].body.to_string();
+        assert!(
+            !pushed.contains("SENTINEL") && !pushed.contains("2026-12-31"),
+            "bug: the push says who changed their plan, or when: {pushed}"
+        );
     }
 
     /// A post restricted to Dravr's own surfaces is not pushed at all, not

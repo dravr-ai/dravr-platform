@@ -50,7 +50,9 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::coach_plan_draft::{coach_plan_view, CoachDraftTarget};
+use crate::own_plan_notice;
 use crate::plan_change_history::{self, record_plan_change, PlanChange};
+use crate::user_routines::RoutineScheduler;
 
 /// A write to the athlete's live plan: the bundle the live save path
 /// persists, and who made it for the history.
@@ -87,6 +89,12 @@ pub struct LiveWrite<'a> {
 /// the dates it marks; a write that names none and laid no outline records
 /// nothing.
 ///
+/// Each human coach the athlete shares with is told of the dates it changed
+/// once the athlete has stopped changing them
+/// ([`own_plan_notice::plan_changed`]), on a wake queued through `wakes`;
+/// without it, the hourly sweep tells them. A first plan changes none, and is
+/// not told.
+///
 /// # Errors
 ///
 /// The repository errors of the live save and of the read before it. A
@@ -94,6 +102,7 @@ pub struct LiveWrite<'a> {
 /// answered and recorded as it landed.
 pub async fn write_live_weeks(
     repos: &RepositoryRegistry,
+    wakes: Option<&dyn RoutineScheduler>,
     tenant: TenantId,
     athlete: Uuid,
     write: LiveWrite<'_>,
@@ -101,7 +110,9 @@ pub async fn write_live_weeks(
     let tenant_id = tenant.to_string();
     let user_id = athlete.to_string();
     let starts: BTreeSet<&str> = write.weeks.iter().map(|week| week.week_start).collect();
-    let before = live_weeks_at(repos, &tenant_id, &user_id, &starts).await?;
+    let held = live_weeks_at(repos, &tenant_id, &user_id, &starts).await?;
+    let had_a_plan = held.is_some();
+    let before = held.unwrap_or_default();
     let laid_outline = write.outline.is_some();
     let saved = repos
         .training_plans
@@ -137,6 +148,9 @@ pub async fn write_live_weeks(
         );
     }
     let mut dates = plan_change_history::dates_changed(&before, &saved.weeks);
+    if had_a_plan {
+        own_plan_notice::plan_changed(repos, wakes, (tenant, athlete), &before, &dates).await;
+    }
     dates.extend_from_slice(write.marked);
     if laid_outline || !dates.is_empty() {
         let change = PlanChange {
@@ -149,27 +163,31 @@ pub async fn write_live_weeks(
     Ok(saved)
 }
 
-/// The athlete's live weeks whose `week_start` is in `starts`.
+/// The athlete's live weeks whose `week_start` is in `starts`; `None` when
+/// they have no live plan.
 async fn live_weeks_at(
     repos: &RepositoryRegistry,
     tenant_id: &str,
     user_id: &str,
     starts: &BTreeSet<&str>,
-) -> AppResult<Vec<PlanWeek>> {
+) -> AppResult<Option<Vec<PlanWeek>>> {
     let Some(plan) = repos
         .training_plans
         .get_active_plan(tenant_id, user_id)
         .await?
     else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
-    Ok(repos
+    let weeks = repos
         .training_plans
         .list_plan_weeks(tenant_id, user_id, &plan.id, false)
-        .await?
-        .into_iter()
-        .filter(|week| starts.contains(week.week_start.as_str()))
-        .collect())
+        .await?;
+    Ok(Some(
+        weeks
+            .into_iter()
+            .filter(|week| starts.contains(week.week_start.as_str()))
+            .collect(),
+    ))
 }
 
 /// Rebase the athlete's own overlay over a live write that turned `before`
@@ -346,6 +364,7 @@ pub enum ProposalAccept {
 /// The errors of the plan view and of [`write_live_weeks`].
 pub async fn accept_proposal(
     repos: &RepositoryRegistry,
+    wakes: Option<&dyn RoutineScheduler>,
     tenant: TenantId,
     athlete: Uuid,
     date: CivilDate,
@@ -416,6 +435,7 @@ pub async fn accept_proposal(
         .collect();
     write_live_weeks(
         repos,
+        wakes,
         tenant,
         athlete,
         LiveWrite {
@@ -481,8 +501,10 @@ pub async fn clear_sent_marks(
         if !cleared {
             continue;
         }
+        // The marks are no training, so there is no change to tell a coach.
         write_live_weeks(
             repos,
+            None,
             tenant,
             athlete,
             LiveWrite {

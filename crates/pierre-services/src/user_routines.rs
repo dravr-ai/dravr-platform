@@ -138,13 +138,19 @@ impl About {
     }
 }
 
-/// Queues the wake of a routine whose next firing was just written: the
-/// routine engine, where one is installed.
+/// Queues the wake of a routine whose next firing was just written, or of an
+/// athlete's own plan change: the routine engine, where one is installed.
 #[async_trait]
 pub trait RoutineScheduler: Send + Sync {
     /// Queue the wake of `routine_id` for its firing at `fire`. A wake that
     /// cannot be queued is logged, never an error: the reconcile queues it.
     async fn wake_at(&self, tenant_id: TenantId, routine_id: Uuid, fire: Timestamp);
+
+    /// Queue the wake that tells `athlete`'s human coaches of the change they
+    /// made to their own plan, for `quiet_at`, when they will have left it
+    /// alone long enough. A wake that cannot be queued is logged, never an
+    /// error: the hourly sweep tells them.
+    async fn own_plan_quiet_at(&self, tenant_id: TenantId, athlete: Uuid, quiet_at: Timestamp);
 }
 
 /// Where a change to a routine was made.

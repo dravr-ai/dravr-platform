@@ -144,6 +144,10 @@ pub enum NotificationEvent {
     /// the athlete, and the provider the session did not reach. Sent to the
     /// coach (carnet#1858).
     WatchPushFailedCoach,
+    /// An athlete changed their own plan and has stopped changing it: one
+    /// notice naming the athlete and the dates that differ, sent to each
+    /// human coach they share with (carnet#2216).
+    OwnPlanChangedCoach,
     /// Nothing synced after a planned session by the evening: one question,
     /// asked once, naming the watch's own app (carnet#1858).
     SessionNotSynced,
@@ -207,6 +211,7 @@ impl NotificationEvent {
             Self::PlanProposalCoachSilent => "plan_proposal_coach_silent",
             Self::WatchPushFailed => "watch_push_failed",
             Self::WatchPushFailedCoach => "watch_push_failed_coach",
+            Self::OwnPlanChangedCoach => "own_plan_changed_coach",
             Self::SessionNotSynced => "session_not_synced",
             Self::CoachDigest => "coach_digest",
             Self::WhatsNewPublished => "whats_new_published",
@@ -260,6 +265,7 @@ impl NotificationEvent {
             | Self::PlanProposalCoachSilent
             | Self::WatchPushFailed
             | Self::WatchPushFailedCoach
+            | Self::OwnPlanChangedCoach
             | Self::SessionNotSynced
             | Self::CoachDigest
             | Self::CheckIn
@@ -304,6 +310,7 @@ impl NotificationEvent {
             Self::PlanProposalCoachSilent,
             Self::WatchPushFailed,
             Self::WatchPushFailedCoach,
+            Self::OwnPlanChangedCoach,
             Self::SessionNotSynced,
             Self::CoachDigest,
             Self::WhatsNewPublished,
@@ -359,6 +366,7 @@ impl NotificationEvent {
             Self::PlanProposalCoachSilent => "notifications.event.plan_proposal_coach_silent.title",
             Self::WatchPushFailed => "notifications.event.watch_push_failed.title",
             Self::WatchPushFailedCoach => "notifications.event.watch_push_failed_coach.title",
+            Self::OwnPlanChangedCoach => "notifications.event.own_plan_changed_coach.title",
             Self::SessionNotSynced => "notifications.event.session_not_synced.title",
             Self::CoachDigest => "humanCoach.digest.push_title",
             Self::WhatsNewPublished => "notifications.event.whats_new_published.title",
@@ -419,6 +427,9 @@ impl NotificationEvent {
             // [`WATCH_PUSH_RECONNECT_BODY_KEY`] when the athlete must sign in again.
             Self::WatchPushFailed => "notifications.event.watch_push_failed.body_refused",
             Self::WatchPushFailedCoach => "notifications.event.watch_push_failed_coach.body",
+            // One date; the renderer takes [`OWN_PLAN_CHANGED_TWO_BODY_KEY`] for
+            // two and [`OWN_PLAN_CHANGED_MANY_BODY_KEY`] for more.
+            Self::OwnPlanChangedCoach => "notifications.event.own_plan_changed_coach.body",
             Self::SessionNotSynced => "notifications.event.session_not_synced.body",
             Self::CoachDigest => "humanCoach.digest.push_body",
             Self::WhatsNewPublished => "notifications.event.whats_new_published.body",
@@ -441,9 +452,10 @@ impl NotificationEvent {
             | Self::DelegationOffRoster
             | Self::DelegationOffCoachRoster => &["platform_name"],
             Self::GroupWeeklyDigest => &["group_name"],
-            Self::PersonaAthleteDigest | Self::CheckInAlert | Self::WatchPushFailedCoach => {
-                &["athlete_name"]
-            }
+            Self::PersonaAthleteDigest
+            | Self::CheckInAlert
+            | Self::WatchPushFailedCoach
+            | Self::OwnPlanChangedCoach => &["athlete_name"],
             Self::DataAccessRequestDueSoon | Self::DataAccessRequestOverdue => {
                 &[DATA_ACCESS_COMPANY_PARAM]
             }
@@ -501,6 +513,9 @@ impl NotificationEvent {
             Self::CheckInAlert => &["athlete_name"],
             Self::PlanProposalCoachSilent => &["coach_name"],
             Self::WatchPushFailedCoach => &["athlete_name", "provider_name"],
+            // The dates are stored as ISO dates and written in the reader's
+            // language when the body is rendered.
+            Self::OwnPlanChangedCoach => &["athlete_name", OWN_PLAN_CHANGED_DATES_PARAM],
             Self::CoachDigest => &["item_count"],
             Self::WhatsNewPublished => &[WHATS_NEW_NOTICE_PARAM],
             Self::PasskeyAdded => &[PASSKEY_NAME_PARAM],
@@ -513,13 +528,12 @@ impl NotificationEvent {
     ///
     /// A lock screen is read by whoever holds the phone, so a personal
     /// record and a fitness improvement show no number; the watch failure a
-    /// coach is told of, the link (delegation) notices and the notices a
-    /// coach's plan, thresholds and proposal replies raise name no one; and
-    /// a data-request reminder names no company, and a passkey notice does
-    /// not name the passkey. Neither key takes a
-    /// parameter. The stored row, the app and a
-    /// linked chat keep the full words. No arm is a wildcard, so a new event
-    /// is classified here too.
+    /// coach is told of, an athlete's own plan change, the link (delegation)
+    /// notices and the notices a coach's plan, thresholds and proposal replies
+    /// raise name no one; and a data-request reminder names no company, and a
+    /// passkey notice does not name the passkey. Neither key takes a
+    /// parameter. The stored row, the app and a linked chat keep the full
+    /// words. No arm is a wildcard, so a new event is classified here too.
     #[must_use]
     pub const fn lock_screen_keys(self) -> Option<(&'static str, &'static str)> {
         match self {
@@ -534,6 +548,10 @@ impl NotificationEvent {
             Self::WatchPushFailedCoach => Some((
                 "notifications.event.watch_push_failed_coach.lock_title",
                 "notifications.event.watch_push_failed_coach.lock_body",
+            )),
+            Self::OwnPlanChangedCoach => Some((
+                "notifications.event.own_plan_changed_coach.lock_title",
+                "notifications.event.own_plan_changed_coach.lock_body",
             )),
             Self::DelegationProposed => Some((
                 "notifications.event.delegation_proposed.lock_title",
@@ -677,6 +695,18 @@ pub const WATCH_PUSH_CAUSE_REFUSED: &str = "refused";
 /// again.
 pub const WATCH_PUSH_RECONNECT_BODY_KEY: &str =
     "notifications.event.watch_push_failed.body_reconnect";
+
+/// The parameter a coach's notice of an athlete's own plan change carries the
+/// changed dates under: an array of `YYYY-MM-DD`, ascending.
+pub const OWN_PLAN_CHANGED_DATES_PARAM: &str = "dates";
+/// The catalogue key of that notice's body for two dates: `{0}` the athlete,
+/// `{1}` and `{2}` the dates.
+pub const OWN_PLAN_CHANGED_TWO_BODY_KEY: &str =
+    "notifications.event.own_plan_changed_coach.body_two";
+/// The catalogue key of that notice's body for three dates or more: `{0}` the
+/// athlete, `{1}` how many, `{2}` the first and `{3}` the last.
+pub const OWN_PLAN_CHANGED_MANY_BODY_KEY: &str =
+    "notifications.event.own_plan_changed_coach.body_many";
 
 /// The parameter both roster-drop notices carry their cause under, when the
 /// platform points to one.

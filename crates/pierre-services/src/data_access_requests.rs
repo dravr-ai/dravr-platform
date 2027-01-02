@@ -708,6 +708,77 @@ pub fn written_date(date: CivilDate, locale: &str) -> String {
     }
 }
 
+/// Full weekday names, Monday first, in the five platform locales.
+fn weekday_names(locale: &str) -> [&'static str; 7] {
+    match locale {
+        "en" => [
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+            "Sunday",
+        ],
+        "es" => [
+            "lunes",
+            "martes",
+            "miércoles",
+            "jueves",
+            "viernes",
+            "sábado",
+            "domingo",
+        ],
+        "de" => [
+            "Montag",
+            "Dienstag",
+            "Mittwoch",
+            "Donnerstag",
+            "Freitag",
+            "Samstag",
+            "Sonntag",
+        ],
+        "pt" => [
+            "segunda-feira",
+            "terça-feira",
+            "quarta-feira",
+            "quinta-feira",
+            "sexta-feira",
+            "sábado",
+            "domingo",
+        ],
+        _ => [
+            "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche",
+        ],
+    }
+}
+
+/// `date` as a day near today is named in `locale`: its weekday, day and
+/// month, with no year.
+///
+/// "jeudi 7 janvier", "Thursday, January 7", "jueves 7 de enero",
+/// "Donnerstag, 7. Januar", "quinta-feira, 7 de janeiro". French for a locale
+/// the platform does not write, as [`written_date`].
+#[must_use]
+pub fn written_day(date: CivilDate, locale: &str) -> String {
+    let month = month_names(locale)
+        .get((date.month() - 1) as usize)
+        .copied()
+        .unwrap_or_default();
+    let weekday = weekday_names(locale)
+        .get(date.weekday().num_days_from_monday() as usize)
+        .copied()
+        .unwrap_or_default();
+    let day = date.day();
+    match locale {
+        "en" => format!("{weekday}, {month} {day}"),
+        "es" => format!("{weekday} {day} de {month}"),
+        "pt" => format!("{weekday}, {day} de {month}"),
+        "de" => format!("{weekday}, {day}. {month}"),
+        _ => format!("{weekday} {day} {month}"),
+    }
+}
+
 /// The per-law keys of a letter.
 struct LawKeys {
     subject: &'static str,
