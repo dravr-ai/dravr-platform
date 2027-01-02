@@ -23,7 +23,8 @@ pub struct ProvisionApiKeyRequest {
     pub tier: String,
     /// Optional description of the API key's purpose
     pub description: Option<String>,
-    /// Number of days until the key expires
+    /// Number of days until the key expires. Required, from 1 to
+    /// `DEVICE_CLI_API_KEY_MAX_DAYS`, when a device login's token asks.
     pub expires_in_days: Option<u32>,
     /// Maximum requests allowed
     pub rate_limit_requests: Option<u32>,

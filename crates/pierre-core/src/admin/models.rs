@@ -548,6 +548,13 @@ pub const DEVICE_CLI_SERVICE_PREFIX: &str = "device-cli:";
 /// chosen when it is minted.
 pub const DEVICE_CLI_TOKEN_DAYS: u64 = 30;
 
+/// The most days an API key provisioned with a device login's token may last.
+///
+/// The login ends after [`DEVICE_CLI_TOKEN_DAYS`], and what it hands out
+/// ends too: such a request names a lifetime from one day to this many. A
+/// service token's keys last as long as its request says, or for good.
+pub const DEVICE_CLI_API_KEY_MAX_DAYS: u32 = 365;
+
 /// What stands in a token's name where a deleted account's id stood.
 ///
 /// A service name is free text, so an account's id can be anywhere in one:

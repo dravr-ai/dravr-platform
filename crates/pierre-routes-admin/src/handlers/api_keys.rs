@@ -13,6 +13,9 @@
 //! as a missing one. A token bound to no tenant names the one account it acts
 //! on and is served for an ordinary one: that is the key-provisioning
 //! service token.
+//!
+//! A key issued with a device login's token always expires
+//! ([`check_key_lifetime`]).
 
 use secrecy::SecretString;
 use std::sync::Arc;
@@ -24,7 +27,9 @@ use serde_json::{from_slice, json, to_value};
 use tracing::{info, warn};
 
 use pierre_auth::api_keys::{ApiKey, ApiKeyManager, ApiKeyTier, CreateApiKeyRequest};
-use pierre_core::admin::models::{AdminPermission as AdminPerm, ValidatedAdminToken};
+use pierre_core::admin::models::{
+    AdminPermission as AdminPerm, ValidatedAdminToken, DEVICE_CLI_API_KEY_MAX_DAYS,
+};
 use pierre_core::admin::scope::ScopeCaller;
 use pierre_core::constants::{
     tiers,
@@ -253,6 +258,30 @@ fn check_provision_permission(
         })
 }
 
+/// Hold a key issued with a device login's token to a lifetime of 1 to
+/// [`DEVICE_CLI_API_KEY_MAX_DAYS`] days, which the request must name. Any
+/// other token's request is left as it is.
+fn check_key_lifetime(
+    admin_token: &ValidatedAdminToken,
+    expires_in_days: Option<u32>,
+) -> Result<(), (StatusCode, Json<AdminResponse>)> {
+    let ends_in_time =
+        expires_in_days.is_some_and(|days| (1..=DEVICE_CLI_API_KEY_MAX_DAYS).contains(&days));
+    (ends_in_time || !admin_token.is_device_login()).ok_or_else(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(AdminResponse {
+                success: false,
+                message: format!(
+                    "expires_in_days is required and must be between 1 and \
+                     {DEVICE_CLI_API_KEY_MAX_DAYS} for a key provisioned with a device login"
+                ),
+                data: None,
+            }),
+        )
+    })
+}
+
 /// Validate tier string and return appropriate response on error
 fn validate_tier_or_respond(
     tier_str: &str,
@@ -304,7 +333,9 @@ pub(crate) async fn handle_provision_api_key(
         Err(response) => return Ok(response),
     };
 
-    if let Err(response) = check_provision_permission(&admin_token) {
+    let allowed = check_provision_permission(&admin_token)
+        .and_then(|()| check_key_lifetime(&admin_token, request.expires_in_days));
+    if let Err(response) = allowed {
         return Ok(response);
     }
 
