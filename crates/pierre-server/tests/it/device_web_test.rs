@@ -231,6 +231,46 @@ async fn an_admin_reviews_and_approves_with_a_passkey() {
     assert_eq!(again.status(), 404, "a used code names no login");
 }
 
+/// A browser signed in to the web app as an athlete signs in on the page as
+/// an admin: the page reads the hosted sign-in's account throughout, and the
+/// admin approves.
+#[tokio::test]
+async fn an_admin_approves_beside_another_accounts_web_session() {
+    let resources = server().await;
+    let admin = account(&resources, "admin@example.com", UserRole::Admin).await;
+    let athlete = account(&resources, "athlete@example.com", UserRole::User).await;
+    let mut passkey = enrol_passkey(&resources, &admin).await;
+    let (_, user_code) = start_login(&resources).await;
+    let web = common::generate_test_token(&resources, &athlete).await;
+    let cookie = format!(
+        "{}={web}; {}",
+        auth_cookie_name(),
+        hosted_session(&resources, &admin)
+    );
+
+    let page = review(&resources, (&cookie, &admin), &user_code)
+        .await
+        .text();
+    // The athlete's own token starts no ceremony on the admin's page.
+    let athletes = resources
+        .auth
+        .csrf_manager
+        .generate_token(athlete.id)
+        .unwrap();
+    let refused = AxumTestRequest::post("/admin/device/approval/options")
+        .header("cookie", &cookie)
+        .header("x-csrf-token", &athletes)
+        .json(&json!({ "user_code": user_code }))
+        .send(app(&resources))
+        .await;
+    assert_eq!(refused.status(), 403, "{}", refused.body_text());
+
+    let proof = device_proof(&resources, (&cookie, &admin), &user_code, &mut passkey).await;
+    let approved = decide(&resources, &cookie, &page, "approve", Some(&proof)).await;
+    assert_eq!(approved.status(), 200, "{}", approved.body_text());
+    assert_eq!(status_of(&resources, &user_code).await, "approved");
+}
+
 /// A proof is made for one login: it approves no other, and it is spent.
 #[tokio::test]
 async fn a_proof_approves_only_the_login_it_was_made_for() {

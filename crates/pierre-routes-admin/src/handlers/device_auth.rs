@@ -493,7 +493,7 @@ async fn mint_approved_token(
 
 /// Log a refused approval. `abuse_signal` is what the alert policy counts;
 /// the line names no address, account or code.
-pub(super) fn log_refused_approval(reason: &'static str) {
+fn log_refused_approval(reason: &'static str) {
     warn!(
         abuse_signal = "admin_device_refused",
         reason, "Admin device approval refused"

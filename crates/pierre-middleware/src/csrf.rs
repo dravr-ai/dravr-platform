@@ -36,6 +36,11 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     // approval also takes a passkey assertion made for that one login.
     "/admin/device/review",
     "/admin/device/approve-web",
+    // That page's script sends the header, with the token of the account the
+    // page reads: the hosted sign-in's, which a browser may hold beside the web
+    // app's session of another account. Its handler checks the token against
+    // that account; this layer would check it against the other one.
+    "/admin/device/approval/options",
     // The OAuth login form: the email and password in its body are what
     // authorizes it, and no ambient session is trusted.
     "/oauth2/login",
