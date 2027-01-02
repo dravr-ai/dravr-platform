@@ -296,7 +296,9 @@ enum AuthCommand {
     ///
     /// A login is normally approved in the browser, with a passkey. Use this
     /// when no admin holds a passkey that may approve: a new passkey waits 24
-    /// hours first. It takes a cached super-admin login or --token.
+    /// hours first. It takes --token: a super-admin token minted with `token
+    /// generate --super-admin` on the server's database. The server refuses
+    /// the token of an `auth login`, so the cached one is not used.
     Approve {
         /// The user code shown by the admin's `auth login`
         user_code: String,
@@ -305,9 +307,9 @@ enum AuthCommand {
         #[arg(long, env = "PIERRE_SERVER")]
         server: Option<String>,
 
-        /// Super-admin token authorizing the approval (defaults to cached login)
+        /// Super-admin token authorizing the approval, not an `auth login`'s
         #[arg(long, env = "PIERRE_TOKEN", hide_env_values = true)]
-        token: Option<SecretString>,
+        token: SecretString,
     },
 
     /// Deny a pending device login (super-admin)

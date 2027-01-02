@@ -175,7 +175,7 @@ pub(crate) async fn dispatch_auth(action: AuthCommand) -> Result<()> {
             user_code,
             server,
             token,
-        } => commands::auth::resolve(user_code, server, token, false).await,
+        } => commands::auth::resolve(user_code, server, Some(token), false).await,
         AuthCommand::Deny {
             user_code,
             server,
