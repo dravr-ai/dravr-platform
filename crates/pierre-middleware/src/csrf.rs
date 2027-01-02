@@ -66,6 +66,12 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     // body, read from the URL fragment, is what a forging page cannot hold.
     // The page's next POSTs carry the token it answers.
     "/oauth2/passkey/enrol/check",
+    // The consent screen's passkey confirmation: its script sends the header,
+    // with the token of the account the screen reads. That is the hosted
+    // sign-in's, which a browser may hold beside the web app's session of
+    // another account. Its handler checks the token against the screen's
+    // account; this layer would check it against the other one.
+    "/oauth2/passkey/approval/options",
     // The hosted Intervals.icu connect form: an HTML form cannot send the
     // header, and the connect session it posts in its body is what
     // authorizes it — a cross-site page cannot hold that token.

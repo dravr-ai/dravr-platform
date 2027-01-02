@@ -35,6 +35,7 @@ use crate::oauth2_step_up_test::{
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_auth::passkeys::RequestChallengeResponse;
+use pierre_auth::security::cookies::auth_cookie_name;
 use pierre_core::models::{AGENT_WRITE_SCOPE, OWNER_VERIFIED_ACR};
 use pierre_test_support::dpop::A;
 use serde_json::{json, Value};
@@ -339,6 +340,63 @@ async fn the_options_need_the_session_and_the_screens_token() {
     assert!(
         body["ceremony_id"].is_string(),
         "bug: the options carry no ceremony id"
+    );
+}
+
+/// A browser signed in to the web app as one account and on the hosted page as
+/// another approves for the account the screen was rendered for: that
+/// account's token starts the confirmation and the approval is recorded as
+/// its own. The web account's token, or none, starts nothing.
+#[tokio::test]
+async fn an_athlete_approves_beside_another_accounts_web_session() {
+    let world = passkey_world().await;
+    let (other, web_session) =
+        common::create_test_tenant(&world.resources, "beside-the-screen@example.test")
+            .await
+            .unwrap();
+    let client = register(&world).await;
+    let cookie = format!(
+        "{}={web_session}; {}",
+        auth_cookie_name(),
+        hosted_sign_in(&world)
+    );
+    let page = step_up_screen_under(&world, &client, &cookie).await;
+    let digest = digest_of(&page);
+
+    let others = world
+        .resources
+        .auth
+        .csrf_manager
+        .generate_token(other.id)
+        .unwrap();
+    for (what, token) in [
+        ("the web account's token", Some(others.as_str())),
+        ("no token", None),
+    ] {
+        let (status, body) = options(&world, &cookie, token, &digest).await;
+        assert_eq!(status, 403, "bug: {what} started a confirmation: {body}");
+    }
+
+    // The screen's own token, as the page carries it.
+    let screens = hidden_field(&page, "csrf_token").expect("the screen carries its token");
+    let (status, body) = options(&world, &cookie, Some(&screens), &digest).await;
+    assert_eq!(
+        status, 200,
+        "bug: the screen's own token was refused: {body}"
+    );
+
+    let proof = world.passkey_proof(&cookie, (&digest, &client.id)).await;
+    let approved = approve_step_up(&world, &client, (&cookie, &digest), &proof.fields()).await;
+    assert_eq!(approved.status(), 303, "{}", approved.body_text());
+    assert!(
+        param(&approved, "error").is_empty(),
+        "bug: the approval was refused: {:?}",
+        approved.header("location")
+    );
+    assert_eq!(
+        children(&world).await.len(),
+        1,
+        "bug: the approval is not recorded once for the screen's account"
     );
 }
 
