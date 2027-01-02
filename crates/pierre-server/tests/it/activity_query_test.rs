@@ -31,8 +31,11 @@ use std::sync::Arc;
 
 use axum::routing::get;
 use axum::{Json, Router};
+use dravr_barrage::Preset;
 use dravr_tronc::dates::{CivilDate, Timestamp};
-use dravr_tronc::dates::{CivilDateTime, Elapsed};
+use dravr_tronc::dates::{CivilDateTime, Elapsed, Zone};
+use pierre_auth::oauth2_server::authorization_details::preset_defaults;
+use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
 use pierre_core::constants::oauth::providers as oauth_providers;
 use pierre_core::constants::provider_capture::current_capture_version;
 use pierre_core::models::{
@@ -45,6 +48,7 @@ use pierre_database::repositories::{
     ActivityBackfillJobRow, BackfillCoverage, BackfillJobKind, JobProgress,
 };
 use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_providers::ai_scope;
 use pierre_tool_runtime::activity_query::{parse_query, query_activities, ReadGate};
 use pierre_tool_runtime::protocols::{UniversalRequest, UniversalToolExecutor};
 use pierre_tool_runtime::runtime::ToolRuntime;
@@ -429,6 +433,73 @@ async fn a_workout_whose_copies_straddle_new_year_counts_once_in_its_year() {
         groups.len(),
         1,
         "bug: one workout lands in one year only: {payload}"
+    );
+}
+
+/// The workouts a grant's `query_activities` over `[from, to]` counts, and the
+/// rows it spends of the grant's budget.
+async fn counted_and_spent(
+    resources: &Arc<ServerContext>,
+    athlete: Athlete,
+    (from, to): (&str, &str),
+) -> (Option<u64>, u64) {
+    let details = preset_defaults(Preset::TrainingCoach, "https://mcp.example.test/mcp");
+    let frozen = details.freeze(Timestamp::now(), &Zone::utc()).unwrap().0;
+    let mut ceiling = GrantCeiling::of_details("tenant", "grant", &frozen, &Zone::utc()).unwrap();
+    ceiling.since = noon(2025, 12, 1);
+    ceiling.first_day = day(2025, 12, 1);
+    let runtime: Arc<dyn ToolRuntime> = resources.clone();
+    let asked = parse_query(&json!({ "from": from, "to": to }), day(2026, 1, 20)).unwrap();
+
+    let (answer, served) = ai_scope::counting_rows(Box::pin(ai_scope::under_grant(
+        Some(ceiling),
+        query_activities(&runtime, athlete.0, athlete.1, &asked, ReadGate::Model),
+    )))
+    .await;
+    (answer.unwrap().totals.count, served.rows)
+}
+
+/// Two rides either side of new year's midnight, each in the other year's
+/// edge slack: a grant's row budget counts each once.
+#[tokio::test]
+async fn a_ride_near_new_year_spends_a_grants_row_budget_once() {
+    let resources = store_server().await;
+    let athlete = strava_athlete(&resources).await;
+    let rides = [noon(2025, 12, 31), noon(2026, 1, 1)].map(|at| ride(oauth_providers::STRAVA, at));
+    store(&resources, athlete, oauth_providers::STRAVA, &rides).await;
+
+    let (count, spent) = counted_and_spent(&resources, athlete, ("2025-12-20", "2026-01-10")).await;
+
+    assert_eq!(count, Some(2), "bug: the two rides are not both counted");
+    assert_eq!(
+        spent, 2,
+        "bug: a ride read in two years' chunks is counted twice"
+    );
+}
+
+/// A ride recorded in two pieces across the window's last midnight is served
+/// whole, so a grant's row budget counts both rows; a ride the day after the
+/// window is read as slack and served to no one, so it is not counted.
+#[tokio::test]
+async fn a_row_past_the_windows_edge_spends_the_budget_only_when_served() {
+    let resources = store_server().await;
+    let athlete = strava_athlete(&resources).await;
+    let evening = noon(2026, 1, 9) + Elapsed::minutes(690);
+    // Each ride lasts an hour: the second piece starts as the first ends.
+    let rides = [evening, evening + Elapsed::hours(1), noon(2026, 1, 10)]
+        .map(|at| ride(oauth_providers::STRAVA, at));
+    store(&resources, athlete, oauth_providers::STRAVA, &rides).await;
+
+    let (count, spent) = counted_and_spent(&resources, athlete, ("2026-01-05", "2026-01-09")).await;
+
+    assert_eq!(
+        count,
+        Some(1),
+        "bug: the ride in two pieces is not the window's one workout"
+    );
+    assert_eq!(
+        spent, 2,
+        "bug: the budget does not count exactly the rows of the ride served"
     );
 }
 

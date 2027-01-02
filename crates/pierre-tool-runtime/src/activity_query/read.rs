@@ -15,8 +15,10 @@
 //!
 //! A chunk is read [`READ_EDGE_SLACK_DAYS`] wider on each side, so the copies
 //! of a workout that straddles its edge merge whole. The slack is for the
-//! merge only: a row's gate tally and its key's copies count only in the
-//! chunk its own start falls in.
+//! merge only: a row's gate tally, its key's copies and its place in a
+//! consent grant's row budget count only in the chunk its own start falls in.
+//! A row past the window's own edge falls in no chunk: the budget counts it
+//! when a workout served from the window holds it.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -252,8 +254,11 @@ async fn chunk_rows(
 
 /// The rows of one chunk a reader is served: its own rows, gated in a
 /// scope whose tally is recorded, then its slack rows, gated in one whose
-/// tally is dropped, so a row in two chunks' slack is tallied once. Whether
-/// a row under a segment key was withheld is told apart.
+/// tally is dropped, so a row in two chunks' slack is tallied once. A consent
+/// grant's row budget counts the same way: a slack row is counted in the chunk
+/// its start falls in, never again in a neighbour's slack; one no chunk holds
+/// is counted by [`note_outside_rows`]. Whether a row under a segment key was
+/// withheld is told apart.
 async fn gated(
     runtime: &Arc<dyn ToolRuntime>,
     gate: ReadGate,
@@ -280,12 +285,40 @@ async fn gated(
                 ai_scope::tallied(async { filter_activity_rows(terms, other_rows) }).await;
             ai_scope::record_withheld(other_tally);
             kept.extend(other_kept);
-            let (slack_kept, _) =
-                ai_scope::tallied(async { filter_activity_rows(terms, slack) }).await;
+            let ((slack_kept, _), _) = ai_scope::counting_rows(ai_scope::tallied(async {
+                filter_activity_rows(terms, slack)
+            }))
+            .await;
             kept.extend(slack_kept);
             (kept, segment_withheld)
         }
     }
+}
+
+/// Count, toward a consent grant's row budget, the rows of `served` workouts
+/// that start outside `span`, the days every chunk covers together.
+///
+/// No chunk counts such a row as its own, and [`gated`] drops its count as
+/// slack, yet it reaches the reader in the workout it merged into. A workout
+/// is served in one chunk, so its rows are counted here once; a row outside
+/// `span` that merges into no served workout reaches no one and is not
+/// counted. Its date was noted when it was gated. The athlete's own display
+/// counts no row.
+fn note_outside_rows(
+    gate: ReadGate,
+    served: &[Workout<'_>],
+    span: (CivilDate, CivilDate),
+    zone: &Zone,
+) {
+    if matches!(gate, ReadGate::Display) {
+        return;
+    }
+    let outside = served
+        .iter()
+        .flat_map(Workout::rows)
+        .filter(|row| !in_chunk(row.activity.start_date(), span, zone))
+        .count();
+    ai_scope::note_rows(outside);
 }
 
 /// The one store read: every chunk's gated, merged workouts, newest chunk
@@ -328,6 +361,7 @@ pub async fn visit_stored_workouts(
             .into_iter()
             .filter(|workout| in_chunk(workout.session.start_date(), chunk, &window.zone))
             .collect();
+        note_outside_rows(gate, &merged, (first, last), &window.zone);
         visit(&merged);
     }
     Ok(reach)
