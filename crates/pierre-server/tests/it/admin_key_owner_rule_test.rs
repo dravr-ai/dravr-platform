@@ -221,7 +221,10 @@ async fn a_device_logins_key_always_expires() {
     .await
     .unwrap();
     let account = desk.outside(UserRole::User).await;
-    let body = |tier: &str, days: Option<u32>| json!({ "user_email": account.email, "tier": tier, "expires_in_days": days });
+    let body = |tier: &str, days: Option<u32>| {
+        let email = &account.email;
+        json!({ "user_email": email, "tier": tier, "expires_in_days": days })
+    };
 
     for tier in ["starter", "trial"] {
         for days in [None, Some(0), Some(366), Some(u32::MAX)] {

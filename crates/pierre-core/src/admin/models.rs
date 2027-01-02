@@ -769,11 +769,12 @@ pub struct ValidatedAdminToken {
 impl ValidatedAdminToken {
     /// Whether a device login minted this token.
     ///
-    /// Read from the name the token service copies off the stored row. Only
-    /// the device grant writes one starting with
-    /// [`DEVICE_CLI_SERVICE_PREFIX`]: a creator is refused it
-    /// ([`CreateAdminTokenRequest::for_creator`]), and a rotation and an
-    /// account deletion both keep the prefix.
+    /// Read from the name the token service copies off the stored row. The
+    /// device grant starts every one with [`DEVICE_CLI_SERVICE_PREFIX`], and a
+    /// rotation and an account deletion both keep the prefix. The admin API
+    /// refuses a creator that name ([`CreateAdminTokenRequest::for_creator`]);
+    /// `pierre-cli token generate` on the host does not, and a token it gives
+    /// one is held to a device login's limits.
     #[must_use]
     pub fn is_device_login(&self) -> bool {
         self.service_name.starts_with(DEVICE_CLI_SERVICE_PREFIX)
