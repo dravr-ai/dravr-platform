@@ -104,7 +104,7 @@
     "passwordRequired": "Digite sua senha.",
     "passwordIncorrect": "Essa senha está incorreta.",
     "tooManyAttempts": "Muitas tentativas de senha. Espere um minuto e tente de novo.",
-    "tooManyAttemptsToday": "Demasiadas tentativas de palavra-passe hoje. Tenta novamente mais tarde ou inicia sessão com o Google ou a Apple.",
+    "tooManyAttemptsToday": "Demasiadas tentativas de palavra-passe hoje. Tenta novamente mais tarde ou repõe a tua palavra-passe para iniciar sessão agora.",
     "failed": "Não foi possível excluir sua conta. Tente de novo em instantes.",
     "blocker": {
       "owns_coaching_group": "Você é dono do grupo “{{detail}}”",

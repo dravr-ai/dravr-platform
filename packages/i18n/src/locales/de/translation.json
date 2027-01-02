@@ -104,7 +104,7 @@
     "passwordRequired": "Gib dein Passwort ein.",
     "passwordIncorrect": "Dieses Passwort ist falsch.",
     "tooManyAttempts": "Zu viele Passwortversuche. Warte eine Minute und versuch es dann noch einmal.",
-    "tooManyAttemptsToday": "Zu viele Passwortversuche heute. Versuch es später noch einmal oder melde dich mit Google oder Apple an.",
+    "tooManyAttemptsToday": "Zu viele Passwortversuche heute. Versuch es später noch einmal oder setze dein Passwort zurück, um dich jetzt anzumelden.",
     "failed": "Dein Konto konnte nicht gelöscht werden. Versuch es gleich noch einmal.",
     "blocker": {
       "owns_coaching_group": "Dir gehört die Gruppe „{{detail}}“",

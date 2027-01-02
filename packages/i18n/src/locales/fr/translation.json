@@ -104,7 +104,7 @@
     "passwordRequired": "Saisis ton mot de passe.",
     "passwordIncorrect": "Ce mot de passe est incorrect.",
     "tooManyAttempts": "Trop de tentatives de mot de passe. Attends une minute, puis réessaie.",
-    "tooManyAttemptsToday": "Trop de tentatives de mot de passe aujourd’hui. Réessaie plus tard, ou connecte-toi avec Google ou Apple.",
+    "tooManyAttemptsToday": "Trop de tentatives de mot de passe aujourd’hui. Réessaie plus tard, ou réinitialise ton mot de passe pour te connecter tout de suite.",
     "failed": "Ton compte n’a pas pu être supprimé. Réessaie dans un instant.",
     "blocker": {
       "owns_coaching_group": "Tu es propriétaire du groupe « {{detail}} »",

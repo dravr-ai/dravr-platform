@@ -104,7 +104,7 @@
     "passwordRequired": "Escribe tu contraseña.",
     "passwordIncorrect": "Esa contraseña es incorrecta.",
     "tooManyAttempts": "Demasiados intentos de contraseña. Espera un minuto y vuelve a intentarlo.",
-    "tooManyAttemptsToday": "Demasiados intentos de contraseña hoy. Vuelve a intentarlo más tarde o inicia sesión con Google o Apple.",
+    "tooManyAttemptsToday": "Demasiados intentos de contraseña hoy. Vuelve a intentarlo más tarde o restablece tu contraseña para entrar ahora.",
     "failed": "No se pudo eliminar tu cuenta. Inténtalo de nuevo en un momento.",
     "blocker": {
       "owns_coaching_group": "Eres propietario del grupo «{{detail}}»",

@@ -104,7 +104,7 @@
     "passwordRequired": "Enter your password.",
     "passwordIncorrect": "That password is incorrect.",
     "tooManyAttempts": "Too many password attempts. Wait a minute, then try again.",
-    "tooManyAttemptsToday": "Too many password attempts today. Try again later, or sign in with Google or Apple.",
+    "tooManyAttemptsToday": "Too many password attempts today. Try again later, or reset your password to sign in now.",
     "failed": "Your account could not be deleted. Try again in a moment.",
     "blocker": {
       "owns_coaching_group": "You own the group “{{detail}}”",
