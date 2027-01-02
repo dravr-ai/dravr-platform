@@ -50,9 +50,6 @@ jobs:
     concurrency:
       group: post-deploy-verify
       cancel-in-progress: false
-    # On workflow_run, only verify a deploy that actually succeeded — verifying
-    # after a failed rollout would report the PREVIOUS revision as healthy and
-    # read as confirmation that the failed deploy was fine.
 
     steps:
       - name: Authenticate to Google Cloud
@@ -63,6 +60,12 @@ jobs:
 
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@v3
+
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
 
       - name: Serving revision and traffic split
         id: revision
@@ -145,12 +148,16 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Through the public hostname, the way every client reaches the
+      # deployment: DNS, the load balancer, nginx, then the api. The services'
+      # generated run.app URLs are not a public door, so nothing here asks them.
       - name: Live endpoint probe
+        env:
+          PUBLIC_BASE_URL: ${{ vars.DEV_PUBLIC_BASE_URL }}
         run: |
           set -euo pipefail
-          SERVICE="${{ vars.GCP_DEV_SERVICE_NAME }}-frontend"
-          REGION="${{ vars.GCP_DEV_CLOUD_RUN_REGION }}"
-          URL="$(gcloud run services describe "$SERVICE" --region="$REGION" --format='value(status.url)')"
+          URL="${PUBLIC_BASE_URL%/}"
+          [ -n "$URL" ] || { echo "::error::The repository variable DEV_PUBLIC_BASE_URL is empty: there is no address to probe."; exit 1; }
 
           echo "## Live probe — ${URL}" >> "$GITHUB_STEP_SUMMARY"
           FAILED=0

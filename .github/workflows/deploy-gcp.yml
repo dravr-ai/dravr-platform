@@ -100,6 +100,12 @@ jobs:
           workload_identity_provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_DEV_DEPLOYER_SA }}
 
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+
       - name: Wait until no dev Cloud Run service is mid-rollout
         # carnet#696: dev's services share one small Cloud SQL instance, and
         # revisions cold-starting together exhaust its connection slots. Every
@@ -197,6 +203,12 @@ jobs:
           workload_identity_provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_DEV_DEPLOYER_SA }}
 
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+
       - name: Wait until no dev Cloud Run service is mid-rollout
         env:
           REGION: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
@@ -253,6 +265,12 @@ jobs:
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@v3
 
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+
       - name: Probe sign-in on every accepted and serving origin
         env:
           SIGN_IN_SMOKE_SERVICE: ${{ vars.GCP_DEV_SERVICE_NAME }}-api
@@ -283,6 +301,12 @@ jobs:
 
       - name: Set up gcloud CLI
         uses: google-github-actions/setup-gcloud@v3
+
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
 
       - name: Update seed job images
         run: |
@@ -334,6 +358,12 @@ jobs:
 
       - name: Set up gcloud CLI
         uses: google-github-actions/setup-gcloud@v3
+
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
 
       - name: Execute seed jobs and assert success
         run: |

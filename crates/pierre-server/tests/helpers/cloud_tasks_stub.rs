@@ -24,11 +24,9 @@ use serde_json::Value;
 use tokio::net::TcpListener;
 
 /// The queue, target and service account the stub runners are configured with.
-pub(crate) const QUEUE: &str =
-    "projects/dravr-dev/locations/northamerica-northeast1/queues/dravr-mcp-server-turns";
-pub(crate) const TARGET: &str =
-    "https://dravr-mcp-server-api-123456.northamerica-northeast1.run.app";
-pub(crate) const SERVICE_ACCOUNT: &str = "dravr-app@dravr-dev.iam.gserviceaccount.com";
+pub(crate) const QUEUE: &str = "projects/example-project/locations/us-central1/queues/turns";
+pub(crate) const TARGET: &str = "https://api.example.run.app";
+pub(crate) const SERVICE_ACCOUNT: &str = "app@example-project.iam.gserviceaccount.com";
 
 /// A token provider that never talks to a metadata server.
 pub(crate) struct StaticToken;

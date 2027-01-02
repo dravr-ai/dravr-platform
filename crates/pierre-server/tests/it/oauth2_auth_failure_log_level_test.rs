@@ -48,6 +48,7 @@ use pierre_auth::oauth2_server::models::{
 };
 use pierre_auth::oauth2_server::rate_limiting::OAuth2RateLimiter;
 use pierre_auth::password::verify_password;
+use pierre_config::constants::password_reset::{CODE_TTL_MINUTES, CREATED_BY_SELF_SERVICE};
 use pierre_core::constants::oauth2_authorization::MAX_STATE_BYTES;
 use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
 use pierre_core::errors::{AppError, ErrorCode};
@@ -58,6 +59,7 @@ use pierre_database::database::generate_encryption_key;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_auth::AuthRoutes;
 use pierre_routes_identity::oauth2::{OAuth2Context, OAuth2Routes};
+use pierre_services::link_token::generate_link_token;
 use pierre_test_support::db::create_test_db_with_key;
 use pierre_test_support::log_capture::{self, CapturedEvent, CapturedLog};
 use serde_json::{json, Value};
@@ -233,17 +235,25 @@ fn authorize_request(client_id: &str, state: &str) -> AuthorizeRequest {
 /// Moves `table` out of reach, so every query on it fails in the database
 /// itself, the way an outage or a broken schema would.
 async fn break_table(database: &Database, table: &str) {
-    let rename = format!("ALTER TABLE {table} RENAME TO {table}_unreachable");
+    alter_schema(
+        database,
+        &format!("ALTER TABLE {table} RENAME TO {table}_unreachable"),
+    )
+    .await;
+}
+
+/// Runs one schema `statement` on whichever backend `database` is.
+async fn alter_schema(database: &Database, statement: &str) {
     match database.backend() {
         DatabaseBackend::SQLite(db) => {
-            sqlx::query(sqlx::AssertSqlSafe(rename.as_str()))
+            sqlx::query(sqlx::AssertSqlSafe(statement))
                 .execute(db.pool())
                 .await
                 .unwrap();
         }
         #[cfg(feature = "postgresql")]
         DatabaseBackend::PostgreSQL(db) => {
-            sqlx::query(sqlx::AssertSqlSafe(rename.as_str()))
+            sqlx::query(sqlx::AssertSqlSafe(statement))
                 .execute(db.pool())
                 .await
                 .unwrap();
@@ -847,6 +857,49 @@ async fn a_database_failure_at_the_hosted_sign_in_answers_server_error_and_pages
         "the database detail stays in the log: {page}"
     );
     captured.page("Login could not complete: user lookup failed");
+}
+
+/// The password is changed and the token spent before the account is read
+/// back to lift its refused-password block: a failure there pages, and the
+/// reset is still answered as the success it is.
+#[tokio::test]
+async fn a_reset_whose_account_cannot_be_read_back_succeeds_and_pages() {
+    let resources = create_test_server_resources().await.unwrap();
+    let database = &resources.agent.database;
+    let (user_id, _) = create_test_user(database).await.unwrap();
+    let token = generate_link_token();
+    resources
+        .common
+        .repos
+        .password_reset
+        .store_token_with_ttl(
+            user_id,
+            &token.selector,
+            &token.verifier_hash,
+            CREATED_BY_SELF_SERVICE,
+            CODE_TTL_MINUTES,
+        )
+        .await
+        .unwrap();
+    // Every read of a whole account fails; the password write names no such
+    // column and still lands.
+    alter_schema(
+        database,
+        "ALTER TABLE users RENAME COLUMN display_name TO display_name_unreachable",
+    )
+    .await;
+    let captured = Captured::start();
+
+    let response = AxumTestRequest::post("/api/auth/complete-reset")
+        .json(&json!({
+            "reset_token": token.token,
+            "new_password": "Chosen-after-the-reset-27",
+        }))
+        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .await;
+
+    assert_eq!(response.status(), 200, "{}", response.body_text());
+    captured.page("Password reset, but its refused-password windows were not forgotten");
 }
 
 // ── The provider OAuth callback ──────────────────────────────────────────────

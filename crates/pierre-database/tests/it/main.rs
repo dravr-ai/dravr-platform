@@ -37,6 +37,7 @@ mod date_storage_golden_sqlite_test;
 mod date_stored_column_golden_sqlite_test;
 mod debug_redaction_test;
 mod dek_versioning_test;
+mod device_login_lifetime_test;
 mod federated_link_test;
 mod first_run_progress_test;
 mod fitness_config_repository_test;

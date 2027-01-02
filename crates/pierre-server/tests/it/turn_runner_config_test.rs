@@ -37,10 +37,9 @@ impl TokenProvider for StaticToken {
 }
 
 const WATCHDOG: Duration = Duration::from_mins(16);
-const QUEUE: &str =
-    "projects/dravr-dev/locations/northamerica-northeast1/queues/dravr-mcp-server-turns";
-const TARGET: &str = "https://dravr-mcp-server-api-123456.northamerica-northeast1.run.app";
-const SA: &str = "dravr-app@dravr-dev.iam.gserviceaccount.com";
+const QUEUE: &str = "projects/example-project/locations/us-central1/queues/turns";
+const TARGET: &str = "https://api.example.run.app";
+const SA: &str = "app@example-project.iam.gserviceaccount.com";
 
 fn full() -> HashMap<&'static str, String> {
     HashMap::from([

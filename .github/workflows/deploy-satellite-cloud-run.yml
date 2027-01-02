@@ -142,6 +142,12 @@ jobs:
         with:
           skip_install: true
 
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+
       - name: Wait until no dev Cloud Run service is mid-rollout
         # carnet#696: dev's services share one small Cloud SQL instance, and
         # revisions cold-starting together exhaust its connection slots. Every

@@ -57,6 +57,7 @@ use pierre_routes_auth::AuthRoutes;
 use pierre_routes_web_admin::WebAdminRoutes;
 use pierre_services::admin_ops::{self, AccountCaller, ADMIN_CREDENTIALS_REVOKED};
 use pierre_test_support::account::accept_current_terms;
+use pierre_test_support::log_capture;
 use secrecy::ExposeSecret;
 use serde_json::{json, Value};
 use serial_test::serial;
@@ -448,11 +449,13 @@ async fn start_device_login(resources: &Arc<ServerContext>) -> (String, String) 
     )
 }
 
-/// Sign `email` in on the approval page and approve `user_code`; the page.
+/// Sign `email` in on the approval page and approve `user_code`; the page,
+/// once it answered `expected`: 200, or 401 for a sign-in it refuses.
 async fn approve_on_the_page(
     resources: &Arc<ServerContext>,
     email: &str,
     user_code: &str,
+    expected: u16,
 ) -> String {
     let response = AxumTestRequest::post("/admin/device/approve-web")
         .form(&[
@@ -463,7 +466,7 @@ async fn approve_on_the_page(
         ])
         .send(token_api(resources))
         .await;
-    assert_eq!(response.status(), 200, "{}", response.body_text());
+    assert_eq!(response.status(), expected, "{}", response.body_text());
     response.text()
 }
 
@@ -477,10 +480,10 @@ async fn poll_device_token(resources: &Arc<ServerContext>, device_code: &str) ->
 }
 
 /// A whole device login approved by `email`: the bearer header of the
-/// non-expiring admin token the CLI is handed.
+/// admin token the CLI is handed.
 async fn device_login(resources: &Arc<ServerContext>, email: &str) -> String {
     let (device_code, user_code) = start_device_login(resources).await;
-    let page = approve_on_the_page(resources, email, &user_code).await;
+    let page = approve_on_the_page(resources, email, &user_code, 200).await;
     assert!(page.contains("Login approved"), "{email} approves: {page}");
     let (status, token) = poll_device_token(resources, &device_code).await;
     assert_eq!(status, 200, "the approved login mints its token: {token}");
@@ -577,7 +580,7 @@ async fn holds_a_live_device_token(resources: &Arc<ServerContext>, admin: Uuid) 
         .any(|token| token.operator_user_id == Some(admin))
 }
 
-/// A device login is a non-expiring token carrying its approver's every
+/// A device login is a 30-day token carrying its approver's every
 /// power. Demoting the approver revokes it in the same request, the trail
 /// says so, and promoting the account again does not bring the token back.
 /// Another admin's device login is the control: it works before and after.
@@ -674,16 +677,16 @@ async fn a_suspended_admin_loses_its_device_login_and_approves_no_new_one() {
 
     // The role is still `admin`; the password still verifies. Neither mints.
     let (device_code, user_code) = start_device_login(&resources).await;
-    let page = approve_on_the_page(&resources, &leaving.email, &user_code).await;
+    let page = approve_on_the_page(&resources, &leaving.email, &user_code, 401).await;
     assert!(
-        page.contains("not an admin in good standing"),
+        page.contains("That sign-in was not accepted"),
         "a suspended admin approves no device login: {page}"
     );
     let (status, pending) = poll_device_token(&resources, &device_code).await;
     assert_eq!(status, 400, "{pending}");
     assert_eq!(pending["error"], "authorization_pending", "{pending}");
     // The control: the same request, approved by an admin in good standing.
-    let page = approve_on_the_page(&resources, &staying.email, &user_code).await;
+    let page = approve_on_the_page(&resources, &staying.email, &user_code, 200).await;
     assert!(page.contains("Login approved"), "{page}");
     let (status, minted) = poll_device_token(&resources, &device_code).await;
     assert_eq!(status, 200, "{minted}");
@@ -950,6 +953,30 @@ async fn an_admins_session_resets_a_users_password_and_another_admins() {
     assert_eq!(reset_tokens_issued_for(&resources, admin.id).await, 1);
 }
 
+/// A login decided once is not decided again, and the page's refusal is one
+/// the alert on refused approvals counts, as the API's is.
+#[tokio::test]
+async fn a_second_decision_on_the_page_is_refused_and_logged() {
+    let resources = create_test_server_resources().await.unwrap();
+    let (admin, _) = account(&resources, "approver@example.com", UserRole::Admin).await;
+
+    let (_, user_code) = start_device_login(&resources).await;
+    let page = approve_on_the_page(&resources, &admin.email, &user_code, 200).await;
+    assert!(page.contains("Login approved"), "{page}");
+
+    let (log, guard) = log_capture::capture_events();
+    let page = approve_on_the_page(&resources, &admin.email, &user_code, 200).await;
+    drop(guard);
+    assert!(page.contains("already approved"), "{page}");
+    let reasons: Vec<String> = log
+        .events()
+        .iter()
+        .filter(|event| event.field("abuse_signal") == Some("admin_device_refused"))
+        .map(|event| event.field("reason").expect("a reason").to_owned())
+        .collect();
+    assert_eq!(reasons, ["already decided"]);
+}
+
 /// An approval is not a token yet: the CLI polls for it. An admin demoted
 /// between approving and the poll hands the CLI nothing.
 #[tokio::test]
@@ -959,7 +986,7 @@ async fn an_approval_mints_nothing_once_its_admin_is_demoted() {
     let (staying, staying_auth) = account(&resources, "staying@example.com", UserRole::Admin).await;
 
     let (device_code, user_code) = start_device_login(&resources).await;
-    let page = approve_on_the_page(&resources, &leaving.email, &user_code).await;
+    let page = approve_on_the_page(&resources, &leaving.email, &user_code, 200).await;
     assert!(page.contains("Login approved"), "{page}");
     let (status, body) = change_admin(&resources, &staying_auth, leaving.id, "demote").await;
     assert_eq!(status, 200, "{body}");

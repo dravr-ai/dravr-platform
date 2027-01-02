@@ -12,9 +12,9 @@ use pierre_core::models::TenantId;
 use pierre_core::models::{
     ChildGrant, ClientGrantStanding, ConnectionType, DeviceAuthorization, GrantActor,
     GrantApproval, OAuth2AuthCode, OAuth2Client, OAuth2ClientSweep, OAuth2PushedRequest,
-    OAuth2RefreshToken, OAuth2State, OAuthClientGrant, OAuthClientState, ProviderAccountRole,
-    ProviderConnection, ReauthMark, StravaPoolApp, StravaSeatHolder, StravaTokenApp, UserOAuthApp,
-    UserOAuthToken, WriteChildGrant,
+    OAuth2RefreshToken, OAuth2State, OAuthClientGrant, OAuthClientState, PendingClientLimits,
+    PendingClientStore, ProviderAccountRole, ProviderConnection, ReauthMark, StravaPoolApp,
+    StravaSeatHolder, StravaTokenApp, UserOAuthApp, UserOAuthToken, WriteChildGrant,
 };
 use uuid::Uuid;
 
@@ -233,22 +233,38 @@ pub trait OAuthTokenRepository: Send + Sync {
 /// OAuth 2.0 server repository (RFC 7591)
 #[async_trait]
 pub trait OAuth2ServerRepository: Send + Sync {
-    /// Store an OAuth 2.0 client registration unless `ceiling` registrations
-    /// are already pending.
+    /// Store an OAuth 2.0 client registration within `limits`.
     ///
     /// A registration is pending while it carries an `expires_at` (every row
     /// dynamic registration writes does) and no refresh token has ever been
-    /// issued through it. The count and the insert are one statement: exact on
-    /// `SQLite`, whose writers are serialized; on `PostgreSQL` registrations
-    /// racing for the last slot can each see it free, so the ceiling can be
-    /// passed by at most the number of registrations in flight at once.
-    /// Returns `false`, storing nothing, when the ceiling is reached; a
-    /// ceiling of `0` therefore refuses every registration.
-    async fn store_client_within_ceiling(
+    /// issued through it. Two bounds apply, in one transaction:
+    ///
+    /// - `limits.origin`, when it names an address, admits its `daily_limit` of
+    ///   clients a UTC day that no user authorizes. The count outlives the
+    ///   clients deleted unused, and the first refresh token issued through a
+    ///   client gives its place back. The address is stored as a keyed digest.
+    /// - `limits.ceiling` bounds the pending registrations. At the ceiling the
+    ///   new one takes the place of the oldest of the address holding the most,
+    ///   among those made over [`EVICTABLE_AFTER_MINS`] minutes ago with no code waiting
+    ///   to be redeemed; with none, it is refused. Registrations of no known
+    ///   address are held to it as one address's.
+    ///
+    /// The ceiling is exact on `SQLite`, whose writers are serialized; on
+    /// `PostgreSQL` registrations racing for the last slot can each see it
+    /// free, and the next one at the ceiling evicts the excess. Registrations
+    /// arriving together at the ceiling make room one after the other. A
+    /// ceiling of `0` refuses every registration. Nothing is stored, counted or
+    /// evicted for a refused one.
+    ///
+    /// [`EVICTABLE_AFTER_MINS`]: pierre_core::constants::oauth2_client_retention::EVICTABLE_AFTER_MINS
+    async fn store_pending_client(
         &self,
         client: &OAuth2Client,
-        ceiling: u64,
-    ) -> AppResult<bool>;
+        limits: &PendingClientLimits,
+    ) -> AppResult<PendingClientStore>;
+    /// Whether a public client is stored whose `client_id` is a metadata
+    /// document URL on `host`.
+    async fn has_metadata_document_client(&self, host: &str) -> AppResult<bool>;
     /// Store a client registration the server provisions itself, such as an
     /// A2A client's `client_credentials` registration: no pending ceiling
     /// applies. A row stored with no `expires_at` is never touched by
@@ -273,7 +289,7 @@ pub trait OAuth2ServerRepository: Send + Sync {
     async fn delete_client(&self, client_id: &str) -> AppResult<bool>;
     /// Delete the client registrations retention no longer keeps: those whose
     /// `expires_at` is before `expired_before`, and those still pending (see
-    /// [`store_client_within_ceiling`](Self::store_client_within_ceiling))
+    /// [`store_pending_client`](Self::store_pending_client))
     /// that were created before `unauthorized_before`. A row without an
     /// `expires_at` was not written by dynamic registration and is never
     /// deleted here. Codes, refresh tokens and states go with their client by

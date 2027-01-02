@@ -81,9 +81,10 @@ pub(crate) async fn refusal(
         Admission::Admitted => None,
         Admission::Limited(status) => {
             let refused = OAuth2Error::too_many_requests(RATE_LIMIT_EXCEEDED);
-            let mut response = (StatusCode::TOO_MANY_REQUESTS, Json(refused)).into_response();
-            insert_retry_after(&mut response, &status);
-            Some(response)
+            Some(with_wait(
+                (StatusCode::TOO_MANY_REQUESTS, Json(refused)).into_response(),
+                status.retry_after_seconds,
+            ))
         }
         Admission::Unavailable => Some(
             (
@@ -107,11 +108,10 @@ pub(crate) async fn page_refusal(
 ) -> Option<Response> {
     match admit(limiter, OAuth2Endpoint::Authorize, peer, headers).await {
         Admission::Admitted => None,
-        Admission::Limited(status) => {
-            let mut response = render(&OAuth2Error::too_many_requests(RATE_LIMIT_EXCEEDED));
-            insert_retry_after(&mut response, &status);
-            Some(response)
-        }
+        Admission::Limited(status) => Some(with_wait(
+            render(&OAuth2Error::too_many_requests(RATE_LIMIT_EXCEEDED)),
+            status.retry_after_seconds,
+        )),
         Admission::Unavailable => Some(render(&OAuth2Error::temporarily_unavailable(
             LIMITER_UNAVAILABLE,
         ))),
@@ -150,7 +150,7 @@ pub(crate) async fn sign_in_page_admission(
     };
     warn!(retry_after, "Hosted sign-in refused: too many attempts");
     let mut response = render(&OAuth2Error::too_many_requests(
-        "Too many sign-in attempts. Wait a minute, then try again.",
+        "Too many sign-in attempts. Wait, then try again.",
     ));
     response
         .headers_mut()
@@ -158,15 +158,17 @@ pub(crate) async fn sign_in_page_admission(
     Err(Box::new(response))
 }
 
-/// Set the limiter's wait as `Retry-After`.
+/// `response` with a refusal's `wait`, in seconds, as `Retry-After`.
 ///
 /// The limiter sets `retry_after_seconds` on every limited status, floored at
-/// one second ([`OAuth2RateLimitStatus::with_retry_after`]); the RFC's body
-/// shape has no field for the wait.
-fn insert_retry_after(response: &mut Response, status: &OAuth2RateLimitStatus) {
-    if let Some(secs) = status.retry_after_seconds {
+/// one second ([`OAuth2RateLimitStatus::with_retry_after`]), and an
+/// [`OAuth2Error`] carries its own in `retry_after`; the RFC's body shape has
+/// no field for the wait.
+pub(crate) fn with_wait(mut response: Response, wait: Option<u32>) -> Response {
+    if let Some(secs) = wait {
         response
             .headers_mut()
             .insert(RETRY_AFTER, HeaderValue::from(secs));
     }
+    response
 }

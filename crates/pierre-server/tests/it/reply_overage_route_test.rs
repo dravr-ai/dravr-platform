@@ -228,7 +228,7 @@ async fn a_delivery_without_a_token_minted_for_this_service_reports_nothing() {
     ));
     let intruder = instance.signer.mint(&GoogleClaims::cloud_tasks(
         TARGET,
-        "intruder@dravr-dev.iam.gserviceaccount.com",
+        "intruder@example-project.iam.gserviceaccount.com",
     ));
 
     for (token, what) in [

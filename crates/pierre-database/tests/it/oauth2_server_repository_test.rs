@@ -19,7 +19,7 @@
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::models::{
     DeviceAuthorization, GrantActor, GrantApproval, OAuth2AuthCode, OAuth2Client,
-    OAuth2RefreshToken, OAuth2State, OAuthClientGrant,
+    OAuth2RefreshToken, OAuth2State, OAuthClientGrant, PendingClientLimits, PendingClientStore,
 };
 use pierre_database::RepositoryRegistry;
 use pierre_test_support::db::create_test_db;
@@ -46,10 +46,14 @@ async fn fresh_client(repos: &RepositoryRegistry) -> OAuth2Client {
     };
     let stored = repos
         .oauth2_server
-        .store_client_within_ceiling(&client, u64::MAX)
+        .store_pending_client(&client, &PendingClientLimits::ceiling(u64::MAX))
         .await
         .unwrap();
-    assert!(stored, "no ceiling can refuse a client under u64::MAX");
+    assert_eq!(
+        stored,
+        PendingClientStore::Stored { evicted: 0 },
+        "no ceiling can refuse a client under u64::MAX"
+    );
     client
 }
 
@@ -505,6 +509,8 @@ async fn a_device_authorization_is_approved_once_and_consumed_once() {
         approved_by: None,
         created_at: now,
         expires_at: now + 600,
+        client_address: Some("203.0.113.7".to_owned()),
+        client_agent: Some("pierre-cli on macOS".to_owned()),
     };
     repos
         .oauth2_server
@@ -523,6 +529,14 @@ async fn a_device_authorization_is_approved_once_and_consumed_once() {
     assert_eq!(pending.approved_by, None);
     assert_eq!(pending.created_at, now);
     assert_eq!(pending.expires_at, now + 600);
+    assert_eq!(
+        (
+            pending.client_address.as_deref(),
+            pending.client_agent.as_deref()
+        ),
+        (Some("203.0.113.7"), Some("pierre-cli on macOS")),
+        "who started the login reads back"
+    );
 
     assert!(repos
         .oauth2_server
@@ -587,6 +601,8 @@ fn device_authorization(user_code: &str, created_at: i64, expires_at: i64) -> De
         approved_by: None,
         created_at,
         expires_at,
+        client_address: None,
+        client_agent: None,
     }
 }
 

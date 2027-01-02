@@ -35,6 +35,7 @@ cat > "$TMP/stub.py" <<'PY'
 import os
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from socketserver import TCPServer
 from urllib.parse import parse_qs, urlsplit
 
 state_dir = sys.argv[1]
@@ -86,7 +87,15 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-server = HTTPServer(("127.0.0.1", 0), Handler)
+class Stub(HTTPServer):
+    # HTTPServer looks its own address up by name when it binds, which can
+    # outlast the wait below on a machine whose resolver is slow.
+    def server_bind(self):
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+server = Stub(("127.0.0.1", 0), Handler)
 with open(os.path.join(state_dir, "port"), "w", encoding="utf-8") as handle:
     handle.write(str(server.server_address[1]))
 server.serve_forever()
@@ -125,10 +134,15 @@ cat > "$TMP/gcloud/stub-api.json" <<'JSON'
   {"name": "JWT_SECRET", "valueFrom": {"secretKeyRef": {"name": "stub-secret-ref-name", "key": "latest"}}}
 ]}]}}}}
 JSON
-# frontend_fixture <url>... : the frontend service, served on those URLs
-frontend_fixture() {
-    python3 -I -c 'import json, sys; print(json.dumps({"metadata": {"annotations": {"run.googleapis.com/urls": json.dumps(sys.argv[1:])}}, "status": {"url": (sys.argv[1:] or [""])[0]}}))' "$@" \
+# frontend_annotated <annotations JSON> <url>... : the frontend service with
+# those generated URLs and those annotations beside them
+frontend_annotated() {
+    python3 -I -c 'import json, sys; print(json.dumps({"metadata": {"annotations": {"run.googleapis.com/urls": json.dumps(sys.argv[2:]), **json.loads(sys.argv[1])}}, "status": {"url": (sys.argv[2:] or [""])[0]}}))' "$@" \
         > "$TMP/gcloud/stub-frontend.json"
+}
+# frontend_fixture <url>... : the same, taking traffic from anywhere
+frontend_fixture() {
+    frontend_annotated '{"run.googleapis.com/ingress": "all", "run.googleapis.com/ingress-status": "all"}' "$@"
 }
 
 fail() {
@@ -192,7 +206,7 @@ expect_requests "mobile probe sends the app callback" "^dravr-mobile dravr://aut
 # The 2026-10-07 regression: one origin the app is served from, refused.
 run_smoke accept "http://accepted-one.test http://refused.test"
 expect "a refused origin fails the run and is named" 1 "dravr-web on http://refused.test: 400 Invalid redirect_uri"
-expect "the fix names the terraform variable" 1 "frontend_previous_origins"
+expect "the fix names the terraform variable" 1 "public_domains"
 expect_requests "a 400 is never retried" "refused.test" 1
 
 run_smoke unavailable "http://accepted-one.test"
@@ -222,6 +236,46 @@ frontend_fixture "http://accepted-two.test" "http://served-only.test"
 run_live accept
 expect "a serving origin missing from the accept-list fails by name" 1 "dravr-web on http://served-only.test: serves the app but is not an accepted origin"
 expect_requests "a serving-only origin is never requested" "served-only.test" 0
+
+# A frontend whose generated URLs take no outside traffic: those on the
+# accept-list are named and not requested, and the rest still are.
+BEHIND_LB='{"run.googleapis.com/ingress": "internal-and-cloud-load-balancing", "run.googleapis.com/ingress-status": "internal-and-cloud-load-balancing"}'
+frontend_annotated "$BEHIND_LB" "http://accepted-two.test" "http://served-only.test"
+run_live accept
+expect "behind the load balancer: the other accepted origins pass" 0 "3/3 sign-in checks passed (2 web origin(s) + mobile, 0 serving origin(s)" "not an accepted origin"
+expect "behind the load balancer: a generated origin is named as not requested" 0 "http://accepted-two.test: accepted, serves nobody, not requested"
+expect_requests "behind the load balancer: no generated origin is requested" "accepted-two.test\\|served-only.test" 0
+expect_requests "behind the load balancer: the public origins still are" "^dravr-web http://accepted-\\(one\\|three\\).test" 2
+
+# The settings that are in force decide, not the ones asked for.
+frontend_annotated '{"run.googleapis.com/ingress": "internal-and-cloud-load-balancing", "run.googleapis.com/ingress-status": "all"}' \
+    "http://accepted-two.test" "http://served-only.test"
+run_live accept
+expect "an ingress limit not in force yet leaves the coverage check on" 1 "http://served-only.test: serves the app but is not an accepted origin"
+
+# With the generated URLs disabled Cloud Run lists none; the service's name
+# still tells an accepted one.
+python3 -I - "$TMP/gcloud/stub-api.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+service = json.load(open(path, encoding="utf-8"))
+service["spec"]["template"]["spec"]["containers"][0]["env"][2]["value"] += ",https://stub-frontend-abc123.a.run.app"
+json.dump(service, open(path, "w", encoding="utf-8"))
+PY
+frontend_annotated '{"run.googleapis.com/default-url-disabled": "true"}'
+run_live accept
+expect "disabled generated URLs: an accepted one is not requested" 0 "https://stub-frontend-abc123.a.run.app: accepted, serves nobody, not requested"
+expect_requests "disabled generated URLs: none is requested" "run.app" 0
+expect_requests "disabled generated URLs: every public origin is" "^dravr-web http://accepted-" 3
+
+# Nothing but generated origins on the accept-list leaves nothing proved.
+cp "$TMP/gcloud/stub-api.json" "$TMP/gcloud/stub-api.saved"
+echo '{"spec": {"template": {"spec": {"containers": [{"env": [{"name": "FRONTEND_URL", "value": "http://accepted-two.test"}]}]}}}}' \
+    > "$TMP/gcloud/stub-api.json"
+frontend_annotated "$BEHIND_LB" "http://accepted-two.test"
+run_live accept
+expect "an accept-list of generated origins alone fails rather than passing vacuously" 1 "No origin to probe" "passed"
+mv "$TMP/gcloud/stub-api.saved" "$TMP/gcloud/stub-api.json"
 
 # gcloud failing must fail the run with its own message, even when what it
 # printed parses.

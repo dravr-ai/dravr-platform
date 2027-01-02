@@ -9,7 +9,7 @@
 // - Arc clone for database manager creation
 
 use super::authorization_details::{is_agent_write_scope, ResolvedAgentWrite, ResolvedDetails};
-use super::cimd::{self, MetadataFetcher, MetadataResolver};
+use super::cimd::{self, DocumentSource, UNKNOWN_ADDRESS};
 use super::client_registration::{
     is_public_client, redirect_uri_matches, redirects_to_any_local_process,
     ClientRegistrationManager,
@@ -43,6 +43,7 @@ use pierre_database::backends::{OAuth2ServerRepository, TenantRepository, UserRe
 use ring::rand::{SecureRandom, SystemRandom};
 use secrecy::{ExposeSecret, SecretString};
 use std::fmt;
+use std::net::IpAddr;
 use std::sync::Arc;
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
@@ -71,6 +72,8 @@ pub use grant_checks::{TokenGrant, TERMS_NOT_ACCEPTED_DESCRIPTION};
 /// The stores the server reads, one required constructor argument
 mod repositories;
 pub use repositories::OAuth2Repositories;
+/// The clients that name their own metadata document
+mod metadata_clients;
 mod rotate_refresh;
 pub use first_party_code::RedeemedFirstPartyCode;
 mod validate_refresh;
@@ -145,8 +148,12 @@ pub struct OAuth2AuthorizationServer {
     /// Where Dravr's own apps may receive a code; empty until
     /// [`Self::with_first_party_redirects`] names it, which refuses them
     first_party: FirstPartyRedirects,
-    /// Reads the client metadata document a URL `client_id` names
-    metadata_fetcher: Arc<dyn MetadataFetcher>,
+    /// Reads the client metadata document a URL `client_id` names, and
+    /// remembers it; shared by every server of this process
+    documents: Arc<DocumentSource>,
+    /// The client the request being answered came from, which the documents
+    /// fetched for it are counted for
+    client_address: IpAddr,
     /// Pending registrations that may exist at once, new metadata-document
     /// clients included
     max_pending_registrations: u64,
@@ -220,7 +227,8 @@ impl OAuth2AuthorizationServer {
             agent_write_resources: Vec::new(),
             satellites: Vec::new(),
             first_party: FirstPartyRedirects::default(),
-            metadata_fetcher: cimd::production_fetcher(),
+            documents: DocumentSource::production(),
+            client_address: UNKNOWN_ADDRESS,
             max_pending_registrations: ClientRetentionConfig::default().max_pending_registrations,
             token_limiter: None,
             step_up_offered: false,
@@ -299,14 +307,6 @@ impl OAuth2AuthorizationServer {
     #[must_use]
     pub const fn step_up_offered(&self) -> bool {
         self.step_up_offered
-    }
-
-    /// Read client metadata documents through `fetcher` instead of the SSRF
-    /// guarded client; for a test that serves them itself.
-    #[must_use]
-    pub fn with_metadata_fetcher(mut self, fetcher: Arc<dyn MetadataFetcher>) -> Self {
-        self.metadata_fetcher = fetcher;
-        self
     }
 
     /// Serve Dravr's own web and mobile apps, sending their codes only where
@@ -390,35 +390,6 @@ impl OAuth2AuthorizationServer {
         }
         checked.client_host_profile = host_profile;
         Ok(checked)
-    }
-
-    fn metadata_resolver(&self) -> MetadataResolver {
-        MetadataResolver::new(
-            self.metadata_fetcher.clone(),
-            self.oauth2_server.clone(),
-            self.max_pending_registrations,
-        )
-    }
-
-    /// Store the metadata-document client a checked request found no row for.
-    /// The caller has a signed-in athlete; nothing before that writes a row.
-    ///
-    /// # Errors
-    /// Returns the error to send the client when the row cannot be stored.
-    pub async fn enroll_checked_client(
-        &self,
-        checked: &CheckedAuthorization,
-    ) -> Result<(), OAuth2Error> {
-        let Some(client) = &checked.unstored_client else {
-            return Ok(());
-        };
-        self.metadata_resolver()
-            .enroll(client, checked.client_host_profile.as_deref())
-            .await
-            .map_err(|error| {
-                warn!(error = %error, "metadata document client could not be stored");
-                error.into_oauth2_error()
-            })
     }
 
     /// The checks that follow a verified client and `redirect_uri`: the

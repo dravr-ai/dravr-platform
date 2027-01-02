@@ -318,7 +318,7 @@ while IFS= read -r prefix; do
 done < <(awk '!/^#/ && /# proxied/ && $1 != "mcp" {print $1}' "$REPO_ROOT/scripts/ci/backend-route-prefixes.txt")
 
 # Who the client is. Through the load balancer X-Forwarded-For ends in
-# "client, load balancer"; directly on run.app it ends in "client". Everything
+# "client, load balancer"; straight to Cloud Run it ends in "client". Everything
 # to the left is what the client sent. Each check uses addresses of its own
 # (RFC 5737 and RFC 3849 documentation ranges), so no limit spent in one
 # reaches another.
@@ -349,18 +349,18 @@ else
     while IFS= read -r blocked; do
         address="${blocked%%/*}"
         expect_status "$blocked through the load balancer" "$(as_client "$address, $LB4" GET /)" 403
-        expect_status "$blocked on run.app" "$(as_client "$address" GET /api/x)" 403
+        expect_status "$blocked straight to Cloud Run" "$(as_client "$address" GET /api/x)" 403
     done <<<"$BLOCKED_CLIENTS"
     blocked="$(head -1 <<<"$BLOCKED_CLIENTS")"
     blocked="${blocked%%/*}"
     expect_status "a blocked client over IPv6's load balancer address" "$(as_client "$blocked, $LB6" GET /)" 403
     expect_status "a blocked client forging an address to its left" "$(as_client "192.0.2.1, $blocked, $LB4" GET /)" 403
     expect_status "a blocked client forging a load balancer hop" "$(as_client "192.0.2.1, $LB4, $blocked, $LB4" GET /)" 403
-    expect_status "the same on run.app" "$(as_client "192.0.2.1, $LB4, $blocked" GET /)" 403
+    expect_status "the same straight to Cloud Run" "$(as_client "192.0.2.1, $LB4, $blocked" GET /)" 403
     expect_status "a blocked client sending a second header" \
         "$(as_client "192.0.2.1" GET / -H "X-Forwarded-For: $blocked, $LB4")" 403
     expect_status "a visitor naming a blocked address through the load balancer" "$(as_client "$blocked, 192.0.2.2, $LB4" GET /)" 200
-    expect_status "a visitor naming one, and the load balancer, on run.app" "$(as_client "$blocked, $LB4, 192.0.2.2" GET /)" 200
+    expect_status "a visitor naming one, and the load balancer, straight to Cloud Run" "$(as_client "$blocked, $LB4, 192.0.2.2" GET /)" 200
     expect_status "a blocked address in X-Real-IP" "$(as_client "192.0.2.2, $LB4" GET / -H "X-Real-IP: $blocked")" 200
 fi
 expect_status "an ordinary visitor" "$(as_client "192.0.2.3, $LB4" GET /)" 200
@@ -379,14 +379,24 @@ uptime_s="$(docker exec "$PROXY" cut -d. -f1 /proc/uptime)"
 if [ "$uptime_s" -lt 31 ]; then sleep $((31 - uptime_s)); fi
 
 echo "-- request limits --"
-expect_status "a device login: one code, one page, seven forms" "$(spend "198.51.100.10, $LB4" POST /admin/device/approve-web 9)" 9x200
-expect_status "the tenth at once is refused" "$(as_client "198.51.100.10, $LB4" POST /admin/device/approve-web)" 429
+device_login="$(for _ in 1 2; do
+    for step in "POST authorization" "GET" "GET" "GET" "POST review" "POST approval/options" "POST approve-web"; do
+        page="${step#* }"
+        [ "$page" = "$step" ] && page=""
+        as_client "198.51.100.10, $LB4" "${step%% *}" "/admin/device${page:+/$page}"
+        echo
+    done
+done | sort | uniq -c | awk '{printf "%sx%s", $1, $2}')"
+expect_status "two device logins in a row, seven requests each" "$device_login" 14x200
+expect_status "and one request more" "$(as_client "198.51.100.10, $LB4" POST /admin/device/review)" 200
+expect_status "the next at once is refused" "$(as_client "198.51.100.10, $LB4" POST /admin/device/approve-web)" 429
 expect_status "with another forged address in front" "$(as_client "192.0.2.77, 198.51.100.10, $LB4" POST /admin/device/authorization)" 429
-expect_status "and on run.app, the same client" "$(as_client "198.51.100.10" GET /admin/device)" 429
+expect_status "and straight to Cloud Run, the same client" "$(as_client "198.51.100.10" GET /admin/device)" 429
 expect_status "another client is not" "$(as_client "198.51.100.11, $LB4" POST /admin/device/approve-web)" 200
 expect_status "nor one it names as its own forged hop" "$(as_client "198.51.100.10, 198.51.100.12, $LB4" POST /admin/device/approve-web)" 200
 expect_status "the token poll has its own allowance" "$(spend "198.51.100.10, $LB4" POST /admin/device/token 11)" 11x200
 expect_status "the refused client still reads other pages" "$(as_client "198.51.100.10, $LB4" GET /api/x)" 200
+expect_status "any page under it is in the same limit" "$(as_client "198.51.100.10, $LB4" POST /admin/device/approval/options)" 429
 expect_status "a path in another spelling is the same path" "$(as_client "198.51.100.10, $LB4" POST /admin//device/%61pprove-web)" 429
 for path in /oauth2/register /api/auth/register /api/auth/firebase /api/auth/forgot-password; do
     expect_status "$path takes 11 at once from one client" "$(spend "198.51.100.20, $LB4" POST "$path" 12)" "11x200 1x429"
@@ -400,6 +410,9 @@ expect_status "the web app's sign-in page and token endpoint are not in it" \
 # One host holds a whole IPv6 /64.
 expect_status "an IPv6 client's first eleven" "$(spend "2001:db8:1:2::1, $LB6" POST /oauth2/register 11)" 11x200
 expect_status "another address of its /64 shares them" "$(as_client "2001:db8:1:2:aaaa::9, $LB6" POST /oauth2/register)" 429
+expect_status "and straight to Cloud Run too" "$(as_client "2001:db8:1:2:bbbb::9" POST /oauth2/register)" 429
+expect_status "the load balancer's IPv6 address sent by a client is not its own" \
+    "$(as_client "2001:db8:1:2::1, $LB6, 198.51.100.23" POST /oauth2/register)" 200
 expect_status "the next /64 does not" "$(as_client "2001:db8:1:3::1, $LB6" POST /oauth2/register)" 200
 expect_status "a compressed /64" "$(spend "2001:db8::1, $LB6" POST /oauth2/register 12)" "11x200 1x429"
 expect_status "the same /64 with its zeros written out" "$(as_client "2001:db8:0:0:1::, $LB6" POST /oauth2/register)" 429

@@ -7,9 +7,11 @@
 //! `POST /oauth2/register` is anonymous, and every row it wrote used to be
 //! kept for good (carnet#483). These pin the two halves of the fix to exact
 //! row counts: the sweep deletes a registration past its expiry grace with
-//! everything issued through it, and one no user authorized within a day,
-//! while it keeps every other row; and registration refuses the client past
-//! the pending ceiling with a 429 and an RFC 7591 §3.2.2 body.
+//! everything issued through it, and one no user authorized within hours,
+//! while it keeps every other row; and registration past the pending ceiling
+//! takes the place of an older client, or is refused with a 429 and an
+//! RFC 7591 §3.2.2 body, as it is past one address's day of unused clients
+//! (carnet#2226).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
@@ -17,7 +19,7 @@
 use crate::common;
 use secrecy::SecretString;
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
@@ -25,6 +27,7 @@ use axum::body::{to_bytes, Body};
 use axum::extract::ConnectInfo;
 use axum::http::{header, Request as HttpRequest, StatusCode};
 use dravr_tronc::dates::{Elapsed, Timestamp};
+use futures_util::future::join_all;
 use pierre_auth::config::{ClientRetentionConfig, OAuth2ServerConfig, RateLimitConfig};
 use pierre_auth::dpop::DpopProofs;
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
@@ -36,14 +39,14 @@ use pierre_auth::security::csrf::CsrfTokenManager;
 use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
 use pierre_core::models::{
     GrantApproval, OAuth2AuthCode, OAuth2Client, OAuth2ClientSweep, OAuth2RefreshToken,
-    OAuth2State, OAuthClientGrant,
+    OAuth2State, OAuthClientGrant, PendingClientLimits, PendingClientStore,
 };
 use pierre_database::backends::factory::{Database, DatabaseBackend};
 use pierre_database::database::generate_encryption_key;
 use pierre_mcp_server::start_oauth2_client_sweeper;
 use pierre_routes_identity::oauth2::OAuth2Context;
 use pierre_routes_identity::OAuth2Routes;
-use pierre_test_support::db::create_test_db_with_key;
+use pierre_test_support::db::{create_concurrent_test_db, create_test_db_with_key};
 use tokio::time::sleep;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -363,20 +366,20 @@ async fn an_expired_registration_past_its_grace_goes_with_everything_issued_thro
 }
 
 #[tokio::test]
-async fn a_registration_no_user_authorized_is_reclaimed_after_a_day() {
+async fn a_registration_no_user_authorized_is_reclaimed_after_six_hours() {
     let database = database().await;
     let retention = ClientRetentionConfig::default();
     let now = Timestamp::now();
     let expiry = Some(now + Elapsed::days(300));
 
     let abandoned = register_ok(&database, "Registered, never authorized").await;
-    let recent = register_ok(&database, "Registered an hour ago").await;
+    let recent = register_ok(&database, "Registered five hours ago").await;
     let connected = register_ok(&database, "Authorized two days ago").await;
     // A user consented but the code exchange never happened: still pending.
     grant(&database, &abandoned).await;
     authorize(&database, &connected).await;
-    backdate(&database, &abandoned, now - Elapsed::hours(25), expiry).await;
-    backdate(&database, &recent, now - Elapsed::hours(23), expiry).await;
+    backdate(&database, &abandoned, now - Elapsed::hours(7), expiry).await;
+    backdate(&database, &recent, now - Elapsed::hours(5), expiry).await;
     backdate(&database, &connected, now - Elapsed::hours(48), expiry).await;
 
     assert_eq!(
@@ -391,7 +394,7 @@ async fn a_registration_no_user_authorized_is_reclaimed_after_a_day() {
     );
     assert!(!exists(&database, &abandoned).await);
     assert_eq!(count_for(&database, COUNT_GRANTS_SQL, &abandoned).await, 0);
-    assert!(exists(&database, &recent).await, "inside its day");
+    assert!(exists(&database, &recent).await, "inside its six hours");
     assert!(exists(&database, &connected).await, "a user authorized it");
     assert_eq!(count_all(&database, COUNT_PENDING_SQL).await, 1);
 
@@ -423,10 +426,14 @@ async fn a_client_without_an_expiry_is_neither_swept_nor_held_by_the_ceiling() {
     let stored = database
         .repositories()
         .oauth2_server
-        .store_client_within_ceiling(&provisioned, 1)
+        .store_pending_client(&provisioned, &PendingClientLimits::ceiling(1))
         .await
         .unwrap();
-    assert!(stored);
+    assert_eq!(
+        stored,
+        PendingClientStore::Stored { evicted: 0 },
+        "a provisioned client fits under a ceiling of one"
+    );
 
     assert_eq!(
         sweep(&database, &ClientRetentionConfig::default()).await,
@@ -522,8 +529,12 @@ async fn a_ceiling_of_zero_refuses_every_registration() {
     assert_eq!(count_all(&database, COUNT_CLIENTS_SQL).await, 0);
 }
 
-/// `POST /oauth2/register` through the real router, with the ceiling at one.
-async fn post_register(router: &axum::Router, name: &str) -> (StatusCode, serde_json::Value) {
+/// `POST /oauth2/register` through the real router: the status, the
+/// `Retry-After` and the body.
+async fn post_register(
+    router: &axum::Router,
+    name: &str,
+) -> (StatusCode, Option<u32>, serde_json::Value) {
     let body = serde_json::json!({
         "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
         "client_name": name,
@@ -539,19 +550,24 @@ async fn post_register(router: &axum::Router, name: &str) -> (StatusCode, serde_
         .insert(ConnectInfo(SocketAddr::from(([203, 0, 113, 7], 50_000))));
     let response = router.clone().oneshot(request).await.unwrap();
     let status = response.status();
+    let wait = response
+        .headers()
+        .get(header::RETRY_AFTER)
+        .map(|wait| wait.to_str().unwrap().parse().unwrap());
     let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap())
+    (status, wait, serde_json::from_slice(&bytes).unwrap())
 }
 
-#[tokio::test]
-async fn the_register_endpoint_answers_past_the_ceiling_with_429_and_an_rfc7591_body() {
-    let database = database().await;
+/// The `OAuth2` routes over `database`, retaining clients as `retention` says.
+async fn routes(database: &Arc<Database>, retention: ClientRetentionConfig) -> axum::Router {
     let repos = database.repositories();
-    let mut config = OAuth2ServerConfig::default();
-    config.client_retention.max_pending_registrations = 1;
+    let config = OAuth2ServerConfig {
+        client_retention: retention,
+        ..OAuth2ServerConfig::default()
+    };
     let resources = common::create_test_server_resources().await.unwrap();
-    let router = OAuth2Routes::routes(OAuth2Context {
-        database: Arc::clone(&database),
+    OAuth2Routes::routes(OAuth2Context {
+        database: Arc::clone(database),
         oauth2_server: Arc::clone(&repos.oauth2_server),
         standing_policies: Arc::clone(&repos.oauth_standing_policies),
         host_profile_claims: Arc::clone(&repos.host_profile_claims),
@@ -579,16 +595,27 @@ async fn the_register_endpoint_answers_past_the_ceiling_with_429_and_an_rfc7591_
         dpop_proofs: Arc::new(DpopProofs::new(Arc::new(
             common::create_test_cache().await.unwrap(),
         ))),
-    });
+    })
+}
 
-    let (status, admitted) = post_register(&router, "First").await;
+#[tokio::test]
+async fn the_register_endpoint_answers_past_the_ceiling_with_429_and_an_rfc7591_body() {
+    let database = database().await;
+    let retention = ClientRetentionConfig {
+        max_pending_registrations: 1,
+        ..ClientRetentionConfig::default()
+    };
+    let router = routes(&database, retention).await;
+
+    let (status, _, admitted) = post_register(&router, "First").await;
     assert_eq!(status, StatusCode::CREATED, "{admitted}");
     assert!(admitted["client_id"]
         .as_str()
         .is_some_and(|id| id.starts_with("mcp_client_")));
 
-    let (status, refused) = post_register(&router, "Second").await;
+    let (status, wait, refused) = post_register(&router, "Second").await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(wait, Some(60), "the refusal says when to retry");
     assert_eq!(
         refused,
         serde_json::json!({
@@ -597,6 +624,233 @@ async fn the_register_endpoint_answers_past_the_ceiling_with_429_and_an_rfc7591_
         })
     );
     assert_eq!(count_all(&database, COUNT_CLIENTS_SQL).await, 1);
+}
+
+#[tokio::test]
+async fn the_register_endpoint_stops_an_address_at_its_daily_allowance() {
+    let database = database().await;
+    let retention = ClientRetentionConfig {
+        max_unused_per_address_per_day: 1,
+        ..ClientRetentionConfig::default()
+    };
+    let router = routes(&database, retention).await;
+
+    let (status, _, admitted) = post_register(&router, "First").await;
+    assert_eq!(status, StatusCode::CREATED, "{admitted}");
+    let (status, wait, refused) = post_register(&router, "Second").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{refused}");
+    assert_eq!(refused["error"], "too_many_requests", "{refused}");
+    assert!(
+        wait.is_some_and(|wait| (1..=24 * 60 * 60).contains(&wait)),
+        "the wait ends with the UTC day: {wait:?}"
+    );
+    assert_eq!(
+        count_all(&database, COUNT_CLIENTS_SQL).await,
+        1,
+        "nothing is stored for a refusal"
+    );
+}
+
+/// A registration made at `created_at` that no user has authorized.
+fn pending_client(client_id: &str, created_at: Timestamp) -> OAuth2Client {
+    OAuth2Client {
+        id: Uuid::new_v4().to_string(),
+        client_id: client_id.to_owned(),
+        client_secret_hash: String::new(),
+        redirect_uris: vec!["https://claude.ai/api/mcp/auth_callback".to_owned()],
+        grant_types: vec!["authorization_code".to_owned()],
+        response_types: vec!["code".to_owned()],
+        client_name: None,
+        client_uri: None,
+        scope: None,
+        created_at,
+        expires_at: Some(created_at + Elapsed::days(300)),
+    }
+}
+
+/// Register a client for the caller at `address`, who may leave `daily_limit`
+/// unused a day, under a ceiling of `ceiling`.
+async fn register_from(
+    database: &Database,
+    address: &str,
+    daily_limit: u64,
+    ceiling: u64,
+) -> Result<String, OAuth2Error> {
+    manager(database)
+        .registering_from(address.parse::<IpAddr>().unwrap(), daily_limit)
+        .register_client(registration("From an address"), ceiling)
+        .await
+        .map(|registered| registered.client_id)
+}
+
+#[tokio::test]
+async fn an_address_gets_a_place_back_only_when_a_user_authorizes_its_client() {
+    let database = database().await;
+    let from = |address| register_from(&database, address, 2, MAX_PENDING_REGISTRATIONS);
+
+    let first = from("2001:db8::1").await.unwrap();
+    let second = from("2001:db8::2").await.unwrap();
+    let refused = from("2001:db8::3").await.unwrap_err();
+    assert_eq!(
+        refused.http_status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "one /64 shares an allowance"
+    );
+    assert!(refused.retry_after.is_some(), "the refusal names its wait");
+    assert!(
+        from("2001:db8:0:1::1").await.is_ok(),
+        "another network has its own allowance"
+    );
+
+    // The day's count outlives a client deleted unused.
+    let now = Timestamp::now();
+    let expiry = Some(now + Elapsed::days(300));
+    backdate(&database, &first, now - Elapsed::hours(7), expiry).await;
+    let swept = sweep(&database, &ClientRetentionConfig::default()).await;
+    assert_eq!(swept.abandoned, 1, "premise: the unused client is deleted");
+    assert!(
+        from("2001:db8::1").await.is_err(),
+        "a deleted client gave its place back"
+    );
+
+    // An authorized client gives its place back, once.
+    authorize(&database, &second).await;
+    authorize(&database, &second).await;
+    assert!(
+        from("2001:db8::1").await.is_ok(),
+        "a used client still counts as unused"
+    );
+    assert!(
+        from("2001:db8::1").await.is_err(),
+        "a client gave its place back twice"
+    );
+}
+
+#[tokio::test]
+async fn an_address_is_stored_as_a_digest_only() {
+    let database = database().await;
+    register_from(&database, "203.0.113.7", 5, MAX_PENDING_REGISTRATIONS)
+        .await
+        .unwrap();
+    assert_eq!(
+        count_all(
+            &database,
+            "SELECT COUNT(*) FROM oauth2_registration_days WHERE unused = 1",
+        )
+        .await,
+        1,
+        "premise: the registration is counted"
+    );
+    assert_eq!(
+        count_all(
+            &database,
+            "SELECT COUNT(*) FROM oauth2_clients WHERE registered_from IS NOT NULL",
+        )
+        .await,
+        1,
+        "premise: the client names the count it holds"
+    );
+    assert_eq!(
+        count_all(
+            &database,
+            "SELECT COUNT(*) FROM oauth2_registration_days WHERE origin LIKE '%203.0.113%'",
+        )
+        .await,
+        0,
+        "the count names the address"
+    );
+    assert_eq!(
+        count_all(
+            &database,
+            "SELECT COUNT(*) FROM oauth2_clients WHERE registered_from LIKE '%203.0.113%'",
+        )
+        .await,
+        0,
+        "the client names the address"
+    );
+}
+
+#[tokio::test]
+async fn at_the_ceiling_the_address_holding_the_most_gives_way_oldest_first() {
+    let database = database().await;
+    let now = Timestamp::now();
+    let expiry = Some(now + Elapsed::days(300));
+    let from = |address| register_from(&database, address, 100, 4);
+
+    let light = from("198.51.100.1").await.unwrap();
+    let in_flight = from("198.51.100.2").await.unwrap();
+    let oldest = from("198.51.100.2").await.unwrap();
+    let newer = from("198.51.100.2").await.unwrap();
+    let minutes_ago = |minutes| now - Elapsed::minutes(minutes);
+    backdate(&database, &light, minutes_ago(60), expiry).await;
+    backdate(&database, &in_flight, minutes_ago(50), expiry).await;
+    backdate(&database, &oldest, minutes_ago(40), expiry).await;
+    backdate(&database, &newer, minutes_ago(30), expiry).await;
+    // Its athlete approved it: the code waits to be redeemed.
+    issue_dependents(&database, &in_flight).await;
+
+    let admitted = from("198.51.100.3").await.unwrap();
+    assert!(
+        exists(&database, &admitted).await,
+        "the new client is stored"
+    );
+    assert!(!exists(&database, &oldest).await, "the oldest gave way");
+    for (client_id, why) in [
+        (&light, "an address holding one client paid for another"),
+        (&in_flight, "a client with a live code was deleted"),
+        (&newer, "more clients were deleted than one needed"),
+    ] {
+        assert!(exists(&database, client_id).await, "{why}");
+    }
+    assert_eq!(
+        count_all(&database, COUNT_PENDING_SQL).await,
+        4,
+        "the ceiling holds"
+    );
+}
+
+#[tokio::test]
+async fn registrations_arriving_together_at_the_ceiling_each_make_their_own_room() {
+    const TOGETHER: usize = 8;
+    let database = create_concurrent_test_db().await.unwrap();
+    let now = Timestamp::now();
+    let expiry = Some(now + Elapsed::days(300));
+    let ceiling = u64::try_from(TOGETHER).unwrap();
+    for n in 0..TOGETHER {
+        let name = format!("Old {n}");
+        let old = register(&database, &name, ceiling).await.unwrap().client_id;
+        backdate(&database, &old, now - Elapsed::minutes(60), expiry).await;
+    }
+
+    let oauth2 = &database.repositories().oauth2_server;
+    let limits = PendingClientLimits::ceiling(ceiling);
+    let arriving: Vec<_> = (0..TOGETHER)
+        .map(|n| pending_client(&format!("mcp_client_together_{n}"), now))
+        .collect();
+    let stored = join_all(
+        arriving
+            .iter()
+            .map(|client| oauth2.store_pending_client(client, &limits)),
+    )
+    .await;
+    for outcome in stored {
+        let outcome = outcome.unwrap();
+        assert!(
+            matches!(outcome, PendingClientStore::Stored { .. }),
+            "a registration was refused while old clients could make room: {outcome:?}"
+        );
+    }
+    for client in &arriving {
+        assert!(
+            exists(&database, &client.client_id).await,
+            "a registration just made was deleted for another"
+        );
+    }
+    assert_eq!(
+        count_all(&database, COUNT_PENDING_SQL).await,
+        i64::try_from(TOGETHER).unwrap(),
+        "the ceiling holds"
+    );
 }
 
 #[tokio::test]

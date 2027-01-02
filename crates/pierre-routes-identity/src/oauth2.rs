@@ -11,7 +11,7 @@
 
 use axum::{
     extract::{ConnectInfo, Form, Query, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
     Json, Router,
@@ -44,16 +44,21 @@ use pierre_database::database::repositories::{TenantRepository, UserRepository};
 use pierre_database::repositories::{
     HostProfileClaimRepository, OAuthStandingPolicyRepository, PendingStepUpRepository,
 };
+use pierre_middleware::PeerAddress;
 use pierre_services::auth::AuthService;
 use secrecy::{ExposeSecret, SecretString};
 use std::fmt;
 use std::future::ready;
-use std::{collections::HashMap, net::SocketAddr, sync::Arc};
+use std::{
+    collections::HashMap,
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+};
 use tokio::task::spawn_blocking;
 use tracing::{debug, error, info, warn};
 
 use crate::authorize_redirect::{code_redirect, error_redirect, rejection_response};
-use crate::oauth2_rate_limited::{page_refusal, refusal};
+use crate::oauth2_rate_limited::{page_refusal, refusal, with_wait};
 
 use self::authorize_params::requests_fresh_login;
 use self::pages::ConsentReader;
@@ -331,17 +336,26 @@ impl OAuth2Routes {
             return refused;
         }
 
-        // Registrations no user has authorized yet are capped; past the cap the
-        // refusal is a 429 like the rate limiter's, in the same body shape.
-        let ceiling = context.config.client_retention.max_pending_registrations;
-        let client_manager = ClientRegistrationManager::new(context.oauth2_server.clone());
+        // Registrations no user has authorized yet are capped, in all and per
+        // address a day; the refusal is a 429 like the rate limiter's, in the
+        // same body shape.
+        let retention = &context.config.client_retention;
+        let ceiling = retention.max_pending_registrations;
+        let client_manager = ClientRegistrationManager::new(context.oauth2_server.clone())
+            .registering_from(
+                limiter.client_address(addr.ip(), &headers),
+                retention.max_unused_per_address_per_day,
+            );
 
         match client_manager
             .register_client_with_auth_method(payload.request, payload.auth_method, ceiling)
             .await
         {
             Ok(response) => (StatusCode::CREATED, Json(response)).into_response(),
-            Err(error) => (error.http_status(), Json(error)).into_response(),
+            Err(error) => {
+                let wait = error.retry_after;
+                with_wait((error.http_status(), Json(error)).into_response(), wait)
+            }
         }
     }
 
@@ -380,6 +394,7 @@ impl OAuth2Routes {
         // Check the request before the user is asked to log in or consent, so
         // a refusal reaches the client the way RFC 6749 Section 4.1.2.1 sends it.
         let checked = match Self::authorization_server(&context)
+            .for_client(Some(limiter.client_address(addr.ip(), &headers)))
             .check_authorize_request(&request)
             .await
         {
@@ -746,6 +761,17 @@ impl OAuth2Routes {
         .with_agent_write_offered(picker::agent_write_offered(&context.strings))
     }
 
+    /// The client a request came from, when the router was served with its
+    /// peer.
+    fn client_of(
+        context: &OAuth2Context,
+        peer: PeerAddress,
+        headers: &HeaderMap,
+    ) -> Option<IpAddr> {
+        peer.0
+            .map(|peer| context.rate_limiter.client_address(peer, headers))
+    }
+
     /// Mint an authorization code and redirect back to the client.
     ///
     /// Reached only with a request [`OAuth2AuthorizationServer::check_authorize_request`]
@@ -887,13 +913,10 @@ impl OAuth2Routes {
             )
                 .into_response();
         }
-        let mut response = (error.http_status(), body).into_response();
-        if let Some(wait) = error.retry_after {
-            response
-                .headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from(wait));
-        }
-        response
+        with_wait(
+            (error.http_status(), body).into_response(),
+            error.retry_after,
+        )
     }
 
     /// Handle validate and refresh request (POST /oauth2/validate-and-refresh)
@@ -953,13 +976,7 @@ impl OAuth2Routes {
             StatusCode::SERVICE_UNAVAILABLE
         };
         let wait = verdict.retry_after;
-        let mut response = (status, Json(verdict)).into_response();
-        if let Some(wait) = wait {
-            response
-                .headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from(wait));
-        }
-        response
+        with_wait((status, Json(verdict)).into_response(), wait)
     }
 
     /// Handle OAuth login page (GET /oauth2/login)

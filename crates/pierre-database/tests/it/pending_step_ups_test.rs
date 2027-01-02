@@ -9,8 +9,8 @@
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::models::{
-    GrantActor, GrantApproval, OAuth2Client, OAuthClientGrant, PendingStepUpKind,
-    PENDING_STEP_UP_TTL_SECS,
+    GrantActor, GrantApproval, OAuth2Client, OAuthClientGrant, PendingClientLimits,
+    PendingClientStore, PendingStepUpKind, PENDING_STEP_UP_TTL_SECS,
 };
 use pierre_database::backends::factory::{Database, DatabaseBackend};
 use pierre_database::repositories::NewPendingStepUp;
@@ -73,9 +73,10 @@ impl Fixture {
         assert!(
             repos
                 .oauth2_server
-                .store_client_within_ceiling(&client, u64::MAX)
+                .store_pending_client(&client, &PendingClientLimits::ceiling(u64::MAX))
                 .await
-                .unwrap(),
+                .unwrap()
+                == PendingClientStore::Stored { evicted: 0 },
             "premise: an unbounded ceiling stores the client"
         );
         Self {

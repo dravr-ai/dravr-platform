@@ -82,7 +82,7 @@ pub use models::TokenResponse;
 
 // OAuth 2.0 rate limiting
 pub use known_device::{known_device_cookie_name, known_device_set_cookie, KnownDeviceKey};
-pub use rate_limiting::{OAuth2RateLimiter, SignInAttempt};
+pub use rate_limiting::{DeviceLoginEndpoint, OAuth2RateLimiter, SignInAttempt};
 
 // OAuth 2.0 typestate pattern for compile-time flow safety
 /// Authenticated OAuth flow state (has tokens)

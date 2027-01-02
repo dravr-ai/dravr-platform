@@ -17,6 +17,7 @@ use pierre_auth::oauth2_server::endpoints::{AdminAccess, OAuth2AuthorizationServ
 use pierre_auth::oauth2_server::models::{AuthorizeRequest, OAuth2Error};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{GrantApproval, OAuthClientGrant, OAuthStandingPolicy, User, UserStatus};
+use pierre_middleware::PeerAddress;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
@@ -104,6 +105,7 @@ impl OAuth2Routes {
     /// returns `access_denied` to the client's registered redirect URI.
     pub(super) async fn handle_consent_submit(
         State(context): State<OAuth2Context>,
+        peer: PeerAddress,
         headers: HeaderMap,
         Form(form): Form<HashMap<String, String>>,
     ) -> Response {
@@ -122,7 +124,8 @@ impl OAuth2Routes {
         // The form echoes the request the consent screen was rendered for, so
         // it is checked again: only a verified client and redirect_uri may be
         // redirected to, whether the user approves or denies.
-        let server = Self::authorization_server(&context);
+        let server = Self::authorization_server(&context)
+            .for_client(Self::client_of(&context, peer, &headers));
         let checked = match server.check_authorize_request(&request).await {
             Ok(checked) => checked,
             Err(rejection) => {

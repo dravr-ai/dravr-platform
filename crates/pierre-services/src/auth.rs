@@ -19,7 +19,7 @@ use pierre_auth::dto::auth::{
 };
 use pierre_auth::firebase::FirebaseAuth;
 use pierre_auth::oauth2_server::grant_standing::GrantStandings;
-use pierre_auth::password::verify_password;
+use pierre_auth::password::verify_password_at_constant_cost;
 use pierre_auth::refresh_rotation::{
     consume_or_revoke_family, generate_refresh_token, refresh_token_lifetime,
 };
@@ -431,25 +431,23 @@ impl AuthService {
         debug!("User login attempt");
 
         // Get user from database
-        let user = self
+        let found = self
             .data
             .repos()
             .users
-            .get_by_email_required(&request.email)
+            .get_by_email(&request.email)
             .await
-            .map_err(|e| {
-                // An unknown email is the caller's; anything else is the lookup
-                // failing, which is an outage and not a wrong password.
-                if e.is_server_fault() {
-                    error!(error = %e, "Login could not complete: user lookup failed");
-                    return e;
-                }
-                debug!(email = %request.email, error = %e, "Login refused: user lookup");
-                AppError::auth_invalid("Invalid email or password")
-            })?;
+            // The lookup failing is an outage, not a wrong password.
+            .inspect_err(|e| error!(error = %e, "Login could not complete: user lookup failed"))?;
 
-        let is_valid =
-            verify_password(request.password.clone(), user.password_hash.clone()).await?;
+        // An unknown email is checked too, at the cost of a wrong password:
+        // how long a refusal takes does not say whether the account exists.
+        let stored = found.as_ref().map(|user| user.password_hash.clone());
+        let is_valid = verify_password_at_constant_cost(request.password.clone(), stored).await?;
+        let Some(user) = found else {
+            debug!(email = %request.email, "Login refused: no such account");
+            return Err(AppError::auth_invalid("Invalid email or password"));
+        };
 
         if !is_valid {
             warn!(user_id = %user.id, "Failed login: invalid password");

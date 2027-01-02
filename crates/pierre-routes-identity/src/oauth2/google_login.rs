@@ -24,7 +24,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use axum::{
@@ -92,7 +92,8 @@ impl OAuth2Routes {
         let Some(google) = context.google_sign_in.as_ref() else {
             return no_store(Self::google_unavailable(&text));
         };
-        let request = match Self::checked_sign_in_request(&context, params, &text).await {
+        let client = context.rate_limiter.client_address(addr.ip(), &headers);
+        let request = match Self::checked_sign_in_request(&context, client, params, &text).await {
             Ok(request) => request,
             Err(refusal) => return *refusal,
         };
@@ -151,9 +152,17 @@ impl OAuth2Routes {
         };
 
         // The transaction is spent from here on, whatever the outcome.
-        let mut response =
-            Self::finish_google_sign_in(&context, google, &params, &transaction, &text, &headers)
-                .await;
+        let client = context.rate_limiter.client_address(addr.ip(), &headers);
+        let mut response = Self::finish_google_sign_in(
+            &context,
+            google,
+            client,
+            &params,
+            &transaction,
+            &text,
+            &headers,
+        )
+        .await;
         append_cookie(&mut response, &GOOGLE_TRANSACTION.clear(&context));
         no_store(response)
     }
@@ -164,6 +173,7 @@ impl OAuth2Routes {
     async fn finish_google_sign_in(
         context: &OAuth2Context,
         google: &GoogleSignIn,
+        client: IpAddr,
         params: &HashMap<String, String>,
         transaction: &SignInTransaction,
         text: &ConsentText<'_>,
@@ -188,6 +198,7 @@ impl OAuth2Routes {
 
         // The client may have been deleted while the athlete was at Google.
         if let Err(rejection) = Self::authorization_server(context)
+            .for_client(Some(client))
             .check_authorize_request(request)
             .await
         {

@@ -105,9 +105,12 @@ fn save_load_expiry_clear_roundtrip() {
         CachedCredentials::require(500).is_ok(),
         "valid before expiry"
     );
+    let expired = CachedCredentials::require(2_000)
+        .expect_err("expired login is rejected")
+        .to_string();
     assert!(
-        CachedCredentials::require(2_000).is_err(),
-        "expired login is rejected"
+        expired.contains("pierre-cli auth login --server https://api.dev.dravr.ai"),
+        "the refusal says how to log in again: {expired}"
     );
 
     assert!(

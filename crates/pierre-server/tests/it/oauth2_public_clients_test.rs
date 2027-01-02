@@ -202,7 +202,7 @@ impl MetadataFetcher for StaticFetcher {
     }
 }
 
-/// A fresh metadata document URL, since the freshness cache is per process.
+/// A metadata document URL no other test names.
 fn document_url() -> String {
     format!("https://client.example/oauth/{}.json", uuid::Uuid::new_v4())
 }

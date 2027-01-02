@@ -8,7 +8,7 @@ use std::net::IpAddr;
 
 use pierre_auth::dto::auth::RegisterRequest;
 use pierre_auth::oauth2_server::rate_limiting::{OAuth2RateLimiter, SignInAttempt};
-use pierre_auth::password::verify_password;
+use pierre_auth::password::verify_password_at_constant_cost;
 use pierre_core::constants::error_messages;
 use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::models::{
@@ -120,10 +120,13 @@ async fn admitted_sign_in(
         return Ok(attempt);
     };
     warn!(retry_after, "Link page sign-in refused: too many attempts");
-    Err("Too many sign-in attempts. Wait a minute, then try again.".to_owned())
+    Err("Too many sign-in attempts. Wait, then try again.".to_owned())
 }
 
 /// The account `email` and `password` sign in, or why they were refused.
+///
+/// An address no account holds costs the same bcrypt work as a wrong
+/// password, so how long a refusal takes does not say which it was.
 async fn verify_credentials(
     resources: &ServerContext,
     email: &str,
@@ -131,24 +134,19 @@ async fn verify_credentials(
 ) -> Result<(Uuid, UserStatus), CredentialRefusal> {
     let user_repo: &dyn UserRepository = resources.common.repos.users.as_ref();
 
-    let user = user_repo
-        .get_by_email(email)
-        .await
-        .map_err(|e| {
-            error!(error = %e, "Database error during link auth");
-            CredentialRefusal::Fault
-        })?
-        .ok_or(CredentialRefusal::Invalid)?;
+    let user = user_repo.get_by_email(email).await.map_err(|e| {
+        error!(error = %e, "Database error during link auth");
+        CredentialRefusal::Fault
+    })?;
 
-    let is_valid = verify_password(password.clone(), user.password_hash.clone())
+    let stored = user.as_ref().map(|user| user.password_hash.clone());
+    let is_valid = verify_password_at_constant_cost(password.clone(), stored)
         .await
         .map_err(|_| CredentialRefusal::Fault)?;
 
-    if !is_valid {
-        return Err(CredentialRefusal::Invalid);
-    }
-
-    Ok((user.id, user.user_status))
+    user.filter(|_| is_valid)
+        .map(|user| (user.id, user.user_status))
+        .ok_or(CredentialRefusal::Invalid)
 }
 
 /// Register a new user through the link page and return their id and status.

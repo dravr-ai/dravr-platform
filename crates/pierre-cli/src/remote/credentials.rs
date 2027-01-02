@@ -16,7 +16,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 
-use pierre_core::errors::{AppError, AppResult};
+use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
@@ -36,7 +36,8 @@ pub struct CachedCredentials {
     /// Token type; always `Bearer` for admin tokens.
     #[serde(default = "default_token_type")]
     pub token_type: String,
-    /// Expiry as epoch seconds. `None` for super-admin tokens that never expire.
+    /// Expiry as epoch seconds. `None` when the server named no lifetime:
+    /// the server still refuses the token once it has expired.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
     /// Identity that approved the login (admin email / service name), for display.
@@ -92,7 +93,14 @@ impl CachedCredentials {
         })?;
         if let Some(exp) = creds.expires_at {
             if exp <= now_epoch {
-                return Err(AppError::auth_expired());
+                return Err(AppError::new(
+                    ErrorCode::AuthExpired,
+                    format!(
+                        "Your login to {server} has expired. Run `pierre-cli auth login --server \
+                         {server}` to log in again.",
+                        server = creds.server
+                    ),
+                ));
             }
         }
         Ok(creds)

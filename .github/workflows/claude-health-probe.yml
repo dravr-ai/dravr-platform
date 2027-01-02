@@ -48,6 +48,12 @@ jobs:
       - name: Set up gcloud CLI
         uses: google-github-actions/setup-gcloud@v3
 
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+
       - name: Install Claude Code CLI (pinned)
         env:
           PINNED: ${{ steps.pinned.outputs.version }}
@@ -68,7 +74,7 @@ jobs:
         id: token
         run: |
           TOKEN=$(gcloud secrets versions access latest \
-            --secret=dravr-mcp-server-claude-code-oauth-token \
+            --secret=${{ vars.GCP_DEV_SERVICE_NAME }}-claude-code-oauth-token \
             --project="${GOOGLE_CLOUD_PROJECT:-$CLOUDSDK_CORE_PROJECT}")
           if [ -z "$TOKEN" ]; then
             echo "ERROR: Secret Manager returned an empty token" >&2
@@ -142,6 +148,7 @@ jobs:
         uses: actions/github-script@v9
         env:
           PROBE_REASON: ${{ steps.probe.outputs.reason }}
+          SERVICE_PREFIX: ${{ vars.GCP_DEV_SERVICE_NAME }}
           PROBE_EXIT_CODE: ${{ steps.probe.outputs.exit_code }}
           PROBE_MODEL: ${{ steps.probe.outputs.model }}
           PROBE_OUTPUT: ${{ steps.probe.outputs.output }}
@@ -165,7 +172,7 @@ jobs:
               `- **Reason**: ${reason}`,
               `- **Exit code**: \`${exitCode}\``,
               `- **Model probed**: \`${process.env.PROBE_MODEL}\``,
-              `- **Secret**: \`dravr-mcp-server-claude-code-oauth-token\` (latest version)`,
+              `- **Secret**: \`${process.env.SERVICE_PREFIX}-claude-code-oauth-token\` (latest version)`,
               ``,
               `## Probe output (token-redacted)`,
               ``,
@@ -183,12 +190,12 @@ jobs:
               `2. Rotate into Secret Manager:`,
               `   \`\`\`bash`,
               `   printf '%s' "<new_token>" | gcloud secrets versions add \\`,
-              `     dravr-mcp-server-claude-code-oauth-token \\`,
+              `     ${process.env.SERVICE_PREFIX}-claude-code-oauth-token \\`,
               `     --project=<dev-project> --data-file=-`,
               `   \`\`\``,
               `3. Force a new Cloud Run revision so the service picks up the secret:`,
               `   \`\`\`bash`,
-              `   gcloud run services update dravr-mcp-server-api \\`,
+              `   gcloud run services update ${process.env.SERVICE_PREFIX}-api \\`,
               `     --region=northamerica-northeast1 --project=<dev-project> \\`,
               `     --update-labels=claude-token-rotated=$(date +%s)`,
               `   \`\`\``,

@@ -512,9 +512,9 @@ fn assert_own_overpass_read_at_startup() {
     );
     env::set_var(
         "OVERPASS_SELF_HOSTED_URL",
-        "https://dravr-mcp-server-overpass-1.northamerica-northeast1.run.app",
+        "https://overpass.example.run.app",
     );
-    env::set_var("OVERPASS_SELF_HOSTED_AUDIENCE", "dravr-overpass-dev");
+    env::set_var("OVERPASS_SELF_HOSTED_AUDIENCE", "overpass-audience");
     let set = ExternalServicesConfig::from_env();
     assert_eq!(
         (
@@ -522,8 +522,8 @@ fn assert_own_overpass_read_at_startup() {
             set.overpass_self_hosted_audience.as_deref()
         ),
         (
-            Some("https://dravr-mcp-server-overpass-1.northamerica-northeast1.run.app"),
-            Some("dravr-overpass-dev")
+            Some("https://overpass.example.run.app"),
+            Some("overpass-audience")
         ),
         "bug: the exported OVERPASS_SELF_HOSTED_* were not read"
     );

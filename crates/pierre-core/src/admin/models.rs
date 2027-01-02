@@ -443,7 +443,9 @@ impl CreateAdminTokenRequest {
     /// alike: the name, the description, the tenant scope, the super-admin
     /// flag, and the permissions as stored unless the flag grants them all.
     /// The lifetime is the caller's: `expires_in_days` from now, `0` for a
-    /// replacement that never expires.
+    /// replacement that never expires. A device login's replacement is a
+    /// device login too: it lasts [`DEVICE_CLI_TOKEN_DAYS`] at most, whatever
+    /// is asked for.
     ///
     /// The admin it acts as carries over only when `rotated_by` is that
     /// admin, so a rotation never hands one admin's identity to whoever
@@ -474,6 +476,13 @@ impl CreateAdminTokenRequest {
                 ),
             ));
         }
+        let expires_in_days = if existing.service_name.starts_with(DEVICE_CLI_SERVICE_PREFIX)
+            && (expires_in_days == 0 || expires_in_days > DEVICE_CLI_TOKEN_DAYS)
+        {
+            DEVICE_CLI_TOKEN_DAYS
+        } else {
+            expires_in_days
+        };
         Ok(Self {
             service_name: existing.service_name,
             service_description: existing.service_description,
@@ -531,6 +540,13 @@ impl CreateAdminTokenRequest {
 /// on its row at the device grant; creators may not choose a name with this
 /// prefix ([`CreateAdminTokenRequest::for_creator`]).
 pub const DEVICE_CLI_SERVICE_PREFIX: &str = "device-cli:";
+
+/// How many days the super-admin token a device login mints lasts.
+///
+/// It is a person's login on one machine, so it ends and is renewed by
+/// logging in again; an automation holds a service token, whose lifetime is
+/// chosen when it is minted.
+pub const DEVICE_CLI_TOKEN_DAYS: u64 = 30;
 
 /// What stands in a token's name where a deleted account's id stood.
 ///

@@ -26,7 +26,9 @@ use helpers::first_party_sign_in::{
 };
 use pierre_core::constants::oauth_rate_limiting::{PASSWORD_LOGIN_ACCOUNT_RPM, PASSWORD_LOGIN_RPM};
 use pierre_mcp_server::mcp::resources::ServerContext;
-use serde_json::Value;
+use pierre_routes_auth::AuthRoutes;
+use pierre_services::link_token::generate_link_token;
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 /// The fixture user's password (`create_test_user_with_email`).
@@ -390,4 +392,38 @@ async fn a_cookie_earned_on_another_account_does_not_skip_the_window() {
             .sign_in_from_browser(peer, &victim, "guess", &cookie)
             .await,
     );
+}
+
+/// An athlete a stranger keeps out resets the password and signs in at once
+/// from a browser never seen before.
+#[tokio::test]
+async fn a_completed_password_reset_opens_the_account_again() {
+    let setup = Setup::new().await;
+    let email = setup.athlete().await;
+    setup.fill_account_window(&email).await;
+    let new_browser = [198, 51, 100, 5];
+    assert_throttled(&setup.sign_in(new_browser, &email, PASSWORD).await);
+
+    let repos = &setup.resources.common.repos;
+    let user = repos.users.get_by_email(&email).await.unwrap().unwrap();
+    let token = generate_link_token();
+    repos
+        .password_reset
+        .store_token_with_ttl(
+            user.id,
+            &token.selector,
+            &token.verifier_hash,
+            "self_service",
+            15,
+        )
+        .await
+        .unwrap();
+    let chosen = "Chosen-after-the-reset-27";
+    let reset = AxumTestRequest::post("/api/auth/complete-reset")
+        .json(&json!({ "reset_token": token.token, "new_password": chosen }))
+        .send(AuthRoutes::routes(setup.resources.auth_routes_context()))
+        .await;
+    assert_eq!(reset.status(), 200, "{}", reset.body_text());
+
+    assert_signed_in(&setup.sign_in(new_browser, &email, chosen).await, 0);
 }

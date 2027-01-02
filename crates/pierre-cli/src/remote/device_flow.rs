@@ -33,6 +33,8 @@ pub struct DeviceLogin {
     pub access_token: String,
     /// Token type (`Bearer`).
     pub token_type: String,
+    /// Seconds the token lasts from now, if the server said so.
+    pub expires_in: Option<i64>,
     /// Identity that approved the login, if the server reported it.
     pub subject: Option<String>,
 }
@@ -42,6 +44,7 @@ impl fmt::Debug for DeviceLogin {
         f.debug_struct("DeviceLogin")
             .field("access_token", &"[REDACTED]")
             .field("token_type", &self.token_type)
+            .field("expires_in", &self.expires_in)
             .field("subject", &self.subject)
             .finish()
     }
@@ -130,6 +133,7 @@ async fn poll_for_token(
                     .and_then(Value::as_str)
                     .unwrap_or("Bearer")
                     .to_owned(),
+                expires_in: payload.get("expires_in").and_then(Value::as_i64),
                 subject: payload
                     .get("subject")
                     .and_then(Value::as_str)

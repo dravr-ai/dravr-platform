@@ -314,6 +314,12 @@ jobs:
       - name: Set up gcloud CLI
         uses: google-github-actions/setup-gcloud@v3
 
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+
       # The live credentials, read where the dev service reads them, and only
       # the ones the chain names: a run on copilot_sdk alone reads one token.
       # Handed to the test step alone, never the job env, so no copy can shadow
@@ -342,12 +348,12 @@ jobs:
             echo "${key}=${token}" >> "$GITHUB_OUTPUT"
             echo "fetched ${secret}"
           }
-          [ "${NEED_COPILOT}" = true ] && fetch copilot dravr-mcp-server-copilot-github-token
-          [ "${NEED_CLAUDE}" = true ] && fetch claude dravr-mcp-server-claude-code-oauth-token
-          [ "${NEED_CLAUDE2}" = true ] && fetch claude2 dravr-mcp-server-claude-code-oauth-token-2
-          [ "${NEED_GEMINI}" = true ] && fetch gemini dravr-mcp-server-gemini-api-key
-          [ "${NEED_ANTHROPIC}" = true ] && fetch anthropic dravr-mcp-server-anthropic-api-key
-          [ "${NEED_ANTHROPIC2}" = true ] && fetch anthropic2 dravr-mcp-server-anthropic-api-key-2
+          [ "${NEED_COPILOT}" = true ] && fetch copilot ${{ vars.GCP_DEV_SERVICE_NAME }}-copilot-github-token
+          [ "${NEED_CLAUDE}" = true ] && fetch claude ${{ vars.GCP_DEV_SERVICE_NAME }}-claude-code-oauth-token
+          [ "${NEED_CLAUDE2}" = true ] && fetch claude2 ${{ vars.GCP_DEV_SERVICE_NAME }}-claude-code-oauth-token-2
+          [ "${NEED_GEMINI}" = true ] && fetch gemini ${{ vars.GCP_DEV_SERVICE_NAME }}-gemini-api-key
+          [ "${NEED_ANTHROPIC}" = true ] && fetch anthropic ${{ vars.GCP_DEV_SERVICE_NAME }}-anthropic-api-key
+          [ "${NEED_ANTHROPIC2}" = true ] && fetch anthropic2 ${{ vars.GCP_DEV_SERVICE_NAME }}-anthropic-api-key-2
           true
 
       # The lane refuses to run without CONTREMAITRE_REPO: only the contremaitre
@@ -383,9 +389,9 @@ jobs:
           echo "repo=${REPO}" >> "$GITHUB_OUTPUT"
           echo "ref=${REF}" >> "$GITHUB_OUTPUT"
           PROJECT="${GOOGLE_CLOUD_PROJECT:-$CLOUDSDK_CORE_PROJECT}"
-          TOKEN=$(gcloud secrets versions access latest --secret=dravr-mcp-server-contremaitre-github-pat --project="$PROJECT")
+          TOKEN=$(gcloud secrets versions access latest --secret=${{ vars.GCP_DEV_SERVICE_NAME }}-contremaitre-github-pat --project="$PROJECT")
           if [ -z "$TOKEN" ]; then
-            echo "::error::Secret Manager returned an empty dravr-mcp-server-contremaitre-github-pat" >&2
+            echo "::error::Secret Manager returned an empty ${{ vars.GCP_DEV_SERVICE_NAME }}-contremaitre-github-pat" >&2
             exit 1
           fi
           echo "::add-mask::$TOKEN"

@@ -23,6 +23,7 @@ mod pierre_cli_test;
 mod remote_token_target_test;
 mod sciotte_login_canary_test;
 mod scratch_db;
+mod seed_target_cli_test;
 mod signup_code_cli_test;
 mod strava_webhook_test;
 mod token_generate_output_test;

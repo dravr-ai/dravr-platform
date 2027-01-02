@@ -47,6 +47,10 @@ pub enum KeyedDomain {
     /// A messaging channel's bot token (`messaging_channel_configs.bot_token_index`),
     /// so a token claimed by another tenant is found without opening every row.
     MessagingBotToken,
+    /// The address an OAuth client was registered from
+    /// (`oauth2_clients.registered_from`), so its registrations are counted
+    /// without keeping the address.
+    RegistrationOrigin,
 }
 
 impl KeyedDomain {
@@ -56,6 +60,7 @@ impl KeyedDomain {
             Self::Barrage(domain) => domain,
             Self::CheckpointSeed => "checkpoint_seed",
             Self::MessagingBotToken => "messaging_bot_token",
+            Self::RegistrationOrigin => "registration_origin",
         }
     }
 }

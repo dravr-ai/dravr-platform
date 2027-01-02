@@ -24,7 +24,7 @@ use pierre_contremaitre::cageux_config::CageuxConfigRegistry;
 use pierre_contremaitre::harness_config_registry::HarnessConfigRegistry;
 use pierre_contremaitre::persona_contracts::PersonaContractRegistry;
 use pierre_core::constants::oauth_rate_limiting::PASSWORD_LOGIN_ACCOUNT_RPM;
-use pierre_core::models::{DeviceAuthorization, User};
+use pierre_core::models::{DeviceAuthorization, User, UserStatus, FEDERATED_ONLY_PASSWORD_HASH};
 use pierre_core::permissions::UserRole;
 use pierre_mcp_server::constants::system_config::STARTER_MONTHLY_LIMIT;
 use pierre_middleware::PeerAddress;
@@ -39,6 +39,8 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 const TEST_PASSWORD: &str = "Sup3rSecret!";
+/// What every refused sign-in reads.
+const REFUSED: &str = "That sign-in was not accepted.";
 const USER_CODE: &str = "WDJB-MJHT";
 /// The `device_code` the CLI holds for the pending row; only its hash is stored.
 const DEVICE_CODE: &str = "device-code-for-the-web-approval-test";
@@ -95,6 +97,8 @@ async fn create_pending(context: &AdminApiContext) {
         approved_by: None,
         created_at: now,
         expires_at: now + 600,
+        client_address: None,
+        client_agent: None,
     };
     context
         .repos
@@ -201,6 +205,8 @@ async fn admin_credentials_approve() {
     // The CLI's next poll mints a token that acts as that admin.
     let resp = handle_device_token(
         State(context.clone()),
+        PeerAddress(None),
+        HeaderMap::new(),
         Json(json!({ "grant_type": DEVICE_GRANT, "device_code": DEVICE_CODE })),
     )
     .await
@@ -253,7 +259,7 @@ async fn non_admin_credentials_cannot_approve() {
         approve_form("jf@dravr.ai", TEST_PASSWORD, "approve"),
     )
     .await;
-    assert!(html.contains("not an admin"), "rejection message: {html}");
+    assert!(html.contains(REFUSED), "rejection message: {html}");
     assert_eq!(status_of(&context).await, "pending", "still pending");
 }
 
@@ -268,10 +274,7 @@ async fn wrong_password_cannot_approve() {
         approve_form("admin@dravr.ai", "not-the-password", "approve"),
     )
     .await;
-    assert!(
-        html.contains("was not recognized"),
-        "bad-credential message: {html}"
-    );
+    assert!(html.contains(REFUSED), "bad-credential message: {html}");
     assert_eq!(status_of(&context).await, "pending", "still pending");
 }
 
@@ -288,10 +291,7 @@ async fn guesses_past_the_window_are_refused_with_429() {
         let guess = format!("guess-{attempt}");
         let html =
             approve_web_html(&context, approve_form("admin@dravr.ai", &guess, "approve")).await;
-        assert!(
-            html.contains("not recognized"),
-            "guess {attempt} is checked: {html}"
-        );
+        assert!(html.contains(REFUSED), "guess {attempt} is checked: {html}");
     }
 
     let refused = approve_web(
@@ -351,4 +351,83 @@ async fn a_browser_that_signed_in_before_approves_while_strangers_fill_the_windo
     .await;
     assert_eq!(approved.status(), StatusCode::OK);
     assert_eq!(status_of(&context).await, "approved");
+}
+
+/// Every refusal is one answer: an address no account holds, an account with
+/// no password, a wrong password, and the right password of an account that
+/// is no active admin differ in nothing the caller can read, not in a cookie
+/// either, and the login stays pending.
+#[tokio::test]
+async fn every_refusal_is_the_same_401() {
+    let context = build_context().await;
+    make_user(&context, "admin@dravr.ai", UserRole::Admin).await;
+    make_user(&context, "athlete@dravr.ai", UserRole::User).await;
+    let mut federated = User::new(
+        "google@dravr.ai".to_owned(),
+        FEDERATED_ONLY_PASSWORD_HASH.to_owned(),
+        Some("Test".to_owned()),
+    );
+    federated.role = UserRole::Admin;
+    context.repos.users.create(&federated).await.unwrap();
+    let mut suspended = User::new(
+        "suspended@dravr.ai".to_owned(),
+        bcrypt::hash(TEST_PASSWORD, bcrypt::DEFAULT_COST).unwrap(),
+        Some("Test".to_owned()),
+    );
+    suspended.role = UserRole::Admin;
+    suspended.user_status = UserStatus::Suspended;
+    context.repos.users.create(&suspended).await.unwrap();
+    create_pending(&context).await;
+
+    let mut answers = Vec::new();
+    for (email, password) in [
+        ("nobody@dravr.ai", TEST_PASSWORD),
+        ("google@dravr.ai", TEST_PASSWORD),
+        ("admin@dravr.ai", "not-the-password"),
+        ("athlete@dravr.ai", TEST_PASSWORD),
+        ("suspended@dravr.ai", TEST_PASSWORD),
+    ] {
+        let response = approve_web(&context, approve_form(email, password, "approve")).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{email}");
+        let headers = response.headers().clone();
+        assert!(
+            !headers.contains_key(SET_COOKIE),
+            "{email} is given no cookie"
+        );
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        answers.push((email, headers, body));
+    }
+    let (_, headers, body) = &answers[0];
+    for (email, other_headers, other_body) in &answers[1..] {
+        assert_eq!(headers, other_headers, "{email}: the same headers");
+        assert_eq!(body, other_body, "{email}: the same page");
+    }
+    assert_eq!(status_of(&context).await, "pending", "nothing was approved");
+}
+
+/// The right password of an account that is no admin keeps its hit in the
+/// account's window, as a guess does: only an active admin's gives it back.
+#[tokio::test]
+async fn a_verified_password_that_is_no_admins_still_counts() {
+    let context = build_context().await;
+    make_user(&context, "athlete@dravr.ai", UserRole::User).await;
+    create_pending(&context).await;
+    let sign_in = || {
+        approve_web(
+            &context,
+            approve_form("athlete@dravr.ai", TEST_PASSWORD, "approve"),
+        )
+    };
+    for attempt in 0..PASSWORD_LOGIN_ACCOUNT_RPM {
+        assert_eq!(
+            sign_in().await.status(),
+            StatusCode::UNAUTHORIZED,
+            "attempt {attempt} is checked"
+        );
+    }
+    assert_eq!(
+        sign_in().await.status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "the window is spent"
+    );
 }

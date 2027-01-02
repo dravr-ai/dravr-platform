@@ -31,7 +31,7 @@
 //! Client registrations are reclaimed, not only gated by their expiry.
 //! `store_refresh_token` stamps the client's `last_authorized_at` in the same
 //! transaction as the token, which is what separates a client a user connected
-//! from a registration nobody finished; `store_client_within_ceiling` holds the
+//! from a registration nobody finished; `store_pending_client` holds the
 //! unfinished ones to a ceiling, and `delete_stale_clients` deletes them once
 //! abandoned, along with every registration past its expiry grace.
 //!
@@ -49,6 +49,8 @@ pub(crate) mod grant_reads;
 pub(crate) mod grant_writes;
 /// A public client's declared Host Profile
 pub(crate) mod host_profile;
+/// Registrations no user has authorized, and the bounds they are stored within
+pub(crate) mod pending;
 /// The RFC 9126 pushed authorization request store
 pub(crate) mod pushed;
 /// The statements that end a client's credentials, whole or of one grant kind
@@ -71,6 +73,7 @@ pub(crate) use grant_reads::{
 };
 pub(crate) use grant_writes::impl_client_grant_writes;
 pub(crate) use host_profile::impl_client_host_profile;
+pub(crate) use pending::impl_pending_clients;
 pub(crate) use pushed::impl_pushed_request_store;
 pub(crate) use revoke_sql::{
     REVOKE_CLIENT_OAUTH2_AUTH_CODES_OF_KIND_SQL, REVOKE_CLIENT_OAUTH2_AUTH_CODES_SQL,
@@ -84,19 +87,6 @@ pub(crate) use rows::{
     oauth2_refresh_token_from_row, oauth2_state_from_row,
 };
 pub(crate) use write_child::impl_write_child_grant_writes;
-
-/// Register an RFC 7591 client unless `$12` registrations are already
-/// pending — carrying an expiry and never issued a refresh token. The count
-/// and the insert are one statement, so no second round trip separates the
-/// check from the write. The list columns hold JSON arrays as text.
-pub(crate) const STORE_OAUTH2_CLIENT_WITHIN_CEILING_SQL: &str = r"
-            INSERT INTO oauth2_clients (id, client_id, client_secret_hash, redirect_uris, grant_types, response_types, client_name, client_uri, scope, created_at, expires_at)
-            SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
-            WHERE (
-                SELECT COUNT(*) FROM oauth2_clients
-                WHERE expires_at IS NOT NULL AND last_authorized_at IS NULL
-            ) < $12
-            ";
 
 /// Register a client provisioned by the server itself rather than through
 /// RFC 7591 — no pending ceiling applies. The list columns hold JSON arrays
@@ -242,34 +232,16 @@ macro_rules! impl_oauth2_server_repository {
     ($ty:ty) => {
         #[async_trait::async_trait]
         impl OAuth2ServerRepository for $ty {
-            async fn store_client_within_ceiling(
+            async fn store_pending_client(
                 &self,
                 client: &OAuth2Client,
-                ceiling: u64,
-            ) -> AppResult<bool> {
-                // COUNT(*) is a signed 64-bit value on both engines; a ceiling
-                // past its range is no ceiling at all.
-                let ceiling = i64::try_from(ceiling).unwrap_or(i64::MAX);
-                let result = sqlx::query(STORE_OAUTH2_CLIENT_WITHIN_CEILING_SQL)
-                    .bind(&client.id)
-                    .bind(&client.client_id)
-                    .bind(&client.client_secret_hash)
-                    .bind(serde_json::to_string(&client.redirect_uris)?)
-                    .bind(serde_json::to_string(&client.grant_types)?)
-                    .bind(serde_json::to_string(&client.response_types)?)
-                    .bind(&client.client_name)
-                    .bind(&client.client_uri)
-                    .bind(&client.scope)
-                    .bind(client.created_at)
-                    .bind(client.expires_at)
-                    .bind(ceiling)
-                    .execute(self.pool())
-                    .await
-                    .map_err(|e| {
-                        AppError::database(format!("Failed to store OAuth2 client: {e}"))
-                    })?;
+                limits: &PendingClientLimits,
+            ) -> AppResult<PendingClientStore> {
+                self.store_pending_row(client, limits).await
+            }
 
-                Ok(result.rows_affected() > 0)
+            async fn has_metadata_document_client(&self, host: &str) -> AppResult<bool> {
+                self.has_client_on_host(host).await
             }
 
             async fn store_client(&self, client: &OAuth2Client) -> AppResult<()> {
@@ -369,6 +341,13 @@ macro_rules! impl_oauth2_server_repository {
                 };
                 let mut tx = self.pool().begin().await.map_err(sweep_error)?;
 
+                // Counts before clients, the order every transaction locks the
+                // two in, so none waits on another in a circle.
+                sqlx::query($crate::repositories::tokens::pending::DELETE_PAST_DAYS_SQL)
+                    .bind($crate::repositories::tokens::pending::utc_day(now))
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(sweep_error)?;
                 let expired = sqlx::query(DELETE_EXPIRED_OAUTH2_CLIENTS_SQL)
                     .bind(expired_before)
                     .execute(&mut *tx)
@@ -460,6 +439,14 @@ macro_rules! impl_oauth2_server_repository {
                 };
                 let mut tx = self.pool().begin().await.map_err(store_error)?;
 
+                // Before the stamp, which is what marks the client used, and
+                // before the token, whose foreign key locks the client: counts
+                // are locked before clients everywhere.
+                sqlx::query($crate::repositories::tokens::pending::GIVE_BACK_REGISTRATION_SQL)
+                    .bind(&refresh_token.client_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(store_error)?;
                 sqlx::query(STORE_OAUTH2_REFRESH_TOKEN_SQL)
                     .bind(&token_hash)
                     .bind(&refresh_token.client_id)
@@ -1012,6 +999,8 @@ macro_rules! impl_oauth2_server_repository {
                     .bind(&da.approved_by)
                     .bind(da.created_at)
                     .bind(da.expires_at)
+                    .bind(&da.client_address)
+                    .bind(&da.client_agent)
                     .execute(self.pool())
                     .await
                     .map_err(|e| {

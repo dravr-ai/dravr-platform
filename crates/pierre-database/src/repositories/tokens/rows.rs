@@ -387,5 +387,11 @@ where
         expires_at: row
             .try_get("expires_at")
             .map_err(|e| column_error("expires_at", e))?,
+        client_address: row
+            .try_get("client_address")
+            .map_err(|e| column_error("client_address", e))?,
+        client_agent: row
+            .try_get("client_agent")
+            .map_err(|e| column_error("client_agent", e))?,
     })
 }

@@ -273,7 +273,7 @@ mod tests {
     /// web sign-in dies with "Invalid `redirect_uri`" (carnet#1145).
     #[test]
     fn first_party_web_origins_keep_the_previous_frontend_origins() {
-        let run_app = "https://dravr-mcp-server-frontend-ojda26xiwa-nn.a.run.app";
+        let run_app = "https://web-frontend-abc123.a.run.app";
         let origins = first_party_web_origins(
             Some("https://app.dravr.ai"),
             "https://app.dravr.ai",

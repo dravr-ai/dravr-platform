@@ -5,6 +5,7 @@
 // Copyright (c) 2026 dravr.ai
 
 use std::fmt;
+use std::net::IpAddr;
 
 use dravr_tronc::dates::Timestamp;
 use secrecy::SecretString;
@@ -57,6 +58,63 @@ pub struct OAuth2ClientSweep {
     pub expired_pushed_requests: u64,
 }
 
+/// Who registered a client, and how many unused ones it may register a day.
+///
+/// `Debug` is hand-written: an address is personal data, so it never prints.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RegistrationOrigin {
+    /// The caller's address as it is metered: a whole IPv4 address, an IPv6
+    /// /64. Stored as a keyed digest only
+    pub address: IpAddr,
+    /// Clients the address may register in a UTC day that no user authorizes
+    pub daily_limit: u64,
+}
+
+impl fmt::Debug for RegistrationOrigin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegistrationOrigin")
+            .field("daily_limit", &self.daily_limit)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The bounds a registration no user has authorized yet is stored within.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingClientLimits {
+    /// Pending registrations that may exist at once; `0` refuses every one
+    pub ceiling: u64,
+    /// The anonymous caller the registration is counted for; `None` when a
+    /// signed-in athlete or this server makes it
+    pub origin: Option<RegistrationOrigin>,
+}
+
+impl PendingClientLimits {
+    /// Bound by `ceiling` alone, counted for no address.
+    #[must_use]
+    pub const fn ceiling(ceiling: u64) -> Self {
+        Self {
+            ceiling,
+            origin: None,
+        }
+    }
+}
+
+/// What became of a registration offered within [`PendingClientLimits`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use = "a registration may have been refused, and then nothing was stored"]
+pub enum PendingClientStore {
+    /// Stored, once `evicted` older pending registrations made room for it
+    Stored {
+        /// Pending registrations deleted at the ceiling
+        evicted: u64,
+    },
+    /// Refused: its address registered its day's worth of unused clients
+    DailyLimitReached,
+    /// Refused: the ceiling is reached, and every pending registration is
+    /// recent enough for its sign-in to be under way
+    CeilingReached,
+}
+
 /// An RFC 9126 pushed authorization request, one `oauth2_pushed_requests` row.
 ///
 /// The `request_uri` handed to the client is never stored, only its SHA-256.
@@ -103,7 +161,8 @@ impl fmt::Debug for OAuth2PushedRequest {
 /// `device_code` is never stored, only its SHA-256 hash.
 ///
 /// `Debug` is hand-written: the `user_code` approves the flow at the
-/// verification page, so it prints as `[REDACTED]`.
+/// verification page, and `client_address` is a caller's address, so both
+/// print as `[REDACTED]`.
 #[derive(Clone)]
 pub struct DeviceAuthorization {
     /// SHA-256 hex of the raw `device_code` (the raw code is never persisted).
@@ -120,6 +179,12 @@ pub struct DeviceAuthorization {
     pub created_at: i64,
     /// Expiry, Unix epoch seconds; the flow must complete before this.
     pub expires_at: i64,
+    /// The address the login was started from, as the server read it; `None`
+    /// when the connection named none. Shown to the admin who decides.
+    pub client_address: Option<String>,
+    /// The program and system that started it, e.g. `pierre-cli on macOS`,
+    /// read from the request's user agent; `None` when it named neither.
+    pub client_agent: Option<String>,
 }
 
 impl fmt::Debug for DeviceAuthorization {
@@ -131,6 +196,11 @@ impl fmt::Debug for DeviceAuthorization {
             .field("approved_by", &self.approved_by)
             .field("created_at", &self.created_at)
             .field("expires_at", &self.expires_at)
+            .field(
+                "client_address",
+                &self.client_address.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("client_agent", &self.client_agent)
             .finish()
     }
 }

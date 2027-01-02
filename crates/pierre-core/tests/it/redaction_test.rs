@@ -10,18 +10,18 @@ use pierre_core::redaction::redact_url;
 
 #[test]
 fn redacts_postgres_url_with_url_encoded_password() {
-    // The exact shape that leaked in Cloud Run prod logs on 2026-04-16:
-    // password contains % (URL-encoded), cloudsql host param attached as query string.
+    // The shape a Cloud SQL deployment builds: the password contains % (URL-encoded),
+    // and the Cloud SQL socket is attached as a query parameter.
     let input =
-        "postgresql://dravr:5EEP4Vw%25OtzZ@localhost/dravr?host=/cloudsql/dravr-dev:region:instance";
+        "postgresql://app:firsthalf%25secondhalf@localhost/app?host=/cloudsql/project:region:instance";
     let out = redact_url(input);
 
     assert!(
-        !out.contains("5EEP4Vw"),
+        !out.contains("firsthalf"),
         "raw password must not appear in redacted URL: {out}"
     );
     assert!(
-        !out.contains("%25OtzZ"),
+        !out.contains("%25secondhalf"),
         "URL-encoded password suffix must not appear: {out}"
     );
     assert!(

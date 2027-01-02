@@ -26,7 +26,7 @@ CASES_PASSED=0
 CASES_FAILED=0
 
 REGION="northamerica-northeast1"
-PREFIX="dravr-mcp-server"
+PREFIX="stub-app"
 ALL=(api frontend photograveur sciotte overpass)
 PROJECT="dravr-dev"
 

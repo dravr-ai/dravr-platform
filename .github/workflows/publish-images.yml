@@ -275,6 +275,13 @@ jobs:
         if: steps.dev-auth.outcome == 'success'
         uses: google-github-actions/setup-gcloud@v3
 
+      - name: Mask deployment names
+        if: steps.dev-auth.outcome == 'success'
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+
       - name: Read the commit dev is serving
         id: live
         if: steps.dev-auth.outcome == 'success'
@@ -955,6 +962,12 @@ jobs:
           workload_identity_provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_DEV_DEPLOYER_SA }}
 
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+
       - name: Wait until no dev Cloud Run service is mid-rollout (before the API)
         # carnet#696: dev's services share one small Cloud SQL instance, and
         # revisions cold-starting together exhaust its connection slots. The
@@ -1191,12 +1204,13 @@ jobs:
   # The web and mobile apps sign in through /oauth2/authorize, which accepts
   # their callback only on the deployment's own origins (FRONTEND_URL, the
   # issuer, ALLOWED_MOBILE_REDIRECT_ORIGINS). From 2026-10-07 to 2026-10-23 the
-  # previous run.app frontend origin was missing from that list: web sign-in
+  # previous frontend origin was missing from that list: web sign-in
   # there answered 400 "Invalid redirect_uri" for 16 days behind green CI,
   # until an athlete reported it (carnet#1145).
   #
-  # Read back from Cloud Run after the rollout, every run.app URL the frontend
-  # service is served on must be an origin the api accepts, and each accepted
+  # Read back from Cloud Run after the rollout, every generated URL that serves
+  # the frontend (none does once its ingress is limited to the load balancer)
+  # must be an origin the api accepts, and each accepted
   # origin must answer the apps' authorize request with the 303 to the hosted
   # login page. A served origin the server refuses, a regression in its
   # redirect policy, or an origin that does not route to it fails the deploy
@@ -1237,6 +1251,12 @@ jobs:
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@v3
 
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+
       - name: Probe sign-in on every accepted and serving origin
         env:
           SIGN_IN_SMOKE_SERVICE: ${{ vars.GCP_DEV_SERVICE_NAME }}-api
@@ -1264,6 +1284,12 @@ jobs:
 
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@v3
+
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
 
       - name: Update seed job images
         run: |
@@ -1394,19 +1420,25 @@ jobs:
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@v3
 
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+
       - name: Post to Slack
         env:
           NEEDS: ${{ toJSON(needs) }}
           SHA: ${{ needs.resolve-sha.outputs.short_sha || github.event.workflow_run.head_sha || inputs.sha || github.sha }}
-          SLACK_SECRET: dravr-mcp-server-slack-bot-token
-          GCP_PROJECT: dravr-dev
+          SLACK_SECRET: ${{ vars.GCP_DEV_SERVICE_NAME }}-slack-bot-token
           # The errors channel, by ID: quieter than deploys, and where the
           # drift monitor posts too.
           SLACK_CHANNEL: ${{ secrets.SLACK_ERRORS_CHANNEL }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set +e
-          token=$(gcloud secrets versions access latest --secret="$SLACK_SECRET" --project="$GCP_PROJECT" 2>/dev/null)
+          # The project is the one the sign-in above configured gcloud with.
+          token=$(gcloud secrets versions access latest --secret="$SLACK_SECRET" 2>/dev/null)
           if [ -z "$token" ]; then
             echo "::warning::Notify Slack: could not read $SLACK_SECRET; the red run is the only alert."
             exit 0
@@ -1439,6 +1471,12 @@ jobs:
         with:
           workload_identity_provider: ${{ secrets.GCP_PROD_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_PROD_DEPLOYER_SA }}
+
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_PROD_WIF_PROVIDER }}
+          region: ${{ vars.GCP_PROD_CLOUD_RUN_REGION }}
 
       - name: Deploy backend to Cloud Run (prod)
         uses: google-github-actions/deploy-cloudrun@v3

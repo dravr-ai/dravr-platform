@@ -359,6 +359,12 @@ jobs:
       - name: Set up gcloud CLI
         uses: google-github-actions/setup-gcloud@v3
 
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+
       # The live credentials, read where the dev service reads them (the
       # account probes read the Copilot and first Claude ones the same way); the deployer account
       # holds secretAccessor on the project. The repo secret
@@ -371,13 +377,13 @@ jobs:
         run: |
           set -euo pipefail
           PROJECT="${GOOGLE_CLOUD_PROJECT:-$CLOUDSDK_CORE_PROJECT}"
-          for PAIR in anthropic:dravr-mcp-server-anthropic-api-key \
-                      anthropic2:dravr-mcp-server-anthropic-api-key-2 \
-                      copilot:dravr-mcp-server-copilot-github-token \
-                      claude:dravr-mcp-server-claude-code-oauth-token \
-                      claude2:dravr-mcp-server-claude-code-oauth-token-2 \
-                      gemini:dravr-mcp-server-gemini-api-key \
-                      usda:dravr-mcp-server-usda-api-key; do
+          for PAIR in anthropic:${{ vars.GCP_DEV_SERVICE_NAME }}-anthropic-api-key \
+                      anthropic2:${{ vars.GCP_DEV_SERVICE_NAME }}-anthropic-api-key-2 \
+                      copilot:${{ vars.GCP_DEV_SERVICE_NAME }}-copilot-github-token \
+                      claude:${{ vars.GCP_DEV_SERVICE_NAME }}-claude-code-oauth-token \
+                      claude2:${{ vars.GCP_DEV_SERVICE_NAME }}-claude-code-oauth-token-2 \
+                      gemini:${{ vars.GCP_DEV_SERVICE_NAME }}-gemini-api-key \
+                      usda:${{ vars.GCP_DEV_SERVICE_NAME }}-usda-api-key; do
             KEY="${PAIR%%:*}"
             SECRET="${PAIR#*:}"
             TOKEN=$(gcloud secrets versions access latest --secret="$SECRET" --project="$PROJECT")
@@ -429,9 +435,9 @@ jobs:
           echo "repo=${REPO}" >> "$GITHUB_OUTPUT"
           echo "ref=${REF}" >> "$GITHUB_OUTPUT"
           PROJECT="${GOOGLE_CLOUD_PROJECT:-$CLOUDSDK_CORE_PROJECT}"
-          TOKEN=$(gcloud secrets versions access latest --secret=dravr-mcp-server-contremaitre-github-pat --project="$PROJECT")
+          TOKEN=$(gcloud secrets versions access latest --secret=${{ vars.GCP_DEV_SERVICE_NAME }}-contremaitre-github-pat --project="$PROJECT")
           if [ -z "$TOKEN" ]; then
-            echo "::error::Secret Manager returned an empty dravr-mcp-server-contremaitre-github-pat" >&2
+            echo "::error::Secret Manager returned an empty ${{ vars.GCP_DEV_SERVICE_NAME }}-contremaitre-github-pat" >&2
             exit 1
           fi
           echo "::add-mask::$TOKEN"

@@ -26,6 +26,7 @@
 //! ([`Provider`]).
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 use axum::{
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -272,6 +273,7 @@ impl OAuth2Routes {
     /// the athlete signs in anywhere. The refusal page otherwise.
     pub(super) async fn checked_sign_in_request(
         context: &OAuth2Context,
+        client: IpAddr,
         params: HashMap<String, String>,
         text: &ConsentText<'_>,
     ) -> Result<AuthorizeRequest, Box<Response>> {
@@ -287,6 +289,7 @@ impl OAuth2Routes {
             }
         };
         match Self::authorization_server(context)
+            .for_client(Some(client))
             .check_authorize_request(&request)
             .await
         {

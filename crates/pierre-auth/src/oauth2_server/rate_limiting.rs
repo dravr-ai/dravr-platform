@@ -32,6 +32,56 @@ const WINDOW_KEY_NAMESPACE: &str = "_oauth2_rate_limit";
 /// the bound is what caps its memory.
 const LOCAL_WINDOW_CAPACITY: usize = 10_000;
 
+/// The name of the window counting one account's refused passwords over a day.
+const ACCOUNT_DAY_WINDOW: &str = "password_login_account_day";
+
+/// How long the account's day window lasts from its first refused password.
+const ACCOUNT_DAY_SECS: u64 = 24 * 60 * 60;
+
+/// Refused password sign-ins naming one account per day, from any browser
+/// that is not a known device of it.
+///
+/// NIST SP 800-63B §5.2.2 caps consecutive failed attempts on one account at
+/// 100. A browser that signed in to the account before is metered in a window
+/// of its own, so filling this one does not lock the account's holder out.
+const ACCOUNT_DAY_FAILURES: u32 = 100;
+
+/// Device logins one client address may start per window: a person starts one
+/// and, when it lapses, another.
+const DEVICE_AUTHORIZATION_LIMIT: u32 = 10;
+
+/// Token polls one client address may make per window. One `pierre-cli` polls
+/// every 5 s, 12 a minute, so five logins behind one address fit.
+const DEVICE_TOKEN_POLL_LIMIT: u32 = 60;
+
+/// A public endpoint of the admin device login (RFC 8628), metered per client
+/// address, each in a window of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceLoginEndpoint {
+    /// `POST /admin/device/authorization`, which starts a login
+    Authorization,
+    /// `POST /admin/device/token`, which the CLI polls
+    TokenPoll,
+}
+
+impl DeviceLoginEndpoint {
+    /// The endpoint's name, as its window's cache key spells it.
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Authorization => "device_authorization",
+            Self::TokenPoll => "device_token_poll",
+        }
+    }
+
+    /// Requests the endpoint admits per window and client address.
+    const fn limit(self) -> u32 {
+        match self {
+            Self::Authorization => DEVICE_AUTHORIZATION_LIMIT,
+            Self::TokenPoll => DEVICE_TOKEN_POLL_LIMIT,
+        }
+    }
+}
+
 /// The store a sign-in attempt's hit was counted in, so its refund lands in
 /// the same one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,8 +97,9 @@ enum CountedIn {
 #[derive(Debug)]
 #[must_use = "a refused attempt must be answered, and an admitted one refunded or kept"]
 pub struct SignInAttempt {
-    /// Each window the attempt was counted in, with the store that counted it
-    counted: Vec<(OAuth2Endpoint, CacheKey, CountedIn)>,
+    /// Each window the attempt was counted in, by name, with the store that
+    /// counted it
+    counted: Vec<(&'static str, CacheKey, CountedIn)>,
     /// The longest wait a full window asks for, when one is full
     retry_after: Option<u32>,
 }
@@ -62,7 +113,8 @@ impl SignInAttempt {
     }
 }
 
-/// Per-address rate limiter for the `OAuth2` endpoints.
+/// Per-address rate limiter for the `OAuth2` endpoints and the admin device
+/// login's.
 ///
 /// Every endpoint has its own fixed window per client address, so requests to
 /// `/oauth2/token` never spend `/oauth2/register`'s or `/oauth2/authorize`'s
@@ -76,7 +128,9 @@ impl SignInAttempt {
 /// store the windows live only in the process's own store, a bounded LRU of
 /// their own: never in the server's in-memory cache, whose entries include the
 /// link-token burn markers that unauthenticated traffic must not be able to
-/// evict.
+/// evict. An account's day window has a second store to itself: the short
+/// windows open one for every address and email a request names, and as many
+/// of them as fill a store would push a day's count out of it.
 #[derive(Clone, Debug)]
 pub struct OAuth2RateLimiter {
     /// The store every replica counts into; an `Arc` because it is the
@@ -85,6 +139,8 @@ pub struct OAuth2RateLimiter {
     /// This process's windows: all of them without a shared store, and the
     /// ones the shared store could not count
     local: InMemoryCache,
+    /// This process's account day windows, which no short window evicts
+    local_days: InMemoryCache,
     /// The proxies whose `X-Forwarded-For` entries are read past to the client
     trusted_proxies: TrustedProxies,
     /// Requests each endpoint admits per window
@@ -115,6 +171,7 @@ impl OAuth2RateLimiter {
         Self {
             shared,
             local,
+            local_days: Self::local_window_store(),
             trusted_proxies: config.trusted_proxies.clone(),
             limits: OAuth2RateLimitConfig::from_rate_limit_config(config),
             window: Duration::from_secs(config.rate_limit_window_secs),
@@ -164,8 +221,25 @@ impl OAuth2RateLimiter {
         endpoint: OAuth2Endpoint,
         client_ip: IpAddr,
     ) -> AppResult<OAuth2RateLimitStatus> {
-        let key = Self::window_key(endpoint, &metering_key(client_ip).to_string());
-        self.status(endpoint, &key).await
+        let key = Self::window_key(endpoint.as_str(), &metering_key(client_ip).to_string());
+        self.status(endpoint.as_str(), self.limits.get_limit(endpoint), &key)
+            .await
+    }
+
+    /// Count one request to a device-login `endpoint` from `client_ip` and
+    /// report its window, as [`Self::check_rate_limit`] does for the OAuth
+    /// endpoints.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when neither store can count the request.
+    pub async fn check_device_login(
+        &self,
+        endpoint: DeviceLoginEndpoint,
+        client_ip: IpAddr,
+    ) -> AppResult<OAuth2RateLimitStatus> {
+        let key = Self::window_key(endpoint.as_str(), &metering_key(client_ip).to_string());
+        self.status(endpoint.as_str(), endpoint.limit(), &key).await
     }
 
     /// Count one attempt at `endpoint` by the signed-in account `user_id` and
@@ -180,8 +254,9 @@ impl OAuth2RateLimiter {
         endpoint: OAuth2Endpoint,
         user_id: Uuid,
     ) -> AppResult<OAuth2RateLimitStatus> {
-        let key = Self::window_key(endpoint, &format!("user:{user_id}"));
-        self.status(endpoint, &key).await
+        let key = Self::window_key(endpoint.as_str(), &format!("user:{user_id}"));
+        self.status(endpoint.as_str(), self.limits.get_limit(endpoint), &key)
+            .await
     }
 
     /// Count a password sign-in from `client` naming `email` in the
@@ -207,6 +282,11 @@ impl OAuth2RateLimiter {
     /// valid cookie, the attempt is metered in the account window like any
     /// other.
     ///
+    /// An attempt metered in the account window that it admits also counts in
+    /// the account's day window, which admits [`ACCOUNT_DAY_FAILURES`]. One
+    /// refused by a shorter window was never checked, so it costs the day
+    /// nothing, and a burst cannot spend a whole day's allowance at once.
+    ///
     /// # Errors
     ///
     /// Returns an error when neither store can count the attempt in a window:
@@ -219,55 +299,69 @@ impl OAuth2RateLimiter {
     ) -> AppResult<SignInAttempt> {
         let digest = email_digest(email);
         let mut attempt = SignInAttempt {
-            counted: Vec::with_capacity(3),
+            counted: Vec::with_capacity(4),
             retry_after: None,
         };
         if let Some(client) = client {
             let endpoint = OAuth2Endpoint::PasswordLogin;
-            let key = Self::window_key(endpoint, &metering_key(client).to_string());
-            self.count_attempt(&mut attempt, endpoint, key, self.window)
+            let key = Self::window_key(endpoint.as_str(), &metering_key(client).to_string());
+            let limit = self.limits.get_limit(endpoint);
+            self.count_attempt(&mut attempt, (endpoint.as_str(), limit), key, self.window)
                 .await?;
         }
         let device = known_device.and_then(|cookie| self.known_devices.device(cookie, &digest));
         if let Some(device) = device {
             let endpoint = OAuth2Endpoint::PasswordLoginKnownDevice;
-            let key = Self::window_key(endpoint, &format!("device:{device}"));
+            let key = Self::window_key(endpoint.as_str(), &format!("device:{device}"));
             let (counted, store) = self
                 .count_in(
-                    endpoint,
+                    endpoint.as_str(),
                     &key,
                     Duration::from_secs(KNOWN_DEVICE_WINDOW_SECS),
                 )
                 .await?;
-            attempt.counted.push((endpoint, key, store));
+            attempt.counted.push((endpoint.as_str(), key, store));
             if counted.hits <= u64::from(self.limits.get_limit(endpoint)) {
                 return Ok(attempt);
             }
         }
         let endpoint = OAuth2Endpoint::PasswordLoginAccount;
-        let key = Self::window_key(endpoint, &format!("email:{digest}"));
-        self.count_attempt(&mut attempt, endpoint, key, self.window)
+        let subject = format!("email:{digest}");
+        let key = Self::window_key(endpoint.as_str(), &subject);
+        let limit = self.limits.get_limit(endpoint);
+        self.count_attempt(&mut attempt, (endpoint.as_str(), limit), key, self.window)
             .await?;
+        if attempt.retry_after.is_none() {
+            let key = Self::window_key(ACCOUNT_DAY_WINDOW, &subject);
+            self.count_attempt(
+                &mut attempt,
+                (ACCOUNT_DAY_WINDOW, ACCOUNT_DAY_FAILURES),
+                key,
+                Duration::from_secs(ACCOUNT_DAY_SECS),
+            )
+            .await?;
+        }
         Ok(attempt)
     }
 
-    /// Count `attempt` in `endpoint`'s window at `key`, lasting `window`, and
-    /// raise its wait when that window is full.
+    /// Count `attempt` in the window `name` at `key`, which admits `limit`
+    /// attempts and lasts `window`, and raise its wait when that window is
+    /// full.
     async fn count_attempt(
         &self,
         attempt: &mut SignInAttempt,
-        endpoint: OAuth2Endpoint,
+        (name, limit): (&'static str, u32),
         key: CacheKey,
         window: Duration,
     ) -> AppResult<()> {
-        let (counted, store) = self.count_in(endpoint, &key, window).await?;
-        if counted.hits > u64::from(self.limits.get_limit(endpoint)) {
+        let (counted, store) = self.count_in(name, &key, window).await?;
+        if counted.hits > u64::from(limit) {
             let wait = u32::try_from(counted.resets_in.as_secs())
                 .unwrap_or(u32::MAX)
                 .max(1);
             attempt.retry_after = Some(attempt.retry_after.map_or(wait, |w| w.max(wait)));
         }
-        attempt.counted.push((endpoint, key, store));
+        attempt.counted.push((name, key, store));
         Ok(())
     }
 
@@ -279,16 +373,16 @@ impl OAuth2RateLimiter {
     /// The sign-in is already answered, so a hit that cannot be given back is
     /// logged here rather than returned; it closes with its window.
     pub async fn refund_sign_in(&self, attempt: SignInAttempt) {
-        for (endpoint, key, store) in attempt.counted {
+        for (name, key, store) in attempt.counted {
             let refunded = match (store, &self.shared) {
                 (CountedIn::Shared, Some(shared)) => shared.uncount_in_window(&key).await,
                 (CountedIn::Shared | CountedIn::Local, _) => {
-                    self.local.uncount_in_window(&key).await
+                    self.local_store(name).uncount_in_window(&key).await
                 }
             };
             if let Err(failure) = refunded {
                 warn!(
-                    endpoint = endpoint.as_str(),
+                    endpoint = name,
                     error = %failure,
                     "OAuth2 rate limiter could not give back a sign-in attempt's hit"
                 );
@@ -296,14 +390,46 @@ impl OAuth2RateLimiter {
         }
     }
 
-    /// Count one hit in `endpoint`'s window at `key` and report the window.
+    /// Forget the refused passwords counted against `email`, in its minute
+    /// window and its day window, in the shared store and in this process's.
+    ///
+    /// For an account whose password was just reset with a one-time token:
+    /// guesses at the old password say nothing about the new one, and a
+    /// stranger's must not keep the holder out. The address and known-device
+    /// windows are left as they are, and so is a window another replica kept
+    /// of its own while the shared store was down. The reset is already done,
+    /// so a window that cannot be forgotten is logged here; it closes on its
+    /// own.
+    pub async fn forget_refused_passwords(&self, email: &str) {
+        let subject = format!("email:{}", email_digest(email));
+        for name in [
+            OAuth2Endpoint::PasswordLoginAccount.as_str(),
+            ACCOUNT_DAY_WINDOW,
+        ] {
+            let key = Self::window_key(name, &subject);
+            let mut forgotten = self.local_store(name).invalidate(&key).await;
+            if let Some(shared) = &self.shared {
+                forgotten = forgotten.and(shared.invalidate(&key).await);
+            }
+            if let Err(failure) = forgotten {
+                warn!(
+                    endpoint = name,
+                    error = %failure,
+                    "OAuth2 rate limiter could not forget an account's refused passwords"
+                );
+            }
+        }
+    }
+
+    /// Count one hit in the window `name` at `key`, which admits `limit`, and
+    /// report the window.
     async fn status(
         &self,
-        endpoint: OAuth2Endpoint,
+        name: &'static str,
+        limit: u32,
         key: &CacheKey,
     ) -> AppResult<OAuth2RateLimitStatus> {
-        let limit = self.limits.get_limit(endpoint);
-        let counted = self.count(endpoint, key).await?;
+        let (counted, _) = self.count_in(name, key, self.window).await?;
 
         // Requests the window counted before this one.
         let before = u32::try_from(counted.hits.saturating_sub(1)).unwrap_or(u32::MAX);
@@ -323,18 +449,12 @@ impl OAuth2RateLimiter {
         .with_retry_after())
     }
 
-    /// Count one hit at `key`: in the shared store when there is one and it
-    /// answers, else in this process's.
-    async fn count(&self, endpoint: OAuth2Endpoint, key: &CacheKey) -> AppResult<WindowCount> {
-        Ok(self.count_in(endpoint, key, self.window).await?.0)
-    }
-
     /// Count one hit at `key` in a window lasting `window`, naming the store
     /// that counted it: the shared store when there is one and it answers,
     /// else this process's.
     async fn count_in(
         &self,
-        endpoint: OAuth2Endpoint,
+        name: &'static str,
         key: &CacheKey,
         window: Duration,
     ) -> AppResult<(WindowCount, CountedIn)> {
@@ -342,7 +462,7 @@ impl OAuth2RateLimiter {
             match shared.count_in_window(key, window).await {
                 Ok(counted) => return Ok((counted, CountedIn::Shared)),
                 Err(failure) => warn!(
-                    endpoint = endpoint.as_str(),
+                    endpoint = name,
                     error = %failure,
                     "OAuth2 rate limiter's shared store could not count the request; \
                      counting it in this process's window"
@@ -350,20 +470,29 @@ impl OAuth2RateLimiter {
             }
         }
         Ok((
-            self.local.count_in_window(key, window).await?,
+            self.local_store(name).count_in_window(key, window).await?,
             CountedIn::Local,
         ))
     }
 
-    /// The cache key of `endpoint`'s window for `subject` (a metered client
+    /// This process's store for the window `name`.
+    fn local_store(&self, name: &str) -> &InMemoryCache {
+        if name == ACCOUNT_DAY_WINDOW {
+            &self.local_days
+        } else {
+            &self.local
+        }
+    }
+
+    /// The cache key of the window `name` for `subject` (a metered client
     /// address, `user:<id>` for an account's own window, `email:<digest>`
     /// for the account a sign-in names, or `device:<id>` for a known device)
-    fn window_key(endpoint: OAuth2Endpoint, subject: &str) -> CacheKey {
+    fn window_key(name: &str, subject: &str) -> CacheKey {
         CacheKey::new(
             TenantId::nil(),
             Uuid::nil(),
             WINDOW_KEY_NAMESPACE.to_owned(),
-            CacheResource::Custom(format!("{}:{subject}", endpoint.as_str())),
+            CacheResource::Custom(format!("{name}:{subject}")),
         )
     }
 }
@@ -571,5 +700,230 @@ mod tests {
             assert_eq!(attempt.retry_after(), None, "sign-in {n} is admitted");
             limiter.refund_sign_in(attempt).await;
         }
+    }
+
+    /// Guesses slow enough for the account's minute window are bounded over
+    /// the day: the 100th is checked, the 101st is refused for hours, and the
+    /// browser the holder signed in from before still signs in.
+    #[tokio::test]
+    async fn an_account_admits_a_hundred_guesses_a_day_and_its_known_device_still_signs_in() {
+        let limiter = limiter(1_000, 1_000);
+        let cookie = limiter.issue_known_device("admin@example.com");
+        let guess = |n: u8| {
+            let limiter = limiter.clone();
+            async move {
+                limiter
+                    .begin_sign_in(Some(address(n)), "admin@example.com", None)
+                    .await
+                    .unwrap()
+                    .retry_after()
+            }
+        };
+        for n in 0..100 {
+            assert_eq!(guess(n).await, None, "guess {n} is checked");
+        }
+        let wait = guess(100).await.expect("the 101st guess is refused");
+        assert!(
+            wait > 60 * 60,
+            "the wait is the day window's, not the minute's: {wait}"
+        );
+
+        let holder = limiter
+            .begin_sign_in(Some(address(200)), "admin@example.com", Some(&cookie))
+            .await
+            .unwrap();
+        assert_eq!(holder.retry_after(), None, "the known device signs in");
+        let other = limiter
+            .begin_sign_in(Some(address(201)), "other@example.com", None)
+            .await
+            .unwrap();
+        assert_eq!(other.retry_after(), None, "another account is not counted");
+    }
+
+    /// A completed password reset opens both of the account's windows again,
+    /// in any spelling of its address, and no other account's.
+    #[tokio::test]
+    async fn a_reset_password_forgets_the_guesses_at_the_old_one() {
+        let limiter = limiter(1_000, 1_000);
+        for email in ["reset@example.com", "other@example.com"] {
+            for n in 0..100 {
+                let guess = limiter
+                    .begin_sign_in(Some(address(n)), email, None)
+                    .await
+                    .unwrap();
+                assert_eq!(guess.retry_after(), None, "guess {n} at {email} is checked");
+            }
+        }
+
+        limiter
+            .forget_refused_passwords(" Reset@Example.com ")
+            .await;
+
+        let reset = limiter
+            .begin_sign_in(Some(address(200)), "reset@example.com", None)
+            .await
+            .unwrap();
+        assert_eq!(reset.retry_after(), None, "the reset account signs in");
+        let other = limiter
+            .begin_sign_in(Some(address(201)), "other@example.com", None)
+            .await
+            .unwrap();
+        assert!(
+            other.retry_after().is_some(),
+            "another account's day window still refuses"
+        );
+    }
+
+    /// Over a shared store a reset on one replica opens the account on every
+    /// other, and the refund of a sign-in counted before the reset leaves the
+    /// forgotten windows empty rather than below zero.
+    #[tokio::test]
+    async fn a_reset_on_one_replica_opens_the_account_on_another() {
+        // One store behind two limiters, as two replicas share one Redis.
+        let shared = Arc::new(
+            Cache::new(CacheConfig {
+                enable_background_cleanup: false,
+                ..CacheConfig::default()
+            })
+            .await
+            .unwrap(),
+        );
+        let config = RateLimitConfig {
+            password_login_rpm: 1_000,
+            password_login_account_rpm: 10,
+            rate_limit_window_secs: 60,
+            ..RateLimitConfig::default()
+        };
+        let replica = || {
+            OAuth2RateLimiter::new(
+                Some(Arc::clone(&shared)),
+                OAuth2RateLimiter::local_window_store(),
+                &config,
+            )
+        };
+        let (resetting, other) = (replica(), replica());
+        let in_flight = other
+            .begin_sign_in(Some(address(1)), "reset@example.com", None)
+            .await
+            .unwrap();
+        flood_account(&other, "reset@example.com").await;
+
+        resetting
+            .forget_refused_passwords("reset@example.com")
+            .await;
+        other.refund_sign_in(in_flight).await;
+
+        for n in 0..10 {
+            let attempt = other
+                .begin_sign_in(Some(address(n)), "reset@example.com", None)
+                .await
+                .unwrap();
+            assert_eq!(attempt.retry_after(), None, "attempt {n} is checked");
+        }
+        let over = other
+            .begin_sign_in(Some(address(10)), "reset@example.com", None)
+            .await
+            .unwrap();
+        assert!(
+            over.retry_after().is_some(),
+            "the late refund bought no extra guess"
+        );
+    }
+
+    /// A burst the minute window refuses was never checked, so it does not
+    /// spend the day's allowance; a verified password gives its hit back.
+    #[tokio::test]
+    async fn refused_and_verified_attempts_cost_the_day_nothing() {
+        let burst = limiter(1_000, 5);
+        for n in 0..150 {
+            let attempt = burst
+                .begin_sign_in(Some(address(n)), "admin@example.com", None)
+                .await
+                .unwrap();
+            if let Some(wait) = attempt.retry_after() {
+                assert!(wait <= 60, "attempt {n} waits out the minute only: {wait}");
+            }
+        }
+
+        let verified = limiter(1_000, 1_000);
+        for n in 0..150 {
+            let attempt = verified
+                .begin_sign_in(Some(address(n)), "admin@example.com", None)
+                .await
+                .unwrap();
+            assert_eq!(attempt.retry_after(), None, "sign-in {n} is admitted");
+            verified.refund_sign_in(attempt).await;
+        }
+    }
+
+    /// Opening more short windows than a store holds does not forget an
+    /// account's day: one address naming a fresh account each time is refused
+    /// by its own window, and the full day window still refuses.
+    #[tokio::test]
+    async fn a_day_window_outlives_a_flood_of_short_ones() {
+        let limiter = limiter(20, 1_000);
+        for n in 0..100 {
+            let guess = limiter
+                .begin_sign_in(Some(address(n)), "admin@example.com", None)
+                .await
+                .unwrap();
+            assert_eq!(guess.retry_after(), None, "guess {n} is checked");
+        }
+        for n in 0..=LOCAL_WINDOW_CAPACITY {
+            let named = format!("nobody-{n}@example.com");
+            let guess = limiter
+                .begin_sign_in(Some(address(200)), &named, None)
+                .await
+                .unwrap();
+            drop(guess);
+        }
+        let wait = limiter
+            .begin_sign_in(Some(address(100)), "admin@example.com", None)
+            .await
+            .unwrap()
+            .retry_after()
+            .expect("the day is still spent");
+        assert!(wait > 60 * 60, "by the day window, not a short one: {wait}");
+    }
+
+    /// A CLI polling every 5 s never meets the poll's limit, and the two
+    /// device-login endpoints spend separate windows per address.
+    #[tokio::test]
+    async fn device_login_windows_admit_a_normal_poll_and_refuse_a_flood() {
+        let limiter = limiter(1_000, 1_000);
+        let hit = |endpoint: DeviceLoginEndpoint, client: IpAddr| {
+            let limiter = limiter.clone();
+            async move {
+                limiter
+                    .check_device_login(endpoint, client)
+                    .await
+                    .unwrap()
+                    .is_limited
+            }
+        };
+        for n in 0..10 {
+            assert!(
+                !hit(DeviceLoginEndpoint::Authorization, address(1)).await,
+                "login {n} starts"
+            );
+        }
+        assert!(
+            hit(DeviceLoginEndpoint::Authorization, address(1)).await,
+            "the 11th login in a minute is refused"
+        );
+        assert!(
+            !hit(DeviceLoginEndpoint::Authorization, address(2)).await,
+            "another address starts its own"
+        );
+        for n in 0..60 {
+            assert!(
+                !hit(DeviceLoginEndpoint::TokenPoll, address(1)).await,
+                "poll {n} is admitted"
+            );
+        }
+        assert!(
+            hit(DeviceLoginEndpoint::TokenPoll, address(1)).await,
+            "the 61st poll in a minute is refused"
+        );
     }
 }

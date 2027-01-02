@@ -641,6 +641,8 @@ async fn device_login_waiting(
         approved_by: None,
         created_at: now,
         expires_at: now + 600,
+        client_address: None,
+        client_agent: None,
     };
     repos
         .oauth2_server

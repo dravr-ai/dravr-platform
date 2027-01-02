@@ -737,6 +737,7 @@ mod oauth2_apple_account_events_test;
 mod oauth2_apple_login_test;
 mod oauth2_auth_failure_log_level_test;
 mod oauth2_authorize_error_redirect_test;
+mod oauth2_client_fetch_limits_test;
 mod oauth2_client_retention_test;
 mod oauth2_client_scope_test;
 mod oauth2_client_test;

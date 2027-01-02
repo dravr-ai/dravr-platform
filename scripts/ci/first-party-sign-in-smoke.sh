@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ABOUTME: Proves Dravr's web and mobile apps can start sign-in on every origin the server accepts and every run.app origin serving the app
+# ABOUTME: Proves Dravr's web and mobile apps can start sign-in on every origin the server accepts, and that it accepts every origin serving the app
 # ABOUTME: Sends the apps' /oauth2/authorize request on each accepted origin, and fails on a serving origin the server would refuse
 #
 # SPDX-License-Identifier: MIT OR Apache-2.0
@@ -11,8 +11,7 @@
 # through the hosted login page (carnet#787). The server lets them receive a
 # code only on the deployment's own origins: FRONTEND_URL, the OAuth issuer
 # (OAUTH2_ISSUER_URL, else BASE_URL) and ALLOWED_MOBILE_REDIRECT_ORIGINS
-# (terraform local.frontend_extra_origins: frontend_previous_origins, every
-# public_domains hostname and the frontend's run.app URL), see
+# (terraform local.frontend_extra_origins: every public_domains hostname), see
 # FirstPartyRedirects in crates/pierre-auth/src/oauth2_server/first_party.rs.
 # The web app builds its callback from the page's own origin
 # (frontend/src/utils/signIn.ts), so an origin that serves the app but is
@@ -28,10 +27,21 @@
 # It replaced continuous uptime checks, which hit the site every few seconds
 # and kept the api and frontend from ever scaling to zero.
 #
+# Which generated URLs count
+# --------------------------
+# Cloud Run gives the frontend service generated run.app URLs beside the public
+# hostnames. They serve the app only while the service takes traffic from
+# anywhere. When its ingress is limited to the load balancer, or the generated
+# URLs are disabled, they answer nobody: the coverage check has nothing to ask
+# about them, and one still on the accept-list is named and not requested. The
+# service's own description says which, so the smoke needs no change when that
+# setting does.
+#
 # Two checks
 # ----------
 # 1. Coverage: every origin the frontend Cloud Run service is served on (its
-#    run.googleapis.com/urls, which includes status.url) must be one the api
+#    run.googleapis.com/urls, which includes status.url, while they take
+#    traffic from anywhere) must be one the api
 #    accepts. An origin that is not fails by name WITHOUT a request: the
 #    refusal follows from the config, and a refused request would page Slack
 #    through first_party_sign_in_monitoring.tf. Load-balancer hostnames
@@ -172,10 +182,12 @@ print(" ".join(o for o in origins if o.strip()))
 PY
 }
 
-# Every URL Cloud Run serves the frontend on: the run.googleapis.com/urls
+# Every URL Cloud Run gives the frontend: the run.googleapis.com/urls
 # annotation (a JSON list inside the JSON) holds both the project-number URL
-# and the hash URL that status.url reports.
-serving_origins() {
+# and the hash URL that status.url reports. The first word says whether they
+# take traffic from anywhere (`open`) or not (`closed`): ingress-status is what
+# is in force, ingress what was asked for, and a service with neither is open.
+generated_urls() {
     describe "$FRONTEND_SERVICE" "$WORK/frontend.json" || return 1
     python3 -I - "$WORK/frontend.json" <<'PY'
 import json
@@ -183,16 +195,43 @@ import sys
 
 with open(sys.argv[1], encoding="utf-8") as handle:
     service = json.load(handle)
-annotation = service.get("metadata", {}).get("annotations", {}).get("run.googleapis.com/urls", "[]")
-urls = list(json.loads(annotation))
+annotations = service.get("metadata", {}).get("annotations", {})
+urls = list(json.loads(annotations.get("run.googleapis.com/urls", "[]")))
 status_url = service.get("status", {}).get("url")
 if status_url:
     urls.append(status_url)
-print(" ".join(urls))
+ingress = annotations.get("run.googleapis.com/ingress-status") or annotations.get("run.googleapis.com/ingress", "all")
+disabled = annotations.get("run.googleapis.com/default-url-disabled", "false").lower() == "true"
+print("closed" if disabled or ingress != "all" else "open", *urls)
 PY
 }
 
+# Split the accepted origins: the frontend's own generated URLs go to
+# $WORK/closed, every other one stays in $WORK/origins. They are told by the
+# service's URL list, or, once Cloud Run lists none, by their name.
+set_closed_origins_aside() {
+    printf '%s\n' "$1" | normalize_origins > "$WORK/generated"
+    mv "$WORK/origins" "$WORK/accepted"
+    : > "$WORK/origins"
+    : > "$WORK/closed"
+    local origin
+    while IFS= read -r origin; do
+        [ -n "$origin" ] || continue
+        case "$origin" in
+            "https://${FRONTEND_SERVICE}-"*.run.app) echo "$origin" >> "$WORK/closed" ;;
+            *)
+                if grep -qFx -- "$origin" "$WORK/generated"; then
+                    echo "$origin" >> "$WORK/closed"
+                else
+                    echo "$origin" >> "$WORK/origins"
+                fi
+                ;;
+        esac
+    done < "$WORK/accepted"
+}
+
 CHECK_COVERAGE=0
+GENERATED_STATE=""
 if [ -n "${SIGN_IN_SMOKE_ORIGINS:-}" ]; then
     SOURCE="SIGN_IN_SMOKE_ORIGINS"
     RAW_ORIGINS="$SIGN_IN_SMOKE_ORIGINS"
@@ -208,15 +247,27 @@ if [ -n "${SIGN_IN_SMOKE_SERVING_ORIGINS:-}" ]; then
 elif [ -z "${SIGN_IN_SMOKE_ORIGINS:-}" ]; then
     CHECK_COVERAGE=1
     SERVING_SOURCE="URLs of Cloud Run service ${FRONTEND_SERVICE}"
-    RAW_SERVING="$(serving_origins)" || exit 1
+    GENERATED="$(generated_urls)" || exit 1
+    GENERATED_STATE="${GENERATED%% *}"
+    RAW_SERVING="${GENERATED#"$GENERATED_STATE"}"
 fi
 
 printf '%s\n' "$RAW_ORIGINS" | normalize_origins > "$WORK/origins"
+if [ "$GENERATED_STATE" = closed ]; then
+    CHECK_COVERAGE=0
+    set_closed_origins_aside "$RAW_SERVING"
+fi
 ORIGIN_COUNT="$(grep -c . "$WORK/origins" || true)"
 
 echo "==== First-party sign-in smoke ===="
 echo "  accepted origins from: ${SOURCE}"
 [ "$CHECK_COVERAGE" -eq 1 ] && echo "  serving origins from:  ${SERVING_SOURCE}"
+if [ "$GENERATED_STATE" = closed ]; then
+    echo "  generated URLs of Cloud Run service ${FRONTEND_SERVICE} take no outside traffic: none serves the app"
+    while IFS= read -r origin; do
+        echo "➖ ${origin}: accepted, serves nobody, not requested"
+    done < "$WORK/closed"
+fi
 [ -n "$ENDPOINT" ] && echo "  requests to:           ${ENDPOINT} (SIGN_IN_SMOKE_ENDPOINT)"
 
 if [ "$ORIGIN_COUNT" -eq 0 ]; then
@@ -338,8 +389,7 @@ cat <<'EOF'
 Athletes opening the app on a failing origin cannot sign in. Every origin the
 app is served from must be one the server accepts: FRONTEND_URL, the issuer
 (OAUTH2_ISSUER_URL, else BASE_URL) or ALLOWED_MOBILE_REDIRECT_ORIGINS, which
-terraform sets from frontend_base_url, frontend_previous_origins, every
-public_domains hostname and the frontend's own run.app URLs
+terraform sets from frontend_base_url and every public_domains hostname
 (dravr-chantier infra/environments/dev/main.tf). A 400 on an
 origin listed there means the server's FirstPartyRedirects regressed; a
 transport error or 5xx means the origin does not route to the api at all. See

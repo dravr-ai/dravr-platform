@@ -32,6 +32,7 @@
 //! every grant.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 use axum::{
     extract::{Form, State},
@@ -50,6 +51,7 @@ use pierre_core::html::{escape_html_attribute, with_hosted_page_css};
 use pierre_core::models::{
     AccountOrigin, LegalAcceptanceInput, LegalAcceptanceSource, LegalAcceptanceSurface, LegalStatus,
 };
+use pierre_middleware::PeerAddress;
 use pierre_services::legal_acceptance::record_legal_acceptance;
 use tracing::{error, info, warn};
 use uuid::Uuid;
@@ -150,10 +152,13 @@ impl OAuth2Routes {
     /// the same request, which then proceeds as it would have.
     pub(super) async fn handle_legal_accept_submit(
         State(context): State<OAuth2Context>,
+        peer: PeerAddress,
         headers: HeaderMap,
         Form(form): Form<HashMap<String, String>>,
     ) -> Response {
-        let (request, user_id) = match Self::verified_legal_form(&context, &headers, &form).await {
+        let client = Self::client_of(&context, peer, &headers);
+        let verified = Self::verified_legal_form(&context, client, &headers, &form).await;
+        let (request, user_id) = match verified {
             Ok(verified) => verified,
             Err(response) => return *response,
         };
@@ -187,6 +192,7 @@ impl OAuth2Routes {
     /// not this account's.
     async fn verified_legal_form(
         context: &OAuth2Context,
+        client: Option<IpAddr>,
         headers: &HeaderMap,
         form: &HashMap<String, String>,
     ) -> Result<(AuthorizeRequest, Uuid), Box<Response>> {
@@ -204,6 +210,7 @@ impl OAuth2Routes {
         };
         // Only a verified client is ever named in the receipt or carried on.
         if let Err(rejection) = Self::authorization_server(context)
+            .for_client(client)
             .check_authorize_request(&request)
             .await
         {

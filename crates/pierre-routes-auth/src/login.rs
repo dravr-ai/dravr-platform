@@ -756,6 +756,9 @@ pub(crate) async fn handle_complete_reset(
         .revoke_user_tokens(user_id, Timestamp::now())
         .await?;
 
+    // Guesses at the old password no longer hold the account's holder out.
+    lift_refused_password_block(&resources, user_id).await;
+
     info!(user_id = %user_id, "Password reset completed via one-time token");
 
     Ok((
@@ -763,6 +766,29 @@ pub(crate) async fn handle_complete_reset(
         Json(json!({ "message": "Password has been reset successfully" })),
     )
         .into_response())
+}
+
+/// Forget the refused passwords counted against the account `user_id`, whose
+/// password was just reset.
+///
+/// The password is already changed and the token spent, so an account that
+/// cannot be read here is logged, never answered as a failed reset: its
+/// windows close on their own.
+async fn lift_refused_password_block(resources: &AuthRoutesContext, user_id: uuid::Uuid) {
+    match resources.repos.users.get_global(user_id).await {
+        Ok(Some(user)) => {
+            resources
+                .rate_limiter
+                .forget_refused_passwords(&user.email)
+                .await;
+        }
+        Ok(None) => warn!(user_id = %user_id, "Account gone once its password was reset"),
+        Err(e) => error!(
+            user_id = %user_id,
+            error = %e,
+            "Password reset, but its refused-password windows were not forgotten"
+        ),
+    }
 }
 
 /// Handle self-service forgot-password requests
