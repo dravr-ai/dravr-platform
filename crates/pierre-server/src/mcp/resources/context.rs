@@ -42,6 +42,8 @@ use pierre_database::backends::StoreListingsRepository;
 use pierre_database::database::repositories::AgentsRepository;
 use pierre_services::admin_mail::PendingSignupMail;
 #[cfg(feature = "protocol-rest")]
+use pierre_services::admin_step_up::AdminStepUp;
+#[cfg(feature = "protocol-rest")]
 use pierre_services::passkey_enrolment::{self, PasskeyEnrolment, PasskeyEnrolmentParts};
 #[cfg(feature = "health-sync")]
 use pierre_services::personal_bests::PersonalBests;
@@ -451,6 +453,14 @@ impl ServerContext {
         })))
     }
 
+    /// Passkey confirmation of a console action that yields a super-admin
+    /// credential, over this server's ceremonies; it refuses each of them
+    /// where passkeys are off.
+    #[must_use]
+    pub fn admin_step_up(&self) -> AdminStepUp {
+        AdminStepUp::new(Arc::clone(&self.common.repos), self.auth.passkeys.clone())
+    }
+
     /// Passkey confirmation of a step-up or agent-write approval on the
     /// consent screen (carnet#1849): this server's ceremonies, and the web
     /// app's Settings section an athlete with no passkey is sent to; `None`
@@ -631,6 +641,7 @@ impl ServerContext {
             data: self.data(),
             tool_selection: self.mcp.tool_selection.clone(),
             llm_chain: self.common.config.llm_chain.clone(),
+            step_up: self.admin_step_up(),
         }
     }
 }

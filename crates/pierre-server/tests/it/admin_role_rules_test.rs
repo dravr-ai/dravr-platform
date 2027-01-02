@@ -38,9 +38,10 @@ use std::sync::Arc;
 use axum::Router;
 use common::{acting_on, generate_test_token};
 use dravr_tronc::dates::Timestamp;
-use helpers::axum_test::AxumTestRequest;
+use helpers::admin_step_up::{confirmed, server_with_passkeys};
+use helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use helpers::device_approval;
-use helpers::passkey::{enrol_passkey, passkeys_on};
+use helpers::passkey::enrol_passkey;
 use pierre_core::admin::models::{
     AdminPermission, CreateAdminTokenRequest, DELETED_ACCOUNT_ADMIN, DELETED_ACCOUNT_LABEL,
     DEVICE_CLI_DELETED_ACCOUNT_SERVICE,
@@ -69,13 +70,10 @@ use uuid::Uuid;
 const PASSWORD: &str = "Standing-1574!";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
-/// A server with passkeys on, which an approval on the device page takes.
+/// A server with passkeys on, which an approval on the device page and the
+/// console's gated actions take.
 async fn server() -> Arc<ServerContext> {
-    common::init_server_config();
-    common::init_test_http_clients();
-    common::create_test_server_resources_with_config(passkeys_on(common::test_server_config()))
-        .await
-        .unwrap()
+    server_with_passkeys().await
 }
 
 /// An active account with `role`, and the bearer header of its session.
@@ -129,6 +127,31 @@ async fn change_admin(
         .send(WebAdminRoutes::routes(resources.web_admin_context()))
         .await;
     (response.status(), response.text())
+}
+
+/// Promote `target` as the admin whose session `bearer` is, confirmed with
+/// that admin's passkey.
+async fn promote(resources: &Arc<ServerContext>, bearer: &str, target: Uuid) -> (u16, String) {
+    let action = json!({ "action": "promote_user", "user_id": target });
+    let body = confirmed(resources, bearer, &action, json!({})).await;
+    let response = AxumTestRequest::post(&format!("/api/admin/users/{target}/promote"))
+        .header("authorization", bearer)
+        .json(&body)
+        .send(WebAdminRoutes::routes(resources.web_admin_context()))
+        .await;
+    (response.status(), response.text())
+}
+
+/// Rotate the super-admin token `token_id` from the console, confirmed with
+/// the passkey of the admin whose session `bearer` is.
+async fn rotate(resources: &Arc<ServerContext>, bearer: &str, token_id: &str) -> AxumTestResponse {
+    let action = json!({ "action": "rotate_token", "token_id": token_id });
+    let body = confirmed(resources, bearer, &action, json!({})).await;
+    AxumTestRequest::post(&format!("/api/admin/tokens/{token_id}/rotate"))
+        .header("authorization", bearer)
+        .json(&body)
+        .send(console(resources))
+        .await
 }
 
 /// The console's listing of every account, as the session `bearer` is; the
@@ -232,7 +255,7 @@ async fn an_admin_promotes_a_user_who_then_manages_admins() {
     let (status, body) = list_users(&resources, &second_auth).await;
     assert_eq!(status, 403, "a user reads no admin roster: {body}");
 
-    let (status, body) = change_admin(&resources, &first_auth, second.id, "promote").await;
+    let (status, body) = promote(&resources, &first_auth, second.id).await;
     assert_eq!(status, 200, "an admin promotes a user: {body}");
     let promoted: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(promoted["user"]["role"], "admin");
@@ -413,7 +436,7 @@ async fn an_admin_does_not_suspend_itself_and_suspends_another_admin() {
 
 /// The admin context the composition root builds from a `ServerContext`.
 fn admin_context(resources: &Arc<ServerContext>) -> AdminApiContext {
-    AdminApiContext::new(AdminApiContextInit {
+    let mut context = AdminApiContext::new(AdminApiContextInit {
         database: resources.agent.database.clone(),
         repos: resources.common.repos.clone(),
         jwt_secret: resources.auth.admin_jwt_secret.to_string(),
@@ -431,7 +454,9 @@ fn admin_context(resources: &Arc<ServerContext>) -> AdminApiContext {
         training_catalogue_registry: resources.mcp.training_catalogue_registry.clone(),
         contremaitre_config: None,
         app_behavior: resources.common.config.app_behavior.clone(),
-    })
+    });
+    context.step_up = resources.admin_step_up();
+    context
 }
 
 /// The admin-token mount `pierre-cli` reaches, device login included. Every
@@ -521,7 +546,20 @@ async fn suspend(resources: &Arc<ServerContext>, bearer: &str, target: Uuid) -> 
     (response.status(), response.text())
 }
 
-/// Approve `target` again from the console.
+/// Approve the suspended admin `target` again from the console, confirmed
+/// with the passkey of the admin whose session `bearer` is.
+async fn reinstate(resources: &Arc<ServerContext>, bearer: &str, target: Uuid) -> (u16, String) {
+    let action = json!({ "action": "reinstate_admin", "user_id": target });
+    let body = confirmed(resources, bearer, &action, json!({})).await;
+    let response = AxumTestRequest::post(&format!("/api/admin/approve-user/{target}"))
+        .header("authorization", bearer)
+        .json(&body)
+        .send(console(resources))
+        .await;
+    (response.status(), response.text())
+}
+
+/// Approve `target`, a user, from the console.
 async fn approve(resources: &Arc<ServerContext>, bearer: &str, target: Uuid) -> (u16, String) {
     let response = AxumTestRequest::post(&format!("/api/admin/approve-user/{target}"))
         .header("authorization", bearer)
@@ -643,7 +681,7 @@ async fn a_demoted_admin_loses_the_device_logins_it_approved() {
 
     // Revoked, not merely refused while the role is gone: the token stays
     // dead once the account is an admin again.
-    let (status, body) = change_admin(&resources, &staying_auth, leaving.id, "promote").await;
+    let (status, body) = promote(&resources, &staying_auth, leaving.id).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(
         lists_users(&resources, &leaving_cli).await,
@@ -704,7 +742,7 @@ async fn a_suspended_admin_loses_its_device_login_and_approves_no_new_one() {
     let (status, minted) = poll_device_token(&resources, &device_code).await;
     assert_eq!(status, 200, "{minted}");
 
-    let (status, body) = approve(&resources, &staying_auth, leaving.id).await;
+    let (status, body) = reinstate(&resources, &staying_auth, leaving.id).await;
     assert_eq!(status, 200, "{body}");
     assert!(stored(&resources, leaving.id).await.is_active_admin());
     assert_eq!(
@@ -892,9 +930,15 @@ const RESET_TOKEN_NOT_QUOTED: &str = "[a reset token, not quoted]";
 /// token on the very failure where a reset that should have been refused
 /// went through, so it is replaced in what is quoted and returned apart
 /// for the one test that completes the reset.
-async fn reset_password(router: Router, path: &str, bearer: &str) -> (u16, String, Option<String>) {
+async fn reset_password(
+    router: Router,
+    path: &str,
+    bearer: &str,
+    body: &Value,
+) -> (u16, String, Option<String>) {
     let response = AxumTestRequest::post(path)
         .header("authorization", bearer)
+        .json(body)
         .send(router)
         .await;
     let status = response.status();
@@ -940,8 +984,8 @@ async fn complete_reset(resources: &Arc<ServerContext>, reset_token: &str, passw
 
 /// The reset route answers with the reset token itself, and whoever holds it
 /// chooses the account's next password and signs in as the account. An
-/// admin's console session is handed a working reset for a user, and one for
-/// another admin.
+/// admin's console session is handed a working reset for a user, and, once
+/// confirmed with a passkey, one for another admin.
 #[tokio::test]
 async fn an_admins_session_resets_a_users_password_and_another_admins() {
     let resources = server().await;
@@ -950,8 +994,13 @@ async fn an_admins_session_resets_a_users_password_and_another_admins() {
     let (athlete, _) = account(&resources, "athlete@example.com", UserRole::User).await;
     let console_path = |target: Uuid| format!("/api/admin/users/{target}/reset-password");
 
-    let (status, body, reset_token) =
-        reset_password(console(&resources), &console_path(athlete.id), &peer_auth).await;
+    let (status, body, reset_token) = reset_password(
+        console(&resources),
+        &console_path(athlete.id),
+        &peer_auth,
+        &json!({}),
+    )
+    .await;
     assert_eq!(status, 200, "an admin's session resets a user: {body}");
     let reset_token = reset_token.expect("the answer carries the reset token");
     assert_eq!(reset_tokens_issued_for(&resources, athlete.id).await, 1);
@@ -960,8 +1009,15 @@ async fn an_admins_session_resets_a_users_password_and_another_admins() {
         200
     );
 
-    let (status, body, _) =
-        reset_password(console(&resources), &console_path(admin.id), &peer_auth).await;
+    let action = json!({ "action": "reset_admin_password", "user_id": admin.id });
+    let confirmation = confirmed(&resources, &peer_auth, &action, json!({})).await;
+    let (status, body, _) = reset_password(
+        console(&resources),
+        &console_path(admin.id),
+        &peer_auth,
+        &confirmation,
+    )
+    .await;
     assert_eq!(status, 200, "an admin's session resets an admin: {body}");
     assert_eq!(reset_tokens_issued_for(&resources, admin.id).await, 1);
 }
@@ -1153,11 +1209,7 @@ async fn a_deleted_admin_is_named_by_no_token_row_however_it_was_rotated() {
         .id;
 
     // `staying` rotates it from the console and holds the replacement.
-    let response = AxumTestRequest::post(&format!("/api/admin/tokens/{original}/rotate"))
-        .header("authorization", &staying_auth)
-        .json(&json!({}))
-        .send(console(&resources))
-        .await;
+    let response = rotate(&resources, &staying_auth, &original).await;
     assert_eq!(response.status(), 200, "{}", response.body_text());
     let rotated: Value = response.json();
     let replacement = rotated["data"]["token_id"].as_str().unwrap().to_owned();
@@ -1427,11 +1479,7 @@ async fn a_deleted_admins_device_login_is_kept_and_refused_reactivated_or_rotate
 
     // Rotated from there by another admin: the replacement is live, signed
     // now, and acts as the same admin that is no account.
-    let response = AxumTestRequest::post(&format!("/api/admin/tokens/{login}/rotate"))
-        .header("authorization", &staying_auth)
-        .json(&json!({}))
-        .send(console(&resources))
-        .await;
+    let response = rotate(&resources, &staying_auth, &login).await;
     assert_eq!(response.status(), 200, "{}", response.body_text());
     let rotated: Value = response.json();
     let replacement = admin_tokens
@@ -1657,7 +1705,7 @@ async fn a_promotion_ends_the_impersonations_open_on_the_new_admin() {
     let as_bystander = impersonate(&resources, &other_auth, bystander.id).await;
     assert_eq!(reads_own_stats(&resources, &as_rising).await, 200);
 
-    let (status, body) = change_admin(&resources, &other_auth, rising.id, "promote").await;
+    let (status, body) = promote(&resources, &other_auth, rising.id).await;
     assert_eq!(status, 200, "{body}");
 
     assert!(
@@ -1873,7 +1921,7 @@ async fn an_account_that_is_not_active_is_not_promoted() {
     // Approved first, then promoted.
     let (status, body) = approve(&resources, &session, waiting.id).await;
     assert_eq!(status, 200, "{body}");
-    let (status, body) = change_admin(&resources, &session, waiting.id, "promote").await;
+    let (status, body) = promote(&resources, &session, waiting.id).await;
     assert_eq!(status, 200, "an approved account is promoted: {body}");
     assert!(stored(&resources, waiting.id).await.is_active_admin());
 }

@@ -7,10 +7,12 @@
 import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { adminApi } from '../services/api';
+import { confirmWithPasskey } from '../services/api/adminStepUp';
 import type { User, UserTier } from '../types/api';
 import { hasAdminRole } from '@pierre/shared-types';
 import { ALERT_TONE, Button, Card, Select } from './ui';
 import { Badge } from './ui/Badge';
+import AdminActionError from './AdminActionError';
 import PasswordResetModal from './PasswordResetModal';
 import { useAuth } from '../hooks/useAuth';
 import { QUERY_KEYS } from '@pierre/shared-constants';
@@ -18,7 +20,7 @@ import FeatureFlagsPanel from './FeatureFlagsPanel';
 import UserCohortEditor from './UserCohortEditor';
 import { formatCost } from '../utils/formatCost';
 import { formatDateTime } from '@pierre/chat-utils';
-import { ADMIN_LOCALE, describeAdminError } from '../utils/adminLocale';
+import { ADMIN_LOCALE } from '../utils/adminLocale';
 import { offersSuspend } from '../utils/suspendOffer';
 import { useDialog } from '../hooks/useDialog';
 import { ADMIN_TIER_OPTIONS, adminTierLabel, knownAdminTier } from '../utils/adminTier';
@@ -162,8 +164,13 @@ export default function UserDetailDrawer({
   });
 
   const setAdminRoleMutation = useMutation({
-    mutationFn: (makeAdmin: boolean) =>
-      user ? adminApi.setUserAdminRole(user.id, makeAdmin) : Promise.reject(new Error('no user')),
+    mutationFn: (makeAdmin: boolean) => {
+      if (!user) return Promise.reject(new Error('no user'));
+      if (!makeAdmin) return adminApi.setUserAdminRole(user.id, false);
+      return confirmWithPasskey({ action: 'promote_user', user_id: user.id }, true, (passkey) =>
+        adminApi.setUserAdminRole(user.id, true, ...(passkey ? [passkey] : [])),
+      );
+    },
     onSuccess: () => {
       setRoleConfirming(false);
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.adminUsers.list() });
@@ -786,7 +793,7 @@ export default function UserDetailDrawer({
                   <p className="text-sm text-on-surface">
                     {isAdmin
                       ? `${user.email} loses every admin power, and its device logins and impersonations end.`
-                      : `${user.email} gets every admin power, including managing other admins.`}
+                      : `${user.email} gets every admin power, including managing other admins. You confirm it with your passkey.`}
                   </p>
                   <div className="flex gap-2">
                     <Button
@@ -808,7 +815,10 @@ export default function UserDetailDrawer({
 
               {setAdminRoleMutation.isError && (
                 <p className="text-error text-xs" role="alert">
-                  {describeAdminError(setAdminRoleMutation.error, 'Could not change the admin role. Please try again.')}
+                  <AdminActionError
+                    error={setAdminRoleMutation.error}
+                    fallback="Could not change the admin role. Please try again."
+                  />
                 </p>
               )}
 

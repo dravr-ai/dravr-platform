@@ -4,8 +4,10 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
-import { Button, Card, CardHeader, Badge, Textarea, ALERT_TONE } from './ui';
+import { Alert, Button, Card, CardHeader, Badge, Textarea, ALERT_TONE } from './ui';
+import AdminActionError from './AdminActionError';
 import { adminApi } from '../services/api';
+import { confirmWithPasskey } from '../services/api/adminStepUp';
 import type { AdminToken } from '../types/api';
 import type { RotateAdminTokenResponse } from '@pierre/shared-types';
 import { QUERY_KEYS } from '@pierre/shared-constants';
@@ -154,7 +156,10 @@ export default function ApiKeyDetails({ token, onBack }: ApiKeyDetailsProps) {
   });
 
   const rotateTokenMutation = useMutation({
-    mutationFn: () => adminApi.rotateAdminToken(token.id),
+    mutationFn: () =>
+      confirmWithPasskey({ action: 'rotate_token', token_id: token.id }, token.is_super_admin, (passkey) =>
+        adminApi.rotateAdminToken(token.id, ...(passkey ? [{ passkey }] : [])),
+      ),
     onSuccess: (data) => {
       setRotated(data);
       setShowRotateModal(true);
@@ -173,7 +178,9 @@ export default function ApiKeyDetails({ token, onBack }: ApiKeyDetailsProps) {
 
   const handleRotate = () => {
     const confirmed = confirm(
-      `Are you sure you want to rotate the API token for "${token.service_name}"? The current token will be invalidated and a new one will be generated.`
+      `Are you sure you want to rotate the API token for "${token.service_name}"? The current token will be invalidated and a new one will be generated.${
+        token.is_super_admin ? ' You confirm it with your passkey, and the new token lasts at most 365 days.' : ''
+      }`
     );
     if (confirmed) {
       rotateTokenMutation.mutate();
@@ -255,6 +262,15 @@ export default function ApiKeyDetails({ token, onBack }: ApiKeyDetailsProps) {
             )}
           </div>
         </CardHeader>
+
+        {rotateTokenMutation.isError && (
+          <Alert tone="error" role="alert" className="mb-4 border rounded-md">
+            <AdminActionError
+              error={rotateTokenMutation.error}
+              fallback="Could not rotate the token. Please try again."
+            />
+          </Alert>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
           <div>

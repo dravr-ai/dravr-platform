@@ -23,6 +23,7 @@ use pierre_core::models::{TenantId, User, UserStatus, UserTier};
 use pierre_core::pagination::{Cursor, PaginationParams};
 use pierre_middleware::redaction::mask_email;
 use pierre_services::admin_ops::{self, AccountCaller, AdminStandingLost};
+use pierre_services::admin_step_up::{AdminAction, ConfirmedRequest};
 use pierre_services::analytics::cache_user_email;
 use pierre_services::onboarding_reset::kept_for_groups;
 use pierre_services::user_approval::{announce_approval, ApprovedAccount};
@@ -30,6 +31,7 @@ use pierre_services::user_removal::held_providers;
 
 use super::api_keys::json_response;
 use super::linked_channels;
+use super::step_up::require_confirmation;
 use super::types::{
     AdminResponse, ApproveUserRequest, ListUsersQuery, SuspendUserRequest, UserActivityQuery,
 };
@@ -437,6 +439,9 @@ pub(super) fn token_tenant(token: &ValidatedAdminToken) -> AppResult<Option<Tena
 /// super-admin token, 403 otherwise; and a token scoped to one tenant
 /// approves only a user held entirely within it, 403 otherwise, as it
 /// deletes one.
+///
+/// Reinstating an admin also takes the approving admin's passkey
+/// confirmation of this very approval: it hands back every power.
 pub(crate) async fn handle_approve_user(
     State(context): State<Arc<AdminApiContext>>,
     Extension(admin_token): Extension<ValidatedAdminToken>,
@@ -469,6 +474,16 @@ pub(crate) async fn handle_approve_user(
     // it is in, so it takes the token's tenant too.
     let (acting, _) = account_in_reach(ctx, &admin_token, &caller, &user_id).await?;
     let user_uuid = acting.id();
+    let account = acting.account();
+    if account.role.is_admin() {
+        // Answered from this read, not the write's own: an admin another one
+        // suspends in between must not be reinstated with no confirmation.
+        if account.user_status == UserStatus::Active {
+            return Err(AppError::invalid_input("User is already approved"));
+        }
+        let action = AdminAction::ReinstateAdmin { user_id: user_uuid };
+        require_confirmation(ctx, &admin_token, &action, request.passkey.as_ref()).await?;
+    }
 
     // One approval for every surface (the CLI, the console, the Slack room):
     // the admin behind the token is recorded as the approver, and the user
@@ -618,11 +633,13 @@ pub(crate) async fn handle_suspend_user(
 /// and is handed a reset token as it suspends or deletes: only for a user
 /// held entirely within that tenant (403 otherwise, nothing issued). Whoever
 /// holds the reset token signs in as the whole account, in every tenant it
-/// is in.
+/// is in, so a reset for an admin's account also takes the signed-in admin's
+/// passkey confirmation of this very reset.
 pub(crate) async fn handle_reset_user_password(
     State(context): State<Arc<AdminApiContext>>,
     Extension(admin_token): Extension<ValidatedAdminToken>,
     Path(user_id): Path<String>,
+    body: Option<Json<ConfirmedRequest>>,
 ) -> AppResult<impl IntoResponse> {
     if !admin_token
         .permissions
@@ -651,6 +668,11 @@ pub(crate) async fn handle_reset_user_password(
     let (acting, _) = account_in_reach(ctx, &admin_token, &caller, &user_id).await?;
     let user_uuid = acting.id();
     let user = acting.account();
+    if user.role.is_admin() {
+        let proof = body.and_then(|Json(body)| body.passkey);
+        let action = AdminAction::ResetAdminPassword { user_id: user_uuid };
+        require_confirmation(ctx, &admin_token, &action, proof.as_ref()).await?;
+    }
 
     // Audit identity: the admin when the token names one, else the service.
     let reset_by = caller.audit_name();

@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ApiKeyDetails from '../ApiKeyDetails';
+import { confirmWithPasskey, StepUpRefusedError } from '../../services/api/adminStepUp';
 import type { AdminToken } from '../../types/api';
 
 const revokeAdminToken = vi.fn();
@@ -21,6 +22,11 @@ vi.mock('../../services/api', () => ({
     revokeAdminToken: (...args: unknown[]) => revokeAdminToken(...args),
     rotateAdminToken: (...args: unknown[]) => rotateAdminToken(...args),
   },
+}));
+
+vi.mock('../../services/api/adminStepUp', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/api/adminStepUp')>()),
+  confirmWithPasskey: vi.fn(),
 }));
 
 const token: AdminToken = {
@@ -37,13 +43,13 @@ const token: AdminToken = {
   token_prefix: 'pierre_at_abc',
 };
 
-function renderDetails(onBack = vi.fn()) {
+function renderDetails(onBack = vi.fn(), shown = token) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   render(
     <QueryClientProvider client={queryClient}>
-      <ApiKeyDetails token={token} onBack={onBack} />
+      <ApiKeyDetails token={shown} onBack={onBack} />
     </QueryClientProvider>,
   );
   return { onBack };
@@ -53,6 +59,7 @@ describe('ApiKeyDetails', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(confirmWithPasskey).mockImplementation((_action, _takesPasskey, send) => send());
   });
 
   afterEach(() => {
@@ -110,6 +117,33 @@ describe('ApiKeyDetails', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.getByRole('dialog', { name: 'API Token Rotated Successfully' })).toBeInTheDocument();
     expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it('rotates a super-admin token with the passkey proof made for it', async () => {
+    const proof = { ceremony_id: 'ceremony-1', response: { id: 'cred-a' } };
+    vi.mocked(confirmWithPasskey).mockImplementation((_action, _takesPasskey, send) => send(proof as never));
+    rotateAdminToken.mockResolvedValue({ jwt_token: 'pierre_at_rotated_jwt', service_name: 'svc', token_prefix: 'new_prefix' });
+    renderDetails(vi.fn(), { ...token, is_super_admin: true });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rotate Key' }));
+
+    expect(await screen.findByText('API Token Rotated Successfully')).toBeInTheDocument();
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('lasts at most 365 days'));
+    expect(vi.mocked(confirmWithPasskey).mock.calls[0].slice(0, 2)).toEqual([
+      { action: 'rotate_token', token_id: 'token-1' },
+      true,
+    ]);
+    expect(rotateAdminToken).toHaveBeenCalledWith('token-1', { passkey: proof });
+  });
+
+  it('says why a rotation was refused', async () => {
+    vi.mocked(confirmWithPasskey).mockRejectedValue(new StepUpRefusedError('notConfirmed'));
+    renderDetails(vi.fn(), { ...token, is_super_admin: true });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rotate Key' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('did not confirm this, so nothing changed');
+    expect(rotateAdminToken).not.toHaveBeenCalled();
   });
 
   it('revokes the token and returns to the list', async () => {

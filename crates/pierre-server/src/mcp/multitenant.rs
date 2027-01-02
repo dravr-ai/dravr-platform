@@ -529,6 +529,9 @@ impl ProviderToolRouter {
             // Slack card's do: the room line, the in-app notice and the email.
             admin_context.coach_access_notices = Some(Arc::new(coach_access_notices(resources)));
             admin_context.human_check_configured = resources.auth.human_check.is_some();
+            // A super-admin token, a promotion and a way into an admin's account
+            // each take the signed-in admin's passkey.
+            admin_context.step_up = resources.admin_step_up();
             #[cfg(feature = "client-messaging")]
             {
                 admin_context.approval_notifier = Some(ApprovalNotifier::from_context(resources));

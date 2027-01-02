@@ -4,9 +4,29 @@
 import React, { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { adminApi } from '../services/api';
+import { confirmWithPasskey } from '../services/api/adminStepUp';
 import type { AdminPermission, CreateAdminTokenResponse } from '../types/api';
 import { BADGE_TONE, Textarea, Input, ALERT_TONE } from './ui';
-import { describeAdminError } from '../utils/adminLocale';
+import AdminActionError from './AdminActionError';
+
+/** The longest a super-admin token lives, in days; the server refuses more, and none at all. */
+const SUPER_ADMIN_MAX_DAYS = 365;
+
+/** What the form asks for a token with. */
+interface TokenRequest {
+  service_name: string;
+  service_description?: string;
+  permissions?: string[];
+  is_super_admin: boolean;
+  expires_in_days?: number;
+}
+
+/** Mint the token, with the admin's passkey when the server asks for it. */
+function createToken({ is_super_admin, ...named }: TokenRequest): Promise<CreateAdminTokenResponse> {
+  return confirmWithPasskey({ action: 'create_token', ...named }, is_super_admin, (passkey) =>
+    adminApi.createAdminToken({ ...named, is_super_admin, ...(passkey && { passkey }) }),
+  );
+}
 
 interface CreateApiKeyProps {
   onBack: () => void;
@@ -69,13 +89,7 @@ export default function CreateApiKey({ onBack, onTokenCreated }: CreateApiKeyPro
   const [neverExpires, setNeverExpires] = useState(false);
 
   const createTokenMutation = useMutation({
-    mutationFn: (data: {
-      service_name: string;
-      service_description?: string;
-      permissions?: string[];
-      is_super_admin?: boolean;
-      expires_in_days?: number;
-    }) => adminApi.createAdminToken(data),
+    mutationFn: createToken,
     onSuccess: (response) => {
       onTokenCreated(response);
     },
@@ -112,8 +126,8 @@ export default function CreateApiKey({ onBack, onTokenCreated }: CreateApiKeyPro
   const handleSuperAdminToggle = (checked: boolean) => {
     setIsSuperAdmin(checked);
     if (checked) {
-      setNeverExpires(true);
-      setExpiresInDays(null);
+      setNeverExpires(false);
+      setExpiresInDays(Math.min(expiresInDays ?? SUPER_ADMIN_MAX_DAYS, SUPER_ADMIN_MAX_DAYS));
     }
   };
 
@@ -136,8 +150,8 @@ export default function CreateApiKey({ onBack, onTokenCreated }: CreateApiKeyPro
       <div className="bg-surface-container-low/60 border ghost-border rounded-lg p-6">
         <form onSubmit={handleSubmit} className="space-y-6">
           {createTokenMutation.error && (
-            <div className={`${ALERT_TONE.error.tone} border px-4 py-3 rounded`}>
-              {describeAdminError(createTokenMutation.error, "Failed to create token")}
+            <div role="alert" className={`${ALERT_TONE.error.tone} border px-4 py-3 rounded`}>
+              <AdminActionError error={createTokenMutation.error} fallback="Failed to create token" />
             </div>
           )}
 
@@ -181,7 +195,7 @@ export default function CreateApiKey({ onBack, onTokenCreated }: CreateApiKeyPro
                 <div>
                   <div className="font-medium text-on-surface">Super Admin API Token</div>
                   <p className="text-sm text-on-surface-variant">
-                    Grants all permissions and never expires. Use with extreme caution.
+                    Grants all permissions for at most {SUPER_ADMIN_MAX_DAYS} days. You confirm it with your passkey.
                   </p>
                 </div>
               </label>
@@ -250,11 +264,11 @@ export default function CreateApiKey({ onBack, onTokenCreated }: CreateApiKeyPro
           )}
 
           {/* Expiration */}
-          {!isSuperAdmin && (
-            <div className="space-y-4">
-              <h3 className="text-lg font-medium text-on-surface">Expiration</h3>
+          <div className="space-y-4">
+            <h3 className="text-lg font-medium text-on-surface">Expiration</h3>
 
-              <div className="space-y-3">
+            <div className="space-y-3">
+              {!isSuperAdmin && (
                 <label className="flex items-center gap-3 cursor-pointer">
                   <input
                     type="checkbox"
@@ -271,24 +285,29 @@ export default function CreateApiKey({ onBack, onTokenCreated }: CreateApiKeyPro
                   />
                   <span className="font-medium text-on-surface">Never expires</span>
                 </label>
+              )}
 
-                {!neverExpires && (
-                  <div className="w-48">
-                    <Input
-                      id="expiresInDays"
-                      label="Expires in (days)"
-                      type="number"
-                      min="1"
-                      max="3650"
-                      value={expiresInDays || ''}
-                      onChange={(e) => setExpiresInDays(e.target.value ? parseInt(e.target.value) : null)}
-                      helpText="Recommended: 365 days (1 year) for production services"
-                    />
-                  </div>
-                )}
-              </div>
+              {!neverExpires && (
+                <div className="w-48">
+                  <Input
+                    id="expiresInDays"
+                    label="Expires in (days)"
+                    type="number"
+                    min="1"
+                    max={isSuperAdmin ? SUPER_ADMIN_MAX_DAYS : 3650}
+                    required={isSuperAdmin}
+                    value={expiresInDays || ''}
+                    onChange={(e) => setExpiresInDays(e.target.value ? parseInt(e.target.value) : null)}
+                    helpText={
+                      isSuperAdmin
+                        ? `1 to ${SUPER_ADMIN_MAX_DAYS} days for a super-admin token`
+                        : 'Recommended: 365 days (1 year) for production services'
+                    }
+                  />
+                </div>
+              )}
             </div>
-          )}
+          </div>
 
           {/* Actions */}
           <div className="flex items-center gap-3 pt-4 border-t ghost-border">

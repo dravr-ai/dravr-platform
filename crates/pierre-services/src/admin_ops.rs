@@ -536,10 +536,7 @@ pub struct AdminDemotion {
 /// Returns `InvalidInput` if `user` is already an admin or is not active,
 /// or `Internal` when the write fails.
 pub async fn grant_admin_role(repos: &RepositoryRegistry, user: &User) -> Result<User, AppError> {
-    if user.role.is_admin() {
-        return Err(AppError::invalid_input("User is already an admin"));
-    }
-    refuse_promoting_unless_active(user)?;
+    refuse_promoting(user)?;
 
     Ok(repos
         .users
@@ -547,6 +544,38 @@ pub async fn grant_admin_role(repos: &RepositoryRegistry, user: &User) -> Result
         .await
         .map_err(|e| AppError::internal(format!("Failed to promote user: {e}")))?
         .user)
+}
+
+/// Refuse a promotion that has nothing to give `user`, an admin already, or
+/// that comes before its approval ([`refuse_promoting_unless_active`]).
+fn refuse_promoting(user: &User) -> Result<(), AppError> {
+    if user.role.is_admin() {
+        return Err(AppError::invalid_input("User is already an admin"));
+    }
+    refuse_promoting_unless_active(user)
+}
+
+/// The account `target_user_id` names, when it can be promoted: what the
+/// console reads before it asks its admin for a passkey.
+///
+/// # Errors
+///
+/// Returns `InvalidInput` if the account is already an admin or is not
+/// active, `NotFound` if it does not exist, or `Internal` on a repository
+/// failure.
+pub async fn promotion_target(
+    repos: &RepositoryRegistry,
+    target_user_id: Uuid,
+) -> Result<User, AppError> {
+    // SECURITY: Global lookup — admins promote across tenants
+    let user = repos
+        .users
+        .get_global(target_user_id)
+        .await
+        .map_err(|e| AppError::internal(format!("Failed to fetch target user: {e}")))?
+        .ok_or_else(|| AppError::not_found("User not found"))?;
+    refuse_promoting(&user)?;
+    Ok(user)
 }
 
 /// Refuse the promotion of an account that is not active, saying what its
@@ -587,14 +616,7 @@ pub async fn promote_user_to_admin(
 ) -> Result<AdminPrivilegeChangeResult, AppError> {
     require_admin(admin_user_id, &repos.users).await?;
 
-    // SECURITY: Global lookup — admins promote across tenants
-    let user = repos
-        .users
-        .get_global(target_user_id)
-        .await
-        .map_err(|e| AppError::internal(format!("Failed to fetch target user: {e}")))?
-        .ok_or_else(|| AppError::not_found("User not found"))?;
-
+    let user = promotion_target(repos, target_user_id).await?;
     let updated = grant_admin_role(repos, &user).await?;
 
     info!(

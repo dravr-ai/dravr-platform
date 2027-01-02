@@ -95,6 +95,7 @@ use crate::common::{
     create_test_server_resources_with_config, set_provider_endpoints, test_server_config_with_app,
 };
 use crate::helpers::identity_toolkit_stub::{Answer, IdentityToolkitStub};
+use crate::helpers::passkey::passkeys_on;
 use pierre_auth::firebase_identity::FirebaseIdentityDeleter;
 use pierre_config::environment::ProviderEndpointOverride;
 use pierre_test_support::account::delete_account;
@@ -212,7 +213,7 @@ pub(crate) async fn resources_revoking_at(revoke_url: &str) -> Arc<ServerContext
             ..ProviderEndpointOverride::default()
         },
     );
-    create_test_server_resources_with_config(config)
+    create_test_server_resources_with_config(passkeys_on(config))
         .await
         .unwrap()
 }

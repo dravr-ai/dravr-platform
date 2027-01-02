@@ -250,6 +250,12 @@ impl AccountCaller {
         }
     }
 
+    /// Whether this caller is an admin's session in the console.
+    #[must_use]
+    pub const fn is_console_session(&self) -> bool {
+        matches!(self.surface, Surface::AdminCredential(AuditSource::Console))
+    }
+
     /// The admin whose own session or device login this is. `None` for a
     /// caller no admin's session is behind, which has no self to refuse.
     #[must_use]

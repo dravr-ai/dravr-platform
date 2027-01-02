@@ -4,8 +4,8 @@
 // ABOUTME: Playwright E2E tests for the admin console's API Tokens screen.
 // ABOUTME: Lists, filters, creates, revokes (one and many) and rotates tokens; every case opens the screen and asserts on it.
 
-import { test, expect, type Page } from '@playwright/test';
-import { applyTestStubs, navigateToTab, pickViewModeAtSignIn, signInThroughHostedPage, TOKENS_TAB_LABEL } from './test-helpers';
+import { test, expect, type Page, type Route } from '@playwright/test';
+import { applyTestStubs, navigateToTab, pickViewModeAtSignIn, setupDashboardMocks, signInThroughHostedPage, stubPasskeyPrompt, TOKENS_TAB_LABEL } from './test-helpers';
 
 // Helper to authenticate and set up common mocks
 async function setupAuthenticatedSession(page: Page) {
@@ -319,6 +319,125 @@ test.describe('API Key Creation', () => {
 
     await expect(successModal(page).getByRole('button', { name: 'Copied', exact: true })).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('pierre_at_newtoken_full_jwt_here');
+  });
+});
+
+test.describe('Super-admin tokens', () => {
+  const CHALLENGE = {
+    ceremony_id: 'ceremony-admin',
+    options: { publicKey: { challenge: 'AAEC', allowCredentials: [{ id: '-_8', type: 'public-key' }], userVerification: 'required' } },
+  };
+
+  /** The server's 403 for `reason`. */
+  const refuse = (route: Route, reason: string) =>
+    route.fulfill({
+      status: 403,
+      contentType: 'application/json',
+      body: JSON.stringify({ code: 'PermissionDenied', message: 'Refused', details: { reason } }),
+    });
+
+  /**
+   * Serve the token routes as the server does for an admin: what carries no
+   * proof is refused, and a proof mints. The ceremony opens when the admin
+   * `holdsPasskey`. Returns the bodies sent.
+   */
+  async function serveGatedTokens(page: Page, holdsPasskey: boolean) {
+    const sent: { actions: Record<string, unknown>[]; asked: unknown[] } = { actions: [], asked: [] };
+    await setupAuthenticatedSession(page);
+    await mockTokenListing(page);
+    const gated = async (route: Route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      sent.actions.push(body);
+      if (!body.passkey) {
+        return refuse(route, 'passkey_required');
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          message: 'Done',
+          data: {
+            token_id: 'token-new',
+            service_name: 'nightly',
+            jwt_token: 'pierre_at_super_jwt',
+            token_prefix: 'pierre_at_sup123',
+            is_super_admin: true,
+            expires_at: '2027-02-01T12:00:00Z',
+          },
+        }),
+      });
+    };
+    await page.route('**/api/admin/tokens', gated);
+    await page.route('**/api/admin/tokens/*/rotate', gated);
+    await page.route('**/api/admin/step-up/options', async (route) => {
+      sent.asked.push(route.request().postDataJSON());
+      if (!holdsPasskey) return refuse(route, 'no_passkey');
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(CHALLENGE) });
+    });
+    return sent;
+  }
+
+  async function askForSuperAdminToken(page: Page) {
+    await openTokenScreen(page);
+    await page.getByRole('button', { name: 'Create API Token' }).click();
+    await page.getByLabel(/Service Name/).fill('nightly');
+    await page.getByLabel('Super Admin API Token').check();
+    await expect(page.getByLabel('Never expires')).toHaveCount(0);
+    await page.getByLabel('Expires in (days)').fill('30');
+    await page.locator('button[type="submit"]', { hasText: 'Create API Token' }).click();
+  }
+
+  test('one is created once a passkey confirms that very request', async ({ page }) => {
+    await stubPasskeyPrompt(page);
+    const sent = await serveGatedTokens(page, true);
+
+    await askForSuperAdminToken(page);
+
+    const reveal = page.getByRole('dialog', { name: 'API Token Generated Successfully' });
+    await expect(reveal.getByLabel('JWT Token')).toHaveValue('pierre_at_super_jwt');
+    expect(sent.asked).toEqual([{ action: 'create_token', service_name: 'nightly', expires_in_days: 30 }]);
+    expect(sent.actions).toHaveLength(1);
+    expect(sent.actions[0]).toMatchObject({
+      service_name: 'nightly',
+      is_super_admin: true,
+      expires_in_days: 30,
+      passkey: { ceremony_id: 'ceremony-admin', response: { id: 'cred-a', type: 'public-key' } },
+    });
+  });
+
+  test('one is rotated once a passkey confirms it', async ({ page }) => {
+    await stubPasskeyPrompt(page);
+    const sent = await serveGatedTokens(page, true);
+    page.on('dialog', (dialog) => dialog.accept());
+    await openTokenScreen(page);
+    await page.getByRole('button', { name: 'View Details' }).nth(1).click();
+
+    await page.getByRole('button', { name: 'Rotate Key' }).click();
+
+    const reveal = page.getByRole('dialog', { name: 'API Token Rotated Successfully' });
+    await expect(reveal.getByLabel('New API Key')).toHaveValue('pierre_at_super_jwt');
+    expect(sent.asked).toEqual([{ action: 'rotate_token', token_id: 'token-2' }]);
+  });
+
+  test('an admin with no passkey is sent to Settings to add one', async ({ page }) => {
+    // Settings reads what this file's own session does not serve.
+    await setupDashboardMocks(page, { role: 'admin' });
+    await stubPasskeyPrompt(page);
+    await page.route('**/api/user/passkeys', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ passkeys: [] }) }),
+    );
+    const sent = await serveGatedTokens(page, false);
+
+    await askForSuperAdminToken(page);
+
+    const alert = page.getByRole('alert').filter({ hasText: 'your account has none' });
+    await expect(alert).toContainText('It works 24 hours later.');
+    expect(sent.actions).toEqual([]);
+    await alert.getByRole('link', { name: 'Add one in Settings' }).click();
+    await expect(page).toHaveURL(/#settings\/account$/);
+    await expect(page.getByTestId('account-section-security')).toBeVisible();
   });
 });
 

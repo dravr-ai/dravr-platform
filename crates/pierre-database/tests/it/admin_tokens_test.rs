@@ -295,6 +295,38 @@ async fn the_write_that_grants_the_role_ends_the_impersonations_of_the_account()
     }
 }
 
+/// A password reset code sent to an ordinary account opens nothing once the
+/// account is an admin's; another account's code is left alone.
+#[tokio::test]
+async fn a_promotion_spends_the_reset_codes_sent_before_it() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let rising = account(repos, "rising@example.com", false).await;
+    let bystander = account(repos, "bystander@example.com", false).await;
+    for (user, selector) in [(&rising, "rising"), (&bystander, "bystander")] {
+        repos
+            .password_reset
+            .store_token(user.id, selector, "verifier-hash", "admin")
+            .await
+            .unwrap();
+    }
+
+    repos.users.set_admin_status(rising.id, true).await.unwrap();
+
+    let spent = repos
+        .password_reset
+        .consume_token("rising", "verifier-hash")
+        .await
+        .unwrap_err();
+    assert_eq!(spent.code, ErrorCode::ResourceNotFound);
+    let kept = repos
+        .password_reset
+        .consume_token("bystander", "verifier-hash")
+        .await
+        .unwrap();
+    assert_eq!(kept, bystander.id);
+}
+
 /// How many rows of the three admin-token tables carry `needle` in any text
 /// column, read past the repository.
 const ROWS_NAMING_SQL: &str = "SELECT \

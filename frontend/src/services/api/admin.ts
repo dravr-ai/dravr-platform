@@ -6,6 +6,7 @@
 
 import { axios } from './client';
 import type { AdminScope } from '../../hooks/useAdminScope';
+import type { PasskeyProof } from './adminStepUp';
 import type {
   AdminTokensResponse,
   Agent,
@@ -441,6 +442,7 @@ export const adminApi = {
     permissions?: string[];
     is_super_admin?: boolean;
     expires_in_days?: number;
+    passkey?: PasskeyProof;
   }): Promise<CreateAdminTokenResponse> {
     const response = await axios.post('/api/admin/tokens', data);
     return response.data.data;
@@ -453,7 +455,7 @@ export const adminApi = {
 
   async rotateAdminToken(
     tokenId: string,
-    data?: { expires_in_days?: number },
+    data?: { expires_in_days?: number; passkey?: PasskeyProof },
   ): Promise<RotateAdminTokenResponse> {
     const response = await axios.post(`/api/admin/tokens/${tokenId}/rotate`, data || {});
     return response.data.data;
@@ -468,8 +470,8 @@ export const adminApi = {
     return response.data.data?.users || [];
   },
 
-  async approveUser(userId: string, reason?: string) {
-    const response = await axios.post(`/api/admin/approve-user/${userId}`, { reason });
+  async approveUser(userId: string, reason?: string, passkey?: PasskeyProof) {
+    const response = await axios.post(`/api/admin/approve-user/${userId}`, { reason, ...(passkey && { passkey }) });
     return response.data;
   },
 
@@ -574,8 +576,11 @@ export const adminApi = {
     return users;
   },
 
-  async resetUserPassword(userId: string): Promise<PasswordResetResult> {
-    const response = await axios.post(`/api/admin/users/${userId}/reset-password`);
+  async resetUserPassword(userId: string, passkey?: PasskeyProof): Promise<PasswordResetResult> {
+    const response = await axios.post(
+      `/api/admin/users/${userId}/reset-password`,
+      ...(passkey ? [{ passkey }] : []),
+    );
     return response.data.data;
   },
 
@@ -748,16 +753,19 @@ export const adminApi = {
    * Make an account an admin, or a user again, from the console session
    * (`POST /api/admin/users/{id}/promote` or
    * `POST /api/admin/users/{id}/demote`). The server refuses a self-demotion
-   * and the last active admin.
+   * and the last active admin; a promotion takes the signed-in admin's passkey.
    */
-  async setUserAdminRole(userId: string, makeAdmin: boolean): Promise<{
+  async setUserAdminRole(userId: string, makeAdmin: boolean, passkey?: PasskeyProof): Promise<{
     id: string;
     email: string;
     is_admin: boolean;
     role: string;
   }> {
     const action = makeAdmin ? 'promote' : 'demote';
-    const response = await axios.post(`/api/admin/users/${userId}/${action}`);
+    const response = await axios.post(
+      `/api/admin/users/${userId}/${action}`,
+      ...(passkey ? [{ passkey }] : []),
+    );
     return response.data.user;
   },
 

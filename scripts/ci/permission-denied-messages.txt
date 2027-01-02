@@ -74,6 +74,7 @@ crates/pierre-routes-admin/src/handlers/feature_flags.rs:Feature-flag admin endp
 crates/pierre-routes-admin/src/handlers/impersonation.rs:Admin privileges required for impersonation
 crates/pierre-routes-admin/src/handlers/llm_consumption.rs:Admin role required for consumption analytics
 crates/pierre-routes-admin/src/handlers/llm_consumption.rs:Admin role required for tool-usage analytics
+crates/pierre-routes-admin/src/handlers/step_up.rs:This takes an admin signed in to the console
 crates/pierre-routes-admin/src/handlers/user_removal.rs:Token is scoped to tenant {tenant_id}; the user belongs to or holds a provider in a tenant outside it
 crates/pierre-routes-admin/src/handlers/user_role.rs:Changing an account's role requires a super-admin token
 crates/pierre-routes-admin/src/handlers/user_role.rs:Changing an account's role requires a token that acts as an admin
@@ -141,6 +142,11 @@ crates/pierre-server/src/services/memory_facts.rs:The athlete's agent's memory i
 crates/pierre-server/src/services/memory_facts.rs:The athlete's agent's memory is never served to outside AI apps. The athlete still sees it in Dravr.
 crates/pierre-services/src/admin_ops/caller.rs:Acting on an admin account requires a super-admin token
 crates/pierre-services/src/admin_ops/caller.rs:An account holder acts on its own account only
+crates/pierre-services/src/admin_step_up.rs:Confirm this with your passkey
+crates/pierre-services/src/admin_step_up.rs:Only an active admin can do this
+crates/pierre-services/src/admin_step_up.rs:This needs a passkey, and your account has none. Add one in Settings; it works here 24 hours later
+crates/pierre-services/src/admin_step_up.rs:Your new passkey can confirm this from {approves_after}
+crates/pierre-services/src/admin_step_up.rs:Your passkey did not confirm this; try again
 crates/pierre-services/src/auth.rs:User state error: User already exists
 crates/pierre-services/src/auth/invitation_signup.rs:User state error: User already exists
 crates/pierre-services/src/billing_switch.rs:Paid plans are not open for this account

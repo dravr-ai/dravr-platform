@@ -36,6 +36,7 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::common::{create_test_server_resources, generate_test_token};
+use crate::helpers::admin_step_up::{confirmed, server_with_passkeys};
 use crate::helpers::axum_test::AxumTestRequest;
 use dravr_tronc::dates::Timestamp;
 use pierre_test_support::account::accept_current_terms;
@@ -313,13 +314,20 @@ async fn the_trail_records_the_address_the_proxy_reports() -> Result<()> {
 #[tokio::test]
 #[serial]
 async fn a_minted_and_a_rotated_token_are_on_the_trail_with_their_maker() -> Result<()> {
-    let resources = create_test_server_resources().await?;
+    let resources = server_with_passkeys().await;
     let app = ProviderToolRouter::build_http_app(&resources);
     let maker = admin(&resources, "token-maker@example.com", UserRole::Admin).await?;
 
+    let mint = confirmed(
+        &resources,
+        &maker.auth,
+        &json!({ "action": "create_token", "service_name": "nightly-export" }),
+        json!({ "service_name": "nightly-export", "is_super_admin": true }),
+    )
+    .await;
     let minted = AxumTestRequest::post("/api/admin/tokens")
         .header("Authorization", &maker.auth)
-        .json(&json!({ "service_name": "nightly-export", "is_super_admin": true }))
+        .json(&mint)
         .send(app.clone())
         .await;
     assert_eq!(minted.status(), 201);
@@ -327,9 +335,16 @@ async fn a_minted_and_a_rotated_token_are_on_the_trail_with_their_maker() -> Res
     let token_id = minted["data"]["token_id"].as_str().expect("token id");
     let secret = minted["data"]["jwt_token"].as_str().expect("the token");
 
+    let rotate = confirmed(
+        &resources,
+        &maker.auth,
+        &json!({ "action": "rotate_token", "token_id": token_id }),
+        json!({}),
+    )
+    .await;
     let rotated = AxumTestRequest::post(&format!("/api/admin/tokens/{token_id}/rotate"))
         .header("Authorization", &maker.auth)
-        .json(&json!({}))
+        .json(&rotate)
         .send(app.clone())
         .await;
     assert_eq!(rotated.status(), 200);

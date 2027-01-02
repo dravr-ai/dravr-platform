@@ -5,7 +5,7 @@
 // ABOUTME: Pins the body the approval posts and the decline; navigator.credentials.get is stubbed, the routes are mocked (carnet#1833)
 
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { setupDashboardMocks, loginToDashboard } from './test-helpers';
+import { setupDashboardMocks, loginToDashboard, stubPasskeyPrompt } from './test-helpers';
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
   return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -60,33 +60,6 @@ const ACTIVE_PASSKEY = {
   last_used_at: null,
   approves_after: '2020-01-01T00:00:00Z',
 };
-
-/**
- * A browser whose passkey prompt answers at once with a fixed assertion, as a
- * platform authenticator would after the athlete confirms. The real ceremony
- * runs in e2e-real/step-up-approval.real.spec.ts.
- */
-async function stubPasskeyPrompt(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const bytes = (...values: number[]) => new Uint8Array(values).buffer;
-    const credential = {
-      id: 'cred-a',
-      rawId: bytes(251, 255),
-      type: 'public-key',
-      response: {
-        authenticatorData: bytes(1, 2, 3),
-        clientDataJSON: bytes(123, 125),
-        signature: bytes(4, 5),
-        userHandle: null,
-      },
-      getClientExtensionResults: () => ({}),
-    };
-    Object.defineProperty(navigator, 'credentials', {
-      value: { get: async () => credential },
-      configurable: true,
-    });
-  });
-}
 
 /** Signs in and opens Settings → Account, where Connected apps lives. */
 async function openAccount(page: Page): Promise<void> {

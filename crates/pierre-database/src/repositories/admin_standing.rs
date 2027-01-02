@@ -1,21 +1,22 @@
 // ABOUTME: What a user write does to the credentials an account holds as an admin, inside that write's transaction
-// ABOUTME: The withdrawn-credentials types, and the two statements each backend's user repository runs under its own lock
+// ABOUTME: The withdrawn-credentials types, and the statements each backend's user repository runs under its own lock
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! Two rules follow the admin role, and both are kept by the write that
+//! Three rules follow the admin role, and each is kept by the write that
 //! changes the row, in its own transaction (carnet#1574):
 //!
 //! - an account left out of admin standing (demoted, suspended, set back to
 //!   pending, deactivated) loses the device logins it approved and the
 //!   impersonations it opened;
-//! - an account left with the admin role is no longer impersonated by anyone.
+//! - an account left with the admin role is no longer impersonated by anyone;
+//! - an account promoted to it has no password reset code left from before.
 //!
 //! Done after the write, as a second step, the first rule could fail on its
 //! own and leave the credentials live behind a role already changed, where a
 //! retry answered "not an admin" and never reached them. Split from
-//! `users.rs`, whose `impl_user_repository!` body calls the two functions
+//! `users.rs`, whose `impl_user_repository!` body calls the functions
 //! [`impl_admin_standing_writes!`] emits.
 
 use pierre_core::models::User;
@@ -137,6 +138,29 @@ macro_rules! impl_admin_standing_writes {
                         "Ended the impersonations open on an account that is now an admin"
                     );
                 }
+                Ok(())
+            }
+
+            /// Spend, in `conn`'s transaction, every password reset code
+            /// `user_id` was sent before its promotion: a code issued for an
+            /// ordinary account never opens an admin's.
+            ///
+            /// # Errors
+            /// Returns a database error when the statement fails.
+            async fn spend_reset_codes_of(
+                conn: &mut <<$row as sqlx::Row>::Database as sqlx::Database>::Connection,
+                user_id: Uuid,
+            ) -> AppResult<()> {
+                sqlx::query(INVALIDATE_USER_RESET_TOKENS_SQL)
+                    .bind(Timestamp::now())
+                    .bind($ids::bind(user_id))
+                    .execute(conn)
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!(
+                            "Failed to spend the reset codes of a new admin: {e}"
+                        ))
+                    })?;
                 Ok(())
             }
         }

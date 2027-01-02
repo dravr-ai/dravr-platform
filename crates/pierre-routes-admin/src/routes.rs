@@ -31,7 +31,7 @@ use crate::handlers::{
     claim_verdicts, coach_access, coach_seat_invitations, cohorts, connect_order, deletion_ledger,
     device_auth, engagement, feature_flags, feedback, guardian_config, harness_config, health,
     memory_worker, new_users, pre_approved_emails, provider_clone, provider_data, settings,
-    signup_codes, strava_pool, tokens, user_removal, user_role, users, website,
+    signup_codes, step_up, strava_pool, tokens, user_removal, user_role, users, website,
 };
 
 /// Admin routes implementation (Axum).
@@ -608,8 +608,8 @@ impl AdminRoutes {
     }
 
     /// The console's admin-token tab behind session auth. An admin's session carries the
-    /// super-admin flag, so it manages every token; the handlers keep
-    /// super-admin tokens out of reach of a scoped token.
+    /// super-admin flag, so it manages every token; minting or rotating a
+    /// super-admin one also takes a passkey confirmation inside the handler.
     fn console_token_routes(context: Arc<AdminApiContext>) -> Router {
         Router::new()
             .route(
@@ -623,6 +623,12 @@ impl AdminRoutes {
             .route(
                 "/api/admin/tokens/{token_id}/rotate",
                 post(tokens::handle_rotate_admin_token),
+            )
+            // The passkey confirmation a super-admin token, a promotion and a
+            // way into an admin's account each take.
+            .route(
+                "/api/admin/step-up/options",
+                post(step_up::handle_step_up_options),
             )
             .with_state(context)
     }

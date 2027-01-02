@@ -37,6 +37,7 @@ use crate::admin_user_removal_test::{
     chokepoint, connect_strava, resources_revoking_at, RevokeStub,
 };
 use crate::common::generate_test_token;
+use crate::helpers::admin_step_up::confirmed;
 use crate::helpers::axum_test::AxumTestRequest;
 
 use std::sync::Arc;
@@ -223,6 +224,7 @@ impl Desk {
             contremaitre_config: None,
             app_behavior: resources.common.config.app_behavior.clone(),
         });
+        context.step_up = resources.admin_step_up();
         if wired {
             context.provider_disconnector = Some(chokepoint(resources));
         }
@@ -245,6 +247,19 @@ impl Desk {
             .request("", target)
             .header("authorization", &bearer(caller));
         answer_of(request, self.token_mount()).await
+    }
+
+    /// Send `op` for the admin account `target` on the console as the
+    /// standing admin, confirmed with that admin's passkey.
+    async fn ask_confirmed(&self, op: Op, action: &str, target: &User) -> (u16, Value) {
+        let bearer = &self.standing_session;
+        let action = json!({ "action": action, "user_id": target.id });
+        let body = confirmed(&self.resources, bearer, &action, json!({})).await;
+        let request = op
+            .request("/api", target)
+            .json(&body)
+            .header("authorization", bearer);
+        answer_of(request, self.console_mount()).await
     }
 
     /// Send `op` for `target` on the console as the standing admin.
@@ -399,14 +414,54 @@ async fn every_route_refuses_an_admin_account_to_a_caller_without_the_rank() {
 
     // An admin's console session holds the rank on every route it mounts.
     for op in Op::ON_THE_CONSOLE {
-        for role in [UserRole::Admin, UserRole::User] {
-            let target = desk.target(op, role).await;
-            let cell = format!("{op:?}, console session, {role:?} account");
-            let (status, answer) = desk.ask_on_the_console(op, &target).await;
-            assert_eq!(status, 200, "{cell}: {answer}");
-            assert!(desk.landed(op, &target).await, "{cell}: the write landed");
-        }
+        let target = desk.target(op, UserRole::User).await;
+        let (status, answer) = desk.ask_on_the_console(op, &target).await;
+        assert_eq!(status, 200, "{op:?}, console, a user: {answer}");
+        assert!(desk.landed(op, &target).await, "{op:?}: the write landed");
     }
+    let target = desk.target(Op::Suspend, UserRole::Admin).await;
+    let (status, answer) = desk.ask_on_the_console(Op::Suspend, &target).await;
+    assert_eq!(status, 200, "suspend, console, an admin: {answer}");
+    assert!(
+        desk.landed(Op::Suspend, &target).await,
+        "the suspension landed"
+    );
+}
+
+/// On the console, what opens an admin's account again or hands out a
+/// sign-in as that admin takes the signed-in admin's passkey beside the rank:
+/// refused without it, with nothing written, and done with it. Allowing the
+/// address of a pending admin is refused, since approving the account by id is
+/// where the passkey is asked for.
+#[tokio::test]
+async fn the_console_asks_a_passkey_for_what_opens_an_admin_account() {
+    let desk = Desk::open().await;
+
+    for (op, action) in [
+        (Op::Approve, "reinstate_admin"),
+        (Op::ResetPassword, "reset_admin_password"),
+    ] {
+        let target = desk.target(op, UserRole::Admin).await;
+        let (status, answer) = desk.ask_on_the_console(op, &target).await;
+        assert_eq!(status, 403, "{op:?}, no passkey: {answer}");
+        assert!(!desk.landed(op, &target).await, "{op:?}: nothing written");
+
+        let (status, answer) = desk.ask_confirmed(op, action, &target).await;
+        assert_eq!(status, 200, "{op:?}, confirmed: {answer}");
+        assert!(desk.landed(op, &target).await, "{op:?}: the write landed");
+    }
+
+    let target = desk.target(Op::Allow, UserRole::Admin).await;
+    let (status, answer) = desk.ask_on_the_console(Op::Allow, &target).await;
+    assert_eq!(status, 400, "allow, a pending admin's address: {answer}");
+    assert!(
+        sentence(&answer).contains("Approve it from the users list"),
+        "the refusal says where it is approved: {answer}"
+    );
+    assert!(
+        !desk.landed(Op::Allow, &target).await,
+        "the allow approved nobody"
+    );
 }
 
 /// The token-mount routes that write one account, as a bound token reads

@@ -6,6 +6,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+/// An admin confirming a console action with a passkey.
+pub(crate) mod admin_step_up;
 pub(crate) mod agent_fixtures;
 /// A local Sign in with Apple: token, key and revocation endpoints
 pub(crate) mod apple_oidc;

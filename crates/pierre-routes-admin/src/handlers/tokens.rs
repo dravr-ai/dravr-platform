@@ -15,6 +15,11 @@
 //! surface, `ManageAdminTokens`, and that a super-admin token is minted by a
 //! super-admin caller alone.
 //!
+//! A super-admin token holds every power, so the session alone neither mints
+//! nor rotates one: each takes a passkey confirmation made for that request
+//! ([`super::step_up`]), and the token lasts [`SUPER_ADMIN_TOKEN_MAX_DAYS`]
+//! days at most. Any other token takes no confirmation and may never expire.
+//!
 //! A revoke or a rotation of an id no token has answers 404. What it answers
 //! for a token that was rotated or revoked earlier is on each handler
 //! (carnet#1589).
@@ -39,8 +44,10 @@ use pierre_core::admin::models::{
 };
 use pierre_core::errors::{AppError, AppResult};
 use pierre_database::repositories::{TokenRevocation, TokenRotation};
+use pierre_services::admin_step_up::{AdminAction, PasskeyProof};
 
 use super::api_keys::json_response;
+use super::step_up::require_confirmation;
 use super::types::AdminResponse;
 use crate::audit::AuditDetail;
 use crate::context::AdminApiContext;
@@ -48,6 +55,10 @@ use dravr_tronc::dates::Timestamp;
 
 /// Lifetime of a rotated token when the request names none.
 const DEFAULT_ROTATION_DAYS: u64 = 365;
+
+/// The longest a super-admin token minted or rotated here lasts, in days, and
+/// its lifetime when the request names none.
+const SUPER_ADMIN_TOKEN_MAX_DAYS: u64 = 365;
 
 /// Body of `POST /api/admin/tokens`.
 #[derive(Debug, Deserialize)]
@@ -61,8 +72,13 @@ pub(crate) struct CreateAdminTokenBody {
     /// Mint a super-admin token (super-admin callers only)
     #[serde(default)]
     is_super_admin: bool,
-    /// Lifetime in days; no expiry when absent
+    /// Lifetime in days. Absent or zero, a service token never expires;
+    /// absent, a super-admin one takes the longest it may have
+    /// ([`super_admin_lifetime`])
     expires_in_days: Option<u64>,
+    /// The admin's passkey confirmation; read only for a super-admin token
+    #[serde(default)]
+    passkey: Option<PasskeyProof>,
 }
 
 /// Query of `GET /api/admin/tokens`.
@@ -80,6 +96,32 @@ pub(crate) struct ListAdminTokensQuery {
 pub(crate) struct RotateAdminTokenBody {
     /// Lifetime of the replacement in days
     expires_in_days: Option<u64>,
+    /// The admin's passkey confirmation; read only for a super-admin token
+    #[serde(default)]
+    passkey: Option<PasskeyProof>,
+}
+
+/// The lifetime in days of a super-admin token asked for with `requested`.
+///
+/// # Errors
+/// Invalid input for zero, which would never expire, and for more than
+/// [`SUPER_ADMIN_TOKEN_MAX_DAYS`].
+fn super_admin_lifetime(requested: Option<u64>) -> AppResult<u64> {
+    let days = requested.unwrap_or(SUPER_ADMIN_TOKEN_MAX_DAYS);
+    if (1..=SUPER_ADMIN_TOKEN_MAX_DAYS).contains(&days) {
+        return Ok(days);
+    }
+    Err(AppError::invalid_input(format!(
+        "A super-admin token expires within 1 to {SUPER_ADMIN_TOKEN_MAX_DAYS} days"
+    )))
+}
+
+/// The permissions `names` names, or the first name that is no permission.
+fn parse_permissions(names: &[String]) -> Result<Vec<AdminPermission>, &str> {
+    names
+        .iter()
+        .map(|name| name.parse::<AdminPermission>().map_err(|_| name.as_str()))
+        .collect()
 }
 
 /// A 403 in the admin response envelope.
@@ -134,6 +176,10 @@ fn missing_token(token_id: &str) -> AppError {
 /// ([`CreateAdminTokenRequest::granted_permissions`]). A name that is no
 /// permission answers 400 and nothing is minted. The request names no
 /// tenant, so the token is bound to none.
+///
+/// A super-admin token takes the admin's passkey confirmation of this very
+/// request, checked once everything else in it is valid and before anything
+/// is minted.
 pub(crate) async fn handle_create_admin_token(
     State(context): State<Arc<AdminApiContext>>,
     Extension(admin_token): Extension<ValidatedAdminToken>,
@@ -151,33 +197,38 @@ pub(crate) async fn handle_create_admin_token(
         ));
     }
 
-    let permissions = match request.permissions {
-        Some(names) => {
-            let mut parsed = Vec::with_capacity(names.len());
-            for name in &names {
-                let Ok(permission) = name.parse::<AdminPermission>() else {
-                    return Ok(json_response(
-                        AdminResponse {
-                            success: false,
-                            message: format!("Invalid permission: {name}"),
-                            data: None,
-                        },
-                        StatusCode::BAD_REQUEST,
-                    )
-                    .into_response());
-                };
-                parsed.push(permission);
-            }
-            Some(parsed)
+    let permissions = match request.permissions.as_deref().map(parse_permissions) {
+        Some(Ok(parsed)) => Some(parsed),
+        Some(Err(name)) => {
+            return Ok(json_response(
+                AdminResponse {
+                    success: false,
+                    message: format!("Invalid permission: {name}"),
+                    data: None,
+                },
+                StatusCode::BAD_REQUEST,
+            )
+            .into_response());
         }
         None => None,
     };
 
+    let expires_in_days = if request.is_super_admin {
+        Some(super_admin_lifetime(request.expires_in_days)?)
+    } else {
+        request.expires_in_days
+    };
+    let confirmed = request.is_super_admin.then(|| AdminAction::CreateToken {
+        service_name: request.service_name.clone(),
+        service_description: request.service_description.clone(),
+        permissions: request.permissions.clone(),
+        expires_in_days: request.expires_in_days,
+    });
     let token_request = CreateAdminTokenRequest {
         service_name: request.service_name,
         service_description: request.service_description,
         permissions,
-        expires_in_days: request.expires_in_days,
+        expires_in_days,
         is_super_admin: request.is_super_admin,
         tenant_id: None,
         operator_user_id: None,
@@ -185,6 +236,9 @@ pub(crate) async fn handle_create_admin_token(
     .for_creator()?;
 
     let ctx = context.as_ref();
+    if let Some(action) = &confirmed {
+        require_confirmation(ctx, &admin_token, action, request.passkey.as_ref()).await?;
+    }
     let generated_token = ctx
         .repos
         .admin
@@ -360,6 +414,31 @@ pub(crate) async fn handle_revoke_admin_token(
     .into_response())
 }
 
+/// The lifetime in days of the token that replaces `existing`, as `body` asks
+/// for it: once the admin's passkey confirmed this rotation, when `existing`
+/// is a super-admin token.
+///
+/// # Errors
+/// Invalid input for a lifetime a super-admin token may not have; what
+/// [`require_confirmation`] refuses.
+async fn lifetime_of_replacement(
+    ctx: &AdminApiContext,
+    admin_token: &ValidatedAdminToken,
+    existing: &AdminToken,
+    body: &RotateAdminTokenBody,
+) -> AppResult<u64> {
+    if !existing.is_super_admin {
+        return Ok(body.expires_in_days.unwrap_or(DEFAULT_ROTATION_DAYS));
+    }
+    let days = super_admin_lifetime(body.expires_in_days)?;
+    let action = AdminAction::RotateToken {
+        token_id: existing.id.clone(),
+        expires_in_days: body.expires_in_days,
+    };
+    require_confirmation(ctx, admin_token, &action, body.passkey.as_ref()).await?;
+    Ok(days)
+}
+
 /// Handle rotating admin token
 ///
 /// Deactivates the token and mints a replacement with the same name,
@@ -369,6 +448,11 @@ pub(crate) async fn handle_revoke_admin_token(
 /// replacement. A rotated token answers 409 and names the replacement it
 /// already has ([`rerotated_token_refusal`]). An unknown id answers 404
 /// ([`load_token`]).
+///
+/// A super-admin token, a `pierre-cli` login included, takes the admin's
+/// passkey confirmation of this very request ([`lifetime_of_replacement`]):
+/// the replacement is a credential handed to whoever rotates. Refused, the
+/// token stays as it was.
 ///
 /// The deactivation and the mint are one transaction in the store
 /// ([`AdminRepository::rotate_token`]), which builds the replacement from
@@ -428,10 +512,9 @@ pub(crate) async fn handle_rotate_admin_token(
     // status (404, 400, 409), so they are not rewrapped; only the 400's
     // message is the store's own, the other two read as their code's
     // generic one.
-    let expires_in_days = body
-        .map_or_default(|Json(body)| body)
-        .expires_in_days
-        .unwrap_or(DEFAULT_ROTATION_DAYS);
+    let body = body.map_or_default(|Json(body)| body);
+    let expires_in_days =
+        lifetime_of_replacement(ctx, &admin_token, &existing_token, &body).await?;
     let new_token = ctx
         .repos
         .admin

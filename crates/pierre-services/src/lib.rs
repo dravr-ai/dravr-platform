@@ -31,6 +31,8 @@ pub mod admin_mail;
 pub mod admin_ops;
 /// System-wide admin settings — auto-approval and its env shadow
 pub mod admin_settings;
+/// The passkey confirmation of a console action that yields a super-admin credential
+pub mod admin_step_up;
 /// Advice capture: turn an agent recommendation into a PendingAdvice (playbook memory)
 pub mod advice_capture;
 /// Hourly sweep of expired API keys

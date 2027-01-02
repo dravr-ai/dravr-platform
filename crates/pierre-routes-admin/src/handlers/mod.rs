@@ -69,6 +69,8 @@ pub mod setting_revision;
 pub mod settings;
 /// Signup codes: list, mint, revoke (carnet#1128)
 pub mod signup_codes;
+/// The passkey confirmation of a console action that yields a super-admin credential.
+pub(crate) mod step_up;
 /// Super-admin endpoints managing the Strava shared-app OAuth credential pool.
 pub mod strava_pool;
 /// Admin endpoints for issuing and revoking admin / service API tokens.

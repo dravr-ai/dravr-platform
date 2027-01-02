@@ -6,7 +6,7 @@
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import type { UserRole, UserStatus } from '@pierre/shared-types';
-import { setupDashboardMocks, loginToDashboard, navigateToTab } from './test-helpers';
+import { setupDashboardMocks, loginToDashboard, navigateToTab, stubPasskeyPrompt } from './test-helpers';
 
 /**
  * A row of `GET /api/admin/users` and `GET /api/admin/pending-users`, field for
@@ -410,11 +410,30 @@ test.describe('User Management - User Details', () => {
 test.describe('User Management - Admin role', () => {
   const RISING = userRow({ id: 'user-7', email: 'rising@example.com', display_name: 'Rising User', user_status: 'active' });
 
-  test('makes a user an admin from the drawer once the change is confirmed', async ({ page }) => {
+  test('makes a user an admin from the drawer once a passkey confirms the change', async ({ page }) => {
+    await stubPasskeyPrompt(page);
     await setupUserManagementMocks(page, { pendingUsers: [], allUsers: [RISING] });
     await mockUserDrawer(page, RISING);
     let promoted = 0;
+    const asked: unknown[] = [];
+    await page.route('**/api/admin/step-up/options', async (route) => {
+      asked.push(route.request().postDataJSON());
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ceremony_id: 'ceremony-admin', options: { publicKey: { challenge: 'AAEC' } } }),
+      });
+    });
     await page.route(`**/api/admin/users/${RISING.id}/promote`, async (route) => {
+      const body = route.request().postDataJSON() as { passkey?: { ceremony_id: string } } | null;
+      if (body?.passkey?.ceremony_id !== 'ceremony-admin') {
+        await route.fulfill({
+          status: 403,
+          contentType: 'application/json',
+          body: JSON.stringify({ code: 'PermissionDenied', message: 'Refused', details: { reason: 'passkey_required' } }),
+        });
+        return;
+      }
       promoted += 1;
       await route.fulfill({
         status: 200,
@@ -439,6 +458,7 @@ test.describe('User Management - Admin role', () => {
     await confirm.getByRole('button', { name: 'Make admin' }).click();
 
     await expect(drawer.getByTestId('admin-role-change')).toHaveText('Remove admin role');
+    expect(asked).toEqual([{ action: 'promote_user', user_id: RISING.id }]);
     expect(promoted).toBe(1);
   });
 });

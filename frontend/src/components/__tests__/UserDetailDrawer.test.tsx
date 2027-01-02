@@ -43,6 +43,12 @@ vi.mock('../../services/api', () => ({
   },
 }));
 
+// The passkey confirmation has its own tests; here it always confirms.
+vi.mock('../../services/api/adminStepUp', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/api/adminStepUp')>()),
+  confirmWithPasskey: (_action: unknown, _takesPasskey: boolean, send: (passkey?: unknown) => unknown) => send(),
+}));
+
 // The cohort editor's own client; its constants stay real.
 vi.mock('../../services/api/cohorts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../services/api/cohorts')>()),

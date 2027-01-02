@@ -26,6 +26,7 @@ use crate::database::Database;
 use crate::repositories::admin::DEACTIVATE_ADMIN_TOKENS_SQL;
 use crate::repositories::admin_standing::impl_admin_standing_writes;
 use crate::repositories::impersonation::{END_ALL_SESSIONS_SQL, END_SESSIONS_OF_TARGET_SQL};
+use crate::repositories::password_reset_tokens::INVALIDATE_USER_RESET_TOKENS_SQL;
 use crate::repositories::user_profiles::{
     impl_profile_repository, CREATE_GOAL_SQL, GET_USER_CONFIGURATION_SQL, GET_USER_GOALS_SQL,
     GET_USER_PROFILE_SQL, SAVE_USER_CONFIGURATION_SQL, UPSERT_USER_PROFILE_SQL,

@@ -38,6 +38,7 @@ use pierre_groups::GroupService;
 use pierre_providers::originals::OriginalsStore;
 use pierre_runtime_context::AdminConfigLookup;
 use pierre_services::account_reset::AccountArchiveEraser;
+use pierre_services::admin_step_up::AdminStepUp;
 use pierre_services::coach_access::CoachAccessNotices;
 use pierre_services::live_activities::LiveActivityStore;
 use pierre_services::product_update_contacts::ProductUpdateContacts;
@@ -111,6 +112,10 @@ pub struct AdminApiContext {
     /// composition root; `None` until wired, in which case the reset refuses
     /// rather than leave them behind).
     pub archive_eraser: Option<Arc<dyn AccountArchiveEraser>>,
+    /// The passkey confirmation of a console action that yields a super-admin
+    /// credential (the composition root injects it over the server's passkey
+    /// ceremonies; until then each of those actions is refused).
+    pub step_up: AdminStepUp,
     /// The store of the files athletes sent, which the Feedback screen reads
     /// a message's screenshot from (injected by the composition root; `None`
     /// until wired, in which case the screenshot route answers unavailable).
@@ -230,6 +235,7 @@ impl fmt::Debug for AdminApiContext {
             .field("background", &self.background)
             .field("sign_in_links", &self.sign_in_links)
             .field("sign_in_limiter", &self.sign_in_limiter)
+            .field("step_up", &self.step_up)
             .field("firebase_identity", &self.firebase_identity)
             .field("product_update_contacts", &self.product_update_contacts)
             .field("cache", &self.cache)
@@ -340,6 +346,7 @@ impl AdminApiContext {
             Arc::clone(&init.repos.users),
             init.jwks_manager.clone(),
         );
+        let step_up = AdminStepUp::new(Arc::clone(&init.repos), None);
         Self {
             database: init.database,
             repos: init.repos,
@@ -357,6 +364,7 @@ impl AdminApiContext {
             coach_access_notices: None,
             provider_disconnector: None,
             archive_eraser: None,
+            step_up,
             originals: None,
             provider_purge: None,
             live_activities: None,

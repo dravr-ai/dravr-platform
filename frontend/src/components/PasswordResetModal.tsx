@@ -4,10 +4,13 @@
 import { useId, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { adminApi } from '../services/api';
+import { confirmWithPasskey } from '../services/api/adminStepUp';
 import type { PasswordResetResult } from '../services/api/admin';
 import type { User } from '../types/api';
+import { hasAdminRole } from '@pierre/shared-types';
 import { Button, Card, Alert, ALERT_TONE } from './ui';
 import { Badge } from './ui/Badge';
+import AdminActionError from './AdminActionError';
 import { ADMIN_LOCALE } from '../utils/adminLocale';
 import { useDialog } from '../hooks/useDialog';
 
@@ -33,7 +36,9 @@ export default function PasswordResetModal({
   const resetMutation = useMutation({
     mutationFn: async () => {
       if (!user) throw new Error('No user selected');
-      return adminApi.resetUserPassword(user.id);
+      return confirmWithPasskey({ action: 'reset_admin_password', user_id: user.id }, hasAdminRole(user), (passkey) =>
+        adminApi.resetUserPassword(user.id, ...(passkey ? [passkey] : [])),
+      );
     },
     onSuccess: (response: PasswordResetResult) => {
       setResetResult({
@@ -219,7 +224,12 @@ export default function PasswordResetModal({
 
           {resetMutation.isError && !resetResult && (
             <Alert tone="error" className="mt-3 border rounded-md">
-              <p>Failed to reset password. Please try again.</p>
+              <p role="alert">
+                <AdminActionError
+                  error={resetMutation.error}
+                  fallback="Failed to reset password. Please try again."
+                />
+              </p>
             </Alert>
           )}
         </div>

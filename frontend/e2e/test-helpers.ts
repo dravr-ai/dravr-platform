@@ -1628,3 +1628,30 @@ async function mockHomeShell(page: Page): Promise<void> {
     });
   });
 }
+
+/**
+ * A browser whose passkey prompt answers at once with a fixed assertion, as a
+ * platform authenticator would after the athlete confirms. The real ceremony
+ * runs in e2e-real/step-up-approval.real.spec.ts.
+ */
+export async function stubPasskeyPrompt(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const bytes = (...values: number[]) => new Uint8Array(values).buffer;
+    const credential = {
+      id: 'cred-a',
+      rawId: bytes(251, 255),
+      type: 'public-key',
+      response: {
+        authenticatorData: bytes(1, 2, 3),
+        clientDataJSON: bytes(123, 125),
+        signature: bytes(4, 5),
+        userHandle: null,
+      },
+      getClientExtensionResults: () => ({}),
+    };
+    Object.defineProperty(navigator, 'credentials', {
+      value: { get: async () => credential },
+      configurable: true,
+    });
+  });
+}

@@ -10,6 +10,7 @@
 //! routes for serialization and deserialization of API requests and responses.
 
 use dravr_tronc::dates::Timestamp;
+use pierre_services::admin_step_up::PasskeyProof;
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -46,6 +47,10 @@ pub struct RevokeKeyRequest {
 pub struct ApproveUserRequest {
     /// Optional reason for approval
     pub reason: Option<String>,
+    /// The approving admin's passkey confirmation; read only when the account
+    /// approved holds the admin role
+    #[serde(default)]
+    pub passkey: Option<PasskeyProof>,
 }
 
 /// Pre-approval request — record a standing allow for one address.

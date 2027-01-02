@@ -67,6 +67,7 @@ use pierre_middleware::{
 };
 use pierre_runtime_context::{scope_caller, DataContext};
 use pierre_services::admin_ops::{self, AccountCaller, AdminStandingLost};
+use pierre_services::admin_step_up::{AdminAction, AdminStepUp, ConfirmedRequest};
 use pierre_services::pricing::costs_of_usage_groups;
 use pierre_tool_runtime::tool_selection::ToolSelectionService;
 
@@ -101,6 +102,8 @@ pub struct WebAdminContext {
     pub tool_selection: Arc<ToolSelectionService>,
     /// The LLM provider chain the server read at boot (`ServerConfig::llm_chain`).
     pub llm_chain: LlmChain,
+    /// The passkey confirmation a promotion to admin takes.
+    pub step_up: AdminStepUp,
 }
 
 impl fmt::Debug for WebAdminContext {
@@ -113,6 +116,7 @@ impl fmt::Debug for WebAdminContext {
             .field("repos", &self.repos)
             .field("data", &self.data)
             .field("llm_chain", &self.llm_chain)
+            .field("step_up", &self.step_up)
             .finish_non_exhaustive()
     }
 }
@@ -578,11 +582,14 @@ impl WebAdminRoutes {
             .into_response())
     }
 
-    /// Promote a user to admin
+    /// Promote a user to admin, once the signed-in admin's passkey confirmed
+    /// this very promotion: the account promoted holds every power, and may
+    /// hold a passkey that confirms in its own name at once
     async fn handle_promote_user(
         State(resources): State<WebAdminContext>,
         headers: HeaderMap,
         Path(user_id): Path<String>,
+        body: Option<Json<ConfirmedRequest>>,
     ) -> Result<Response, AppError> {
         let auth = Self::authenticate_admin(&headers, &resources).await?;
 
@@ -594,6 +601,15 @@ impl WebAdminRoutes {
 
         let user_uuid = Uuid::parse_str(&user_id)
             .map_err(|e| AppError::invalid_input(format!("Invalid user ID format: {e}")))?;
+
+        // What cannot be promoted is refused before a passkey is asked for.
+        admin_ops::promotion_target(resources.data.repos(), user_uuid).await?;
+        let proof = body.and_then(|Json(body)| body.passkey);
+        let action = AdminAction::PromoteUser { user_id: user_uuid };
+        resources
+            .step_up
+            .confirm(auth.user_id, &action, proof.as_ref(), Timestamp::now())
+            .await?;
 
         let result =
             admin_ops::promote_user_to_admin(resources.data.repos(), auth.user_id, user_uuid)

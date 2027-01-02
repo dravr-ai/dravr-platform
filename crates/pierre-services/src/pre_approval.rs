@@ -210,15 +210,17 @@ pub struct AllowedEmail {
 /// that rule applied, before the address is checked for its form, so an
 /// address is refused for the account it names before anything else. An
 /// address with no account, or whose account is not pending, changes no
-/// account and is any caller's to allow.
+/// account and is any caller's to allow. A console session allows no pending
+/// admin's address: it approves that account by id, where its passkey
+/// confirms the approval ([`crate::admin_step_up`]).
 ///
 /// # Errors
 ///
 /// Returns a permission error for a pending admin's address and a caller
 /// that may not act on an admin account, [`AppError::invalid_input`] for a
-/// malformed address or an account whose standing changed twice under the
-/// allow, or the repository's error when a lookup, the insert, or the
-/// status write fails.
+/// pending admin's address from a console session, a malformed address or an
+/// account whose standing changed twice under the allow, or the repository's
+/// error when a lookup, the insert, or the status write fails.
 pub async fn allow(
     repos: &RepositoryRegistry,
     caller: &AccountCaller,
@@ -229,6 +231,12 @@ pub async fn allow(
     let account = repos.users.get_by_email(&normalize_email(email)).await?;
     let (pending, decided) = match account {
         Some(user) if user.user_status == UserStatus::Pending => {
+            if user.role.is_admin() && caller.is_console_session() {
+                return Err(AppError::invalid_input(
+                    "This address belongs to an admin account waiting for approval. \
+                     Approve it from the users list.",
+                ));
+            }
             (Some(caller.acting_on(user)?), None)
         }
         Some(user) if user.user_status == UserStatus::Active => {

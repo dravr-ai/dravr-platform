@@ -4,12 +4,15 @@
 import { useId, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { adminApi } from '../services/api';
+import { confirmWithPasskey } from '../services/api/adminStepUp';
 import type { User, UserManagementResponse } from '../types/api';
 import { Button, Card, Textarea, Alert } from './ui';
 import { Badge } from './ui/Badge';
+import AdminActionError from './AdminActionError';
 import { QUERY_KEYS } from '@pierre/shared-constants';
-import { ADMIN_LOCALE, describeAdminError } from '../utils/adminLocale';
+import { ADMIN_LOCALE } from '../utils/adminLocale';
 import { useDialog } from '../hooks/useDialog';
+import { hasAdminRole } from '@pierre/shared-types';
 import { adminTierLabel } from '../utils/adminTier';
 
 interface UserApprovalModalProps {
@@ -33,7 +36,9 @@ export default function UserApprovalModal({
       if (!user) throw new Error('No user selected');
       
       if (action === 'approve') {
-        return adminApi.approveUser(user.id, reason || undefined);
+        return confirmWithPasskey({ action: 'reinstate_admin', user_id: user.id }, hasAdminRole(user), (passkey) =>
+          adminApi.approveUser(user.id, reason || undefined, ...(passkey ? [passkey] : [])),
+        );
       } else {
         return adminApi.suspendUser(user.id, reason || undefined);
       }
@@ -168,10 +173,10 @@ export default function UserApprovalModal({
               {/* The server's own sentence when it refused the request ("Cannot
                   suspend the last active admin"): only it knows why. */}
               <p role="alert">
-                {describeAdminError(
-                  approvalMutation.error,
-                  `Failed to ${actionVerb} user. Please try again.`,
-                )}
+                <AdminActionError
+                  error={approvalMutation.error}
+                  fallback={`Failed to ${actionVerb} user. Please try again.`}
+                />
               </p>
             </Alert>
           )}

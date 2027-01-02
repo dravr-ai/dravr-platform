@@ -96,6 +96,7 @@ mod admin_rank_rule_table_test;
 mod admin_role_rules_test;
 mod admin_routes_test;
 mod admin_scope_test;
+mod admin_step_up_test;
 mod admin_store_package_review_test;
 mod admin_tenant_access_authz_test;
 mod admin_tenant_bound_users_test;

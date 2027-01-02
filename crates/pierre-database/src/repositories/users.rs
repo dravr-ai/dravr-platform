@@ -163,7 +163,7 @@ pub trait UserRepository: Send + Sync {
     /// Revoking deactivates, in that transaction, the device logins the
     /// account approved and the impersonations it opened. Granting ends
     /// every impersonation open on the account: an admin is never
-    /// impersonated, including one who became an admin under an open session.
+    /// impersonated. It also spends the password reset codes sent before it.
     async fn set_admin_status(&self, user_id: Uuid, is_admin: bool) -> AppResult<StandingWrite>;
     /// Whether `user` is the only admin in good standing
     /// ([`User::is_active_admin`]): the one account that must not be demoted,
@@ -968,6 +968,7 @@ macro_rules! impl_user_repository {
                 }
                 let withdrawn = if is_admin {
                     Self::end_impersonations_of(&mut *tx, user_id).await?;
+                    Self::spend_reset_codes_of(&mut *tx, user_id).await?;
                     WithdrawnAdminCredentials::default()
                 } else {
                     Self::withdraw_admin_credentials(&mut *tx, user_id).await?

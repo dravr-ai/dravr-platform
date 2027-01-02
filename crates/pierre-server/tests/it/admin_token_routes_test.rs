@@ -25,6 +25,7 @@ use secrecy::ExposeSecret;
 use anyhow::Result;
 use common::{create_test_server_resources, generate_test_token};
 use dravr_tronc::dates::Timestamp;
+use helpers::admin_step_up::{confirmed, server_with_passkeys};
 use helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use pierre_core::admin::models::{
     AdminPermission, AdminPermissions, CreateAdminTokenRequest, GeneratedAdminToken,
@@ -41,7 +42,7 @@ use std::sync::Arc;
 
 /// The admin context the composition root builds from a `ServerContext`.
 fn admin_context(resources: &Arc<ServerContext>) -> AdminApiContext {
-    AdminApiContext::new(AdminApiContextInit {
+    let mut context = AdminApiContext::new(AdminApiContextInit {
         database: resources.agent.database.clone(),
         repos: resources.common.repos.clone(),
         jwt_secret: resources.auth.admin_jwt_secret.to_string(),
@@ -59,7 +60,9 @@ fn admin_context(resources: &Arc<ServerContext>) -> AdminApiContext {
         training_catalogue_registry: resources.mcp.training_catalogue_registry.clone(),
         contremaitre_config: None,
         app_behavior: resources.common.config.app_behavior.clone(),
-    })
+    });
+    context.step_up = resources.admin_step_up();
+    context
 }
 
 /// The console mount. A router is consumed by each `send`.
@@ -244,7 +247,7 @@ async fn an_admin_lists_every_token_and_a_user_none() -> Result<()> {
 #[tokio::test]
 #[serial]
 async fn an_admin_mints_any_token_and_a_user_none() -> Result<()> {
-    let resources = create_test_server_resources().await?;
+    let resources = server_with_passkeys().await;
     let admin = session(&resources, "admin-mint@example.com", UserRole::Admin).await?;
     let athlete = session(&resources, "athlete-mint@example.com", UserRole::User).await?;
 
@@ -275,7 +278,15 @@ async fn an_admin_mints_any_token_and_a_user_none() -> Result<()> {
 
     let response = AxumTestRequest::post("/api/admin/tokens")
         .header("authorization", &admin)
-        .json(&json!({ "service_name": "full-access", "is_super_admin": true }))
+        .json(
+            &confirmed(
+                &resources,
+                &admin,
+                &json!({ "action": "create_token", "service_name": "full-access" }),
+                json!({ "service_name": "full-access", "is_super_admin": true }),
+            )
+            .await,
+        )
         .send(console(&resources))
         .await;
     assert_eq!(response.status(), 201, "an admin mints a super-admin token");
@@ -378,12 +389,12 @@ async fn an_admin_rotates_a_service_token_and_the_old_one_retires() -> Result<()
 
 /// A revoked token has no replacement. Rotation used to mint one from any
 /// row it found, so a credential someone revoked, or one withdrawn with its
-/// admin's standing, came back live at its old scope; now it answers 400 and
-/// the table is as it was.
+/// admin's standing, came back live at its old scope; now it answers 400,
+/// confirmed with a passkey as it is, and the table is as it was.
 #[tokio::test]
 #[serial]
 async fn a_revoked_token_is_not_rotated_back_to_life() -> Result<()> {
-    let resources = create_test_server_resources().await?;
+    let resources = server_with_passkeys().await;
     let admin = session(&resources, "admin-revoked@example.com", UserRole::Admin).await?;
     let revoked = mint(&resources, "svc-revoked", vec![], true).await?;
     resources
@@ -393,10 +404,12 @@ async fn a_revoked_token_is_not_rotated_back_to_life() -> Result<()> {
         .deactivate_token(&revoked.token_id)
         .await?;
     let before = resources.common.repos.admin.list_tokens(true).await?.len();
+    let action = json!({ "action": "rotate_token", "token_id": revoked.token_id });
+    let body = confirmed(&resources, &admin, &action, json!({})).await;
 
     let response = AxumTestRequest::post(&format!("/api/admin/tokens/{}/rotate", revoked.token_id))
         .header("authorization", &admin)
-        .json(&json!({}))
+        .json(&body)
         .send(console(&resources))
         .await;
     let (status, body) = quotable(response);
@@ -646,25 +659,19 @@ async fn a_token_named_like_a_device_login_is_refused() -> Result<()> {
     Ok(())
 }
 
-/// A super-admin token minted with a lifetime of zero days never expires,
-/// and the answer says what was minted.
+/// A service token minted with a lifetime of zero days never expires, and
+/// the answer says what was minted.
 #[tokio::test]
 #[serial]
-async fn a_super_admin_token_minted_for_zero_days_never_expires() -> Result<()> {
+async fn a_service_token_minted_for_zero_days_never_expires() -> Result<()> {
     let resources = create_test_server_resources().await?;
-    let admin = session(
-        &resources,
-        "admin-forever-super@example.com",
-        UserRole::Admin,
-    )
-    .await?;
+    let admin = session(&resources, "admin-zero-days@example.com", UserRole::Admin).await?;
 
     let response = AxumTestRequest::post("/api/admin/tokens")
         .header("authorization", &admin)
         .json(&json!({
-            "service_name": "super_admin_service",
-            "service_description": "Super admin service for testing",
-            "is_super_admin": true,
+            "service_name": "unexpiring_service",
+            "service_description": "A service that runs unattended",
             "expires_in_days": 0
         }))
         .send(console(&resources))
@@ -672,8 +679,8 @@ async fn a_super_admin_token_minted_for_zero_days_never_expires() -> Result<()> 
     assert_eq!(response.status(), 201);
     let body: Value = response.json();
     assert_eq!(body["success"], true);
-    assert_eq!(body["data"]["service_name"], "super_admin_service");
-    assert_eq!(body["data"]["is_super_admin"], true);
+    assert_eq!(body["data"]["service_name"], "unexpiring_service");
+    assert_eq!(body["data"]["is_super_admin"], false);
     assert!(
         body["data"]["expires_at"].is_null(),
         "{}",
@@ -722,7 +729,7 @@ async fn an_unknown_permission_is_refused() -> Result<()> {
 #[tokio::test]
 #[serial]
 async fn a_rotated_super_admin_token_stays_super_admin() -> Result<()> {
-    let resources = create_test_server_resources().await?;
+    let resources = server_with_passkeys().await;
     let admin = session(
         &resources,
         "admin-rotate-super@example.com",
@@ -730,10 +737,20 @@ async fn a_rotated_super_admin_token_stays_super_admin() -> Result<()> {
     )
     .await?;
     let target = mint(&resources, "rotatable_super_admin", vec![], true).await?;
+    let action = json!({
+        "action": "rotate_token", "token_id": target.token_id, "expires_in_days": 60,
+    });
+    let body = confirmed(
+        &resources,
+        &admin,
+        &action,
+        json!({ "expires_in_days": 60 }),
+    )
+    .await;
 
     let response = AxumTestRequest::post(&format!("/api/admin/tokens/{}/rotate", target.token_id))
         .header("authorization", &admin)
-        .json(&json!({ "expires_in_days": 60 }))
+        .json(&body)
         .send(console(&resources))
         .await;
     let (status, body) = quotable(response);
