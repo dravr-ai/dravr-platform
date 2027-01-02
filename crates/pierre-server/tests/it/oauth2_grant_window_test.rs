@@ -33,7 +33,7 @@ use pierre_core::models::{
     StoredSleepSession, TenantId, UserOAuthToken,
 };
 use pierre_database::backends::factory::DatabaseBackend;
-use pierre_database::repositories::WellnessWriteMode;
+use pierre_database::repositories::{CachedRowsQuery, WellnessWriteMode};
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_providers::core::{FitnessProvider, ProviderConfig};
 use serde_json::{json, Value};
@@ -539,5 +539,88 @@ async fn the_history_before_the_window_is_there_for_a_plain_grant() {
             && served["performance_metrics"]["distance_km"] != json!(120.0)
             && !by_id.to_string().contains("120.00 km"),
         "bug: a session before the window was read by its id: {by_id}"
+    );
+}
+
+// ============================================================================
+// What one list spends of the row budget
+// ============================================================================
+
+/// How many of the athlete's stored rides hold their detail.
+async fn details_stored(world: &World) -> usize {
+    let tenant = TenantId::from_uuid(world.tenant_id.parse().unwrap());
+    let query = CachedRowsQuery::window(*NOW - Elapsed::days(100), *NOW, 50);
+    world
+        .resources
+        .common
+        .repos
+        .activity_cache
+        .get_cached_activity_rows(world.user.id, &tenant, &query)
+        .await
+        .unwrap()
+        .iter()
+        .filter(|row| row.detail_read)
+        .count()
+}
+
+/// A list reads its rides, each one's detail (from the provider, then from
+/// the store) and its window's totals: a grant's row budget counts each ride
+/// once, whichever of them the call made.
+#[tokio::test]
+async fn one_list_spends_each_ride_once_with_and_without_stored_details() {
+    let world = athlete(window_account, window_rides(), &WINDOW_DAYS).await;
+    let (token, grant) = connect(&world, "training_coach", Some(since())).await;
+    for (stored, spent) in [(0, 2), (2, 4)] {
+        assert_eq!(
+            details_stored(&world).await,
+            stored,
+            "premise: the details the list finds stored"
+        );
+        let answer = mcp(
+            &world,
+            &token,
+            "tools/call",
+            &json!({"name": "get_activities", "arguments": {}}),
+        )
+        .await;
+        let text = answer.to_string();
+        assert!(
+            text.contains("in-1") && text.contains("in-2"),
+            "premise: both rides are listed: {answer}"
+        );
+        assert_eq!(
+            counted(&world, &grant).await.0,
+            spent,
+            "bug: a list of two rides, {stored} details stored, did not spend two rows"
+        );
+    }
+}
+
+/// The totals of a list cover its whole window: the rides the store holds
+/// beyond those listed are disclosed by them, so each spends a row, once.
+#[tokio::test]
+async fn a_lists_totals_spend_the_rides_it_does_not_show() {
+    let world = athlete(window_account, long_rides(), &WINDOW_DAYS).await;
+    let (token, grant) = connect(&world, "training_coach", None).await;
+    let after = (*NOW - Elapsed::days(25)).epoch_seconds();
+    let answer = mcp(
+        &world,
+        &token,
+        "tools/call",
+        &json!({"name": "get_activities", "arguments": {"after": after}}),
+    )
+    .await;
+    assert!(
+        answer.to_string().contains("in-1") && !answer.to_string().contains("before-20"),
+        "premise: the account's two rides are listed, the stored ones are not: {answer}"
+    );
+    assert_eq!(
+        answer["result"]["structuredContent"]["coverage"]["window"]["total"], 5,
+        "premise: the totals cover the five rides of the window: {answer}"
+    );
+    assert_eq!(
+        counted(&world, &grant).await.0,
+        5,
+        "bug: the budget does not count exactly the rides the list and its totals disclose"
     );
 }

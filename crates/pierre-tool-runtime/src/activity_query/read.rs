@@ -27,7 +27,7 @@ use dravr_tronc::dates::civil_clock::{day_start_utc, local_date};
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp, Zone};
 use pierre_core::errors::AppResult;
 use pierre_database::repositories::{CachedActivityRow, CachedRowCursor, CachedRowsQuery};
-use pierre_providers::ai_scope;
+use pierre_providers::ai_scope::{self, ActivityRow};
 use pierre_services::workouts::{filter_activity_rows, served_rows, workouts, Workout};
 
 use super::{segment_keys, Athlete, ReadGate};
@@ -317,8 +317,8 @@ fn note_outside_rows(
         .iter()
         .flat_map(Workout::rows)
         .filter(|row| !in_chunk(row.activity.start_date(), span, zone))
-        .count();
-    ai_scope::note_rows(outside);
+        .map(|row| ActivityRow::of(&row.activity));
+    ai_scope::note_activities(outside);
 }
 
 /// The one store read: every chunk's gated, merged workouts, newest chunk

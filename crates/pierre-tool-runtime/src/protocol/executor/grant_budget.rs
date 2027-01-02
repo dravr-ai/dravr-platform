@@ -8,8 +8,9 @@
 //! §3.1 and §9.1).
 //!
 //! The readers below dispatch count what they serve under the grant's
-//! ceiling ([`ai_scope::counting_rows`]): rows, and the time-series samples
-//! among them. Every call made under a ceiling passes here, the one dispatch
+//! ceiling ([`ai_scope::counting_rows`]): rows, an activity once a call
+//! however often the call reads it, and the time-series samples among them.
+//! Every call made under a ceiling passes here, the one dispatch
 //! path `/mcp`, A2A and the tasks worker share: it is admitted on the day's
 //! counts before it, so it may overshoot by its own size once, and its own
 //! counts are then added. The counters live in `usage_counters`, per tenant

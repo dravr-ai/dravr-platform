@@ -641,7 +641,9 @@ pub async fn stored_served_rows(
         .collect();
     // The cache keeps every row whole; what the provider terms withhold from
     // a model is withheld from a stored detail as from a live read. The list
-    // read already tallied those items, so this filter tallies apart.
+    // read already tallied those items, so this filter tallies apart; a
+    // grant's row budget counts an activity once a call however often it is
+    // read (`ai_scope::ActivityRow`), so it needs no scope of its own.
     let (kept, _) =
         ai_scope::tallied(async { ai_scope::filter_activities(policies, detailed) }).await;
     let details = kept

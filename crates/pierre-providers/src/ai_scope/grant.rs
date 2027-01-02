@@ -20,9 +20,11 @@
 //!   dated before it ([`retain_in_window`], [`in_window`]); a stored read
 //!   binds the coarser [`window_floor`] into its query, and decides each
 //!   row above it with [`Dated::Stored`];
-//! - each reader that passes rows on counts them ([`note_rows`],
-//!   [`note_raw_rows`]) into the innermost [`counting_rows`] tally, which the
-//!   executor levies against the grant's daily row budgets.
+//! - each reader that passes rows on counts them ([`note_activities`],
+//!   [`note_rows`], [`note_raw_rows`]) into the innermost [`counting_rows`]
+//!   tally, which the executor levies against the grant's daily row budgets.
+//!   An activity is counted by what it is ([`ActivityRow`]), so one call that
+//!   reads it for its list, its detail and its window's totals counts it once.
 //!
 //! A declaration only narrows: inside a call already under a ceiling, a
 //! nested scope that names none keeps the outer one. Under
@@ -30,6 +32,7 @@
 //! counted: the cache must hold the athlete's full history, and the rows a
 //! writer hands back are floored by the read that serves them.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -39,24 +42,73 @@ use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
 use pierre_core::models::Activity;
 use serde_json::{Map, Value};
 use tracing::warn;
+use uuid::Uuid;
 
+use super::provenance::read_about;
 use super::{flag, UNFILTERED};
+use crate::deduplication;
 
 tokio::task_local! {
     /// The ceiling of the consent grant the current call is made under.
     static GRANT_CEILING: Option<Arc<GrantCeiling>>;
     /// The rows the current call served, for the innermost tally.
-    static SERVED_ROWS: Arc<Mutex<ServedRows>>;
+    ///
+    /// Shared (`Arc`) between the scoped future, whose readers note into it,
+    /// and [`counting_rows`], which reads it once that future is done.
+    static SERVED_ROWS: Arc<Mutex<RowTally>>;
 }
 
 /// What one call served under a ceiling: the rows its readers passed on, and
 /// among the time-series reads the samples ("raw rows").
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ServedRows {
-    /// Rows served: sessions, nights, days, measurements
+    /// Rows served: sessions, each once, nights, days, measurements
     pub rows: u64,
     /// Time-series samples served
     pub raw_rows: u64,
+}
+
+/// Which activity a row is, as a row budget tells one from another.
+///
+/// Whose it is, when a [`reading_about`](super::reading_about) scope says
+/// (two people may bring in the same file), and the one activity it is a copy
+/// of ([`deduplication::one_activity_key`]): a ride listed through a signed-in
+/// session and read again through the same service's API is one activity, and
+/// two services' rides under one id are two.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ActivityRow {
+    owner: Option<Uuid>,
+    activity: (String, String),
+}
+
+impl ActivityRow {
+    /// The row `activity` is, read now.
+    #[must_use]
+    pub fn of(activity: &Activity) -> Self {
+        Self {
+            owner: read_about(),
+            activity: deduplication::one_activity_key(activity),
+        }
+    }
+}
+
+/// What the readers of one [`counting_rows`] scope noted.
+#[derive(Debug, Default)]
+struct RowTally {
+    /// The activities served, each once however often it was read
+    activities: HashSet<ActivityRow>,
+    /// Every other row, and the samples
+    others: ServedRows,
+}
+
+impl RowTally {
+    fn served(&self) -> ServedRows {
+        let activities = u64::try_from(self.activities.len()).unwrap_or(u64::MAX);
+        ServedRows {
+            rows: self.others.rows.saturating_add(activities),
+            raw_rows: self.others.raw_rows,
+        }
+    }
 }
 
 /// Run `fut` under `ceiling`, the ceiling of the consent grant its call is
@@ -209,39 +261,43 @@ fn strip_places(fields: &mut Map<String, Value>) {
 /// Run `fut` counting the rows its readers serve under a ceiling: its output
 /// and the count, its own, apart from any enclosing tally.
 pub async fn counting_rows<F: Future>(fut: F) -> (F::Output, ServedRows) {
-    let tally = Arc::new(Mutex::new(ServedRows::default()));
+    let tally = Arc::new(Mutex::new(RowTally::default()));
     let output = SERVED_ROWS.scope(tally.clone(), fut).await;
-    let served = *tally.lock().unwrap_or_else(PoisonError::into_inner);
+    let served = tally
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .served();
     (output, served)
 }
 
-/// Add `served` to the innermost tally, under a ceiling and outside a cache
-/// write.
-fn note(served: ServedRows) {
+/// Let `add` note into the innermost tally, under a ceiling and outside a
+/// cache write.
+fn note(add: impl FnOnce(&mut RowTally)) {
     if current().is_none() || flag(&UNFILTERED) {
         return;
     }
     let _ = SERVED_ROWS.try_with(|tally| {
-        let mut tally = tally.lock().unwrap_or_else(PoisonError::into_inner);
-        tally.rows = tally.rows.saturating_add(served.rows);
-        tally.raw_rows = tally.raw_rows.saturating_add(served.raw_rows);
+        add(&mut tally.lock().unwrap_or_else(PoisonError::into_inner));
     });
 }
 
-/// Count `rows` rows a reader served.
+/// Count `rows`, activities a reader served: one the call already counted is
+/// not counted again.
+pub fn note_activities(rows: impl IntoIterator<Item = ActivityRow>) {
+    note(|tally| tally.activities.extend(rows));
+}
+
+/// Count `rows` rows a reader served, none of them an activity
+/// ([`note_activities`]).
 pub fn note_rows(rows: usize) {
-    note(ServedRows {
-        rows: u64::try_from(rows).unwrap_or(u64::MAX),
-        raw_rows: 0,
-    });
+    let rows = u64::try_from(rows).unwrap_or(u64::MAX);
+    note(|tally| tally.others.rows = tally.others.rows.saturating_add(rows));
 }
 
 /// Count `samples` time-series samples a reader served.
 pub fn note_raw_rows(samples: usize) {
-    note(ServedRows {
-        rows: 0,
-        raw_rows: u64::try_from(samples).unwrap_or(u64::MAX),
-    });
+    let samples = u64::try_from(samples).unwrap_or(u64::MAX);
+    note(|tally| tally.others.raw_rows = tally.others.raw_rows.saturating_add(samples));
 }
 
 #[cfg(test)]
@@ -251,7 +307,7 @@ mod tests {
     use pierre_auth::oauth2_server::authorization_details::preset_defaults;
 
     use super::*;
-    use crate::ai_scope::{tier_readable, unfiltered};
+    use crate::ai_scope::{reading_about, tier_readable, unfiltered};
 
     fn ceiling(since: Timestamp) -> GrantCeiling {
         let details = preset_defaults(Preset::SleepCoach, "https://mcp.example.test/mcp");
@@ -334,6 +390,90 @@ mod tests {
                 raw_rows: 40
             },
             "bug: the served rows were not tallied"
+        );
+    }
+
+    /// Note activity `id` as a reader serves it: filed under `provider`, and
+    /// read from `source` when its row names one.
+    fn note_ride((provider, source, id): (&str, Option<&str>, &str)) {
+        use pierre_core::models::{ActivityBuilder, SportType};
+        let at = Timestamp::now();
+        let ride = ActivityBuilder::new(id, "Ride", SportType::Ride, at, 3_600, provider)
+            .source_opt(source.map(str::to_owned))
+            .build();
+        note_activities([ActivityRow::of(&ride)]);
+    }
+
+    /// The rows a call under a ceiling counts when its readers serve each of
+    /// `reads`, one after the other.
+    async fn rows_of(reads: &[(&str, Option<&str>, &str)]) -> u64 {
+        let ((), served) = under_grant(
+            Some(ceiling(Timestamp::now())),
+            counting_rows(async { reads.iter().copied().for_each(note_ride) }),
+        )
+        .await;
+        served.rows
+    }
+
+    #[tokio::test]
+    async fn an_activity_read_again_by_one_call_is_counted_once() {
+        assert_eq!(
+            rows_of(&[
+                ("wahoo", None, "1"),
+                ("wahoo", None, "2"),
+                ("wahoo", None, "1")
+            ])
+            .await,
+            2,
+            "bug: an activity one call read twice was counted twice"
+        );
+        assert_eq!(
+            rows_of(&[("sciotte", Some("strava"), "1"), ("strava", None, "1")]).await,
+            1,
+            "bug: a ride listed by the session and detailed by the API was counted twice"
+        );
+        assert_eq!(
+            rows_of(&[("sciotte", None, "1"), ("strava", None, "1")]).await,
+            1,
+            "bug: a Strava session row naming no source is a second ride"
+        );
+    }
+
+    #[tokio::test]
+    async fn two_services_activities_under_one_id_are_each_counted() {
+        assert_eq!(
+            rows_of(&[("garmin", None, "1"), ("strava", None, "1")]).await,
+            2,
+            "bug: two services' activities under one id were counted as one"
+        );
+        // Every signed-in session files its rows under one name, whichever
+        // service it reads: only their source tells those services apart.
+        assert_eq!(
+            rows_of(&[
+                ("sciotte", Some("strava"), "1"),
+                ("sciotte", Some("garmin"), "1"),
+                ("sciotte", Some("coros"), "1"),
+            ])
+            .await,
+            3,
+            "bug: activities read through three services' sessions were counted as one"
+        );
+    }
+
+    #[tokio::test]
+    async fn two_peoples_activities_under_one_id_are_each_counted() {
+        let ((), served) = under_grant(
+            Some(ceiling(Timestamp::now())),
+            counting_rows(async {
+                for person in [1, 2].map(Uuid::from_u128) {
+                    reading_about(person, async { note_ride(("upload", None, "file")) }).await;
+                }
+            }),
+        )
+        .await;
+        assert_eq!(
+            served.rows, 2,
+            "bug: the same file brought in by two people was counted as one row"
         );
     }
 

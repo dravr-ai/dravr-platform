@@ -110,8 +110,9 @@ pub use derived_consent::{
 pub use first_party_read::first_party_only_read;
 pub use governed::AiGovernedProvider;
 pub use grant::{
-    counting_rows, grant_ceiling, holds_stream, in_window, note_raw_rows, note_rows,
-    retain_in_window, under_grant, window_floor, window_since, without_route, Dated, ServedRows,
+    counting_rows, grant_ceiling, holds_stream, in_window, note_activities, note_raw_rows,
+    note_rows, retain_in_window, under_grant, window_floor, window_since, without_route,
+    ActivityRow, Dated, ServedRows,
 };
 pub use group_chat::{
     derived_members_only, for_group_chat, mark_members_only_served, members_only_key,
@@ -511,7 +512,7 @@ pub fn filter_activities(
         }
         derived_consent::note_relayed_recording(activity);
     }
-    note_served_rows(&kept, |a| Some(Dated::At(a.start_date())));
+    history_reach::note_served_activities(&kept);
     // A grant without routes reads the sessions, not where they were.
     without_route(kept)
 }

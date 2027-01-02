@@ -49,7 +49,9 @@ use pierre_database::repositories::{
 };
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_providers::ai_scope;
-use pierre_tool_runtime::activity_query::{parse_query, query_activities, ReadGate};
+use pierre_tool_runtime::activity_query::{
+    count_served_list, parse_query, query_activities, ReadGate, ServedList,
+};
 use pierre_tool_runtime::protocols::{UniversalRequest, UniversalToolExecutor};
 use pierre_tool_runtime::runtime::ToolRuntime;
 use secrecy::SecretString;
@@ -436,6 +438,16 @@ async fn a_workout_whose_copies_straddle_new_year_counts_once_in_its_year() {
     );
 }
 
+/// A training-coach grant's ceiling, its window open since December 2025.
+fn december_ceiling() -> GrantCeiling {
+    let details = preset_defaults(Preset::TrainingCoach, "https://mcp.example.test/mcp");
+    let frozen = details.freeze(Timestamp::now(), &Zone::utc()).unwrap().0;
+    let mut ceiling = GrantCeiling::of_details("tenant", "grant", &frozen, &Zone::utc()).unwrap();
+    ceiling.since = noon(2025, 12, 1);
+    ceiling.first_day = day(2025, 12, 1);
+    ceiling
+}
+
 /// The workouts a grant's `query_activities` over `[from, to]` counts, and the
 /// rows it spends of the grant's budget.
 async fn counted_and_spent(
@@ -443,16 +455,11 @@ async fn counted_and_spent(
     athlete: Athlete,
     (from, to): (&str, &str),
 ) -> (Option<u64>, u64) {
-    let details = preset_defaults(Preset::TrainingCoach, "https://mcp.example.test/mcp");
-    let frozen = details.freeze(Timestamp::now(), &Zone::utc()).unwrap().0;
-    let mut ceiling = GrantCeiling::of_details("tenant", "grant", &frozen, &Zone::utc()).unwrap();
-    ceiling.since = noon(2025, 12, 1);
-    ceiling.first_day = day(2025, 12, 1);
     let runtime: Arc<dyn ToolRuntime> = resources.clone();
     let asked = parse_query(&json!({ "from": from, "to": to }), day(2026, 1, 20)).unwrap();
 
     let (answer, served) = ai_scope::counting_rows(Box::pin(ai_scope::under_grant(
-        Some(ceiling),
+        Some(december_ceiling()),
         query_activities(&runtime, athlete.0, athlete.1, &asked, ReadGate::Model),
     )))
     .await;
@@ -500,6 +507,81 @@ async fn a_row_past_the_windows_edge_spends_the_budget_only_when_served() {
     assert_eq!(
         spent, 2,
         "bug: the budget does not count exactly the rows of the ride served"
+    );
+}
+
+/// The workouts behind a list of `listed`, rides kept, opened at `after` and
+/// closed on January 10, 2026, and the rows the list and its count spend of
+/// a grant's budget together.
+async fn listed_and_spent(
+    resources: &Arc<ServerContext>,
+    athlete: Athlete,
+    listed: &[Activity],
+    after: Timestamp,
+) -> (u64, u64) {
+    let runtime: Arc<dyn ToolRuntime> = resources.clone();
+    let (counted, served) = ai_scope::counting_rows(Box::pin(ai_scope::under_grant(
+        Some(december_ceiling()),
+        async {
+            let served =
+                ai_scope::filter_activities(runtime.provider_registry().as_ref(), listed.to_vec());
+            let list = ServedList {
+                served: &served,
+                after: Some(after),
+                before: Some(noon(2026, 1, 10)),
+                pinned: None,
+                keep: &|activity| *activity.sport_type() == SportType::Ride,
+            };
+            count_served_list(&runtime, athlete.0, athlete.1, list).await
+        },
+    )))
+    .await;
+    (counted.unwrap().totals.count, served.rows)
+}
+
+/// A list's totals read its window again, a civil year at a time: a ride
+/// listed and then read in two years' chunks spends one row.
+#[tokio::test]
+async fn a_list_over_new_year_and_its_totals_spend_each_ride_once() {
+    let resources = store_server().await;
+    let athlete = strava_athlete(&resources).await;
+    let rides = [noon(2025, 12, 31), noon(2026, 1, 1)].map(|at| ride(oauth_providers::STRAVA, at));
+    store(&resources, athlete, oauth_providers::STRAVA, &rides).await;
+
+    let (count, spent) = listed_and_spent(&resources, athlete, &rides, noon(2025, 12, 20)).await;
+
+    assert_eq!(count, 2, "bug: the totals do not cover the two rides");
+    assert_eq!(
+        spent, 2,
+        "bug: a ride listed and counted in the totals spends more than one row"
+    );
+}
+
+/// The totals read whole days and every sport: a run the list's filter drops
+/// and a ride earlier on the window's first day are in neither the list nor
+/// its totals, so they spend nothing.
+#[tokio::test]
+async fn a_row_a_lists_totals_leave_out_spends_nothing() {
+    let resources = store_server().await;
+    let athlete = strava_athlete(&resources).await;
+    let listed = ride(oauth_providers::STRAVA, noon(2026, 1, 6));
+    let early = ride(oauth_providers::STRAVA, noon(2026, 1, 5));
+    let run = workout(
+        oauth_providers::STRAVA,
+        "run",
+        SportType::Run,
+        noon(2026, 1, 7),
+    );
+    let rows = [listed.clone(), early, run];
+    store(&resources, athlete, oauth_providers::STRAVA, &rows).await;
+
+    let after = noon(2026, 1, 5) + Elapsed::hours(2);
+    let (count, spent) = listed_and_spent(&resources, athlete, &[listed], after).await;
+
+    assert_eq!(count, 1, "bug: the totals are not the one ride's");
+    assert_eq!(
+        spent, 1,
+        "bug: a row neither the list nor its totals disclose spent the budget"
     );
 }
 
