@@ -1,5 +1,5 @@
 // ABOUTME: Whose API key an admin token issues and revokes, over the admin-token mount
-// ABOUTME: Pins the rank rule and the tenant rule on both routes, and the unbound provisioning token they still serve
+// ABOUTME: Pins the rank rule and the tenant rule on both routes, the unbound provisioning token, and the lifetime of a device login's keys
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -25,6 +25,7 @@ use crate::helpers;
 use std::sync::Arc;
 
 use common::{create_and_store_test_api_key, create_test_server_resources};
+use dravr_tronc::dates::{Elapsed, Timestamp};
 use helpers::axum_test::AxumTestRequest;
 use pierre_core::admin::models::{AdminPermission, AdminPermissions, GeneratedAdminToken};
 use pierre_core::models::{TenantId, User, UserStatus};
@@ -155,6 +156,15 @@ impl Desk {
         stored.expect("the key exists").is_active
     }
 
+    /// How long the key `answer` issued has left, as stored.
+    async fn lifetime_of(&self, answer: &Value) -> Option<Elapsed> {
+        let id = answer["data"]["api_key_id"].as_str().unwrap();
+        let api_keys = &self.resources.common.repos.api_keys;
+        let stored = api_keys.get_by_id(id, None).await.unwrap();
+        let expires_at = stored.expect("the key exists").expires_at;
+        expires_at.map(|at| at - Timestamp::now())
+    }
+
     /// Ask both routes about `account` as `caller`, and check that each
     /// answers `status` in a sentence starting with `sentence` and writes
     /// nothing.
@@ -193,6 +203,61 @@ impl Desk {
         assert_eq!(status, 200, "revoke, {who}: {answer}");
         assert!(!self.is_live(key).await, "{who}: the key is revoked");
     }
+}
+
+/// A key a device login's token provisions always expires: the request names
+/// 1 to 365 days, and any other lifetime, none included, is refused with the
+/// limit, whatever the tier. A service token's key is issued without one.
+#[tokio::test]
+async fn a_device_logins_key_always_expires() {
+    let desk = Desk::open().await;
+    let every_permission = AdminPermissions::super_admin().to_vec();
+    let login = mint(
+        &desk.resources,
+        "device-cli:service",
+        every_permission,
+        true,
+    )
+    .await
+    .unwrap();
+    let account = desk.outside(UserRole::User).await;
+    let body = |tier: &str, days: Option<u32>| {
+        let email = &account.email;
+        json!({ "user_email": email, "tier": tier, "expires_in_days": days })
+    };
+
+    for tier in ["starter", "trial"] {
+        for days in [None, Some(0), Some(366), Some(u32::MAX)] {
+            let (status, answer) = desk
+                .post(&login, "/admin/provision", &body(tier, days))
+                .await;
+            assert_eq!(status, 400, "{tier}, {days:?}: {answer}");
+            assert!(
+                message(&answer).contains("between 1 and 365"),
+                "the refusal states the limit: {answer}"
+            );
+        }
+    }
+    assert_eq!(desk.keys_of(&account).await, 0, "no key was issued");
+
+    for days in [1, 365] {
+        let (status, answer) = desk
+            .post(&login, "/admin/provision", &body("starter", Some(days)))
+            .await;
+        assert_eq!(status, 201, "{days} days: {answer}");
+        let left = desk.lifetime_of(&answer).await.expect("the key expires");
+        assert!(
+            (i64::from(days) - 1..=i64::from(days)).contains(&left.num_days()),
+            "{days} days asked: {left}"
+        );
+    }
+
+    let (status, answer) = desk.issue(&desk.root, &account.email).await;
+    assert_eq!(status, 201, "a service token names no lifetime: {answer}");
+    assert!(
+        desk.lifetime_of(&answer).await.is_none(),
+        "its key does not expire"
+    );
 }
 
 /// The sentence an answer carries.

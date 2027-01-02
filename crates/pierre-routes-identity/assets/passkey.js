@@ -13,7 +13,8 @@
 // bar, and sent only in POST bodies. The check answers the synchronizer
 // token, which the options and finish POSTs carry in X-CSRF-Token.
 //
-// Confirm an approval (#passkey-approval, on the consent screen): Allow
+// Confirm an approval (#passkey-approval, on the consent screen and on the
+// CLI login's approval page, which names its own options path): Allow
 // first asks /oauth2/passkey/approval/options for a challenge bound to the
 // screen's review digest (the form's synchronizer token in X-CSRF-Token),
 // runs navigator.credentials.get(), puts the ceremony id and the credential
@@ -109,10 +110,17 @@
       event.preventDefault();
       submitter.disabled = true;
       show(data.working, false);
-      postJson('/oauth2/passkey/approval/options', csrfField.value, {
-        digest: data.binding,
-        client_id: consent.elements.client_id.value
-      })
+      // A device login's page names its own options path and sends the code
+      // it reviews; the consent screen sends its digest and client.
+      var asked = data.optionsPath
+        ? postJson(data.optionsPath, csrfField.value, {
+            user_code: consent.elements.user_code.value
+          })
+        : postJson('/oauth2/passkey/approval/options', csrfField.value, {
+            digest: data.binding,
+            client_id: consent.elements.client_id.value
+          });
+      asked
         .then(function (challenge) {
           var publicKey = challenge.options.publicKey;
           publicKey.challenge = fromBase64Url(publicKey.challenge);

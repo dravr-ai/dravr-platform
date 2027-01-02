@@ -88,6 +88,8 @@ mod consent_role;
 mod consent_text;
 /// Which consent text a grant was approved under, and whether it is current.
 mod consent_version;
+/// The page an admin approves a `pierre-cli auth login` on
+mod device_approval;
 /// The `DPoP` proof a token or pushed authorization request carries (RFC 9449)
 mod dpop_proof;
 /// What the hosted page's Google and Apple sign-ins share
@@ -133,6 +135,7 @@ mod well_known;
 pub use app_approval::AppApprovalRoutes;
 pub use apple_login::AppleSignIn;
 pub use consent_text::ConsentText;
+pub use device_approval::DeviceApprovalRoutes;
 pub use google_login::GoogleSignIn;
 pub use login_text::LoginPageLabels;
 pub use pages::{ConsentHtmlParams, ConsentRole, LoginHtmlParams};

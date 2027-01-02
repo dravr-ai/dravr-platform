@@ -220,6 +220,27 @@ fn the_cached_login_is_never_sent_to_another_server() {
     other.assert_never_connected();
 }
 
+/// An approval names its own super-admin token: the server refuses one made
+/// with an `auth login`'s, so the cached login is never sent for it.
+#[test]
+fn an_approval_asks_for_a_token_and_leaves_the_cached_login_alone() {
+    let server = UntouchedServer::bind();
+    let home = home_with(Some((&server.base_url, "cached-tok")));
+
+    let output = Command::new(cli_binary())
+        .args(["auth", "approve", "WDJB-MJHT"])
+        .env("HOME", &home)
+        .env_remove("PIERRE_TOKEN")
+        .env_remove("PIERRE_SERVER")
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success(), "the command is refused");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--token"), "it asks for a token: {stderr}");
+    server.assert_never_connected();
+}
+
 #[test]
 fn pierre_server_naming_another_server_does_not_receive_the_cached_login() {
     let other = UntouchedServer::bind();

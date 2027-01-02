@@ -31,10 +31,18 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     "/api/auth/logout",
     "/api/auth/register",
     "/api/auth/firebase",
-    // Browser device-approval: credential-gated (email/password in the body), so a
-    // cross-site attacker cannot forge it — no ambient session is trusted here.
+    // The device approval page's two forms: HTML forms cannot send the header,
+    // so each carries its own synchronizer token, which its handler checks. An
+    // approval also takes a passkey assertion made for that one login.
+    "/admin/device/review",
     "/admin/device/approve-web",
-    // The OAuth login form: credential-gated like the device approval above.
+    // That page's script sends the header, with the token of the account the
+    // page reads: the hosted sign-in's, which a browser may hold beside the web
+    // app's session of another account. Its handler checks the token against
+    // that account; this layer would check it against the other one.
+    "/admin/device/approval/options",
+    // The OAuth login form: the email and password in its body are what
+    // authorizes it, and no ambient session is trusted.
     "/oauth2/login",
     // Sign in with Apple's return: Apple's form_post is a cross-site POST that
     // cannot carry the header (and on HTTPS the web app's SameSite=None
@@ -58,6 +66,12 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     // body, read from the URL fragment, is what a forging page cannot hold.
     // The page's next POSTs carry the token it answers.
     "/oauth2/passkey/enrol/check",
+    // The consent screen's passkey confirmation: its script sends the header,
+    // with the token of the account the screen reads. That is the hosted
+    // sign-in's, which a browser may hold beside the web app's session of
+    // another account. Its handler checks the token against the screen's
+    // account; this layer would check it against the other one.
+    "/oauth2/passkey/approval/options",
     // The hosted Intervals.icu connect form: an HTML form cannot send the
     // header, and the connect session it posts in its body is what
     // authorizes it — a cross-site page cannot hold that token.

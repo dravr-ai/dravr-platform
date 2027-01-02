@@ -104,8 +104,9 @@ fn print_expiry(creds: &CachedCredentials) -> AppResult<()> {
 
 /// `pierre-cli auth approve|deny <user_code>` — resolve a pending device login.
 ///
-/// An admin runs this (via a cached super-admin login, or an explicit
-/// `--token`) to approve or deny another machine's `auth login`.
+/// An admin runs this to approve or deny another machine's `auth login`. A
+/// denial takes the cached login or a `--token`; an approval always carries a
+/// `--token`, because the server refuses one made with a device login's token.
 ///
 /// # Errors
 /// Returns an error if no super-admin credentials are available or the call fails.

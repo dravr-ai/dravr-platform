@@ -26,7 +26,9 @@ use pierre_contremaitre::cageux_config::CageuxConfigRegistry;
 use pierre_contremaitre::harness_config_registry::HarnessConfigRegistry;
 use pierre_contremaitre::persona_contracts::PersonaContractRegistry;
 use pierre_core::admin::jwt::{AdminJwtManager, TokenScope};
-use pierre_core::admin::models::{AdminPermission, AdminPermissions, ValidatedAdminToken};
+use pierre_core::admin::models::{
+    AdminPermission, AdminPermissions, CreateAdminTokenRequest, ValidatedAdminToken,
+};
 use pierre_core::models::{DeviceAuthorization, User, UserStatus};
 use pierre_core::permissions::UserRole;
 use pierre_mcp_server::constants::system_config::STARTER_MONTHLY_LIMIT;
@@ -36,6 +38,7 @@ use pierre_routes_admin::handlers::device_auth::{
 };
 use pierre_routes_admin::{AdminApiContext, AdminApiContextInit};
 use pierre_tool_runtime::guardian::GuardianConfigRegistry;
+use secrecy::ExposeSecret;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -388,6 +391,118 @@ async fn device_login(context: &Arc<AdminApiContext>) -> (String, i64) {
             .as_i64()
             .expect("the CLI is told the token's lifetime"),
     )
+}
+
+/// What the admin gate reads off a super-admin token stored as `service`.
+async fn stored_super_admin(context: &AdminApiContext, service: &str) -> ValidatedAdminToken {
+    let minted = context
+        .repos
+        .admin
+        .create_token(
+            &CreateAdminTokenRequest::super_admin(service.to_owned()),
+            &context.admin_jwt_secret,
+            context.jwks_manager.as_ref(),
+        )
+        .await
+        .unwrap();
+    context
+        .auth_service
+        .authenticate(minted.jwt_token.expose_secret(), None)
+        .await
+        .expect("a stored token authenticates")
+}
+
+/// A device login is approved with a passkey or with a super-admin token
+/// minted outside the device grant. The token of a device login approves
+/// none, under each name the grant and the migrations have stored one as;
+/// it may still deny one.
+#[tokio::test]
+async fn a_device_login_approves_no_other_login_and_may_deny_one() {
+    let context = build_context().await;
+    let (token, _) = device_login(&context).await;
+    let fresh = context
+        .auth_service
+        .authenticate(&token, None)
+        .await
+        .expect("a fresh login authenticates");
+    let callers = [
+        fresh.clone(),
+        stored_super_admin(&context, "device-cli:unresolved").await,
+        stored_super_admin(&context, "device-cli:deleted-account").await,
+    ];
+
+    let started = handle_device_authorization(State(context.clone()), from(5), HeaderMap::new())
+        .await
+        .expect("authorization");
+    let started = body_json(started).await;
+    let decide = |caller: ValidatedAdminToken, action: &'static str| {
+        handle_device_approve(
+            State(context.clone()),
+            Extension(caller),
+            Json(json!({ "user_code": started["user_code"], "action": action })),
+        )
+    };
+    let status = || async {
+        context
+            .repos
+            .oauth2_server
+            .get_device_authorization_by_user_code(started["user_code"].as_str().unwrap())
+            .await
+            .unwrap()
+            .expect("the login is still a row")
+            .status
+    };
+
+    for caller in callers {
+        let name = caller.service_name.clone();
+        let (events, guard) = log_capture::capture_events();
+        let refused = decide(caller, "approve").await.expect("an answer");
+        drop(guard);
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{name}");
+        assert_eq!(refusals(&events), ["a device login's token"], "{name}");
+        let body = body_json(refused).await;
+        assert_eq!(body["success"], false, "{name}: {body}");
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains("a device login cannot approve another one"),
+            "{name}: {body}"
+        );
+        assert_eq!(status().await, "pending", "{name}: nothing was decided");
+    }
+
+    let denied = decide(fresh, "deny").await.expect("an answer");
+    assert_eq!(denied.status(), StatusCode::OK, "a device login may deny");
+    assert_eq!(status().await, "denied", "the login was denied");
+}
+
+/// A super-admin token minted outside the device grant approves a login.
+#[tokio::test]
+async fn a_super_admin_service_token_approves_a_device_login() {
+    let context = build_context().await;
+    let caller = stored_super_admin(&context, "break-glass").await;
+    let started = handle_device_authorization(State(context.clone()), from(5), HeaderMap::new())
+        .await
+        .expect("authorization");
+    let started = body_json(started).await;
+    let approved = handle_device_approve(
+        State(context.clone()),
+        Extension(caller),
+        Json(json!({ "user_code": started["user_code"] })),
+    )
+    .await
+    .expect("an answer");
+    assert_eq!(approved.status(), StatusCode::OK, "the approval is taken");
+    let minted = handle_device_token(
+        State(context),
+        from(5),
+        HeaderMap::new(),
+        Json(token_poll(started["device_code"].as_str().unwrap())),
+    )
+    .await
+    .expect("approved poll");
+    assert_eq!(minted.status(), StatusCode::OK, "the poll mints the token");
 }
 
 /// A device login's token lasts 30 days, on its row and in the JWT alike,

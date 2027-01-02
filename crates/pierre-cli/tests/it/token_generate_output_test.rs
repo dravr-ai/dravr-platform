@@ -63,6 +63,10 @@ fn the_usage_example_names_the_provision_route_on_the_server_port() {
         stdout.contains("-X POST http://localhost:8081/admin/provision \\"),
         "the example must name the served route on the server's port: {stdout}"
     );
+    assert!(
+        stdout.contains(r#""tier":"starter","expires_in_days":365}'"#),
+        "the example names a lifetime the route accepts from any token: {stdout}"
+    );
     assert!(!stdout.contains("provision-api-key"), "{stdout}");
     assert!(!stdout.contains("localhost:8080"), "{stdout}");
 }

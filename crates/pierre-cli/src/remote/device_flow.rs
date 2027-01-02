@@ -72,24 +72,15 @@ pub async fn run_device_login(server: &str, open_browser: bool) -> AppResult<Dev
         .and_then(Value::as_u64)
         .unwrap_or(DEFAULT_INTERVAL_SECS)
         .max(1);
-    let verification_uri_complete = auth
-        .get("verification_uri_complete")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let verification_uri = auth
+    let browser_url = auth
         .get("verification_uri")
         .and_then(Value::as_str)
-        .unwrap_or("");
-    let browser_url = if verification_uri_complete.is_empty() {
-        verification_uri.to_owned()
-    } else {
-        verification_uri_complete.to_owned()
-    };
+        .unwrap_or_default();
 
     // Try to launch the browser first so the intro line can honestly say whether it
     // opened. `open::that` returns as soon as the OS opener is spawned (it does not
     // wait for the browser to close), and any failure falls back to the printed URL.
-    let launched = open_browser && !browser_url.is_empty() && open::that(&browser_url).is_ok();
+    let launched = open_browser && !browser_url.is_empty() && open::that(browser_url).is_ok();
 
     println!();
     println!("{}", approval_intro(browser_url.is_empty(), launched));
@@ -100,9 +91,10 @@ pub async fn run_device_login(server: &str, open_browser: bool) -> AppResult<Dev
         println!("      {browser_url}");
     }
     println!();
-    println!("  User code: {user_code}");
+    println!("  Type this code on the page: {user_code}");
+    println!("  Sign in there as an admin, then confirm with your passkey.");
     println!(
-        "  (headless/CI: pierre-cli auth approve {user_code} --token <super-admin-token> --server {server})"
+        "  (no usable passkey: pierre-cli auth approve {user_code} --token <super-admin-token> --server {server})"
     );
     println!("  Waiting for approval...");
 

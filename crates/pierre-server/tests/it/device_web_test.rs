@@ -1,5 +1,5 @@
-// ABOUTME: Browser device-approval tests — an admin's credentials approve; wrong ones and a user's are rejected
-// ABOUTME: Exercises the credential-gated (sudo-style) approval page handlers directly
+// ABOUTME: The page an admin approves a CLI login on: hosted sign-in, typed code, passkey bound to that code
+// ABOUTME: Drives the server's own HTTP composition; every refusal leaves the login pending and is logged under one signal
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -7,427 +7,492 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
-use crate::common;
-use pierre_test_support::messaging_strings::shared_messaging_strings;
-
-use pierre_config::mcp::AppBehaviorConfig;
 use std::sync::Arc;
 
-use axum::body::to_bytes;
-use axum::extract::{Query, State};
-use axum::http::header::{COOKIE, RETRY_AFTER, SET_COOKIE};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
-use axum::{Form, Json};
-use dravr_tronc::dates::Timestamp;
-use pierre_contremaitre::cageux_config::CageuxConfigRegistry;
-use pierre_contremaitre::harness_config_registry::HarnessConfigRegistry;
-use pierre_contremaitre::persona_contracts::PersonaContractRegistry;
-use pierre_core::constants::oauth_rate_limiting::PASSWORD_LOGIN_ACCOUNT_RPM;
-use pierre_core::models::{DeviceAuthorization, User, UserStatus, FEDERATED_ONLY_PASSWORD_HASH};
+use dravr_tronc::dates::{Elapsed, Timestamp};
+use pierre_auth::security::cookies::auth_cookie_name;
+use pierre_core::models::{Tenant, TenantId, User, UserStatus, FEDERATED_ONLY_PASSWORD_HASH};
 use pierre_core::permissions::UserRole;
-use pierre_mcp_server::constants::system_config::STARTER_MONTHLY_LIMIT;
-use pierre_middleware::PeerAddress;
-use pierre_routes_admin::handlers::device_auth::handle_device_token;
-use pierre_routes_admin::handlers::device_web::{
-    handle_device_approve_web, handle_device_page, DeviceApproveForm, DevicePageQuery,
-};
-use pierre_routes_admin::{AdminApiContext, AdminApiContextInit};
-use pierre_tool_runtime::guardian::GuardianConfigRegistry;
+use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_test_support::account::accept_current_terms;
+use pierre_test_support::log_capture;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
-use uuid::Uuid;
+use tracing::Level;
 
-const TEST_PASSWORD: &str = "Sup3rSecret!";
-/// What every refused sign-in reads.
-const REFUSED: &str = "That sign-in was not accepted.";
-const USER_CODE: &str = "WDJB-MJHT";
-/// The `device_code` the CLI holds for the pending row; only its hash is stored.
-const DEVICE_CODE: &str = "device-code-for-the-web-approval-test";
+use crate::common;
+use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
+use crate::helpers::consent_form::hidden_field;
+use crate::helpers::device_approval::{app, approve, decide, device_proof, hosted_session, review};
+use crate::helpers::passkey::{enrol_passkey, enrol_passkey_held_until, passkeys_on};
+use crate::helpers::sign_up::{alter_store, HIDE_SESSION_CUTOFF};
+
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
-async fn build_context() -> Arc<AdminApiContext> {
-    let database = common::create_test_database().await.unwrap();
-    let auth_manager = common::create_test_auth_manager();
-    let jwks_manager = common::get_shared_test_jwks();
-
-    let database_arc = Arc::new((*database).clone());
-    let repos_arc = Arc::clone(database_arc.repositories());
-
-    let context = AdminApiContext::new(AdminApiContextInit {
-        database: database_arc,
-        repos: repos_arc,
-        jwt_secret: "test_admin_jwt_secret_for_device_web".to_owned(),
-        auth_manager,
-        jwks_manager,
-        admin_api_key_monthly_limit: STARTER_MONTHLY_LIMIT,
-        harness_config_registry: Arc::new(HarnessConfigRegistry::bootstrap()),
-        guardian_config_registry: Arc::new(GuardianConfigRegistry::bootstrap()),
-        prompt_registry: Arc::new(pierre_contremaitre::PromptRegistry::new()),
-        tool_description_registry: Arc::new(pierre_contremaitre::ToolDescriptionRegistry::new()),
-        evidence_registry: Arc::new(pierre_contremaitre::EvidenceRegistry::new()),
-        messaging_strings_registry: shared_messaging_strings(),
-        cageux_config_registry: Arc::new(CageuxConfigRegistry::from_env()),
-        persona_contract_registry: Arc::new(PersonaContractRegistry::new()),
-        training_catalogue_registry: Arc::new(pierre_contremaitre::TrainingCatalogueRegistry::new()),
-        contremaitre_config: None,
-        app_behavior: AppBehaviorConfig::default(),
-    });
-
-    Arc::new(context)
+/// A server with passkeys on.
+async fn server() -> Arc<ServerContext> {
+    common::init_server_config();
+    common::init_test_http_clients();
+    common::create_test_server_resources_with_config(passkeys_on(common::test_server_config()))
+        .await
+        .unwrap()
 }
 
-async fn make_user(context: &AdminApiContext, email: &str, role: UserRole) -> Uuid {
+/// An active account that signs in with Google or Apple alone: it has no
+/// password, so what approves here is never one. It owns a tenant, as every
+/// account that signed in once does.
+async fn account(resources: &ServerContext, email: &str, role: UserRole) -> User {
     let mut user = User::new(
         email.to_owned(),
-        bcrypt::hash(TEST_PASSWORD, bcrypt::DEFAULT_COST).unwrap(),
-        Some("Test".to_owned()),
-    );
-    user.role = role;
-    context.repos.users.create(&user).await.unwrap();
-    user.id
-}
-
-async fn create_pending(context: &AdminApiContext) {
-    let now = Timestamp::now().epoch_seconds();
-    let record = DeviceAuthorization {
-        device_code_hash: hex::encode(Sha256::digest(DEVICE_CODE.as_bytes())),
-        user_code: USER_CODE.to_owned(),
-        status: "pending".to_owned(),
-        approved_by: None,
-        created_at: now,
-        expires_at: now + 600,
-        client_address: None,
-        client_agent: None,
-    };
-    context
-        .repos
-        .oauth2_server
-        .create_device_authorization(&record)
-        .await
-        .unwrap();
-}
-
-fn approve_form(email: &str, password: &str, action: &str) -> Form<DeviceApproveForm> {
-    Form(DeviceApproveForm {
-        email: email.to_owned(),
-        password: password.to_owned(),
-        user_code: USER_CODE.to_owned(),
-        action: Some(action.to_owned()),
-    })
-}
-
-/// Sign in on the approval page from 198.51.100.4.
-async fn approve_web(context: &Arc<AdminApiContext>, form: Form<DeviceApproveForm>) -> Response {
-    handle_device_approve_web(
-        State(Arc::clone(context)),
-        PeerAddress(Some([198, 51, 100, 4].into())),
-        HeaderMap::new(),
-        form,
-    )
-    .await
-}
-
-/// The page the approval answers with, as HTML.
-async fn approve_web_html(context: &Arc<AdminApiContext>, form: Form<DeviceApproveForm>) -> String {
-    let response = approve_web(context, form).await;
-    String::from_utf8(
-        to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap()
-}
-
-async fn status_of(context: &AdminApiContext) -> String {
-    context
-        .repos
-        .oauth2_server
-        .get_device_authorization_by_user_code(USER_CODE)
-        .await
-        .unwrap()
-        .expect("row exists")
-        .status
-}
-
-#[tokio::test]
-async fn page_renders_signin_and_approve_form() {
-    let html = handle_device_page(Query(DevicePageQuery {
-        user_code: Some(USER_CODE.to_owned()),
-    }))
-    .await
-    .0;
-    assert!(html.contains("type=\"password\""), "password field present");
-    assert!(html.contains("name=\"email\""), "email field present");
-    assert!(html.contains("value=\"approve\""), "approve button present");
-    assert!(html.contains(USER_CODE), "user_code shown");
-    // The admin's page draws with the shared Boreal sheet like every other
-    // hosted page, not a private dark palette with a stock blue button.
-    assert!(
-        html.contains(&format!(r#"<div class="user-code">{USER_CODE}</div>"#)),
-        "the code is shown in the mono code block"
-    );
-    assert!(html.contains("@media (prefers-color-scheme: dark)"));
-    assert!(
-        html.contains(r#"<button class="btn btn-primary btn-block" name="action" value="approve""#)
-    );
-    assert!(!html.contains("#3b82f6"), "the stock blue is gone");
-}
-
-#[tokio::test]
-async fn admin_credentials_approve() {
-    let context = build_context().await;
-    let admin = make_user(&context, "admin@dravr.ai", UserRole::Admin).await;
-    create_pending(&context).await;
-
-    let html = approve_web_html(
-        &context,
-        approve_form("admin@dravr.ai", TEST_PASSWORD, "approve"),
-    )
-    .await;
-    assert!(html.contains("Login approved"), "success page: {html}");
-
-    let record = context
-        .repos
-        .oauth2_server
-        .get_device_authorization_by_user_code(USER_CODE)
-        .await
-        .unwrap()
-        .expect("row exists");
-    assert_eq!(record.status, "approved");
-    // The approval records who approved by user id, never by email.
-    assert_eq!(
-        record.approved_by.as_deref(),
-        Some(admin.to_string().as_str())
-    );
-
-    // The CLI's next poll mints a token that acts as that admin.
-    let resp = handle_device_token(
-        State(context.clone()),
-        PeerAddress(None),
-        HeaderMap::new(),
-        Json(json!({ "grant_type": DEVICE_GRANT, "device_code": DEVICE_CODE })),
-    )
-    .await
-    .expect("approved poll");
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body: Value =
-        serde_json::from_slice(&to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
-    assert_eq!(
-        body["subject"], "admin@dravr.ai",
-        "the CLI is told who approved"
-    );
-
-    let minted: Vec<_> = context
-        .repos
-        .admin
-        .list_tokens(false)
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|token| token.operator_user_id == Some(admin))
-        .collect();
-    assert_eq!(minted.len(), 1, "one token acts as the approving admin");
-    assert_eq!(minted[0].service_name, format!("device-cli:{admin}"));
-    assert!(minted[0].is_super_admin);
-}
-
-#[tokio::test]
-async fn deny_marks_denied() {
-    let context = build_context().await;
-    make_user(&context, "admin@dravr.ai", UserRole::Admin).await;
-    create_pending(&context).await;
-
-    let html = approve_web_html(
-        &context,
-        approve_form("admin@dravr.ai", TEST_PASSWORD, "deny"),
-    )
-    .await;
-    assert!(html.contains("denied"), "denied page: {html}");
-    assert_eq!(status_of(&context).await, "denied");
-}
-
-#[tokio::test]
-async fn non_admin_credentials_cannot_approve() {
-    let context = build_context().await;
-    make_user(&context, "jf@dravr.ai", UserRole::User).await;
-    create_pending(&context).await;
-
-    let html = approve_web_html(
-        &context,
-        approve_form("jf@dravr.ai", TEST_PASSWORD, "approve"),
-    )
-    .await;
-    assert!(html.contains(REFUSED), "rejection message: {html}");
-    assert_eq!(status_of(&context).await, "pending", "still pending");
-}
-
-#[tokio::test]
-async fn wrong_password_cannot_approve() {
-    let context = build_context().await;
-    make_user(&context, "admin@dravr.ai", UserRole::Admin).await;
-    create_pending(&context).await;
-
-    let html = approve_web_html(
-        &context,
-        approve_form("admin@dravr.ai", "not-the-password", "approve"),
-    )
-    .await;
-    assert!(html.contains(REFUSED), "bad-credential message: {html}");
-    assert_eq!(status_of(&context).await, "pending", "still pending");
-}
-
-/// The approval page signs in an admin, so its refused passwords count
-/// in the sign-in windows (carnet#804): past the account's, even the right
-/// password is refused with 429 before it is checked, and nothing is approved.
-#[tokio::test]
-async fn guesses_past_the_window_are_refused_with_429() {
-    let context = build_context().await;
-    make_user(&context, "admin@dravr.ai", UserRole::Admin).await;
-    create_pending(&context).await;
-
-    for attempt in 0..PASSWORD_LOGIN_ACCOUNT_RPM {
-        let guess = format!("guess-{attempt}");
-        let html =
-            approve_web_html(&context, approve_form("admin@dravr.ai", &guess, "approve")).await;
-        assert!(html.contains(REFUSED), "guess {attempt} is checked: {html}");
-    }
-
-    let refused = approve_web(
-        &context,
-        approve_form("admin@dravr.ai", TEST_PASSWORD, "approve"),
-    )
-    .await;
-    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert!(refused.headers().get(RETRY_AFTER).is_some());
-    assert_eq!(status_of(&context).await, "pending");
-}
-
-/// Strangers filling the admin's account window do not lock out the
-/// browser that admin signed in from before: it presents its known-device
-/// cookie and approves the pending login (carnet#1088).
-#[tokio::test]
-async fn a_browser_that_signed_in_before_approves_while_strangers_fill_the_window() {
-    let context = build_context().await;
-    make_user(&context, "admin@dravr.ai", UserRole::Admin).await;
-
-    // An earlier sign-in, before any login is pending, earns the cookie.
-    let earlier = approve_web(
-        &context,
-        approve_form("admin@dravr.ai", TEST_PASSWORD, "approve"),
-    )
-    .await;
-    let cookie = earlier
-        .headers()
-        .get_all(SET_COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .find(|value| value.contains("known_device="))
-        .and_then(|value| value.split(';').next())
-        .expect("a verified password sets the known-device cookie")
-        .to_owned();
-
-    create_pending(&context).await;
-    for attempt in 0..PASSWORD_LOGIN_ACCOUNT_RPM {
-        let guess = format!("guess-{attempt}");
-        approve_web_html(&context, approve_form("admin@dravr.ai", &guess, "approve")).await;
-    }
-    let stranger = approve_web(
-        &context,
-        approve_form("admin@dravr.ai", TEST_PASSWORD, "approve"),
-    )
-    .await;
-    assert_eq!(stranger.status(), StatusCode::TOO_MANY_REQUESTS);
-
-    let mut headers = HeaderMap::new();
-    headers.insert(COOKIE, cookie.parse().unwrap());
-    let approved = handle_device_approve_web(
-        State(Arc::clone(&context)),
-        PeerAddress(Some([198, 51, 100, 4].into())),
-        headers,
-        approve_form("admin@dravr.ai", TEST_PASSWORD, "approve"),
-    )
-    .await;
-    assert_eq!(approved.status(), StatusCode::OK);
-    assert_eq!(status_of(&context).await, "approved");
-}
-
-/// Every refusal is one answer: an address no account holds, an account with
-/// no password, a wrong password, and the right password of an account that
-/// is no active admin differ in nothing the caller can read, not in a cookie
-/// either, and the login stays pending.
-#[tokio::test]
-async fn every_refusal_is_the_same_401() {
-    let context = build_context().await;
-    make_user(&context, "admin@dravr.ai", UserRole::Admin).await;
-    make_user(&context, "athlete@dravr.ai", UserRole::User).await;
-    let mut federated = User::new(
-        "google@dravr.ai".to_owned(),
         FEDERATED_ONLY_PASSWORD_HASH.to_owned(),
         Some("Test".to_owned()),
     );
-    federated.role = UserRole::Admin;
-    context.repos.users.create(&federated).await.unwrap();
-    let mut suspended = User::new(
-        "suspended@dravr.ai".to_owned(),
-        bcrypt::hash(TEST_PASSWORD, bcrypt::DEFAULT_COST).unwrap(),
-        Some("Test".to_owned()),
-    );
-    suspended.role = UserRole::Admin;
-    suspended.user_status = UserStatus::Suspended;
-    context.repos.users.create(&suspended).await.unwrap();
-    create_pending(&context).await;
-
-    let mut answers = Vec::new();
-    for (email, password) in [
-        ("nobody@dravr.ai", TEST_PASSWORD),
-        ("google@dravr.ai", TEST_PASSWORD),
-        ("admin@dravr.ai", "not-the-password"),
-        ("athlete@dravr.ai", TEST_PASSWORD),
-        ("suspended@dravr.ai", TEST_PASSWORD),
-    ] {
-        let response = approve_web(&context, approve_form(email, password, "approve")).await;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{email}");
-        let headers = response.headers().clone();
-        assert!(
-            !headers.contains_key(SET_COOKIE),
-            "{email} is given no cookie"
-        );
-        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        answers.push((email, headers, body));
-    }
-    let (_, headers, body) = &answers[0];
-    for (email, other_headers, other_body) in &answers[1..] {
-        assert_eq!(headers, other_headers, "{email}: the same headers");
-        assert_eq!(body, other_body, "{email}: the same page");
-    }
-    assert_eq!(status_of(&context).await, "pending", "nothing was approved");
+    user.user_status = UserStatus::Active;
+    user.role = role;
+    resources.common.repos.users.create(&user).await.unwrap();
+    accept_current_terms(&resources.common.repos, user.id)
+        .await
+        .unwrap();
+    let tenant = TenantId::generate();
+    let repos = &resources.common.repos;
+    repos
+        .tenants
+        .create(&Tenant {
+            id: tenant,
+            name: email.to_owned(),
+            slug: format!("device-{tenant}"),
+            domain: None,
+            plan: "starter".to_owned(),
+            owner_user_id: user.id,
+            created_at: Timestamp::now(),
+            updated_at: Timestamp::now(),
+        })
+        .await
+        .unwrap();
+    repos.users.update_tenant_id(user.id, tenant).await.unwrap();
+    user
 }
 
-/// The right password of an account that is no admin keeps its hit in the
-/// account's window, as a guess does: only an active admin's gives it back.
-#[tokio::test]
-async fn a_verified_password_that_is_no_admins_still_counts() {
-    let context = build_context().await;
-    make_user(&context, "athlete@dravr.ai", UserRole::User).await;
-    create_pending(&context).await;
-    let sign_in = || {
-        approve_web(
-            &context,
-            approve_form("athlete@dravr.ai", TEST_PASSWORD, "approve"),
-        )
+/// Start a login as the CLI does: its device code and its user code.
+async fn start_login(resources: &Arc<ServerContext>) -> (String, String) {
+    let response = AxumTestRequest::post("/admin/device/authorization")
+        .header("user-agent", "pierre-cli/0.3.0 (macos)")
+        .send(app(resources))
+        .await;
+    assert_eq!(response.status(), 200, "{}", response.body_text());
+    let started: Value = response.json();
+    assert!(
+        started["verification_uri"]
+            .as_str()
+            .is_some_and(|uri| uri.ends_with("/admin/device")),
+        "the CLI is told the page: {started}"
+    );
+    assert!(
+        started.get("verification_uri_complete").is_none(),
+        "no link carries the code: {started}"
+    );
+    (
+        started["device_code"].as_str().unwrap().to_owned(),
+        started["user_code"].as_str().unwrap().to_owned(),
+    )
+}
+
+async fn open_page(
+    resources: &Arc<ServerContext>,
+    path: &str,
+    cookie: Option<&str>,
+) -> AxumTestResponse {
+    let request = AxumTestRequest::get(path);
+    let request = match cookie {
+        Some(cookie) => request.header("cookie", cookie),
+        None => request,
     };
-    for attempt in 0..PASSWORD_LOGIN_ACCOUNT_RPM {
-        assert_eq!(
-            sign_in().await.status(),
-            StatusCode::UNAUTHORIZED,
-            "attempt {attempt} is checked"
+    request.send(app(resources)).await
+}
+
+async fn status_of(resources: &ServerContext, user_code: &str) -> String {
+    resources
+        .common
+        .repos
+        .oauth2_server
+        .get_device_authorization_by_user_code(user_code)
+        .await
+        .unwrap()
+        .expect("the login is stored")
+        .status
+}
+
+/// A browser with no session signs in on the hosted login page and comes
+/// back to the form, whose code is the admin's to type: nothing in the URL
+/// fills it, and the page holds no password field.
+#[tokio::test]
+async fn a_signed_out_browser_signs_in_on_the_hosted_page_and_comes_back() {
+    let resources = server().await;
+    let admin = account(&resources, "admin@example.com", UserRole::Admin).await;
+    let (_, user_code) = start_login(&resources).await;
+
+    let sent = open_page(
+        &resources,
+        &format!("/admin/device?user_code={user_code}"),
+        None,
+    )
+    .await;
+    assert_eq!(sent.status(), 303, "{}", sent.body_text());
+    let sign_in = sent.header("location").unwrap().to_owned();
+    assert!(
+        sign_in.contains("/oauth2/authorize?") && !sign_in.contains(&user_code),
+        "the hosted sign-in, without the code: {sign_in}"
+    );
+    let authorize = sign_in
+        .strip_prefix("http://localhost:8081")
+        .expect("the sign-in is on the issuer")
+        .to_owned();
+    let login = open_page(&resources, &authorize, None).await;
+    assert!(
+        login
+            .header("location")
+            .is_some_and(|to| to.starts_with("/oauth2/login?")),
+        "with no session, the login page: {}",
+        login.body_text()
+    );
+
+    // The sign-in, whichever it was, leaves the session and returns here.
+    let cookie = hosted_session(&resources, &admin);
+    let back = open_page(&resources, &authorize, Some(&cookie)).await;
+    let back = back.header("location").unwrap().to_owned();
+    let back = back
+        .strip_prefix("http://localhost:8081")
+        .expect("back on the issuer");
+    assert!(back.starts_with("/admin/device?code="), "{back}");
+    let bare = open_page(&resources, back, Some(&cookie)).await;
+    assert_eq!(bare.status(), 303, "the code leaves the address bar");
+    assert_eq!(bare.header("location"), Some("/admin/device"), "bare page");
+
+    let form = open_page(
+        &resources,
+        &format!("/admin/device?user_code={user_code}"),
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(form.status(), 200, "{}", form.body_text());
+    assert_eq!(form.header("cache-control"), Some("no-store"), "uncached");
+    let page = form.text();
+    assert!(
+        page.contains("name=\"user_code\""),
+        "a field for it: {page}"
+    );
+    assert!(!page.contains(&user_code), "never prefilled: {page}");
+    assert!(!page.contains("password"), "no password asked: {page}");
+}
+
+/// A refused sign-in says so instead of sending the browser round again.
+#[tokio::test]
+async fn a_refused_sign_in_stops_on_a_page() {
+    let resources = server().await;
+    let page = open_page(&resources, "/admin/device?error=access_denied", None).await;
+    assert_eq!(page.status(), 401, "{}", page.body_text());
+    assert!(
+        page.body_text().contains("/oauth2/authorize?"),
+        "with the way to sign in"
+    );
+}
+
+/// An admin with no password types the code, sees who started the login, and
+/// approves with a passkey; the CLI's token acts as that admin.
+#[tokio::test]
+async fn an_admin_reviews_and_approves_with_a_passkey() {
+    let resources = server().await;
+    let admin = account(&resources, "admin@example.com", UserRole::Admin).await;
+    let mut passkey = enrol_passkey(&resources, &admin).await;
+    let (device_code, user_code) = start_login(&resources).await;
+    let cookie = hosted_session(&resources, &admin);
+
+    // Typed without its hyphen and in small letters.
+    let typed = user_code.replace('-', " ").to_lowercase();
+    let reviewed = review(&resources, (&cookie, &admin), &typed).await;
+    assert_eq!(reviewed.status(), 200, "{}", reviewed.body_text());
+    let page = reviewed.text();
+    for shown in ["pierre-cli on macOS", "127.0.0.1", "Started:", &user_code] {
+        assert!(page.contains(shown), "the review shows {shown}: {page}");
+    }
+
+    let proof = device_proof(&resources, (&cookie, &admin), &user_code, &mut passkey).await;
+    let approved = decide(&resources, &cookie, &page, "approve", Some(&proof)).await;
+    assert_eq!(approved.status(), 200, "{}", approved.body_text());
+    assert!(approved.body_text().contains("Login approved"), "approved");
+
+    let polled = AxumTestRequest::post("/admin/device/token")
+        .json(&json!({ "grant_type": DEVICE_GRANT, "device_code": device_code }))
+        .send(app(&resources))
+        .await;
+    assert_eq!(polled.status(), 200, "{}", polled.body_text());
+    let token: Value = polled.json();
+    assert_eq!(token["subject"], "admin@example.com", "the approver");
+
+    let again = review(&resources, (&cookie, &admin), &user_code).await;
+    assert_eq!(again.status(), 404, "a used code names no login");
+}
+
+/// A browser signed in to the web app as an athlete signs in on the page as
+/// an admin: the page reads the hosted sign-in's account throughout, and the
+/// admin approves.
+#[tokio::test]
+async fn an_admin_approves_beside_another_accounts_web_session() {
+    let resources = server().await;
+    let admin = account(&resources, "admin@example.com", UserRole::Admin).await;
+    let athlete = account(&resources, "athlete@example.com", UserRole::User).await;
+    let mut passkey = enrol_passkey(&resources, &admin).await;
+    let (_, user_code) = start_login(&resources).await;
+    let web = common::generate_test_token(&resources, &athlete).await;
+    let cookie = format!(
+        "{}={web}; {}",
+        auth_cookie_name(),
+        hosted_session(&resources, &admin)
+    );
+
+    let page = review(&resources, (&cookie, &admin), &user_code)
+        .await
+        .text();
+    // The athlete's own token starts no ceremony on the admin's page.
+    let athletes = resources
+        .auth
+        .csrf_manager
+        .generate_token(athlete.id)
+        .unwrap();
+    let refused = AxumTestRequest::post("/admin/device/approval/options")
+        .header("cookie", &cookie)
+        .header("x-csrf-token", &athletes)
+        .json(&json!({ "user_code": user_code }))
+        .send(app(&resources))
+        .await;
+    assert_eq!(refused.status(), 403, "{}", refused.body_text());
+
+    let proof = device_proof(&resources, (&cookie, &admin), &user_code, &mut passkey).await;
+    let approved = decide(&resources, &cookie, &page, "approve", Some(&proof)).await;
+    assert_eq!(approved.status(), 200, "{}", approved.body_text());
+    assert_eq!(status_of(&resources, &user_code).await, "approved");
+}
+
+/// A session ended since it was issued approves nothing, and one the server
+/// cannot check is its own fault: a 503 the alert on refusals does not count,
+/// never a request to sign in again.
+#[tokio::test]
+async fn an_ended_session_approves_nothing_and_an_unreadable_one_is_a_fault() {
+    let resources = server().await;
+    let admin = account(&resources, "admin@example.com", UserRole::Admin).await;
+    let mut passkey = enrol_passkey(&resources, &admin).await;
+    let (_, user_code) = start_login(&resources).await;
+    let cookie = hosted_session(&resources, &admin);
+    let page = review(&resources, (&cookie, &admin), &user_code)
+        .await
+        .text();
+    let proof = device_proof(&resources, (&cookie, &admin), &user_code, &mut passkey).await;
+
+    resources
+        .common
+        .repos
+        .account_access
+        .end_sessions_before(admin.id, i64::MAX)
+        .await
+        .unwrap();
+    let ended = decide(&resources, &cookie, &page, "approve", Some(&proof)).await;
+    assert_eq!(ended.status(), 401, "{}", ended.body_text());
+    assert_eq!(status_of(&resources, &user_code).await, "pending");
+
+    alter_store(&resources, HIDE_SESSION_CUTOFF).await;
+    common::init_test_logging();
+    let (events, guard) = log_capture::capture_events();
+    let opened = open_page(&resources, "/admin/device", Some(&cookie)).await;
+    let decided = decide(&resources, &cookie, &page, "approve", Some(&proof)).await;
+    drop(guard);
+    for answer in [&opened, &decided] {
+        assert_eq!(answer.status(), 503, "{}", answer.body_text());
+    }
+    assert!(
+        events
+            .events()
+            .iter()
+            .all(|event| event.field("abuse_signal").is_none()),
+        "a fault is no refusal"
+    );
+    assert_eq!(status_of(&resources, &user_code).await, "pending");
+}
+
+/// A proof is made for one login: it approves no other, and it is spent.
+#[tokio::test]
+async fn a_proof_approves_only_the_login_it_was_made_for() {
+    let resources = server().await;
+    let admin = account(&resources, "admin@example.com", UserRole::Admin).await;
+    let mut passkey = enrol_passkey(&resources, &admin).await;
+    let (_, first) = start_login(&resources).await;
+    let (_, second) = start_login(&resources).await;
+    let cookie = hosted_session(&resources, &admin);
+
+    let proof = device_proof(&resources, (&cookie, &admin), &first, &mut passkey).await;
+    let second_page = review(&resources, (&cookie, &admin), &second).await.text();
+    let refused = decide(&resources, &cookie, &second_page, "approve", Some(&proof)).await;
+    assert_eq!(refused.status(), 403, "{}", refused.body_text());
+    assert_eq!(status_of(&resources, &second).await, "pending");
+
+    let first_page = review(&resources, (&cookie, &admin), &first).await.text();
+    let spent = decide(&resources, &cookie, &first_page, "approve", Some(&proof)).await;
+    assert_eq!(spent.status(), 403, "{}", spent.body_text());
+    assert_eq!(status_of(&resources, &first).await, "pending");
+
+    let approved = approve(&resources, &admin, &first, &mut passkey).await;
+    assert_eq!(approved.status(), 200, "the control: a proof of its own");
+    assert_eq!(status_of(&resources, &first).await, "approved");
+    let decided = review(&resources, (&cookie, &admin), &first).await;
+    assert_eq!(decided.status(), 409, "a decided login is not asked again");
+}
+
+/// An account that is no active admin, a post without the page's token, an
+/// approval without a proof, a code nobody was given and an expired session
+/// approve nothing, and each leaves one line under the signal the alert
+/// counts, which names neither the account nor the code.
+#[tokio::test]
+async fn every_refusal_leaves_the_login_pending_and_one_signal() {
+    let resources = server().await;
+    let admin = account(&resources, "admin@example.com", UserRole::Admin).await;
+    let mut passkey = enrol_passkey(&resources, &admin).await;
+    let athlete = account(&resources, "athlete@example.com", UserRole::User).await;
+    let (_, user_code) = start_login(&resources).await;
+    let admin_cookie = hosted_session(&resources, &admin);
+    let athlete_cookie = hosted_session(&resources, &athlete);
+    let page = review(&resources, (&admin_cookie, &admin), &user_code)
+        .await
+        .text();
+    let proof = device_proof(
+        &resources,
+        (&admin_cookie, &admin),
+        &user_code,
+        &mut passkey,
+    )
+    .await;
+    let others_token = resources
+        .auth
+        .csrf_manager
+        .generate_token(athlete.id)
+        .unwrap();
+    let forged_page = page.replace(&hidden_field(&page, "csrf_token").unwrap(), &others_token);
+
+    common::init_test_logging();
+    let (events, guard) = log_capture::capture_events();
+    let mut answers = Vec::new();
+    answers.push((
+        "a user",
+        403,
+        review(&resources, (&athlete_cookie, &athlete), &user_code).await,
+    ));
+    // The token of another account's page.
+    answers.push((
+        "another account's token",
+        403,
+        review(&resources, (&admin_cookie, &athlete), &user_code).await,
+    ));
+    answers.push((
+        "a good proof with another account's token",
+        403,
+        decide(
+            &resources,
+            &admin_cookie,
+            &forged_page,
+            "approve",
+            Some(&proof),
+        )
+        .await,
+    ));
+    answers.push((
+        "no proof",
+        403,
+        decide(&resources, &admin_cookie, &page, "approve", None).await,
+    ));
+    answers.push((
+        "no such code",
+        404,
+        review(&resources, (&admin_cookie, &admin), "BBBB-BBBB").await,
+    ));
+    answers.push((
+        "no session",
+        401,
+        review(&resources, ("theme=dark", &admin), &user_code).await,
+    ));
+    drop(guard);
+
+    for (who, status, answer) in &answers {
+        assert_eq!(answer.status(), *status, "{who}: {}", answer.body_text());
+    }
+    let signals: Vec<_> = events
+        .events()
+        .into_iter()
+        .filter(|event| event.field("abuse_signal") == Some("admin_device_refused"))
+        .collect();
+    assert_eq!(signals.len(), answers.len(), "{signals:#?}");
+    for signal in &signals {
+        assert_eq!(signal.level, Level::WARN, "{signal:?}");
+        let line = format!("{signal:?}");
+        for private in [user_code.as_str(), "example.com", "127.0.0.1"] {
+            assert!(!line.contains(private), "the line names {private}: {line}");
+        }
+    }
+    assert_eq!(status_of(&resources, &user_code).await, "pending");
+
+    let taken = decide(&resources, &admin_cookie, &page, "approve", Some(&proof)).await;
+    assert_eq!(
+        taken.status(),
+        200,
+        "the control: the same proof with the page's own token"
+    );
+}
+
+/// With no passkey, and with one still on hold, the review says what to do
+/// and when, and offers Deny alone; the ceremony does not start either. The
+/// web app's own session is enough to deny.
+#[tokio::test]
+async fn without_a_usable_passkey_the_page_points_at_settings() {
+    let resources = server().await;
+    let admin = account(&resources, "admin@example.com", UserRole::Admin).await;
+    let (_, user_code) = start_login(&resources).await;
+    let web = common::generate_test_token(&resources, &admin).await;
+    let cookie = format!("{}={web}", auth_cookie_name());
+
+    let none = review(&resources, (&cookie, &admin), &user_code).await;
+    assert_eq!(none.status(), 200, "{}", none.body_text());
+    let none = none.text();
+    assert!(
+        none.contains("your account has none") && none.contains("Settings"),
+        "where to add one: {none}"
+    );
+
+    let usable_from = Timestamp::now() + Elapsed::hours(24);
+    enrol_passkey_held_until(&resources, &admin, usable_from).await;
+    let held = review(&resources, (&cookie, &admin), &user_code)
+        .await
+        .text();
+    assert!(
+        held.contains("It can approve a login from 20") && held.contains("UTC"),
+        "when it may: {held}"
+    );
+    for page in [&none, &held] {
+        assert!(
+            !page.contains("value=\"approve\"") && page.contains("value=\"deny\""),
+            "Deny alone: {page}"
         );
     }
-    assert_eq!(
-        sign_in().await.status(),
-        StatusCode::TOO_MANY_REQUESTS,
-        "the window is spent"
-    );
+
+    let csrf = resources
+        .auth
+        .csrf_manager
+        .generate_token(admin.id)
+        .unwrap();
+    let options = AxumTestRequest::post("/admin/device/approval/options")
+        .header("cookie", &cookie)
+        .header("x-csrf-token", &csrf)
+        .json(&json!({ "user_code": user_code }))
+        .send(app(&resources))
+        .await;
+    assert_eq!(options.status(), 403, "{}", options.body_text());
+
+    let denied = decide(&resources, &cookie, &held, "deny", None).await;
+    assert_eq!(denied.status(), 200, "{}", denied.body_text());
+    assert_eq!(status_of(&resources, &user_code).await, "denied");
 }

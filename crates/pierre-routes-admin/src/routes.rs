@@ -29,8 +29,8 @@ use crate::handlers::contremaitre_admin;
 use crate::handlers::{
     admin_rate_limit_override, admin_scope, alpha_invitations, api_keys, audit_trail, barrage,
     claim_verdicts, coach_access, coach_seat_invitations, cohorts, connect_order, deletion_ledger,
-    device_auth, device_web, engagement, feature_flags, feedback, guardian_config, harness_config,
-    health, memory_worker, new_users, pre_approved_emails, provider_clone, provider_data, settings,
+    device_auth, engagement, feature_flags, feedback, guardian_config, harness_config, health,
+    memory_worker, new_users, pre_approved_emails, provider_clone, provider_data, settings,
     signup_codes, strava_pool, tokens, user_removal, user_role, users, website,
 };
 
@@ -688,6 +688,9 @@ impl AdminRoutes {
 
     /// Public device-grant endpoints (RFC 8628): the CLI starts a login and
     /// polls for the token. No auth layer — the raw `device_code` is the secret.
+    /// The page an admin approves on is the authorization server's
+    /// (`pierre_routes_identity::oauth2::DeviceApprovalRoutes`): it reads the
+    /// hosted sign-in's session.
     fn device_public_routes(context: Arc<AdminApiContext>) -> Router {
         Router::new()
             .route(
@@ -697,14 +700,6 @@ impl AdminRoutes {
             .route(
                 "/admin/device/token",
                 post(device_auth::handle_device_token),
-            )
-            // Browser approval surface (gcloud-style): GET renders the sign-in-and-approve
-            // page; approve-web verifies an admin's credentials and approves (credential-
-            // gated, so CSRF-exempt — see pierre_middleware::csrf::CSRF_EXEMPT_PATHS).
-            .route("/admin/device", get(device_web::handle_device_page))
-            .route(
-                "/admin/device/approve-web",
-                post(device_web::handle_device_approve_web),
             )
             .with_state(context)
     }

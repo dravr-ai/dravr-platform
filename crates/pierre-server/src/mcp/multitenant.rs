@@ -438,7 +438,8 @@ impl ProviderToolRouter {
         use pierre_routes_identity::UserOAuthAppRoutes;
         #[cfg(feature = "oauth")]
         use pierre_routes_identity::{
-            AppApprovalRoutes, OAuth2Routes, PasskeyEnrolContext, PasskeyEnrolRoutes,
+            AppApprovalRoutes, DeviceApprovalRoutes, OAuth2Routes, PasskeyEnrolContext,
+            PasskeyEnrolRoutes,
         };
         #[cfg(feature = "client-admin-ui")]
         use pierre_routes_web_admin::WebAdminRoutes;
@@ -703,6 +704,8 @@ impl ProviderToolRouter {
                 passkeys: resources.passkey_approvals(),
             };
             app.merge(OAuth2Routes::routes(oauth2_context.clone()))
+                // The page an admin approves a `pierre-cli auth login` on.
+                .merge(DeviceApprovalRoutes::routes(oauth2_context.clone()))
                 // The Dravr app's approval of an app's refused step-up
                 // (carnet#1833): its session is the server's to authenticate.
                 .merge(AppApprovalRoutes::routes(

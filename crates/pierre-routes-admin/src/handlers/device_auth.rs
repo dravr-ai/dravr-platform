@@ -10,10 +10,13 @@
 //! 1. `POST /admin/device/authorization` (public) — the CLI gets a `device_code`
 //!    + short `user_code` and starts polling. Who started it is recorded for
 //!    the admin who decides.
-//! 2. An admin approves via `POST /admin/device/approve` (super-admin
-//!    token), naming the `user_code`. This route's authority is the token, so
-//!    approval reuses `admin_auth_middleware` rather than a cookie session;
-//!    the browser page that signs an admin in is `device_web`.
+//! 2. An admin opens `GET /admin/device` in a browser, types the `user_code`
+//!    and approves with a passkey: that page is the authorization server's
+//!    (`pierre_routes_identity::oauth2::DeviceApprovalRoutes`). Break glass,
+//!    when no admin holds a usable passkey: `POST /admin/device/approve`, whose
+//!    authority is a super-admin token, read by `admin_auth_middleware`. The
+//!    token a device login minted is not one of them: it approves no other
+//!    login.
 //! 3. `POST /admin/device/token` (public) — once approved, the CLI's next poll
 //!    mints a fresh super-admin token (the same [`create_token`] path
 //!    `pierre-cli token generate --super-admin` uses) and the row is deleted
@@ -48,6 +51,7 @@ use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 use uuid::Uuid;
 
+use pierre_auth::oauth2_server::first_party::DEVICE_APPROVAL_PATH;
 use pierre_auth::oauth2_server::DeviceLoginEndpoint;
 use pierre_core::admin::models::{
     CreateAdminTokenRequest, ValidatedAdminToken, DEVICE_CLI_SERVICE_PREFIX, DEVICE_CLI_TOKEN_DAYS,
@@ -82,7 +86,6 @@ struct DeviceAuthorizationResponse {
     device_code: String,
     user_code: String,
     verification_uri: String,
-    verification_uri_complete: String,
     expires_in: i64,
     interval: i64,
 }
@@ -279,8 +282,12 @@ pub async fn handle_device_authorization(
         .create_device_authorization(&record)
         .await?;
 
-    let verification_uri = format!("{}/admin/device", context.base_url.trim_end_matches('/'));
-    let verification_uri_complete = format!("{verification_uri}?user_code={user_code}");
+    // RFC 8628 §3.3.1's `verification_uri_complete` is left out on purpose:
+    // the admin types the code, so a link cannot carry it.
+    let verification_uri = format!(
+        "{}{DEVICE_APPROVAL_PATH}",
+        context.base_url.trim_end_matches('/')
+    );
 
     info!("Device authorization started");
 
@@ -290,7 +297,6 @@ pub async fn handle_device_authorization(
             device_code,
             user_code,
             verification_uri,
-            verification_uri_complete,
             expires_in: DEVICE_CODE_TTL_SECS,
             interval: DEVICE_POLL_INTERVAL_SECS,
         }),
@@ -489,11 +495,37 @@ async fn mint_approved_token(
 
 /// Log a refused approval. `abuse_signal` is what the alert policy counts;
 /// the line names no address, account or code.
-pub(super) fn log_refused_approval(reason: &'static str) {
+fn log_refused_approval(reason: &'static str) {
     warn!(
         abuse_signal = "admin_device_refused",
         reason, "Admin device approval refused"
     );
+}
+
+/// Refuse a caller that may not decide a login: one below super-admin, and,
+/// unless it is `denying`, one holding the token of a device login. One
+/// approved login must not open the next, so an approval takes a passkey or a
+/// super-admin token minted outside the device grant.
+fn refuse_caller(admin_token: &ValidatedAdminToken, denying: bool) -> Option<Response> {
+    if let Some(denied) = deny_if_not_super_admin(admin_token) {
+        log_refused_approval("not a super-admin token");
+        return Some(denied);
+    }
+    if denying || !admin_token.is_device_login() {
+        return None;
+    }
+    log_refused_approval("a device login's token");
+    Some(admin_json(
+        AdminResponse {
+            success: false,
+            message: "Permission denied: a device login cannot approve another one. Approve it \
+                      in the browser with a passkey, or with a super-admin token minted by \
+                      `pierre-cli token generate --super-admin` on the server's database"
+                .to_owned(),
+            data: None,
+        },
+        StatusCode::FORBIDDEN,
+    ))
 }
 
 /// `POST /admin/device/approve` — approve or deny a device login (super-admin).
@@ -501,7 +533,8 @@ pub(super) fn log_refused_approval(reason: &'static str) {
 /// Body: `{ user_code, action? }` where `action` is `approve` (default) or
 /// `deny`. Gated on a super-admin token; the admin that token acts as
 /// is recorded, so the minted token acts as the same person. A service token
-/// names no one, and the token its approval mints has no admin.
+/// names no one, and the token its approval mints has no admin. The token of
+/// a device login may deny, and is refused an approval whatever the code is.
 ///
 /// An expired login answers 410 only until the next login starts: starting
 /// one deletes the expired rows, and the code then answers 404, as a code
@@ -515,19 +548,18 @@ pub async fn handle_device_approve(
     Extension(admin_token): Extension<ValidatedAdminToken>,
     Json(request): Json<Value>,
 ) -> AppResult<Response> {
-    if let Some(denied) = deny_if_not_super_admin(&admin_token) {
-        log_refused_approval("not a super-admin token");
-        return Ok(denied);
+    let denying = request
+        .get("action")
+        .and_then(Value::as_str)
+        .is_some_and(|action| action.eq_ignore_ascii_case("deny"));
+    if let Some(refused) = refuse_caller(&admin_token, denying) {
+        return Ok(refused);
     }
 
     let user_code = request
         .get("user_code")
         .and_then(Value::as_str)
         .ok_or_else(|| AppError::invalid_input("user_code is required"))?;
-    let action = request
-        .get("action")
-        .and_then(Value::as_str)
-        .unwrap_or("approve");
 
     let Some(record) = context
         .repos
@@ -572,7 +604,7 @@ pub async fn handle_device_approve(
         ));
     }
 
-    if action.eq_ignore_ascii_case("deny") {
+    if denying {
         context
             .repos
             .oauth2_server

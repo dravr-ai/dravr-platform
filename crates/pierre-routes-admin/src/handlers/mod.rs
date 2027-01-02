@@ -37,8 +37,6 @@ pub mod contremaitre_admin;
 pub mod deletion_ledger;
 /// RFC 8628 Device Authorization Grant endpoints backing `pierre-cli auth login`.
 pub mod device_auth;
-/// Browser approval page for the device flow (gcloud-style admin login).
-pub mod device_web;
 /// The admin Engagement screen: activity tiers, agent leaderboard and published count in one scope.
 pub mod engagement;
 pub mod feature_flags;

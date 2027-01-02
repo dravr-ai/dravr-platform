@@ -5,7 +5,7 @@
 // Copyright (c) 2026 dravr.ai
 
 use dravr_tronc::dates::civil_clock::UTC_MINUTE;
-use pierre_core::admin::models::GeneratedAdminToken;
+use pierre_core::admin::models::{GeneratedAdminToken, DEVICE_CLI_API_KEY_MAX_DAYS};
 use pierre_core::constants::ports::DEFAULT_HTTP_PORT;
 use secrecy::ExposeSecret;
 
@@ -71,7 +71,10 @@ pub(crate) fn display_generated_token(token: &GeneratedAdminToken) {
         token.jwt_token.expose_secret()
     );
     println!("     -X POST http://localhost:{DEFAULT_HTTP_PORT}/admin/provision \\");
-    println!("     -d '{{\"user_email\":\"user@example.com\",\"tier\":\"starter\"}}'");
+    // A rotated device login prints this too, and its keys need a lifetime.
+    println!(
+        "     -d '{{\"user_email\":\"user@example.com\",\"tier\":\"starter\",\"expires_in_days\":{DEVICE_CLI_API_KEY_MAX_DAYS}}}'"
+    );
 
     println!("\nSuccess Token is ready to use!");
 }

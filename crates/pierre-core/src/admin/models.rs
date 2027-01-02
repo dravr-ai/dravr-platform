@@ -548,6 +548,13 @@ pub const DEVICE_CLI_SERVICE_PREFIX: &str = "device-cli:";
 /// chosen when it is minted.
 pub const DEVICE_CLI_TOKEN_DAYS: u64 = 30;
 
+/// The most days an API key provisioned with a device login's token may last.
+///
+/// The login ends after [`DEVICE_CLI_TOKEN_DAYS`], and what it hands out
+/// ends too: such a request names a lifetime from one day to this many. A
+/// service token's keys last as long as its request says, or for good.
+pub const DEVICE_CLI_API_KEY_MAX_DAYS: u32 = 365;
+
 /// What stands in a token's name where a deleted account's id stood.
 ///
 /// A service name is free text, so an account's id can be anywhere in one:
@@ -760,6 +767,19 @@ pub struct ValidatedAdminToken {
 }
 
 impl ValidatedAdminToken {
+    /// Whether a device login minted this token.
+    ///
+    /// Read from the name the token service copies off the stored row. The
+    /// device grant starts every one with [`DEVICE_CLI_SERVICE_PREFIX`], and a
+    /// rotation and an account deletion both keep the prefix. The admin API
+    /// refuses a creator that name ([`CreateAdminTokenRequest::for_creator`]);
+    /// `pierre-cli token generate` on the host does not, and a token it gives
+    /// one is held to a device login's limits.
+    #[must_use]
+    pub fn is_device_login(&self) -> bool {
+        self.service_name.starts_with(DEVICE_CLI_SERVICE_PREFIX)
+    }
+
     /// Check if the token has the required permission.
     ///
     /// Super admin tokens bypass permission checks.

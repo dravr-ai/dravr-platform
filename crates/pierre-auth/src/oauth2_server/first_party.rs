@@ -18,7 +18,8 @@
 //! - **Redirect URIs fixed by the deployment, not registered.** The web
 //!   callback is `/auth/callback` on this deployment's own origins, and
 //!   [`OWNER_CALLBACK_PATH`] on them where this server itself reads the code
-//!   to learn whose browser a connect is in; the mobile callback is the app's
+//!   to learn whose browser a connect is in, and [`DEVICE_APPROVAL_PATH`],
+//!   where an admin approves a CLI login; the mobile callback is the app's
 //!   `dravr://auth/callback`. Because consent is
 //!   skipped, a code must never reach any other place: anyone who started the
 //!   flow holds the PKCE verifier, so a redirect they control would hand them
@@ -82,6 +83,11 @@ pub const CALLBACK_PATH: &str = "/auth/callback";
 /// browser no session for it.
 pub const OWNER_CALLBACK_PATH: &str = "/api/oauth/owner/callback";
 
+/// The page an admin approves a `pierre-cli auth login` on, and where the
+/// sign-in it asks for returns. Its code is never redeemed: the page reads
+/// the session the sign-in leaves on the authorization server.
+pub const DEVICE_APPROVAL_PATH: &str = "/admin/device";
+
 /// The mobile app's callback: its registered `dravr` scheme.
 pub const MOBILE_CALLBACK_URI: &str = "dravr://auth/callback";
 
@@ -106,8 +112,9 @@ pub fn names_third_party(client_id: Option<&str>) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FirstPartyRedirects {
     /// The origins the web app is served from (`scheme://host[:port]`); its
-    /// callback is [`CALLBACK_PATH`] on each, and a connect's sign-in returns
-    /// to [`OWNER_CALLBACK_PATH`].
+    /// callback is [`CALLBACK_PATH`] on each, a connect's sign-in returns to
+    /// [`OWNER_CALLBACK_PATH`], and a device approval's to
+    /// [`DEVICE_APPROVAL_PATH`].
     pub web_origins: Vec<String>,
 }
 
@@ -120,7 +127,9 @@ impl FirstPartyRedirects {
             WEB_CLIENT_ID => self.web_origins.iter().any(|origin| {
                 redirect_uri
                     .strip_prefix(origin.trim_end_matches('/'))
-                    .is_some_and(|path| path == CALLBACK_PATH || path == OWNER_CALLBACK_PATH)
+                    .is_some_and(|path| {
+                        [CALLBACK_PATH, OWNER_CALLBACK_PATH, DEVICE_APPROVAL_PATH].contains(&path)
+                    })
             }),
             MOBILE_CLIENT_ID => redirect_uri == MOBILE_CALLBACK_URI,
             _ => false,
@@ -195,6 +204,20 @@ mod tests {
             ) && !policy.accepts(WEB_CLIENT_ID, "https://evil.io/api/oauth/owner/callback"),
             "bug: the connect's sign-in returns its code somewhere else"
         );
+        assert!(
+            policy.accepts(WEB_CLIENT_ID, "https://app.dravr.ai/admin/device"),
+            "a device approval's sign-in returns to its page"
+        );
+        for elsewhere in [
+            "https://app.dravr.ai/admin/device?user_code=WDJB-MJHT",
+            "https://app.dravr.ai/admin/device/approve-web",
+            "https://evil.io/admin/device",
+        ] {
+            assert!(
+                !policy.accepts(WEB_CLIENT_ID, elsewhere),
+                "and nowhere else: {elsewhere}"
+            );
+        }
         assert!(!policy.accepts(WEB_CLIENT_ID, "https://app.dravr.ai/auth/callback?x=1"));
         assert!(!policy.accepts(WEB_CLIENT_ID, "https://app.dravr.ai.evil.io/auth/callback"));
         assert!(!policy.accepts(WEB_CLIENT_ID, "https://evil.io/auth/callback"));

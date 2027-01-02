@@ -36,9 +36,11 @@ use crate::helpers;
 use std::sync::Arc;
 
 use axum::Router;
-use common::{acting_on, create_test_server_resources, generate_test_token};
+use common::{acting_on, generate_test_token};
 use dravr_tronc::dates::Timestamp;
 use helpers::axum_test::AxumTestRequest;
+use helpers::device_approval;
+use helpers::passkey::{enrol_passkey, passkeys_on};
 use pierre_core::admin::models::{
     AdminPermission, CreateAdminTokenRequest, DELETED_ACCOUNT_ADMIN, DELETED_ACCOUNT_LABEL,
     DEVICE_CLI_DELETED_ACCOUNT_SERVICE,
@@ -66,6 +68,15 @@ use uuid::Uuid;
 /// The password every account of this file signs in with.
 const PASSWORD: &str = "Standing-1574!";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+/// A server with passkeys on, which an approval on the device page takes.
+async fn server() -> Arc<ServerContext> {
+    common::init_server_config();
+    common::init_test_http_clients();
+    common::create_test_server_resources_with_config(passkeys_on(common::test_server_config()))
+        .await
+        .unwrap()
+}
 
 /// An active account with `role`, and the bearer header of its session.
 async fn account(resources: &Arc<ServerContext>, email: &str, role: UserRole) -> (User, String) {
@@ -147,7 +158,7 @@ async fn has_live_impersonation(resources: &Arc<ServerContext>, user_id: Uuid) -
 /// refusal opens no session.
 #[tokio::test]
 async fn an_admin_impersonates_a_user_and_never_another_admin() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (admin, admin_auth) = account(&resources, "acting@example.com", UserRole::Admin).await;
     let (peer, _) = account(&resources, "peer@example.com", UserRole::Admin).await;
     let (athlete, _) = account(&resources, "athlete@example.com", UserRole::User).await;
@@ -183,7 +194,7 @@ async fn an_admin_impersonates_a_user_and_never_another_admin() {
 /// second one.
 #[tokio::test]
 async fn a_user_and_an_impersonation_token_start_no_impersonation() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (admin, admin_auth) = account(&resources, "acting@example.com", UserRole::Admin).await;
     let (athlete, athlete_auth) = account(&resources, "athlete@example.com", UserRole::User).await;
     let (other, _) = account(&resources, "other@example.com", UserRole::User).await;
@@ -214,7 +225,7 @@ async fn a_user_and_an_impersonation_token_start_no_impersonation() {
 /// the admin who promoted it, whose session then manages nothing.
 #[tokio::test]
 async fn an_admin_promotes_a_user_who_then_manages_admins() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (first, first_auth) = account(&resources, "first@example.com", UserRole::Admin).await;
     let (second, second_auth) = account(&resources, "second@example.com", UserRole::User).await;
 
@@ -271,7 +282,7 @@ async fn an_admin_promotes_a_user_who_then_manages_admins() {
 /// demotes an admin, and every refusal leaves the rows as they were.
 #[tokio::test]
 async fn a_user_neither_promotes_nor_demotes() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (admin, _) = account(&resources, "standing@example.com", UserRole::Admin).await;
     let (athlete, athlete_auth) = account(&resources, "athlete@example.com", UserRole::User).await;
     let (other, _) = account(&resources, "other@example.com", UserRole::User).await;
@@ -306,7 +317,7 @@ async fn a_user_neither_promotes_nor_demotes() {
 /// and the account stays an active admin.
 #[tokio::test]
 async fn the_only_admin_neither_demotes_nor_suspends_itself() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (only, only_auth) = account(&resources, "only@example.com", UserRole::Admin).await;
 
     let (status, body) = change_admin(&resources, &only_auth, only.id, "demote").await;
@@ -348,7 +359,7 @@ async fn the_only_admin_neither_demotes_nor_suspends_itself() {
 /// the target, not about admins.
 #[tokio::test]
 async fn an_admin_does_not_suspend_itself_and_suspends_another_admin() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (acting, acting_auth) = account(&resources, "acting@example.com", UserRole::Admin).await;
     let (peer, _) = account(&resources, "peer@example.com", UserRole::Admin).await;
     let acting_cli = device_login(&resources, &acting.email).await;
@@ -449,23 +460,24 @@ async fn start_device_login(resources: &Arc<ServerContext>) -> (String, String) 
     )
 }
 
-/// Sign `email` in on the approval page and approve `user_code`; the page,
-/// once it answered `expected`: 200, or 401 for a sign-in it refuses.
+/// Approve `user_code` on the approval page as the account `email`, signed
+/// in and confirming with a passkey past its hold; the page, once it answered
+/// `expected`: 200, or the status of its refusal.
 async fn approve_on_the_page(
     resources: &Arc<ServerContext>,
     email: &str,
     user_code: &str,
     expected: u16,
 ) -> String {
-    let response = AxumTestRequest::post("/admin/device/approve-web")
-        .form(&[
-            ("email", email),
-            ("password", PASSWORD),
-            ("user_code", user_code),
-            ("action", "approve"),
-        ])
-        .send(token_api(resources))
-        .await;
+    let approver = resources
+        .common
+        .repos
+        .users
+        .get_by_email_required(email)
+        .await
+        .unwrap();
+    let mut passkey = enrol_passkey(resources, &approver).await;
+    let response = device_approval::approve(resources, &approver, user_code, &mut passkey).await;
     assert_eq!(response.status(), expected, "{}", response.body_text());
     response.text()
 }
@@ -586,7 +598,7 @@ async fn holds_a_live_device_token(resources: &Arc<ServerContext>, admin: Uuid) 
 /// Another admin's device login is the control: it works before and after.
 #[tokio::test]
 async fn a_demoted_admin_loses_the_device_logins_it_approved() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (leaving, _) = account(&resources, "leaving@example.com", UserRole::Admin).await;
     let (staying, staying_auth) = account(&resources, "staying@example.com", UserRole::Admin).await;
     let leaving_cli = device_login(&resources, &leaving.email).await;
@@ -652,7 +664,7 @@ async fn a_demoted_admin_loses_the_device_logins_it_approved() {
 /// the old token back no more than a promotion does.
 #[tokio::test]
 async fn a_suspended_admin_loses_its_device_login_and_approves_no_new_one() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (leaving, _) = account(&resources, "leaving@example.com", UserRole::Admin).await;
     let (staying, staying_auth) = account(&resources, "staying@example.com", UserRole::Admin).await;
     let leaving_cli = device_login(&resources, &leaving.email).await;
@@ -675,11 +687,12 @@ async fn a_suspended_admin_loses_its_device_login_and_approves_no_new_one() {
         Some(staying.id.to_string().as_str())
     );
 
-    // The role is still `admin`; the password still verifies. Neither mints.
+    // The role is still `admin`, and the session and the passkey still verify.
+    // None of them mints.
     let (device_code, user_code) = start_device_login(&resources).await;
-    let page = approve_on_the_page(&resources, &leaving.email, &user_code, 401).await;
+    let page = approve_on_the_page(&resources, &leaving.email, &user_code, 403).await;
     assert!(
-        page.contains("That sign-in was not accepted"),
+        page.contains("Only an active admin approves a CLI login"),
         "a suspended admin approves no device login: {page}"
     );
     let (status, pending) = poll_device_token(&resources, &device_code).await;
@@ -801,7 +814,7 @@ async fn allow_with_token(
 /// The flag is the rank.
 #[tokio::test]
 async fn a_token_without_the_super_admin_flag_allows_no_pending_account() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     account(&resources, "standing@example.com", UserRole::Admin).await;
     let admin = pending_account(&resources, "promoted@example.com", UserRole::Admin).await;
     let athlete = pending_account(&resources, "waiting@example.com", UserRole::User).await;
@@ -931,7 +944,7 @@ async fn complete_reset(resources: &Arc<ServerContext>, reset_token: &str, passw
 /// another admin.
 #[tokio::test]
 async fn an_admins_session_resets_a_users_password_and_another_admins() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (admin, _) = account(&resources, "standing@example.com", UserRole::Admin).await;
     let (_, peer_auth) = account(&resources, "peer@example.com", UserRole::Admin).await;
     let (athlete, _) = account(&resources, "athlete@example.com", UserRole::User).await;
@@ -957,7 +970,7 @@ async fn an_admins_session_resets_a_users_password_and_another_admins() {
 /// the alert on refused approvals counts, as the API's is.
 #[tokio::test]
 async fn a_second_decision_on_the_page_is_refused_and_logged() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (admin, _) = account(&resources, "approver@example.com", UserRole::Admin).await;
 
     let (_, user_code) = start_device_login(&resources).await;
@@ -965,7 +978,7 @@ async fn a_second_decision_on_the_page_is_refused_and_logged() {
     assert!(page.contains("Login approved"), "{page}");
 
     let (log, guard) = log_capture::capture_events();
-    let page = approve_on_the_page(&resources, &admin.email, &user_code, 200).await;
+    let page = approve_on_the_page(&resources, &admin.email, &user_code, 409).await;
     drop(guard);
     assert!(page.contains("already approved"), "{page}");
     let reasons: Vec<String> = log
@@ -981,7 +994,7 @@ async fn a_second_decision_on_the_page_is_refused_and_logged() {
 /// between approving and the poll hands the CLI nothing.
 #[tokio::test]
 async fn an_approval_mints_nothing_once_its_admin_is_demoted() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (leaving, _) = account(&resources, "leaving@example.com", UserRole::Admin).await;
     let (staying, staying_auth) = account(&resources, "staying@example.com", UserRole::Admin).await;
 
@@ -1038,7 +1051,7 @@ async fn token_rows_naming(resources: &Arc<ServerContext>, account: Uuid) -> i64
 /// happened without keeping whose it was.
 #[tokio::test]
 async fn a_deleted_admin_leaves_no_working_device_login() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (leaving, _) = account(&resources, "leaving@example.com", UserRole::Admin).await;
     let (staying, _) = account(&resources, "staying@example.com", UserRole::Admin).await;
     let leaving_cli = device_login(&resources, &leaving.email).await;
@@ -1099,7 +1112,7 @@ async fn a_deleted_admin_leaves_no_working_device_login() {
 /// refused from then on.
 #[tokio::test]
 async fn an_admin_deleting_itself_with_its_own_device_login_is_answered() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (leaving, _) = account(&resources, "leaving@example.com", UserRole::Admin).await;
     let (staying, _) = account(&resources, "staying@example.com", UserRole::Admin).await;
     let leaving_cli = device_login(&resources, &leaving.email).await;
@@ -1124,7 +1137,7 @@ async fn an_admin_deleting_itself_with_its_own_device_login_is_answered() {
 #[tokio::test]
 #[serial]
 async fn a_deleted_admin_is_named_by_no_token_row_however_it_was_rotated() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (leaving, _) = account(&resources, "leaving@example.com", UserRole::Admin).await;
     let (staying, staying_auth) = account(&resources, "staying@example.com", UserRole::Admin).await;
     let staying_cli = device_login(&resources, &staying.email).await;
@@ -1252,7 +1265,7 @@ async fn a_deleted_admin_is_named_by_no_token_row_however_it_was_rotated() {
 /// still its holder's working credential.
 #[tokio::test]
 async fn a_service_token_named_after_an_account_outlives_its_deletion() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (admin, _) = account(&resources, "admin@example.com", UserRole::Admin).await;
     let (athlete, _) = account(&resources, "athlete@example.com", UserRole::User).await;
     let admin_cli = device_login(&resources, &admin.email).await;
@@ -1345,7 +1358,7 @@ const ADMIN_REFUSAL: &str = "The admin this token acts as is no longer an active
 #[tokio::test]
 #[serial]
 async fn a_deleted_admins_device_login_is_kept_and_refused_reactivated_or_rotated() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (leaving, _) = account(&resources, "leaving@example.com", UserRole::Admin).await;
     let (staying, staying_auth) = account(&resources, "staying@example.com", UserRole::Admin).await;
     let leaving_cli = device_login(&resources, &leaving.email).await;
@@ -1450,7 +1463,7 @@ async fn a_deleted_admins_device_login_is_kept_and_refused_reactivated_or_rotate
 /// lost it, and the admin beside it who lost nothing keeps theirs.
 #[tokio::test]
 async fn an_admin_out_of_standing_loses_the_impersonation_it_opened() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (staying, staying_auth) = account(&resources, "staying@example.com", UserRole::Admin).await;
     let (control_target, _) = account(&resources, "control@example.com", UserRole::User).await;
     let as_control = impersonate(&resources, &staying_auth, control_target.id).await;
@@ -1530,7 +1543,7 @@ async fn write_past_the_repository(resources: &Arc<ServerContext>, statement: &'
 /// the impersonation on their next request, with nothing revoked.
 #[tokio::test]
 async fn both_gates_read_the_admins_row_whoever_wrote_it() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (leaving, leaving_auth) = account(&resources, "leaving@example.com", UserRole::Admin).await;
     account(&resources, "staying@example.com", UserRole::Admin).await;
     let (athlete, _) = account(&resources, "athlete@example.com", UserRole::User).await;
@@ -1581,7 +1594,7 @@ async fn both_gates_read_the_admins_row_whoever_wrote_it() {
 #[tokio::test]
 async fn the_repository_write_withdraws_the_credentials_whoever_calls_it() {
     for how in ["demote", "suspend"] {
-        let resources = create_test_server_resources().await.unwrap();
+        let resources = server().await;
         let (leaving, leaving_auth) =
             account(&resources, "leaving@example.com", UserRole::Admin).await;
         account(&resources, "staying@example.com", UserRole::Admin).await;
@@ -1635,7 +1648,7 @@ async fn the_repository_write_withdraws_the_credentials_whoever_calls_it() {
 /// ends those sessions, and the impersonation token is refused.
 #[tokio::test]
 async fn a_promotion_ends_the_impersonations_open_on_the_new_admin() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (_, acting_auth) = account(&resources, "acting@example.com", UserRole::Admin).await;
     let (rising, _) = account(&resources, "rising@example.com", UserRole::User).await;
     let (bystander, _) = account(&resources, "bystander@example.com", UserRole::User).await;
@@ -1668,7 +1681,7 @@ async fn a_promotion_ends_the_impersonations_open_on_the_new_admin() {
 /// now holds the admin role.
 #[tokio::test]
 async fn an_impersonation_is_refused_once_its_target_holds_the_admin_role() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (_, acting_auth) = account(&resources, "acting@example.com", UserRole::Admin).await;
     let (rising, _) = account(&resources, "rising@example.com", UserRole::User).await;
     let as_rising = impersonate(&resources, &acting_auth, rising.id).await;
@@ -1728,7 +1741,7 @@ async fn role_changes_on_the_trail(resources: &Arc<ServerContext>) -> Vec<AuditE
 /// makes it a user again, and the trail names that admin each time.
 #[tokio::test]
 async fn a_device_login_promotes_a_user_and_demotes_it_again() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (acting, _) = account(&resources, "acting-cli@example.com", UserRole::Admin).await;
     let (rising, _) = account(&resources, "rising-cli@example.com", UserRole::User).await;
     let cli = device_login(&resources, &acting.email).await;
@@ -1762,7 +1775,7 @@ async fn a_device_login_promotes_a_user_and_demotes_it_again() {
 /// Nothing a refused request asked for is written.
 #[tokio::test]
 async fn a_service_token_changes_no_role() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (rising, _) = account(&resources, "service-target@example.com", UserRole::User).await;
     let manage_users = service_token(&resources, "role-manage-users", false).await;
     let super_service = service_token(&resources, "role-super-service", true).await;
@@ -1783,7 +1796,7 @@ async fn a_service_token_changes_no_role() {
 /// not what answers. An unknown role is refused before anything is read.
 #[tokio::test]
 async fn a_device_login_does_not_demote_its_own_admin() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (acting, _) = account(&resources, "self-cli@example.com", UserRole::Admin).await;
     account(&resources, "other-cli@example.com", UserRole::Admin).await;
     let cli = device_login(&resources, &acting.email).await;
@@ -1808,7 +1821,7 @@ const APPROVE_FIRST: &str = "Approve the account first, then promote it.";
 /// afterwards. Approved, the same account is promoted.
 #[tokio::test]
 async fn an_account_that_is_not_active_is_not_promoted() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let repos = &resources.common.repos;
     let (acting, session) = account(&resources, "acting@example.com", UserRole::Admin).await;
     let cli = device_login(&resources, &acting.email).await;
