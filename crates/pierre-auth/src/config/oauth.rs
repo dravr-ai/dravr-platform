@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use pierre_core::constant_time::configured_value;
 use pierre_core::constants::provider_seats::{
     GARMIN_SEAT_CAPACITY_DEFAULT, STRAVA_OAUTH_SEAT_CAP_DEFAULT,
 };
@@ -446,12 +447,14 @@ impl Default for OAuth2ServerConfig {
 /// `POST /oauth2/register` is anonymous, so what it stores is bounded here
 /// rather than by who calls it. A registration is *pending* until a refresh
 /// token is issued through it — that is, until a user authorizes it. Pending
-/// registrations are capped at [`max_pending_registrations`] and deleted
+/// registrations are capped at [`max_pending_registrations`], of which one
+/// address makes at most [`max_unused_per_address_per_day`] a day, and deleted
 /// [`abandoned_after_secs`] after they were made; any registration is deleted
 /// [`expired_grace_secs`] after its `expires_at`. The sweep that deletes them
 /// runs every [`sweep_interval_secs`].
 ///
 /// [`max_pending_registrations`]: Self::max_pending_registrations
+/// [`max_unused_per_address_per_day`]: Self::max_unused_per_address_per_day
 /// [`abandoned_after_secs`]: Self::abandoned_after_secs
 /// [`expired_grace_secs`]: Self::expired_grace_secs
 /// [`sweep_interval_secs`]: Self::sweep_interval_secs
@@ -461,15 +464,20 @@ pub struct ClientRetentionConfig {
     /// (`OAUTH2_CLIENT_EXPIRED_GRACE_SECS`, default 30 days)
     pub expired_grace_secs: u64,
     /// Seconds after which a registration no user has authorized is deleted
-    /// (`OAUTH2_CLIENT_ABANDONED_AFTER_SECS`, default 24 hours)
+    /// (`OAUTH2_CLIENT_ABANDONED_AFTER_SECS`, default 6 hours)
     pub abandoned_after_secs: u64,
     /// Seconds between retention sweeps (`OAUTH2_CLIENT_SWEEP_INTERVAL_SECS`,
     /// default 1 hour)
     pub sweep_interval_secs: u64,
-    /// Registrations no user has authorized that may exist at once; the next is
-    /// refused with 429 (`OAUTH2_MAX_PENDING_CLIENT_REGISTRATIONS`, default
-    /// 10,000). `0` refuses every registration.
+    /// Registrations no user has authorized that may exist at once; the next
+    /// takes the place of an older one, or is refused with 429 when none is old
+    /// enough (`OAUTH2_MAX_PENDING_CLIENT_REGISTRATIONS`, default 10,000). `0`
+    /// refuses every registration.
     pub max_pending_registrations: u64,
+    /// Clients one address may register in a UTC day that no user authorizes;
+    /// the next is refused with 429 until the day ends
+    /// (`OAUTH2_MAX_UNUSED_CLIENTS_PER_ADDRESS_PER_DAY`, default 500)
+    pub max_unused_per_address_per_day: u64,
 }
 
 impl Default for ClientRetentionConfig {
@@ -479,6 +487,7 @@ impl Default for ClientRetentionConfig {
             abandoned_after_secs: oauth2_client_retention::ABANDONED_AFTER_SECS,
             sweep_interval_secs: oauth2_client_retention::SWEEP_INTERVAL_SECS,
             max_pending_registrations: oauth2_client_retention::MAX_PENDING_REGISTRATIONS,
+            max_unused_per_address_per_day: oauth2_client_retention::MAX_UNUSED_PER_ADDRESS_PER_DAY,
         }
     }
 }
@@ -511,6 +520,10 @@ impl ClientRetentionConfig {
             max_pending_registrations: read(
                 "OAUTH2_MAX_PENDING_CLIENT_REGISTRATIONS",
                 defaults.max_pending_registrations,
+            ),
+            max_unused_per_address_per_day: read(
+                "OAUTH2_MAX_UNUSED_CLIENTS_PER_ADDRESS_PER_DAY",
+                defaults.max_unused_per_address_per_day,
             ),
         }
     }
@@ -614,11 +627,16 @@ impl OAuth2ServerConfig {
             base_url.as_deref(),
             http_port,
         );
+        let other_origins: Vec<String> = previous_frontend_origins
+            .iter()
+            .chain(base_url.as_ref())
+            .cloned()
+            .collect();
         let first_party_redirects = FirstPartyRedirects {
             web_origins: first_party_web_origins(
                 env::var("FRONTEND_URL").ok().as_deref(),
                 &issuer_url,
-                previous_frontend_origins,
+                &other_origins,
             ),
         };
         Self {
@@ -960,10 +978,6 @@ fn callback_uri_under(base_url: Option<&str>, provider: &str, http_port: u16) ->
     format!("{base_url}/api/oauth/callback/{provider}")
 }
 
-/// The value dravr-chantier `infra/modules/secrets/main.tf` seeds every out-of-band secret
-/// with until a real one is added in Secret Manager.
-const UNSET_SECRET_PLACEHOLDER: &str = "PLACEHOLDER_FILL_MANUALLY";
-
 /// A provider credential from the environment, `None` when it is unset,
 /// blank, or still the infrastructure's placeholder.
 ///
@@ -976,12 +990,12 @@ pub fn credential_env(key: &str) -> Option<String> {
     configured_credential(env::var(key).ok())
 }
 
-/// The credential `raw` carries once trimmed, unless it is blank or the
-/// placeholder: how startup reads every provider credential it is handed.
+/// The credential `raw` carries once trimmed, unless it is unset
+/// ([`configured_value`]): how startup reads every provider credential it is
+/// handed.
 #[must_use]
 pub fn configured_credential(raw: Option<String>) -> Option<String> {
-    let value = raw?.trim().to_owned();
-    (!value.is_empty() && value != UNSET_SECRET_PLACEHOLDER).then_some(value)
+    configured_value(raw).map(|value| value.trim().to_owned())
 }
 
 /// Get environment variable or default value
@@ -992,6 +1006,7 @@ fn env_var_or(key: &str, default: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pierre_core::constant_time::UNSET_SECRET_PLACEHOLDER;
 
     #[test]
     fn a_placeholder_or_blank_credential_reads_as_unset() {

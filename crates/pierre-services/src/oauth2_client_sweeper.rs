@@ -11,7 +11,7 @@
 //! being used, but nothing deleted it, so the table grew with every
 //! registration anyone ever made (carnet#483). This sweep deletes what the
 //! [`ClientRetentionConfig`] no longer keeps — registrations past their expiry
-//! grace, and registrations no user authorized within a day — and the pending
+//! grace, and registrations no user authorized within hours — and the pending
 //! ceiling enforced at registration holds the second kind to a fixed count
 //! between sweeps.
 //!

@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use tracing::warn;
 use uuid::Uuid;
 
-use super::{authorize_postback, legal_refusal_reply, update_card, SlackAction, SLACK_CHANNEL};
+use super::{authorize_postback, legal_refusal_reply, slack_link, update_card, SlackAction};
 use crate::mcp::resources::ServerContext;
 
 /// What the room is told about `e`: a refusal or a settled request in its own
@@ -102,18 +102,7 @@ fn acting_as(user: &User) -> String {
 async fn linked_account(resources: &ServerContext, slack_user_id: &str) -> Option<String> {
     let repos = &resources.common.repos;
     let lookup = async {
-        let Some(tenant_id) = repos
-            .messaging
-            .get_channel_link_tenant(SLACK_CHANNEL, slack_user_id)
-            .await?
-        else {
-            return Ok(None);
-        };
-        let Some(link) = repos
-            .messaging
-            .get_channel_link(tenant_id, SLACK_CHANNEL, slack_user_id)
-            .await?
-        else {
+        let Some((_, link)) = slack_link(resources, slack_user_id).await? else {
             return Ok(None);
         };
         let Some(user_id) = link["user_id"]

@@ -34,7 +34,7 @@ async function setupMultiTenantClients(numTenants = 2, serverConfig = {}) {
         // token. Fake/HS256 tokens (generateTestToken) are rejected by /mcp with 401
         // post-RFC-9728 — they only ever "worked" via the removed public-tools fallback.
         // AUTO_APPROVE_USERS makes the registered user Active so the token authenticates.
-        await fetch(`${serverUrl}/api/auth/register`, {
+        const registered = await fetch(`${serverUrl}/api/auth/register`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -44,6 +44,9 @@ async function setupMultiTenantClients(numTenants = 2, serverConfig = {}) {
                 legal_acceptance: await currentLegalAcceptance(serverUrl),
             }),
         });
+        if (!registered.ok) {
+            throw new Error(`Tenant ${i + 1} not registered (${registered.status}): ${await registered.text()}`);
+        }
 
         // Signs in as the mobile app does: hosted login page, authorization
         // code, PKCE (the password grant is gone, carnet#787).

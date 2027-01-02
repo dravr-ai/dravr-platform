@@ -20,6 +20,9 @@ mod dispatch_span;
 pub mod executor;
 /// Output format helpers (JSON / TOON envelopes) shared across handlers
 pub mod format;
+/// The disconnect chokepoint for a withdrawn OAuth grant, and the reconnect
+/// notice of the grant-only athlete it served (carnet#1494).
+pub mod grant_withdrawal;
 /// Shared provider helper functions (tenant-aware credential resolution, provider creation)
 pub mod provider_helpers;
 /// The no-provider answer an external caller (MCP, A2A) reads: the providers on offer and which are readable there

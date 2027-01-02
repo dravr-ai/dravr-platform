@@ -328,15 +328,15 @@ impl A2ARoutes {
         Ok((StatusCode::OK, Json(response)).into_response())
     }
 
-    /// Create a new A2A client
+    /// Create a new A2A client, on the account's own signed-in session
     async fn handle_create_client<C: MiddlewareCtx + A2ACtx>(
         State(state): State<A2ARoutesState<C>>,
         auth: A2AAuth,
         Json(request): Json<CreateA2AClientRequest>,
     ) -> Result<Response, AppError> {
         let auth = auth.into_inner();
-        // A client's secret outlives the support session that would mint it.
-        auth.refuse_impersonation(
+        // A client's secret outlives the credential that would mint it.
+        auth.require_own_session_for(
             MiddlewareCtx::repos(&*state.ctx).admin_audit.as_ref(),
             "register an A2A client",
         )

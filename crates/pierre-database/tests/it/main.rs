@@ -12,6 +12,7 @@
 //! copy of the crate. Only a suite that writes the process environment stays
 //! one, because the environment is shared by every test in a binary.
 
+mod account_access_test;
 mod account_reset_test;
 mod activity_cache_place_test;
 mod activity_cache_samples_test;
@@ -37,6 +38,7 @@ mod date_storage_golden_sqlite_test;
 mod date_stored_column_golden_sqlite_test;
 mod debug_redaction_test;
 mod dek_versioning_test;
+mod device_login_lifetime_test;
 mod federated_link_test;
 mod first_run_progress_test;
 mod fitness_config_repository_test;
@@ -66,6 +68,7 @@ mod repository_registry_identity_test;
 mod request_log_deletion_overlap_test;
 mod routine_runs_test;
 mod seeder_repository_test;
+mod self_serve_signups_test;
 mod session_landing_jobs_test;
 mod smoke_test;
 mod system_settings_test;

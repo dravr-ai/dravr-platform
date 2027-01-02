@@ -31,6 +31,7 @@ pub(crate) mod local_audit;
 pub(crate) mod oauth2_client;
 pub(crate) mod provider_data;
 pub(crate) mod seed;
+pub(crate) mod seed_target;
 pub(crate) mod settings;
 pub(crate) mod signup_code;
 pub(crate) mod strava_pool;

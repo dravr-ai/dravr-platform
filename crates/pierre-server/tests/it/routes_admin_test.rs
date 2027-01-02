@@ -642,7 +642,8 @@ async fn test_provision_api_key_without_provision_permission() -> Result<()> {
 /// A service token holding only `ProvisionKeys`, bound to no tenant and without
 /// the super-admin flag, as the deployed key-provisioning token is, provisions a
 /// key: the scope rule that leaves such a token no tenant to read does not reach
-/// this route, which acts on the one account the request names.
+/// this route, which acts on the one account the request names, an ordinary
+/// one (an admin's is in `admin_key_owner_rule_test`).
 #[tokio::test]
 async fn test_provision_api_key_with_an_unbound_provision_only_token() -> Result<()> {
     let setup = AdminTestSetup::new().await?;

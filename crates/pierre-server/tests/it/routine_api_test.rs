@@ -31,6 +31,7 @@ use pierre_mcp_server::routes::user_routines::UserRoutinesRoutes;
 use pierre_services::break_nudge::{self, ConfirmedCard};
 use pierre_services::coach_sharing::self_coached;
 use pierre_services::user_routines::{self, About, Owner, Written};
+use pierre_tool_runtime::first_party_tools::EXTERNAL_TRANSPORT_REASON;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -1367,5 +1368,47 @@ async fn the_pointer_shows_only_to_a_self_coached_athlete_without_one() {
         d.list(&d.me.auth).await["baseline_available"],
         json!(false),
         "bug: an athlete who shares with a human coach is pointed to the routine"
+    );
+}
+
+/// Routines are shown on Dravr's own screens: the owner's API key neither
+/// reads nor changes them, and the owner's session does both.
+#[tokio::test]
+async fn an_api_key_reads_and_changes_no_routine() {
+    let d = desk("key").await;
+    let built = d.built("Legs check").await;
+    let key = common::issue_test_api_key(&d.res.agent.database, d.me.id, "script")
+        .await
+        .unwrap();
+    let pause = json!({ "paused": true });
+
+    let answers = [
+        ("read", get(&d.router, "/api/routines", &key).await),
+        ("changed", d.patch(built.id, &key, &pause).await),
+        ("deleted", d.delete(built.id, &key).await),
+    ];
+
+    for (what, (status, body)) in answers {
+        assert_eq!(status, 403, "bug: an API key {what} a routine: {body}");
+        assert!(
+            body.to_string().contains(EXTERNAL_TRANSPORT_REASON),
+            "bug: the refusal does not carry its reason: {body}"
+        );
+        assert!(
+            !body.to_string().contains(LEGS),
+            "bug: the refusal carries the routine's words: {body}"
+        );
+    }
+    assert_eq!(
+        d.stored(&built).await.map(|routine| routine.state),
+        Some(RoutineState::Active),
+        "bug: a refused request paused or deleted the routine"
+    );
+
+    let (status, body) = d.patch(built.id, &d.me.auth, &pause).await;
+    assert_eq!(
+        (status, &body["state"]),
+        (200, &json!("paused")),
+        "bug: the owner's own session no longer changes their routine: {body}"
     );
 }

@@ -4,7 +4,7 @@
 
 // ABOUTME: Runs both hosted sign-in pages' own scripts: a refused code keeps the page on its code step, empty and focused
 // ABOUTME: Pins the inline refusal, a lapsed or challenged sign-in, the pagehide cancel, a Garmin grant's history sign-in, the OAuth fallback, a Garmin sign-in that ends connected,
-// ABOUTME: a number match left for another method once the poll in flight answers, a look that gets no answer looked at again, a dropped login asked for again, the phone prompt's choice worded, the sign-in extension step every failure leads to, its browser rule matching the web app's (carnet#1617), the extension on a computer where none can run (carnet#2192), and the Dravr app an iPhone is offered (carnet#2065)
+// ABOUTME: a number match left for another method once the poll in flight answers, a look that gets no answer looked at again, a dropped login asked for again, the phone prompt's choice worded, the sign-in extension step every failure leads to, its browser rule matching the web app's (carnet#1617), the extension on a computer where none can run (carnet#2192), and no link into the Dravr app (carnet#2217)
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -15,11 +15,8 @@ import { implForWrapper } from 'jsdom/lib/jsdom/living/generated/utils.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   SIGNIN_EXTENSION_BROWSER_NAMES,
-  dravrAppConnectLink,
-  dravrAppDevice,
   signinExtensionBrowser,
 } from '@pierre/shared-constants';
-import type { SciotteTarget } from '@pierre/shared-types';
 
 const ROOT = path.resolve(__dirname, '../../..');
 const TEMPLATES = path.join(ROOT, 'crates/pierre-routes-auth/templates');
@@ -65,8 +62,6 @@ function scriptStrings(page: Page): Record<string, string> {
       ...shared,
       extensionStepBody: fill(text('hosted.common.extensionStepBody'), PROVIDER),
       computerStepBody: fill(text('hosted.common.computerStepBody'), PROVIDER),
-      appStepBody: fill(text('hosted.common.appStepBody'), PROVIDER),
-      openInApp: text('hosted.common.openInApp'),
       signInOnProviderPage: fill(text('hosted.common.signInOnProviderPage'), PROVIDER),
       continueWithProvider: fill(text('hosted.common.continueWithProvider'), PROVIDER),
       connectingTo: fill(text('hosted.common.connectingTo'), PROVIDER),
@@ -104,8 +99,6 @@ function scriptStrings(page: Page): Record<string, string> {
     oauthRetry: text('hosted.picker.oauthRetry'),
     extensionStepBody: text('hosted.common.extensionStepBody'),
     computerStepBody: text('hosted.common.computerStepBody'),
-    appStepBody: text('hosted.common.appStepBody'),
-    openInApp: text('hosted.common.openInApp'),
     signInOnProviderPage: text('hosted.common.signInOnProviderPage'),
     continueWithProvider: text('hosted.common.continueWithProvider'),
   };
@@ -1175,44 +1168,40 @@ describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — the sign-i
   });
 
   // Where no extension runs, the page says to use it on a computer
-  // (carnet#2192), and the OAuth leads. The Dravr app comes after it, for the
-  // athlete who has it (carnet#2065).
-  it('says to use the extension on a computer on an iPhone, the app after the OAuth', async () => {
+  // (carnet#2192), and the OAuth leads. It never links into the Dravr app, which
+  // a page cannot tell is installed (carnet#2217).
+  it('says to use the extension on a computer on an iPhone, with no link into the app', async () => {
     const view = failedSignIn(
       { status: 400, body: { details: { reason: 'login_challenge' } } },
       { userAgent: IPHONE_CHROME, oauthFallback: true },
     );
 
     await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
-    expect(view.visible('error-app'), 'bug: an iPhone was not offered the app').toBe(true);
-    expect(view.byId('error-app').getAttribute('href')).toBe('dravr://connect/coros');
-    expect(view.byId('error-app').textContent).toBe(text('hosted.common.openInApp'));
-    expect(view.byId('error-app-body').textContent).toBe(named('hosted.common.appStepBody'));
+    expect(
+      view.byId('phase-error').querySelector('a[href^="dravr:"]'),
+      'bug: a phone was sent to an app it may not have',
+    ).toBeNull();
     expect(view.visible('error-oauth')).toBe(true);
     expect(view.visible('error-computer-body'), 'bug: a phone was not told about the extension').toBe(true);
     expect(view.byId('error-computer-body').textContent).toBe(named('hosted.common.computerStepBody'));
-    expect(view.byId('error-oauth').className, 'bug: the app took the lead from the OAuth').toContain('btn-primary');
-    expect(view.byId('error-app').className).toContain('btn-secondary');
+    expect(view.byId('error-oauth').className, 'bug: the OAuth does not lead where no extension runs').toContain('btn-primary');
   });
 
-  it('says to use the extension on a computer on desktop Safari, and offers no app', async () => {
+  it('says to use the extension on a computer on desktop Safari', async () => {
     const view = failedSignIn(
       { status: 400, body: { details: { reason: 'login_challenge' } } },
       { userAgent: DESKTOP_SAFARI, oauthFallback: true },
     );
 
     await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
-    expect(view.visible('error-app'), 'bug: a desktop browser was offered the app').toBe(false);
-    expect(view.visible('error-app-body')).toBe(false);
     expect(view.visible('error-computer-body'), 'bug: Safari was not told where the extension runs').toBe(true);
     expect(view.byId('error-oauth').className).toContain('btn-primary');
   });
 
-  it('offers neither a computer nor the app when the link itself lapsed', async () => {
+  it('does not send the athlete to a computer when the link itself lapsed', async () => {
     const view = failedSignIn({ status: 401, body: {} }, { userAgent: IPHONE_CHROME, oauthFallback: true });
 
     await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
-    expect(view.visible('error-app'), 'bug: a lapsed link offered the app').toBe(false);
     expect(view.visible('error-computer-body'), 'bug: a lapsed link sent the athlete to a computer').toBe(false);
   });
 
@@ -1363,71 +1352,6 @@ describe('the hosted script names the same extension browsers as the web app (ca
     for (const kind of kinds) {
       expect(hosted.browserName(kind), `the hosted script names ${kind} differently`).toBe(
         SIGNIN_EXTENSION_BROWSER_NAMES[kind],
-      );
-    }
-    page.window.close();
-  });
-});
-
-// The hosted pages' script repeats the web app's rule for the devices the
-// Dravr app signs in on, and its link to the app's sign-in: two artefacts
-// nothing at runtime joins, compared here on the same inputs.
-describe('the hosted script offers the Dravr app where the web app does (carnet#2065)', () => {
-  const AGENTS = [
-    DESKTOP_CHROME,
-    DESKTOP_FIREFOX,
-    DESKTOP_SAFARI,
-    DESKTOP_OPERA,
-    IPHONE_CHROME,
-    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
-    'Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
-    '',
-  ];
-  const TARGETS: SciotteTarget[] = ['strava', 'garmin', 'trainingpeaks', 'coros'];
-
-  function hostedScript() {
-    // The script under test is the template file the server embeds.
-    const page = new JSDOM(
-      `<script>${readFileSync(path.join(TEMPLATES, 'signin_extension.js'), 'utf8')}</script>`,
-      { runScripts: 'dangerously' },
-    );
-    const hosted = (
-      page.window as unknown as {
-        DravrSigninExtension: {
-          appDevice: (ua: string, maxTouchPoints?: number) => boolean;
-          appConnectLink: (target: string) => string;
-        };
-      }
-    ).DravrSigninExtension;
-    return { page, hosted };
-  }
-
-  it('agrees with dravrAppDevice on every agent', () => {
-    const { page, hosted } = hostedScript();
-    for (const agent of AGENTS) {
-      expect(hosted.appDevice(agent), `the hosted script reads ${agent || 'an empty agent'} differently`).toBe(
-        dravrAppDevice(agent),
-      );
-    }
-    expect(AGENTS.filter((agent) => hosted.appDevice(agent)), 'bug: the agents name no iPhone or iPad').toEqual([
-      IPHONE_CHROME,
-      AGENTS[6],
-    ]);
-    // An iPad whose Safari presents as a Mac, and the Mac itself.
-    for (const touchPoints of [0, 5]) {
-      expect(hosted.appDevice(DESKTOP_SAFARI, touchPoints), `touch points ${touchPoints} read differently`).toBe(
-        dravrAppDevice(DESKTOP_SAFARI, touchPoints),
-      );
-    }
-    expect(hosted.appDevice(DESKTOP_SAFARI, 5), 'bug: an iPad in desktop mode was read as a Mac').toBe(true);
-    page.window.close();
-  });
-
-  it('links each provider to the same app sign-in as dravrAppConnectLink', () => {
-    const { page, hosted } = hostedScript();
-    for (const target of TARGETS) {
-      expect(hosted.appConnectLink(target), `the hosted script links ${target} differently`).toBe(
-        dravrAppConnectLink(target),
       );
     }
     page.window.close();

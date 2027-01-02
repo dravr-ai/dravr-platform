@@ -23,7 +23,7 @@ CASES_RUN=0
 CASES_PASSED=0
 CASES_FAILED=0
 
-SERVICE="dravr-mcp-server-api"
+SERVICE="stub-app-api"
 REGION="northamerica-northeast1"
 OLD="${SERVICE}-00001-old"
 NEW="${SERVICE}-00002-new"
@@ -204,15 +204,15 @@ service_json "${NEW}" "${OLD}" "${OLD}=100" > "${STUB_DIR}/service.json"
 printf '2026-10-30T13:50:08Z\tinstance-1\n' > "${STUB_DIR}/logs"
 # Each step waits for database headroom, on the database the prefix names,
 # before the next move.
-WAIT_CALL="wait headroom --prefix dravr-mcp-server --db-headroom 6 --fresh-after <epoch> --timeout-seconds 10"
-RAMP=dravr-mcp-server run_case "with a ramp, the rest moves 33% then 66% then 100%, waiting for headroom after each step" 0 "33% of ${SERVICE} goes to ${NEW}" \
+WAIT_CALL="wait headroom --prefix stub-app --db-headroom 6 --fresh-after <epoch> --timeout-seconds 10"
+RAMP=stub-app run_case "with a ramp, the rest moves 33% then 66% then 100%, waiting for headroom after each step" 0 "33% of ${SERVICE} goes to ${NEW}" \
   "${SERVICE} --to-revisions ${NEW}=1;${SERVICE} --to-revisions ${NEW}=33;${WAIT_CALL};${SERVICE} --to-revisions ${NEW}=66;${WAIT_CALL};${SERVICE} --to-latest"
 
 new_case ramp-no-headroom
 service_json "${NEW}" "${OLD}" "${OLD}=100" > "${STUB_DIR}/service.json"
 printf '2026-10-30T13:50:08Z\tinstance-1\n' > "${STUB_DIR}/logs"
 : > "${STUB_DIR}/wait.fail.1"
-RAMP=dravr-mcp-server run_case "no headroom after a step: the new revision's share goes back" 1 "never had 6 free slots with ${NEW} at 33%" \
+RAMP=stub-app run_case "no headroom after a step: the new revision's share goes back" 1 "never had 6 free slots with ${NEW} at 33%" \
   "${SERVICE} --to-revisions ${NEW}=1;${SERVICE} --to-revisions ${NEW}=33;${WAIT_CALL};${SERVICE} --to-revisions ${NEW}=0"
 
 new_case timeout
@@ -244,7 +244,7 @@ new_case cancel-ramp
 service_json "${NEW}" "${OLD}" "${OLD}=100" > "${STUB_DIR}/service.json"
 printf '2026-10-30T13:50:08Z\tinstance-1\n' > "${STUB_DIR}/logs"
 : > "${STUB_DIR}/wait.block"
-RAMP=dravr-mcp-server run_signal_case "a cancel's SIGINT during a headroom wait stops it and sends the 33% back at once" INT 130 \
+RAMP=stub-app run_signal_case "a cancel's SIGINT during a headroom wait stops it and sends the 33% back at once" INT 130 \
   "${SERVICE} --to-revisions ${NEW}=1;${SERVICE} --to-revisions ${NEW}=33;${WAIT_CALL/--timeout-seconds 10/--timeout-seconds 240};${SERVICE} --to-revisions ${NEW}=0 --async"
 
 new_case canary-refused

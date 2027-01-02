@@ -4,10 +4,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import type { EmailConfirmationStatus } from '@pierre/shared-types';
 import { authApi, emailConfirmationApi } from '../services/api';
-import { Button, Card, Input } from './ui';
+import { Alert, Button, Card, Input } from './ui';
+import { NewPasswordFields } from './NewPasswordFields';
+import { newPasswordProblem, resetFailure } from '../utils/newPassword';
 import { DravrLogo } from './DravrLogo';
 import { useTranslation } from '@pierre/i18n';
 
@@ -25,6 +27,10 @@ type ResendState = 'idle' | 'sending' | 'sent' | 'failed';
  * spend the token before its owner saw it, and their own click would then be
  * told the link had expired.
  *
+ * Confirming from another browser than the one that registered replaces the
+ * password: whoever opens the link may not be who chose it. The answer then
+ * carries a code, and the page says why and sets a new password with it.
+ *
  * `token` is `null` when the link arrived without one.
  */
 export default function VerifyEmail({
@@ -37,16 +43,40 @@ export default function VerifyEmail({
   const { t } = useTranslation();
   const [phase, setPhase] = useState<Phase>(token ? 'confirm' : 'invalid');
   const [email, setEmail] = useState('');
+  const [resetToken, setResetToken] = useState<string | null>(null);
+  const [newPassword, setNewPassword] = useState({ password: '', confirmation: '' });
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
+  const [passwordSaved, setPasswordSaved] = useState(false);
   const [resendState, setResendState] = useState<ResendState>('idle');
 
   const handleConfirm = async () => {
     if (!token || phase === 'confirming') return;
     setPhase('confirming');
     try {
-      const { status } = await emailConfirmationApi.confirmEmail(token);
+      const { status, reset_token } = await emailConfirmationApi.confirmEmail(token);
+      setResetToken(reset_token ?? null);
       setPhase(status);
     } catch {
       setPhase('error');
+    }
+  };
+
+  const handleNewPassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!resetToken || savingPassword) return;
+    const problem = newPasswordProblem(newPassword.password, newPassword.confirmation);
+    setPasswordError(problem ? t(problem) : '');
+    if (problem) return;
+    setSavingPassword(true);
+    try {
+      await authApi.resetPassword(resetToken, newPassword.password);
+      setResetToken(null);
+      setPasswordSaved(true);
+    } catch (err: unknown) {
+      setPasswordError(resetFailure(err, t));
+    } finally {
+      setSavingPassword(false);
     }
   };
 
@@ -79,7 +109,15 @@ export default function VerifyEmail({
     invalid: { heading: t('auth.linkInvalid'), body: t('auth.linkInvalidBody') },
     error: { heading: t('frag.couldntConfirm'), body: t('auth.verifyErrorBody') },
   };
-  const { heading, body } = copy[phase];
+  const { heading } = copy[phase];
+  // Until a new password is saved, why the first one no longer works comes
+  // before what the confirmation opened; a waiting account is still told that
+  // an admin approves it.
+  const paragraphs = !resetToken
+    ? [copy[phase].body]
+    : phase === 'verified_pending'
+      ? [t('auth.emailConfirmedNewPasswordBody'), copy[phase].body]
+      : [t('auth.emailConfirmedNewPasswordBody')];
 
   const awaitingPress = phase === 'confirm' || phase === 'confirming';
   const confirmed = phase === 'verified' || phase === 'verified_pending';
@@ -92,7 +130,9 @@ export default function VerifyEmail({
             <div className="flex flex-col items-center text-center">
               <DravrLogo size={64} />
               <h1 className="mt-6 font-display text-2xl font-semibold text-on-surface">{heading}</h1>
-              <p className="mt-3 text-sm text-on-surface-variant max-w-sm">{body}</p>
+              {paragraphs.map((paragraph) => (
+                <p key={paragraph} className="mt-3 text-sm text-on-surface-variant max-w-sm">{paragraph}</p>
+              ))}
             </div>
 
             {awaitingPress && (
@@ -154,9 +194,29 @@ export default function VerifyEmail({
               </div>
             )}
 
+            {resetToken && (
+              <form className="mt-8 space-y-4" onSubmit={(e) => void handleNewPassword(e)}>
+                {passwordError && (
+                  <Alert tone="error" role="alert" aria-live="polite" className="border px-4 py-3">
+                    {passwordError}
+                  </Alert>
+                )}
+                <NewPasswordFields value={newPassword} onChange={setNewPassword} />
+                <Button size="lg" type="submit" variant="primary" loading={savingPassword} className="w-full">
+                  {savingPassword ? t('auth.resettingPassword') : t('auth.resetPasswordButton')}
+                </Button>
+              </form>
+            )}
+
+            {passwordSaved && (
+              <p className="mt-8 text-sm text-on-surface-variant text-center" role="status">
+                {t('app.passwordResetDone')}
+              </p>
+            )}
+
             {!awaitingPress && (
               <div className="mt-8">
-                <Button size="lg" variant={confirmed ? 'primary' : 'secondary'} onClick={onContinue} className="w-full">
+                <Button size="lg" variant={confirmed && !resetToken ? 'primary' : 'secondary'} onClick={onContinue} className="w-full">
                   {t('auth.continueToSignIn')}
                 </Button>
               </div>

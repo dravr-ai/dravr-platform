@@ -19,10 +19,10 @@
 //! identity the stand-in states; on the offline factory every test context
 //! is built on, the exchange is refused on loopback and nothing is spent.
 
-use crate::common::offline_channel::OfflineSendAdapters;
 use crate::common::{create_test_server_resources, create_test_tenant};
 use crate::helpers::axum_test::AxumTestRequest;
 use crate::helpers::impersonation::{assert_support_refused, impersonation_of};
+use crate::helpers::linking_at::LinkingAt;
 
 use std::sync::{Arc, Mutex};
 
@@ -30,18 +30,14 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
-use dravr_canot::channel::MessagingChannel;
-use dravr_canot::error::MessagingResult;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_auth::security::cookies::auth_cookie_name;
-use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{TenantId, User};
 use pierre_database::backends::{
     CreateLinkStateParams, MessagingRepository, UpsertChannelConfigParams,
 };
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::messaging::MessagingRoutes;
-use pierre_services::channel_adapters::ChannelAdapterFactory;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use uuid::Uuid;
@@ -137,35 +133,6 @@ async fn stand_in_provider() -> (String, Record) {
     (origin, record)
 }
 
-/// The offline factory, with the linking origin of every channel at a
-/// stand-in the test reads back.
-struct LinkingAt {
-    origin: String,
-    offline: OfflineSendAdapters,
-}
-
-impl ChannelAdapterFactory for LinkingAt {
-    fn build(
-        &self,
-        channel_type: ChannelType,
-        config: &Value,
-    ) -> MessagingResult<Arc<dyn MessagingChannel>> {
-        self.offline.build(channel_type, config)
-    }
-
-    fn status_api_base(&self) -> Option<String> {
-        self.offline.status_api_base()
-    }
-
-    fn destination_api_base(&self, _channel_type: ChannelType) -> Option<String> {
-        Some(self.origin.clone())
-    }
-
-    fn discord_gateway_url(&self) -> Option<String> {
-        self.offline.discord_gateway_url()
-    }
-}
-
 struct Fixture {
     resources: Arc<ServerContext>,
     starter: User,
@@ -240,10 +207,7 @@ impl Fixture {
     fn router_linking_at(&self, origin: &str) -> Router {
         MessagingRoutes::routes_with_adapters(
             Arc::clone(&self.resources),
-            Arc::new(LinkingAt {
-                origin: origin.to_owned(),
-                offline: OfflineSendAdapters::default(),
-            }),
+            LinkingAt::origin(origin),
         )
     }
 

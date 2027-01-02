@@ -81,9 +81,10 @@ pub(crate) async fn refusal(
         Admission::Admitted => None,
         Admission::Limited(status) => {
             let refused = OAuth2Error::too_many_requests(RATE_LIMIT_EXCEEDED);
-            let mut response = (StatusCode::TOO_MANY_REQUESTS, Json(refused)).into_response();
-            insert_retry_after(&mut response, &status);
-            Some(response)
+            Some(with_wait(
+                (StatusCode::TOO_MANY_REQUESTS, Json(refused)).into_response(),
+                status.retry_after_seconds,
+            ))
         }
         Admission::Unavailable => Some(
             (
@@ -107,11 +108,10 @@ pub(crate) async fn page_refusal(
 ) -> Option<Response> {
     match admit(limiter, OAuth2Endpoint::Authorize, peer, headers).await {
         Admission::Admitted => None,
-        Admission::Limited(status) => {
-            let mut response = render(&OAuth2Error::too_many_requests(RATE_LIMIT_EXCEEDED));
-            insert_retry_after(&mut response, &status);
-            Some(response)
-        }
+        Admission::Limited(status) => Some(with_wait(
+            render(&OAuth2Error::too_many_requests(RATE_LIMIT_EXCEEDED)),
+            status.retry_after_seconds,
+        )),
         Admission::Unavailable => Some(render(&OAuth2Error::temporarily_unavailable(
             LIMITER_UNAVAILABLE,
         ))),
@@ -149,24 +149,64 @@ pub(crate) async fn sign_in_page_admission(
         return Ok(attempt);
     };
     warn!(retry_after, "Hosted sign-in refused: too many attempts");
-    let mut response = render(&OAuth2Error::too_many_requests(
-        "Too many sign-in attempts. Wait a minute, then try again.",
-    ));
-    response
-        .headers_mut()
-        .insert(RETRY_AFTER, HeaderValue::from(retry_after));
-    Err(Box::new(response))
+    let mut refusal =
+        OAuth2Error::too_many_requests("Too many sign-in attempts. Wait, then try again.");
+    refusal.retry_after = Some(retry_after);
+    Err(Box::new(with_wait(render(&refusal), refusal.retry_after)))
 }
 
-/// Set the limiter's wait as `Retry-After`.
+/// `response` with a refusal's `wait`, in seconds, as `Retry-After`.
 ///
 /// The limiter sets `retry_after_seconds` on every limited status, floored at
-/// one second ([`OAuth2RateLimitStatus::with_retry_after`]); the RFC's body
-/// shape has no field for the wait.
-fn insert_retry_after(response: &mut Response, status: &OAuth2RateLimitStatus) {
-    if let Some(secs) = status.retry_after_seconds {
+/// one second ([`OAuth2RateLimitStatus::with_retry_after`]), and an
+/// [`OAuth2Error`] carries its own in `retry_after`; the RFC's body shape has
+/// no field for the wait.
+pub(crate) fn with_wait(mut response: Response, wait: Option<u32>) -> Response {
+    if let Some(secs) = wait {
         response
             .headers_mut()
             .insert(RETRY_AFTER, HeaderValue::from(secs));
+    }
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use pierre_auth::config::rate_limit::RateLimitConfig;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn the_page_of_a_refused_sign_in_is_told_the_wait_its_header_names() {
+        let config = RateLimitConfig {
+            password_login_account_rpm: 1,
+            rate_limit_window_secs: 3_600,
+            ..RateLimitConfig::default()
+        };
+        let limiter =
+            OAuth2RateLimiter::new(None, OAuth2RateLimiter::local_window_store(), &config);
+        let first = limiter
+            .begin_sign_in(None, "athlete@example.com", None)
+            .await
+            .unwrap();
+        assert_eq!(first.retry_after(), None, "the window admits one");
+
+        let mut told = None;
+        let refused = sign_in_page_admission(&limiter, None, "athlete@example.com", None, |e| {
+            told = e.retry_after;
+            e.http_status().into_response()
+        })
+        .await
+        .expect_err("the window is full");
+
+        assert!(
+            told.is_some_and(|wait| wait > 60),
+            "the page is told it lasts past a minute: {told:?}"
+        );
+        assert_eq!(
+            refused.headers().get(RETRY_AFTER),
+            told.map(HeaderValue::from).as_ref(),
+            "and the header says the same"
+        );
     }
 }

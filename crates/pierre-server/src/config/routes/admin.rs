@@ -21,7 +21,7 @@ use axum::{
 use pierre_auth::security::cookies::{auth_cookie_name, get_cookie_value};
 use pierre_config::admin_types::{ConfigScope, ResetConfigRequest, UpdateConfigRequest};
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
-use pierre_middleware::{require_admin, PeerAddress};
+use pierre_middleware::{require_admin, require_admin_session, PeerAddress};
 use pierre_routes_admin::auth::service::AdminAuthService;
 use pierre_runtime_context::ConfigLookupScope;
 use serde::{Deserialize, Serialize};
@@ -76,6 +76,8 @@ impl AdminConfigState {
     /// generate` names no admin and is refused, whatever its permissions:
     /// `admin_config_overrides.created_by` references `users`.
     ///
+    /// An admin's API key is not their session and is refused, a `403`.
+    ///
     /// Any admin account passes: the admin console is a global model, so the
     /// configuration surface — reads and writes, every scope — is an admin's
     /// without a further permission gate.
@@ -91,14 +93,16 @@ impl AdminConfigState {
                 ));
             };
 
-        let user_id = match self
+        // Verify admin privileges using centralized guard
+        let users = &self.resources.common.repos.users;
+        let user = match self
             .resources
             .auth
             .auth_middleware
             .authenticate_request(Some(&auth_value))
             .await
         {
-            Ok(auth) => auth.user_id,
+            Ok(auth) => require_admin_session(&auth, users).await?,
             // A delegated OAuth grant is a genuine user credential refused
             // here, not an admin token to try next: keep its 403.
             Err(delegated) if delegated.code == ErrorCode::PermissionDenied => {
@@ -106,17 +110,17 @@ impl AdminConfigState {
             }
             // Not an admin token either: the user credential's refusal
             // stands, a spent budget as its 429.
-            Err(user_jwt_error) => self
-                .device_login_admin(&auth_value)
-                .await?
-                .ok_or_else(|| user_jwt_error.into_auth_refusal("Authentication failed"))?,
+            Err(user_jwt_error) => {
+                let admin = self
+                    .device_login_admin(&auth_value)
+                    .await?
+                    .ok_or_else(|| user_jwt_error.into_auth_refusal("Authentication failed"))?;
+                require_admin(admin, users).await?
+            }
         };
 
-        // Verify admin privileges using centralized guard
-        let user = require_admin(user_id, &self.resources.common.repos.users).await?;
-
         Ok(AdminAuthInfo {
-            user_id: user_id.to_string(),
+            user_id: user.id.to_string(),
             email: user.email,
         })
     }

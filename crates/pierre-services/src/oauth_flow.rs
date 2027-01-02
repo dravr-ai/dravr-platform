@@ -19,8 +19,8 @@ use crate::analytics::cache_user_email;
 use crate::coach_platform::coach_platform;
 use crate::delegated_connections::{forget_coach_roster, supersede_delegated_link};
 use crate::import_tombstones::{refused_tombstone_id, TOMBSTONED_ERROR_CODE};
+use crate::oauth_state_redeem::named_scope;
 use crate::provider_connected::{self, ConnectVia, ProviderConnected};
-use crate::provider_revocation::{self, DisconnectReason};
 use crate::strava_reconnect::{self, ReplacedGrants, StorePrecondition};
 use pierre_auth::config::oauth::OAuthProviderConfig;
 use pierre_auth::dto::auth::{ConnectionStatus, OAuthAuthorizationResponse};
@@ -37,11 +37,15 @@ use pierre_database::database::repositories::UserRepository;
 use pierre_mcp_transport::OAuthCallbackResponse;
 
 pub use crate::oauth_state_redeem::ParsedOAuthState;
+pub use disconnect::WithdrawnGrant;
 use dravr_tronc::dates::Elapsed;
 use pierre_providers::backend_resolver;
 use pierre_providers::request_budget::RequestBudget;
 use pierre_providers::spi::ProviderDescriptor;
 use pierre_runtime_context::DataContext;
+
+/// The provider disconnect chokepoint, and the grant it is held to.
+mod disconnect;
 
 /// What a flow's starter asks of it beyond the authorization itself.
 #[derive(Debug, Default, Clone, Copy)]
@@ -93,32 +97,6 @@ pub struct OAuthService {
     /// Crate-visible for the `provider_revocation` companion module.
     pub(crate) data: DataContext,
     config: Arc<ServerConfig>,
-}
-
-/// The backends a disconnect of `provider` for `reason` clears.
-///
-/// The athlete's own disconnect and an admin's clear the whole coalesced
-/// pair, not just the resolved backend: the card the user acted on may be
-/// served by either half, and the clients name it differently, so the
-/// pairing belongs here rather than in each of them (see `backend_pair_for`
-/// for why resolution alone is not enough).
-///
-/// A seat reclaim, the provider's own revocation and a takeover withdraw one
-/// grant, not the athlete's whole connection, so they clear the backend they
-/// name and nothing beside it: the athlete's sign-in session of the same
-/// provider keeps serving them (carnet#1494). Each still deletes what that
-/// grant contributed, as the provider's terms require.
-fn disconnected_backends(provider: &str, reason: DisconnectReason) -> Vec<String> {
-    match reason {
-        DisconnectReason::Athlete | DisconnectReason::Admin => {
-            backend_resolver::backend_pair_for(provider)
-        }
-        DisconnectReason::SeatReclaim
-        | DisconnectReason::ProviderRevoked
-        | DisconnectReason::TakenOver => {
-            vec![provider.to_owned()]
-        }
-    }
 }
 
 impl OAuthService {
@@ -187,6 +165,7 @@ impl OAuthService {
         // token so refresh uses that app's secret. `None` = env-default app.
         let oauth_app_client_id = parsed_state.oauth_app_client_id;
         let mobile_redirect_url = parsed_state.mobile_redirect_url;
+        let granted_scope = parsed_state.granted_scope;
         let flow_label = if mobile_redirect_url.is_some() {
             " (mobile flow)"
         } else {
@@ -229,9 +208,14 @@ impl OAuthService {
 
         // A token that arrived without its provider-side owner id gets it now,
         // so a provider push event can be routed to this user.
-        let token = self
+        let mut token = self
             .with_provider_user_id(provider, user_id, token, budget)
             .await;
+        // What the athlete granted, from the callback when the token answer
+        // names none.
+        if named_scope(token.scope.as_deref()).is_none() {
+            token.scope = granted_scope;
+        }
         // A provider account that belonged to a deleted account is refused
         // until its tombstone is cleared; the grant just issued is withdrawn.
         self.refuse_tombstoned_account(
@@ -635,223 +619,6 @@ impl OAuthService {
         Ok(())
     }
 
-    /// Disconnect OAuth provider for user
-    ///
-    /// The domain chokepoint for provider disconnects: every surface (REST
-    /// route, chat tool loop, `/mcp` + SSE carve-out) funnels here, so the
-    /// backend resolution, the lockstep deletes and the `provider.disconnected`
-    /// notify event cannot drift apart per transport; `reason` says on that
-    /// event who asked. Returns what the provider said about the grant, which
-    /// never blocks the local deletion.
-    ///
-    /// Safe to repeat: a pair none of whose backends is still held
-    /// (`provider_revocation::backend_held`) is left alone, with no
-    /// revocation, purge or event, and answers
-    /// [`RevocationOutcome::NoGrant`](provider_revocation::RevocationOutcome::NoGrant).
-    /// A disconnect that failed part way leaves a connection row standing, so
-    /// its retry clears the pair again. Disconnects of one pair arriving at
-    /// once are serialised by its clear lock, on every instance
-    /// ([`lock_clear`](pierre_database::repositories::ProviderConnectionRepository::lock_clear)):
-    /// one clears and emits, the others wait and find nothing held.
-    ///
-    /// # Errors
-    /// Returns error if provider is unsupported or disconnection fails
-    pub async fn disconnect_provider(
-        &self,
-        user_id: uuid::Uuid,
-        provider: &str,
-        active_tenant_id: Option<uuid::Uuid>,
-        reason: DisconnectReason,
-    ) -> AppResult<provider_revocation::RevocationOutcome> {
-        debug!(
-            "Processing OAuth provider disconnect for user {} provider {}",
-            user_id, provider
-        );
-
-        // Validate provider is supported
-        self.validate_provider(provider)?;
-
-        // The tenant the caller resolved for the request; this service selects none.
-        let tenant_id = active_tenant_id.map(TenantId::from_uuid).ok_or_else(|| {
-            AppError::auth_invalid("No active tenant in session — cannot disconnect provider")
-        })?;
-
-        let user_facing = backend_resolver::user_facing_name(provider).to_owned();
-        let backends = disconnected_backends(provider, reason);
-
-        // A pair with no backend held has nothing to clear: a repeat press, or
-        // a provider never connected. Clearing it again would re-run the
-        // revocation and the purge and count a second `provider.disconnected`
-        // (carnet#1838). Read without the lock, so a repeat takes none.
-        let (held, _) = self.split_held(user_id, tenant_id, &backends).await?;
-        if held.is_empty() {
-            debug!(
-                user_id = %user_id,
-                tenant_id = %tenant_id,
-                provider = %user_facing,
-                reason = reason.as_str(),
-                "Disconnect found no backend of the provider held; nothing to clear"
-            );
-            return Ok(provider_revocation::RevocationOutcome::NoGrant);
-        }
-
-        let Some(outcomes) = self
-            .clear_if_held(
-                user_id,
-                tenant_id,
-                provider,
-                &user_facing,
-                &backends,
-                reason,
-            )
-            .await?
-        else {
-            return Ok(provider_revocation::RevocationOutcome::NoGrant);
-        };
-
-        // notify: provider revoked. Emitted here rather than on any transport
-        // so chat/MCP disconnects count the same as REST ones, and carries
-        // user_id/tenant_id inline (the user-facing provider name, not the
-        // mirror backend) because the messaging ingress span has neither and
-        // the PostHog sink drops events it cannot attribute.
-        info!(
-            target: "notify",
-            event = "provider.disconnected",
-            provider = %user_facing,
-            user_id = %user_id,
-            tenant_id = %tenant_id,
-            reason = reason.as_str(),
-            "user disconnected fitness provider"
-        );
-
-        Ok(provider_revocation::RevocationOutcome::combine(outcomes))
-    }
-
-    /// Clear the pair under its clear lock, or `None` when none of
-    /// `backends` is held any more (a concurrent disconnect cleared it).
-    ///
-    /// The lock is held across the second read of what is held and the
-    /// clear, on every instance: a disconnect racing this one waits, then
-    /// reads nothing held.
-    async fn clear_if_held(
-        &self,
-        user_id: uuid::Uuid,
-        tenant_id: TenantId,
-        requested: &str,
-        user_facing: &str,
-        backends: &[String],
-        reason: DisconnectReason,
-    ) -> AppResult<Option<Vec<provider_revocation::RevocationOutcome>>> {
-        let lock = self
-            .data
-            .repos()
-            .provider_connections
-            .lock_clear(user_id, tenant_id, user_facing)
-            .await?;
-        let (held, rowless) = self.split_held(user_id, tenant_id, backends).await?;
-        if held.is_empty() {
-            drop(lock);
-            debug!(
-                user_id = %user_id,
-                tenant_id = %tenant_id,
-                provider = %user_facing,
-                reason = reason.as_str(),
-                "Disconnect waited behind a concurrent one that cleared the provider; nothing to clear"
-            );
-            return Ok(None);
-        }
-        // The backends the user does not hold are cleared first, for the rows
-        // filed under their key: should one of their purges fail, the held
-        // backends' connection rows still stand, so the retry runs again.
-        let outcomes = self
-            .clear_in_order(user_id, tenant_id, rowless.into_iter().chain(held), reason)
-            .await?;
-        Self::refuse_survivors(
-            &self.data,
-            user_id,
-            tenant_id,
-            requested,
-            user_facing,
-            backends,
-        )
-        .await?;
-        drop(lock);
-        Ok(Some(outcomes))
-    }
-
-    /// Split `backends` into those the user still holds in `tenant_id` and
-    /// those holding no row, in their order.
-    async fn split_held<'a>(
-        &self,
-        user_id: uuid::Uuid,
-        tenant_id: TenantId,
-        backends: &'a [String],
-    ) -> AppResult<(Vec<&'a String>, Vec<&'a String>)> {
-        let mut held = Vec::with_capacity(backends.len());
-        let mut rowless = Vec::with_capacity(backends.len());
-        for backend in backends {
-            if provider_revocation::backend_held(&self.data, user_id, tenant_id, backend).await? {
-                held.push(backend);
-            } else {
-                rowless.push(backend);
-            }
-        }
-        Ok((held, rowless))
-    }
-
-    /// Clear each of `backends` in the order given, stopping at the first
-    /// that fails, and collect what each provider said about its grant.
-    async fn clear_in_order<'a>(
-        &self,
-        user_id: uuid::Uuid,
-        tenant_id: TenantId,
-        backends: impl Iterator<Item = &'a String>,
-        reason: DisconnectReason,
-    ) -> AppResult<Vec<provider_revocation::RevocationOutcome>> {
-        let mut outcomes = Vec::new();
-        for backend in backends {
-            outcomes.push(
-                provider_revocation::clear_backend(
-                    self, &self.data, user_id, tenant_id, backend, reason,
-                )
-                .await?,
-            );
-        }
-        Ok(outcomes)
-    }
-
-    /// Refuse to report a disconnect whose backends still hold rows.
-    ///
-    /// The post-condition proves the state changed before success is reported
-    /// (see `surviving_rows` for why a false success is invisible otherwise).
-    /// Logged at ERROR, not WARN, because the alert policy filters
-    /// `severity>=ERROR` — a WARN would reach nobody.
-    async fn refuse_survivors(
-        data: &DataContext,
-        user_id: uuid::Uuid,
-        tenant_id: TenantId,
-        requested: &str,
-        user_facing: &str,
-        backends: &[String],
-    ) -> AppResult<()> {
-        let survivors =
-            provider_revocation::surviving_rows(data, user_id, tenant_id, backends).await;
-        if survivors.is_empty() {
-            return Ok(());
-        }
-        error!(
-            requested = %requested,
-            user_facing = %user_facing,
-            user_id = %user_id,
-            tenant_id = %tenant_id,
-            survivors = ?survivors,
-            "disconnect deleted its backends but rows survived — refusing to report success the client would render as disconnected"
-        );
-        Err(AppError::internal(format!(
-            "Disconnect of {user_facing} did not clear every stored credential"
-        )))
-    }
-
     /// Generate OAuth authorization URL for provider
     ///
     /// The one authorize builder every surface (web launch, mobile init, the
@@ -1159,37 +926,5 @@ pub fn categorize_oauth_error(error: &AppError) -> (&'static str, Option<&'stati
             "OAuth authorization failed",
             Some("An unexpected error occurred during the OAuth authorization process."),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use pierre_core::constants::oauth::providers as oauth_providers;
-
-    use super::{disconnected_backends, DisconnectReason};
-
-    /// The athlete's disconnect clears the pair; a reclaim, a revocation or a
-    /// takeover withdraws the grant it names and keeps the session
-    /// (carnet#1494).
-    #[test]
-    fn only_the_athlete_or_an_admin_clears_the_whole_pair() {
-        for reason in [DisconnectReason::Athlete, DisconnectReason::Admin] {
-            assert_eq!(
-                disconnected_backends(oauth_providers::STRAVA, reason),
-                [oauth_providers::STRAVA, oauth_providers::SCIOTTE],
-                "bug: a {reason:?} disconnect leaves half the card connected"
-            );
-        }
-        for reason in [
-            DisconnectReason::SeatReclaim,
-            DisconnectReason::ProviderRevoked,
-            DisconnectReason::TakenOver,
-        ] {
-            assert_eq!(
-                disconnected_backends(oauth_providers::STRAVA, reason),
-                [oauth_providers::STRAVA],
-                "bug: a {reason:?} disconnect takes the athlete's session with the grant"
-            );
-        }
     }
 }

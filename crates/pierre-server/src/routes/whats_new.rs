@@ -24,8 +24,8 @@
 //!   the coach-only entries kept for people who coach. `next_cursor` is `null`
 //!   on the last page.
 //!
-//! Admin routes (admin token with `ManageConfiguration`, not scoped to one
-//! tenant, since a post reaches every tenant):
+//! Admin routes (admin token with `ManageConfiguration` that reaches the whole
+//! platform, since a post reaches every tenant):
 //!
 //! - `POST /admin/whats-new/posts` with `{ "kind", "slug", "week", "content",
 //!   "notify_in_app", "send_email", "dry_run" }` — validate and store a post;
@@ -62,7 +62,7 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use dravr_tronc::dates::Timestamp;
 use pierre_core::admin::models::{AdminPermission, ValidatedAdminToken};
-use pierre_core::errors::{AppError, AppResult, ErrorCode};
+use pierre_core::errors::{AppError, AppResult};
 use pierre_core::feature_flags::FeatureKey;
 use pierre_core::models::{
     validate_whats_new_slug, IsoWeek, ProductUpdateConsentSource, ProductUpdateEmailFrequency,
@@ -549,17 +549,12 @@ impl From<WhatsNewPost> for AdminPost {
 }
 
 /// Refuse an admin token that may not touch what a post reaches: without
-/// `ManageConfiguration`, or scoped to one tenant while a post reaches every
+/// `ManageConfiguration`, or without the whole platform in reach
+/// ([`ValidatedAdminToken::require_global_scope`]), since a post reaches every
 /// tenant's people.
 fn require_publisher(admin_token: &ValidatedAdminToken) -> AppResult<()> {
     admin_token.require_permission(&AdminPermission::ManageConfiguration)?;
-    if admin_token.tenant_id.is_some() && !admin_token.is_super_admin {
-        return Err(AppError::new(
-            ErrorCode::PermissionDenied,
-            "What's New reaches every tenant: a token scoped to one tenant cannot manage it",
-        ));
-    }
-    Ok(())
+    admin_token.require_global_scope()
 }
 
 /// `POST /admin/whats-new/posts`.
@@ -920,7 +915,8 @@ mod tests {
     }
 
     #[test]
-    fn a_tenant_scoped_token_cannot_publish_to_every_tenant() {
+    fn only_a_token_that_reaches_every_tenant_manages_whats_new() {
+        const TENANT: &str = "00000000-0000-0000-0000-000000000001";
         let token = |tenant_id: Option<&str>, is_super_admin| ValidatedAdminToken {
             token_id: "t".to_owned(),
             service_name: "whats-new".to_owned(),
@@ -931,16 +927,18 @@ mod tests {
             user_info: None,
         };
         assert!(
-            require_publisher(&token(None, false)).is_ok(),
-            "bug: a global token with the permission is refused"
+            require_publisher(&token(None, false)).is_err(),
+            "bug: a token that reaches no tenant may publish to all"
         );
         assert!(
-            require_publisher(&token(Some("tenant"), false)).is_err(),
+            require_publisher(&token(Some(TENANT), false)).is_err(),
             "bug: a token scoped to one tenant may publish to all"
         );
-        assert!(
-            require_publisher(&token(Some("tenant"), true)).is_ok(),
-            "bug: a super admin is refused"
-        );
+        for tenant in [None, Some(TENANT)] {
+            assert!(
+                require_publisher(&token(tenant, true)).is_ok(),
+                "bug: a super admin is refused"
+            );
+        }
     }
 }

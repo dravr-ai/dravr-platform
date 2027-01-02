@@ -26,6 +26,11 @@ pub(crate) const IMPERSONATION_NOT_A_SESSION: &str = "An impersonation token is 
 /// signed in, and the sentence says who can do it instead.
 pub const IMPERSONATION_WRITE_REFUSED: &str = "An admin acting as this account cannot leave a credential, grant or consent behind; only the account's owner can do this";
 
+/// The refusal every credential but the account's own signed-in session gets
+/// where [`AuthResult::require_own_session`] guards. A `403`: a `401` would
+/// sign the caller's own app out.
+pub const OWN_SESSION_REQUIRED: &str = "Only your own signed-in Dravr session can do this; an API key or a connected app's token cannot";
+
 /// The audit-trail action of a write [`AuthResult::refuse_impersonation`]
 /// refused.
 pub const IMPERSONATION_REFUSED_ACTION: &str = "impersonation.write_refused";
@@ -251,13 +256,13 @@ impl AuthResult {
         }
     }
 
-    /// Refuse an action that would leave behind, after a support session
-    /// ends, something that authenticates as the athlete or widens who reads
-    /// their data: a personal MCP token, an API key, an A2A client, an OAuth
-    /// app, a password, a channel link, a provider connection,
-    /// a stored LLM key or bot credential, a group invite or promotion, a
-    /// conversation participant, a consent to share or to process, a billing
-    /// session, a coach-access request, the account's deletion.
+    /// Refuse an action that would leave behind, after a support session ends,
+    /// something that authenticates as the athlete or widens who reads their
+    /// data: a personal MCP token, an API key, an A2A client, an OAuth app, a
+    /// password, a channel link, a provider connection, a stored LLM key or bot
+    /// credential, a group invite, promotion or coach seat, a conversation
+    /// participant, a consent to share or to process, a billing session, a
+    /// coach-access request, the account's deletion.
     ///
     /// An impersonation token is an admin acting as the athlete for an hour at
     /// most, revoked when the session ends. What it mints is not: a token or a
@@ -288,6 +293,49 @@ impl AuthResult {
             action,
         )
         .await
+    }
+
+    /// Refuse every credential but the account's own signed-in session
+    /// ([`Self::is_own_first_party_session`]).
+    ///
+    /// For an action that would leave behind something the credential's own
+    /// revocation or expiry does not end: another credential, a linked chat,
+    /// or a wider circle of people who read or receive the account's data. A
+    /// withdrawal, a listing and a deletion of the same things stay open to
+    /// an API key.
+    ///
+    /// # Errors
+    ///
+    /// `PermissionDenied` ([`OWN_SESSION_REQUIRED`]) for an API key, an MCP
+    /// token, a channel link, an outside app's token or an impersonation.
+    pub fn require_own_session(&self) -> AppResult<()> {
+        if self.is_own_first_party_session() {
+            return Ok(());
+        }
+        warn!(
+            user_id = %self.user_id,
+            credential = self.auth_method.display_name(),
+            "Refused a write only the account's own signed-in session makes"
+        );
+        Err(AppError::new(
+            ErrorCode::PermissionDenied,
+            OWN_SESSION_REQUIRED,
+        ))
+    }
+
+    /// [`Self::refuse_impersonation`], so a support session's attempt to
+    /// `action` is audited, then [`Self::require_own_session`].
+    ///
+    /// # Errors
+    ///
+    /// As those two.
+    pub async fn require_own_session_for(
+        &self,
+        audit: &dyn AdminAuditRepository,
+        action: &str,
+    ) -> AppResult<()> {
+        self.refuse_impersonation(audit, action).await?;
+        self.require_own_session()
     }
 
     /// [`AuthMethod::refuse_session_upgrade`], with an impersonation's
@@ -497,5 +545,29 @@ mod tests {
             !authenticated(mcp, None).is_own_first_party_session(),
             "bug: a personal MCP token read as the athlete's session"
         );
+    }
+
+    #[test]
+    fn a_write_that_outlives_its_credential_needs_the_athletes_own_session() {
+        authenticated(jwt(None), Some(WEB_CLIENT_ID))
+            .require_own_session()
+            .expect("bug: the athlete's own web session was refused");
+        let key = AuthMethod::ApiKey {
+            key_id: "key".to_owned(),
+            tier: "starter".to_owned(),
+        };
+        for outside in [
+            authenticated(key, None),
+            authenticated(jwt(None), Some("outside-app")),
+        ] {
+            let refused = outside
+                .require_own_session()
+                .expect_err("bug: an outside client passed as the athlete's session");
+            assert!(
+                refused.code == ErrorCode::PermissionDenied
+                    && refused.message == OWN_SESSION_REQUIRED,
+                "bug: the refusal is not a 403 naming who can do it instead: {refused}"
+            );
+        }
     }
 }

@@ -7,7 +7,8 @@
 //! User MCP token management routes
 //!
 //! This module handles MCP token creation, listing, and revocation
-//! for authenticated users. All handlers require valid JWT authentication.
+//! for authenticated users. Creating a token takes the account's own signed-in
+//! session; listing and revocation also answer an API key.
 
 use crate::mcp::resources::ServerContext;
 use axum::{
@@ -104,8 +105,8 @@ impl UserMcpTokenRoutes {
         Json(request): Json<CreateTokenRequest>,
     ) -> Result<Response, AppError> {
         let auth = auth.into_inner();
-        // A token outlives the support session that would mint it.
-        auth.refuse_impersonation(
+        // A token outlives the credential that would mint it.
+        auth.require_own_session_for(
             resources.common.repos.admin_audit.as_ref(),
             "create a personal MCP token",
         )

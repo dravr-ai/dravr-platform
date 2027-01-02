@@ -29,17 +29,18 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::Form;
 use dravr_tronc::dates::Timestamp;
 use serde::Deserialize;
-use tracing::{error, info, warn};
+use tracing::{error, info};
 
 use pierre_auth::oauth2_server::{
     known_device_cookie_name, known_device_set_cookie, SignInAttempt,
 };
-use pierre_auth::password::verify_password;
+use pierre_auth::password::verify_password_at_constant_cost;
 use pierre_auth::security::cookies::get_cookie_value;
 use pierre_core::html::{escape_html_attribute, HOSTED_PAGE_CSS};
 use pierre_core::models::User;
 use pierre_middleware::PeerAddress;
 
+use super::device_auth::log_refused_approval;
 use crate::context::AdminApiContext;
 
 /// Query string of the approval page: the `user_code` the CLI is polling for.
@@ -81,41 +82,67 @@ impl fmt::Debug for DeviceApproveForm {
     }
 }
 
-/// Verify email + password, returning the [`User`] if the credentials are valid.
+/// What a refused sign-in reads, whatever was wrong with it.
+const REFUSED: &str =
+    "That sign-in was not accepted. Use the email and password of an active admin account.";
+
+/// What a sign-in on the approval page came to.
+enum SignIn {
+    /// The password is an active admin's
+    Admin(Box<User>),
+    /// It is not; the reason is for the log alone
+    Refused(&'static str),
+    /// The accounts could not be read
+    Unavailable,
+}
+
+/// Check email + password for an active admin's.
 ///
-/// Every failure reads as "not recognized" on the page, so the log is where a
-/// lookup that failed is told apart from credentials that did not match. The
-/// attempt was counted in the sign-in windows before this check (carnet#804,
-/// carnet#908): an unknown address or a wrong password keeps its hit, while a
-/// verified password and a failed lookup (not the caller's guess) give it
-/// back.
+/// An address no account holds, an account with no password, a wrong password
+/// and the right password of an account that is no active admin all come back
+/// refused after the same lookup and the same bcrypt work, and each keeps its
+/// hit in the sign-in windows the attempt was counted in before this check
+/// (carnet#804, carnet#908). An active admin's password and a failed lookup
+/// (not the caller's guess) give it back.
 async fn authenticate(
     context: &AdminApiContext,
     attempt: SignInAttempt,
     email: &str,
     password: &str,
-) -> Option<User> {
+) -> SignIn {
     let limiter = &context.sign_in_limiter;
     let user = match context.repos.users.get_by_email(email).await {
         Ok(user) => user,
         Err(e) => {
             error!(error = %e, "Device approval sign-in could not complete: user lookup failed");
             limiter.refund_sign_in(attempt).await;
-            return None;
+            return SignIn::Unavailable;
         }
     };
+    let stored = user.as_ref().map(|user| user.password_hash.clone());
     // A fault inside the verifier is logged there; it answers false here.
-    let verified = match user {
-        Some(user) => verify_password(SecretString::from(password), user.password_hash.clone())
-            .await
-            .unwrap_or(false)
-            .then_some(user),
-        None => None,
-    };
-    if verified.is_some() {
-        limiter.refund_sign_in(attempt).await;
+    let verified = verify_password_at_constant_cost(SecretString::from(password), stored)
+        .await
+        .unwrap_or(false);
+    match user.filter(|_| verified) {
+        // An admin in good standing: a suspended or pending admin still holds
+        // its password, and must not mint a token with it.
+        Some(user) if user.is_active_admin() => {
+            limiter.refund_sign_in(attempt).await;
+            SignIn::Admin(Box::new(user))
+        }
+        Some(_) => SignIn::Refused("not an active admin"),
+        None => SignIn::Refused("credentials not recognized"),
     }
-    verified
+}
+
+/// The 503 page for a sign-in the server could not check.
+fn unavailable(user_code: &str) -> Response {
+    let page = render_form(
+        user_code,
+        Some("Sign-in is temporarily unavailable. Try again in a minute."),
+    );
+    (StatusCode::SERVICE_UNAVAILABLE, Html(page)).into_response()
 }
 
 /// Keep only the device `user_code` alphabet so it is safe in HTML and queries.
@@ -160,38 +187,30 @@ pub async fn handle_device_approve_web(
         Ok(attempt) => attempt,
         Err(e) => {
             error!(error = %e, "Device approval sign-in limiter could not count the attempt");
-            let page = render_form(
-                &user_code,
-                Some("Sign-in is temporarily unavailable. Try again in a minute."),
-            );
-            return (StatusCode::SERVICE_UNAVAILABLE, Html(page)).into_response();
+            return unavailable(&user_code);
         }
     };
-    match attempt.retry_after() {
-        None => {}
-        Some(retry_after) => {
-            warn!(
-                retry_after,
-                "Device approval sign-in refused: too many attempts"
-            );
-            let page = render_form(
-                &user_code,
-                Some("Too many sign-in attempts. Wait a minute, then try again."),
-            );
-            return (
-                StatusCode::TOO_MANY_REQUESTS,
-                [(RETRY_AFTER, retry_after.to_string())],
-                Html(page),
-            )
-                .into_response();
-        }
-    }
-    let Some(user) = authenticate(&context, attempt, &form.email, &form.password).await else {
+    if let Some(retry_after) = attempt.retry_after() {
+        log_refused_approval("too many attempts");
         let page = render_form(
             &user_code,
-            Some("That email or password was not recognized."),
+            Some("Too many sign-in attempts. Wait, then try again."),
         );
-        return Html(page).into_response();
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(RETRY_AFTER, retry_after.to_string())],
+            Html(page),
+        )
+            .into_response();
+    }
+    let user = match authenticate(&context, attempt, &form.email, &form.password).await {
+        SignIn::Admin(user) => user,
+        SignIn::Refused(reason) => {
+            log_refused_approval(reason);
+            let page = render_form(&user_code, Some(REFUSED));
+            return (StatusCode::UNAUTHORIZED, Html(page)).into_response();
+        }
+        SignIn::Unavailable => return unavailable(&user_code),
     };
     // The password verified, so this browser is known to the account from now
     let known_device = known_device_set_cookie(limiter.issue_known_device(&form.email), secure);
@@ -199,7 +218,7 @@ pub async fn handle_device_approve_web(
     ([(SET_COOKIE, known_device)], page).into_response()
 }
 
-/// Approve or deny `user_code` for the admin `user`, whose password
+/// Approve or deny `user_code` for the active admin `user`, whose password
 /// verified.
 async fn resolve_approval(
     context: &AdminApiContext,
@@ -207,32 +226,33 @@ async fn resolve_approval(
     user_code: &str,
     form: &DeviceApproveForm,
 ) -> Html<String> {
-    // An admin in good standing: a suspended or pending admin still holds its
-    // password, and must not mint a token with it.
-    if !user.is_active_admin() {
-        return Html(render_form(
-            user_code,
-            Some(&format!(
-                "{} is not an admin in good standing. Approving a CLI login requires an active admin account.",
-                user.email
-            )),
-        ));
-    }
-
     let repo = context.repos.oauth2_server.as_ref();
-    let Ok(Some(record)) = repo.get_device_authorization_by_user_code(user_code).await else {
-        return Html(render_message(
-            "Login request not found",
-            "That code is unknown, has expired or has already been used. Start a new login from the CLI.",
-        ));
+    let record = match repo.get_device_authorization_by_user_code(user_code).await {
+        Ok(Some(record)) => record,
+        Ok(None) => {
+            log_refused_approval("no such pending login");
+            return Html(render_message(
+                "Login request not found",
+                "That code is unknown, has expired or has already been used. Start a new login from the CLI.",
+            ));
+        }
+        Err(e) => {
+            error!(error = %e, "Device login lookup failed");
+            return Html(render_message(
+                "Could not complete",
+                "The login request could not be read. Try again in a moment.",
+            ));
+        }
     };
     if record.status != "pending" {
+        log_refused_approval("already decided");
         return Html(render_message(
             "Already resolved",
             &format!("This login request is already {}.", record.status),
         ));
     }
     if record.expires_at <= Timestamp::now().epoch_seconds() {
+        log_refused_approval("code expired");
         return Html(render_message(
             "Expired",
             "This code has expired. Start a new login from the CLI.",
@@ -250,7 +270,6 @@ async fn resolve_approval(
     match outcome {
         Ok(true) => {
             info!(
-                user_code = %user_code,
                 approver_id = %user.id,
                 action = if deny { "deny" } else { "approve" },
                 "Device login resolved via browser approval"

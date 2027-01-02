@@ -23,6 +23,11 @@ use tracing::{error, warn};
 use crate::oauth_flow::OAuthService;
 use crate::oauth_redirects::is_allowed_redirect_url;
 
+/// `scope` when it names a permission: a blank one says as little as none.
+pub(crate) fn named_scope(scope: Option<&str>) -> Option<&str> {
+    scope.map(str::trim).filter(|scope| !scope.is_empty())
+}
+
 /// A callback `state` that [`OAuthService::redeem_state`] verified against
 /// server-side storage and marked used.
 pub struct ParsedOAuthState {
@@ -35,6 +40,9 @@ pub struct ParsedOAuthState {
     pub(crate) tenant_id: Option<uuid::Uuid>,
     /// Strava shared-app pool member pinned at authorize (`None` = env-default).
     pub(crate) oauth_app_client_id: Option<String>,
+    /// The permissions the provider said the athlete left ticked
+    /// ([`Self::with_granted_scope`]).
+    pub(crate) granted_scope: Option<String>,
 }
 
 impl fmt::Debug for ParsedOAuthState {
@@ -48,11 +56,20 @@ impl fmt::Debug for ParsedOAuthState {
             )
             .field("tenant_id", &self.tenant_id)
             .field("oauth_app_client_id", &self.oauth_app_client_id)
+            .field("granted_scope", &self.granted_scope)
             .finish()
     }
 }
 
 impl ParsedOAuthState {
+    /// This flow, with the `scope` its callback carried. Strava names what the
+    /// athlete granted there and nowhere else: its token answer has no scope.
+    #[must_use]
+    pub fn with_granted_scope(mut self, scope: Option<&str>) -> Self {
+        self.granted_scope = named_scope(scope).map(str::to_owned);
+        self
+    }
+
     /// The mobile redirect URL the flow was started with, already checked
     /// against the redirect allowlist.
     #[must_use]
@@ -154,6 +171,7 @@ impl OAuthService {
             pkce_code_verifier,
             tenant_id,
             oauth_app_client_id: client_state.oauth_app_client_id,
+            granted_scope: None,
         })
     }
 
@@ -179,6 +197,7 @@ mod tests {
             pkce_code_verifier: Some("sentinel-verifier-7f3a".to_owned()),
             tenant_id: Some(uuid::Uuid::new_v4()),
             oauth_app_client_id: Some("client-1".to_owned()),
+            granted_scope: None,
         };
         for printed in [format!("{state:?}"), format!("{state:#?}")] {
             assert!(!printed.contains("sentinel-verifier-7f3a"), "{printed}");

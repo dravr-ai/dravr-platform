@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<!-- ABOUTME: Hosted page asking whether the account just authorized goes to the Dravr account that started the connect -->
+<!-- ABOUTME: Hosted page shown after the sign-in a messaging link opens: sends the athlete to their own chat app, where the link is made -->
 <!-- ABOUTME: Styled by the shared Boreal sheet the renderer injects; every value is escaped before it lands here -->
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <!-- Copyright (c) 2026 dravr.ai -->
-<html lang="{{LANG}}">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -18,13 +18,8 @@
         <div class="lockup" role="img" aria-label="Dravr"></div>
         <h1>{{T_TITLE}}</h1>
         <p class="lead">{{T_BODY}}</p>
-        <form method="post" action="{{ACTION}}">
-            <input type="hidden" name="provider" value="{{PROVIDER}}">
-            <input type="hidden" name="state" value="{{STATE}}">
-            <input type="hidden" name="code" value="{{CODE}}">
-            <button type="submit" class="btn btn-primary btn-block" name="decision" value="connect">{{T_CONNECT}}</button>
-            <button type="submit" class="btn btn-tertiary btn-block" name="decision" value="cancel">{{T_CANCEL}}</button>
-        </form>
+        <a class="btn btn-primary btn-block" href="{{LINK}}">{{T_OPEN}}</a>
+        {{SCAN}}
     </main>
 </body>
 </html>

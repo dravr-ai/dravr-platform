@@ -22,6 +22,7 @@ use pierre_database::backends::{
 };
 use pierre_test_support::account::delete_account;
 use pierre_test_support::db::create_test_db;
+use serde_json::json;
 use uuid::Uuid;
 
 // ============================================================================
@@ -368,6 +369,70 @@ async fn test_pg_bot_tenant_link_and_platform_config_resolve_for_athlete() {
         .expect("platform-scope config serves every tenant on PG");
     assert_eq!(resolved["tenant_id"], bot_tenant.to_string());
     assert_eq!(resolved["bot_token"], "439:pg-platform");
+
+    // Read for a webhook, the platform-scope config comes before a
+    // workspace's own, whichever was stored last, and says what it is.
+    let workspace_bot = UpsertChannelConfigParams {
+        id: &Uuid::new_v4().to_string(),
+        tenant_id: athlete_tenant,
+        channel_type: "telegram",
+        api_key: None,
+        api_secret: None,
+        webhook_secret: Some("pg_workspace_secret"),
+        verify_token: None,
+        account_id: None,
+        phone_number: None,
+        bot_token: Some("440:pg-workspace"),
+        is_active: true,
+    };
+    messaging
+        .upsert_channel_config(&workspace_bot)
+        .await
+        .unwrap();
+    let configs = messaging
+        .get_configs_by_channel_type("telegram")
+        .await
+        .unwrap();
+    let ranked: Vec<_> = configs
+        .iter()
+        .filter(|config| {
+            [bot_tenant, athlete_tenant]
+                .iter()
+                .any(|tenant| config["tenant_id"] == tenant.to_string())
+        })
+        .map(|config| {
+            (
+                config["tenant_id"].clone(),
+                config["platform_scope"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ranked,
+        vec![
+            (json!(bot_tenant.to_string()), json!(true)),
+            (json!(athlete_tenant.to_string()), json!(false)),
+        ],
+        "platform scope first on PG"
+    );
+
+    // What competes with a workspace's identity is every other tenant's.
+    let competing = messaging
+        .list_competing_channel_configs(athlete_tenant, "telegram")
+        .await
+        .unwrap();
+    assert!(
+        competing
+            .iter()
+            .any(|config| config["webhook_secret"] == "pg_platform_secret"),
+        "the platform's config competes, its secret opened"
+    );
+    assert!(
+        competing
+            .iter()
+            .all(|config| config["tenant_id"] != athlete_tenant.to_string()),
+        "a tenant does not compete with itself"
+    );
 }
 
 // ============================================================================

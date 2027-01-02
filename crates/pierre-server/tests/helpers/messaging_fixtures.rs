@@ -117,7 +117,7 @@ pub(crate) async fn backdate_session(db: &Database, session_id: &str, last_messa
 
 /// Seed a channel link binding a channel identity to its owner (bot) tenant.
 ///
-/// This is the row the notifier reverse-looks-up (`get_channel_link_tenant`) to
+/// This is the row the notifier reads among the athlete's own links to
 /// discover which tenant owns the channel config when the DM session itself
 /// lives under a different (user) tenant.
 pub(crate) async fn seed_channel_link(

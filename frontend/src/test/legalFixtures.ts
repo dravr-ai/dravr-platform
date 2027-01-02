@@ -18,6 +18,7 @@ export const LEGAL_REQUIREMENT: LegalRequirement = {
 /** An open sign-up config, no bot check, carrying the legal requirement. */
 export const OPEN_SIGNUP_CONFIG: SignupConfig = {
   open: true,
+  open_with_code: true,
   turnstile_site_key: null,
   legal: LEGAL_REQUIREMENT,
 };

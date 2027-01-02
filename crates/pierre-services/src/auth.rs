@@ -14,12 +14,11 @@ use tracing::{debug, error, info, warn};
 use pierre_auth::admin::jwks::JwksManager;
 use pierre_auth::auth::AuthManager;
 use pierre_auth::dto::auth::{
-    FirebaseLoginRequest, LoginRequest, LoginResponse, RegisterRequest, RegisterResponse,
-    RegistrationActivation, UserInfo,
+    LoginRequest, LoginResponse, RegisterRequest, RegisterResponse, RegistrationActivation,
+    UserInfo,
 };
-use pierre_auth::firebase::FirebaseAuth;
 use pierre_auth::oauth2_server::grant_standing::GrantStandings;
-use pierre_auth::password::verify_password;
+use pierre_auth::password::verify_password_at_constant_cost;
 use pierre_auth::refresh_rotation::{
     consume_or_revoke_family, generate_refresh_token, refresh_token_lifetime,
 };
@@ -29,22 +28,25 @@ use pierre_core::error_helpers::{user_state_error, validation_error};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::agents::first_athlete_facing;
 use pierre_core::models::{
-    normalize_email, LegalAcceptanceSource, LegalAcceptanceSurface, PreApprovedEmail,
-    ProductUpdateConsentSource, ProductUpdateEmailFrequency, ProductUpdateSurface,
-    SessionRefreshToken, Tenant, TenantId, User, UserStatus,
+    normalize_email, LegalAcceptanceSource, LegalAcceptanceSurface, ProductUpdateConsentSource,
+    ProductUpdateEmailFrequency, ProductUpdateSurface, SessionRefreshToken, Tenant, TenantId, User,
+    UserStatus,
 };
 use pierre_runtime_context::DataContext;
 
 use crate::admin_mail::PendingSignupMail;
-use crate::admin_settings::get_auto_approval_settings;
 use crate::analytics::{analytics, cache_user_email, hash_id};
 use crate::import_tombstones::{email_held, pending_email_tombstone};
 use crate::legal_acceptance::{check_legal_acceptance, record_signup_legal_answer};
 use crate::product_update_contacts::{sync_contact, sync_reader_contact};
 use dravr_tronc::dates::Elapsed;
 
+/// Which rule lets an account in without an admin deciding, and whether it asks for a proven address first
+mod approval;
 /// Sign-in through an external identity (Firebase, Google) and the account rules both follow
 mod federated;
+/// A Firebase ID token proven into the identity it signs in
+mod firebase_sign_in;
 
 /// The first-party session a redeemed code opens, and its user.login event
 mod code_sign_in;
@@ -52,9 +54,16 @@ mod code_sign_in;
 mod invitation_signup;
 /// The admin's bounds on a stranger's sign-up, and activation on a proven address
 mod self_signup;
+/// What proving an address does to a password and sessions set before it
+mod unproven_credentials;
+pub use unproven_credentials::AddressProof;
+
 /// Signup codes: register with one, redeem one from the pending page, activate on a proven address
 mod signup_code;
+pub use self_signup::{is_address_taken, SignupSafeguards};
 pub use signup_code::RedeemedSignupCode;
+
+pub use firebase_sign_in::FirebaseSignIn;
 
 pub use federated::{FederatedIdentity, ProviderSubject, SignupSource};
 
@@ -101,6 +110,8 @@ pub struct AuthService {
     pending_signup_mail: Option<PendingSignupMail>,
     /// Where an alpha invitation reads its cohort's default end (carnet#2026).
     admin_config: Option<invitation_signup::AdminConfig>,
+    /// What this server checks a stranger's sign-up with (carnet#2224).
+    safeguards: SignupSafeguards,
 }
 
 impl AuthService {
@@ -129,6 +140,10 @@ impl AuthService {
             data,
             pending_signup_mail: None,
             admin_config: None,
+            safeguards: SignupSafeguards {
+                human_check: None,
+                mail_domains: None,
+            },
         }
     }
 
@@ -197,9 +212,10 @@ impl AuthService {
     /// Normalizes the email ([`normalize_email`]), validates email/password,
     /// checks uniqueness in any casing, hashes credentials, creates the user
     /// with appropriate approval status and provisions a personal tenant.
-    /// The account activates itself by proving its address when sign-up is
-    /// open to verified addresses, so it skips the admins' review and is told
-    /// to confirm its email. `code_vouched` says a signup code will activate
+    /// The account activates itself by proving its address when a rule admits
+    /// it (an allowed address or domain, sign-up open to verified addresses),
+    /// so it skips the admins' review and is told to confirm its email.
+    /// `code_vouched` says a signup code will activate
     /// it once the address is proven (carnet#1128), so it is not announced
     /// for review either.
     ///
@@ -221,41 +237,39 @@ impl AuthService {
         // read it, so `Jane@X.com` and `jane@x.com` are one person to each.
         let email = normalize_email(&request.email);
 
-        // Validate email format
-        if !Self::is_valid_email(&email) {
-            return Err(validation_error(error_messages::INVALID_EMAIL_FORMAT));
-        }
+        self.check_registration(&request, &email).await?;
 
-        // Validate password strength
-        if !Self::is_valid_password(request.password.expose_secret()) {
-            return Err(validation_error(error_messages::PASSWORD_TOO_WEAK));
-        }
-
-        // A stale form or an unconfirmed age refuses before the account exists
-        if let Some(legal) = &request.legal_acceptance {
-            check_legal_acceptance(legal)?;
-        }
-
-        // Check if user already exists, in any casing
-        if let Ok(Some(_)) = self.data.repos().users.get_by_email(&email).await {
+        // Check if user already exists, in any casing. The password is hashed
+        // either way, so the answer takes as long for an address already
+        // taken as for a new one.
+        if self.address_taken(&email).await {
+            Self::hash_password(request.password).await?;
             return Err(user_state_error(error_messages::USER_ALREADY_EXISTS));
         }
 
-        // Check if user should be auto-approved (global setting, domain
-        // allow-list, or a per-email pre-approval carrying its admin)
-        let approval = self.determine_approval_status(&email).await?;
-        let self_activates = (code_vouched && !email_held(self.data.repos(), &email).await)
-            || self.activates_on_verified(&email).await;
-        let (user_id, user, tenant_id) = self
+        // An admitted account is active now, or once its address is proven; a
+        // signup code vouches for one no rule admits, past no tombstone.
+        let admission = self.admission_for(&email).await?;
+        let self_activates = admission.waits_for_proof()
+            || (code_vouched && !email_held(self.data.repos(), &email).await);
+        let created = self
             .create_account(
                 &email,
                 request.password,
                 request.display_name,
-                approval,
+                admission.standing(false),
                 self_activates,
                 request.analytics_consent,
             )
-            .await?;
+            .await;
+        let (user_id, user, tenant_id) = match created {
+            Ok(created) => created,
+            // Taken by a sign-up that landed since the check above.
+            Err(e) if !e.is_server_fault() && self.address_taken(&email).await => {
+                return Err(user_state_error(error_messages::USER_ALREADY_EXISTS));
+            }
+            Err(e) => return Err(e),
+        };
         // The Terms first: the What's New sync holds an account that owes them.
         record_signup_legal_answer(
             self.data.repos(),
@@ -274,15 +288,11 @@ impl AuthService {
         )
         .await;
 
+        self.mark_password_unbound(user_id).await;
+
         info!(user_id = %user_id, "User registered successfully");
 
-        let activation = if user.user_status == UserStatus::Active {
-            RegistrationActivation::Active
-        } else if self_activates {
-            RegistrationActivation::ConfirmEmail
-        } else {
-            RegistrationActivation::Review
-        };
+        let activation = Self::activation_at_sign_up(user.user_status, self_activates);
 
         Ok(RegisterResponse {
             user_id: user_id.to_string(),
@@ -293,6 +303,47 @@ impl AuthService {
             message: activation.message().to_owned(),
             tenant_id,
         })
+    }
+
+    /// Refuse a registration whose fields open no account, before anything
+    /// is read or written about it. `email` is the address in its stored
+    /// form.
+    async fn check_registration(&self, request: &RegisterRequest, email: &str) -> AppResult<()> {
+        if !Self::is_valid_email(email) {
+            return Err(validation_error(error_messages::INVALID_EMAIL_FORMAT));
+        }
+        if !Self::is_valid_password(request.password.expose_secret()) {
+            return Err(validation_error(error_messages::PASSWORD_TOO_WEAK));
+        }
+        // A stale form or an unconfirmed age refuses before the account exists
+        if let Some(legal) = &request.legal_acceptance {
+            check_legal_acceptance(legal)?;
+        }
+        // An address the confirmation link cannot reach opens no account
+        match &self.safeguards.mail_domains {
+            Some(domains) => domains.admit(self.data.cache(), email).await,
+            None => Ok(()),
+        }
+    }
+
+    /// What a new account of `status` waits on, `self_activates` being whether
+    /// proving its address activates it.
+    fn activation_at_sign_up(status: UserStatus, self_activates: bool) -> RegistrationActivation {
+        if status == UserStatus::Active {
+            RegistrationActivation::Active
+        } else if self_activates {
+            RegistrationActivation::ConfirmEmail
+        } else {
+            RegistrationActivation::Review
+        }
+    }
+
+    /// Whether an account holds `email`, in any casing.
+    async fn address_taken(&self, email: &str) -> bool {
+        matches!(
+            self.data.repos().users.get_by_email(email).await,
+            Ok(Some(_))
+        )
     }
 
     /// Create a password account in the given approval state, with its
@@ -431,25 +482,23 @@ impl AuthService {
         debug!("User login attempt");
 
         // Get user from database
-        let user = self
+        let found = self
             .data
             .repos()
             .users
-            .get_by_email_required(&request.email)
+            .get_by_email(&request.email)
             .await
-            .map_err(|e| {
-                // An unknown email is the caller's; anything else is the lookup
-                // failing, which is an outage and not a wrong password.
-                if e.is_server_fault() {
-                    error!(error = %e, "Login could not complete: user lookup failed");
-                    return e;
-                }
-                debug!(email = %request.email, error = %e, "Login refused: user lookup");
-                AppError::auth_invalid("Invalid email or password")
-            })?;
+            // The lookup failing is an outage, not a wrong password.
+            .inspect_err(|e| error!(error = %e, "Login could not complete: user lookup failed"))?;
 
-        let is_valid =
-            verify_password(request.password.clone(), user.password_hash.clone()).await?;
+        // An unknown email is checked too, at the cost of a wrong password:
+        // how long a refusal takes does not say whether the account exists.
+        let stored = found.as_ref().map(|user| user.password_hash.clone());
+        let is_valid = verify_password_at_constant_cost(request.password.clone(), stored).await?;
+        let Some(user) = found else {
+            debug!(email = %request.email, "Login refused: no such account");
+            return Err(AppError::auth_invalid("Invalid email or password"));
+        };
 
         if !is_valid {
             warn!(user_id = %user.id, "Failed login: invalid password");
@@ -517,50 +566,6 @@ impl AuthService {
             expires_at: expires_at.to_rfc3339(),
             user: user_info,
         })
-    }
-
-    /// Handle Firebase login - authenticate with Firebase ID token
-    ///
-    /// Validates the Firebase ID token, then signs the person it names in
-    /// through [`Self::login_with_federated_identity`]: the account its
-    /// Firebase UID or Google account id is linked to, else the account its
-    /// proven email names, else a new account.
-    ///
-    /// # Errors
-    /// Returns error if Firebase validation fails, or user creation fails
-    pub async fn login_with_firebase(
-        &self,
-        request: FirebaseLoginRequest,
-        firebase_auth: &FirebaseAuth,
-    ) -> AppResult<LoginResponse> {
-        tracing::info!("Firebase login attempt");
-
-        // Validate the Firebase ID token
-        let claims = firebase_auth
-            .validate_token(request.id_token.expose_secret())
-            .await?;
-
-        // Get the email from the claims (required), in its stored form: the
-        // account it names is found, or created, whatever casing the provider
-        // reports it in.
-        let email = claims
-            .email
-            .as_deref()
-            .map(normalize_email)
-            .ok_or_else(|| AppError::auth_invalid("Firebase token missing email claim"))?;
-
-        self.login_with_federated_identity(FederatedIdentity {
-            firebase_uid: Some(&claims.sub),
-            subject: claims.provider_subject(),
-            revocable_token: None,
-            email,
-            email_verified: claims.email_verified == Some(true),
-            display_name: claims.name.as_deref(),
-            provider: &claims.provider,
-            signup_source: SignupSource::Firebase,
-            locale: None,
-        })
-        .await
     }
 
     /// Create a personal tenant for a user (required for MCP operations)
@@ -715,121 +720,6 @@ impl AuthService {
         info!(user_id = %user.id, tenant_id = %tenant_id, "Auto-created personal tenant on login");
 
         Ok(Some(tenant_id.to_string()))
-    }
-
-    /// Whether global auto-approval is on (ignores the domain allow-list).
-    ///
-    /// [`get_auto_approval_settings`] owns the env > database > default
-    /// precedence; a failed read of the stored row is the caller's error, so
-    /// no account is created under a posture nobody chose.
-    async fn is_auto_approval_enabled(&self) -> AppResult<bool> {
-        let settings =
-            get_auto_approval_settings(self.data.database(), &self.config.app_behavior).await?;
-        Ok(settings.enabled)
-    }
-
-    /// Fetch the standing per-email pre-approval for `email`, if any.
-    ///
-    /// Lookup failures degrade to `None` with a warning: a broken allow-list
-    /// read must leave registration in the safe posture (pending queue),
-    /// never fail it.
-    async fn pre_approval_for(&self, email: &str) -> Option<PreApprovedEmail> {
-        match self.data.repos().pre_approved_emails.get(email).await {
-            Ok(entry) => entry,
-            Err(e) => {
-                warn!("Pre-approved email lookup failed, treating as not allowed: {e}");
-                None
-            }
-        }
-    }
-
-    /// `admin`, while that admin's account still exists.
-    ///
-    /// An allow and an invitation both outlive the account of the admin
-    /// who recorded them (neither carries a foreign key onto `users`), but
-    /// `users.approved_by` references `users(id)` on Postgres: attributing a
-    /// new or promoted account to a deleted admin would fail the very
-    /// approval the allow or invitation grants. A lookup failure degrades the
-    /// same way, to an unattributed approval, never to a refused account.
-    async fn existing_admin(&self, admin: Option<uuid::Uuid>) -> Option<uuid::Uuid> {
-        let id = admin?;
-        match self.data.repos().users.get_global(id).await {
-            Ok(user) => user.map(|_| id),
-            Err(e) => {
-                warn!(admin = %id, "Approving admin lookup failed, approval left unattributed: {e}");
-                None
-            }
-        }
-    }
-
-    /// Check if a specific email should be auto-approved.
-    ///
-    /// Returns true when:
-    /// - Global auto-approval is enabled (`AUTO_APPROVE_USERS=true`), OR
-    /// - The address is on the per-email pre-approval list (`pierre-cli user
-    ///   allow --email X`), OR
-    /// - The email domain is in the `AUTO_APPROVE_DOMAINS` allow-list
-    ///
-    /// # Errors
-    /// Returns an error if the stored auto-approval setting cannot be read.
-    async fn should_auto_approve_email(&self, email: &str) -> AppResult<bool> {
-        if self.is_auto_approval_enabled().await? {
-            return Ok(true);
-        }
-
-        if self.pre_approval_for(email).await.is_some() {
-            tracing::debug!("Auto-approving pre-approved email");
-            return Ok(true);
-        }
-
-        let domains = &self.config.app_behavior.auto_approve_domains;
-        if domains.is_empty() {
-            return Ok(false);
-        }
-
-        // Extract domain from email (lowercase for case-insensitive comparison)
-        let email_domain = match email.rsplit_once('@') {
-            Some((_, domain)) => domain.to_lowercase(),
-            None => return Ok(false),
-        };
-
-        let approved = domains.iter().any(|d| d == &email_domain);
-        if approved {
-            tracing::debug!(email_domain = %email_domain, "Auto-approving user from allowed domain");
-        }
-        Ok(approved)
-    }
-
-    /// Determine user approval status from the per-email pre-approval list,
-    /// the global auto-approval setting, and the email-domain allow-list.
-    ///
-    /// A per-email pre-approval also carries the admin who recorded it, so
-    /// the new account's `approved_by` attributes the decision to a person;
-    /// the global switch and domain list are policy, not a person, and leave
-    /// it `None`. An email a deleted account's tombstone holds is admitted by
-    /// no rule: it waits Pending for an admin or an explicit clear.
-    ///
-    /// # Errors
-    /// Returns an error if the stored auto-approval setting cannot be read.
-    async fn determine_approval_status(
-        &self,
-        email: &str,
-    ) -> AppResult<(UserStatus, Option<Timestamp>, Option<uuid::Uuid>)> {
-        let now = Timestamp::now();
-        if email_held(self.data.repos(), email).await {
-            return Ok((UserStatus::Pending, None, None));
-        }
-        if let Some(entry) = self.pre_approval_for(email).await {
-            tracing::debug!("Auto-approval granted via pre-approved email");
-            let approved_by = self.existing_admin(entry.allowed_by).await;
-            return Ok((UserStatus::Active, Some(now), approved_by));
-        }
-        if self.should_auto_approve_email(email).await? {
-            tracing::debug!("Auto-approval granted for new user");
-            Ok((UserStatus::Active, Some(now), None))
-        } else {
-            Ok((UserStatus::Pending, None, None))
-        }
     }
 
     /// Reject login for suspended users.
@@ -1147,27 +1037,34 @@ impl AuthService {
 
     /// Validate email format
     ///
-    /// Whitespace and `<` `>` are refused outright: no deliverable unquoted
-    /// address carries them, and Slack renders `<!channel>` or `<url|text>`
-    /// in an admin ping as a room-wide mention or a disguised link, so an
-    /// address an applicant typed must never hold them (carnet#1056).
+    /// One unquoted mailbox at one host name. Whitespace, control characters
+    /// and the characters RFC 5322 §3.2.3 keeps out of an unquoted address
+    /// (a second `@`, a comma, a bracket) are refused outright: every reader
+    /// of the address, the domain allow-list and the mail provider alike, must
+    /// find the same one mailbox in it. Slack also renders `<!channel>` or
+    /// `<url|text>` in an admin ping as a room-wide mention or a disguised
+    /// link (carnet#1056).
     #[must_use]
     pub fn is_valid_email(email: &str) -> bool {
         // Simple email validation
         if email.len() <= 5 {
             return false;
         }
-        if email.contains(|c: char| c.is_whitespace() || c == '<' || c == '>') {
+        if email
+            .contains(|c: char| c.is_whitespace() || c.is_control() || r#"<>()[]\,;:""#.contains(c))
+        {
             return false;
         }
-        let Some(at_pos) = email.find('@') else {
+        let Some((mailbox, domain)) = email.split_once('@') else {
             return false;
         };
-        if at_pos == 0 || at_pos == email.len() - 1 {
-            return false; // @ at start or end
-        }
-        let domain_part = &email[at_pos + 1..];
-        domain_part.contains('.')
+        // A host name holds no other ASCII punctuation; a letter outside
+        // ASCII is an internationalized name's.
+        !mailbox.is_empty()
+            && domain.contains('.')
+            && domain
+                .chars()
+                .all(|c| !c.is_ascii() || c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
     }
 
     /// Validate password strength
@@ -1206,5 +1103,35 @@ mod tests {
             assert!(!AuthService::is_valid_email(address), "{address:?}");
         }
         assert!(AuthService::is_valid_email("user.name+tag@domain.co.uk"));
+    }
+
+    #[test]
+    fn an_address_is_one_mailbox_at_one_host_name() {
+        for address in [
+            "a@one.org@two.org",
+            "a@one.org,b@two.org",
+            "a@one.org;b@two.org",
+            "\"a@one.org\"@two.org",
+            "a@two.org(one.org)",
+            "a@one.org/two.org",
+            "a@one.org?two.org",
+            "a@one.org#two.org",
+            "a@one.org:443",
+            "a@one%2eorg",
+            "a@[192.0.2.1]",
+            "nul\0@one.org",
+            "@one.org",
+            "someone@one",
+            "someone.one.org",
+        ] {
+            assert!(!AuthService::is_valid_email(address), "{address:?}");
+        }
+        for address in [
+            "o'brien@one.org",
+            "zoé@québec.example",
+            "a_b@my-host.one.org",
+        ] {
+            assert!(AuthService::is_valid_email(address), "{address:?}");
+        }
     }
 }

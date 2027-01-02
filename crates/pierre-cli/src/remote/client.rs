@@ -12,6 +12,7 @@
 //! [`RemoteClient::post_raw`] is exposed alongside the 2xx-or-error helpers.
 
 use secrecy::{ExposeSecret, SecretString};
+use std::env::consts::OS;
 use std::time::Duration;
 
 use pierre_core::errors::{AppError, AppResult};
@@ -39,7 +40,7 @@ impl RemoteClient {
     pub fn new(base: &str, token: Option<SecretString>) -> AppResult<Self> {
         let http = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
-            .user_agent(concat!("pierre-cli/", env!("CARGO_PKG_VERSION")))
+            .user_agent(format!("pierre-cli/{} ({OS})", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| AppError::internal(format!("Failed to build HTTP client: {e}")))?;
         Ok(Self {
@@ -230,7 +231,8 @@ impl RemoteClient {
             .to_owned();
         match status.as_u16() {
             401 => Err(AppError::auth_invalid(format!(
-                "Not authorized calling {path}. Run `pierre-cli auth login`. ({message})"
+                "Not authorized calling {path}: {message}. If the login has expired, run \
+                 `pierre-cli auth login` to log in again."
             ))),
             403 => Err(AppError::auth_invalid(format!(
                 "Forbidden calling {path}: {message}"

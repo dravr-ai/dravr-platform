@@ -104,6 +104,7 @@
     "passwordRequired": "Gib dein Passwort ein.",
     "passwordIncorrect": "Dieses Passwort ist falsch.",
     "tooManyAttempts": "Zu viele Passwortversuche. Warte eine Minute und versuch es dann noch einmal.",
+    "tooManyAttemptsToday": "Zu viele Passwortversuche heute. Versuch es später noch einmal oder setze dein Passwort zurück, um dich jetzt anzumelden.",
     "failed": "Dein Konto konnte nicht gelöscht werden. Versuch es gleich noch einmal.",
     "blocker": {
       "owns_coaching_group": "Dir gehört die Gruppe „{{detail}}“",
@@ -802,10 +803,7 @@
     "signInExtensionStepBody": "Das hat nicht geklappt. Die Dravr-Erweiterung meldet dich auf der Seite von {{provider}} in diesem Browser an und übergibt die Sitzung an Dravr.",
     "installSigninExtensionFor": "Dravr-Erweiterung für {{browser}} installieren",
     "signInOnComputerBody": "Dieser Browser kann die Dravr-Erweiterung nicht nutzen. Öffne app.dravr.ai auf einem Computer in Chrome, Edge oder Firefox, melde dich dort bei {{provider}} an und installiere die Dravr-Erweiterung, wenn Dravr sie dir anbietet.",
-    "signInAppStepBody": "Wenn die Dravr-App auf diesem iPhone oder iPad ist, meldet sie dich auf der Seite von {{provider}} an und übergibt die Sitzung an Dravr.",
-    "openInDravrApp": "In der Dravr-App öffnen",
-    "signinExtensionInstalled": "Ich habe sie hinzugefügt",
-    "signInProviderPageStepBody": "Das hat nicht geklappt. Melde dich stattdessen direkt hier in der App auf der Seite von {{provider}} an."
+    "signinExtensionInstalled": "Ich habe sie hinzugefügt"
   },
   "auth": {
     "activatesOnConfirm": "Dein Konto wird aktiv, sobald die Adresse bestätigt ist",
@@ -857,6 +855,7 @@
     "confirmEmailButton": "Meine Adresse bestätigen",
     "confirmingEmail": "Wird bestätigt…",
     "emailConfirmedPendingBody": "Danke — dein Teil ist erledigt. Ein Administrator muss das Konto noch freigeben, und du bekommst eine E-Mail, sobald das passiert ist.",
+    "emailConfirmedNewPasswordBody": "Diese Adresse wurde in einem anderen Browser bestätigt als bei der Registrierung. Das erste Passwort funktioniert deshalb nicht mehr. Wähle ein neues, um dich anzumelden.",
     "loginFailed": "Anmeldung fehlgeschlagen",
     "logoutSuccess": "Du bist von Dravr abgemeldet.",
     "nameFieldLabel": "Name",
@@ -3036,7 +3035,7 @@
       "loginFailed": "Anmeldung fehlgeschlagen",
       "signInRejected": "{0} hat diese Anmeldung abgelehnt. Prüfe deine Angaben und versuche es erneut.",
       "signInUnavailable": "Die Anmeldung bei {0} ist gerade nicht möglich. Das ist meist vorübergehend – versuche es in ein paar Minuten erneut.",
-      "signInChallenged": "{0} hat eine zusätzliche Sicherheitsprüfung verlangt, die unsere Server gerade nicht bestehen können. Um dich sofort zu verbinden, melde dich mit einer der anderen Optionen auf deinem eigenen Gerät an. Ansonsten versuche es bitte etwas später erneut.",
+      "signInChallenged": "{0} hat eine zusätzliche Sicherheitsprüfung verlangt, die unsere Server gerade nicht bestehen können. Um dich sofort zu verbinden, nutze eine andere Anmeldemöglichkeit, falls hier eine angezeigt wird. Ansonsten versuche es bitte etwas später erneut.",
       "signInPaused": "Die Anmeldung bei {0} ist pausiert, während wir auf die offizielle {0}-Verbindung umstellen.",
       "signInExpired": "Diese Anmeldung ist nicht mehr aktiv. Starte die Anmeldung bitte erneut.",
       "signInNotRemembered": "Diese Anmeldung bei {0} hätte nach wenigen Stunden nicht mehr funktioniert, deshalb hat Dravr sie nicht behalten. Melde dich in diesem Browser bei {0} ab und dann mit angekreuztem „Remember Me“ wieder an. Fragt {0} nach einem Sicherheitscode, kreuze auch „Remember this browser“ an.",
@@ -3044,8 +3043,6 @@
       "extensionStepBody": "Das hat nicht geklappt. Die Dravr-Erweiterung meldet dich auf der Seite von {0} in diesem Browser an und übergibt die Sitzung an Dravr.",
       "rememberSignInHint": "Kreuze auf der Seite von {0} „Remember Me“ an. Fragt {0} nach einem Sicherheitscode, kreuze auch „Remember this browser“ an. Schon in diesem Browser bei {0} angemeldet? Melde dich zuerst ab.",
       "computerStepBody": "Dieser Browser kann die Dravr-Erweiterung nicht nutzen. Öffne app.dravr.ai auf einem Computer in Chrome, Edge oder Firefox, melde dich dort bei {0} an und installiere die Dravr-Erweiterung, wenn Dravr sie dir anbietet.",
-      "appStepBody": "Wenn die Dravr-App auf diesem iPhone oder iPad ist, meldet sie dich auf der Seite von {0} an und übergibt die Sitzung an Dravr.",
-      "openInApp": "In der Dravr-App öffnen",
       "signInOnProviderPage": "Auf der Seite von {0} anmelden",
       "installExtensionFor": "Dravr-Erweiterung für {0} installieren",
       "extensionInstalled": "Ich habe sie hinzugefügt",
@@ -3113,13 +3110,6 @@
       "generic": "Beim Verbinden deines Kontos ist etwas schiefgelaufen. Fordere in deinem Chat einen neuen Link an.",
       "importTombstoned": "Dieses Konto gehörte zu einem gelöschten Dravr-Konto. Fang in der Dravr-App damit neu an, bevor du es hier verbindest.",
       "legalRequired": "Bevor du fortfährst, lies die Nutzungsbedingungen und die Datenschutzerklärung von Dravr und stimme ihnen zu. Schick Dravr eine Direktnachricht, dann bekommst du den Link."
-    },
-    "connectConfirm": {
-      "title": "Dieses {0}-Konto verbinden?",
-      "body": "Das {0}-Konto, bei dem du dich gerade angemeldet hast, wird mit dem Dravr-Konto {1} verbunden. Wer dieses Dravr-Konto nutzt, sieht deine {0}-Daten. Fahre nur fort, wenn dieses Dravr-Konto dir gehört.",
-      "connect": "Ja, verbinden",
-      "cancel": "Abbrechen",
-      "otherAccount": "Dieser Browser ist bei Dravr als {0} angemeldet, die Verbindung wurde aber von einem anderen Dravr-Konto gestartet: {1}. Es wurde nichts verbunden. Wenn beide Konten dir gehören, melde dich in diesem Browser bei Dravr ab und lade diese Seite neu."
     },
     "import": {
       "detailsInApp": "Öffne Dravr, um zu sehen, welche Aktivitäten nicht importiert wurden und warum.",
@@ -3920,6 +3910,7 @@
       "signup_failed": "Ich konnte das Konto nicht anlegen. Versuch es gleich noch einmal oder tippe „cancel\", um abzubrechen.",
       "signup_offer": "Kein Dravr-Konto fuer {0}. Ich kann sofort eins anlegen - antworte mit „ja\", um fortzufahren, oder „cancel\", um abzubrechen.",
       "success": "Dein Konto ist jetzt verknüpft! Du kannst über diesen Kanal mit Dravr chatten.\n\nTippe jederzeit „logout\", um dich abzumelden.",
+      "success_new_password": "Dieser Kanal ist jetzt mit deinem Konto verknüpft. Deine Adresse war noch nicht bestätigt, deshalb funktioniert das bei der Registrierung gewählte Passwort nicht mehr: Lege über „Passwort vergessen?“ auf der Anmeldeseite ein neues fest.\n\nTippe jederzeit „logout“, um dich abzumelden.",
       "too_many_attempts": "Zu viele falsche Versuche. Die Verknüpfungssitzung wurde abgebrochen. Schreib eine Nachricht, um neu zu beginnen.",
       "verification_error": "Beim Überprüfen deines Kontos ist etwas schiefgelaufen. Bitte versuch es erneut."
     },

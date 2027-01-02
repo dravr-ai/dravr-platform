@@ -30,6 +30,7 @@ use crate::helpers::hosted_signin::{connect_session, embedded_page_token};
 
 use std::sync::Arc;
 
+use crate::helpers::starter_browser::owners_routes;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::constants::oauth::providers as oauth_providers;
 use pierre_core::models::TenantId;
@@ -37,7 +38,6 @@ use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::provider_link_token::{
     mint_connect_link_token, mint_link_token, MintProviderLinkTokenArgs, HOSTED_SIGNIN_PATH,
 };
-use pierre_routes_auth::AuthRoutes;
 use uuid::Uuid;
 
 /// The Chrome Web Store listing every hosted page links the extension to.
@@ -88,7 +88,7 @@ async fn sign_in_page(resources: &Arc<ServerContext>, link: &str) -> String {
         "{HOSTED_SIGNIN_PATH}?token={}",
         urlencoding::encode(link)
     ))
-    .send(AuthRoutes::routes(resources.auth_routes_context()))
+    .send(owners_routes(resources.auth_routes_context()))
     .await;
     assert_eq!(resp.status(), 200, "the hosted sign-in renders");
     resp.text()
@@ -102,7 +102,7 @@ async fn sign_in_oauth_start(
     let form = vec![("token", token.to_owned()), ("locale", "en".to_owned())];
     let resp = AxumTestRequest::post("/api/providers/signin/oauth-init")
         .form(&form)
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     (
         resp.status(),
@@ -136,7 +136,7 @@ async fn both_hosted_pages_carry_the_extension_script_and_its_store_listings() {
         "/providers/connect?token={}",
         urlencoding::encode(&link)
     ))
-    .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+    .send_opening_link(owners_routes(resources.auth_routes_context()))
     .await
     .text();
 
@@ -259,7 +259,7 @@ async fn an_oauth_that_did_not_connect_comes_back_to_the_error_page() {
     let resources = server_with_garmin_oauth(&reader).await;
     let success = |query: &'static str| {
         AxumTestRequest::get(&format!("/providers/signin/success?{query}"))
-            .send(AuthRoutes::routes(resources.auth_routes_context()))
+            .send(owners_routes(resources.auth_routes_context()))
     };
 
     let refused = success("channel=telegram&target=garmin&locale=en&provider=garmin&success=false")
@@ -304,7 +304,7 @@ async fn the_pickers_fallback_start_authorizes_a_dead_grant() {
         }
         AxumTestRequest::post("/api/providers/connect/oauth-init")
             .form(&form)
-            .send(AuthRoutes::routes(resources.auth_routes_context()))
+            .send(owners_routes(resources.auth_routes_context()))
     };
 
     let resp = start(false).await;

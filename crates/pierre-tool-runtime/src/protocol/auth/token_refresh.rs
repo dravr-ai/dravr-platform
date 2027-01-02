@@ -36,6 +36,7 @@ use super::single_flight::{Lost, SingleFlight};
 use super::{AuthService, OAuthError, SigningClient, TokenData};
 use crate::protocol::reauth_notice::notify_needs_reauth;
 use crate::protocol::refresh_failure::classify_refresh_failure;
+use dravr_tronc::dates::Timestamp;
 use pierre_core::http_client::api_client;
 use pierre_core::models::{
     connection_needs_reauth, TenantId, UserOAuthToken, PERMISSION_WITHDRAWN,
@@ -44,7 +45,7 @@ use pierre_providers::owner_id::owner_id_for_access_token;
 use pierre_providers::spi::{OAuthRefresh, ProviderDescriptor};
 use pierre_providers::utils::{refresh_oauth_token, RefreshRequest};
 use pierre_providers::CredentialKind;
-use pierre_services::oauth_flow::OAuthService;
+use pierre_services::oauth_flow::{OAuthService, WithdrawnGrant};
 use pierre_services::provider_revocation::DisconnectReason;
 use secrecy::{ExposeSecret, SecretString};
 use std::sync::{Arc, LazyLock};
@@ -57,7 +58,64 @@ use uuid::Uuid;
 type Connection = (TenantId, Uuid, String);
 
 /// What a refresh leaves its caller, and every caller that shared its flight.
-type RefreshOutcome = Result<Option<TokenData>, OAuthError>;
+type RefreshOutcome = Result<Refreshed, OAuthError>;
+
+/// What a refresh that ended with a verdict left.
+#[derive(Debug, Clone)]
+enum Refreshed {
+    /// A usable token: the refreshed pair, or the one that replaced it.
+    Token(Box<TokenData>),
+    /// The provider refused the refresh token of the row it was read from,
+    /// and that row still stands.
+    Refused(RefusedGrant),
+    /// No refresh here can renew the token: nothing to refresh with, or a
+    /// connection an earlier refusal flagged that did not answer this time.
+    Unrenewable,
+}
+
+impl Refreshed {
+    /// `token` as a usable one, or `none` when there is none.
+    fn token_or(token: Option<TokenData>, none: Self) -> Self {
+        token.map_or(none, |token| Self::Token(Box::new(token)))
+    }
+
+    /// The usable token, when the refresh left one.
+    fn into_token(self) -> Option<TokenData> {
+        match self {
+            Self::Token(token) => Some(*token),
+            Self::Refused(_) | Self::Unrenewable => None,
+        }
+    }
+}
+
+/// A refusal of the refresh token stored in one token row.
+#[derive(Debug, Clone)]
+struct RefusedGrant {
+    /// What the provider's answer was classified as.
+    refusal: &'static str,
+    /// The refused row's id.
+    row_id: String,
+    /// When the refused row was last written.
+    updated_at: Timestamp,
+}
+
+/// The classification of a refused refresh token, as opposed to a refused
+/// client: the grant itself is dead.
+const DEAD_GRANT: &str = "invalid_grant";
+
+/// What asking the provider about a stored grant established.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GrantStanding {
+    /// The provider renewed it, or a newer token replaced it meanwhile.
+    Live,
+    /// The provider refused the stored refresh token itself: this row's.
+    Dead(WithdrawnGrant),
+    /// No token is stored.
+    NoToken,
+    /// Nothing was established: a rate limit, a failure on either side, a
+    /// refusal of the client rather than of the grant.
+    Unknown,
+}
 
 /// The refreshes in flight in this process. It is process-wide because
 /// [`AuthService`] is built per call: a map on the service would be a map per
@@ -122,6 +180,16 @@ struct RefreshPlan<'a> {
     refresh_token: &'a str,
 }
 
+/// Who tells the athlete when the provider refuses the refresh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RefusalNotice {
+    /// This refresh does, once the connection is flagged.
+    Send,
+    /// The caller does. A caller that joins a refresh already in flight gets
+    /// that one's choice.
+    LeaveToCaller,
+}
+
 impl AuthService {
     /// Refresh the token row `read` of `provider`, or return the token that
     /// replaced it since it was read.
@@ -148,9 +216,80 @@ impl AuthService {
         provider: &str,
         read: &UserOAuthToken,
     ) -> Result<Option<TokenData>, OAuthError> {
+        self.refresh_shared(user_id, tenant_id, provider, read, RefusalNotice::Send)
+            .await
+            .map(Refreshed::into_token)
+    }
+
+    /// Ask the provider whether the grant stored for the connection still
+    /// stands, by refreshing it whatever its expiry.
+    ///
+    /// The refresh is the one every caller shares, with its reactions: a
+    /// refused grant is flagged, a renewed one is stored. Only the provider's
+    /// refusal of the stored refresh token itself answers
+    /// [`GrantStanding::Dead`], naming the row that was refused; every other
+    /// failure is [`GrantStanding::Unknown`].
+    ///
+    /// The athlete is not told of a dead grant here: the withdrawal that
+    /// follows tells them, with a notice that outlives the connection it
+    /// deletes. A connection flagged for any other refusal is followed by
+    /// none, so its notice is sent here.
+    pub async fn grant_standing(
+        &self,
+        user_id: Uuid,
+        tenant: TenantId,
+        provider: &str,
+    ) -> GrantStanding {
+        let read = match self.stored_token(user_id, tenant, provider).await {
+            Ok(Some(read)) => read,
+            Ok(None) => return GrantStanding::NoToken,
+            Err(e) => {
+                warn!(user_id = %user_id, provider = %provider, error = %e, "The stored grant could not be read; its standing is unknown");
+                return GrantStanding::Unknown;
+            }
+        };
+        match self
+            .refresh_shared(
+                user_id,
+                &tenant.to_string(),
+                provider,
+                &read,
+                RefusalNotice::LeaveToCaller,
+            )
+            .await
+        {
+            Ok(Refreshed::Token(_)) => GrantStanding::Live,
+            Ok(Refreshed::Refused(refused)) if refused.refusal == DEAD_GRANT => {
+                GrantStanding::Dead(WithdrawnGrant::Token {
+                    id: refused.row_id,
+                    updated_at: refused.updated_at,
+                })
+            }
+            Ok(Refreshed::Refused(_)) => {
+                self.notify_if_flagged(user_id, tenant, provider).await;
+                GrantStanding::Unknown
+            }
+            Ok(Refreshed::Unrenewable) => GrantStanding::Unknown,
+            Err(e) => {
+                warn!(user_id = %user_id, provider = %provider, error = %e, "The provider did not say whether the grant stands");
+                GrantStanding::Unknown
+            }
+        }
+    }
+
+    /// The refresh of the token row `read`, shared by the callers that ask
+    /// for it at once ([`Self::refresh_stored_token`]).
+    async fn refresh_shared(
+        &self,
+        user_id: Uuid,
+        tenant_id: &str,
+        provider: &str,
+        read: &UserOAuthToken,
+        notice: RefusalNotice,
+    ) -> RefreshOutcome {
         let slug = provider.to_ascii_lowercase();
         if self.declared_refresh(&slug).is_none() {
-            return Ok(None);
+            return Ok(Refreshed::Unrenewable);
         }
         let tenant = TenantId::parse_str(tenant_id).map_err(|_| {
             OAuthError::DatabaseError(format!("Invalid tenant_id format: {tenant_id}"))
@@ -162,7 +301,7 @@ impl AuthService {
                 let (provider, read) = (provider.to_owned(), read.clone());
                 async move {
                     service
-                        .refresh_in_flight(user_id, tenant, &provider, &slug, &read)
+                        .refresh_in_flight(user_id, tenant, (&provider, &slug), &read, notice)
                         .await
                 }
             })
@@ -211,12 +350,12 @@ impl AuthService {
         &self,
         user_id: Uuid,
         tenant: TenantId,
-        provider: &str,
-        slug: &str,
+        (provider, slug): (&str, &str),
         read: &UserOAuthToken,
-    ) -> Result<Option<TokenData>, OAuthError> {
+        notice: RefusalNotice,
+    ) -> RefreshOutcome {
         let Some(current) = self.stored_token(user_id, tenant, provider).await? else {
-            return Ok(None);
+            return Ok(Refreshed::Unrenewable);
         };
         if Self::supersedes(&current, read) {
             info!(
@@ -224,26 +363,27 @@ impl AuthService {
                 provider = %provider,
                 "The token was refreshed or replaced since it was read; the stored one stands"
             );
-            return Ok(Some(Self::token_data(provider, current)));
+            return Ok(Refreshed::Token(Box::new(Self::token_data(
+                provider, current,
+            ))));
         }
-        self.refresh_row(user_id, tenant, provider, slug, &current)
+        self.refresh_row(user_id, tenant, (provider, slug), &current, notice)
             .await
     }
 
     /// Refresh the stored row `current` and settle what its outcome leaves:
     /// the refreshed token, the token of whoever won the swap, or what a
-    /// failure leaves ([`Self::refresh_failed`]). `None` when nothing here can
-    /// renew it.
+    /// failure leaves ([`Self::refresh_failed`]).
     async fn refresh_row(
         &self,
         user_id: Uuid,
         tenant: TenantId,
-        provider: &str,
-        slug: &str,
+        (provider, slug): (&str, &str),
         current: &UserOAuthToken,
-    ) -> Result<Option<TokenData>, OAuthError> {
+        notice: RefusalNotice,
+    ) -> RefreshOutcome {
         let Some((grant, token_url)) = self.declared_refresh(slug) else {
-            return Ok(None);
+            return Ok(Refreshed::Unrenewable);
         };
         let Some(refresh_token) = current
             .refresh_token
@@ -251,7 +391,7 @@ impl AuthService {
             .map(ExposeSecret::expose_secret)
             .filter(|t| !t.is_empty())
         else {
-            return Ok(None);
+            return Ok(Refreshed::Unrenewable);
         };
         let plan = RefreshPlan {
             provider: slug,
@@ -271,10 +411,10 @@ impl AuthService {
             .await
         {
             // The swap was lost: the winner's token is the one to use.
-            Ok(None) => {
-                self.superseding_token(user_id, tenant, provider, current)
-                    .await
-            }
+            Ok(None) => self
+                .superseding_token(user_id, tenant, provider, current)
+                .await
+                .map(|token| Refreshed::token_or(token, Refreshed::Unrenewable)),
             Ok(Some(mut refreshed_token)) => {
                 info!(
                     "Token refreshed successfully for user {} provider {}",
@@ -288,10 +428,10 @@ impl AuthService {
                 self.mark_connection_active(user_id, tenant, provider).await;
                 refreshed_token.provider_user_id =
                     self.owner_id_after_refresh(current, &refreshed_token).await;
-                Ok(Some(refreshed_token))
+                Ok(Refreshed::Token(Box::new(refreshed_token)))
             }
             Err(e) => {
-                self.refresh_failed(user_id, tenant, provider, current, e)
+                self.refresh_failed(user_id, tenant, provider, current, (e, notice))
                     .await
             }
         }
@@ -465,8 +605,8 @@ impl AuthService {
         tenant: TenantId,
         provider: &str,
         stored: &UserOAuthToken,
-        error: OAuthError,
-    ) -> Result<Option<TokenData>, OAuthError> {
+        (error, notice): (OAuthError, RefusalNotice),
+    ) -> RefreshOutcome {
         warn!(
             "Token refresh failed for user {} provider {}: {}",
             user_id, provider, error
@@ -479,31 +619,47 @@ impl AuthService {
                 .unrefused_refresh_failed(user_id, tenant, provider)
                 .await;
         };
+        let refused = Refreshed::Refused(RefusedGrant {
+            refusal: error_code,
+            row_id: stored.id.clone(),
+            updated_at: stored.updated_at,
+        });
         if let Some(winner) = self
             .winner_of_the_race(user_id, tenant, provider, stored)
             .await?
         {
-            return Ok(Some(winner));
+            return Ok(Refreshed::Token(Box::new(winner)));
         }
         if self.flip_to_needs_reauth(stored, error_code).await {
-            notify_needs_reauth(&self.resources, user_id, tenant, provider).await;
+            if notice == RefusalNotice::Send {
+                notify_needs_reauth(&self.resources, user_id, tenant, provider).await;
+            }
         } else {
             self.disconnect_if_refusal_revokes(user_id, tenant, provider, stored)
                 .await;
             // Still flagged: a reminder of it, or a notice nobody received,
             // may be due. The claim holds it to those.
-            if self
-                .connection_flagged(user_id, tenant, provider)
-                .await
-                .unwrap_or(false)
-            {
-                notify_needs_reauth(&self.resources, user_id, tenant, provider).await;
+            if notice == RefusalNotice::Send {
+                self.notify_if_flagged(user_id, tenant, provider).await;
             }
         }
         // The flip is guarded on the row: one that changed between the last
         // re-read and the flip left the connection alone, and is the answer.
         self.superseding_token(user_id, tenant, provider, stored)
             .await
+            .map(|token| Refreshed::token_or(token, refused))
+    }
+
+    /// Send the reconnect notice of a connection that is flagged, if one is
+    /// due: the notice's own claim decides.
+    async fn notify_if_flagged(&self, user_id: Uuid, tenant: TenantId, provider: &str) {
+        if self
+            .connection_flagged(user_id, tenant, provider)
+            .await
+            .unwrap_or(false)
+        {
+            notify_needs_reauth(&self.resources, user_id, tenant, provider).await;
+        }
     }
 
     /// The token that replaced `stored`, whose refresh the provider refused,
@@ -576,7 +732,7 @@ impl AuthService {
     /// The failure revives nothing: a connection an earlier refusal left
     /// `needs_reauth` (or that was revoked) still holds a grant only a
     /// reconnect restores, and the athlete was already told so, so the caller
-    /// gets `None`, the reconnect every other surface shows. Any other
+    /// gets no token, the reconnect every other surface shows. Any other
     /// connection's grant stands, and the caller gets
     /// [`OAuthError::RefreshUnavailable`]: read as "no token", it would send
     /// every caller that tags a missing token as auth-required (the capture
@@ -588,14 +744,14 @@ impl AuthService {
         user_id: Uuid,
         tenant: TenantId,
         provider: &str,
-    ) -> Result<Option<TokenData>, OAuthError> {
+    ) -> RefreshOutcome {
         if self.connection_flagged(user_id, tenant, provider).await? {
             info!(
                 user_id = %user_id,
                 provider = %provider,
                 "The refresh failed transiently over a connection an earlier refusal flagged; it still needs reconnecting"
             );
-            return Ok(None);
+            return Ok(Refreshed::Unrenewable);
         }
         Err(OAuthError::RefreshUnavailable(provider.to_owned()))
     }

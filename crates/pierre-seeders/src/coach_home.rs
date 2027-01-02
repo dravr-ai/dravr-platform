@@ -333,7 +333,7 @@ pub async fn run(
 
 /// The seeded coach's dev-fixture password, as pinned by the web e2e; never a
 /// real credential.
-const COACH_PASSWORD: &str = "CoachHome1234";
+pub(crate) const COACH_PASSWORD: &str = "CoachHome1234";
 
 /// The coach's account, created when a previous run has not. It is a plain
 /// athlete account with `manages_roster`, never an admin: an admin lands on

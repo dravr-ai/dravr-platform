@@ -28,8 +28,11 @@ vi.mock('../../services/api', () => ({
       Promise.resolve({
         open: true,
         daily_limit: 0,
+        hourly_limit: 0,
         activate_on_verified_email: false,
+        activation_needs_human_check: false,
         counted: 0,
+        counted_last_hour: 0,
         counted_since: '2026-10-22T08:00:00Z',
         turnstile_configured: false,
         description: 'Sign-up guards',

@@ -29,7 +29,12 @@
 //! A document that passes becomes a public client row (no secret, so no secret
 //! can ever authenticate it) whose `client_id` is the URL. The row is what the
 //! authorization codes and refresh tokens point at, and it is rewritten from the
-//! document again once `CACHE_TTL` has passed.
+//! document again once a day.
+//!
+//! A fetch is the last resort. The stored row answers first, then what this
+//! process remembers (a document read minutes ago, or a URL that just failed),
+//! and only then is a fetch counted in its budget and sent (`resolver`,
+//! `memory`, `budget`).
 
 use super::client_registration::{
     ClientRegistrationManager, INACTIVITY_EXPIRY_DAYS, PUBLIC_CLIENT_SECRET_HASH,
@@ -37,21 +42,23 @@ use super::client_registration::{
 use super::models::{OAuth2Client, OAuth2Error};
 use async_trait::async_trait;
 use dravr_tronc::dates::{Elapsed, Timestamp};
-use dravr_tronc::http_client::guard::{
-    url_digest, FetchLimits, FetchPolicy, GuardError, GuardedClient,
-};
-use pierre_core::errors::AppError;
+use dravr_tronc::http_client::guard::{FetchLimits, FetchPolicy, GuardError, GuardedClient};
 use pierre_core::permissions::scopes::OAuthScope;
-use pierre_database::backends::OAuth2ServerRepository;
 use serde::Deserialize;
-use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
-use std::time::{Duration as StdDuration, Instant};
-use tracing::{info, warn};
+use std::sync::Arc;
+use std::time::Duration as StdDuration;
 use url::Url;
 use uuid::Uuid;
+
+/// How many documents are fetched: per caller, per host, and in all
+mod budget;
+/// What this process remembers of the documents it read
+mod memory;
+/// Resolving a `client_id` from the row, the memory, then a fetch
+mod resolver;
+pub(super) use resolver::{DocumentSource, MetadataResolver, UNKNOWN_ADDRESS};
 
 /// The largest metadata document read. Real ones are a few hundred bytes.
 const MAX_DOCUMENT_BYTES: u64 = 64 * 1024;
@@ -59,14 +66,20 @@ const MAX_DOCUMENT_BYTES: u64 = 64 * 1024;
 /// The longest the whole fetch may take, connect and body included.
 const FETCH_TIMEOUT: StdDuration = StdDuration::from_secs(5);
 
-/// How long a fetched document is used before it is fetched again.
-const CACHE_TTL: StdDuration = StdDuration::from_hours(24);
-
 /// The most redirect URIs a document may list.
 const MAX_REDIRECT_URIS: usize = 20;
 
 /// The longest `client_id` URL accepted.
 const MAX_CLIENT_ID_LEN: usize = 2048;
+
+/// What a new client is told when its document's host failed. An English error
+/// page shows it whole, so it is worded for the person connecting the app.
+pub const HOST_SILENT_DESCRIPTION: &str = "The client's metadata URL did not respond with a document. Go back to the app and try again later.";
+
+/// What a caller is told when too many documents were fetched for it, or for
+/// everyone, in the last minute.
+const OVER_BUDGET_DESCRIPTION: &str =
+    "Too many new apps are connecting right now; wait a minute, then try again";
 
 /// The longest display name kept.
 const MAX_CLIENT_NAME_LEN: usize = 200;
@@ -85,6 +98,8 @@ pub enum CimdError {
     InvalidUrl(&'static str),
     /// The guard refused the fetch or it failed in transport.
     Fetch(GuardError),
+    /// This server's own fetcher could not be built, so no URL can be read.
+    FetcherUnavailable(GuardError),
     /// The document server answered something other than 200.
     Status(u16),
     /// The body is not a JSON object of the expected shape.
@@ -93,6 +108,13 @@ pub enum CimdError {
     ClientIdMismatch,
     /// The document breaks a rule of the metadata.
     Invalid(String),
+    /// A budget of document fetches is spent, for this many seconds more.
+    OverBudget {
+        /// Seconds until the budget's window ends
+        retry_after: u32,
+    },
+    /// The fetch could not be counted in its budget, so it was not sent.
+    BudgetUnavailable,
     /// Storing the client failed, or the registration ceiling is reached.
     Store(String),
 }
@@ -102,6 +124,9 @@ impl fmt::Display for CimdError {
         match self {
             Self::InvalidUrl(why) => write!(f, "client_id is not a usable metadata URL: {why}"),
             Self::Fetch(error) => write!(f, "client metadata document not fetched: {error}"),
+            Self::FetcherUnavailable(error) => {
+                write!(f, "client metadata documents cannot be fetched: {error}")
+            }
             Self::Status(code) => {
                 write!(f, "client metadata document answered HTTP {code}")
             }
@@ -110,6 +135,13 @@ impl fmt::Display for CimdError {
                 f.write_str("client metadata document client_id does not equal its URL")
             }
             Self::Invalid(why) => write!(f, "client metadata document is invalid: {why}"),
+            Self::OverBudget { retry_after } => write!(
+                f,
+                "client metadata document not fetched: too many fetches, retry in {retry_after} s"
+            ),
+            Self::BudgetUnavailable => {
+                f.write_str("client metadata document not fetched: the fetch could not be counted")
+            }
             Self::Store(why) => write!(f, "client metadata document could not be stored: {why}"),
         }
     }
@@ -118,29 +150,48 @@ impl fmt::Display for CimdError {
 impl Error for CimdError {}
 
 impl CimdError {
-    /// The `OAuth2` error an authorization request is refused with: the
-    /// caller's mistake as `invalid_client`, and a server fault as such.
+    /// The `OAuth2` error an authorization request is refused with: a fault of
+    /// this server as a 5xx, a spent fetch budget as `too_many_requests` (429)
+    /// with its wait, and everything else as `invalid_client` (400).
+    ///
+    /// A document host that is down is not this server's fault. The sender
+    /// chooses the URL, so a 5xx would let anyone raise the server's error
+    /// alerts by naming a host that never answers (carnet#2182).
     #[must_use]
     pub fn into_oauth2_error(self) -> OAuth2Error {
-        if self.is_transient() {
-            return OAuth2Error::temporarily_unavailable(
-                "The client metadata document could not be fetched",
-            );
-        }
         match self {
             Self::Store(_) => OAuth2Error::server_error("The client could not be registered"),
+            Self::FetcherUnavailable(_) | Self::BudgetUnavailable => {
+                OAuth2Error::temporarily_unavailable(
+                    "The client metadata document could not be fetched",
+                )
+            }
+            Self::OverBudget { retry_after } => OAuth2Error {
+                retry_after: Some(retry_after),
+                ..OAuth2Error::too_many_requests(OVER_BUDGET_DESCRIPTION)
+            },
+            _ if self.is_transient() => OAuth2Error {
+                error_description: Some(HOST_SILENT_DESCRIPTION.to_owned()),
+                ..OAuth2Error::invalid_client()
+            },
             _ => OAuth2Error::invalid_client(),
         }
     }
 
-    /// Whether the document's host may simply be down, as opposed to having
-    /// answered that the document is gone or having served one that is refused.
+    /// Whether the document may be readable later, so a stored client keeps
+    /// serving: its host or this server's fetcher is down, the host's name does
+    /// not resolve right now, the host asks for fewer requests, or the fetch
+    /// was not sent, as opposed to the document being gone or refused.
     #[must_use]
     pub const fn is_transient(&self) -> bool {
         matches!(
             self,
-            Self::Fetch(GuardError::Transport(_) | GuardError::TotalTimeout)
-                | Self::Status(500..=599)
+            Self::Fetch(
+                GuardError::Transport(_) | GuardError::TotalTimeout | GuardError::Unresolvable
+            ) | Self::FetcherUnavailable(_)
+                | Self::OverBudget { .. }
+                | Self::BudgetUnavailable
+                | Self::Status(408 | 429 | 500..=599)
         )
     }
 }
@@ -191,7 +242,7 @@ impl GuardedFetcher {
         let client = GuardedClient::builder(FetchPolicy::webhook())
             .limits(Self::limits())
             .build()
-            .map_err(CimdError::Fetch)?;
+            .map_err(CimdError::FetcherUnavailable)?;
         Ok(Self {
             client,
             enforce_public_https: true,
@@ -420,68 +471,23 @@ fn check_redirect_uris(uris: &[String]) -> Result<(), CimdError> {
     Ok(())
 }
 
-/// When each document was last fetched by this process. The stored row is the
-/// durable copy; this only decides whether it is old enough to fetch again.
-static FETCHED: LazyLock<Mutex<HashMap<String, Instant>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-/// The most documents the freshness map remembers; past it the oldest go.
-const MAX_REMEMBERED: usize = 4096;
-
-fn is_fresh(client_id: &str) -> bool {
-    FETCHED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(client_id)
-        .is_some_and(|fetched| fetched.elapsed() < CACHE_TTL)
-}
-
-fn remember(client_id: &str) {
-    let mut fetched = FETCHED.lock().unwrap_or_else(PoisonError::into_inner);
-    if fetched.len() >= MAX_REMEMBERED {
-        fetched.retain(|_, at| at.elapsed() < CACHE_TTL);
-    }
-    if fetched.len() >= MAX_REMEMBERED {
-        fetched.clear();
-    }
-    fetched.insert(client_id.to_owned(), Instant::now());
-}
-
 /// A fetcher that refuses everything, standing in when the guarded client
 /// could not be built (its TLS backend failed to initialise).
-struct UnavailableFetcher(GuardError);
+struct UnavailableFetcher(CimdError);
 
 #[async_trait]
 impl MetadataFetcher for UnavailableFetcher {
     async fn fetch(&self, _url: &str) -> Result<Vec<u8>, CimdError> {
-        Err(CimdError::Fetch(self.0.clone()))
+        Err(self.0.clone())
     }
 }
 
-/// The process-wide guarded fetcher, built once.
-static PRODUCTION_FETCHER: LazyLock<Arc<dyn MetadataFetcher>> =
-    LazyLock::new(|| match GuardedFetcher::try_new() {
-        Ok(fetcher) => Arc::new(fetcher),
-        Err(CimdError::Fetch(error)) => Arc::new(UnavailableFetcher(error)),
-        Err(other) => Arc::new(UnavailableFetcher(GuardError::Transport(other.to_string()))),
-    });
-
 /// The fetcher production uses: the SSRF-guarded one.
-#[must_use]
-pub(super) fn production_fetcher() -> Arc<dyn MetadataFetcher> {
-    Arc::clone(&PRODUCTION_FETCHER)
-}
-
-/// What [`MetadataResolver::resolve`] found.
-#[derive(Debug, Clone)]
-pub(super) struct ResolvedClient {
-    /// The client the document describes.
-    pub(super) client: OAuth2Client,
-    /// Whether it has a row yet; one without waits for an athlete to sign in.
-    pub(super) is_stored: bool,
-    /// The Host Profile the document declares, when it was read now; a
-    /// stored row keeps the one it was last written with
-    pub(super) host_profile: Option<String>,
+fn production_fetcher() -> Arc<dyn MetadataFetcher> {
+    match GuardedFetcher::try_new() {
+        Ok(fetcher) => Arc::new(fetcher),
+        Err(error) => Arc::new(UnavailableFetcher(error)),
+    }
 }
 
 /// The `mcp_host_profile` member a client's metadata document declares.
@@ -519,171 +525,6 @@ pub fn host_profile_tier(stored: &str) -> Option<String> {
     declared.get("tier_max")?.as_str().map(str::to_owned)
 }
 
-/// Resolves a metadata document `client_id` to the public client it describes.
-pub(super) struct MetadataResolver {
-    /// Shared with the authorization server, which builds a resolver per request
-    fetcher: Arc<dyn MetadataFetcher>,
-    /// Shared with the authorization server, which holds the one repository
-    oauth2: Arc<dyn OAuth2ServerRepository>,
-    max_pending_registrations: u64,
-}
-
-impl fmt::Debug for MetadataResolver {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MetadataResolver").finish_non_exhaustive()
-    }
-}
-
-impl MetadataResolver {
-    /// A resolver that stores through `oauth2`, fetching through `fetcher`.
-    /// New rows count against the same pending-registration ceiling dynamic
-    /// registration does.
-    #[must_use]
-    pub(super) fn new(
-        fetcher: Arc<dyn MetadataFetcher>,
-        oauth2: Arc<dyn OAuth2ServerRepository>,
-        max_pending_registrations: u64,
-    ) -> Self {
-        Self {
-            fetcher,
-            oauth2,
-            max_pending_registrations,
-        }
-    }
-
-    /// The public client `client_id` names: the stored row while it is fresh,
-    /// otherwise the document fetched again.
-    ///
-    /// This runs before anyone has signed in, so a client not seen before is
-    /// fetched and checked but not stored: anyone can send an authorize
-    /// request, and a row per request would fill the registration ceiling every
-    /// real connection shares. [`Self::enroll`] stores it once an athlete is
-    /// signed in. A stored row is refreshed from the document; when the
-    /// document's host is down the row keeps serving, and a document that is
-    /// gone or no longer valid is refused.
-    ///
-    /// # Errors
-    /// Returns the reason the document was refused or could not be stored.
-    pub(super) async fn resolve(&self, client_id: &str) -> Result<ResolvedClient, CimdError> {
-        check_document_url(client_id)?;
-        let stored = self
-            .oauth2
-            .get_client(client_id)
-            .await
-            .map_err(|e| CimdError::Store(e.to_string()))?;
-        if let Some(stored) = &stored {
-            if stored.client_secret_hash != PUBLIC_CLIENT_SECRET_HASH {
-                // Never rewrite a confidential registration from a URL.
-                return Err(CimdError::Invalid(
-                    "client_id belongs to a registered client".to_owned(),
-                ));
-            }
-            if is_fresh(client_id) {
-                return Ok(ResolvedClient {
-                    client: stored.clone(),
-                    is_stored: true,
-                    host_profile: None,
-                });
-            }
-        }
-
-        let digest = url_digest(client_id);
-        let body = match (self.fetcher.fetch(client_id).await, stored) {
-            (Ok(body), _) => body,
-            (Err(error), Some(stored)) if error.is_transient() => {
-                warn!(url_digest = %digest, error = %error, "client metadata document unreachable; using the stored client");
-                return Ok(ResolvedClient {
-                    client: stored,
-                    is_stored: true,
-                    host_profile: None,
-                });
-            }
-            (Err(error), _) => {
-                warn!(url_digest = %digest, error = %error, "client metadata document refused");
-                return Err(error);
-            }
-        };
-        self.refresh_from_document(client_id, &body, &digest).await
-    }
-
-    /// The client `body` describes, written over its row when it has one.
-    async fn refresh_from_document(
-        &self,
-        client_id: &str,
-        body: &[u8],
-        digest: &str,
-    ) -> Result<ResolvedClient, CimdError> {
-        let client =
-            client_from_document(client_id, body, Timestamp::now()).inspect_err(|error| {
-                warn!(url_digest = %digest, error = %error, "client metadata document invalid");
-            })?;
-        let is_stored = self
-            .oauth2
-            .update_public_client_metadata(&client)
-            .await
-            .map_err(|e| CimdError::Store(e.to_string()))?;
-        let host_profile = host_profile_from_document(body);
-        if is_stored {
-            self.oauth2
-                .set_client_host_profile(client_id, host_profile.as_deref())
-                .await
-                .map_err(|e| CimdError::Store(e.to_string()))?;
-            remember(client_id);
-            info!(url_digest = %digest, "client metadata document refreshed");
-        }
-        Ok(ResolvedClient {
-            client,
-            is_stored,
-            host_profile,
-        })
-    }
-
-    /// Store a client [`Self::resolve`] read but did not store, counted against
-    /// the pending-registration ceiling. Reached only once an athlete is signed
-    /// in.
-    ///
-    /// # Errors
-    /// Returns [`CimdError::Store`] when the ceiling is reached or the row
-    /// cannot be written.
-    pub(super) async fn enroll(
-        &self,
-        client: &OAuth2Client,
-        host_profile: Option<&str>,
-    ) -> Result<(), CimdError> {
-        let store_error = |e: AppError| CimdError::Store(e.to_string());
-        let stored = self
-            .oauth2
-            .store_client_within_ceiling(client, self.max_pending_registrations)
-            .await;
-        match stored {
-            Ok(true) => {}
-            Ok(false) => {
-                return Err(CimdError::Store(
-                    "too many clients are awaiting authorization".to_owned(),
-                ));
-            }
-            Err(error) => {
-                // A second sign-in through the same new client got there first.
-                let present = self
-                    .oauth2
-                    .get_client(&client.client_id)
-                    .await
-                    .map_err(store_error)?;
-                if present.is_none() {
-                    return Err(store_error(error));
-                }
-            }
-        }
-        self.oauth2
-            .set_client_host_profile(&client.client_id, host_profile)
-            .await
-            .map_err(store_error)?;
-        remember(&client.client_id);
-        info!(url_digest = %url_digest(&client.client_id), "client metadata document stored");
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -693,6 +534,7 @@ mod tests {
     use std::net::IpAddr;
     use std::pin::Pin;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio::time;
@@ -721,6 +563,18 @@ mod tests {
         assert_eq!(ceiling, OAuthScope::delegable_grant());
         let expires = client.expires_at.unwrap() - client.created_at;
         assert_eq!(expires, Elapsed::days(INACTIVITY_EXPIRY_DAYS));
+    }
+
+    #[test]
+    fn a_spent_budget_is_a_429_with_its_wait_and_keeps_a_stored_client() {
+        let spent = CimdError::OverBudget { retry_after: 42 };
+        assert!(
+            spent.is_transient(),
+            "bug: a spent budget refuses a client that has a row"
+        );
+        let error = spent.into_oauth2_error();
+        assert_eq!(error.http_status().as_u16(), 429, "bug: not a 429");
+        assert_eq!(error.retry_after, Some(42), "bug: the wait is lost");
     }
 
     #[test]
@@ -1130,24 +984,29 @@ mod tests {
 
     #[test]
     fn a_server_fault_and_a_caller_mistake_are_told_apart() {
-        assert_eq!(
-            CimdError::ClientIdMismatch.into_oauth2_error().error,
-            "invalid_client"
-        );
-        assert_eq!(
-            CimdError::Fetch(GuardError::DeniedAddress)
-                .into_oauth2_error()
-                .error,
-            "invalid_client"
-        );
-        assert_eq!(
-            CimdError::Store("x".to_owned()).into_oauth2_error().error,
-            "server_error"
-        );
-        assert_eq!(
-            CimdError::Status(503).into_oauth2_error().error,
-            "temporarily_unavailable"
-        );
+        let down = GuardError::Transport("down".to_owned());
+        let silent = Some(HOST_SILENT_DESCRIPTION);
+        let refused = Some("Client authentication failed");
+        // A host the sender chose never costs this server a 5xx.
+        for (cause, description) in [
+            (CimdError::Status(503), silent),
+            (CimdError::Status(429), silent),
+            (CimdError::Fetch(GuardError::Unresolvable), silent),
+            (CimdError::Fetch(GuardError::TotalTimeout), silent),
+            (CimdError::Fetch(down.clone()), silent),
+            (CimdError::Status(404), refused),
+            (CimdError::ClientIdMismatch, refused),
+            (CimdError::Fetch(GuardError::DeniedAddress), refused),
+        ] {
+            let error = cause.clone().into_oauth2_error();
+            assert_eq!(error.error, "invalid_client", "{cause}");
+            assert_eq!(error.http_status().as_u16(), 400, "{cause}");
+            assert_eq!(error.error_description.as_deref(), description, "{cause}");
+        }
+        let store = CimdError::Store("x".to_owned()).into_oauth2_error();
+        assert_eq!(store.http_status().as_u16(), 500);
+        let unbuilt = CimdError::FetcherUnavailable(down).into_oauth2_error();
+        assert_eq!(unbuilt.http_status().as_u16(), 503);
     }
 
     #[test]

@@ -20,7 +20,7 @@ use super::prelink::prelink_locale;
 use crate::mcp::resources::ServerContext;
 use pierre_contremaitre::messaging_strings::{
     KEY_LINK_CONFIRM_PROMPT, KEY_LINK_IDENTITY_COLLISION, KEY_LINK_SESSION_EXPIRED,
-    KEY_LINK_SUCCESS, KEY_NO_PROVIDER_CONNECTED_WITH_EMAIL,
+    KEY_LINK_SUCCESS, KEY_LINK_SUCCESS_NEW_PASSWORD, KEY_NO_PROVIDER_CONNECTED_WITH_EMAIL,
 };
 use pierre_middleware::redaction::mask_email_for_display;
 use pierre_services::analytics::{analytics, cache_user_email, hash_id};
@@ -33,6 +33,26 @@ use pierre_services::locale::resolve_channel_locale;
 /// account it links to. The repository's hold and release statements write
 /// the same literal.
 pub(super) const AWAITING_LINK_CONFIRM: &str = "awaiting_link_confirm";
+
+/// What linking a chat did to the password of the account it linked to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LinkLanded {
+    /// The account's password is as it was
+    PasswordKept,
+    /// The link proved the account's address and replaced a password chosen
+    /// before that, so the person needs a new one
+    PasswordDiscarded,
+}
+
+impl LinkLanded {
+    /// The catalogue key of the reply that says the chat is linked.
+    const fn success_key(self) -> &'static str {
+        match self {
+            Self::PasswordKept => KEY_LINK_SUCCESS,
+            Self::PasswordDiscarded => KEY_LINK_SUCCESS_NEW_PASSWORD,
+        }
+    }
+}
 
 /// Result of checking an inbound message for a channel linking command
 pub(super) enum LinkingAction {
@@ -230,12 +250,13 @@ async fn execute_link_code(
 ///
 /// Calls the unified channel-authentication path (same call every inbound
 /// message after this will hit) and translates the outcome into a link-time
-/// reply, in the language of `user_id`, the account just linked:
-/// - `Ok(_)` → [`KEY_LINK_SUCCESS`].
+/// reply, in the language of `user_id`, the account just linked. The success
+/// reply is the one `landed` names ([`LinkLanded::success_key`]):
+/// - `Ok(_)` → the success reply.
 /// - `AccountPending` / `AccountSuspended` → translated denial copy.
-/// - `LegalAcceptanceRequired` → [`KEY_LINK_SUCCESS`]: the first turn gets
+/// - `LegalAcceptanceRequired` → the success reply: the first turn gets
 ///   the Terms card.
-/// - Any other auth error → falls back to [`KEY_LINK_SUCCESS`] (the link did
+/// - Any other auth error → falls back to the success reply (the link did
 ///   persist, the transient auth-side error doesn't justify scaring the user
 ///   off; the next inbound message will retry the gate).
 pub(super) async fn link_time_reply(
@@ -244,7 +265,9 @@ pub(super) async fn link_time_reply(
     channel: &str,
     sender_id: &str,
     user_id: Option<Uuid>,
+    landed: LinkLanded,
 ) -> String {
+    let success = landed.success_key();
     let reg = &resources.mcp.messaging_strings_registry;
     // Resolved by the account rather than by the auth result, so a denied
     // account reads its denial in its own language too: the link is fresh and
@@ -264,13 +287,11 @@ pub(super) async fn link_time_reply(
         .authenticate_channel(tenant_id, channel, sender_id)
         .await
     {
-        Ok(_) => reg.get(KEY_LINK_SUCCESS, &locale),
+        Ok(_) => reg.get(success, &locale),
         // An account that owes the Terms is linked all the same: its first
         // turn is answered with the card to the hosted accept page, which a
         // linking reply cannot carry (carnet#1081).
-        Err(e) if e.code == ErrorCode::LegalAcceptanceRequired => {
-            reg.get(KEY_LINK_SUCCESS, &locale)
-        }
+        Err(e) if e.code == ErrorCode::LegalAcceptanceRequired => reg.get(success, &locale),
         Err(e) => {
             if let Some(key) = messaging_key_for_status(e.code) {
                 // Mirror `build_auth_denial_reply`: NoProviderConnected
@@ -309,7 +330,7 @@ pub(super) async fn link_time_reply(
                 // back to the link-success template — the link is real, the
                 // next inbound message hits the gate again.
                 warn!(error = %e, channel = %channel, "Link-time auth check failed; using success template");
-                reg.get(KEY_LINK_SUCCESS, &locale)
+                reg.get(success, &locale)
             }
         }
     }
@@ -458,7 +479,15 @@ pub(super) async fn confirm_held_link(
                 // the immediate reply reflects approval state exactly as every
                 // subsequent inbound message will.
                 let linked = Uuid::parse_str(&user_id).ok();
-                link_time_reply(resources, tenant_id, channel, sender_id, linked).await
+                link_time_reply(
+                    resources,
+                    tenant_id,
+                    channel,
+                    sender_id,
+                    linked,
+                    LinkLanded::PasswordKept,
+                )
+                .await
             }
             Err(err) => link_failure_reply(resources, tenant_id, channel, &err, locale),
         }

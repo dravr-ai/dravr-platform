@@ -407,8 +407,8 @@ export const SCREEN_THEORY: Readonly<Record<string, ScreenTheory>> = {
       "Sign-up is one global policy read on every sign-up, so a change takes effect with no deploy. Feature flags resolve user override, then tenant default, then the compiled default.",
     computation: [
       "Auto-approval: the AUTO_APPROVE_USERS environment variable wins, then the stored setting, then the default. It is global, and the toggle is locked while the environment variable is set.",
-      "Sign-up: open or closed, a daily limit (default 100, 0 to 100,000) and verified-email activation (default off). An unreadable setting falls back to open.",
-      "Counted: users created since the later of 24 hours ago and the last reset, whatever created them. Reset stores the current time.",
+      "Sign-up: open or closed, a daily limit (default 25, 0 to 100,000), an hourly limit on accounts strangers open (default 5, 0 to 10,000), 0 meaning no limit, and verified-email activation (default off, and off while no bot check is configured). An unreadable setting falls back to open.",
+      "Counted: users created since the later of 24 hours ago and the last reset, whatever created them. The hourly figure is the self-serve sign-ups of the last hour. Reset stores the current time for both.",
       "Feature flags: the admin's own tenant. Group creation is written at global scope; when it is read, a tenant-level override and then an environment pin come before that global value.",
       "Auto-approval and sign-up changes are recorded in the audit trail.",
     ],

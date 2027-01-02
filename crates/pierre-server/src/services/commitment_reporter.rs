@@ -170,7 +170,14 @@ impl ServerCommitmentReporter {
             {
                 Ok(Some(session)) => {
                     return self
-                        .answerable_group(commitment, &links, link.tenant_id, &session, now)
+                        .answerable_group(
+                            commitment,
+                            &links,
+                            link.tenant_id,
+                            athlete.user_id,
+                            &session,
+                            now,
+                        )
                         .await;
                 }
                 Ok(None) => {}
@@ -184,12 +191,14 @@ impl ServerCommitmentReporter {
 
     /// The group chat `session`, filed under `tenant_id`, names, when it is
     /// one and the verdict may be said there at `now`; `links` are the
-    /// athlete's, one of which holds their id on the group's channel.
+    /// athlete `user_id`'s, one of which holds their id on the group's
+    /// channel.
     async fn answerable_group(
         &self,
         commitment: &Commitment,
         links: &[LinkedChannelTarget],
         tenant_id: TenantId,
+        user_id: Uuid,
         session: &Value,
         now: Timestamp,
     ) -> Option<GroupChat> {
@@ -211,7 +220,8 @@ impl ServerCommitmentReporter {
             return None;
         }
         let route =
-            ResolvedRoute::of_session(&self.resources.common.repos, session, tenant_id).await?;
+            ResolvedRoute::of_session(&self.resources.common.repos, session, tenant_id, user_id)
+                .await?;
         // A group's sessions, one per member, share its conversation, so the
         // one read may be another member's: the athlete's own id on the
         // channel comes from their link.

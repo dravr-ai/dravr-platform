@@ -23,6 +23,10 @@
 //! before the last active admin, before a missing connection and before a
 //! disconnect chokepoint that is not wired. A token bound to no tenant
 //! without the flag reaches no account at all (carnet#1589).
+//!
+//! Issuing and revoking an account's API key take the same rank rule, and
+//! serve a token bound to no tenant on an ordinary account:
+//! `admin_key_owner_rule_test`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]

@@ -12,6 +12,7 @@ use crate::helpers;
 
 use std::sync::Arc;
 
+use crate::helpers::starter_browser::owners_routes;
 use dravr_canot::channels::descriptor_for;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use helpers::axum_test::AxumTestRequest;
@@ -27,7 +28,6 @@ use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::provider_link_token::{
     mint_connect_link_token, mint_link_token, MintProviderLinkTokenArgs, HOSTED_SIGNIN_PATH,
 };
-use pierre_routes_auth::AuthRoutes;
 use pierre_services::provider_notice::grant_consent;
 use uuid::Uuid;
 
@@ -127,7 +127,7 @@ async fn register_connection(
 #[tokio::test]
 async fn connect_page_without_token_renders_error_page() {
     let (resources, _, _) = test_setup().await;
-    let app = AuthRoutes::routes(resources.auth_routes_context());
+    let app = owners_routes(resources.auth_routes_context());
 
     let resp = AxumTestRequest::get("/providers/connect")
         .header("accept-language", "en")
@@ -157,7 +157,7 @@ async fn connect_page_without_token_renders_error_page() {
 #[tokio::test]
 async fn connect_page_rejects_garbage_token() {
     let (resources, _, _) = test_setup().await;
-    let app = AuthRoutes::routes(resources.auth_routes_context());
+    let app = owners_routes(resources.auth_routes_context());
 
     let resp = AxumTestRequest::get("/providers/connect?token=not-a-jwt")
         .header("accept-language", "en")
@@ -178,7 +178,7 @@ async fn connect_page_rejects_garbage_token() {
 #[tokio::test]
 async fn connect_page_rejects_narrow_sciotte_token() {
     let (resources, user_id, tenant_id) = test_setup().await;
-    let app = AuthRoutes::routes(resources.auth_routes_context());
+    let app = owners_routes(resources.auth_routes_context());
 
     let narrow = mint_link_token(
         &MintProviderLinkTokenArgs {
@@ -213,7 +213,7 @@ async fn connect_page_rejects_narrow_sciotte_token() {
 #[tokio::test]
 async fn connect_page_renders_picker_for_valid_connect_token() {
     let (resources, user_id, tenant_id) = test_setup().await;
-    let app = AuthRoutes::routes(resources.auth_routes_context());
+    let app = owners_routes(resources.auth_routes_context());
 
     let token = connect_token(&resources, user_id, tenant_id);
     let resp = AxumTestRequest::get(&format!(
@@ -266,7 +266,7 @@ async fn connect_page_renders_picker_for_valid_connect_token() {
 async fn connect_page_merges_strava_oauth_connection_into_card() {
     let (resources, user_id, tenant_id) = test_setup().await;
     register_connection(&resources, user_id, tenant_id, oauth_providers::STRAVA).await;
-    let app = AuthRoutes::routes(resources.auth_routes_context());
+    let app = owners_routes(resources.auth_routes_context());
 
     let token = connect_token(&resources, user_id, tenant_id);
     let resp = AxumTestRequest::get(&format!(
@@ -291,7 +291,7 @@ async fn connect_page_merges_strava_oauth_connection_into_card() {
 async fn connect_page_shows_garmin_connected_on_an_api_row_alone() {
     let (resources, user_id, tenant_id) = test_setup().await;
     register_connection(&resources, user_id, tenant_id, oauth_providers::GARMIN).await;
-    let app = AuthRoutes::routes(resources.auth_routes_context());
+    let app = owners_routes(resources.auth_routes_context());
 
     let token = connect_token(&resources, user_id, tenant_id);
     let resp = AxumTestRequest::get(&format!(
@@ -321,7 +321,7 @@ async fn connect_page_shows_garmin_connected_on_the_mirror_row() {
         oauth_providers::SCIOTTE_GARMIN,
     )
     .await;
-    let app = AuthRoutes::routes(resources.auth_routes_context());
+    let app = owners_routes(resources.auth_routes_context());
 
     let token = connect_token(&resources, user_id, tenant_id);
     let resp = AxumTestRequest::get(&format!(
@@ -346,7 +346,7 @@ async fn connect_page_shows_garmin_connected_on_the_mirror_row() {
 #[tokio::test]
 async fn oauth_init_rejects_missing_token() {
     let (resources, _, _) = test_setup().await;
-    let app = AuthRoutes::routes(resources.auth_routes_context());
+    let app = owners_routes(resources.auth_routes_context());
 
     let resp = AxumTestRequest::get("/api/providers/connect/oauth-init/strava")
         .send(app)
@@ -363,7 +363,7 @@ async fn oauth_init_rejects_missing_token() {
 #[tokio::test]
 async fn oauth_init_rejects_narrow_sciotte_token() {
     let (resources, user_id, tenant_id) = test_setup().await;
-    let app = AuthRoutes::routes(resources.auth_routes_context());
+    let app = owners_routes(resources.auth_routes_context());
 
     let narrow = mint_link_token(
         &MintProviderLinkTokenArgs {
@@ -398,7 +398,7 @@ async fn oauth_init_rejects_narrow_sciotte_token() {
 #[tokio::test]
 async fn oauth_init_rejects_unknown_provider() {
     let (resources, user_id, tenant_id) = test_setup().await;
-    let app = AuthRoutes::routes(resources.auth_routes_context());
+    let app = owners_routes(resources.auth_routes_context());
 
     let token = connect_token(&resources, user_id, tenant_id);
     let resp = AxumTestRequest::get(&format!(
@@ -423,7 +423,7 @@ async fn oauth_init_rejects_unknown_provider() {
 #[tokio::test]
 async fn success_page_renders_with_channel_and_target() {
     let (resources, _, _) = test_setup().await;
-    let app = AuthRoutes::routes(resources.auth_routes_context());
+    let app = owners_routes(resources.auth_routes_context());
 
     let resp = AxumTestRequest::get("/providers/connect/success?channel=telegram&target=strava")
         .send(app)
@@ -451,7 +451,7 @@ async fn connect_page_offers_trainingpeaks_and_lights_it_on_the_mirror_row() {
     };
 
     let before = AxumTestRequest::get(&url())
-        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+        .send_opening_link(owners_routes(resources.auth_routes_context()))
         .await;
     assert_eq!(before.status(), 200);
     let body = before.text();
@@ -470,7 +470,7 @@ async fn connect_page_offers_trainingpeaks_and_lights_it_on_the_mirror_row() {
     )
     .await;
     let after = AxumTestRequest::get(&url())
-        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+        .send_opening_link(owners_routes(resources.auth_routes_context()))
         .await
         .text();
     assert!(
@@ -484,7 +484,7 @@ async fn success_page_names_trainingpeaks() {
     let (resources, _, _) = test_setup().await;
     let resp =
         AxumTestRequest::get("/providers/connect/success?channel=telegram&target=trainingpeaks")
-            .send(AuthRoutes::routes(resources.auth_routes_context()))
+            .send(owners_routes(resources.auth_routes_context()))
             .await;
 
     assert_eq!(resp.status(), 200);
@@ -523,7 +523,7 @@ async fn hosted_login_page(
         "{HOSTED_SIGNIN_PATH}?token={}",
         urlencoding::encode(&token)
     ))
-    .send(AuthRoutes::routes(resources.auth_routes_context()))
+    .send(owners_routes(resources.auth_routes_context()))
     .await;
     assert_eq!(resp.status(), 200);
     resp.text()
@@ -938,7 +938,7 @@ async fn the_picker_holds_a_block_for_each_card_offering_boxes() {
         "/providers/connect?token={}",
         urlencoding::encode(&connect_token(&resources, user_id, tenant_id))
     ))
-    .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+    .send_opening_link(owners_routes(resources.auth_routes_context()))
     .await
     .text();
     assert_no_raw_slot(&body, "picker");
@@ -1012,7 +1012,7 @@ async fn picker_page(resources: &Arc<ServerContext>, user_id: Uuid, tenant_id: T
         "/providers/connect?token={}",
         urlencoding::encode(&connect_token(resources, user_id, tenant_id))
     ))
-    .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+    .send_opening_link(owners_routes(resources.auth_routes_context()))
     .await
     .text()
 }
@@ -1123,7 +1123,7 @@ async fn picker_asks_each_provider_for_its_own_notice() {
     };
 
     let body = AxumTestRequest::get(&url())
-        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+        .send_opening_link(owners_routes(resources.auth_routes_context()))
         .await
         .text();
     assert!(body.contains("id=\"consent-block\" hidden>"));
@@ -1187,7 +1187,7 @@ async fn picker_asks_each_provider_for_its_own_notice() {
         .await
         .unwrap();
     let accepted = AxumTestRequest::get(&url())
-        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+        .send_opening_link(owners_routes(resources.auth_routes_context()))
         .await
         .text();
     let cards = picker_cards(&accepted);
@@ -1215,7 +1215,7 @@ async fn expired_short_link_page_draws_with_the_boreal_sheet() {
     let (resources, _, _) = test_setup().await;
     let resp = AxumTestRequest::get("/r/0123456789abcdef0123456789abcdef")
         .header("accept-language", "en-CA,en;q=0.9")
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
 
     assert_eq!(resp.status(), 404);
@@ -1251,7 +1251,7 @@ async fn an_unarmed_account_is_asked_for_no_notice() {
         )
     };
     let body = AxumTestRequest::get(&url())
-        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+        .send_opening_link(owners_routes(resources.auth_routes_context()))
         .await
         .text();
     let cards = picker_cards(&body);
@@ -1294,7 +1294,7 @@ async fn picker_cards_carry_the_served_description() {
     };
 
     let body = AxumTestRequest::get(&url())
-        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+        .send_opening_link(owners_routes(resources.auth_routes_context()))
         .await
         .text();
     let cards = picker_cards(&body);
@@ -1344,7 +1344,7 @@ fn every_channel() -> [ChannelType; 5] {
 async fn page(resources: &Arc<ServerContext>, url: &str) -> String {
     let resp = AxumTestRequest::get(url)
         .header("accept-language", "en")
-        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+        .send_opening_link(owners_routes(resources.auth_routes_context()))
         .await;
     assert_eq!(resp.status(), 200, "{url} renders");
     resp.text()
@@ -1546,7 +1546,7 @@ async fn garmin_picker_card(
         "/providers/connect?token={}",
         urlencoding::encode(&token)
     ))
-    .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+    .send_opening_link(owners_routes(resources.auth_routes_context()))
     .await;
     assert_eq!(
         resp.status(),
@@ -1688,7 +1688,7 @@ async fn a_sign_in_first_strava_card_falls_back_to_the_strava_oauth() {
             "/providers/connect?token={}",
             urlencoding::encode(&token)
         ))
-        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+        .send_opening_link(owners_routes(resources.auth_routes_context()))
         .await;
         picker_card(&picker_cards(&resp.text()), "strava").clone()
     };
@@ -1779,7 +1779,7 @@ async fn a_garmin_grant_with_no_history_names_its_sign_in_and_offers_no_choice()
         "/providers/connect?token={}",
         urlencoding::encode(&token)
     ))
-    .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+    .send_opening_link(owners_routes(resources.auth_routes_context()))
     .await
     .text();
     // The page's script, which opens that sign-in on the return and on a tap,

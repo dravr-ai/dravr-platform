@@ -31,7 +31,9 @@ pub(crate) async fn login(server: String, no_browser: bool) -> AppResult<()> {
         server: server.clone(),
         access_token: SecretString::from(result.access_token),
         token_type: result.token_type,
-        expires_at: None,
+        expires_at: result
+            .expires_in
+            .map(|lifetime| Timestamp::now().epoch_seconds().saturating_add(lifetime)),
         subject: result.subject.clone(),
     };
     creds.save()?;
@@ -40,6 +42,7 @@ pub(crate) async fn login(server: String, no_browser: bool) -> AppResult<()> {
         Some(subject) => println!("\n  Logged in to {server} (approved by {subject})"),
         None => println!("\n  Logged in to {server}"),
     }
+    print_expiry(&creds)?;
     println!(
         "  Credentials cached at {}",
         CachedCredentials::path()?.display()
@@ -68,12 +71,33 @@ pub(crate) fn status() -> AppResult<()> {
     match CachedCredentials::load()? {
         Some(creds) => {
             println!("  Logged in to {}", creds.server);
-            if let Some(subject) = creds.subject {
+            if let Some(subject) = &creds.subject {
                 println!("  Approved by: {subject}");
             }
+            print_expiry(&creds)?;
             println!("  Credentials: {}", CachedCredentials::path()?.display());
         }
         None => println!("  Not logged in. Run `pierre-cli auth login --server <url>`."),
+    }
+    Ok(())
+}
+
+/// Say when the login ends, or that it has and how to renew it. A login
+/// cached before the server told its lifetime prints nothing.
+fn print_expiry(creds: &CachedCredentials) -> AppResult<()> {
+    let Some(expires_at) = creds.expires_at else {
+        return Ok(());
+    };
+    let at = Timestamp::from_epoch_seconds(expires_at)
+        .map_err(|e| AppError::internal(format!("The cached login's expiry is unreadable: {e}")))?
+        .to_rfc3339();
+    if expires_at <= Timestamp::now().epoch_seconds() {
+        println!(
+            "  Expired: {at}. Run `pierre-cli auth login --server {}` to log in again.",
+            creds.server
+        );
+    } else {
+        println!("  Expires: {at}");
     }
     Ok(())
 }

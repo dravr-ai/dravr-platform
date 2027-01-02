@@ -35,11 +35,12 @@ use pierre_mcp_server::routes::coach_roster::CoachRosterRoutes;
 use pierre_mcp_server::services::platform_post::PostAccess;
 use pierre_mcp_server::services::routine_engine::WakeOutcome;
 use pierre_mcp_server::services::routine_waker::Wake;
+use pierre_tool_runtime::first_party_tools::EXTERNAL_TRANSPORT_REASON;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::check_in_post_test::{asked_for, fixture, Fixture};
-use crate::common::generate_test_token;
+use crate::common::{generate_test_token, issue_test_api_key};
 use crate::helpers::axum_test::AxumTestRequest;
 use crate::helpers::coach_roster_fixtures::{
     coach, coached_group, get, group_agent, join_at, person, plan_with_days, post, row,
@@ -551,6 +552,55 @@ async fn the_coach_pauses_moves_and_trims_the_brief_from_to_handle() {
     assert_eq!(
         status, 403,
         "bug: an athlete reached a coach's brief: {body:#}"
+    );
+}
+
+/// The brief is the coach's own screen: their API key neither reads it, nor
+/// changes it, nor counts an athlete as opened. Their session does.
+#[tokio::test]
+async fn an_api_key_reads_and_changes_no_brief() {
+    let d = desk("brief-key").await;
+    let ben = d.quiet("Ben").await;
+    d.next_morning().await;
+    let key = issue_test_api_key(&d.res().agent.database, d.coach.id, "script")
+        .await
+        .unwrap();
+    let router = d.router();
+    let pause = json!({ "paused": true });
+    let opened = json!({ "athlete_user_id": ben.id });
+
+    let answers = [
+        ("read", get(&router, "/api/coach/brief", &key).await),
+        (
+            "changed",
+            put(&router, "/api/coach/brief", &key, &pause).await,
+        ),
+        (
+            "opened an athlete on",
+            post(&router, "/api/coach/brief/opened", &key, &opened).await,
+        ),
+    ];
+
+    for (what, (status, body)) in answers {
+        assert_eq!(status, 403, "bug: an API key {what} the brief: {body:#}");
+        assert!(
+            body.to_string().contains(EXTERNAL_TRANSPORT_REASON),
+            "bug: the refusal does not carry its reason: {body:#}"
+        );
+    }
+    assert!(
+        d.still_unacted(ben.id).await,
+        "bug: a refused request counted as opening the athlete"
+    );
+
+    let (status, body) = get(&router, "/api/coach/brief", &d.coach.auth).await;
+    assert_eq!(
+        status, 200,
+        "bug: the coach's own session was refused: {body:#}"
+    );
+    assert_eq!(
+        body["state"], "active",
+        "bug: a refused request paused the brief: {body:#}"
     );
 }
 

@@ -17,8 +17,9 @@
 //!    registration, with a personal workspace.
 //!
 //! Attaching to an account whose email was never verified retires every
-//! credential it held before: whoever registered that address first proved
-//! nothing about it, so their password and sessions end here.
+//! credential it held before (`super::unproven_credentials`): whoever
+//! registered that address first proved nothing about it, so their password
+//! and sessions end here.
 //!
 //! An Apple private relay address (`…@privaterelay.appleid.com`) needs no
 //! rule of its own: it names no existing account, so a sign-in hiding its
@@ -29,15 +30,12 @@ use secrecy::SecretString;
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use pierre_auth::apple_oidc::APPLE_PROVIDER;
 use pierre_auth::dto::auth::LoginResponse;
-use pierre_auth::google_oidc::GOOGLE_PROVIDER;
 pub use pierre_auth::oidc_rp::ProviderSubject;
 use pierre_core::constants::{limits, tiers};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
-    default_locale, normalize_email, CoachingPersona, GrantActor, User, UserTier,
-    FEDERATED_ONLY_PASSWORD_HASH,
+    default_locale, normalize_email, CoachingPersona, User, UserTier, FEDERATED_ONLY_PASSWORD_HASH,
 };
 use pierre_core::permissions::UserRole;
 use pierre_database::repositories::FederatedLink;
@@ -234,7 +232,7 @@ impl AuthService {
 
     /// The account the identity's Firebase UID names, and the account id its
     /// provider account id is linked to.
-    async fn linked_accounts(
+    pub(super) async fn linked_accounts(
         &self,
         identity: &FederatedIdentity<'_>,
     ) -> AppResult<(Option<User>, Option<Uuid>)> {
@@ -283,7 +281,7 @@ impl AuthService {
 
         let retired = !self.email_already_proven(&user).await?;
         if retired {
-            self.retire_unproven_credentials(&user).await?;
+            self.retire_credentials(user.id).await?;
         }
 
         info!(user_id = %user.id, provider = %identity.provider, "Linking existing account to the federated identity");
@@ -335,104 +333,6 @@ impl AuthService {
             );
             return Err(invalid_credentials());
         }
-        Ok(())
-    }
-
-    /// Whether `user`'s holder had proven the account's email before this
-    /// sign-in: the confirmation link was followed, or the account was
-    /// created or attached by a Firebase Google or Apple sign-in, which
-    /// verifies the address it carries. An account like that is the athlete's
-    /// own, so a first hosted sign-in attaches to it without retiring anything.
-    pub(super) async fn email_already_proven(&self, user: &User) -> AppResult<bool> {
-        if user.firebase_uid.is_some()
-            && (user.auth_provider == GOOGLE_PROVIDER || user.auth_provider == APPLE_PROVIDER)
-        {
-            return Ok(true);
-        }
-        self.data
-            .repos()
-            .email_verification
-            .is_verified(user.id)
-            .await
-    }
-
-    /// End every credential an account held before its email was proven.
-    ///
-    /// Anyone can register an address they do not hold and wait for its
-    /// owner to sign in with Google. So when a sign-in proves an address the
-    /// account never verified, the device refresh tokens, `OAuth2` refresh
-    /// tokens, connector grants (with the standing policies that would renew
-    /// them), MCP tokens and API keys issued so far are revoked here. The
-    /// caller's link then replaces the password by the federated-only marker
-    /// and drops a Firebase link other than this
-    /// sign-in's, in its one write on the user row
-    /// ([`Self::attach_federated_user`]). A first-party access JWT already
-    /// minted runs to its expiry, as after a password change; a connector's
-    /// stops with its grant.
-    async fn retire_unproven_credentials(&self, user: &User) -> AppResult<()> {
-        let repos = self.data.repos();
-
-        let sessions = repos
-            .session_refresh_tokens
-            .revoke_user_tokens(user.id, Timestamp::now())
-            .await?;
-        let user_id = user.id.to_string();
-
-        let mut connector_tokens = 0_u64;
-        let mut grants = 0_usize;
-        let standings = self.grant_standings();
-        for tenant in repos.tenants.list_for_user(user.id).await? {
-            let tenant_id = tenant.id.to_string();
-            connector_tokens += repos
-                .oauth2_server
-                .revoke_user_refresh_tokens(&user_id, &tenant_id)
-                .await?;
-            for grant in repos
-                .oauth2_server
-                .list_client_grants(&user_id, &tenant_id)
-                .await?
-            {
-                if repos
-                    .oauth2_server
-                    .revoke_client_grant(&grant.id, &user_id, &tenant_id, GrantActor::Auto)
-                    .await?
-                {
-                    grants += 1;
-                }
-                standings
-                    .forget(user.id, &tenant_id, &grant.client_id)
-                    .await;
-            }
-        }
-
-        let mut mcp_tokens = 0_usize;
-        for token in repos.user_mcp_tokens.list_tokens(user.id).await? {
-            if !token.is_revoked {
-                repos
-                    .user_mcp_tokens
-                    .revoke_token(&token.id, user.id)
-                    .await?;
-                mcp_tokens += 1;
-            }
-        }
-
-        let mut api_keys = 0_usize;
-        for key in repos.api_keys.get_for_user(user.id).await? {
-            if key.is_active {
-                repos.api_keys.deactivate(&key.id, user.id).await?;
-                api_keys += 1;
-            }
-        }
-
-        warn!(
-            user_id = %user.id,
-            sessions,
-            connector_tokens,
-            grants,
-            mcp_tokens,
-            api_keys,
-            "Retired the credentials of an account whose email was never verified, now proven by a federated sign-in"
-        );
         Ok(())
     }
 
@@ -496,9 +396,23 @@ impl AuthService {
     /// A first Google or Apple sign-in is a self-serve door like the register form, so
     /// a closed kill switch or a reached ceiling refuses it.
     async fn create_federated_user(&self, identity: &FederatedIdentity<'_>) -> AppResult<User> {
-        self.admit_self_signup().await?;
+        let place = self.admit_self_signup().await?;
+        let created = self.write_federated_user(identity).await;
+        if created.is_err() {
+            place.give_back(self.data.repos()).await;
+        }
+        created
+    }
+
+    /// Write the admitted account of [`Self::create_federated_user`]. A rule
+    /// that waits for a proven address lets it in now when the provider
+    /// verified the one it carries. An account whose address the provider did
+    /// not verify is written without its Firebase link, which
+    /// [`Self::link_unverified_identity`] adds.
+    async fn write_federated_user(&self, identity: &FederatedIdentity<'_>) -> AppResult<User> {
         let email = identity.email.as_str();
-        let (user_status, approved_at, approved_by) = self.determine_approval_status(email).await?;
+        let admission = self.admission_for(email).await?;
+        let (user_status, approved_at, approved_by) = admission.standing(identity.email_verified);
         let user_id = Uuid::new_v4();
         let display_name = identity
             .display_name
@@ -519,7 +433,10 @@ impl AuthService {
             role: UserRole::User,
             approved_by,
             approved_at,
-            firebase_uid: identity.firebase_uid.map(str::to_owned),
+            firebase_uid: identity
+                .firebase_uid
+                .filter(|_| identity.email_verified)
+                .map(str::to_owned),
             auth_provider: identity.provider.to_owned(),
             analytics_consent: false,
             analytics_consent_at: None,
@@ -533,6 +450,11 @@ impl AuthService {
         };
 
         self.data.repos().users.create(&new_user).await?;
+        let new_user = if identity.email_verified {
+            new_user
+        } else {
+            self.link_unverified_identity(user_id, identity).await?
+        };
 
         // Step 2: Create personal tenant (adds user to tenant_users as owner)
         let tenant_id = self
@@ -552,10 +474,38 @@ impl AuthService {
             source = identity.signup_source.as_str(),
             "account created"
         );
-        let self_activates = self.activates_on_verified(email).await;
-        Self::announce_if_pending(&new_user, tenant_id, self_activates);
+        Self::announce_if_pending(&new_user, tenant_id, admission.waits_for_proof());
 
         Ok(new_user)
+    }
+
+    /// Link `identity`, whose address its provider did not verify, to the
+    /// account just opened for it, and return the account.
+    ///
+    /// A Firebase link on an account not recorded as unbound reads as a
+    /// proven address ([`Self::email_already_proven`]), so the record comes
+    /// first and a failure of either write refuses the sign-in: what is left
+    /// behind is an unproven account nothing signs in to until its address
+    /// is proven.
+    async fn link_unverified_identity(
+        &self,
+        user_id: Uuid,
+        identity: &FederatedIdentity<'_>,
+    ) -> AppResult<User> {
+        self.record_password_unbound(user_id).await?;
+        self.data
+            .repos()
+            .users
+            .link_federated_identity(
+                user_id,
+                &FederatedLink {
+                    firebase_uid: identity.firebase_uid,
+                    auth_provider: identity.provider,
+                    retired_password_hash: None,
+                },
+            )
+            .await?
+            .ok_or_else(|| AppError::not_found("User"))
     }
 
     /// Complete a federated login: generate the session JWT and update last active.
@@ -595,6 +545,7 @@ mod tests {
 
     use pierre_auth::admin::jwks::JwksManager;
     use pierre_auth::auth::AuthManager;
+    use pierre_auth::google_oidc::GOOGLE_PROVIDER;
     use pierre_cache::{Cache, CacheConfig};
     use pierre_config::environment::ServerConfig;
     use pierre_core::models::UserStatus;

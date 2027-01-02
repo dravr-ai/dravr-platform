@@ -49,13 +49,17 @@ pub mod tenant_path;
 pub use admin_guard::cookie_admin_middleware;
 /// Build the role-derived `ValidatedAdminToken` for a cookie-authenticated admin
 pub use admin_guard::cookie_admin_token;
+/// Refuse the admin console to an outside client acting for an admin
+pub use admin_guard::refuse_outside_admin;
 /// Require admin privileges for a user
 pub use admin_guard::require_admin;
+/// Require an admin signed in to Dravr
+pub use admin_guard::require_admin_session;
 
 // Authentication middleware
 
 /// MCP authentication middleware
-pub use auth::{AgentWriteAdmission, AuthRefusal, McpAuthMiddleware};
+pub use auth::{refuse_ended_session, AgentWriteAdmission, AuthRefusal, McpAuthMiddleware};
 /// CSRF protection layer for Axum router (validates cookie-auth state-changing requests)
 pub use csrf::csrf_protection_layer;
 /// Pure-function CSRF validator (header extraction + method-class check + token verification)

@@ -39,6 +39,12 @@ use crate::accounts::{create_account, hash_password, NewAccount};
 /// Password: `DemoUser123!`
 pub(crate) const DEMO_USER_PASSWORD: &str = "DemoUser123!";
 
+/// The web e2e account's password.
+pub(crate) const WEB_TEST_PASSWORD: &str = "WebTest123!";
+
+/// The mobile e2e account's password.
+pub(crate) const MOBILE_TEST_PASSWORD: &str = "MobileTest1234";
+
 /// CLI arguments for the demo data seeder.
 #[derive(Debug, clap::Args)]
 pub struct SeedArgs {
@@ -130,14 +136,14 @@ fn get_demo_users_part1() -> Vec<DemoUser> {
             display_name: "Web Test User",
             tier: "professional",
             status: "active",
-            password: Some("WebTest123!"),
+            password: Some(WEB_TEST_PASSWORD),
         },
         DemoUser {
             email: "mobiletest@pierre.dev",
             display_name: "Mobile Test User",
             tier: "professional",
             status: "active",
-            password: Some("MobileTest1234"),
+            password: Some(MOBILE_TEST_PASSWORD),
         },
         // Regular demo users
         DemoUser {
@@ -966,9 +972,9 @@ fn print_test_credentials() {
     info!(
         "\n\
          === Visual Testing Credentials ===\n\
-         Web Test User:    webtest@pierre.dev / WebTest123!\n\
-         Mobile Test User: mobiletest@pierre.dev / MobileTest1234\n\
-         Demo Users:       DemoUser123! (for alice@acme.com, bob@startup.io, etc.)\n\
+         Web Test User:    webtest@pierre.dev / {WEB_TEST_PASSWORD}\n\
+         Mobile Test User: mobiletest@pierre.dev / {MOBILE_TEST_PASSWORD}\n\
+         Demo Users:       {DEMO_USER_PASSWORD} (for alice@acme.com, bob@startup.io, etc.)\n\
          \n\
          Done! Restart the server to see the demo data in the dashboard."
     );

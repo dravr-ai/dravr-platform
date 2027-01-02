@@ -11,7 +11,7 @@
 
 use axum::{
     extract::{ConnectInfo, Form, Query, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
     Json, Router,
@@ -44,16 +44,21 @@ use pierre_database::database::repositories::{TenantRepository, UserRepository};
 use pierre_database::repositories::{
     HostProfileClaimRepository, OAuthStandingPolicyRepository, PendingStepUpRepository,
 };
+use pierre_middleware::PeerAddress;
 use pierre_services::auth::AuthService;
 use secrecy::{ExposeSecret, SecretString};
 use std::fmt;
 use std::future::ready;
-use std::{collections::HashMap, net::SocketAddr, sync::Arc};
+use std::{
+    collections::HashMap,
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+};
 use tokio::task::spawn_blocking;
 use tracing::{debug, error, info, warn};
 
 use crate::authorize_redirect::{code_redirect, error_redirect, rejection_response};
-use crate::oauth2_rate_limited::{page_refusal, refusal};
+use crate::oauth2_rate_limited::{page_refusal, refusal, with_wait};
 
 use self::authorize_params::requests_fresh_login;
 use self::pages::ConsentReader;
@@ -331,17 +336,26 @@ impl OAuth2Routes {
             return refused;
         }
 
-        // Registrations no user has authorized yet are capped; past the cap the
-        // refusal is a 429 like the rate limiter's, in the same body shape.
-        let ceiling = context.config.client_retention.max_pending_registrations;
-        let client_manager = ClientRegistrationManager::new(context.oauth2_server.clone());
+        // Registrations no user has authorized yet are capped, in all and per
+        // address a day; the refusal is a 429 like the rate limiter's, in the
+        // same body shape.
+        let retention = &context.config.client_retention;
+        let ceiling = retention.max_pending_registrations;
+        let client_manager = ClientRegistrationManager::new(context.oauth2_server.clone())
+            .registering_from(
+                limiter.client_address(addr.ip(), &headers),
+                retention.max_unused_per_address_per_day,
+            );
 
         match client_manager
             .register_client_with_auth_method(payload.request, payload.auth_method, ceiling)
             .await
         {
             Ok(response) => (StatusCode::CREATED, Json(response)).into_response(),
-            Err(error) => (error.http_status(), Json(error)).into_response(),
+            Err(error) => {
+                let wait = error.retry_after;
+                with_wait((error.http_status(), Json(error)).into_response(), wait)
+            }
         }
     }
 
@@ -380,6 +394,7 @@ impl OAuth2Routes {
         // Check the request before the user is asked to log in or consent, so
         // a refusal reaches the client the way RFC 6749 Section 4.1.2.1 sends it.
         let checked = match Self::authorization_server(&context)
+            .for_client(Some(limiter.client_address(addr.ip(), &headers)))
             .check_authorize_request(&request)
             .await
         {
@@ -401,7 +416,13 @@ impl OAuth2Routes {
         let (user_id, tenant_id) = if resolved.honours_prompt && requests_fresh_login(&params) {
             (None, None)
         } else {
-            Self::extract_authenticated_user(&headers, &context).await
+            match Self::extract_authenticated_user(&headers, &context).await {
+                Ok(session) => session,
+                Err(error) => {
+                    let text = ConsentText::for_browser(&context.strings, &headers);
+                    return Self::render_oauth_error_response(&error, &text);
+                }
+            }
         };
 
         // If no authenticated user, redirect to login page with OAuth parameters
@@ -449,10 +470,17 @@ impl OAuth2Routes {
         .await
     }
 
+    /// The user and active tenant the request's sign-in cookie names, both
+    /// `None` without a live session.
+    ///
+    /// # Errors
+    ///
+    /// A server error when whether the session ended cannot be read: the
+    /// athlete is told so, never sent to sign in again.
     async fn extract_authenticated_user(
         headers: &HeaderMap,
         context: &OAuth2Context,
-    ) -> (Option<uuid::Uuid>, Option<String>) {
+    ) -> Result<(Option<uuid::Uuid>, Option<String>), OAuth2Error> {
         let Some((cookie, token)) = headers
             .get(header::COOKIE)
             .and_then(|cookie_value| cookie_value.to_str().ok())
@@ -464,11 +492,11 @@ impl OAuth2Routes {
                 )
             })
         else {
-            return (None, None);
+            return Ok((None, None));
         };
-        Self::validate_session_token(cookie, &token, context)
-            .await
-            .map_or((None, None), |(uid, tid)| (Some(uid), tid))
+        Ok(Self::validate_session_token(cookie, &token, context)
+            .await?
+            .map_or((None, None), |(uid, tid)| (Some(uid), tid)))
     }
 
     /// The user and active tenant a sign-in cookie names. An impersonation
@@ -478,27 +506,21 @@ impl OAuth2Routes {
         cookie: SignInCookie,
         token: &str,
         context: &OAuth2Context,
-    ) -> Option<(uuid::Uuid, Option<String>)> {
-        let validated = Self::sign_in_claims(cookie, token, context).await;
-        match validated {
-            Ok(claims) => {
-                info!(
-                    "OAuth authorization for authenticated user_id: {}",
-                    claims.sub
-                );
-                if let Ok(user_uuid) = uuid::Uuid::parse_str(&claims.sub) {
-                    // Get active tenant from claims
-                    Some((user_uuid, claims.active_tenant_id.clone()))
-                } else {
-                    warn!("Invalid user ID format in JWT: {}", claims.sub);
-                    None
-                }
-            }
+    ) -> Result<Option<(uuid::Uuid, Option<String>)>, OAuth2Error> {
+        let claims = match Self::sign_in_claims(cookie, token, context).await {
+            Ok(claims) => claims,
             Err(e) => {
                 warn!("Invalid session token in OAuth authorization: {}", e);
-                None
+                return Ok(None);
             }
-        }
+        };
+        let Ok(user_id) = uuid::Uuid::parse_str(&claims.sub) else {
+            warn!("Invalid user ID format in JWT: {}", claims.sub);
+            return Ok(None);
+        };
+        info!("OAuth authorization for authenticated user_id: {user_id}");
+        let live = Self::session_is_live(context, &claims, user_id).await?;
+        Ok(live.then_some((user_id, claims.active_tenant_id)))
     }
 
     /// The claims a sign-in cookie carries, read by the validator its
@@ -746,6 +768,17 @@ impl OAuth2Routes {
         .with_agent_write_offered(picker::agent_write_offered(&context.strings))
     }
 
+    /// The client a request came from, when the router was served with its
+    /// peer.
+    fn client_of(
+        context: &OAuth2Context,
+        peer: PeerAddress,
+        headers: &HeaderMap,
+    ) -> Option<IpAddr> {
+        peer.0
+            .map(|peer| context.rate_limiter.client_address(peer, headers))
+    }
+
     /// Mint an authorization code and redirect back to the client.
     ///
     /// Reached only with a request [`OAuth2AuthorizationServer::check_authorize_request`]
@@ -887,13 +920,10 @@ impl OAuth2Routes {
             )
                 .into_response();
         }
-        let mut response = (error.http_status(), body).into_response();
-        if let Some(wait) = error.retry_after {
-            response
-                .headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from(wait));
-        }
-        response
+        with_wait(
+            (error.http_status(), body).into_response(),
+            error.retry_after,
+        )
     }
 
     /// Handle validate and refresh request (POST /oauth2/validate-and-refresh)
@@ -953,13 +983,7 @@ impl OAuth2Routes {
             StatusCode::SERVICE_UNAVAILABLE
         };
         let wait = verdict.retry_after;
-        let mut response = (status, Json(verdict)).into_response();
-        if let Some(wait) = wait {
-            response
-                .headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from(wait));
-        }
-        response
+        with_wait((status, Json(verdict)).into_response(), wait)
     }
 
     /// Handle OAuth login page (GET /oauth2/login)

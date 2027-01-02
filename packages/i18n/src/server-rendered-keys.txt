@@ -417,7 +417,6 @@ healthFields.verification_status
 healthFields.vo2max_ml_kg_min
 healthFields.weight_kg
 hosted.common.accountTitle
-hosted.common.appStepBody
 hosted.common.back
 hosted.common.checkNotification
 hosted.common.checkPhone
@@ -439,7 +438,6 @@ hosted.common.loggingInAria
 hosted.common.loginFailed
 hosted.common.mayTakeTime
 hosted.common.noPromptHint
-hosted.common.openInApp
 hosted.common.otpLabelNamed
 hosted.common.otpTitle
 hosted.common.passwordLabel
@@ -464,11 +462,6 @@ hosted.common.verifyingCode
 hosted.common.waitingApprovalAria
 hosted.common.waitingAria
 hosted.common.yourChatApp
-hosted.connectConfirm.body
-hosted.connectConfirm.cancel
-hosted.connectConfirm.connect
-hosted.connectConfirm.otherAccount
-hosted.connectConfirm.title
 hosted.connectOwner.body
 hosted.connectOwner.cancel
 hosted.connectOwner.lapsedBody
@@ -834,6 +827,7 @@ messaging.link.signup_created
 messaging.link.signup_failed
 messaging.link.signup_offer
 messaging.link.success
+messaging.link.success_new_password
 messaging.link.too_many_attempts
 messaging.link.verification_error
 messaging.live_read.overtaken

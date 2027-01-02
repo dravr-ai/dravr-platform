@@ -26,7 +26,7 @@ use pierre_middleware::auth::ScopedDoor;
 use pierre_test_support::account::delete_account;
 use secrecy::{ExposeSecret, SecretString};
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use axum::extract::connect_info::MockConnectInfo;
@@ -41,27 +41,32 @@ use helpers::google_oidc::{
 };
 use helpers::google_token::{now_secs, unreachable_key_set_url, TestSigner};
 use helpers::notify_capture::{capture_logs, capture_notify, named, only};
+use helpers::sign_up::{alter_store, with_bot_check, HIDE_SESSION_CUTOFF};
 use pierre_auth::config::{GoogleSignInConfig, OAuth2ServerConfig, PasskeyConfig};
 use pierre_auth::dto::auth::{LoginRequest, RegisterRequest};
 use pierre_auth::google_oidc::google_callback_url;
+use pierre_auth::human_check::HumanCheckVerdict;
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
 use pierre_auth::oauth2_server::first_party::MOBILE_CLIENT_ID;
 use pierre_auth::oauth2_server::models::ClientRegistrationRequest;
 use pierre_auth::oauth2_server::rate_limiting::OAuth2RateLimiter;
 use pierre_auth::security::cookies::auth_cookie_name;
+use pierre_config::constants::oauth_rate_limiting::SIGN_UP_RPM;
 use pierre_config::environment::ServerConfig;
 use pierre_core::constants::legal::{PRIVACY_ACCEPTANCE_VERSION, TERMS_ACCEPTANCE_VERSION};
 use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
 use pierre_core::errors::ErrorCode;
 use pierre_core::models::{
     default_locale, ApiKey, ApiKeyTier, CreateUserMcpTokenRequest, LegalAcceptanceSource,
-    LegalAcceptanceSurface, OAuth2RefreshToken, User, UserStatus, FEDERATED_ONLY_PASSWORD_HASH,
+    LegalAcceptanceSurface, OAuth2AuthCode, OAuth2RefreshToken, User, UserStatus,
+    FEDERATED_ONLY_PASSWORD_HASH,
 };
 use pierre_database::backends::shared::keyring::SealDomain;
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_identity::oauth2::{OAuth2Context, OAuth2Routes};
 use pierre_services::auth::{FederatedIdentity, ProviderSubject, SignupSource};
+use pierre_services::signup_guards::meter_sign_up;
 use pierre_services::signup_policy::{set_signup_policy, SignupPolicyUpdate, SIGNUP_PAUSED};
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -144,6 +149,13 @@ impl Fixture {
             signer,
             client_id,
         }
+    }
+
+    /// The same deployment with a bot check on its sign-up form, what
+    /// activation on a proven address needs.
+    fn with_sign_up_check(mut self) -> Self {
+        self.resources = with_bot_check(&self.resources, HumanCheckVerdict::Passed);
+        self
     }
 
     fn routes(&self) -> axum::Router {
@@ -375,6 +387,19 @@ pub(crate) async fn resources_with(oauth2_server: OAuth2ServerConfig) -> Arc<Ser
 
 /// The OAuth routes as the server mounts them, Google sign-in included.
 pub(crate) fn oauth2_routes(resources: &Arc<ServerContext>) -> axum::Router {
+    let limiter = OAuth2RateLimiter::new(
+        None,
+        OAuth2RateLimiter::local_window_store(),
+        &resources.common.config.rate_limiting,
+    );
+    oauth2_routes_with(resources, Arc::new(limiter))
+}
+
+/// [`oauth2_routes`] counting in `limiter`'s windows.
+fn oauth2_routes_with(
+    resources: &Arc<ServerContext>,
+    rate_limiter: Arc<OAuth2RateLimiter>,
+) -> axum::Router {
     let context = OAuth2Context {
         database: resources.agent.database.clone(),
         oauth2_server: resources.common.repos.oauth2_server.clone(),
@@ -386,11 +411,7 @@ pub(crate) fn oauth2_routes(resources: &Arc<ServerContext>) -> axum::Router {
         auth_manager: resources.auth.auth_manager.clone(),
         jwks_manager: resources.auth.jwks_manager.clone(),
         config: Arc::new(resources.common.config.oauth2_server.clone()),
-        rate_limiter: Arc::new(OAuth2RateLimiter::new(
-            None,
-            OAuth2RateLimiter::local_window_store(),
-            &resources.common.config.rate_limiting,
-        )),
+        rate_limiter,
         dpop_proofs: resources.auth.dpop_proofs.clone(),
         refresh_token_expiry_days: 30,
         session_cookie_max_age_secs: 86_400,
@@ -1552,6 +1573,39 @@ async fn proving_an_unverified_accounts_email_retires_every_credential_it_held()
     let tenant_id = repos.tenants.list_for_user(squatted.id).await.unwrap()[0]
         .id
         .to_string();
+    let app_code = format!("app-code-{}", Uuid::new_v4().simple());
+    repos
+        .oauth2_server
+        .store_auth_code(&OAuth2AuthCode {
+            code: app_code.clone(),
+            client_id: MOBILE_CLIENT_ID.to_owned(),
+            user_id: squatted.id,
+            tenant_id: tenant_id.clone(),
+            redirect_uri: REDIRECT.to_owned(),
+            scope: None,
+            expires_at: Timestamp::now() + Elapsed::minutes(10),
+            used: false,
+            state: None,
+            code_challenge: None,
+            code_challenge_method: None,
+            resource: None,
+            client_grant_id: None,
+            dpop_jkt: None,
+        })
+        .await
+        .unwrap();
+    let app_session = format!(
+        "Bearer {}",
+        common::generate_test_token(&f.resources, &squatted).await
+    );
+    let middleware = &f.resources.auth.auth_middleware;
+    assert!(
+        middleware
+            .authenticate_request(Some(&app_session))
+            .await
+            .is_ok(),
+        "the session is served until the address is proven"
+    );
     let connector_refresh = format!("connector-refresh-{}", Uuid::new_v4().simple());
     repos
         .oauth2_server
@@ -1628,6 +1682,22 @@ async fn proving_an_unverified_accounts_email_retires_every_credential_it_held()
         .await;
     assert_eq!(hosted.status(), 401);
     assert!(accounts.refresh_session(&session_refresh).await.is_err());
+    assert!(
+        repos
+            .oauth2_server
+            .consume_auth_code(&app_code, MOBILE_CLIENT_ID, REDIRECT, Timestamp::now())
+            .await
+            .unwrap()
+            .is_none(),
+        "a code not yet redeemed opens no session"
+    );
+    assert!(
+        middleware
+            .authenticate_request(Some(&app_session))
+            .await
+            .is_err(),
+        "a session minted before the sign-in is refused"
+    );
     assert!(
         repos
             .oauth2_server
@@ -1969,11 +2039,60 @@ async fn the_hosted_login_cookie_signs_in_the_authorize_flow_only() {
         .starts_with("/oauth2/login?"));
 }
 
+#[tokio::test]
+async fn the_hosted_cookie_ends_with_the_accounts_sessions() {
+    let f = Fixture::new().await;
+    let user = f.account("ended@gmail.com", true).await;
+    let signed_in = f
+        .sign_in(|n| GoogleIdClaims::issued("108000000000002224001", "ended@gmail.com", n))
+        .await;
+    let cookie = format!(
+        "{SESSION}={}",
+        session(&signed_in).expect("a hosted session")
+    );
+    let authorize = || {
+        AxumTestRequest::get(&expected_authorize(&f.client_id))
+            .header("cookie", &cookie)
+            .send(f.routes())
+    };
+    assert_eq!(
+        authorize().await.status(),
+        200,
+        "the consent screen renders"
+    );
+
+    f.resources
+        .common
+        .repos
+        .account_access
+        .end_sessions_before(user.id, i64::MAX)
+        .await
+        .unwrap();
+    let refused = authorize().await;
+    assert_eq!(refused.status(), 303, "{}", refused.body_text());
+    assert!(
+        refused
+            .header("location")
+            .unwrap()
+            .starts_with("/oauth2/login?"),
+        "an ended session signs in again"
+    );
+
+    alter_store(&f.resources, HIDE_SESSION_CUTOFF).await;
+    let faulted = authorize().await;
+    assert_eq!(
+        faulted.status(),
+        500,
+        "one that cannot be read is a fault, not a sign-out: {}",
+        faulted.body_text()
+    );
+}
+
 // ── K: the admin's sign-up bounds on the connector door (carnet#1057) ────
 
 impl Fixture {
     async fn signup_policy(&self, update: SignupPolicyUpdate) {
-        set_signup_policy(&self.resources.agent.database, update)
+        set_signup_policy(&self.resources.agent.database, update, true)
             .await
             .unwrap();
     }
@@ -2019,40 +2138,114 @@ async fn refused_as_paused(f: &Fixture, subject: &str, email: &str) {
     assert!(f.subject_owner(subject).await.is_none(), "no Google link");
 }
 
+/// The hosted page renders no bot check, so where sign-up has one a newcomer
+/// goes to the form that does and nothing is written here; an athlete who has
+/// an account signs in as before.
 #[tokio::test]
-async fn with_sign_up_open_to_verified_addresses_a_fresh_google_identity_reaches_the_accept_page() {
-    let f = Fixture::new().await;
+async fn with_a_sign_up_check_a_newcomer_is_sent_to_the_create_account_form() {
+    let f = Fixture::new().await.with_sign_up_check();
     f.self_activating().await;
 
-    let (events, guard) = capture_notify();
     let callback = f
         .sign_in(|n| GoogleIdClaims::issued("108000000000001057001", "stranger@gmail.com", n))
         .await;
-    drop(guard);
     assert_eq!(callback.status(), 303, "{}", callback.body_text());
-
-    // No allow-list entry, no auto-approval: the proven address activated it.
-    let user = f.user("stranger@gmail.com").await.unwrap();
-    assert_eq!(user.user_status, UserStatus::Active);
+    let config = &f.resources.common.config;
+    let web_app = config.frontend_url.as_deref().unwrap_or(&config.base_url);
     assert_eq!(
-        user.approved_by, None,
-        "a policy, not a person, admitted it"
+        callback.header("location"),
+        Some(format!("{web_app}/register").as_str()),
+        "the web app's create-account form"
     );
-    assert!(f.verified(user.id).await);
+    assert!(session(&callback).is_none(), "no session cookie");
+    assert!(clears_transaction(&callback), "the sign-in is spent");
+    assert!(f.user("stranger@gmail.com").await.is_none(), "no user row");
     assert!(
-        named(&events, "user.pending_approval").is_empty(),
-        "nothing waits for an admin"
+        f.subject_owner("108000000000001057001").await.is_none(),
+        "no Google link"
     );
-    assert_eq!(only(&events, "user.signed_up").field("source"), "google");
 
-    let jwt = session(&callback).unwrap();
-    // A new account accepts the Terms and the Privacy Policy before consent
-    // (carnet#1081).
-    let page = authorize_page(&f, callback.header("location").unwrap(), &jwt).await;
-    assert_eq!(page.status(), 200, "{}", page.body_text());
+    f.account("member@gmail.com", true).await;
+    let member = f
+        .sign_in(|n| GoogleIdClaims::issued("108000000000001057006", "member@gmail.com", n))
+        .await;
+    assert_eq!(
+        member.header("location"),
+        Some(expected_authorize(&f.client_id).as_str()),
+        "an existing account signs in"
+    );
+    assert!(session(&member).is_some(), "with a session");
+}
+
+/// The accounts one address opens here count in the window the register form
+/// counts in; a sign-in to an existing account does not.
+#[tokio::test]
+async fn first_google_sign_ins_count_in_the_sign_up_window() {
+    let f = Fixture::new().await;
+    // The address's window under test, not the hourly ceiling.
+    f.signup_policy(SignupPolicyUpdate {
+        hourly_limit: Some(0),
+        ..Default::default()
+    })
+    .await;
+    f.account("member@gmail.com", true).await;
+    let limiter = OAuth2RateLimiter::new(
+        None,
+        OAuth2RateLimiter::local_window_store(),
+        &f.resources.common.config.rate_limiting,
+    );
+    let routes = oauth2_routes_with(&f.resources, Arc::new(limiter.clone()));
+    let client = IpAddr::from([127, 0, 0, 1]);
+    for n in 1..SIGN_UP_RPM {
+        meter_sign_up(&limiter, Some(client))
+            .await
+            .unwrap_or_else(|e| panic!("sign-up {n} is within the window: {e}"));
+    }
+
+    let sign_in = |subject: &'static str, email: &'static str| {
+        let routes = routes.clone();
+        let f = &f;
+        async move {
+            let started = f.start().await;
+            f.google
+                .set_id_token(&f.signer.mint(&GoogleIdClaims::issued(
+                    subject,
+                    email,
+                    &started.nonce,
+                )));
+            AxumTestRequest::get(&format!(
+                "/oauth2/login/google/callback?state={}&code={}",
+                urlencoding::encode(&started.state),
+                fresh_code()
+            ))
+            .header("cookie", &started.cookie)
+            .send(routes)
+            .await
+        }
+    };
+
+    let last = sign_in("108000000000001057010", "within@gmail.com").await;
+    assert_eq!(last.status(), 303, "{}", last.body_text());
     assert!(
-        page.body_text().contains("action=\"/oauth2/legal-accept\""),
-        "the accept page"
+        f.user("within@gmail.com").await.is_some(),
+        "the window's last place opens an account"
+    );
+
+    let over = sign_in("108000000000001057011", "over@gmail.com").await;
+    assert_eq!(over.status(), 429, "{}", over.body_text());
+    assert!(
+        over.header("retry-after").is_some(),
+        "the refusal says when to retry"
+    );
+    assert!(session(&over).is_none(), "no session cookie");
+    assert!(f.user("over@gmail.com").await.is_none(), "no user row");
+
+    let member = sign_in("108000000000001057012", "member@gmail.com").await;
+    assert_eq!(
+        member.status(),
+        303,
+        "an existing account is outside the window: {}",
+        member.body_text()
     );
 }
 
@@ -2131,7 +2324,7 @@ async fn without_self_activation_a_fresh_google_identity_waits_and_consent_says_
 
 #[tokio::test]
 async fn a_self_activating_account_not_yet_confirmed_is_told_to_confirm_its_email_at_consent() {
-    let f = Fixture::new().await;
+    let f = Fixture::new().await.with_sign_up_check();
     f.self_activating().await;
     let registered = f
         .resources

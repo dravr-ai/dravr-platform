@@ -30,7 +30,6 @@ mod slack_coach_access_action {
         CoachAccessRequest, CoachAccessStatus, Tenant, TenantId, User, UserStatus,
     };
     use pierre_core::permissions::UserRole;
-    use pierre_database::backends::{CreateChannelLinkParams, MessagingRepository};
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
     use pierre_test_support::account::accept_current_terms;
@@ -42,6 +41,7 @@ mod slack_coach_access_action {
 
     use crate::common::{create_test_server_resources_with_config, test_server_config};
     use crate::helpers::axum_test::AxumTestRequest;
+    use crate::helpers::channel_bots::{deployment_slack_bot, link_chat};
     use crate::helpers::notify_capture::{capture_notify, named, only, CapturedEvents};
 
     const SIGNING_SECRET: &str = "slack_coach_access_secret_1092";
@@ -105,24 +105,11 @@ mod slack_coach_access_action {
         (user_id, tenant_id)
     }
 
-    /// Link `slack_user` to the account — the row the messaging link flow
-    /// writes, and the only proof the clicker owns it.
-    async fn link_slack(
-        resources: &ServerContext,
-        (user_id, tenant_id): (Uuid, TenantId),
-        slack_user: &str,
-    ) {
-        let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
-        db.create_channel_link(&CreateChannelLinkParams {
-            id: &Uuid::new_v4().to_string(),
-            tenant_id,
-            user_id: &user_id.to_string(),
-            channel_type: "slack",
-            channel_user_id: slack_user,
-            display_name: Some("Decider"),
-        })
-        .await
-        .unwrap();
+    /// Link `slack_user` to the account through the deployment's Slack bot,
+    /// as the messaging link flow does: the only proof the clicker owns it.
+    async fn link_slack(resources: &ServerContext, user_id: Uuid, slack_user: &str) {
+        let bot = deployment_slack_bot(resources, SIGNING_SECRET).await;
+        link_chat(resources, bot, "slack", slack_user, user_id).await;
     }
 
     /// A linked account with `role` and `status`, tapping as `slack_user`.
@@ -132,15 +119,15 @@ mod slack_coach_access_action {
         role: UserRole,
         status: UserStatus,
     ) -> Uuid {
-        let owner = account(
+        let (user_id, _) = account(
             resources,
             &format!("{}@example.com", slack_user.to_lowercase()),
             role,
             status,
         )
         .await;
-        link_slack(resources, owner, slack_user).await;
-        owner.0
+        link_slack(resources, user_id, slack_user).await;
+        user_id
     }
 
     /// A pending request from a coach without coach access: its id and the

@@ -12,6 +12,9 @@ pub(crate) mod apple_oidc;
 pub(crate) mod axum_test;
 /// The billing switch, opened or closed as an admin does.
 pub(crate) mod billing_switch;
+/// Workspaces, the messaging bots they hold and the chats linked through them.
+#[cfg(feature = "client-messaging")]
+pub(crate) mod channel_bots;
 pub(crate) mod chat_scenario;
 /// A local stand-in for the Cloud Tasks API that records every task it is handed.
 pub(crate) mod cloud_tasks_stub;
@@ -49,8 +52,11 @@ pub(crate) mod impersonation;
 /// Answers the turn's language-classification call so a scripted mock keeps
 /// its script for the turn.
 pub(crate) mod language_classification;
-/// The chat link page past its sign-in: its confirmation read and answered.
+/// The chat link page past its sign-in: the link of the reader's own it starts.
 pub(crate) mod link_page;
+/// The offline adapter factory with its linking origin at a stand-in.
+#[cfg(feature = "client-messaging")]
+pub(crate) mod linking_at;
 /// The live lanes' waits and per-turn usage reads (contremaitre overlay, turn wait, `llm_usage`).
 pub(crate) mod live_lane;
 /// The live lanes' seeding mechanics (athletes, onboarding, recipes, groups, run schedules).
@@ -74,6 +80,8 @@ pub(crate) use crate::common::offline_channel;
 /// what a turn put on the wire.
 pub(crate) mod recording_llm;
 pub(crate) mod sciotte_mock;
+/// A bot check that answers as told, the account an address holds, the work a route leaves behind.
+pub(crate) mod sign_up;
 /// A provider key stood in by an account answering from memory, served over
 /// every transport.
 pub(crate) mod stand_in_provider;

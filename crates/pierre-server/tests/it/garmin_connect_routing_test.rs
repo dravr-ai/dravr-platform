@@ -33,6 +33,7 @@ use crate::helpers::sciotte_mock::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+use crate::helpers::starter_browser::owners_routes;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -54,7 +55,6 @@ use pierre_core::models::{
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::provider_link_token::mint_connect_link_token;
 use pierre_providers::core::ActivityQueryParams;
-use pierre_routes_auth::AuthRoutes;
 use pierre_services::health_sync::PierreSyncStorage;
 use pierre_services::provider_history;
 use pierre_tool_runtime::activity_fetch::{fetch_provider_activities, fetch_provider_head};
@@ -146,7 +146,7 @@ async fn cards(resources: &Arc<ServerContext>, user: &User) -> Vec<Value> {
     let token = common::generate_test_token(resources, user).await;
     let resp = AxumTestRequest::get("/api/providers")
         .header("authorization", &format!("Bearer {token}"))
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     assert_eq!(resp.status(), 200);
     let body: Value = serde_json::from_str(&resp.text()).unwrap();
@@ -181,7 +181,7 @@ async fn picker_page(resources: &Arc<ServerContext>, user_id: Uuid, tenant: Tena
         "/providers/connect?token={}",
         urlencoding::encode(&token)
     ))
-    .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+    .send_opening_link(owners_routes(resources.auth_routes_context()))
     .await;
     assert_eq!(resp.status(), 200);
     resp.text()
@@ -318,7 +318,7 @@ async fn a_garmin_oauth_start_with_1000_seats_used_falls_back_to_the_usr_pwd_con
         "/api/providers/connect/oauth-init/garmin?token={}",
         urlencoding::encode(&link)
     ))
-    .send(AuthRoutes::routes(resources.auth_routes_context()))
+    .send(owners_routes(resources.auth_routes_context()))
     .await;
     assert_eq!(
         resp.status(),
@@ -345,7 +345,7 @@ async fn a_garmin_oauth_start_with_1000_seats_used_falls_back_to_the_usr_pwd_con
     let jwt = common::generate_test_token(&resources, &user).await;
     let resp = AxumTestRequest::get("/api/oauth/authorize/garmin")
         .header("authorization", &format!("Bearer {jwt}"))
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     assert_ne!(
         resp.status(),
@@ -372,7 +372,7 @@ async fn a_garmin_oauth_start_with_1000_seats_used_falls_back_to_the_usr_pwd_con
     let jwt = common::generate_test_token(&resources, &holder_user).await;
     let resp = AxumTestRequest::get("/api/oauth/authorize/garmin")
         .header("authorization", &format!("Bearer {jwt}"))
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     assert_eq!(
         resp.status(),

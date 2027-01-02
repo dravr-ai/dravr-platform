@@ -62,8 +62,8 @@ impl AuthService {
     /// The account is then created as any self-serve one is and the code is
     /// redeemed against it; a code that was used up between the check and
     /// the claim leaves the account Pending rather than failing it. An
-    /// account registration already made active (an admin allowed its
-    /// address) still spends the code, so a coach's code joins its group; a
+    /// account registration already made active (every registration is
+    /// approved) still spends the code, so a coach's code joins its group; a
     /// claim that fails there leaves the account active and in no group.
     ///
     /// # Errors
@@ -93,12 +93,12 @@ impl AuthService {
         let user_id = Uuid::parse_str(&response.user_id)
             .map_err(|e| AppError::internal(format!("Registration returned a bad id: {e}")))?;
         if response.user_status == UserStatus::Active {
-            // An admin's allow already activated the account; the code
+            // Registration already activated the account; the code
             // still carries the coach's group, so it is spent and joined.
             return match self.redeem_for_active_signup(user_id, code).await {
                 Ok(redeemed) => Ok((response, Some(redeemed))),
                 Err(e) => {
-                    warn!(user_id = %user_id, error = %e, "Signup code not redeemed for an account its allow activated; it joins no group");
+                    warn!(user_id = %user_id, error = %e, "Signup code not redeemed for an account registration activated; it joins no group");
                     Ok((response, None))
                 }
             };
@@ -143,7 +143,7 @@ impl AuthService {
         };
         if user.user_status != UserStatus::Pending
             || email_held(repos, &user.email).await
-            || self.activates_on_verified(&user.email).await
+            || self.admitted_once_proven(&user.email).await
         {
             return;
         }
@@ -220,7 +220,7 @@ impl AuthService {
 
         let claimed = self.claim_and_record(user_id, code).await?;
 
-        let status = if self.email_already_proven(&user).await? {
+        let status = if repos.email_verification.is_verified(user_id).await? {
             let stored = self.activate_by_code(&user, claimed.granted_by).await?;
             // Suspended since this redemption read the account pending: the
             // answer a suspended account gets above, with nothing activated.
@@ -240,10 +240,10 @@ impl AuthService {
         })
     }
 
-    /// Redeem a code for an account registration has just made active (an
-    /// admin allowed its address): one use is claimed and recorded, and the
+    /// Redeem a code for an account registration has just made active
+    /// (every registration is approved): one use is claimed and recorded, and the
     /// redemption is marked activated so no later confirmation reapplies it.
-    /// The account's approver is left as the allow set it.
+    /// The account's approver is left as registration set it.
     async fn redeem_for_active_signup(
         &self,
         user_id: Uuid,
@@ -310,26 +310,17 @@ impl AuthService {
         Ok(claimed)
     }
 
-    /// The redemption waiting to activate `user`: one is recorded, it has not
-    /// activated the account yet, and the account's address is now proven.
-    /// A read that fails counts as none, so a hiccup never activates anyone.
+    /// The redemption waiting to activate `user_id`, whose address is proven:
+    /// one is recorded and it has not activated the account yet. A read that
+    /// fails counts as none, so a hiccup never activates anyone.
     pub(super) async fn code_awaiting_activation(
         &self,
-        user: &User,
+        user_id: Uuid,
     ) -> Option<SignupCodeRedemption> {
-        let redemption = match self.data.repos().signup_codes.redemption_for(user.id).await {
-            Ok(Some(redemption)) if redemption.activated_at.is_none() => redemption,
-            Ok(_) => return None,
+        match self.data.repos().signup_codes.redemption_for(user_id).await {
+            Ok(redemption) => redemption.filter(|r| r.activated_at.is_none()),
             Err(e) => {
-                warn!(user_id = %user.id, error = %e, "Could not read the account's signup code; it stays pending");
-                return None;
-            }
-        };
-        match self.email_already_proven(user).await {
-            Ok(true) => Some(redemption),
-            Ok(false) => None,
-            Err(e) => {
-                warn!(user_id = %user.id, error = %e, "Could not read the verification state; it stays pending");
+                warn!(user_id = %user_id, error = %e, "Could not read the account's signup code; it stays pending");
                 None
             }
         }

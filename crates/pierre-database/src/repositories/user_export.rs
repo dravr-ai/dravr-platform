@@ -419,7 +419,7 @@ macro_rules! user_export_tables_sql {
 user_export_tables_sql!(
     // The account. The row is the athlete's by its id alone: the tenant it names
     // may be null, and a null must not drop the account from its own export.
-    "users" { rows: [uuid "id"], tenant: none, except: ["password_hash"], page: 5, key: [uuid "id"] },
+    "users" { rows: [uuid "id"], tenant: none, except: ["password_hash", "password_browser_hash", "sessions_end_before"], page: 5, key: [uuid "id"] },
     "tenant_users" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [uuid "id"] },
     "user_profiles" { rows: [uuid "user_id"], tenant: none, except: [], page: 5, key: [uuid "user_id"] },
     "user_configurations" { rows: [uuid "user_id"], tenant: none, except: [], page: 5, key: [uuid "user_id"] },

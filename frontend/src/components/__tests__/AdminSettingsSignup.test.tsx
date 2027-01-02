@@ -40,8 +40,11 @@ const { adminApi } = await import('../../services/api')
 const OPEN: SignupSetting = {
   open: true,
   daily_limit: 50,
+  hourly_limit: 5,
   activate_on_verified_email: false,
+  activation_needs_human_check: false,
   counted: 12,
+  counted_last_hour: 2,
   counted_since: '2026-10-22T08:30:00Z',
   turnstile_configured: true,
   description: 'Who may create an account, and how many per day.',
@@ -67,7 +70,9 @@ describe('AdminSettings sign-up guards', () => {
 
     expect(await screen.findByTestId('signup-counted')).toHaveTextContent('12 / 50')
     expect(screen.getByTestId('signup-counted-since')).toHaveTextContent(/^counted since .*2026/)
+    expect(screen.getByTestId('signup-counted-last-hour')).toHaveTextContent('2 / 5')
     expect(screen.getByTestId('signup-turnstile-configured')).toHaveTextContent('Yes')
+    expect(screen.queryByTestId('signup-activation-needs-check')).not.toBeInTheDocument()
     expect(screen.getByText(OPEN.description)).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'Sign-up open' })).toHaveAttribute('aria-checked', 'true')
   })
@@ -93,6 +98,40 @@ describe('AdminSettings sign-up guards', () => {
     await waitFor(() =>
       expect(adminApi.updateSignupSetting).toHaveBeenCalledWith({ activate_on_verified_email: true }),
     )
+  })
+
+  it('offers the activation only once the bot check is configured', async () => {
+    vi.mocked(adminApi.getSignupSetting).mockResolvedValue({ ...OPEN, turnstile_configured: false })
+    renderSettings()
+
+    expect(await screen.findByTestId('signup-activation-needs-check')).toHaveTextContent(
+      'Needs the bot check to be configured first.',
+    )
+    expect(screen.getByRole('switch', { name: 'Activate on verified email' })).toBeDisabled()
+  })
+
+  it('says an activation that waits for the bot check is off', async () => {
+    vi.mocked(adminApi.getSignupSetting).mockResolvedValue({
+      ...OPEN,
+      turnstile_configured: false,
+      activation_needs_human_check: true,
+    })
+    renderSettings()
+
+    expect(await screen.findByTestId('signup-activation-needs-check')).toHaveTextContent(
+      'Set, but off until the bot check is configured',
+    )
+  })
+
+  it('saves a new hourly ceiling, sending only that field', async () => {
+    vi.mocked(adminApi.updateSignupSetting).mockResolvedValue({ ...OPEN, hourly_limit: 8 })
+    renderSettings()
+
+    fireEvent.change(await screen.findByLabelText('Hourly sign-up limit'), { target: { value: '8' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save hourly limit' }))
+
+    await waitFor(() => expect(adminApi.updateSignupSetting).toHaveBeenCalledWith({ hourly_limit: 8 }))
+    await waitFor(() => expect(screen.getByTestId('signup-counted-last-hour')).toHaveTextContent('2 / 8'))
   })
 
   it('saves a new daily ceiling, 0 meaning none, and refuses a value that is not a whole number', async () => {
@@ -124,27 +163,27 @@ describe('AdminSettings sign-up guards', () => {
     })
     renderSettings()
 
-    fireEvent.click(await screen.findByRole('button', { name: "Reset today's count" }))
+    fireEvent.click(await screen.findByRole('button', { name: "Reset the counts" }))
     // The first click only asks.
     expect(adminApi.resetSignupCount).not.toHaveBeenCalled()
-    expect(screen.getByText("Reset today's count?")).toBeInTheDocument()
+    expect(screen.getByText("Reset the counts?")).toBeInTheDocument()
     expect(screen.getByText(/another 50 accounts can be created/)).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reset count' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reset counts' }))
 
     await waitFor(() => expect(adminApi.resetSignupCount).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(screen.getByTestId('signup-counted')).toHaveTextContent('0 / 50'))
-    expect(screen.getByText("Today's count restarted from zero.")).toBeInTheDocument()
-    expect(screen.queryByText("Reset today's count?")).not.toBeInTheDocument()
+    expect(screen.getByText("The counts restarted from zero.")).toBeInTheDocument()
+    expect(screen.queryByText("Reset the counts?")).not.toBeInTheDocument()
   })
 
   it('leaves the count alone when the dialog is cancelled', async () => {
     renderSettings()
 
-    fireEvent.click(await screen.findByRole('button', { name: "Reset today's count" }))
+    fireEvent.click(await screen.findByRole('button', { name: "Reset the counts" }))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
-    await waitFor(() => expect(screen.queryByText("Reset today's count?")).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText("Reset the counts?")).not.toBeInTheDocument())
     expect(adminApi.resetSignupCount).not.toHaveBeenCalled()
     expect(screen.getByTestId('signup-counted')).toHaveTextContent('12 / 50')
   })

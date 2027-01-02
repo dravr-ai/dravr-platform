@@ -154,6 +154,35 @@ pub fn registration_pending_html(display_name: Option<&str>) -> String {
     )
 }
 
+/// Generate the HTML body for a "you already have an account" email
+///
+/// Sent to the owner of an address someone just typed in the sign-up form,
+/// which answers the same whether or not the address has an account: this
+/// mail is where the owner learns it has one. It offers the sign-in page when
+/// a frontend URL is configured, and names the reset for a forgotten password.
+#[must_use]
+pub fn account_exists_html(display_name: Option<&str>, sign_in_url: Option<&str>) -> String {
+    let greeting = greeting(display_name);
+    let cta = sign_in_url.map_or_else(String::new, |url| cta_block(url, "Sign in to Dravr"));
+    layout(
+        "You already have a Dravr account",
+        "You already have an account",
+        &format!(
+            r#"<p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#e5e7eb;">{greeting}</p>
+        <p style="margin:0 0 24px;font-size:15px;line-height:1.5;color:#9ca3af;">
+          Someone just tried to sign up for Dravr with this address. It already
+          has an account, so nothing was created or changed. If it was you, sign
+          in instead; the sign-in page can reset a forgotten password.
+        </p>
+        {cta}
+        <p style="margin:0;font-size:13px;line-height:1.5;color:#6b7280;">
+          If it was not you, you can safely ignore this email.
+          Your account remains secure.
+        </p>"#
+        ),
+    )
+}
+
 /// Generate the HTML body for a "your account has been approved" email
 ///
 /// Sent after an administrator approves a pending registration (or after

@@ -45,8 +45,10 @@ use helpers::first_party_sign_in::{
 };
 use helpers::google_token::{now_secs, TestSigner};
 use helpers::notify_capture::{capture_logs, capture_notify, only};
+use helpers::sign_up::with_bot_check;
 use pierre_auth::apple_oidc::AppleOidcClient;
 use pierre_auth::config::{AppleSignInConfig, OAuth2ServerConfig};
+use pierre_auth::human_check::HumanCheckVerdict;
 use pierre_auth::oauth2_server::first_party::{MOBILE_CALLBACK_URI, MOBILE_CLIENT_ID};
 use pierre_auth::oauth2_server::step_up_scope::{STEP_UP_PRESET_SCOPE, STEP_UP_STREAM_SCOPE};
 use pierre_auth::security::cookies::auth_cookie_name;
@@ -907,6 +909,31 @@ async fn a_refused_code_is_a_refusal_and_a_failing_apple_a_fault_neither_echoing
             "{line:?}"
         );
     }
+}
+
+/// As with Google, a newcomer goes to the form that renders the bot check.
+#[tokio::test]
+async fn with_a_sign_up_check_a_newcomer_from_apple_is_sent_to_the_create_account_form() {
+    let mut f = Fixture::new().await;
+    f.resources = with_bot_check(&f.resources, HumanCheckVerdict::Passed);
+
+    let callback = f
+        .sign_in(
+            |n| AppleIdClaims::issued("001057.apple.newcomer", "apple.newcomer@icloud.com", n),
+            None,
+        )
+        .await;
+    assert_eq!(callback.status(), 303, "{}", callback.body_text());
+    assert_eq!(
+        callback.header("location"),
+        Some(f.resources.account_service().create_account_url().as_str()),
+        "the web app's create-account form"
+    );
+    assert!(session(&callback).is_none(), "no session cookie");
+    assert!(
+        f.user("apple.newcomer@icloud.com").await.is_none(),
+        "no user row"
+    );
 }
 
 // ── D: configuration, the page, and the CSRF layer ───────────────────────────

@@ -214,6 +214,13 @@ impl Display for TaskStatus {
     }
 }
 
+/// The most push notification configurations one task holds.
+///
+/// Each one is an address the server posts the task's end to, so the count is
+/// what bounds the deliveries one task can ask for. A client needs one, or a
+/// few when it reports to several receivers.
+pub const MAX_PUSH_CONFIGS_PER_TASK: u8 = 10;
+
 /// A2A push notification configuration record (A2A 1.0
 /// `TaskPushNotificationConfig`).
 ///

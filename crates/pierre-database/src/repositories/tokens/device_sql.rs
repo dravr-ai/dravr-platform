@@ -20,20 +20,23 @@ pub(crate) const SWEEP_EXPIRED_DEVICE_AUTHORIZATIONS_SQL: &str =
 /// Open an RFC 8628 device authorization, pending until an admin acts.
 pub(crate) const CREATE_DEVICE_AUTHORIZATION_SQL: &str = r"
             INSERT INTO device_authorization
-                (device_code_hash, user_code, status, approved_by, created_at, expires_at)
-            VALUES ($1, $2, $3, $4, $5, $6)
+                (device_code_hash, user_code, status, approved_by, created_at, expires_at,
+                 client_address, client_agent)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             ";
 
 /// A device authorization by the hash of its device code (the polling side).
 pub(crate) const GET_DEVICE_AUTHORIZATION_BY_CODE_HASH_SQL: &str = r"
-            SELECT device_code_hash, user_code, status, approved_by, created_at, expires_at
+            SELECT device_code_hash, user_code, status, approved_by, created_at, expires_at,
+                   client_address, client_agent
             FROM device_authorization
             WHERE device_code_hash = $1
             ";
 
 /// A device authorization by its user code (the admin side).
 pub(crate) const GET_DEVICE_AUTHORIZATION_BY_USER_CODE_SQL: &str = r"
-            SELECT device_code_hash, user_code, status, approved_by, created_at, expires_at
+            SELECT device_code_hash, user_code, status, approved_by, created_at, expires_at,
+                   client_address, client_agent
             FROM device_authorization
             WHERE user_code = $1
             ";

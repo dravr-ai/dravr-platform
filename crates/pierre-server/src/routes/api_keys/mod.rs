@@ -7,7 +7,8 @@
 //! API key management routes
 //!
 //! This module handles API key creation, listing, deactivation, and usage tracking
-//! for authenticated users. All handlers require valid JWT authentication.
+//! for authenticated users. Creating a key takes the account's own signed-in
+//! session; listing, usage and deactivation also answer an API key.
 
 /// Service layer for API key management operations
 pub mod service;
@@ -62,8 +63,8 @@ impl ApiKeyRoutes {
         Json(request): Json<CreateApiKeyRequestSimple>,
     ) -> Result<Response, AppError> {
         let auth = auth.into_inner();
-        // A key outlives the support session that would mint it.
-        auth.refuse_impersonation(
+        // A key outlives the credential that would mint it.
+        auth.require_own_session_for(
             resources.common.repos.admin_audit.as_ref(),
             "create an API key",
         )

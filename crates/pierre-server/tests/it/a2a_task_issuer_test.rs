@@ -23,7 +23,9 @@ use dravr_tronc::dates::Timestamp;
 use pierre_a2a::ClientRegistrationRequest;
 use pierre_auth::auth::DelegatedGrant;
 use pierre_auth::oauth2_server::first_party::WEB_CLIENT_ID;
-use pierre_core::models::a2a::{user_task_key, A2APushNotificationConfig, A2ATask, TaskIssuer};
+use pierre_core::models::a2a::{
+    user_task_key, A2APushNotificationConfig, A2ATask, TaskIssuer, MAX_PUSH_CONFIGS_PER_TASK,
+};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use serde_json::{json, Value};
 use tower::ServiceExt;
@@ -404,6 +406,82 @@ async fn the_push_config_methods_are_the_creating_apps_alone() {
     assert!(
         repo.list_push_configs(&task).await.unwrap().is_empty(),
         "bug: a deleted push configuration is still stored"
+    );
+}
+
+/// The most a task may hold is refused by name on both ways a client adds
+/// one, and replacing a config the task holds still works there.
+#[tokio::test]
+async fn a_full_task_refuses_another_push_config_and_still_replaces_one() {
+    let me = athlete("issuer-push-cap@example.com").await;
+    let task = me.seed_for(APP).await;
+    // A literal public address, so admitting it looks no name up.
+    let config = |id: &str| json!({ "id": id, "url": "https://93.184.216.34/hook" });
+    let most = usize::from(MAX_PUSH_CONFIGS_PER_TASK);
+    for place in 0..most {
+        let created = me
+            .call(
+                &me.app,
+                "CreateTaskPushNotificationConfig",
+                json!({ "taskId": task, "config": config(&format!("cfg-{place}")) }),
+            )
+            .await;
+        assert!(created["error"].is_null(), "{created}");
+    }
+
+    let refused = me
+        .call(
+            &me.app,
+            "CreateTaskPushNotificationConfig",
+            json!({ "taskId": task, "config": config("cfg-over") }),
+        )
+        .await;
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    let mut send = tool_message(Some(&task));
+    send["configuration"] = json!({ "pushNotificationConfig": config("cfg-inline") });
+    let refused = me.call(&me.app, "SendMessage", send).await;
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+
+    let replaced = me
+        .call(
+            &me.app,
+            "CreateTaskPushNotificationConfig",
+            json!({ "taskId": task, "config": config("cfg-0") }),
+        )
+        .await;
+    assert!(
+        replaced["error"].is_null(),
+        "bug: a full task refuses to replace a config it holds: {replaced}"
+    );
+    assert_eq!(
+        me.resources
+            .common
+            .repos
+            .a2a
+            .list_push_configs(&task)
+            .await
+            .unwrap()
+            .len(),
+        most,
+        "bug: a refused config was stored"
+    );
+}
+
+/// A send whose inline push address is refused opens no task.
+#[tokio::test]
+async fn a_send_with_a_refused_push_address_leaves_no_task() {
+    let me = athlete("issuer-push-refused@example.com").await;
+    let mut send = tool_message(None);
+    send["configuration"] = json!({
+        "pushNotificationConfig": { "url": "http://127.0.0.1:9/hook" }
+    });
+    for method in ["SendMessage", "SendStreamingMessage"] {
+        let refused = me.call(&me.app, method, send.clone()).await;
+        assert_eq!(refused["error"]["code"], -32602, "{method}: {refused}");
+    }
+    assert!(
+        me.lists(&me.app).await.is_empty(),
+        "bug: a refused send left a task open"
     );
 }
 

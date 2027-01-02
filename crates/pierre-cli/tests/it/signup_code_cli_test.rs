@@ -305,12 +305,15 @@ fn revoke_refuses_an_id_or_kind_the_api_cannot_name() {
 fn signup_reset_posts_the_reset_and_prints_the_new_window() {
     let server = ServerStandIn::serve(json!({
         "success": true,
-        "message": "Sign-up daily count reset",
+        "message": "Sign-up counts reset",
         "data": {
             "open": true,
             "daily_limit": 100,
+            "hourly_limit": 7,
             "activate_on_verified_email": false,
+            "activation_needs_human_check": false,
             "counted": 0,
+            "counted_last_hour": 0,
             "counted_since": "2026-10-22T15:00:00Z",
             "turnstile_configured": false,
             "description": "d"
@@ -327,10 +330,59 @@ fn signup_reset_posts_the_reset_and_prints_the_new_window() {
         server.sent().request_line,
         "POST /admin/settings/signup/reset HTTP/1.1"
     );
-    assert!(stdout.contains("Sign-up daily count reset."), "{stdout}");
+    assert!(stdout.contains("Sign-up counts reset."), "{stdout}");
     assert!(stdout.contains("0 since 2026-10-22T15:00:00Z"), "{stdout}");
     assert!(
         stdout.contains("100"),
         "the limit is printed unchanged: {stdout}"
+    );
+}
+
+#[test]
+fn signup_set_sends_the_hourly_limit_and_says_activation_waits_for_the_bot_check() {
+    let server = ServerStandIn::serve(json!({
+        "success": true,
+        "message": "Sign-up settings updated",
+        "data": {
+            "open": true,
+            "daily_limit": 25,
+            "hourly_limit": 0,
+            "activate_on_verified_email": false,
+            "activation_needs_human_check": true,
+            "counted": 3,
+            "counted_last_hour": 2,
+            "counted_since": "2026-10-22T15:00:00Z",
+            "turnstile_configured": false,
+            "description": "d"
+        }
+    }));
+    let output = run(
+        &server,
+        &["settings", "signup", "set", "--hourly-limit", "0"],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let sent = server.sent();
+    assert_eq!(
+        sent.request_line, "PUT /admin/settings/signup HTTP/1.1",
+        "the verb writes the sign-up settings"
+    );
+    let body = sent.body.expect("the verb sends a body");
+    assert!(
+        body["hourly_limit"] == 0 && body["daily_limit"].is_null(),
+        "only the flag given is set: {body}"
+    );
+    let hourly = stdout
+        .lines()
+        .find(|line| line.contains("hourly_limit"))
+        .unwrap_or_default();
+    assert!(hourly.ends_with("none"), "zero is no ceiling: {stdout}");
+    assert!(
+        stdout.contains("off until the bot check is configured"),
+        "a stored activation that is not in force says so: {stdout}"
     );
 }

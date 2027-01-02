@@ -37,6 +37,8 @@
         <div class="subtitle">
             {{t:hosted.common.subtitle}}
             <br>
+            {{CONNECTS_TO}}
+            <br>
             <span class="pill">{{LINKED_FROM}}</span>
         </div>
 
@@ -188,8 +190,6 @@
                 <p id="error-message"></p>
                 <p id="error-computer-body" hidden></p>
                 <button type="button" class="btn btn-primary" id="error-oauth" hidden></button>
-                <p id="error-app-body" hidden></p>
-                <a class="btn btn-secondary" id="error-app" hidden></a>
                 <button type="button" class="btn btn-secondary" id="retry-btn">{{t:hosted.picker.backToProviders}}</button>
             </div>
         </section>
@@ -263,8 +263,6 @@
                     if (extensionAnswered && currentPhase === 'error') showFailure(lastFailure);
                 });
             }
-            // An iPhone or iPad: the Dravr app signs in on the provider's page.
-            const appDevice = EXT ? EXT.appDevice(navigator.userAgent, navigator.maxTouchPoints) : false;
             // The extension ran and failed for the card picked: it is not
             // offered again, and the OAuth becomes the next step. A session
             // refused for its missing remember-me cookie does not count as a
@@ -712,7 +710,7 @@
                 lastFailure = f;
                 const text = failureText(f);
                 if (f.status === 401) {
-                    showErrorPhase(text, { oauth: false, computer: false, app: false });
+                    showErrorPhase(text, { oauth: false, computer: false });
                     return;
                 }
                 const canRunExtension = extensionBrowser !== null || extensionAnswered;
@@ -723,26 +721,16 @@
                 showErrorPhase(text, {
                     oauth: Boolean(credFallback),
                     computer: !canRunExtension,
-                    app: appDevice,
                 });
             }
             // What `offers` under the failure, in this order: `computer`, where
             // this browser cannot run the extension, says to use it on a
-            // computer (carnet#2192); `oauth`, the card's OAuth; `app`, on an
-            // iPhone or iPad, the Dravr app's own sign-in, for the athlete who
-            // has it (carnet#2065).
+            // computer (carnet#2192); `oauth`, the card's OAuth.
             function showErrorPhase(text, offers) {
                 document.getElementById('error-message').textContent = text;
                 const computer = document.getElementById('error-computer-body');
                 computer.textContent = fmt(S.computerStepBody, credLabel);
                 computer.hidden = !offers.computer;
-                const app = document.getElementById('error-app');
-                const appBody = document.getElementById('error-app-body');
-                app.href = EXT ? EXT.appConnectLink(credTarget) : '#';
-                app.textContent = S.openInApp;
-                appBody.textContent = fmt(S.appStepBody, credLabel);
-                app.hidden = !offers.app;
-                appBody.hidden = !offers.app;
                 const oauth = document.getElementById('error-oauth');
                 oauth.textContent = fmt(S.continueWithProvider, credLabel);
                 oauth.hidden = !offers.oauth;

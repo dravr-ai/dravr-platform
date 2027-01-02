@@ -29,6 +29,8 @@ use helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use helpers::first_party_sign_in::{
     first_party_router, fresh_state, redeem, FirstPartyClient, Pkce, DEFAULT_PEER,
 };
+use helpers::sign_up::with_bot_check;
+use pierre_auth::human_check::HumanCheckVerdict;
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
 use pierre_auth::oauth2_server::first_party::WEB_CLIENT_ID;
 use pierre_auth::oauth2_server::models::ClientRegistrationRequest;
@@ -36,6 +38,7 @@ use pierre_auth::security::cookies::auth_cookie_name;
 use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
 use pierre_core::models::{User, UserStatus};
 use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_services::admin_settings::set_auto_approval;
 use pierre_services::signup_codes::{self, MintRequest};
 use pierre_services::signup_policy::{set_signup_policy, SignupPolicyUpdate};
 use serde_json::{json, Value};
@@ -43,8 +46,8 @@ use uuid::Uuid;
 
 const PASSWORD: &str = "securePassword123";
 
-/// A server whose self-registrations wait on review unless the address was
-/// pre-approved, so an active outcome here is the allow-list's doing.
+/// A server whose self-registrations wait on review until a test opens it to
+/// everyone ([`open_to_everyone`]).
 async fn setup() -> Arc<ServerContext> {
     let mut config = test_server_config();
     config.app_behavior.ci_mode = true;
@@ -54,17 +57,13 @@ async fn setup() -> Arc<ServerContext> {
         .unwrap()
 }
 
-/// A fresh address, pre-approved so its registration lands active.
-async fn preapproved(resources: &ServerContext) -> String {
-    let email = unique_email();
-    resources
-        .common
-        .repos
-        .pre_approved_emails
-        .allow(&email, None, Some("register sign-in"))
+/// A fresh address on a server that now activates every registration at once,
+/// the one posture a registration is signed straight in under.
+async fn open_to_everyone(resources: &ServerContext) -> String {
+    set_auto_approval(&resources.agent.database, true)
         .await
         .unwrap();
-    email
+    unique_email()
 }
 
 fn unique_email() -> String {
@@ -97,6 +96,7 @@ async fn register(resources: &ServerContext, email: &str, extra: Value) -> (u16,
         "email": email,
         "password": PASSWORD,
         "display_name": "Register Sign-In",
+        "turnstile_token": "vouched",
     });
     if let (Some(body), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
         for (key, value) in extra {
@@ -211,7 +211,7 @@ fn keys_of(body: &Value) -> BTreeSet<String> {
 #[tokio::test]
 async fn an_active_web_registration_is_signed_in_with_its_code() {
     let resources = setup().await;
-    let email = preapproved(&resources).await;
+    let email = open_to_everyone(&resources).await;
     let pkce = Pkce::generate();
 
     let (status, body) = register_signing_in(
@@ -253,7 +253,7 @@ async fn an_active_web_registration_is_signed_in_with_its_code() {
 #[tokio::test]
 async fn an_active_mobile_registration_gets_a_refresh_token_with_offline_access() {
     let resources = setup().await;
-    let email = preapproved(&resources).await;
+    let email = open_to_everyone(&resources).await;
     let pkce = Pkce::generate();
 
     let (status, body) = register_signing_in(
@@ -289,7 +289,7 @@ async fn the_code_needs_the_verifier_and_redeems_once() {
     let pkce = Pkce::generate();
     let (_, body) = register_signing_in(
         &resources,
-        &preapproved(&resources).await,
+        &open_to_everyone(&resources).await,
         sign_in_for(&resources, FirstPartyClient::Web, &pkce),
     )
     .await;
@@ -313,7 +313,7 @@ async fn the_code_needs_the_verifier_and_redeems_once() {
     let pkce = Pkce::generate();
     let (_, body) = register_signing_in(
         &resources,
-        &preapproved(&resources).await,
+        &open_to_everyone(&resources).await,
         sign_in_for(&resources, FirstPartyClient::Web, &pkce),
     )
     .await;
@@ -346,7 +346,7 @@ async fn the_code_needs_the_verifier_and_redeems_once() {
 // ── Registrations that earn no code ──────────────────────────────────────────
 
 /// An account that waits on an admin's review is not signed in, whatever
-/// the app asked; its answer has today's keys and no more.
+/// the app asked; its answer names no account.
 #[tokio::test]
 async fn a_registration_awaiting_review_gets_no_code() {
     let resources = setup().await;
@@ -361,7 +361,9 @@ async fn a_registration_awaiting_review_gets_no_code() {
     assert_eq!(status, 201, "{body}");
     assert_eq!(body["activation"], "review", "{body}");
     assert_no_code(&body);
-    assert_eq!(keys_of(&body), registration_keys(), "{body}");
+    let mut waiting_keys = registration_keys();
+    waiting_keys.remove("user_id");
+    assert_eq!(keys_of(&body), waiting_keys, "{body}");
     assert_eq!(
         status_of(&resources, &email).await,
         UserStatus::Pending,
@@ -370,17 +372,19 @@ async fn a_registration_awaiting_review_gets_no_code() {
 }
 
 /// An account the confirmation link will activate is not signed in: not
-/// under the verified-address policy, and not with a signup code, which
-/// activates only a proven address.
+/// under the verified-address policy, and not with a signup code or an
+/// address an admin allowed, which activate only a proven address.
 #[tokio::test]
 async fn a_registration_awaiting_its_address_gets_no_code() {
-    let resources = setup().await;
+    let unchecked = setup().await;
+    let resources = with_bot_check(&unchecked, HumanCheckVerdict::Passed);
     set_signup_policy(
         &resources.agent.database,
         SignupPolicyUpdate {
             activate_on_verified_email: Some(true),
             ..Default::default()
         },
+        true,
     )
     .await
     .unwrap();
@@ -412,6 +416,25 @@ async fn a_registration_awaiting_its_address_gets_no_code() {
     assert_eq!(status, 201, "{body}");
     assert_eq!(body["activation"], "confirm_email", "{body}");
     assert_no_code(&body);
+
+    let resources = setup().await;
+    let email = unique_email();
+    resources
+        .common
+        .repos
+        .pre_approved_emails
+        .allow(&email, None, Some("register sign-in"))
+        .await
+        .unwrap();
+    let (status, body) = register_signing_in(
+        &resources,
+        &email,
+        sign_in_for(&resources, FirstPartyClient::Web, &Pkce::generate()),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(body["activation"], "confirm_email", "{body}");
+    assert_no_code(&body);
 }
 
 /// A sign-in request the authorization server refuses — a callback off the
@@ -434,7 +457,7 @@ async fn a_refused_sign_in_request_still_registers_without_a_code() {
         ("plain PKCE", plain),
         ("20-character challenge", short),
     ] {
-        let email = preapproved(&resources).await;
+        let email = open_to_everyone(&resources).await;
         let (status, body) = register_signing_in(&resources, &email, sign_in).await;
         assert_eq!(status, 201, "{case}: {body}");
         assert_eq!(body["activation"], "active", "{case}: {body}");
@@ -452,7 +475,7 @@ async fn a_refused_sign_in_request_still_registers_without_a_code() {
 #[tokio::test]
 async fn an_active_registration_without_sign_in_answers_as_before() {
     let resources = setup().await;
-    let email = preapproved(&resources).await;
+    let email = open_to_everyone(&resources).await;
 
     let (status, body) = register(&resources, &email, json!({})).await;
     assert_eq!(status, 201, "{body}");
@@ -487,7 +510,7 @@ async fn a_third_party_client_gets_no_code() {
     );
 
     let pkce = Pkce::generate();
-    let email = preapproved(&resources).await;
+    let email = open_to_everyone(&resources).await;
     let (status, body) = register_signing_in(
         &resources,
         &email,
@@ -523,7 +546,7 @@ async fn user_of(resources: &ServerContext, email: &str) -> User {
 #[tokio::test]
 async fn a_yes_on_the_form_is_stored_and_the_session_reads_it_answered() {
     let resources = setup().await;
-    let email = preapproved(&resources).await;
+    let email = open_to_everyone(&resources).await;
     let pkce = Pkce::generate();
 
     let (status, body) = register(
@@ -581,7 +604,7 @@ async fn a_no_on_the_form_is_stored_as_an_answer() {
 #[tokio::test]
 async fn a_registration_without_the_question_leaves_the_account_unasked() {
     let resources = setup().await;
-    let email = preapproved(&resources).await;
+    let email = open_to_everyone(&resources).await;
     let pkce = Pkce::generate();
 
     let (status, body) = register_signing_in(
@@ -617,7 +640,7 @@ async fn a_registration_without_the_question_leaves_the_account_unasked() {
 #[tokio::test]
 async fn an_active_registration_without_the_legal_box_gets_no_code() {
     let resources = setup().await;
-    let email = preapproved(&resources).await;
+    let email = open_to_everyone(&resources).await;
     let pkce = Pkce::generate();
 
     let (status, body) = register(

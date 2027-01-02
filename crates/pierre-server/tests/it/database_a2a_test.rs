@@ -12,8 +12,11 @@ use std::time::Duration;
 
 use dravr_tronc::dates::Timestamp;
 use dravr_tronc::dates::{CivilDate, CivilTime, Elapsed};
+use futures_util::future::join_all;
 use pierre_auth::rate_limiting::a2a_client_window_start;
-use pierre_core::models::a2a::{A2APushNotificationConfig, A2AUsage, TaskIssuer};
+use pierre_core::models::a2a::{
+    A2APushNotificationConfig, A2AUsage, TaskIssuer, MAX_PUSH_CONFIGS_PER_TASK,
+};
 use pierre_core::models::{CoachingPersona, WindowUsage};
 use pierre_core::models::{User, UserStatus, UserTier};
 use pierre_core::permissions::UserRole;
@@ -626,6 +629,88 @@ async fn test_a2a_push_notification_config_crud() {
         .await
         .expect("Failed to get push config")
         .is_none());
+}
+
+/// Registrations sent at once stop at the most one task may hold, an id the
+/// task already holds can still be replaced there, and another task keeps its
+/// own count.
+#[tokio::test]
+async fn a_task_holds_a_bounded_number_of_push_configs() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let (client, _user_id) = create_test_client(repos).await;
+    let mut tasks = Vec::new();
+    for _ in 0..2 {
+        let task = repos
+            .a2a
+            .create_task(
+                &client.id,
+                None,
+                "message",
+                &serde_json::json!({}),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        tasks.push(task);
+    }
+    let config = |task: &str, id: usize| A2APushNotificationConfig {
+        config_id: format!("cfg-{id}"),
+        task_id: task.to_owned(),
+        url: "https://webhooks.example.com/a2a".into(),
+        token: None,
+        auth_scheme: None,
+        auth_credentials: None,
+        created_at: Timestamp::now(),
+        updated_at: Timestamp::now(),
+    };
+    let most = usize::from(MAX_PUSH_CONFIGS_PER_TASK);
+
+    let registrations = (0..most + 5).map(|id| {
+        let config = config(&tasks[0], id);
+        async move { repos.a2a.create_push_config(&config).await.unwrap() }
+    });
+    let stored = join_all(registrations)
+        .await
+        .into_iter()
+        .filter(|stored| *stored)
+        .count();
+    assert_eq!(
+        stored, most,
+        "bug: registrations sent at once passed the most a task may hold, or stopped short of it"
+    );
+    let held = repos.a2a.list_push_configs(&tasks[0]).await.unwrap();
+    assert_eq!(
+        held.len(),
+        most,
+        "bug: a registration reported as stored is not, or a refused one is"
+    );
+
+    let mut replaced = held[0].clone();
+    replaced.url = "https://webhooks.example.com/a2a/v2".into();
+    assert!(
+        repos.a2a.create_push_config(&replaced).await.unwrap(),
+        "bug: a full task refuses to replace a config it holds"
+    );
+    assert_eq!(
+        repos
+            .a2a
+            .get_push_config(&tasks[0], &replaced.config_id)
+            .await
+            .unwrap()
+            .map(|config| config.url),
+        Some(replaced.url),
+        "bug: the replacement was not stored"
+    );
+    assert!(
+        repos
+            .a2a
+            .create_push_config(&config(&tasks[1], 0))
+            .await
+            .unwrap(),
+        "bug: one task's configs count against another's"
+    );
 }
 
 #[tokio::test]

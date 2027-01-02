@@ -17,6 +17,7 @@
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
+use crate::helpers::starter_browser::owners_routes;
 use axum::http::StatusCode;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::constants::oauth_providers::STRAVA_ARCHIVE;
@@ -27,7 +28,6 @@ use pierre_middleware::provider_link_token::{
     mint_connect_link_token, mint_import_link_token, mint_link_token, verify_import_link_token,
     verify_link_token, MintProviderLinkTokenArgs, CONNECT_PROVIDER,
 };
-use pierre_routes_auth::AuthRoutes;
 use serde_json::{json, Value};
 use tokio::time;
 use uuid::Uuid;
@@ -420,7 +420,7 @@ async fn a_server_without_imports_says_so_to_the_hosted_page() {
         "/providers/connect?token={}",
         urlencoding::encode(&connect)
     ))
-    .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+    .send_opening_link(owners_routes(resources.auth_routes_context()))
     .await
     .text();
     assert!(
@@ -431,7 +431,7 @@ async fn a_server_without_imports_says_so_to_the_hosted_page() {
     let page = AxumTestRequest::get(&url)
         .header("cookie", &cookie)
         .header("accept-language", "en")
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await
         .text();
     assert!(
@@ -462,7 +462,7 @@ async fn the_picker_offers_the_import_beside_the_credential_connect() {
         urlencoding::encode(&connect)
     ))
     .header("accept-language", "en")
-    .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+    .send_opening_link(owners_routes(resources.auth_routes_context()))
     .await;
     assert_eq!(
         picker.status(),
@@ -517,7 +517,7 @@ async fn the_import_page_carries_an_import_token_and_never_the_connect_token_to_
 
     let page = AxumTestRequest::get(&url)
         .header("cookie", &cookie)
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     assert_eq!(
         page.status(),
@@ -571,7 +571,7 @@ async fn the_import_page_carries_an_import_token_and_never_the_connect_token_to_
         let page = AxumTestRequest::get(&url)
             .header("cookie", &cookie)
             .header("accept-language", "en")
-            .send(AuthRoutes::routes(resources.auth_routes_context()))
+            .send(owners_routes(resources.auth_routes_context()))
             .await
             .text();
         assert!(
@@ -602,7 +602,7 @@ async fn the_import_page_takes_its_source_from_the_link() {
         async move {
             AxumTestRequest::get(&url)
                 .header("cookie", &cookie)
-                .send(AuthRoutes::routes(resources.auth_routes_context()))
+                .send(owners_routes(resources.auth_routes_context()))
                 .await
                 .text()
         }

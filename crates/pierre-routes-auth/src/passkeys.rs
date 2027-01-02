@@ -68,7 +68,7 @@ pub(crate) async fn handle_request_enrolment(
     Json(request): Json<EnrolmentRequest>,
 ) -> Result<Response, AppError> {
     let auth = authenticate(&resources, &headers).await?;
-    auth.refuse_impersonation(resources.repos.admin_audit.as_ref(), "add a passkey")
+    auth.require_own_session_for(resources.repos.admin_audit.as_ref(), "add a passkey")
         .await?;
     let purpose = match request.purpose.as_str() {
         "enrol" => PasskeyLinkPurpose::Enrol,

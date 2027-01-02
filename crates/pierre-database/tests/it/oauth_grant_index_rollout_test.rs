@@ -13,8 +13,8 @@
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::models::{
-    ChildGrant, GrantApproval, HostProfileBasis, OAuth2Client, OAuthClientGrant, StepUpTerms,
-    OWNER_VERIFIED_ACR,
+    ChildGrant, GrantApproval, HostProfileBasis, OAuth2Client, OAuthClientGrant,
+    PendingClientLimits, PendingClientStore, StepUpTerms, OWNER_VERIFIED_ACR,
 };
 use pierre_database::backends::factory::{Database, DatabaseBackend};
 use pierre_database::RepositoryRegistry;
@@ -60,9 +60,10 @@ async fn fresh_client(repos: &RepositoryRegistry) -> OAuth2Client {
     assert!(
         repos
             .oauth2_server
-            .store_client_within_ceiling(&client, u64::MAX)
+            .store_pending_client(&client, &PendingClientLimits::ceiling(u64::MAX))
             .await
-            .unwrap(),
+            .unwrap()
+            == PendingClientStore::Stored { evicted: 0 },
         "premise: an unbounded ceiling stores the client"
     );
     client

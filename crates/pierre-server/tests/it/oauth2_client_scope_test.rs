@@ -32,7 +32,7 @@ use pierre_auth::oauth2_server::models::{
     OAuth2RefreshToken, TokenRequest,
 };
 use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
-use pierre_core::models::{Tenant, TenantId, User};
+use pierre_core::models::{PendingClientLimits, PendingClientStore, Tenant, TenantId, User};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_database::backends::{factory::Database, DatabaseProvider};
 use pierre_database::database::generate_encryption_key;
@@ -316,7 +316,7 @@ async fn admin_is_never_authorized_even_for_a_row_registered_before_the_check() 
     ] {
         let stored = repos
             .oauth2_server
-            .store_client_within_ceiling(
+            .store_pending_client(
                 &OAuth2Client {
                     id: uuid::Uuid::new_v4().to_string(),
                     client_id: client_id.to_owned(),
@@ -330,11 +330,15 @@ async fn admin_is_never_authorized_even_for_a_row_registered_before_the_check() 
                     created_at: Timestamp::now(),
                     expires_at: None,
                 },
-                u64::MAX,
+                &PendingClientLimits::ceiling(u64::MAX),
             )
             .await
             .unwrap();
-        assert!(stored, "no ceiling can refuse a client under u64::MAX");
+        assert_eq!(
+            stored,
+            PendingClientStore::Stored { evicted: 0 },
+            "no ceiling can refuse a client under u64::MAX"
+        );
 
         // A request naming admin is checked without it (carnet#1511, Q20):
         // admin is granted only by an admin ticking Admin access at consent,

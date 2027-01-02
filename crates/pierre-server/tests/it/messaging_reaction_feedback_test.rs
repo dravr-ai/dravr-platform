@@ -11,11 +11,17 @@
 //! and assert the row the web and mobile thumbs would have written.
 
 use crate::common;
+use crate::helpers::channel_bots::{
+    link_chat, post_webhook, store_bot, workspace, Bot, BotScope, Workspace,
+};
+use crate::helpers::messaging_webhooks::{TestChannel, WebhookRequest};
 use crate::helpers::notify_capture::{capture_notify, named, only};
 
 use pierre_core::transport::TransportPolicy;
+use std::str::FromStr;
 use std::sync::Arc;
 
+use axum::http::StatusCode;
 use common::{create_test_server_resources, create_test_user};
 use dravr_canot::channel::MessagingChannel;
 use dravr_canot::channels::descriptor_for;
@@ -30,17 +36,31 @@ use pierre_database::repositories::{
     CreateSessionParams, InsertMessageParams, MessagingRepository,
 };
 use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_mcp_server::services::channel_bot::SocketBot;
 use pierre_mcp_server::services::messaging_ingress::reactions::{
     apply_reactions, channel_delivers_reactions, consume_reactions, rating_for_emoji,
 };
-use serde_json::json;
+use secrecy::SecretString;
+use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+/// What the bot that delivered the reply signs its webhooks with.
+const BOT_SECRET: &str = "reaction-bot-webhook-secret";
+
+/// What the bot that delivered the reply sends with.
+const BOT_TOKEN: &str = "424242:REACTION-BOT";
+
 /// One athlete, their conversation, the assistant message the agent wrote, and
 /// the channel message that delivered it.
+#[derive(Clone)]
 struct Delivered {
     resources: Arc<ServerContext>,
+    /// The workspace of the bot that delivered it, apart from the athlete's
+    /// own, as on the hosted deployment: the athlete's link lives there.
+    bot: TenantId,
+    /// The socket that bot listens on.
+    socket: SocketBot,
     tenant_id: TenantId,
     user_id: String,
     conversation_id: String,
@@ -60,8 +80,29 @@ async fn deliver_a_reply(chat_id: &str, channel_user_id: &str) -> Delivered {
     deliver_a_reply_on("telegram", chat_id, channel_user_id).await
 }
 
-/// [`deliver_a_reply`] over any channel, named by its `channel_type` slug.
+/// [`deliver_a_reply`] over any channel, named by its `channel_type` slug,
+/// through the deployment's own bot.
 async fn deliver_a_reply_on(channel: &str, chat_id: &str, channel_user_id: &str) -> Delivered {
+    let message_id = format!("{channel}-{}", Uuid::new_v4());
+    deliver_through(
+        BotScope::Platform,
+        channel,
+        chat_id,
+        channel_user_id,
+        &message_id,
+    )
+    .await
+}
+
+/// [`deliver_a_reply_on`] through a bot of `scope`, as the channel message
+/// `message_id`.
+async fn deliver_through(
+    scope: BotScope,
+    channel: &str,
+    chat_id: &str,
+    channel_user_id: &str,
+    message_id: &str,
+) -> Delivered {
     let resources = create_test_server_resources().await.unwrap();
     let (user_uuid, user) = create_test_user(&resources.agent.database).await.unwrap();
     let tenant_id = resources
@@ -129,14 +170,35 @@ async fn deliver_a_reply_on(channel: &str, chat_id: &str, channel_user_id: &str)
     .await
     .unwrap();
 
-    let channel_message_id = format!("{channel}-{}", Uuid::new_v4());
+    let bot = workspace(&resources, "reaction-bot@example.com").await;
+    store_bot(
+        &resources,
+        bot.tenant_id,
+        scope,
+        Bot {
+            channel,
+            webhook_secret: Some(BOT_SECRET),
+            account_id: None,
+            token: Some(BOT_TOKEN),
+        },
+    )
+    .await;
+    link_chat(
+        &resources,
+        bot.tenant_id,
+        channel,
+        channel_user_id,
+        user_uuid,
+    )
+    .await;
+
     db.insert_message(&InsertMessageParams {
         id: &Uuid::new_v4().to_string(),
         tenant_id,
         session_id: &session_id,
         direction: "outbound",
         channel_type: channel,
-        channel_message_id: &channel_message_id,
+        channel_message_id: message_id,
         sender_id: "pierre",
         content_type: "text",
         content_body: Some("Your form is trending up — hold the volume this week."),
@@ -149,12 +211,17 @@ async fn deliver_a_reply_on(channel: &str, chat_id: &str, channel_user_id: &str)
     .unwrap();
 
     Delivered {
+        bot: bot.tenant_id,
+        socket: SocketBot::new(
+            ChannelType::from_str(channel).unwrap(),
+            Some(SecretString::from(BOT_TOKEN)),
+        ),
         resources,
         tenant_id,
         user_id,
         conversation_id,
         assistant_message_id: assistant.id,
-        channel_message_id,
+        channel_message_id: message_id.to_owned(),
         channel_user_id: channel_user_id.to_owned(),
         channel_conversation_id: chat_id.to_owned(),
     }
@@ -203,6 +270,7 @@ async fn thumbs_up_reaction_records_an_up_rating_on_the_assistant_message() {
 
     apply_reactions(
         &delivered.resources,
+        delivered.bot,
         &[reaction(
             &delivered,
             &delivered.channel_user_id,
@@ -231,6 +299,7 @@ async fn a_rating_reaction_tells_the_team_and_any_other_emoji_does_not() {
     let (events, guard) = capture_notify();
     apply_reactions(
         &delivered.resources,
+        delivered.bot,
         &[reaction(
             &delivered,
             &delivered.channel_user_id,
@@ -246,6 +315,7 @@ async fn a_rating_reaction_tells_the_team_and_any_other_emoji_does_not() {
 
     apply_reactions(
         &delivered.resources,
+        delivered.bot,
         &[reaction(
             &delivered,
             &delivered.channel_user_id,
@@ -296,6 +366,7 @@ async fn a_negative_reaction_records_a_down_rating() {
 
     apply_reactions(
         &delivered.resources,
+        delivered.bot,
         &[reaction(
             &delivered,
             &delivered.channel_user_id,
@@ -316,6 +387,7 @@ async fn removing_the_reaction_clears_the_rating() {
 
     apply_reactions(
         &delivered.resources,
+        delivered.bot,
         &[reaction(
             &delivered,
             &delivered.channel_user_id,
@@ -328,6 +400,7 @@ async fn removing_the_reaction_clears_the_rating() {
 
     apply_reactions(
         &delivered.resources,
+        delivered.bot,
         &[reaction(
             &delivered,
             &delivered.channel_user_id,
@@ -352,6 +425,7 @@ async fn swapping_the_emoji_in_one_update_ends_on_the_new_rating() {
     // arrives as one addition and one removal in the same update.
     apply_reactions(
         &delivered.resources,
+        delivered.bot,
         &[
             reaction(
                 &delivered,
@@ -391,7 +465,7 @@ async fn a_reaction_on_an_unknown_channel_message_records_nothing() {
 
     // A no-op, not an error: reactions arrive unsolicited on messages that may
     // predate the mapping entirely.
-    apply_reactions(&delivered.resources, &[orphan]).await;
+    apply_reactions(&delivered.resources, delivered.bot, &[orphan]).await;
 
     assert_eq!(
         feedback(&delivered).await,
@@ -406,6 +480,7 @@ async fn an_emoji_that_is_not_a_rating_records_nothing() {
 
     apply_reactions(
         &delivered.resources,
+        delivered.bot,
         &[reaction(
             &delivered,
             &delivered.channel_user_id,
@@ -429,6 +504,7 @@ async fn a_group_member_who_is_not_the_athlete_cannot_rate_as_the_athlete() {
     // Same room, same agent reply, a different member's thumb.
     apply_reactions(
         &delivered.resources,
+        delivered.bot,
         &[reaction(
             &delivered,
             "bystander-99",
@@ -459,7 +535,7 @@ async fn a_reaction_from_another_chat_does_not_rate_this_conversation() {
     );
     elsewhere.conversation_id = Some("-100999".to_owned());
 
-    apply_reactions(&delivered.resources, &[elsewhere]).await;
+    apply_reactions(&delivered.resources, delivered.bot, &[elsewhere]).await;
 
     assert_eq!(
         feedback(&delivered).await,
@@ -502,7 +578,13 @@ async fn stream_reactions(delivered: &Delivered, reactions: Vec<InboundReaction>
         tx.send(reaction).await.unwrap();
     }
     drop(tx);
-    consume_reactions(Arc::clone(&delivered.resources), "test gateway", rx).await;
+    consume_reactions(
+        Arc::clone(&delivered.resources),
+        delivered.socket.clone(),
+        "test gateway",
+        rx,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -608,12 +690,195 @@ async fn the_reaction_stream_drops_a_channel_that_declares_no_reactions() {
 
     // The same reaction applied past the gate does rate the reply, so the
     // empty result above is the stream's gate at work and not a lookup miss.
-    apply_reactions(&delivered.resources, &[reaction]).await;
+    apply_reactions(&delivered.resources, delivered.bot, &[reaction]).await;
     assert_eq!(
         feedback(&delivered).await,
         vec![(delivered.assistant_message_id.clone(), "up".to_owned())],
         "without the gate the reaction resolves to the delivered reply"
     );
+}
+
+/// Another workspace with a bot of its own on `channel`, which linked
+/// `channel_user_id` to its own account.
+async fn other_workspace_bot(
+    resources: &ServerContext,
+    channel: &str,
+    channel_user_id: &str,
+) -> Workspace {
+    let other = workspace(resources, "reaction-other@example.com").await;
+    store_bot(
+        resources,
+        other.tenant_id,
+        BotScope::Workspace,
+        Bot {
+            channel,
+            webhook_secret: Some(OTHER_SECRET),
+            account_id: None,
+            token: Some("515151:OTHER-BOT"),
+        },
+    )
+    .await;
+    link_chat(
+        resources,
+        other.tenant_id,
+        channel,
+        channel_user_id,
+        other.user_id,
+    )
+    .await;
+    other
+}
+
+/// What another workspace's bot signs its webhooks with.
+const OTHER_SECRET: &str = "reaction-other-webhook-secret";
+
+/// The `message_reaction` update a Telegram bot verified by `secret` posts
+/// when the athlete's reactions on `delivered` go from `old` to `new`.
+fn telegram_reaction(
+    delivered: &Delivered,
+    secret: &str,
+    old: &[&str],
+    new: &[&str],
+) -> WebhookRequest {
+    let number = |id: &str| id.parse::<i64>().expect("a numeric Telegram id");
+    let list = |emoji: &[&str]| -> Vec<Value> {
+        emoji
+            .iter()
+            .map(|emoji| json!({ "type": "emoji", "emoji": emoji }))
+            .collect()
+    };
+    WebhookRequest {
+        path: TestChannel::Telegram.webhook_path(),
+        headers: vec![(
+            "x-telegram-bot-api-secret-token".to_owned(),
+            secret.to_owned(),
+        )],
+        body_value: json!({
+            "update_id": 9001,
+            "message_reaction": {
+                "chat": { "id": number(&delivered.channel_conversation_id), "type": "private" },
+                "message_id": number(&delivered.channel_message_id),
+                "user": { "id": number(&delivered.channel_user_id), "first_name": "Athlete" },
+                "date": 1_727_440_000,
+                "old_reaction": list(old),
+                "new_reaction": list(new),
+            }
+        }),
+    }
+}
+
+/// Through the webhook route: the bot the athlete linked reports their
+/// reactions, and no other workspace's bot does, whether it would set a
+/// rating or clear one and whatever account it linked the same chat id to.
+#[tokio::test]
+async fn a_reaction_counts_only_through_the_bot_the_athlete_linked() {
+    let delivered = deliver_through(BotScope::Platform, "telegram", "4242", "4242", "70001").await;
+    other_workspace_bot(&delivered.resources, "telegram", "4242").await;
+
+    let report = |secret: &'static str, old: &'static [&str], new: &'static [&str]| {
+        let request = telegram_reaction(&delivered, secret, old, new);
+        let resources = &delivered.resources;
+        async move {
+            let (status, answer) = post_webhook(resources, request).await;
+            assert_eq!(status, StatusCode::OK, "the update verifies: {answer}");
+        }
+    };
+
+    report(OTHER_SECRET, &[], &["👎"]).await;
+    assert_eq!(
+        feedback(&delivered).await,
+        Vec::<(String, String)>::new(),
+        "bug: another workspace's bot rated a reply it did not deliver"
+    );
+
+    let up = vec![(delivered.assistant_message_id.clone(), "up".to_owned())];
+    report(BOT_SECRET, &[], &["👍"]).await;
+    assert_eq!(
+        feedback(&delivered).await,
+        up,
+        "bug: the athlete's reaction in their DM with the platform bot was not recorded"
+    );
+
+    report(OTHER_SECRET, &["👍"], &[]).await;
+    assert_eq!(
+        feedback(&delivered).await,
+        up,
+        "bug: another workspace's bot cleared the athlete's rating"
+    );
+}
+
+/// A bot that linked the reactor to no one reports nothing either.
+#[tokio::test]
+async fn a_reaction_through_a_bot_with_no_link_records_nothing() {
+    let delivered = deliver_a_reply("-100785", "athlete-51").await;
+    let unrelated = workspace(&delivered.resources, "reaction-unrelated@example.com").await;
+
+    apply_reactions(
+        &delivered.resources,
+        unrelated.tenant_id,
+        &[reaction(
+            &delivered,
+            &delivered.channel_user_id,
+            "👍",
+            ReactionAction::Added,
+        )],
+    )
+    .await;
+
+    assert_eq!(
+        feedback(&delivered).await,
+        Vec::<(String, String)>::new(),
+        "bug: a bot the athlete never linked rated for them"
+    );
+}
+
+/// A Slack or Discord socket reports as the bot its token is stored in: the
+/// platform's config, or on a deployment without one the config holding the
+/// token, never another workspace's that uses the same channel. A socket no
+/// config holds the token of reports nothing.
+#[tokio::test]
+async fn a_socket_reports_reactions_as_the_bot_its_token_is_stored_in() {
+    for channel in ["slack", "discord"] {
+        for scope in [BotScope::Platform, BotScope::Workspace] {
+            let delivered = deliver_through(
+                scope,
+                channel,
+                "chat-of-the-socket",
+                "athlete-52",
+                "message-of-the-socket",
+            )
+            .await;
+            other_workspace_bot(&delivered.resources, channel, "athlete-52").await;
+            let channel_type = ChannelType::from_str(channel).unwrap();
+            let mut thumb = reaction(
+                &delivered,
+                &delivered.channel_user_id,
+                "👍",
+                ReactionAction::Added,
+            );
+            thumb.channel_type = channel_type;
+
+            if scope == BotScope::Workspace {
+                let stranger = Delivered {
+                    socket: SocketBot::new(channel_type, None),
+                    ..delivered.clone()
+                };
+                stream_reactions(&stranger, vec![thumb.clone()]).await;
+                assert_eq!(
+                    feedback(&delivered).await,
+                    Vec::<(String, String)>::new(),
+                    "bug: a {channel} socket no config claims reported for a workspace"
+                );
+            }
+
+            stream_reactions(&delivered, vec![thumb]).await;
+            assert_eq!(
+                feedback(&delivered).await,
+                vec![(delivered.assistant_message_id.clone(), "up".to_owned())],
+                "bug: the {channel} socket of a {scope:?} bot reported as another workspace"
+            );
+        }
+    }
 }
 
 #[test]

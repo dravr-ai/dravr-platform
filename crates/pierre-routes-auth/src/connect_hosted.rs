@@ -10,8 +10,10 @@
 //! ([`pierre_middleware::provider_link_token::mint_connect_link_token`]) and
 //! hands the user a `/providers/connect?token=...` URL. This page:
 //!
-//! 1. Opens the link once ([`crate::connect_session`]): the first open burns
-//!    the connect token, stores a connect session in an `HttpOnly` cookie and
+//! 1. Opens the link once ([`crate::connect_session`]), in a browser whose
+//!    holder is signed in to the athlete's account: any other is asked to sign
+//!    in first, the link left unspent (carnet#2197). The first open burns the
+//!    connect token, stores a connect session in an `HttpOnly` cookie and
 //!    redirects to `/providers/connect` with no token. A refresh, the return
 //!    from a provider's consent and the Back links re-render from that
 //!    cookie, so the athlete can try one provider, fail, and try another
@@ -52,7 +54,7 @@ use std::fmt::Display;
 
 use crate::sciotte_hosted_templates::{exposure_notice, ExposureNotice};
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Response};
 use axum::Form;
 use pierre_contremaitre::hosted_strings::{
@@ -79,8 +81,9 @@ use crate::chat_return::{chat_return_signature, chat_url_for};
 use crate::connect_hosted_import::hosted_import_source;
 use crate::connect_hosted_templates;
 use crate::connect_session::{
-    admit_claims_holder, admit_link_holder, open_connect_link, redirect_without_token,
-    session_from_cookie, session_from_token, with_session_cookie, ConnectSession, RefusedLink,
+    admit_claims_holder, admit_link_holder, admit_owner, asked_for, open_connect_link,
+    redirect_without_token, session_from_cookie, session_from_token, with_session_cookie,
+    ClosedLink, ConnectSession, RefusedLink,
 };
 use crate::dead_grant::dead_grant_sign_in_url;
 use crate::hosted_page::{locale_for_claims, locale_for_reader, success_page_locale, PageStrings};
@@ -520,10 +523,11 @@ pub(crate) async fn refused_link_page(
 pub(crate) async fn handle_connect_hosted_page(
     State(resources): State<AuthRoutesContext>,
     headers: HeaderMap,
+    uri: Uri,
     Query(query): Query<ConnectPageQuery>,
 ) -> Response {
     if let Some(token) = query.token.as_ref().map(ExposeSecret::expose_secret) {
-        return match open_connect_link(&resources, &headers, token).await {
+        return match open_connect_link(&resources, &headers, asked_for(&uri), token).await {
             Ok(opened) => {
                 let location = format!(
                     "{}{}",
@@ -532,7 +536,10 @@ pub(crate) async fn handle_connect_hosted_page(
                 );
                 redirect_without_token(&location, opened)
             }
-            Err(refused) => refused_link_page(&resources, &headers, refused).await,
+            Err(ClosedLink::AwaitsOwner(sign_in)) => *sign_in,
+            Err(ClosedLink::Refused(refused)) => {
+                refused_link_page(&resources, &headers, refused).await
+            }
         };
     }
 
@@ -570,13 +577,15 @@ pub(crate) async fn handle_connect_hosted_page(
         };
         return error_page(&resources, preferred_locale(&headers), message_key);
     };
-    render_picker(&resources, &headers, &session).await
+    render_picker(&resources, &headers, asked_for(&uri), &session).await
 }
 
-/// The picker for `session`, its cards drawn from the athlete's connections.
+/// The picker at `path` for `session`, its cards drawn from the athlete's
+/// connections.
 async fn render_picker(
     resources: &AuthRoutesContext,
     headers: &HeaderMap,
+    path: String,
     session: &ConnectSession,
 ) -> Response {
     let claims = &session.claims;
@@ -601,6 +610,10 @@ async fn render_picker(
     if let Err(message_key) = admit_link_holder(resources, user_id).await {
         return error_page(resources, strings.locale(), message_key);
     }
+    let account = match admit_owner(resources, headers, path, &strings, user_id).await {
+        Ok(account) => account,
+        Err(page) => return *page,
+    };
     let cards = build_connect_providers(resources, &strings, user_id, tenant_id, session)
         .await
         .and_then(|cards| {
@@ -628,6 +641,7 @@ async fn render_picker(
         [(header::CACHE_CONTROL, "no-store")],
         Html(connect_hosted_templates::render_connect_page(
             &strings,
+            &account,
             session.token.expose_secret(),
             &claims.channel,
             (
@@ -650,15 +664,17 @@ async fn render_picker(
 pub(crate) async fn handle_connect_oauth_init(
     State(resources): State<AuthRoutesContext>,
     headers: HeaderMap,
+    uri: Uri,
     Path(provider): Path<String>,
     Query(query): Query<ConnectOAuthInitQuery>,
 ) -> Response {
     let Some(token) = query.token.as_ref().map(ExposeSecret::expose_secret) else {
         return AppError::auth_invalid("Missing connect token").into_response();
     };
-    let opened = match open_connect_link(&resources, &headers, token).await {
+    let opened = match open_connect_link(&resources, &headers, asked_for(&uri), token).await {
         Ok(opened) => opened,
-        Err(refused) => {
+        Err(ClosedLink::AwaitsOwner(sign_in)) => return *sign_in,
+        Err(ClosedLink::Refused(refused)) => {
             let mut page = refused_link_page(&resources, &headers, refused).await;
             *page.status_mut() = StatusCode::UNAUTHORIZED;
             return page;
@@ -765,7 +781,8 @@ pub(crate) struct HostedOAuthStart<'a> {
 /// applies the provider's notice precondition (`tos_consent` carries the
 /// acceptance the page took), mints the authorize URL via the shared
 /// [`OAuthService`], and 302-redirects the browser to the provider's consent
-/// screen. The existing session-less callback completes the exchange.
+/// screen. The provider's callback completes the exchange, in a browser that
+/// signed in to that athlete's account ([`crate::owner_proof`]).
 pub(crate) async fn start_hosted_oauth(
     resources: &AuthRoutesContext,
     claims: &ProviderLinkTokenClaims,

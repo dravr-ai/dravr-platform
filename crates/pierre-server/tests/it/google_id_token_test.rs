@@ -67,7 +67,7 @@ async fn every_way_a_token_can_be_wrong_is_an_opaque_401() {
     let mut other_issuer = good.clone();
     other_issuer.iss = "https://accounts.example.com".to_owned();
     let mut other_account = good.clone();
-    other_account.email = Some("intruder@dravr-dev.iam.gserviceaccount.com".to_owned());
+    other_account.email = Some("intruder@example-project.iam.gserviceaccount.com".to_owned());
     let mut unverified = good.clone();
     unverified.email_verified = Some(false);
     let mut no_email = good.clone();

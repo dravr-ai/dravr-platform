@@ -24,7 +24,7 @@ function memoryStorage(): AuthStorage {
 
 describe('sign-up guards in the shared auth client', () => {
   it('reads the public sign-up config from /api/auth/signup-config', async () => {
-    const config = { open: false, turnstile_site_key: '1x00000000000000000000AA' }
+    const config = { open: false, open_with_code: true, turnstile_site_key: '1x00000000000000000000AA' }
     const get = vi.fn().mockResolvedValue({ data: config })
     const axios = { get, defaults: {} } as unknown as AxiosInstance
 

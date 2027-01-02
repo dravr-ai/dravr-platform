@@ -15,7 +15,7 @@ use axum::{
 use pierre_core::errors::AppError;
 use pierre_core::models::agents::{Agent, AgentWithListing, UpdateAgentRequest};
 use pierre_database::repositories::CoachTools;
-use pierre_middleware::{require_admin, AuthenticatedUser};
+use pierre_middleware::{require_admin_session, AuthenticatedUser};
 use pierre_runtime_context::{AgentsCtx, MiddlewareCtx};
 use pierre_services::agent_package::review_package;
 use pierre_services::agents as agents_service;
@@ -47,7 +47,7 @@ pub(super) async fn handle_admin_list<C: AgentsCtx + MiddlewareCtx>(
     auth: AuthenticatedUser,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
-    require_admin(auth.user_id, &ctx.repos().users).await?;
+    require_admin_session(&auth, &ctx.repos().users).await?;
     let tenant_id = super::get_user_tenant(&auth, &ctx).await?;
 
     let manager = super::get_agents_manager(&ctx);
@@ -78,7 +78,7 @@ pub(super) async fn handle_admin_create<C: AgentsCtx + MiddlewareCtx>(
     Json(body): Json<AdminCreateAgentBody>,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
-    require_admin(auth.user_id, &ctx.repos().users).await?;
+    require_admin_session(&auth, &ctx.repos().users).await?;
     let tenant_id = super::get_user_tenant(&auth, &ctx).await?;
 
     let manager = super::get_agents_manager(&ctx);
@@ -97,7 +97,7 @@ pub(super) async fn handle_admin_get<C: AgentsCtx + MiddlewareCtx>(
     Path(id): Path<String>,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
-    require_admin(auth.user_id, &ctx.repos().users).await?;
+    require_admin_session(&auth, &ctx.repos().users).await?;
     let tenant_id = super::get_user_tenant(&auth, &ctx).await?;
 
     let manager = super::get_agents_manager(&ctx);
@@ -118,7 +118,7 @@ pub(super) async fn handle_admin_update<C: AgentsCtx + MiddlewareCtx>(
     Json(body): Json<AdminUpdateAgentBody>,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
-    require_admin(auth.user_id, &ctx.repos().users).await?;
+    require_admin_session(&auth, &ctx.repos().users).await?;
     let tenant_id = super::get_user_tenant(&auth, &ctx).await?;
 
     let manager = super::get_agents_manager(&ctx);
@@ -166,7 +166,7 @@ pub(super) async fn handle_admin_delete<C: AgentsCtx + MiddlewareCtx>(
     Path(id): Path<String>,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
-    require_admin(auth.user_id, &ctx.repos().users).await?;
+    require_admin_session(&auth, &ctx.repos().users).await?;
     let tenant_id = super::get_user_tenant(&auth, &ctx).await?;
 
     let manager = super::get_agents_manager(&ctx);
@@ -190,7 +190,7 @@ pub(super) async fn handle_admin_assign<C: AgentsCtx + MiddlewareCtx>(
     Json(body): Json<AssignAgentBody>,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
-    require_admin(auth.user_id, &ctx.repos().users).await?;
+    require_admin_session(&auth, &ctx.repos().users).await?;
     let tenant_id = super::get_user_tenant(&auth, &ctx).await?;
 
     let manager = super::get_agents_manager(&ctx);
@@ -253,7 +253,7 @@ pub(super) async fn handle_admin_unassign<C: AgentsCtx + MiddlewareCtx>(
     Json(body): Json<AssignAgentBody>,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
-    require_admin(auth.user_id, &ctx.repos().users).await?;
+    require_admin_session(&auth, &ctx.repos().users).await?;
     let tenant_id = super::get_user_tenant(&auth, &ctx).await?;
 
     let manager = super::get_agents_manager(&ctx);
@@ -288,7 +288,7 @@ pub(super) async fn handle_admin_list_assignments<C: AgentsCtx + MiddlewareCtx>(
     Path(id): Path<String>,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
-    require_admin(auth.user_id, &ctx.repos().users).await?;
+    require_admin_session(&auth, &ctx.repos().users).await?;
     let tenant_id = super::get_user_tenant(&auth, &ctx).await?;
 
     let manager = super::get_agents_manager(&ctx);
@@ -319,7 +319,7 @@ pub(super) async fn handle_admin_store_stats<C: AgentsCtx + MiddlewareCtx>(
     auth: AuthenticatedUser,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
-    require_admin(auth.user_id, &ctx.repos().users).await?;
+    require_admin_session(&auth, &ctx.repos().users).await?;
     let tenant_id = super::get_user_tenant(&auth, &ctx).await?;
 
     let store_manager = super::get_store_manager(&ctx);
@@ -343,7 +343,7 @@ pub(super) async fn handle_admin_review_queue<C: AgentsCtx + MiddlewareCtx + Too
     Query(params): Query<StoreListParams>,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
-    require_admin(auth.user_id, &MiddlewareCtx::repos(ctx.as_ref()).users).await?;
+    require_admin_session(&auth, &MiddlewareCtx::repos(ctx.as_ref()).users).await?;
     let tenant_id = super::get_user_tenant(&auth, &ctx).await?;
 
     let store_manager = super::get_store_manager(&ctx);
@@ -372,7 +372,7 @@ pub(super) async fn handle_admin_published<C: AgentsCtx + MiddlewareCtx + ToolRu
     Query(params): Query<StoreListParams>,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
-    require_admin(auth.user_id, &MiddlewareCtx::repos(ctx.as_ref()).users).await?;
+    require_admin_session(&auth, &MiddlewareCtx::repos(ctx.as_ref()).users).await?;
 
     let store_manager = super::get_store_manager(&ctx);
     let sort_by = params.sort_by.as_deref();
@@ -408,7 +408,7 @@ pub(super) async fn handle_admin_rejected<C: AgentsCtx + MiddlewareCtx + ToolRun
     Query(params): Query<StoreListParams>,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
-    require_admin(auth.user_id, &MiddlewareCtx::repos(ctx.as_ref()).users).await?;
+    require_admin_session(&auth, &MiddlewareCtx::repos(ctx.as_ref()).users).await?;
     let tenant_id = super::get_user_tenant(&auth, &ctx).await?;
 
     let store_manager = super::get_store_manager(&ctx);
@@ -437,7 +437,7 @@ pub(super) async fn handle_admin_approve<C: AgentsCtx + MiddlewareCtx>(
     Path(id): Path<String>,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
-    require_admin(auth.user_id, &ctx.repos().users).await?;
+    require_admin_session(&auth, &ctx.repos().users).await?;
     let tenant_id = super::get_user_tenant(&auth, &ctx).await?;
 
     let store_manager = super::get_store_manager(&ctx);
@@ -462,7 +462,7 @@ pub(super) async fn handle_admin_reject<C: AgentsCtx + MiddlewareCtx>(
     Json(body): Json<RejectAgentBody>,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
-    require_admin(auth.user_id, &ctx.repos().users).await?;
+    require_admin_session(&auth, &ctx.repos().users).await?;
     let tenant_id = super::get_user_tenant(&auth, &ctx).await?;
 
     let rejection_reason =
@@ -489,7 +489,7 @@ pub(super) async fn handle_admin_unpublish<C: AgentsCtx + MiddlewareCtx>(
     Path(id): Path<String>,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
-    require_admin(auth.user_id, &ctx.repos().users).await?;
+    require_admin_session(&auth, &ctx.repos().users).await?;
     let tenant_id = super::get_user_tenant(&auth, &ctx).await?;
 
     let store_manager = super::get_store_manager(&ctx);

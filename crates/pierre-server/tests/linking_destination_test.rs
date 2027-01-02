@@ -130,7 +130,7 @@ async fn a_channel_with_no_resolvable_destination_refuses_to_link() {
             json!({ "api_key": "page-token", "verify_token": "page-verify" }),
         ),
         ("slack", json!({ "webhook_secret": "signing-secret" })),
-        ("discord", json!({ "webhook_secret": "public-key" })),
+        ("discord", json!({ "webhook_secret": "ab".repeat(32) })),
     ] {
         let (status, body) = init_link(&router, &token, channel, credentials).await;
 

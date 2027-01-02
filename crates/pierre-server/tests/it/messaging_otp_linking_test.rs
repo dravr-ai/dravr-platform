@@ -26,7 +26,8 @@ mod messaging_otp_linking_tests {
     use hmac::{Hmac, Mac};
     use pierre_core::models::{Tenant, TenantId, User, UserStatus};
     use pierre_database::backends::{
-        CreateLinkStateParams, MessagingRepository, UpsertChannelConfigParams,
+        CreateChannelLinkParams, CreateLinkStateParams, MessagingRepository,
+        UpsertChannelConfigParams,
     };
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
@@ -832,6 +833,90 @@ mod messaging_otp_linking_tests {
             state.is_none(),
             "OTP state should be invalidated after successful linking"
         );
+    }
+
+    /// The code proves the address as the confirmation link does: on an
+    /// account opened by a stranger's sign-up the password and the chat
+    /// identities linked before go, and the sender's own link stands. One
+    /// already in use that no sign-up form opened keeps everything.
+    #[tokio::test]
+    async fn the_code_keeps_only_what_the_addresss_holder_linked() {
+        let mut resources = create_test_server_resources().await.unwrap();
+        inject_dummy_email_service(&mut resources);
+        let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
+        let wa_secret = "wa_holder_secret";
+        // One bot serves both accounts: a number two workspaces hold is refused.
+        let (_, tenant_id) =
+            create_otp_test_user(&resources, "bot-owner@example.com", "Owner1234!").await;
+        setup_whatsapp_config(db, tenant_id, wa_secret).await;
+
+        for (email, earlier, sender, by_sign_up) in [
+            ("signed-up@example.com", "15550005551", "15550005552", true),
+            ("in-use@example.com", "15550005553", "15550005554", false),
+        ] {
+            let (user_id, _) = create_otp_test_user(&resources, email, "Earlier123!").await;
+            if by_sign_up {
+                resources
+                    .account_service()
+                    .bind_password_to_browser(user_id, "another-browser")
+                    .await
+                    .unwrap();
+            }
+            db.create_channel_link(&CreateChannelLinkParams {
+                id: &Uuid::new_v4().to_string(),
+                tenant_id,
+                user_id: &user_id.to_string(),
+                channel_type: "telegram",
+                channel_user_id: earlier,
+                display_name: None,
+            })
+            .await
+            .unwrap();
+            let before = resources
+                .common
+                .repos
+                .users
+                .get_by_email(email)
+                .await
+                .unwrap()
+                .unwrap();
+
+            let state_id =
+                create_otp_link_state_awaiting_email(db, tenant_id, "whatsapp", sender).await;
+            advance_to_awaiting_otp_code(db, &state_id, email, "246810").await;
+            let payload = whatsapp_text_payload(sender, &format!("wamid.{sender}"), "246810");
+            let (status, _) = send_whatsapp_webhook(&resources, wa_secret, &payload).await;
+            assert_eq!(status, StatusCode::OK, "{email}");
+
+            assert!(
+                db.get_channel_link(tenant_id, "whatsapp", sender)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                "{email}: the sender is linked"
+            );
+            assert_eq!(
+                db.get_channel_link(tenant_id, "telegram", earlier)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                !by_sign_up,
+                "{email}: the earlier identity"
+            );
+            let after = resources
+                .common
+                .repos
+                .users
+                .get_by_email(email)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                after.password_hash == before.password_hash,
+                !by_sign_up,
+                "{email}: the earlier password"
+            );
+        }
     }
 
     // ════════════════════════════════════════════════════════════════

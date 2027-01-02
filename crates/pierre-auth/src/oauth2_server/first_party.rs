@@ -16,8 +16,10 @@
 //!   there is nothing to consent to, and the code is redeemed for a
 //!   first-party session rather than a delegated grant.
 //! - **Redirect URIs fixed by the deployment, not registered.** The web
-//!   callback is `/auth/callback` on this deployment's own origins; the
-//!   mobile callback is the app's `dravr://auth/callback`. Because consent is
+//!   callback is `/auth/callback` on this deployment's own origins, and
+//!   [`OWNER_CALLBACK_PATH`] on them where this server itself reads the code
+//!   to learn whose browser a connect is in; the mobile callback is the app's
+//!   `dravr://auth/callback`. Because consent is
 //!   skipped, a code must never reach any other place: anyone who started the
 //!   flow holds the PKCE verifier, so a redirect they control would hand them
 //!   the athlete's session.
@@ -75,6 +77,11 @@ pub const MOBILE_APP_ATTEST_APP_ID: &str = concat!(mobile_team_id!(), ".", mobil
 /// The path both apps receive their authorization code on.
 pub const CALLBACK_PATH: &str = "/auth/callback";
 
+/// The path a sign-in that proves whose browser goes on with a connect
+/// returns to (carnet#2197): this server redeems its code, and gives the
+/// browser no session for it.
+pub const OWNER_CALLBACK_PATH: &str = "/api/oauth/owner/callback";
+
 /// The mobile app's callback: its registered `dravr` scheme.
 pub const MOBILE_CALLBACK_URI: &str = "dravr://auth/callback";
 
@@ -99,7 +106,8 @@ pub fn names_third_party(client_id: Option<&str>) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FirstPartyRedirects {
     /// The origins the web app is served from (`scheme://host[:port]`); its
-    /// callback is [`CALLBACK_PATH`] on each.
+    /// callback is [`CALLBACK_PATH`] on each, and a connect's sign-in returns
+    /// to [`OWNER_CALLBACK_PATH`].
     pub web_origins: Vec<String>,
 }
 
@@ -112,7 +120,7 @@ impl FirstPartyRedirects {
             WEB_CLIENT_ID => self.web_origins.iter().any(|origin| {
                 redirect_uri
                     .strip_prefix(origin.trim_end_matches('/'))
-                    .is_some_and(|path| path == CALLBACK_PATH)
+                    .is_some_and(|path| path == CALLBACK_PATH || path == OWNER_CALLBACK_PATH)
             }),
             MOBILE_CLIENT_ID => redirect_uri == MOBILE_CALLBACK_URI,
             _ => false,
@@ -122,7 +130,8 @@ impl FirstPartyRedirects {
 
 /// The origins Dravr's web app is served from: the frontend's own URL when
 /// it is set, then the issuer, which serves the app wherever the frontend
-/// and the API share one origin, then every other origin that serves the web
+/// and the API share one origin, then every other origin: `BASE_URL`'s, where a
+/// connect's sign-in returns, and each that serves the web
 /// app (`ALLOWED_MOBILE_REDIRECT_ORIGINS`, infra's
 /// `local.frontend_extra_origins`: the previous frontend origins, the other
 /// public hostnames and the frontend's run.app URLs). Athletes open the app on
@@ -131,13 +140,13 @@ impl FirstPartyRedirects {
 pub(crate) fn first_party_web_origins(
     frontend_url: Option<&str>,
     issuer_url: &str,
-    previous_origins: &[String],
+    other_origins: &[String],
 ) -> Vec<String> {
     let mut origins: Vec<String> = Vec::new();
     let candidates = frontend_url
         .into_iter()
         .chain(iter::once(issuer_url))
-        .chain(previous_origins.iter().map(String::as_str));
+        .chain(other_origins.iter().map(String::as_str));
     for candidate in candidates {
         let Ok(url) = Url::parse(candidate.trim()) else {
             warn!(
@@ -172,6 +181,20 @@ mod tests {
         let policy = redirects();
         assert!(policy.accepts(WEB_CLIENT_ID, "https://app.dravr.ai/auth/callback"));
         assert!(policy.accepts(WEB_CLIENT_ID, "http://localhost:5173/auth/callback"));
+        assert!(
+            policy.accepts(
+                WEB_CLIENT_ID,
+                "https://app.dravr.ai/api/oauth/owner/callback"
+            ),
+            "bug: a connect's sign-in has nowhere to return its code"
+        );
+        assert!(
+            !policy.accepts(
+                WEB_CLIENT_ID,
+                "https://app.dravr.ai/api/oauth/owner/callback/x"
+            ) && !policy.accepts(WEB_CLIENT_ID, "https://evil.io/api/oauth/owner/callback"),
+            "bug: the connect's sign-in returns its code somewhere else"
+        );
         assert!(!policy.accepts(WEB_CLIENT_ID, "https://app.dravr.ai/auth/callback?x=1"));
         assert!(!policy.accepts(WEB_CLIENT_ID, "https://app.dravr.ai.evil.io/auth/callback"));
         assert!(!policy.accepts(WEB_CLIENT_ID, "https://evil.io/auth/callback"));
@@ -250,7 +273,7 @@ mod tests {
     /// web sign-in dies with "Invalid `redirect_uri`" (carnet#1145).
     #[test]
     fn first_party_web_origins_keep_the_previous_frontend_origins() {
-        let run_app = "https://dravr-mcp-server-frontend-ojda26xiwa-nn.a.run.app";
+        let run_app = "https://web-frontend-abc123.a.run.app";
         let origins = first_party_web_origins(
             Some("https://app.dravr.ai"),
             "https://app.dravr.ai",

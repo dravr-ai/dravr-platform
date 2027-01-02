@@ -25,11 +25,11 @@ use std::sync::Arc;
 use common::create_test_server_resources;
 use helpers::axum_test::AxumTestRequest;
 use helpers::first_party_sign_in::SignIn;
+use helpers::sign_up::account_at;
 use pierre_core::models::User;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_auth::AuthRoutes;
 use serde_json::{json, Value};
-use uuid::Uuid;
 
 const PASSWORD: &str = "securePassword123";
 
@@ -64,16 +64,8 @@ async fn an_account_registered_in_one_casing_signs_in_in_any_other() {
 
     let (status, body) = register(&res, "Jane@Case.Test").await;
     assert_eq!(status, 201, "{body}");
-    let user_id = body["user_id"].as_str().unwrap().to_owned();
-
-    let stored = res
-        .common
-        .repos
-        .users
-        .get_global(Uuid::parse_str(&user_id).unwrap())
-        .await
-        .unwrap()
-        .unwrap();
+    let stored = account_at(&res, "JANE@case.test").await;
+    let user_id = stored.id.to_string();
     assert_eq!(
         stored.email, "jane@case.test",
         "stored in its normalized form"
@@ -95,25 +87,21 @@ async fn an_account_registered_in_one_casing_signs_in_in_any_other() {
 }
 
 /// A second registration of an address in another casing is the same person
-/// registering twice: refused, and no second account exists afterwards.
+/// registering twice: no second account exists afterwards, and the answer does
+/// not say there was a first.
 #[tokio::test]
-async fn a_second_registration_in_another_casing_is_refused() {
+async fn a_second_registration_in_another_casing_opens_no_second_account() {
     let res = create_test_server_resources().await.unwrap();
     let repos = &res.common.repos;
 
-    let (status, body) = register(&res, "runner@case.test").await;
-    assert_eq!(status, 201, "{body}");
+    let (status, first) = register(&res, "runner@case.test").await;
+    assert_eq!(status, 201, "{first}");
     let accounts = repos.users.count().await.unwrap();
 
     for spelling in ["RUNNER@case.test", " Runner@Case.Test"] {
         let (status, body) = register(&res, spelling).await;
-        assert_eq!(status, 403, "{spelling}: {body}");
-        assert!(
-            body["message"]
-                .as_str()
-                .is_some_and(|m| m.contains("User already exists")),
-            "{spelling}: {body}"
-        );
+        assert_eq!(status, 201, "{spelling}: {body}");
+        assert_eq!(body, first, "{spelling}: one answer for both");
     }
     assert_eq!(repos.users.count().await.unwrap(), accounts);
 }

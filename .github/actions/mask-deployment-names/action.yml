@@ -1,0 +1,30 @@
+# ABOUTME: Masks dev's or production's generated Cloud Run hosts, project number and service names in the calling job's log
+# ABOUTME: The step right after every Google Cloud sign-in with a deployer identity; a failed lookup warns and never fails the job
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 dravr.ai
+#
+# These logs are public. The work is mask.py beside this file, which
+# its self-test pins; this action only hands it the identity the job signed in
+# with. It needs no checkout: the runner downloads this repository's archive at
+# the workflow's commit to run a `$/` action, the script included.
+name: Mask deployment names
+description: Masks the project's generated Cloud Run hosts, its number and its service names for the rest of the job
+
+inputs:
+  workload-identity-provider:
+    description: The provider the job signed in with; its resource name carries the project number
+    required: true
+  region:
+    description: The region whose Cloud Run services are masked
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Mask deployment names
+      shell: bash
+      env:
+        WIF_PROVIDER: ${{ inputs.workload-identity-provider }}
+        REGION: ${{ inputs.region }}
+      run: python3 -I "${GITHUB_ACTION_PATH}/mask.py"

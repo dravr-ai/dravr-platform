@@ -116,11 +116,10 @@ mod bot_links_settings {
             .send(AuthRoutes::routes(resources.auth_routes_context()))
             .await;
         assert_eq!(resp.status(), 201, "registration must succeed");
-        let body: Value = resp.json();
-        let user_id = Uuid::parse_str(body["user_id"].as_str().unwrap()).unwrap();
 
         let users = &resources.common.repos.users;
         let mut user = users.get_by_email(email).await.unwrap().unwrap();
+        let user_id = user.id;
         if user.user_status != UserStatus::Active {
             user = users
                 .update_status(user_id, UserStatus::Active, Some(user_id))
@@ -128,6 +127,15 @@ mod bot_links_settings {
                 .unwrap()
                 .user;
         }
+        // Confirmed from the browser that registered, as the mailed link does:
+        // linking a chat by code later ends nothing of this account.
+        resources
+            .common
+            .repos
+            .email_verification
+            .mark_verified(user_id)
+            .await
+            .unwrap();
         let tenant = first_tenant(resources, user_id).await;
         let token = generate_test_token(resources, &user).await;
         (user_id, format!("Bearer {token}"), tenant)
@@ -412,10 +420,9 @@ mod bot_links_settings {
     }
 
     /// The web login page the bot links to when no email service is
-    /// configured: a returning athlete from a personal tenant completes the
-    /// link through the deployment bot, the link is stored under the bot's
-    /// tenant naming the athlete (the shape the in-chat OTP flow writes), and
-    /// Settings lists it. A bot another tenant keeps to itself still refuses
+    /// configured: a returning athlete from a personal tenant starts a link of
+    /// their own through the deployment bot, stored under the bot's tenant,
+    /// and Settings lists no link until a chat redeems it. A bot another tenant keeps to itself still refuses
     /// an outsider, and a wrong password still links nothing.
     #[tokio::test]
     async fn a_personal_tenant_athlete_links_through_the_bot_login_page() {
@@ -432,8 +439,8 @@ mod bot_links_settings {
                 .unwrap();
         let private_tenant = first_tenant(&resources, private_owner.id).await;
 
-        for (tenant, channel, bot_token, phone) in [
-            (bot_tenant, "telegram", Some("439:page-platform-bot"), None),
+        for (tenant, channel, page, phone) in [
+            (bot_tenant, "messenger", Some("439000439"), None),
             (private_tenant, "whatsapp", None, Some("15550439333")),
         ] {
             db.upsert_channel_config(&UpsertChannelConfigParams {
@@ -444,16 +451,16 @@ mod bot_links_settings {
                 api_secret: None,
                 webhook_secret: Some("page_secret_439"),
                 verify_token: None,
-                account_id: None,
+                account_id: page,
                 phone_number: phone,
-                bot_token,
+                bot_token: None,
                 is_active: true,
             })
             .await
             .unwrap();
         }
         assert!(db
-            .mark_channel_config_platform_scope(bot_tenant, "telegram")
+            .mark_channel_config_platform_scope(bot_tenant, "messenger")
             .await
             .unwrap());
 
@@ -501,41 +508,28 @@ mod bot_links_settings {
         };
 
         // A wrong password links nothing, whichever bot issued the code.
-        let code = issue_code(bot_tenant, "telegram", "tg-page-439").await;
+        let code = issue_code(bot_tenant, "messenger", "fb-page-439").await;
         let page = submit(code.clone(), "notThePassword439").await;
         assert!(page.contains("Invalid email or password."), "{page}");
         assert!(db
-            .get_channel_link(bot_tenant, "telegram", "tg-page-439")
+            .get_channel_link(bot_tenant, "messenger", "fb-page-439")
             .await
             .unwrap()
             .is_none());
 
-        // The right password completes the link through the deployment bot.
+        // The right password starts a link of the athlete's own through the
+        // deployment bot, stored under the bot's tenant.
         let page = submit(code, "athletePassword439").await;
         assert!(
             !page.contains("does not belong to this organization"),
             "the deployment bot serves a personal-tenant athlete: {page}"
         );
-        assert!(
-            db.get_channel_link(bot_tenant, "telegram", "tg-page-439")
-                .await
-                .unwrap()
-                .is_none(),
-            "bug: signing in links the chat before the athlete confirms it"
-        );
-        link_page::confirm(MessagingRoutes::routes(Arc::clone(&resources)), &page).await;
-        let link = db
-            .get_channel_link(bot_tenant, "telegram", "tg-page-439")
-            .await
-            .unwrap()
-            .expect("the link is stored under the bot's tenant");
-        assert_eq!(link["user_id"], athlete_id.to_string());
-        assert_eq!(link["tenant_id"], bot_tenant.to_string());
-
+        link_page::assert_starts_own_link(db, &page, bot_tenant, "messenger", athlete_id).await;
         let links = links_of(&get_json(&resources, "/api/messaging/links", &athlete_token).await);
-        assert_eq!(links.len(), 1, "exactly the page-made link: {links:?}");
-        assert_eq!(links[0]["channel"], "telegram");
-        assert_eq!(links[0]["channel_user_id"], "tg-page-439");
+        assert!(
+            links.is_empty(),
+            "bug: signing in links the chat its link was sent to: {links:?}"
+        );
 
         // A bot another tenant keeps to itself does not serve the athlete.
         let code = issue_code(private_tenant, "whatsapp", "15550439444").await;
@@ -549,8 +543,10 @@ mod bot_links_settings {
             .await
             .unwrap()
             .is_none());
-        let links = links_of(&get_json(&resources, "/api/messaging/links", &athlete_token).await);
-        assert_eq!(links.len(), 1, "still only the Telegram link: {links:?}");
+        assert!(
+            link_page::own_link_code(&page).is_none(),
+            "bug: a refused outsider is sent on to link: {page}"
+        );
     }
 
     /// One user's Settings never shows or removes another user's link, even

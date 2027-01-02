@@ -86,6 +86,12 @@ jobs:
         with:
           skip_install: true
 
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+
       # The service declares the audience its identity tokens must carry
       # (custom_audiences, dravr-chantier overpass.tf), so it is read from the
       # service rather than copied here: a rename there cannot silently turn

@@ -394,6 +394,10 @@ pub mod group_invite_hold;
 pub mod link_token;
 /// Signup codes: mint, list, revoke, resolve and claim (carnet#1128)
 pub mod signup_codes;
+/// The email domains self-serve sign-up refuses (carnet#2224)
+pub mod signup_domains;
+/// The per-address window and the bot check a door that opens an account applies
+pub mod signup_guards;
 /// The admin's bounds on self-serve sign-up (carnet#1063)
 pub mod signup_policy;
 
@@ -472,6 +476,9 @@ pub mod retention_sweep;
 
 /// The Firebase identity deletion outbox: settles each attempt, sweeps the rest
 pub mod firebase_identity_outbox;
+
+/// What a Strava push event says is gone, recorded until Strava itself was asked about it
+pub mod strava_claims;
 
 /// What a Strava reconnect owes the grants it replaces: a guarded store, then revocation
 pub mod strava_reconnect;

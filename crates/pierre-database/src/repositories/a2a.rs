@@ -113,15 +113,22 @@ pub trait A2ARepository: Send + Sync {
     /// task. What every read of a stored task decides it by (carnet#1511).
     async fn get_task_members(&self, task_id: &str) -> AppResult<Option<String>>;
     /// Store a push notification configuration for a task (A2A 1.0
-    /// `CreateTaskPushNotificationConfig`)
-    async fn create_push_config(&self, config: &A2APushNotificationConfig) -> AppResult<()>;
+    /// `CreateTaskPushNotificationConfig`), or replace the one the task holds
+    /// under the same id. Returns `false`, with nothing written, when the
+    /// task already holds [`MAX_PUSH_CONFIGS_PER_TASK`] others.
+    ///
+    /// [`MAX_PUSH_CONFIGS_PER_TASK`]: pierre_core::models::a2a::MAX_PUSH_CONFIGS_PER_TASK
+    async fn create_push_config(&self, config: &A2APushNotificationConfig) -> AppResult<bool>;
     /// Get one push notification configuration of a task
     async fn get_push_config(
         &self,
         task_id: &str,
         config_id: &str,
     ) -> AppResult<Option<A2APushNotificationConfig>>;
-    /// List all push notification configurations of a task
+    /// List the push notification configurations of a task, oldest first and
+    /// at most [`MAX_PUSH_CONFIGS_PER_TASK`]
+    ///
+    /// [`MAX_PUSH_CONFIGS_PER_TASK`]: pierre_core::models::a2a::MAX_PUSH_CONFIGS_PER_TASK
     async fn list_push_configs(&self, task_id: &str) -> AppResult<Vec<A2APushNotificationConfig>>;
     /// Delete a push notification configuration; returns whether a row existed
     async fn delete_push_config(&self, task_id: &str, config_id: &str) -> AppResult<bool>;
@@ -309,11 +316,23 @@ pub(crate) const GET_TASK_MEMBERS_SQL: &str =
     "SELECT about_members FROM a2a_tasks WHERE task_id = $1";
 
 /// Store or refresh one push-notification config of a task.
+///
+/// Lands only when the task already holds the id, or holds fewer than `$9`
+/// configs; the caller reads whether a row was written. Run under
+/// [`LOCK_TASK_SQL`], so two registrations cannot both count the last place.
 pub(crate) const UPSERT_PUSH_CONFIG_SQL: &str = r"
             INSERT INTO a2a_push_notification_configs (
                 config_id, task_id, url, token, auth_scheme, auth_credentials,
                 created_at, updated_at
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            )
+            SELECT $1, $2, $3, $4, $5, $6, $7, $8
+            WHERE EXISTS (
+                    SELECT 1 FROM a2a_push_notification_configs
+                    WHERE task_id = $2 AND config_id = $1
+                )
+                OR (
+                    SELECT COUNT(*) FROM a2a_push_notification_configs WHERE task_id = $2
+                ) < $9
             ON CONFLICT (task_id, config_id) DO UPDATE SET
                 url = EXCLUDED.url,
                 token = EXCLUDED.token,
@@ -336,11 +355,16 @@ pub(crate) const GET_PUSH_CONFIG_SQL: &str = concat!(
     " FROM a2a_push_notification_configs WHERE task_id = $1 AND config_id = $2"
 );
 
-/// Every push-notification config of a task, oldest first.
+/// Take the row lock of task `$1` for the rest of the transaction, leaving
+/// the row as it is. An `UPDATE` rather than `SELECT … FOR UPDATE`, which
+/// `SQLite` does not have; there it takes the write lock.
+pub(crate) const LOCK_TASK_SQL: &str = "UPDATE a2a_tasks SET status = status WHERE task_id = $1";
+
+/// The push-notification configs of a task, oldest first, at most `$2`.
 pub(crate) const LIST_PUSH_CONFIGS_SQL: &str = concat!(
     "SELECT ",
     push_config_columns!(),
-    " FROM a2a_push_notification_configs WHERE task_id = $1 ORDER BY created_at ASC"
+    " FROM a2a_push_notification_configs WHERE task_id = $1 ORDER BY created_at ASC LIMIT $2"
 );
 
 /// Remove one push-notification config; the caller reads whether a row went.

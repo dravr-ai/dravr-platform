@@ -12,9 +12,11 @@
 use axum::http::HeaderMap;
 use uuid::Uuid;
 
+use pierre_auth::auth::Claims;
 use pierre_auth::security::cookies::{auth_cookie_name, get_cookie_value};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{User, UserStatus};
+use pierre_middleware::refuse_ended_session;
 
 use crate::AuthRoutesContext;
 
@@ -31,10 +33,12 @@ fn session_token(headers: &HeaderMap) -> Option<String> {
     })
 }
 
-/// The account `claims` name, refusing a suspended one.
-async fn account_of(resources: &AuthRoutesContext, sub: &str) -> AppResult<User> {
-    let user_id =
-        Uuid::parse_str(sub).map_err(|_| AppError::auth_invalid("The session names no account"))?;
+/// The account `claims` name, refusing an ended session and a suspended
+/// account.
+async fn account_of(resources: &AuthRoutesContext, claims: &Claims) -> AppResult<User> {
+    let user_id = Uuid::parse_str(&claims.sub)
+        .map_err(|_| AppError::auth_invalid("The session names no account"))?;
+    refuse_ended_session(&resources.repos, claims, user_id).await?;
     let user = resources
         .repos
         .users
@@ -71,7 +75,7 @@ pub(crate) async fn session_reader(
             "A delegated access token is not a session",
         ));
     }
-    account_of(resources, &claims.sub).await
+    account_of(resources, &claims).await
 }
 
 /// The account behind a first-party session, whatever its approval status
@@ -93,5 +97,5 @@ pub(crate) async fn session_account(
             action,
         )
         .await?;
-    account_of(resources, &claims.sub).await
+    account_of(resources, &claims).await
 }

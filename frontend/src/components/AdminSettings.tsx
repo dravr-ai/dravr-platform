@@ -4,16 +4,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { adminApi } from '../services/api';
 import type { AutoApprovalSetting, SignupSetting, SignupSettingUpdate } from '../services/api/admin';
 import { useAuth } from '../hooks/useAuth';
 import { useGroupPermissions } from '../hooks/useGroups';
-import { Button, Card, ConfirmDialog, Input, Select, Alert, ALERT_TONE, Switch } from './ui';
+import { Button, Card, ConfirmDialog, Select, Alert, ALERT_TONE, Switch } from './ui';
 import { formatDateTime } from '@pierre/chat-utils';
 import { QUERY_KEYS } from '@pierre/shared-constants';
 import FeatureFlagsPanel from './FeatureFlagsPanel';
+import SignupLimitForm from './SignupLimitForm';
 import { featureFlagsQuery } from './featureFlagsQuery';
 import { ADMIN_LOCALE } from '../utils/adminLocale';
 
@@ -37,8 +38,8 @@ export default function AdminSettings() {
     },
   });
 
-  // Sign-up guards (carnet#1063): the kill switch, the daily ceiling and
-  // activate-on-verified-email.
+  // Sign-up guards (carnet#1063): the kill switch, the daily and hourly
+  // ceilings and activate-on-verified-email.
   const signupQuery = useQuery<SignupSetting>({
     queryKey: QUERY_KEYS.adminSettings.signup(),
     queryFn: () => adminApi.getSignupSetting(),
@@ -52,10 +53,11 @@ export default function AdminSettings() {
       queryClient.setQueryData(QUERY_KEYS.adminSettings.signup(), updated);
       // Only a saved limit clears the field; flipping a toggle keeps a half-typed one.
       if (update.daily_limit !== undefined) setDailyLimitDraft(null);
+      if (update.hourly_limit !== undefined) setHourlyLimitDraft(null);
     },
   });
 
-  // Restart the daily count from zero, limit unchanged (carnet#1131). Asked
+  // Restart both counts from zero, limits unchanged (carnet#1131). Asked
   // for in a dialog first: it lets another day's worth of accounts in.
   const [confirmResetCount, setConfirmResetCount] = useState(false);
   const resetCountMutation = useMutation({
@@ -67,19 +69,9 @@ export default function AdminSettings() {
     onError: () => setConfirmResetCount(false),
   });
 
-  // The ceiling being typed, or null while the field shows the saved value.
+  // The ceilings being typed, or null while a field shows the saved value.
   const [dailyLimitDraft, setDailyLimitDraft] = useState<string | null>(null);
-  const dailyLimitValue = dailyLimitDraft ?? String(signupData?.daily_limit ?? 0);
-  const parsedDailyLimit = /^\d+$/.test(dailyLimitValue.trim()) ? Number(dailyLimitValue.trim()) : null;
-  const dailyLimitInvalid = parsedDailyLimit === null;
-  const dailyLimitDirty = signupData !== undefined && parsedDailyLimit !== signupData.daily_limit;
-
-  const handleSaveDailyLimit = (e: FormEvent) => {
-    e.preventDefault();
-    if (parsedDailyLimit !== null && dailyLimitDirty) {
-      updateSignupMutation.mutate({ daily_limit: parsedDailyLimit });
-    }
-  };
+  const [hourlyLimitDraft, setHourlyLimitDraft] = useState<string | null>(null);
 
   // Group creation policy
   const { policy: groupCreationPolicy, isLoading: groupPolicyLoading } = useGroupPermissions();
@@ -218,7 +210,7 @@ export default function AdminSettings() {
               <h3 className="font-medium text-on-surface">Sign-up</h3>
               <p className="text-sm text-on-surface-variant mt-1">
                 {signupData?.description ??
-                  'Controls whether new accounts can be created, how many per day, and whether confirming the email activates them.'}
+                  'Controls whether new accounts can be created, how many per day and per hour, and whether confirming the email activates them.'}
               </p>
             </div>
 
@@ -245,38 +237,29 @@ export default function AdminSettings() {
                   </div>
                 </div>
 
-                <form
-                  onSubmit={handleSaveDailyLimit}
-                  className="p-4 bg-surface-container-low rounded-lg border ghost-border"
-                >
-                  <div className="flex items-end gap-3">
-                    <div className="w-40">
-                      <Input
-                        id="signup-daily-limit"
-                        type="number"
-                        min={0}
-                        step={1}
-                        inputMode="numeric"
-                        label="Daily sign-up limit"
-                        value={dailyLimitValue}
-                        onChange={(e) => setDailyLimitDraft(e.target.value)}
-                        error={dailyLimitInvalid ? 'Enter a whole number, 0 or more.' : undefined}
-                        disabled={updateSignupMutation.isPending}
-                        variant="dark"
-                      />
-                    </div>
-                    <Button
-                      type="submit"
-                      variant="secondary"
-                      disabled={dailyLimitInvalid || !dailyLimitDirty || updateSignupMutation.isPending}
-                    >
-                      Save limit
-                    </Button>
-                  </div>
-                  <p className="text-xs text-on-surface-variant mt-2">
-                    Accounts allowed per rolling 24 hours, or since the last reset when that is later. 0 means no ceiling.
-                  </p>
-                </form>
+                <SignupLimitForm
+                  id="signup-daily-limit"
+                  label="Daily sign-up limit"
+                  saveLabel="Save limit"
+                  hint="Accounts allowed per rolling 24 hours, or since the last reset when that is later. 0 means no ceiling."
+                  saved={signupData.daily_limit}
+                  draft={dailyLimitDraft}
+                  onDraft={setDailyLimitDraft}
+                  onSave={(daily_limit) => updateSignupMutation.mutate({ daily_limit })}
+                  pending={updateSignupMutation.isPending}
+                />
+
+                <SignupLimitForm
+                  id="signup-hourly-limit"
+                  label="Hourly sign-up limit"
+                  saveLabel="Save hourly limit"
+                  hint="Accounts strangers may open in any hour. Accounts opened with a signup code or an invitation are not counted. 0 means no ceiling."
+                  saved={signupData.hourly_limit}
+                  draft={hourlyLimitDraft}
+                  onDraft={setHourlyLimitDraft}
+                  onSave={(hourly_limit) => updateSignupMutation.mutate({ hourly_limit })}
+                  pending={updateSignupMutation.isPending}
+                />
 
                 <div className="flex items-start justify-between p-4 bg-surface-container-low rounded-lg border ghost-border">
                   <div className="flex-1 mr-4">
@@ -284,6 +267,13 @@ export default function AdminSettings() {
                     <p className="text-sm text-on-surface-variant mt-1">
                       When enabled, confirming the email address activates the account without an admin approval.
                     </p>
+                    {!signupData.turnstile_configured && (
+                      <p className="text-sm text-on-surface-variant mt-1" data-testid="signup-activation-needs-check">
+                        {signupData.activation_needs_human_check
+                          ? 'Set, but off until the bot check is configured: an admin approves new accounts meanwhile.'
+                          : 'Needs the bot check to be configured first.'}
+                      </p>
+                    )}
                   </div>
                   <div className="flex-shrink-0">
                     <Switch
@@ -292,7 +282,12 @@ export default function AdminSettings() {
                       onChange={(activate_on_verified_email) =>
                         updateSignupMutation.mutate({ activate_on_verified_email })
                       }
-                      disabled={updateSignupMutation.isPending}
+                      disabled={
+                        updateSignupMutation.isPending ||
+                        (!signupData.turnstile_configured &&
+                          !signupData.activate_on_verified_email &&
+                          !signupData.activation_needs_human_check)
+                      }
                     />
                   </div>
                 </div>
@@ -307,6 +302,11 @@ export default function AdminSettings() {
                     <dd className="mt-1 text-xs text-on-surface-variant" data-testid="signup-counted-since">
                       counted since {formatDateTime(signupData.counted_since, ADMIN_LOCALE)}
                     </dd>
+                    <dd className="mt-2 font-medium text-on-surface" data-testid="signup-counted-last-hour">
+                      {signupData.counted_last_hour}
+                      {signupData.hourly_limit > 0 ? ` / ${signupData.hourly_limit}` : ''}
+                    </dd>
+                    <dd className="mt-1 text-xs text-on-surface-variant">opened by strangers in the last hour</dd>
                     <dd className="mt-2">
                       <Button
                         type="button"
@@ -315,7 +315,7 @@ export default function AdminSettings() {
                         onClick={() => setConfirmResetCount(true)}
                         disabled={resetCountMutation.isPending}
                       >
-                        Reset today&apos;s count
+                        Reset the counts
                       </Button>
                     </dd>
                   </div>
@@ -339,25 +339,25 @@ export default function AdminSettings() {
                 )}
                 {resetCountMutation.isSuccess && (
                   <Alert tone="success" role="status" className="border">
-                    Today&apos;s count restarted from zero.
+                    The counts restarted from zero.
                   </Alert>
                 )}
                 {resetCountMutation.isError && (
                   <Alert tone="error" role="alert" className="border">
-                    Failed to reset the count. Please try again.
+                    Failed to reset the counts. Please try again.
                   </Alert>
                 )}
                 <ConfirmDialog
                   isOpen={confirmResetCount}
                   onClose={() => setConfirmResetCount(false)}
                   onConfirm={() => resetCountMutation.mutate()}
-                  title="Reset today's count?"
+                  title="Reset the counts?"
                   message={
                     signupData.daily_limit > 0
-                      ? `The count restarts from zero now, so another ${signupData.daily_limit} accounts can be created before the ceiling stops sign-ups again. The limit itself is unchanged.`
-                      : 'The count restarts from zero now. No daily limit is set, so this only resets the figure.'
+                      ? `The daily and hourly counts restart from zero now, so another ${signupData.daily_limit} accounts can be created before the daily ceiling stops sign-ups again. The limits themselves are unchanged.`
+                      : 'The daily and hourly counts restart from zero now. No daily limit is set. The limits themselves are unchanged.'
                   }
-                  confirmLabel="Reset count"
+                  confirmLabel="Reset counts"
                   variant="warning"
                   isLoading={resetCountMutation.isPending}
                 />

@@ -37,6 +37,7 @@ use secrecy::ExposeSecret;
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 
+use crate::helpers::starter_browser::owners_routes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -53,7 +54,7 @@ use pierre_core::models::{ConnectionStatus, ConnectionType, ReauthMark, TenantId
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::provider_link_token::{mint_link_token, MintProviderLinkTokenArgs};
 use pierre_routes_auth::{
-    friendly_login_challenge_message, require_remote_flow, AuthRoutes, LOGIN_CHALLENGE_REASON,
+    friendly_login_challenge_message, require_remote_flow, LOGIN_CHALLENGE_REASON,
 };
 use pierre_test_support::log_capture::{self, CapturedLog};
 use serde_json::{json, Value};
@@ -292,7 +293,7 @@ impl Athlete {
         let resp = AxumTestRequest::post(path)
             .header("authorization", &self.bearer)
             .json(&body)
-            .send(AuthRoutes::routes(self.resources.auth_routes_context()))
+            .send(owners_routes(self.resources.auth_routes_context()))
             .await;
         let status = resp.status();
         let text = resp.text();
@@ -577,7 +578,7 @@ async fn a_challenged_hosted_sign_in_answers_the_reason_its_page_reads() {
     )
     .expect("mint hosted-login token");
     let page = AxumTestRequest::get(&format!("/providers/sciotte/login?token={token}"))
-        .send(AuthRoutes::routes(athlete.resources.auth_routes_context()))
+        .send(owners_routes(athlete.resources.auth_routes_context()))
         .await
         .text();
     assert!(

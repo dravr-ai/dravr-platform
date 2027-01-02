@@ -174,6 +174,12 @@ pub(crate) async fn setup() -> Setup {
     let (google, base) = serve_google().await;
     let mut config = test_server_config();
     "https://app.test".clone_into(&mut config.base_url);
+    // As `OAuth2ServerConfig::from_env` lists it, for the sign-in a connect asks for.
+    config
+        .oauth2_server
+        .first_party_redirects
+        .web_origins
+        .push("https://app.test".to_owned());
     let mut client = GoogleSignInConfig::new(
         "dravr-test-web-client.apps.googleusercontent.com",
         "GOCSPX-test-google-client-secret",

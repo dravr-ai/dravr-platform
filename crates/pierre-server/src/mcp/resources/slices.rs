@@ -112,6 +112,7 @@ use pierre_services::health_sync::PierreSyncStorage;
 use pierre_services::lab_document_model::LabReaderModel;
 use pierre_services::live_activities::LiveActivityStore;
 use pierre_services::originals_bundle::OriginalsBundleService;
+use pierre_services::signup_domains::SignupDomains;
 use pierre_services::tenant_chat_provider::TenantChatProviderCache;
 use pierre_tool_runtime::guardian::GuardianConfigRegistry;
 #[cfg(all(feature = "client-messaging", feature = "client-chat"))]
@@ -288,6 +289,9 @@ pub struct AuthSlice {
     /// The bot check on the self-serve sign-up form; `None` when Turnstile's
     /// keys are not configured, and sign-up then runs unchecked.
     pub human_check: Option<Arc<dyn HumanCheck>>,
+    /// The check on the domain of an address typed at sign-up; `None` on a
+    /// server with no HTTPS public URL.
+    pub mail_domains: Option<SignupDomains>,
     /// Secret key for admin JWT token generation.
     pub admin_jwt_secret: Arc<str>,
     /// Passkey ceremonies over the configured relying party (carnet#1849);

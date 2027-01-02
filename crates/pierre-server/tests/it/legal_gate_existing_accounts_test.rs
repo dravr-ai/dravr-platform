@@ -271,16 +271,17 @@ async fn the_hosted_sign_in_lets_an_existing_account_through_to_consent() {
 }
 
 #[tokio::test]
-async fn the_link_page_links_an_existing_account_with_its_box_unticked() {
+async fn the_link_page_admits_an_existing_account_with_its_box_unticked() {
     let resources = common::create_test_server_resources().await.unwrap();
     let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
     let athlete = existing_owing_athlete(&resources, "existing-link").await;
+    link_page::messenger_bot(db, athlete.tenant_id).await;
 
-    for (channel_user_id, ticked) in [("tg-existing-plain", false), ("tg-existing-ticked", true)] {
+    for (channel_user_id, ticked) in [("fb-existing-plain", false), ("fb-existing-ticked", true)] {
         let code = create_channel_initiated_link_state(
             db,
             athlete.tenant_id,
-            "telegram",
+            "messenger",
             channel_user_id,
             None,
             false,
@@ -297,13 +298,15 @@ async fn the_link_page_links_an_existing_account_with_its_box_unticked() {
         if ticked {
             form.push(("legal_accept", "yes"));
         }
-        let response =
-            link_page::sign_in_and_confirm(MessagingRoutes::routes(resources.clone()), &form).await;
-        let body = response.text();
-        assert!(
-            body.contains("<h1>Account Linked!</h1>"),
-            "bug: an existing account is linked (box ticked: {ticked}), got: {body}"
-        );
+        let body = link_page::sign_in(MessagingRoutes::routes(resources.clone()), &form).await;
+        link_page::assert_starts_own_link(
+            db,
+            &body,
+            athlete.tenant_id,
+            "messenger",
+            athlete.user.id,
+        )
+        .await;
         let recorded = receipts(&resources, athlete.user.id).await.len();
         assert_eq!(
             recorded,

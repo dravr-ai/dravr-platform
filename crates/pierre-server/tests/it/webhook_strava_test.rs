@@ -1,5 +1,5 @@
 // ABOUTME: Pins that a Strava activity webhook fetches the owner's activities into the cache through the OAuth path
-// ABOUTME: and scans new runs for records; a deauthorization disconnects and purges; drives /webhooks/strava against a mock
+// ABOUTME: and scans new runs for records; a delete or a deauthorization erases once Strava confirms it; drives /webhooks/strava against a mock
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -32,18 +32,20 @@ use std::time::{Duration, Instant};
 use axum::body::{to_bytes, Body};
 use axum::extract::Query;
 use axum::http::{Request, StatusCode};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use dravr_tronc::dates::Elapsed;
 use dravr_tronc::dates::Timestamp;
-use pierre_config::environment::ServerConfig;
+use pierre_config::environment::{ProviderEndpointOverride, ServerConfig};
 use pierre_core::models::{
-    ActivityBuilder, ActivityGearKey, AttributionSource, DelegatedConnection, GearAttribution,
-    GearDeclaration, GearKind, RosterAthlete, SportType, TenantId, UserOAuthToken,
+    ActivityBuilder, ActivityGearKey, AttributionSource, ConnectionType, DelegatedConnection,
+    GearAttribution, GearDeclaration, GearKind, RosterAthlete, SportType, TenantId, UserOAuthToken,
     DEFAULT_SHOE_WARN_DISTANCE_METERS,
 };
 use pierre_database::backends::factory::DatabaseBackend;
-use pierre_database::repositories::{GearDeletion, PersonalBest, PersonalBestSeed};
+use pierre_database::repositories::{
+    ActivityWriteIntent, GearDeletion, PersonalBest, PersonalBestSeed,
+};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::strava_webhook_gate::{FetchTiming, OwnerFetchGate};
 use pierre_mcp_server::routes::webhooks::WebhookRoutes;
@@ -52,7 +54,12 @@ use pierre_notifications::events::event_params;
 #[cfg(feature = "client-notifications")]
 use pierre_notifications::TenantId as CommereTenantId;
 use pierre_services::live_activities::WriteOrigin;
+use pierre_services::oauth_flow::{OAuthService, WithdrawnGrant};
+use pierre_services::strava_claims::{record_withdrawal, ACTIVITY_DELETION, GRANT_WITHDRAWAL};
 use pierre_test_support::delegation::{add_group_member, create_coached_group, create_group_agent};
+use pierre_tool_runtime::activity_backfill_resume::resume_backfill_jobs;
+use pierre_tool_runtime::protocol::grant_withdrawal::GrantWithdrawal;
+use pierre_tool_runtime::runtime::ToolRuntime;
 use serde_json::{json, Value};
 use serial_test::serial;
 use std::collections::HashMap;
@@ -71,40 +78,124 @@ const REGISTERED_SUBSCRIPTION_ID: u64 = 77;
 /// this far before the event, not at it.
 const LOOKBACK_SECS: i64 = 7 * 86_400;
 
-/// What the Strava-shaped mock saw: every `/athlete/activities` query string.
-#[derive(Default)]
+/// What the Strava-shaped mock saw: every `/athlete/activities` query string,
+/// how often one activity was read and the grant renewed; and what it answers
+/// the last two with.
 struct MockStrava {
     hits: AtomicUsize,
     queries: Mutex<Vec<HashMap<String, String>>>,
+    activity_reads: AtomicUsize,
+    activity: Mutex<(StatusCode, Value)>,
+    renewals: AtomicUsize,
+    grant: Mutex<(StatusCode, Value)>,
 }
 
-/// Stand up a mock `/athlete/activities` answering one activity and return
-/// its base URL plus the recorder.
-async fn mock_strava() -> (String, Arc<MockStrava>) {
-    let recorder = Arc::new(MockStrava::default());
-    let route_recorder = Arc::clone(&recorder);
-    let app = Router::new().route(
-        "/athlete/activities",
-        get(move |Query(query): Query<HashMap<String, String>>| {
-            let recorder = Arc::clone(&route_recorder);
-            async move {
-                recorder.hits.fetch_add(1, Ordering::SeqCst);
-                recorder.queries.lock().unwrap().push(query);
-                Json(json!([
-                    {
-                        "id": 9_001,
-                        "name": "Lunch Ride",
-                        "type": "Ride",
-                        "sport_type": "Ride",
-                        "start_date": Timestamp::now().to_rfc3339(),
-                        "distance": 32_000.0,
-                        "elapsed_time": 4_200,
-                        "total_elevation_gain": 310.0
-                    }
-                ]))
-            }
+impl MockStrava {
+    /// Strava holding no activity by id, and renewing the grant.
+    fn new() -> Self {
+        Self {
+            hits: AtomicUsize::new(0),
+            queries: Mutex::default(),
+            activity_reads: AtomicUsize::new(0),
+            activity: Mutex::new((
+                StatusCode::NOT_FOUND,
+                json!({
+                    "message": "Record Not Found",
+                    "errors": [{ "resource": "Activity", "field": "id", "code": "invalid" }]
+                }),
+            )),
+            renewals: AtomicUsize::new(0),
+            grant: Mutex::new(renewed_grant()),
+        }
+    }
+
+    fn answers_activity(&self, status: StatusCode, body: Value) {
+        *self.activity.lock().unwrap() = (status, body);
+    }
+
+    fn answers_grant(&self, (status, body): (StatusCode, Value)) {
+        *self.grant.lock().unwrap() = (status, body);
+    }
+}
+
+/// Strava renewing a grant that stands.
+fn renewed_grant() -> (StatusCode, Value) {
+    (
+        StatusCode::OK,
+        json!({
+            "token_type": "Bearer",
+            "access_token": "strava_renewed_token_0123456789abcdef012345678",
+            "refresh_token": "strava_refresh_renewed",
+            "expires_at": (Timestamp::now() + Elapsed::hours(6)).epoch_seconds(),
+            "expires_in": 21_600
         }),
-    );
+    )
+}
+
+/// Strava refusing the refresh token of a grant the athlete withdrew.
+fn refused_grant() -> (StatusCode, Value) {
+    (
+        StatusCode::BAD_REQUEST,
+        json!({
+            "message": "Bad Request",
+            "errors": [{ "resource": "RefreshToken", "field": "refresh_token", "code": "invalid" }]
+        }),
+    )
+}
+
+/// Stand up a mock Strava: `/athlete/activities` answers one activity, and an
+/// activity by id and the grant's renewal answer as [`MockStrava`] says.
+/// Returns its base URL plus the recorder.
+async fn mock_strava() -> (String, Arc<MockStrava>) {
+    let recorder = Arc::new(MockStrava::new());
+    let activity_recorder = Arc::clone(&recorder);
+    let grant_recorder = Arc::clone(&recorder);
+    let route_recorder = Arc::clone(&recorder);
+    let app = Router::new()
+        .route(
+            "/activities/{id}",
+            get(move || {
+                let recorder = Arc::clone(&activity_recorder);
+                async move {
+                    recorder.activity_reads.fetch_add(1, Ordering::SeqCst);
+                    let (status, body) = recorder.activity.lock().unwrap().clone();
+                    (status, Json(body))
+                }
+            }),
+        )
+        .route(
+            "/oauth/token",
+            post(move || {
+                let recorder = Arc::clone(&grant_recorder);
+                async move {
+                    recorder.renewals.fetch_add(1, Ordering::SeqCst);
+                    let (status, body) = recorder.grant.lock().unwrap().clone();
+                    (status, Json(body))
+                }
+            }),
+        )
+        .route(
+            "/athlete/activities",
+            get(move |Query(query): Query<HashMap<String, String>>| {
+                let recorder = Arc::clone(&route_recorder);
+                async move {
+                    recorder.hits.fetch_add(1, Ordering::SeqCst);
+                    recorder.queries.lock().unwrap().push(query);
+                    Json(json!([
+                        {
+                            "id": 9_001,
+                            "name": "Lunch Ride",
+                            "type": "Ride",
+                            "sport_type": "Ride",
+                            "start_date": Timestamp::now().to_rfc3339(),
+                            "distance": 32_000.0,
+                            "elapsed_time": 4_200,
+                            "total_elevation_gain": 310.0
+                        }
+                    ]))
+                }
+            }),
+        );
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     tokio::spawn(async move {
@@ -219,7 +310,16 @@ async fn record_notices(
 /// The config of a server whose Strava provider talks to `api_base`, under the
 /// server's own Strava app, which registered [`REGISTERED_SUBSCRIPTION_ID`].
 fn config_pointed_at(api_base: &str) -> ServerConfig {
-    let mut config = common::test_server_config_with_api_base("strava", api_base);
+    let mut config = common::test_server_config();
+    common::set_provider_endpoints(
+        &mut config,
+        "strava",
+        ProviderEndpointOverride {
+            api_base_url: Some(api_base.to_owned()),
+            token_url: Some(format!("{api_base}/oauth/token")),
+            ..ProviderEndpointOverride::default()
+        },
+    );
     common::set_server_app(&mut config, "strava", "test_client", "test_secret");
     config.webhooks.strava_subscription_ids = vec![REGISTERED_SUBSCRIPTION_ID];
     config
@@ -309,6 +409,33 @@ async fn await_spawned_turns(resources: &ServerContext) {
         );
         sleep(Duration::from_millis(25)).await;
     }
+}
+
+/// What Strava's events said is gone and nobody has settled yet.
+async fn claims(resources: &ServerContext) -> Vec<ActivityWriteIntent> {
+    resources
+        .common
+        .repos
+        .activity_write_intents
+        .due_provider_claims(i64::MAX, 100, 100)
+        .await
+        .unwrap()
+}
+
+/// Make every recorded claim due and run one pass of the resume sweep, which
+/// checks them with Strava.
+async fn check_claims(resources: &Arc<ServerContext>) {
+    for claim in claims(resources).await {
+        resources
+            .common
+            .repos
+            .activity_write_intents
+            .postpone_write_intent(claim.tenant_id, &claim.id, 0)
+            .await
+            .unwrap();
+    }
+    let runtime: Arc<dyn ToolRuntime> = resources.clone();
+    resume_backfill_jobs(runtime).await.unwrap();
 }
 
 async fn cached_strava_rows(
@@ -572,8 +699,8 @@ async fn member_reached_through_a_coach_link_is_skipped() {
     );
 }
 
-/// A delete aspect has nothing to fetch: it evicts the deleted activity's
-/// cached row, and only that one, without a single provider call. A row kept
+/// A delete aspect has nothing to fetch: once Strava says the activity is
+/// gone, its cached row is evicted, and only that one. A row kept
 /// past its deletion stays on Home and in the coach's answers, and an empty
 /// refresh of its window reads as a failed sync for as long as it is cached.
 #[tokio::test]
@@ -613,12 +740,23 @@ async fn delete_aspect_evicts_the_cached_activity_without_a_fetch() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    // The eviction runs inside the request: nothing is left spawned behind
-    // the 200 for an instance with no CPU between requests to drop.
-    assert!(
-        resources.common.turns.is_empty(),
-        "bug: the eviction was spawned behind the 200 instead of awaited in the request"
+    // Recorded inside the request: nothing is left spawned behind the 200
+    // for an instance with no CPU between requests to drop.
+    let recorded = claims(&resources).await;
+    assert_eq!(
+        recorded
+            .iter()
+            .map(|claim| (claim.kind.as_str(), claim.page_ids.as_slice()))
+            .collect::<Vec<_>>(),
+        [(ACTIVITY_DELETION, ["9001".to_owned()].as_slice())],
+        "bug: the deletion was not recorded before the event was answered"
     );
+    assert_eq!(
+        cached_strava_rows(&resources, user_id, &tenant_id).await,
+        2,
+        "bug: the event erased a ride Strava was not asked about"
+    );
+    check_claims(&resources).await;
 
     assert_eq!(mock.hits.load(Ordering::SeqCst), 0, "nothing is fetched");
     let cache = &resources.common.repos.activity_cache;
@@ -689,7 +827,7 @@ async fn delete_aspect_erases_the_activity_so_no_later_read_brings_it_back() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "bug: the delete event was refused");
-    await_spawned_turns(&resources).await;
+    check_claims(&resources).await;
     assert_eq!(mock.hits.load(Ordering::SeqCst), 0, "nothing is fetched");
 
     let again = live
@@ -757,7 +895,7 @@ async fn delete_aspect_erases_a_ride_only_the_cache_held() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "bug: the delete event was refused");
-    await_spawned_turns(&resources).await;
+    check_claims(&resources).await;
 
     let again = resources
         .common
@@ -801,7 +939,7 @@ async fn delete_aspect_before_any_read_still_refuses_the_ride_later() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "bug: the delete event was refused");
-    await_spawned_turns(&resources).await;
+    check_claims(&resources).await;
     assert_eq!(mock.hits.load(Ordering::SeqCst), 0, "nothing is fetched");
 
     let ride = ActivityBuilder::new(
@@ -908,7 +1046,7 @@ async fn delete_aspect_lets_the_deleted_runs_pair_go() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    await_spawned_turns(&resources).await;
+    check_claims(&resources).await;
 
     let freed = repos
         .athlete_gear
@@ -976,7 +1114,7 @@ async fn delete_aspect_takes_a_run_past_the_caches_retention_off_its_pair() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    await_spawned_turns(&resources).await;
+    check_claims(&resources).await;
 
     let kept = repos
         .athlete_gear
@@ -1006,13 +1144,14 @@ fn athlete_update(updates: &Value) -> Value {
 }
 
 /// A deauthorization is Strava telling us the athlete withdrew consent
-/// (carnet#725): the athlete is disconnected, everything Strava contributed
-/// is deleted with its attestation row, and nothing is sent to Strava — the
-/// grant is already gone there.
+/// (carnet#725). Strava refuses the grant's renewal, which confirms it: the
+/// athlete is disconnected and everything Strava contributed is deleted with
+/// its attestation row.
 #[tokio::test]
 #[serial]
 async fn deauthorization_disconnects_the_athlete_and_deletes_their_strava_data() {
     let (api_base, mock) = mock_strava().await;
+    mock.answers_grant(refused_grant());
     let resources = context_pointed_at(&api_base).await;
     let (user_id, tenant_id) = seed_linked_athlete(&resources).await;
     let repos = &resources.common.repos;
@@ -1037,11 +1176,21 @@ async fn deauthorization_disconnects_the_athlete_and_deletes_their_strava_data()
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    // The disconnect and the purge run inside the request: nothing is left
-    // spawned behind the 200 for an instance with no CPU to drop.
+    // Recorded inside the request: nothing is left spawned behind the 200
+    // for an instance with no CPU to drop.
+    let recorded = claims(&resources).await;
+    assert_eq!(
+        recorded
+            .iter()
+            .map(|claim| (claim.kind.as_str(), claim.user_id, claim.tenant_id))
+            .collect::<Vec<_>>(),
+        [(GRANT_WITHDRAWAL, user_id, tenant_id)],
+        "bug: the deauthorization was not recorded before the event was answered"
+    );
+    check_claims(&resources).await;
     assert!(
-        resources.common.turns.is_empty(),
-        "bug: the deauthorization was spawned behind the 200 instead of awaited in the request"
+        claims(&resources).await.is_empty(),
+        "bug: a confirmed withdrawal is still owed"
     );
 
     assert_eq!(mock.hits.load(Ordering::SeqCst), 0, "nothing is fetched");
@@ -1061,6 +1210,312 @@ async fn deauthorization_disconnects_the_athlete_and_deletes_their_strava_data()
     assert_eq!(recorded[0].reason, "provider_revoked");
     assert_eq!(recorded[0].user_id, Some(user_id.to_string()));
     assert_eq!(recorded[0].tenant_id, Some(tenant_id.to_string()));
+}
+
+/// Cache one Strava ride for the athlete, so a purge has something to take.
+async fn cache_a_ride(resources: &ServerContext, user_id: Uuid, tenant_id: TenantId) {
+    let ride = ActivityBuilder::new(
+        "9001",
+        "Morning ride",
+        SportType::Ride,
+        Timestamp::now() - Elapsed::hours(5),
+        3_600,
+        "strava",
+    )
+    .build();
+    resources
+        .common
+        .repos
+        .activity_cache
+        .upsert_activities(user_id, &tenant_id, "strava", &[ride])
+        .await
+        .unwrap();
+}
+
+/// Whether the athlete's Strava token is stored, how many Strava rides are
+/// cached, and how many purges are attested.
+async fn strava_held(
+    resources: &ServerContext,
+    user_id: Uuid,
+    tenant_id: TenantId,
+) -> (bool, usize, usize) {
+    let repos = &resources.common.repos;
+    let token = repos
+        .oauth_tokens
+        .get_token(user_id, tenant_id, "strava")
+        .await
+        .unwrap();
+    let purges = repos
+        .provider_data
+        .list_provider_data_purges("strava", 10)
+        .await
+        .unwrap();
+    (
+        token.is_some(),
+        cached_strava_rows(resources, user_id, &tenant_id).await,
+        purges.len(),
+    )
+}
+
+/// Only Strava's refusal of the grant itself confirms a withdrawal: a grant
+/// Strava renews stays, with its data, and the claim is dropped; a rate
+/// limit, a failure or a refusal of Dravr's own client keeps everything and
+/// is asked about again.
+#[tokio::test]
+#[serial]
+async fn a_withdrawal_strava_does_not_confirm_keeps_the_athlete_connected() {
+    let refused_client = json!({
+        "message": "Bad Request",
+        "errors": [{ "resource": "Application", "field": "client_id", "code": "invalid" }]
+    });
+    let rate_limited = json!({
+        "message": "Rate Limit Exceeded",
+        "errors": [{ "resource": "Application", "field": "rate limit", "code": "exceeded" }]
+    });
+    for (answer, still_owed) in [
+        (renewed_grant(), 0),
+        ((StatusCode::TOO_MANY_REQUESTS, rate_limited), 1),
+        ((StatusCode::SERVICE_UNAVAILABLE, json!({})), 1),
+        ((StatusCode::BAD_REQUEST, refused_client), 1),
+    ] {
+        let status = answer.0;
+        let (api_base, mock) = mock_strava().await;
+        mock.answers_grant(answer);
+        let resources = context_pointed_at(&api_base).await;
+        let (user_id, tenant_id) = seed_linked_athlete(&resources).await;
+        cache_a_ride(&resources, user_id, tenant_id).await;
+
+        let event = athlete_update(&json!({ "authorized": "false" }));
+        assert_eq!(post_event(&resources, &event).await, StatusCode::OK);
+        check_claims(&resources).await;
+
+        assert_eq!(
+            mock.renewals.load(Ordering::SeqCst),
+            1,
+            "test setup: Strava was asked about the grant, answering {status}"
+        );
+        assert_eq!(
+            strava_held(&resources, user_id, tenant_id).await,
+            (true, 1, 0),
+            "bug: an athlete Strava answered {status} for lost their grant or data"
+        );
+        assert_eq!(
+            claims(&resources).await.len(),
+            still_owed,
+            "bug: the claim Strava answered {status} for was kept or dropped wrongly"
+        );
+    }
+}
+
+/// A withdrawal Strava could not answer for at first is honoured once it
+/// does.
+#[tokio::test]
+#[serial]
+async fn a_withdrawal_is_honoured_once_strava_confirms_it() {
+    let (api_base, mock) = mock_strava().await;
+    mock.answers_grant((StatusCode::SERVICE_UNAVAILABLE, json!({})));
+    let resources = context_pointed_at(&api_base).await;
+    let (user_id, tenant_id) = seed_linked_athlete(&resources).await;
+    cache_a_ride(&resources, user_id, tenant_id).await;
+    let event = athlete_update(&json!({ "authorized": "false" }));
+    assert_eq!(post_event(&resources, &event).await, StatusCode::OK);
+    check_claims(&resources).await;
+    assert_eq!(
+        strava_held(&resources, user_id, tenant_id).await,
+        (true, 1, 0),
+        "test setup: an unanswered check keeps everything"
+    );
+
+    mock.answers_grant(refused_grant());
+    check_claims(&resources).await;
+
+    assert_eq!(
+        strava_held(&resources, user_id, tenant_id).await,
+        (false, 0, 1),
+        "bug: a withdrawal Strava confirmed late was not honoured"
+    );
+    assert!(
+        claims(&resources).await.is_empty(),
+        "bug: a settled withdrawal is still owed"
+    );
+}
+
+/// Repeated events cost one check of the athlete's grant per window.
+#[tokio::test]
+#[serial]
+async fn repeated_deauthorizations_cost_one_check_a_window() {
+    let (api_base, mock) = mock_strava().await;
+    let resources = context_pointed_at(&api_base).await;
+    seed_linked_athlete(&resources).await;
+    for _ in 0..10 {
+        let event = athlete_update(&json!({ "authorized": "false" }));
+        assert_eq!(post_event(&resources, &event).await, StatusCode::OK);
+    }
+    assert_eq!(
+        mock.renewals.load(Ordering::SeqCst),
+        0,
+        "bug: an event asked Strava at once, so events are not bounded"
+    );
+    check_claims(&resources).await;
+    // Two when the events straddled the end of a window.
+    let asked = mock.renewals.load(Ordering::SeqCst);
+    assert!(
+        (1..=2).contains(&asked),
+        "bug: ten events of one athlete asked Strava {asked} times"
+    );
+}
+
+/// The grant Strava refused is the one disconnected: a grant the athlete made
+/// since the refusal is another one and stays with its data. The refused one,
+/// while it is still held, goes.
+#[tokio::test]
+#[serial]
+async fn a_grant_made_since_the_refused_one_stays_connected() {
+    let (api_base, _mock) = mock_strava().await;
+    let resources = context_pointed_at(&api_base).await;
+    let (user_id, tenant_id) = seed_linked_athlete(&resources).await;
+    cache_a_ride(&resources, user_id, tenant_id).await;
+    let tokens = &resources.common.repos.oauth_tokens;
+    let row = || async {
+        let token = tokens
+            .get_token(user_id, tenant_id, "strava")
+            .await
+            .unwrap()
+            .expect("the athlete holds a Strava grant");
+        WithdrawnGrant::Token {
+            id: token.id,
+            updated_at: token.updated_at,
+        }
+    };
+    let refused = row().await;
+    let mut again = tokens
+        .get_token(user_id, tenant_id, "strava")
+        .await
+        .unwrap()
+        .expect("the athlete holds a Strava grant");
+    again.id = Uuid::new_v4().to_string();
+    again.updated_at = Timestamp::now();
+    tokens.upsert_token(&again).await.unwrap();
+
+    let runtime: Arc<dyn ToolRuntime> = resources.clone();
+    let withdrawal = GrantWithdrawal::new(
+        OAuthService::new(resources.data(), Arc::clone(&resources.common.config)),
+        runtime,
+    );
+    withdrawal
+        .withdraw(user_id, "strava", tenant_id, &refused)
+        .await
+        .unwrap();
+    assert_eq!(
+        strava_held(&resources, user_id, tenant_id).await,
+        (true, 1, 0),
+        "bug: the refusal of an earlier grant ended the newer one"
+    );
+
+    withdrawal
+        .withdraw(user_id, "strava", tenant_id, &row().await)
+        .await
+        .unwrap();
+    assert_eq!(
+        strava_held(&resources, user_id, tenant_id).await,
+        (false, 0, 1),
+        "bug: the refused grant still held was not disconnected"
+    );
+}
+
+/// A disconnect that deleted the token and stopped before the data is
+/// finished by the next check, which finds the connection standing with no
+/// token.
+#[tokio::test]
+#[serial]
+async fn a_withdrawal_that_stopped_part_way_is_finished_by_the_next_check() {
+    let (api_base, mock) = mock_strava().await;
+    let resources = context_pointed_at(&api_base).await;
+    let (user_id, tenant_id) = seed_linked_athlete(&resources).await;
+    cache_a_ride(&resources, user_id, tenant_id).await;
+    let repos = &resources.common.repos;
+    repos
+        .provider_connections
+        .register_connection(user_id, tenant_id, "strava", &ConnectionType::OAuth, None)
+        .await
+        .unwrap();
+    record_withdrawal(repos, tenant_id, user_id, Timestamp::now())
+        .await
+        .unwrap();
+    repos
+        .oauth_tokens
+        .delete_token(user_id, tenant_id, "strava")
+        .await
+        .unwrap();
+
+    check_claims(&resources).await;
+
+    assert_eq!(
+        mock.renewals.load(Ordering::SeqCst),
+        0,
+        "test setup: there is no grant to ask Strava about"
+    );
+    assert_eq!(
+        strava_held(&resources, user_id, tenant_id).await,
+        (false, 0, 1),
+        "bug: the data of a withdrawal that stopped part way was left"
+    );
+    assert!(
+        repos
+            .provider_connections
+            .get_for_user(user_id, Some(tenant_id))
+            .await
+            .unwrap()
+            .is_empty(),
+        "bug: the connection of a finished withdrawal still stands"
+    );
+}
+
+/// Only Strava's word that it holds no such activity erases one: an activity
+/// it still serves stays and the claim is dropped, and a failure is asked about
+/// again.
+#[tokio::test]
+#[serial]
+async fn a_deletion_strava_does_not_confirm_keeps_the_activity() {
+    let served = json!({
+        "id": 9_001,
+        "name": "Morning ride",
+        "type": "Ride",
+        "sport_type": "Ride",
+        "start_date": (Timestamp::now() - Elapsed::hours(5)).to_rfc3339(),
+        "elapsed_time": 3_600,
+        "distance": 30_000.0
+    });
+    for (status, body, still_owed) in [
+        (StatusCode::OK, served, 0),
+        (StatusCode::SERVICE_UNAVAILABLE, json!({}), 1),
+    ] {
+        let (api_base, mock) = mock_strava().await;
+        mock.answers_activity(status, body);
+        let resources = context_pointed_at(&api_base).await;
+        let (user_id, tenant_id) = seed_linked_athlete(&resources).await;
+        cache_a_ride(&resources, user_id, tenant_id).await;
+
+        let delete = strava_event("delete", OWNER_ID, Timestamp::now().epoch_seconds());
+        assert_eq!(post_event(&resources, &delete).await, StatusCode::OK);
+        check_claims(&resources).await;
+
+        assert_eq!(
+            mock.activity_reads.load(Ordering::SeqCst),
+            1,
+            "bug: Strava was not asked for the activity exactly once"
+        );
+        assert_eq!(
+            strava_held(&resources, user_id, tenant_id).await,
+            (true, 1, 0),
+            "bug: an activity Strava answered {status} for was erased"
+        );
+        assert_eq!(
+            claims(&resources).await.len(),
+            still_owed,
+            "bug: the claim Strava answered {status} for was kept or dropped wrongly"
+        );
+    }
 }
 
 /// Any other athlete update leaves the athlete connected.
@@ -1132,22 +1587,28 @@ async fn verification_echoes_the_challenge_only_for_the_configured_token() {
 }
 
 /// carnet#557: an event for a subscription this deployment did not register
-/// is refused, and nothing is fetched or spawned. Strava does not sign
-/// events, so before this check any parseable body spent the owner's token.
+/// is acknowledged like any other and dropped: nothing is fetched, spawned
+/// or recorded.
 #[tokio::test]
 #[serial]
-async fn event_for_another_subscription_is_refused() {
+async fn event_for_another_subscription_is_dropped() {
     let (api_base, mock) = mock_strava().await;
     let resources = context_pointed_at(&api_base).await;
     let (user_id, tenant_id) = seed_linked_athlete(&resources).await;
 
-    let mut forged = strava_event("create", OWNER_ID, Timestamp::now().epoch_seconds());
-    forged["subscription_id"] = json!(REGISTERED_SUBSCRIPTION_ID + 1);
-    assert_eq!(post_event(&resources, &forged).await, StatusCode::FORBIDDEN);
+    let mut foreign = strava_event("create", OWNER_ID, Timestamp::now().epoch_seconds());
+    foreign["subscription_id"] = json!(REGISTERED_SUBSCRIPTION_ID + 1);
+    assert_eq!(post_event(&resources, &foreign).await, StatusCode::OK);
+    foreign["aspect_type"] = json!("delete");
+    assert_eq!(post_event(&resources, &foreign).await, StatusCode::OK);
+    assert!(
+        claims(&resources).await.is_empty(),
+        "bug: an event of another subscription was recorded"
+    );
     assert_eq!(
         resources.common.turns.len(),
         0,
-        "a refused event spawns no fetch"
+        "a dropped event spawns no fetch"
     );
     assert_eq!(mock.hits.load(Ordering::SeqCst), 0);
     assert_eq!(cached_strava_rows(&resources, user_id, &tenant_id).await, 0);
@@ -1476,6 +1937,7 @@ async fn delete_aspect_erases_the_sessions_copy_of_the_run_and_its_best() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "bug: the delete event was refused");
+    check_claims(&resources).await;
 
     for key in ["strava", "sciotte"] {
         assert!(
@@ -1509,6 +1971,104 @@ async fn delete_aspect_erases_the_sessions_copy_of_the_run_and_its_best() {
     );
 }
 
+/// A grant not known to read every activity is told an activity is gone when
+/// the athlete only made it private. The grant's copy stops being served and
+/// comes back when Strava shows the activity again; the session's copy stays.
+#[tokio::test]
+#[serial]
+async fn an_activity_a_grant_may_no_longer_see_goes_until_it_is_shown_again() {
+    for scope in [None, Some("read,activity:read")] {
+        let (api_base, mock) = mock_strava().await;
+        let resources = context_pointed_at(&api_base).await;
+        let (user_id, tenant_id) = seed_linked_athlete(&resources).await;
+        let repos = &resources.common.repos;
+        let mut token = repos
+            .oauth_tokens
+            .get_token(user_id, tenant_id, "strava")
+            .await
+            .unwrap()
+            .expect("the athlete holds a Strava grant");
+        token.scope = scope.map(str::to_owned);
+        repos.oauth_tokens.upsert_token(&token).await.unwrap();
+        for key in ["strava", "sciotte"] {
+            let run = ActivityBuilder::new(
+                "9001",
+                "Tempo",
+                SportType::Run,
+                Timestamp::now() - Elapsed::hours(5),
+                1_500,
+                key,
+            )
+            .source("strava")
+            .build();
+            repos
+                .activity_cache
+                .upsert_activities(user_id, &tenant_id, key, &[run])
+                .await
+                .unwrap();
+        }
+
+        let delete = strava_event("delete", OWNER_ID, Timestamp::now().epoch_seconds());
+        assert_eq!(post_event(&resources, &delete).await, StatusCode::OK);
+        check_claims(&resources).await;
+
+        assert_eq!(
+            mock.activity_reads.load(Ordering::SeqCst),
+            1,
+            "bug: Strava was not asked for the activity under {scope:?}"
+        );
+        for (key, stays) in [("strava", false), ("sciotte", true)] {
+            assert_eq!(
+                repos
+                    .activity_cache
+                    .get_cached_activity(user_id, &tenant_id, key, "9001")
+                    .await
+                    .unwrap()
+                    .is_some(),
+                stays,
+                "bug: under {scope:?} the copy under {key} was dropped or kept wrongly"
+            );
+        }
+        assert!(
+            claims(&resources).await.is_empty(),
+            "bug: an answered claim is still owed"
+        );
+
+        // Shown again: the store takes the grant's next read of it.
+        let shown = ActivityBuilder::new(
+            "9001",
+            "Tempo",
+            SportType::Run,
+            Timestamp::now() - Elapsed::hours(5),
+            1_500,
+            "strava",
+        )
+        .build();
+        resources
+            .common
+            .live_activities
+            .ingest(
+                user_id,
+                tenant_id,
+                "strava",
+                &[shown],
+                Timestamp::now(),
+                WriteOrigin::Live,
+            )
+            .await
+            .unwrap();
+        assert!(
+            repos
+                .activity_cache
+                .get_cached_activity(user_id, &tenant_id, "strava", "9001")
+                .await
+                .unwrap()
+                .is_some(),
+            "bug: under {scope:?} an activity made public again never comes back"
+        );
+    }
+}
+
 /// Run `statement` on the test database itself.
 async fn on_database(resources: &ServerContext, statement: &'static str) {
     match resources.agent.database.backend() {
@@ -1522,13 +2082,12 @@ async fn on_database(resources: &ServerContext, statement: &'static str) {
     }
 }
 
-/// A delete whose erasure fails is answered 503, never 200: Strava pushes an
-/// event again only when it is not answered 200, and the erasure takes the
-/// cached row with its best in one transaction, so the run is still served
-/// whole for the redelivery, which erases it.
+/// A confirmed deletion whose erasure fails is tried again: the erasure takes
+/// the cached row with its best in one transaction, so the run is still
+/// served whole for the next check, which erases it.
 #[tokio::test]
 #[serial]
-async fn a_delete_that_cannot_be_erased_is_refused_so_strava_pushes_it_again() {
+async fn a_deletion_whose_erasure_fails_is_erased_by_the_next_check() {
     let (api_base, _mock) = mock_strava().await;
     let resources = context_pointed_at(&api_base).await;
     let (user_id, tenant_id) = seed_linked_athlete(&resources).await;
@@ -1581,6 +2140,11 @@ async fn a_delete_that_cannot_be_erased_is_refused_so_strava_pushes_it_again() {
     };
     let delete = strava_event("delete", OWNER_ID, Timestamp::now().epoch_seconds());
 
+    assert_eq!(
+        post_event(&resources, &delete).await,
+        StatusCode::OK,
+        "bug: a recorded delete was refused"
+    );
     // The erasure's transaction reaches route_summaries after the cached
     // row's delete: renamed away, that statement fails, as a store failure
     // would.
@@ -1589,16 +2153,16 @@ async fn a_delete_that_cannot_be_erased_is_refused_so_strava_pushes_it_again() {
         "ALTER TABLE route_summaries RENAME TO route_summaries_held",
     )
     .await;
-    let refused = post_event(&resources, &delete).await;
+    check_claims(&resources).await;
     on_database(
         &resources,
         "ALTER TABLE route_summaries_held RENAME TO route_summaries",
     )
     .await;
     assert_eq!(
-        refused,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "bug: a delete that could not be erased was answered as done, so Strava never pushes it again"
+        claims(&resources).await.len(),
+        1,
+        "bug: a deletion that could not be erased is no longer owed"
     );
     assert_eq!(
         served().await,
@@ -1606,16 +2170,15 @@ async fn a_delete_that_cannot_be_erased_is_refused_so_strava_pushes_it_again() {
         "bug: the failed erasure left the run's row gone or its best stripped"
     );
 
-    let redelivered = post_event(&resources, &delete).await;
-    assert_eq!(
-        redelivered,
-        StatusCode::OK,
-        "bug: the redelivered delete was refused"
-    );
+    check_claims(&resources).await;
     assert_eq!(
         served().await,
         (false, false),
-        "bug: the redelivered delete left the run or its best served"
+        "bug: the next check left the run or its best served"
+    );
+    assert!(
+        claims(&resources).await.is_empty(),
+        "bug: a finished deletion is still owed"
     );
 }
 
@@ -1731,6 +2294,7 @@ async fn a_delete_whose_cached_row_no_longer_decodes_is_erased_all_the_same() {
         StatusCode::OK,
         "bug: a delete whose cached row no longer decodes was refused"
     );
+    check_claims(&resources).await;
     assert_eq!(
         run_served(&resources, user_id, tenant_id).await,
         (false, false),
@@ -1780,6 +2344,7 @@ async fn a_delete_whose_owner_cannot_be_looked_up_is_refused_so_strava_pushes_it
         StatusCode::OK,
         "bug: the redelivered delete was refused"
     );
+    check_claims(&resources).await;
     assert_eq!(
         run_served(&resources, user_id, tenant_id).await,
         (false, false),

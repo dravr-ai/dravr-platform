@@ -65,9 +65,9 @@ pub(crate) enum SettingsCommand {
 #[non_exhaustive]
 #[derive(Subcommand)]
 pub(crate) enum SignupAction {
-    /// Show the sign-up settings and the accounts the daily ceiling counts
+    /// Show the sign-up settings and the accounts each ceiling counts
     Show,
-    /// Restart the daily ceiling's count from zero now; the limit is unchanged
+    /// Restart both ceilings' counts from zero now; the limits are unchanged
     Reset,
     /// Update settings; unset flags leave their settings unchanged
     Set {
@@ -77,7 +77,11 @@ pub(crate) enum SignupAction {
         /// The most accounts admitted in any 24 hours (0 sets no ceiling)
         #[arg(long)]
         daily_limit: Option<i64>,
-        /// Whether confirming the email activates a self-registered account
+        /// The most accounts strangers may open in any hour (0 sets no ceiling)
+        #[arg(long)]
+        hourly_limit: Option<i64>,
+        /// Whether confirming the email activates a self-registered account;
+        /// refused while the server has no bot check configured
         #[arg(long)]
         activate_on_verified_email: Option<bool>,
     },
@@ -128,8 +132,9 @@ pub(crate) async fn dispatch(command: SettingsCommand) -> AppResult<()> {
             SignupAction::Set {
                 open,
                 daily_limit,
+                hourly_limit,
                 activate_on_verified_email,
-            } => signup_set(open, daily_limit, activate_on_verified_email).await,
+            } => signup_set(open, daily_limit, hourly_limit, activate_on_verified_email).await,
         },
     }
 }
@@ -234,7 +239,7 @@ async fn signup_reset() -> AppResult<()> {
     let response = client()?
         .post_json(&format!("{SIGNUP_PATH}/reset"), &serde_json::json!({}))
         .await?;
-    println!("  Sign-up daily count reset.");
+    println!("  Sign-up counts reset.");
     print_signup(&response);
     Ok(())
 }
@@ -242,16 +247,22 @@ async fn signup_reset() -> AppResult<()> {
 async fn signup_set(
     open: Option<bool>,
     daily_limit: Option<i64>,
+    hourly_limit: Option<i64>,
     activate_on_verified_email: Option<bool>,
 ) -> AppResult<()> {
-    if open.is_none() && daily_limit.is_none() && activate_on_verified_email.is_none() {
+    if open.is_none()
+        && daily_limit.is_none()
+        && hourly_limit.is_none()
+        && activate_on_verified_email.is_none()
+    {
         return Err(AppError::invalid_input(
-            "nothing to change — pass --open, --daily-limit or --activate-on-verified-email",
+            "nothing to change — pass --open, --daily-limit, --hourly-limit or --activate-on-verified-email",
         ));
     }
     let body = serde_json::json!({
         "open": open,
         "daily_limit": daily_limit,
+        "hourly_limit": hourly_limit,
         "activate_on_verified_email": activate_on_verified_email,
     });
     let response = client()?.put_json(SIGNUP_PATH, &body).await?;
@@ -260,28 +271,48 @@ async fn signup_set(
     Ok(())
 }
 
+/// What follows an activation that is stored on and yet off.
+fn activation_note(response: &Value) -> &'static str {
+    let waits = response
+        .pointer("/data/activation_needs_human_check")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if waits {
+        "  (on, but off until the bot check is configured)"
+    } else {
+        ""
+    }
+}
+
 fn print_signup(response: &Value) {
     let field = |name: &str| display_value(response.pointer(&format!("/data/{name}")));
-    let daily_limit = match response
-        .pointer("/data/daily_limit")
-        .and_then(Value::as_i64)
-    {
-        Some(0) => "none".to_owned(),
-        _ => field("daily_limit"),
+    let limit = |name: &str| {
+        let value = response.pointer(&format!("/data/{name}"));
+        match value.and_then(Value::as_i64) {
+            Some(0) => "none".to_owned(),
+            _ => display_value(value),
+        }
     };
     println!("  Self-serve sign-up");
     println!("  {:<28}  {}", "open", field("open"));
-    println!("  {:<28}  {daily_limit}", "daily_limit");
+    println!("  {:<28}  {}", "daily_limit", limit("daily_limit"));
+    println!("  {:<28}  {}", "hourly_limit", limit("hourly_limit"));
     println!(
-        "  {:<28}  {}",
+        "  {:<28}  {}{}",
         "activate_on_verified_email",
-        field("activate_on_verified_email")
+        field("activate_on_verified_email"),
+        activation_note(response)
     );
     println!(
         "  {:<28}  {} since {}",
         "counted",
         field("counted"),
         field("counted_since")
+    );
+    println!(
+        "  {:<28}  {}",
+        "counted_last_hour",
+        field("counted_last_hour")
     );
     println!(
         "  {:<28}  {}",

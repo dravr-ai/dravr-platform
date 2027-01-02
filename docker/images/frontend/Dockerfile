@@ -127,6 +127,10 @@ COPY --link docker/images/frontend/nginx.conf /etc/nginx/nginx.conf.template
 # No env vars, so it is copied verbatim (not run through envsubst).
 COPY --link docker/images/frontend/security-headers.conf /etc/nginx/security-headers.conf
 
+# The address lists nginx.conf includes: the clients it refuses, and the load
+# balancer's own addresses it reads past to find a client. Copied verbatim too.
+COPY --link docker/images/frontend/blocked-clients.conf docker/images/frontend/load-balancer-addresses.conf /etc/nginx/
+
 EXPOSE 8080
 
 # Substitute BACKEND_URL and FIREBASE_PROJECT_ID into nginx config at runtime, then start nginx

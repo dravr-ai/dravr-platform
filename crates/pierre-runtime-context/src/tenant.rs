@@ -189,9 +189,9 @@ fn select_tenant(
 ///
 /// The role is the one `cookie_admin_middleware` reads, `users.role`, fetched
 /// here on every request so a role change applies at once and nothing in the
-/// request or the token's claims can claim it. An admin reaches every tenant;
-/// anyone else is bound to the tenant [`resolve_tenant`] verifies they belong
-/// to.
+/// request or the token's claims can claim it. An admin signed in to Dravr
+/// reaches every tenant; anyone else, and an admin's API key, is bound to the
+/// tenant [`resolve_tenant`] verifies they belong to.
 ///
 /// # Errors
 ///
@@ -207,7 +207,7 @@ where
         .get_global(auth.user_id)
         .await?
         .ok_or_else(|| AppError::auth_invalid("user no longer exists"))?;
-    if user.role.is_admin() {
+    if user.role.is_admin() && !auth.acts_for_outside_client() {
         return Ok(ScopeCaller::Platform);
     }
     let own = require(resolve_tenant(ctx, auth, TenantMode::Required).await?)?;
@@ -217,11 +217,11 @@ where
 /// The scope of an analytics read on a route that keeps user auth, so a tenant
 /// owner who is not an admin is admitted on their tenant role.
 ///
-/// An admin is decided by `users.role` and reads every tenant. Anyone else
-/// must hold an admin or owner role in the tenant they are bound to, then
-/// stays on it; a plain member is refused with the error `role_refusal`
-/// builds, a 403, which leaves their session alone where a 401 would sign
-/// them out.
+/// An admin is decided by `users.role` and reads every tenant, on their own
+/// session. Anyone else, and an admin over their API key, must hold an admin or
+/// owner role in the tenant they are bound to, then stays on it; a plain member
+/// is refused with the error `role_refusal` builds, a 403, which leaves their
+/// session alone where a 401 would sign them out.
 ///
 /// # Errors
 ///

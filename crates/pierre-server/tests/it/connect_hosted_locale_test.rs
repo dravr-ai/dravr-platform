@@ -29,6 +29,7 @@ use crate::helpers;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::helpers::starter_browser::owners_routes;
 use helpers::axum_test::AxumTestRequest;
 use helpers::hosted_signin::{connect_session, hosted_signin_session, opened_connect_page};
 use pierre_contremaitre::hosted_strings::{
@@ -67,7 +68,7 @@ use pierre_middleware::provider_link_token::{
     mint_connect_link_token, mint_link_token, MintProviderLinkTokenArgs, HOSTED_SIGNIN_PATH,
 };
 use pierre_routes_auth::{
-    AuthRoutes, CODE_REJECTED_REASON, LOGIN_CHALLENGE_REASON, LOGIN_FLOW_EXPIRED_REASON,
+    CODE_REJECTED_REASON, LOGIN_CHALLENGE_REASON, LOGIN_FLOW_EXPIRED_REASON,
     SIGN_IN_NOT_REMEMBERED_REASON,
 };
 use pierre_services::locale::resolve_channel_locale;
@@ -239,7 +240,7 @@ impl Fixture {
             request = request.header("cookie", &jar);
         }
         request
-            .send_opening_link(AuthRoutes::routes(self.resources.auth_routes_context()))
+            .send_opening_link(owners_routes(self.resources.auth_routes_context()))
             .await
             .text()
     }
@@ -498,7 +499,7 @@ async fn the_intervals_form_is_written_in_the_athletes_locale_in_all_five() {
                     ("athlete_id", athlete_id),
                     ("api_key", api_key),
                 ])
-                .send(AuthRoutes::routes(fixture.resources.auth_routes_context()))
+                .send(owners_routes(fixture.resources.auth_routes_context()))
                 .await;
             assert_eq!(resp.status(), 400, "{locale}: {reason} is a bad request");
             let refused = resp.text();
@@ -533,7 +534,7 @@ async fn the_form_literals_read_in_french_and_german() {
                 ("athlete_id", ""),
                 ("api_key", "a-key"),
             ])
-            .send(AuthRoutes::routes(fixture.resources.auth_routes_context()))
+            .send(owners_routes(fixture.resources.auth_routes_context()))
             .await
             .text();
         assert!(refused.contains(athlete_id_missing), "{locale}: {refused}");
@@ -1039,7 +1040,7 @@ async fn a_channel_language_override_writes_the_pages_the_chat_links_to() {
             ("athlete_id", ""),
             ("api_key", "a-key"),
         ])
-        .send(AuthRoutes::routes(fixture.resources.auth_routes_context()))
+        .send(owners_routes(fixture.resources.auth_routes_context()))
         .await
         .text();
     assert_lang(&refused, "de", "the refused form");
@@ -1364,7 +1365,7 @@ async fn a_lapsed_sign_in_is_refused_with_the_reason_the_page_reads() {
         let response = AxumTestRequest::post(path)
             .header("authorization", &format!("Bearer {token}"))
             .json(&body)
-            .send(AuthRoutes::routes(fixture.resources.auth_routes_context()))
+            .send(owners_routes(fixture.resources.auth_routes_context()))
             .await;
         assert_eq!(response.status(), 400, "{path}");
         let refusal: Value = response.json();

@@ -40,7 +40,8 @@ interface AuthContextType {
   /** Why the last hosted sign-in returned without a session, if it did. */
   signInFailure: SignInFailure | null;
   clearSignInFailure: () => void;
-  loginWithFirebase: (idToken: string) => Promise<FirebaseLoginResponse>;
+  /** `turnstileToken` is the create-account form's bot-check token, when it has one. */
+  loginWithFirebase: (idToken: string, turnstileToken?: string) => Promise<FirebaseLoginResponse>;
   logout: () => void;
   /**
    * Merge what the server just said about the signed-in user — a status an

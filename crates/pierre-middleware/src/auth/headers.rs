@@ -134,8 +134,9 @@ impl McpAuthMiddleware {
                     );
                     return settle(Ok(admitted)).map_err(|refusal| refusal.error);
                 }
-                // A spent budget or an account refused for its state, on the
-                // only credential presented, is the answer: falling through
+                // A spent budget, an account refused for its state or a
+                // server fault, on the only credential presented, is the
+                // answer: falling through
                 // would turn it into "missing authorization header", a 401
                 // that signs the web app out of a good session.
                 Err(refused) if refused.answers_alone() && !headers.contains_key(AUTHORIZATION) => {

@@ -10,6 +10,8 @@ pub mod a2a;
 pub(crate) mod a2a_backend;
 /// Repository trait for the A2A reaper's bulk fail (one statement, written once).
 pub mod a2a_task_reaper;
+/// Repository trait for the browser that chose an account's password, and its session cut-off.
+pub mod account_access;
 /// An account deletion in one transaction, with its hash-chained receipt and the chain's verifier.
 pub mod account_deletion;
 /// A whole-account reset in one transaction: every owned row wiped, the account and its sign-in kept.
@@ -272,6 +274,8 @@ pub mod security;
 pub mod seeder;
 /// Per-backend seed codecs and the shared seeder body.
 pub mod seeder_body;
+/// Repository trait and statements for the accounts strangers' sign-up opened lately, which the hourly ceiling counts.
+pub mod self_serve_signups;
 /// `SessionLandingJobRepository`: landed workouts still to react to, recorded before the write returns.
 pub mod session_landing_jobs;
 /// Shared statements and body for first-party session refresh tokens.
@@ -383,6 +387,7 @@ pub mod workouts;
 
 pub use a2a::*;
 pub use a2a_task_reaper::*;
+pub use account_access::AccountAccessRepository;
 pub use account_deletion::{
     verify_receipt_chain, AccountDeletion, AccountDeletionPlan, AccountDeletionRepository,
     ChainBreak, ChainVerification, DeletionActor, DeletionReceipt, PlannedBackend, ReceiptAnchor,
@@ -398,7 +403,9 @@ pub use activity_cache::*;
 pub use activity_conversations::*;
 pub use activity_route_tracks::*;
 pub use activity_streams::*;
-pub use activity_write_intents::{ActivityWriteIntent, ActivityWriteIntentRepository};
+pub use activity_write_intents::{
+    ActivityWriteIntent, ActivityWriteIntentRepository, CLAIM_KIND_PREFIX,
+};
 pub use admin::*;
 pub use admin_audit::{
     AdminAuditRepository, AuditEventFilter, AuditEventRecord, AuditOutcome, AuditSource,
@@ -548,6 +555,7 @@ pub use routines::{
 };
 pub use security::*;
 pub use seeder::*;
+pub use self_serve_signups::SelfServeSignupRepository;
 pub use session_landing_jobs::{
     LandingClaim, OverdueLandingRow, SessionLandingJobRepository, SessionLandingJobRow,
 };

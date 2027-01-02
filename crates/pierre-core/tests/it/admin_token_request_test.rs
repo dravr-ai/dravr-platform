@@ -12,6 +12,7 @@ use dravr_tronc::dates::Timestamp;
 use pierre_core::admin::models::{
     AdminPermission, AdminPermissions, AdminToken, CreateAdminTokenRequest, DELETED_ACCOUNT_ADMIN,
     DELETED_ACCOUNT_LABEL, DEVICE_CLI_DELETED_ACCOUNT_SERVICE, DEVICE_CLI_SERVICE_PREFIX,
+    DEVICE_CLI_TOKEN_DAYS,
 };
 use pierre_core::errors::ErrorCode;
 use uuid::Uuid;
@@ -98,6 +99,7 @@ fn a_rotation_keeps_the_admin_that_is_no_account() {
 #[test]
 fn a_rotation_keeps_the_permissions_the_token_holds() {
     let mut narrow = device_token(Uuid::new_v4());
+    narrow.service_name = "trail-reader".to_owned();
     narrow.is_super_admin = false;
     narrow.operator_user_id = None;
     narrow.tenant_id = Some("tenant-a".to_owned());
@@ -121,6 +123,22 @@ fn a_rotation_keeps_the_permissions_the_token_holds() {
         Some(0),
         "0 is a token that never expires"
     );
+}
+
+/// A device login's replacement is a device login: it never lasts longer than
+/// one, and a shorter lifetime is kept.
+#[test]
+fn a_rotated_device_login_lasts_no_longer_than_a_device_login() {
+    for (asked, given) in [
+        (0, DEVICE_CLI_TOKEN_DAYS),
+        (365, DEVICE_CLI_TOKEN_DAYS),
+        (7, 7),
+    ] {
+        let rotated =
+            CreateAdminTokenRequest::rotation_of(device_token(Uuid::new_v4()), asked, None)
+                .expect("a live token rotates");
+        assert_eq!(rotated.expires_in_days, Some(given), "{asked} days asked");
+    }
 }
 
 /// A super-admin token's replacement names no permission list: the flag

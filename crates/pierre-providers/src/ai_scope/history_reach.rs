@@ -12,9 +12,9 @@
 //! the date of a row nobody knew before reading it, and many tools read an
 //! implicit window of their own. So the reach is observed where rows are
 //! served instead: each reader that counts the rows it passes on
-//! ([`note_served_rows`]) also notes their dates into the innermost
-//! [`reaching_history`] probe, beside the grant window floor that already
-//! drops rows before them. A row read only to derive a figure counts too,
+//! ([`note_served_rows`], [`note_served_activities`]) also notes their dates
+//! into the innermost [`reaching_history`] probe, beside the grant window
+//! floor that already drops rows before them. A row read only to derive a figure counts too,
 //! since a floor would remove it from that figure.
 //!
 //! Under [`unfiltered`](super::unfiltered) (a cache write) nothing is noted:
@@ -24,8 +24,9 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use dravr_tronc::dates::{CivilDate, Timestamp};
+use pierre_core::models::Activity;
 
-use super::{flag, note_rows, Dated, UNFILTERED};
+use super::{flag, note_activities, note_rows, ActivityRow, Dated, UNFILTERED};
 
 tokio::task_local! {
     /// The reach of the rows the current call served, for the innermost probe.
@@ -100,6 +101,15 @@ pub fn note_reached(dated: Dated) {
 pub fn note_served_rows<T>(items: &[T], date_of: impl Fn(&T) -> Option<Dated>) {
     note_rows(items.len());
     items.iter().filter_map(date_of).for_each(note_reached);
+}
+
+/// Count `activities`, which a reader serves, as [`note_activities`] does,
+/// and note each one's start.
+pub(super) fn note_served_activities(activities: &[Activity]) {
+    note_activities(activities.iter().map(ActivityRow::of));
+    for activity in activities {
+        note_reached(Dated::At(activity.start_date()));
+    }
 }
 
 #[cfg(test)]

@@ -32,6 +32,7 @@ mod sign_up_tap;
 
 use super::webhooks;
 use crate::mcp::resources::ServerContext;
+use crate::services::channel_bot::{config_holding, config_tenant};
 use crate::services::messaging_ingress::outbound_send::send_channel_response;
 use crate::services::messaging_ingress::{
     build_auth_denial_reply, parse_choice, AuthDenialReplyInputs,
@@ -457,11 +458,42 @@ pub async fn execute_postback_command(
     Ok(response.text)
 }
 
+/// The channel link of the Slack identity `slack_user_id`, and the workspace
+/// it is stored under.
+///
+/// The endpoint verifies every tap with the deployment's signing secret and
+/// names no workspace, so the tap was made on the bot whose Slack config
+/// holds that secret, the platform's first when several do. The link is read
+/// under that workspace alone: one another workspace stored for the same
+/// Slack id says nothing about a tap on this bot. `None` when no config holds
+/// the secret, or the identity never linked through that bot.
+async fn slack_link(
+    resources: &ServerContext,
+    slack_user_id: &str,
+) -> AppResult<Option<(TenantId, Value)>> {
+    let Some(signing_secret) = configured_signing_secret(resources) else {
+        return Ok(None);
+    };
+    let messaging = &resources.common.repos.messaging;
+    let configs = messaging.get_configs_by_channel_type(SLACK_CHANNEL).await?;
+    let Some(tenant_id) =
+        config_holding(&configs, "webhook_secret", signing_secret).and_then(config_tenant)
+    else {
+        warn!("Slack action: no stored Slack config holds the deployment's signing secret");
+        return Ok(None);
+    };
+    Ok(messaging
+        .get_channel_link(tenant_id, SLACK_CHANNEL, slack_user_id)
+        .await?
+        .map(|link| (tenant_id, link)))
+}
+
 /// Authorize the Slack identity behind a command postback, or a coach-access
 /// decision, through the same gate every inbound messaging turn walks.
 ///
-/// Resolves the Slack identity to the tenant that owns its channel link, then
-/// calls [`pierre_middleware::auth::McpAuthMiddleware::authenticate_channel`]
+/// Reads the identity's channel link under the workspace whose Slack bot the
+/// tap reached ([`slack_link`]), then calls
+/// [`pierre_middleware::auth::McpAuthMiddleware::authenticate_channel`]
 /// — the single source of truth that requires a `messaging_channel_links` row
 /// (proof the clicker completed the link flow and owns the Pierre account),
 /// applies the approval policy, and checks the per-user rate limit. Identity
@@ -477,21 +509,13 @@ async fn authorize_postback(
     resources: &ServerContext,
     slack_user_id: &str,
 ) -> AppResult<PostbackCaller> {
-    // The link row is the authoritative `(channel, channel_user_id) -> owner
-    // tenant` map; the ops-action endpoint carries no tenant of its own.
-    let link_tenant = resources
-        .common
-        .repos
-        .messaging
-        .get_channel_link_tenant(SLACK_CHANNEL, slack_user_id)
-        .await?
-        .ok_or_else(|| {
-            warn!(
-                slack_user = %slack_user_id,
-                "Slack action from an unlinked Slack identity"
-            );
-            AppError::auth_invalid("This Slack account is not linked to a Dravr account")
-        })?;
+    let (link_tenant, _link) = slack_link(resources, slack_user_id).await?.ok_or_else(|| {
+        warn!(
+            slack_user = %slack_user_id,
+            "Slack action from an unlinked Slack identity"
+        );
+        AppError::auth_invalid("This Slack account is not linked to a Dravr account")
+    })?;
 
     let auth = resources
         .auth
@@ -539,11 +563,7 @@ pub async fn legal_refusal_reply(
     if refusal.code != ErrorCode::LegalAcceptanceRequired {
         return None;
     }
-    let link_tenant = resources
-        .common
-        .repos
-        .messaging
-        .get_channel_link_tenant(SLACK_CHANNEL, slack_user_id)
+    let (link_tenant, _link) = slack_link(resources, slack_user_id)
         .await
         .map_err(|e| {
             warn!(slack_user = %slack_user_id, error = %e, "Slack tap refused for the Terms: its channel link could not be read");

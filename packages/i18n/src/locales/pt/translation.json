@@ -104,6 +104,7 @@
     "passwordRequired": "Digite sua senha.",
     "passwordIncorrect": "Essa senha está incorreta.",
     "tooManyAttempts": "Muitas tentativas de senha. Espere um minuto e tente de novo.",
+    "tooManyAttemptsToday": "Demasiadas tentativas de palavra-passe hoje. Tenta novamente mais tarde ou repõe a tua palavra-passe para iniciar sessão agora.",
     "failed": "Não foi possível excluir sua conta. Tente de novo em instantes.",
     "blocker": {
       "owns_coaching_group": "Você é dono do grupo “{{detail}}”",
@@ -802,10 +803,7 @@
     "signInExtensionStepBody": "Não funcionou. A extensão Dravr inicia sessão na própria página de {{provider}}, neste navegador, e passa a sessão para o Dravr.",
     "installSigninExtensionFor": "Instalar a extensão Dravr para {{browser}}",
     "signInOnComputerBody": "Este navegador não consegue usar a extensão Dravr. Num computador, abre app.dravr.ai no Chrome, Edge ou Firefox, inicia aí sessão em {{provider}} e instala a extensão Dravr quando o Dravr a propuser.",
-    "signInAppStepBody": "Se o app Dravr estiver neste iPhone ou iPad, ele inicia sessão na própria página de {{provider}} e passa a sessão para o Dravr.",
-    "openInDravrApp": "Abrir no app Dravr",
-    "signinExtensionInstalled": "Já a adicionei",
-    "signInProviderPageStepBody": "Não funcionou. Inicia antes sessão na própria página de {{provider}}, aqui mesmo na app."
+    "signinExtensionInstalled": "Já a adicionei"
   },
   "auth": {
     "activatesOnConfirm": "A tua conta fica ativa assim que o endereço for confirmado",
@@ -857,6 +855,7 @@
     "confirmEmailButton": "Confirmar o meu endereço",
     "confirmingEmail": "A confirmar…",
     "emailConfirmedPendingBody": "Obrigado — a tua parte está feita. Um administrador ainda tem de aprovar a conta e vais receber um e-mail assim que o fizer.",
+    "emailConfirmedNewPasswordBody": "Este endereço foi confirmado num navegador diferente daquele em que te registaste, por isso a primeira palavra-passe já não funciona. Escolhe uma nova para iniciar sessão.",
     "loginFailed": "Não foi possível entrar",
     "logoutSuccess": "Saíste do Dravr.",
     "nameFieldLabel": "Nome",
@@ -3036,7 +3035,7 @@
       "loginFailed": "Não foi possível entrar",
       "signInRejected": "{0} não aceitou esse início de sessão. Verifica os teus dados e tenta de novo.",
       "signInUnavailable": "De momento não foi possível iniciar sessão em {0}. Costuma ser temporário — tenta de novo dentro de alguns minutos.",
-      "signInChallenged": "{0} pediu uma verificação de segurança adicional que os nossos servidores não conseguem passar de momento. Para ligares já a tua conta, inicia sessão a partir do teu próprio dispositivo com uma das outras opções. Caso contrário, tenta de novo daqui a pouco.",
+      "signInChallenged": "{0} pediu uma verificação de segurança adicional que os nossos servidores não conseguem passar de momento. Para ligares já a tua conta, usa outra forma de iniciar sessão, se aparecer alguma aqui. Caso contrário, tenta de novo daqui a pouco.",
       "signInPaused": "O início de sessão em {0} está em pausa enquanto mudamos para a ligação oficial do {0}.",
       "signInExpired": "Este início de sessão já não está ativo. Começa de novo.",
       "signInNotRemembered": "Este início de sessão em {0} deixaria de funcionar em poucas horas, por isso o Dravr não o guardou. Termina a sessão de {0} neste navegador e volta a iniciá-la com «Remember Me» assinalado. Se {0} pedir um código de segurança, assinala também «Remember this browser».",
@@ -3044,8 +3043,6 @@
       "extensionStepBody": "Não funcionou. A extensão Dravr inicia sessão na própria página de {0}, neste navegador, e passa a sessão para o Dravr.",
       "rememberSignInHint": "Na página de {0}, assinala «Remember Me». Se {0} pedir um código de segurança, assinala também «Remember this browser». Já tens a sessão de {0} iniciada neste navegador? Termina-a primeiro.",
       "computerStepBody": "Este navegador não consegue usar a extensão Dravr. Num computador, abre app.dravr.ai no Chrome, Edge ou Firefox, inicia aí sessão em {0} e instala a extensão Dravr quando o Dravr a propuser.",
-      "appStepBody": "Se o app Dravr estiver neste iPhone ou iPad, ele inicia sessão na própria página de {0} e passa a sessão para o Dravr.",
-      "openInApp": "Abrir no app Dravr",
       "signInOnProviderPage": "Entrar na página de {0}",
       "installExtensionFor": "Instalar a extensão Dravr para {0}",
       "extensionInstalled": "Já a adicionei",
@@ -3113,13 +3110,6 @@
       "generic": "Algo correu mal ao ligar a tua conta. Pede um novo link na tua conversa.",
       "importTombstoned": "Esta conta pertencia a uma conta Dravr eliminada. Recomeça com ela na app Dravr antes de a ligares aqui.",
       "legalRequired": "Antes de continuares, lê os Termos e a Política de Privacidade do Dravr e aceita-os. Envia uma mensagem direta ao Dravr e ele responde-te com o link."
-    },
-    "connectConfirm": {
-      "title": "Ligar esta conta {0}?",
-      "body": "A conta {0} em que acabaste de iniciar sessão será ligada à conta Dravr {1}, e quem usar essa conta Dravr verá os teus dados de {0}. Continua apenas se essa conta Dravr for tua.",
-      "connect": "Sim, ligar",
-      "cancel": "Cancelar",
-      "otherAccount": "Este navegador tem sessão iniciada no Dravr como {0}, mas a ligação foi iniciada a partir de outra conta Dravr, {1}. Nada foi ligado. Se as duas contas forem tuas, termina a sessão do Dravr neste navegador e volta a carregar esta página."
     },
     "import": {
       "detailsInApp": "Abra o Dravr para ver quais atividades não foram importadas e por quê.",
@@ -3920,6 +3910,7 @@
       "signup_failed": "Nao consegui criar a conta. Tenta novamente daqui a pouco, ou escreve «cancel» para parar.",
       "signup_offer": "Nenhuma conta Dravr com {0}. Posso criar uma agora mesmo - responde «sim» para continuar, ou «cancel» para parar.",
       "success": "A tua conta foi ligada com sucesso! Já podes falar com o Dravr através deste canal.\n\nEscreve «logout» a qualquer momento para desligar.",
+      "success_new_password": "Este canal está agora associado à tua conta. O teu endereço ainda não estava confirmado, por isso a palavra-passe escolhida no registo já não funciona: usa «Esqueceste-te da palavra-passe?» na página de início de sessão para escolher uma nova.\n\nEscreve «logout» a qualquer momento para desligar.",
       "too_many_attempts": "Demasiadas tentativas incorretas. A sessão de ligação foi cancelada. Envia uma mensagem para começar de novo.",
       "verification_error": "Algo correu mal a verificar a tua conta. Tenta de novo."
     },

@@ -104,6 +104,7 @@
     "passwordRequired": "Saisis ton mot de passe.",
     "passwordIncorrect": "Ce mot de passe est incorrect.",
     "tooManyAttempts": "Trop de tentatives de mot de passe. Attends une minute, puis réessaie.",
+    "tooManyAttemptsToday": "Trop de tentatives de mot de passe aujourd’hui. Réessaie plus tard, ou réinitialise ton mot de passe pour te connecter tout de suite.",
     "failed": "Ton compte n’a pas pu être supprimé. Réessaie dans un instant.",
     "blocker": {
       "owns_coaching_group": "Tu es propriétaire du groupe « {{detail}} »",
@@ -802,10 +803,7 @@
     "signInExtensionStepBody": "Ça n'a pas marché. L'extension Dravr te connecte sur la page de {{provider}}, dans ce navigateur, et transmet la session à Dravr.",
     "installSigninExtensionFor": "Installer l'extension Dravr pour {{browser}}",
     "signInOnComputerBody": "Ce navigateur ne peut pas utiliser l'extension Dravr. Sur un ordinateur, ouvre app.dravr.ai dans Chrome, Edge ou Firefox, connecte-toi à {{provider}}, puis installe l'extension Dravr quand Dravr te la propose.",
-    "signInAppStepBody": "Si l'app Dravr est sur cet iPhone ou iPad, elle te connecte sur la page de {{provider}} et transmet la session à Dravr.",
-    "openInDravrApp": "Ouvrir dans l'app Dravr",
-    "signinExtensionInstalled": "C'est fait, je l'ai ajoutée",
-    "signInProviderPageStepBody": "Ça n'a pas marché. Connecte-toi plutôt sur la page de {{provider}}, directement dans l'app."
+    "signinExtensionInstalled": "C'est fait, je l'ai ajoutée"
   },
   "auth": {
     "activatesOnConfirm": "Ton compte s’active dès que l’adresse est confirmée",
@@ -857,6 +855,7 @@
     "confirmEmailButton": "Confirmer mon adresse",
     "confirmingEmail": "Confirmation…",
     "emailConfirmedPendingBody": "Merci, tu as fait ta part. Un administrateur doit encore approuver le compte, et tu recevras un e-mail dès que ce sera fait.",
+    "emailConfirmedNewPasswordBody": "Cette adresse a été confirmée dans un autre navigateur que celui de l’inscription : le premier mot de passe ne fonctionne plus. Choisis-en un nouveau pour te connecter.",
     "loginFailed": "La connexion a échoué",
     "logoutSuccess": "Tu es déconnecté de Dravr.",
     "nameFieldLabel": "Nom",
@@ -3036,7 +3035,7 @@
       "loginFailed": "La connexion a échoué",
       "signInRejected": "{0} a refusé cette connexion. Vérifie tes informations et réessaie.",
       "signInUnavailable": "Impossible de te connecter à {0} pour le moment. C’est généralement temporaire — réessaie dans quelques minutes.",
-      "signInChallenged": "{0} a demandé une vérification de sécurité supplémentaire que nos serveurs ne peuvent pas passer pour le moment. Pour te connecter tout de suite, connecte-toi depuis ton propre appareil avec une des autres options. Sinon, réessaie un peu plus tard.",
+      "signInChallenged": "{0} a demandé une vérification de sécurité supplémentaire que nos serveurs ne peuvent pas passer pour le moment. Pour te connecter tout de suite, utilise une autre façon de te connecter si tu en vois une ici. Sinon, réessaie un peu plus tard.",
       "signInPaused": "La connexion à {0} est en pause le temps de passer à la connexion officielle de {0}.",
       "signInExpired": "Cette connexion n’est plus active. Recommence la connexion.",
       "signInNotRemembered": "Cette connexion à {0} aurait cessé de fonctionner en quelques heures, alors Dravr ne l'a pas gardée. Déconnecte-toi de {0} dans ce navigateur, puis reconnecte-toi en cochant « Remember Me ». Si {0} demande un code de sécurité, coche aussi « Remember this browser ».",
@@ -3044,8 +3043,6 @@
       "extensionStepBody": "Ça n'a pas marché. L'extension Dravr te connecte sur la page de {0}, dans ce navigateur, et transmet la session à Dravr.",
       "rememberSignInHint": "Sur la page de {0}, coche « Remember Me ». Si {0} demande un code de sécurité, coche aussi « Remember this browser ». Déjà connecté à {0} dans ce navigateur ? Déconnecte-toi d'abord.",
       "computerStepBody": "Ce navigateur ne peut pas utiliser l'extension Dravr. Sur un ordinateur, ouvre app.dravr.ai dans Chrome, Edge ou Firefox, connecte-toi à {0}, puis installe l'extension Dravr quand Dravr te la propose.",
-      "appStepBody": "Si l'app Dravr est sur cet iPhone ou iPad, elle te connecte sur la page de {0} et transmet la session à Dravr.",
-      "openInApp": "Ouvrir dans l'app Dravr",
       "signInOnProviderPage": "Se connecter sur la page de {0}",
       "installExtensionFor": "Installer l'extension Dravr pour {0}",
       "extensionInstalled": "C'est fait, je l'ai ajoutée",
@@ -3113,13 +3110,6 @@
       "generic": "Un problème est survenu pendant la connexion de ton compte. Demande un nouveau lien dans ta conversation.",
       "importTombstoned": "Ce compte appartenait à un compte Dravr supprimé. Repars de zéro avec lui depuis l’app Dravr avant de le connecter ici.",
       "legalRequired": "Avant de continuer, lis les Conditions d'utilisation et la Politique de confidentialité de Dravr et accepte-les. Envoie un message privé à Dravr : il te répondra avec le lien."
-    },
-    "connectConfirm": {
-      "title": "Connecter ce compte {0} ?",
-      "body": "Le compte {0} auquel tu viens de te connecter sera relié au compte Dravr {1}, et la personne qui utilise ce compte Dravr verra tes données {0}. Continue seulement si ce compte Dravr est le tien.",
-      "connect": "Oui, le connecter",
-      "cancel": "Annuler",
-      "otherAccount": "Ce navigateur est connecté à Dravr en tant que {0}, mais la connexion a été lancée depuis un autre compte Dravr, {1}. Rien n’a été connecté. Si les deux comptes sont à toi, déconnecte-toi de Dravr dans ce navigateur, puis recharge cette page."
     },
     "import": {
       "detailsInApp": "Ouvrez Dravr pour voir quelles activités n'ont pas été importées, et pourquoi.",
@@ -3920,6 +3910,7 @@
       "signup_failed": "Je n'ai pas pu créer le compte. Réessaie dans un instant, ou tape « cancel » pour arrêter.",
       "signup_offer": "Aucun compte Dravr avec {0}. Je peux t'en créer un tout de suite — réponds « oui » pour continuer, ou « cancel » pour arrêter.",
       "success": "Ton compte est maintenant lié ! Tu peux discuter avec Dravr depuis ce canal.\n\nTape « logout » à tout moment pour te déconnecter.",
+      "success_new_password": "Ce canal est maintenant lié à ton compte. Ton adresse n’avait pas encore été confirmée : le mot de passe choisi à l’inscription ne fonctionne plus. Utilise « Mot de passe oublié ? » sur la page de connexion pour en choisir un nouveau.\n\nTape « logout » à tout moment pour te déconnecter.",
       "too_many_attempts": "Trop de tentatives incorrectes. La session de liaison est annulée. Envoie un message pour recommencer.",
       "verification_error": "Une erreur est survenue lors de la vérification de ton compte. Réessaie."
     },

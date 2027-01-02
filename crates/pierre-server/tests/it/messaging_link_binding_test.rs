@@ -1,5 +1,5 @@
 // ABOUTME: An OAuth channel link completes only for the Dravr account that started it (carnet#1580)
-// ABOUTME: Forwarded links and foreign sessions are refused unspent; no code is handed to a return address
+// ABOUTME: A browser with no session signs in to that account first; a foreign one is refused unspent; no return address gets a code
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -11,17 +11,25 @@
 //! account and forwarded to someone else used to link that person's channel
 //! identity to the sender, whose account then answered their DMs. These tests
 //! hold the binding: the callback completes only in a browser signed in as
-//! the starter, and it hands the provider's code to no return address,
-//! whatever address the caller named when it started the link. Every refusal
-//! leaves the link code unspent and links nothing.
+//! the starter, or whose holder signs in as them first, and never over an API
+//! key. It hands the provider's code to no return address, whatever address
+//! the caller named when it started the link. Every refusal leaves the link
+//! code unspent and links nothing.
 //!
 //! The channels are left unconfigured in the callback tests, so a request
 //! that gets past the binding fails at the configuration lookup, before any
 //! provider is called: the tests stay offline, and "not refused as a foreign
 //! session" is what they read.
 
-use crate::common::{create_test_server_resources, create_test_tenant};
+use crate::common::{
+    create_test_server_resources_with_config, create_test_tenant, issue_test_api_key,
+    test_server_config,
+};
 use crate::helpers::axum_test::AxumTestRequest;
+use crate::helpers::starter_browser::{
+    sign_in_from, spend_request_budget, word_the_sign_in, Browser, LAPSED_TITLE, OTHER_ACCOUNT,
+    SIGN_IN_TITLE,
+};
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_auth::security::cookies::auth_cookie_name;
@@ -31,10 +39,15 @@ use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::messaging::MessagingRoutes;
 use serde_json::{json, Value};
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::sleep;
 use uuid::Uuid;
 
-/// The refusal a caller who did not start the link reads.
-const NOT_THE_STARTER: &str = "This link was started from another Dravr account";
+/// The account that starts every link here.
+const STARTER: &str = "starter@example.com";
+
+/// Where a held link callback goes on, or is given up.
+const RESUME: &str = "/api/messaging/link/resume";
 
 /// The provider's authorization code every callback here carries.
 const PROVIDER_CODE: &str = "provider-auth-code";
@@ -47,10 +60,19 @@ struct Fixture {
 }
 
 async fn fixture() -> Fixture {
-    let resources = create_test_server_resources().await.unwrap();
-    let (starter, starter_token) = create_test_tenant(&resources, "starter@example.com")
+    let mut config = test_server_config();
+    "https://app.test".clone_into(&mut config.base_url);
+    // As `OAuth2ServerConfig::from_env` lists it, for the sign-in a link asks for.
+    config
+        .oauth2_server
+        .first_party_redirects
+        .web_origins
+        .push("https://app.test".to_owned());
+    let resources = create_test_server_resources_with_config(config)
         .await
         .unwrap();
+    word_the_sign_in(&resources);
+    let (starter, starter_token) = create_test_tenant(&resources, STARTER).await.unwrap();
     let tenant_id = resources
         .agent
         .database
@@ -73,10 +95,15 @@ async fn fixture() -> Fixture {
 impl Fixture {
     /// A pending Slack link the starter began, as `init` would store it.
     async fn pending_slack_link(&self) -> String {
+        self.slack_link_live_for(Elapsed::minutes(10)).await
+    }
+
+    /// [`Self::pending_slack_link`], over after `lives`.
+    async fn slack_link_live_for(&self, lives: Elapsed) -> String {
         let db: &dyn MessagingRepository = &*self.resources.common.repos.messaging;
         let code = Uuid::new_v4().to_string();
         let starter = self.starter.id.to_string();
-        let expires_at = (Timestamp::now() + Elapsed::minutes(10)).to_rfc3339();
+        let expires_at = (Timestamp::now() + lives).to_rfc3339();
         db.create_link_state(&CreateLinkStateParams {
             id: &Uuid::new_v4().to_string(),
             tenant_id: self.tenant_id,
@@ -129,19 +156,151 @@ fn session_cookie(token: &str) -> String {
     format!("{}={token}", auth_cookie_name())
 }
 
+/// Slack answered a browser with no session: it is shown the sign-in, and
+/// `Browser` holds the callback.
+async fn held(f: &Fixture, state: &str) -> (Browser, String) {
+    let mut browser = Browser::default();
+    let page = browser
+        .send(f.router(), AxumTestRequest::get(&callback_uri(state)))
+        .await;
+    assert_eq!(
+        page.status(),
+        200,
+        "bug: a browser with no session is not shown the page"
+    );
+    let page = page.text();
+    assert!(
+        page.contains(SIGN_IN_TITLE),
+        "bug: a browser with no session is not asked to sign in: {page}"
+    );
+    (browser, page)
+}
+
 #[tokio::test]
-async fn a_forwarded_link_is_refused_in_a_browser_with_no_session() {
+async fn a_browser_with_no_session_links_nothing_before_it_signs_in() {
     let f = fixture().await;
     let state = f.pending_slack_link().await;
 
+    let (mut browser, page) = held(&f, &state).await;
+    for spelled in [state.as_str(), PROVIDER_CODE] {
+        assert!(
+            !page.contains(spelled),
+            "bug: the page spells out what the callback carried: {page}"
+        );
+    }
+    f.assert_unspent(&state).await;
+
+    // Going on without the sign-in is asked for it again.
+    let resumed = browser.send(f.router(), AxumTestRequest::get(RESUME)).await;
+    assert!(
+        resumed.text().contains(SIGN_IN_TITLE),
+        "bug: a link goes on before its browser signs in"
+    );
+    f.assert_unspent(&state).await;
+}
+
+#[tokio::test]
+async fn a_browser_that_signs_in_as_the_starter_gets_past_the_binding() {
+    let f = fixture().await;
+    let state = f.pending_slack_link().await;
+    let (mut browser, page) = held(&f, &state).await;
+
+    let signed_in = sign_in_from(&f.resources, &mut browser, &page, STARTER).await;
+    assert_eq!(
+        signed_in.header("location"),
+        Some(RESUME),
+        "bug: the sign-in does not go on to the link's callback"
+    );
+    let resumed = browser.send(f.router(), AxumTestRequest::get(RESUME)).await;
+
+    // As in the starter's own browser: it fails next at the unconfigured
+    // channel.
+    let status = resumed.status();
+    let body = resumed.text();
+    assert_eq!(
+        status, 500,
+        "bug: a browser that signed in as the starter is held back: {body}"
+    );
+    f.assert_unspent(&state).await;
+}
+
+/// The sign-in may take longer than the link it was asked for lives.
+#[tokio::test]
+async fn a_link_that_lapsed_during_the_sign_in_says_to_start_again() {
+    let f = fixture().await;
+    let state = f.slack_link_live_for(Elapsed::seconds(3)).await;
+    let (mut browser, page) = held(&f, &state).await;
+    sign_in_from(&f.resources, &mut browser, &page, STARTER).await;
+    let db: &dyn MessagingRepository = &*f.resources.common.repos.messaging;
+    while db.get_link_state(&state).await.unwrap().is_some() {
+        sleep(Duration::from_millis(100)).await;
+    }
+
+    let lapsed = browser
+        .send(f.router(), AxumTestRequest::get(RESUME))
+        .await
+        .text();
+
+    assert!(
+        lapsed.contains(LAPSED_TITLE),
+        "bug: the reader is not told to start again: {lapsed}"
+    );
+    assert!(
+        !browser
+            .cookie_names()
+            .contains(&"__Host-dravr_owner_signin"),
+        "bug: the browser still holds the lapsed callback: {:?}",
+        browser.cookie_names()
+    );
+}
+
+/// A session that could not be checked is no answer to whose it is.
+#[tokio::test]
+async fn a_session_over_its_budget_is_refused_as_over_budget() {
+    let f = fixture().await;
+    let state = f.pending_slack_link().await;
+    spend_request_budget(&f.resources, f.starter.id).await;
+
     let resp = AxumTestRequest::get(&callback_uri(&state))
+        .header("cookie", &session_cookie(&f.starter_token))
         .send(f.router())
         .await;
 
-    assert_eq!(resp.status(), 403, "no session vouches for the starter");
+    let status = resp.status();
     let body = resp.text();
-    assert!(body.contains(NOT_THE_STARTER), "{body}");
+    assert_eq!(
+        status, 429,
+        "bug: a starter over their budget is read as nobody signed in: {body}"
+    );
     f.assert_unspent(&state).await;
+}
+
+#[tokio::test]
+async fn a_link_given_up_is_over() {
+    let f = fixture().await;
+    let state = f.pending_slack_link().await;
+    let (mut browser, _) = held(&f, &state).await;
+
+    let given_up = browser
+        .send(f.router(), AxumTestRequest::post(RESUME))
+        .await
+        .text();
+
+    assert!(given_up.contains(LAPSED_TITLE), "{given_up}");
+    let db: &dyn MessagingRepository = &*f.resources.common.repos.messaging;
+    assert!(
+        db.get_link_state(&state).await.unwrap().is_none(),
+        "bug: a link given up can still be completed"
+    );
+}
+
+#[tokio::test]
+async fn a_resume_with_nothing_held_says_so() {
+    let f = fixture().await;
+    for request in [AxumTestRequest::get(RESUME), AxumTestRequest::post(RESUME)] {
+        let page = request.send(f.router()).await.text();
+        assert!(page.contains(LAPSED_TITLE), "{page}");
+    }
 }
 
 #[tokio::test]
@@ -160,7 +319,8 @@ async fn a_link_completed_in_another_accounts_browser_is_refused() {
         403,
         "another account's session is not the starter's"
     );
-    assert!(resp.text().contains(NOT_THE_STARTER));
+    let page = resp.text();
+    assert!(page.contains(OTHER_ACCOUNT), "{page}");
     f.assert_unspent(&state).await;
 }
 
@@ -183,7 +343,46 @@ async fn the_starters_own_browser_gets_past_the_binding() {
         status, 500,
         "the starter's session vouches for the link: {body}"
     );
-    assert!(!body.contains(NOT_THE_STARTER), "{body}");
+    f.assert_unspent(&state).await;
+}
+
+/// The callback answers a browser signed in as the starter, and the starter's
+/// API key is no such browser: alone it is asked to sign in, beside a session
+/// cookie that no longer authenticates it is refused, and neither spends
+/// anything.
+#[tokio::test]
+async fn the_starters_api_key_completes_no_link() {
+    let f = fixture().await;
+    let state = f.pending_slack_link().await;
+    let key = issue_test_api_key(&f.resources.agent.database, f.starter.id, "starter")
+        .await
+        .unwrap();
+
+    let alone = AxumTestRequest::get(&callback_uri(&state))
+        .header("authorization", &key)
+        .send(f.router())
+        .await;
+    assert_eq!(
+        alone.status(),
+        200,
+        "bug: an API key alone is not answered with the sign-in page"
+    );
+    assert!(
+        alone.text().contains(SIGN_IN_TITLE),
+        "bug: an API key vouched for the browser that finishes a link"
+    );
+    f.assert_unspent(&state).await;
+
+    let beside_a_spent_session = AxumTestRequest::get(&callback_uri(&state))
+        .header("authorization", &key)
+        .header("cookie", &session_cookie("spent"))
+        .send(f.router())
+        .await;
+    assert_eq!(
+        beside_a_spent_session.status(),
+        403,
+        "bug: a request made with an API key finished a link"
+    );
     f.assert_unspent(&state).await;
 }
 
@@ -271,14 +470,14 @@ async fn a_named_return_address_receives_no_code() {
             .send(f.router())
             .await;
         assert_eq!(
-            resp.status(),
-            403,
-            "{named}: no session vouches for the starter"
-        );
-        assert_eq!(
             resp.header("location"),
             None,
             "{named} must not receive the code"
+        );
+        let page = resp.text();
+        assert!(
+            page.contains(SIGN_IN_TITLE) && !page.contains(named),
+            "{named}: the browser is asked to sign in, and told no address: {page}"
         );
         f.assert_unspent(&state).await;
     }

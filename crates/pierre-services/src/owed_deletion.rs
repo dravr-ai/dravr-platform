@@ -9,8 +9,7 @@
 //! An activity's deletion commits in two stores: the platform's rows go in
 //! one transaction, and barrage's record after it. A failure between them,
 //! or a crash, leaves the record without the rows that named it, and with
-//! the cached row gone nothing the athlete sees can ask for it again; a
-//! Strava delete whose every redelivery failed is lost the same way. So the
+//! the cached row gone nothing the athlete sees can ask for it again. So the
 //! deletion is recorded first, as a row of `activity_write_intents` of kind
 //! [`ERASE`], and cleared once both stores agree. A row still standing past
 //! its grace is re-run by the resume sweep, which calls the same deletion
@@ -47,7 +46,7 @@ use uuid::Uuid;
 pub const ERASE: &str = "erase";
 
 /// The kind of an owed erase of a mirror key's copy of a Strava activity,
-/// whose copy could not be read when Strava's delete arrived: erased only
+/// whose copy could not be read when the deletion was confirmed: erased only
 /// once the copy reads as Strava's.
 pub const ERASE_STRAVA_COPY: &str = "erase_strava_copy";
 

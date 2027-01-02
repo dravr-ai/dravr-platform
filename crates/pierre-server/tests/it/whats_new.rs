@@ -7,6 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use crate::admin_token_routes_test::{bearer, mint, mint_bound};
 use crate::common;
 use crate::helpers;
 
@@ -18,12 +19,12 @@ use axum::Router;
 use common::{create_test_server_resources, create_test_user_with_email, generate_test_token};
 use helpers::axum_test::AxumTestRequest;
 use pierre_auth::dto::auth::RegisterRequest;
-use pierre_core::admin::models::{AdminPermission, CreateAdminTokenRequest};
+use pierre_core::admin::models::AdminPermission;
 use pierre_core::feature_flags::FeatureKey;
 use pierre_core::models::{
-    InvitationKind, IsoWeek, ProductUpdateEmailFrequency, WhatsNewAudience, WhatsNewContent,
-    WhatsNewEntry, WhatsNewLocaleContent, WhatsNewPostKind, WhatsNewSurface, WhatsNewWeight,
-    PRODUCT_UPDATES_WORDING_VERSION,
+    InvitationKind, IsoWeek, ProductUpdateEmailFrequency, TenantId, WhatsNewAudience,
+    WhatsNewContent, WhatsNewEntry, WhatsNewLocaleContent, WhatsNewPostKind, WhatsNewSurface,
+    WhatsNewWeight, PRODUCT_UPDATES_WORDING_VERSION,
 };
 use pierre_database::backends::factory::DatabaseBackend;
 use pierre_database::repositories::account_reset::AccountResetCommit;
@@ -32,7 +33,7 @@ use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::whats_new::WhatsNewRoutes;
 use pierre_routes_admin::auth::service::AdminAuthService;
 use pierre_services::invitation::{self, InviteOutcome};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde_json::{json, Value};
 use tokio::time;
 use uuid::Uuid;
@@ -593,27 +594,17 @@ async fn coach_only_entries_reach_the_people_who_coach() {
 // The admin publish
 // ============================================================================
 
-async fn admin_token(resources: &ServerContext, tenant_id: Option<String>) -> String {
-    let token = resources
-        .common
-        .repos
-        .admin
-        .create_token(
-            &CreateAdminTokenRequest {
-                service_name: format!("whats-new-{}", Uuid::new_v4().simple()),
-                service_description: None,
-                permissions: Some(vec![AdminPermission::ManageConfiguration]),
-                expires_in_days: Some(1),
-                is_super_admin: false,
-                tenant_id,
-                operator_user_id: None,
-            },
-            &resources.auth.admin_jwt_secret,
-            &*resources.auth.jwks_manager,
-        )
-        .await
-        .unwrap();
-    format!("Bearer {}", token.jwt_token.expose_secret())
+/// A super-admin token's header: publishing takes the whole platform.
+async fn platform_token(resources: &Arc<ServerContext>) -> String {
+    let token = mint(
+        resources,
+        "whats-new",
+        vec![AdminPermission::ManageConfiguration],
+        true,
+    )
+    .await
+    .unwrap();
+    bearer(&token)
 }
 
 fn admin_routes(resources: &Arc<ServerContext>) -> Router {
@@ -653,7 +644,7 @@ fn publication(slug: &str, dry_run: bool) -> Value {
 async fn an_admin_publishes_a_post_once_and_a_taken_slug_is_a_conflict() {
     let resources = create_test_server_resources().await.unwrap();
     let router = admin_routes(&resources);
-    let token = admin_token(&resources, None).await;
+    let token = platform_token(&resources).await;
     let posts = &resources.common.repos.whats_new_posts;
 
     let (status, dry) = publish(&router, &token, &publication("2026-W49", true)).await;
@@ -723,13 +714,13 @@ async fn an_admin_publishes_a_post_once_and_a_taken_slug_is_a_conflict() {
     );
 }
 
-/// A post that would not draw, a token scoped to one tenant, and an email this
-/// build cannot send are all refused before anything is stored.
+/// A post that would not draw, a token that does not reach every tenant, and an
+/// email this build cannot send are all refused before anything is stored.
 #[tokio::test]
-async fn a_bad_post_a_tenant_token_and_an_undeliverable_email_are_refused() {
+async fn a_bad_post_a_scoped_token_and_an_undeliverable_email_are_refused() {
     let resources = create_test_server_resources().await.unwrap();
     let router = admin_routes(&resources);
-    let token = admin_token(&resources, None).await;
+    let token = platform_token(&resources).await;
 
     let mut two_headlines = publication("two-headlines", false);
     two_headlines["content"]["en"]["entries"][1]["weight"] = json!("headline");
@@ -758,13 +749,27 @@ async fn a_bad_post_a_tenant_token_and_an_undeliverable_email_are_refused() {
     }
 
     let tenant = reader(&resources, "tenant-admin@whats-new.test", false).await;
-    let scoped = admin_token(&resources, Some(tenant.tenant)).await;
-    let (status, _) = publish(&router, &scoped, &publication("scoped", false)).await;
-    assert_eq!(
-        status,
-        StatusCode::FORBIDDEN,
-        "bug: a token scoped to one tenant published to every tenant"
-    );
+    let manage = || vec![AdminPermission::ManageConfiguration];
+    let scoped = mint_bound(
+        &resources,
+        "whats-new-tenant",
+        manage(),
+        TenantId::parse_str(&tenant.tenant).unwrap(),
+    )
+    .await
+    .unwrap();
+    let unbound = mint(&resources, "whats-new-unbound", manage(), false)
+        .await
+        .unwrap();
+    for (who, token) in [("one tenant", &scoped), ("no tenant", &unbound)] {
+        let (status, answer) =
+            publish(&router, &bearer(token), &publication("out-of-reach", false)).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "bug: a token that reaches {who} published to every tenant: {answer}"
+        );
+    }
 
     let page = resources
         .common
@@ -968,7 +973,7 @@ async fn an_account_reset_keeps_the_receipts_and_ends_them_on_off() {
 
 #[cfg(feature = "client-notifications")]
 mod in_app_notice {
-    use super::{admin_routes, admin_token, content, publication, publish, reader};
+    use super::{admin_routes, content, platform_token, publication, publish, reader};
 
     use std::sync::{Arc, Mutex};
 
@@ -1170,7 +1175,7 @@ mod in_app_notice {
     async fn a_dry_run_counts_the_notice_and_the_publish_sends_it() {
         let resources = create_test_server_resources().await.unwrap();
         let router = admin_routes(&resources);
-        let token = admin_token(&resources, None).await;
+        let token = platform_token(&resources).await;
         let armed = reader(&resources, "armed@publish.test", true).await;
         reader(&resources, "dark@publish.test", false).await;
         let (service, _) = service_with_chat(&resources);

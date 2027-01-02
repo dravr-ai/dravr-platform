@@ -11,9 +11,11 @@
 //!
 //! - `GET /providers/signin?token=...` — renders the login page. The token
 //!   query parameter is a provider link-token the messaging pipeline or the
-//!   backfill notifier minted in-process. The load burns it and embeds the
-//!   sign-in session token it is exchanged for, so the page's client-side JS
-//!   can call the existing `/api/providers/sciotte/*` API with
+//!   backfill notifier minted in-process. A browser that is not signed in to
+//!   the account it names signs in first ([`crate::owner_proof`]), the link
+//!   left unspent. The load burns it and embeds the sign-in session token it
+//!   is exchanged for, so the page's client-side JS can call the existing
+//!   `/api/providers/sciotte/*` API with
 //!   `Authorization: Bearer <session>` while the burned link signs in to nothing.
 //! - `GET /providers/signin/success` — confirmation page, auto-closes and can
 //!   deep-link back to the originating channel. An OAuth the page fell back
@@ -37,7 +39,7 @@
 //! with the error page in place.
 
 use axum::extract::{Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, Uri};
 use axum::response::{Html, IntoResponse, Response};
 use axum::Form;
 use pierre_contremaitre::hosted_strings::{
@@ -54,7 +56,7 @@ use uuid::Uuid;
 
 use crate::chat_return::{chat_return_signature, chat_url_for};
 use crate::connect_hosted::{oauth_fallback, start_hosted_oauth, HostedOAuthStart};
-use crate::connect_session::admit_claims_holder;
+use crate::connect_session::{admit_claims_holder, admit_owner, asked_for};
 use crate::hosted_page::{locale_for_claims, success_page_locale, PageStrings};
 use crate::oauth::compute_providers_status;
 use crate::sciotte_hosted_templates;
@@ -141,7 +143,9 @@ async fn claims_locale(
 
 /// Validate the link-token, admit the athlete it names
 /// ([`admit_claims_holder`]), exchange it for the page's sign-in session and
-/// burn its nonce, returning the verified claims and the session token.
+/// burn its nonce, returning the verified claims, the session token and the
+/// masked address of the account, whose holder this browser is
+/// ([`admit_owner`]); `uri` is the page asked for.
 ///
 /// The session is minted before the burn, so a token that cannot be
 /// exchanged (a connect token, which keeps its own picker) is refused with
@@ -151,7 +155,8 @@ async fn validate_and_burn_link_token(
     resources: &AuthRoutesContext,
     token: &str,
     headers: &HeaderMap,
-) -> Result<(ProviderLinkTokenClaims, String), Box<Response>> {
+    uri: &Uri,
+) -> Result<(ProviderLinkTokenClaims, String, String), Box<Response>> {
     let claims = verify_link_token(token, &resources.admin_jwt_secret, LOGIN_TOKEN_PROVIDER)
         .map_err(|e| {
             warn!(error = %e, "Rejected hosted-login page: invalid link-token");
@@ -165,42 +170,54 @@ async fn validate_and_burn_link_token(
 
     // The page stands in for the athlete's chat: an account its channel link
     // would refuse is refused here, its link left unspent (carnet#1081).
+    let strings = PageStrings::new(
+        &resources.messaging_strings,
+        claims_locale(resources, &claims, headers).await,
+    );
     if let Err(message_key) = admit_claims_holder(resources, &claims).await {
-        let locale = claims_locale(resources, &claims, headers).await;
         return Err(Box::new(render_error_response(
             resources,
-            &locale,
+            strings.locale(),
             message_key,
         )));
     }
+    let Ok(user_id) = Uuid::parse_str(&claims.sub) else {
+        return Err(Box::new(render_error_response(
+            resources,
+            strings.locale(),
+            KEY_HOSTED_ERROR_INVALID_LINK,
+        )));
+    };
 
     let session = match mint_signin_session_token(&claims, &resources.admin_jwt_secret) {
         Ok(session) => session,
         Err(e) => {
             warn!(error = %e, "Hosted-login page: link not exchangeable for a sign-in session");
-            let locale = claims_locale(resources, &claims, headers).await;
             return Err(Box::new(render_error_response(
                 resources,
-                &locale,
+                strings.locale(),
                 KEY_HOSTED_ERROR_INVALID_LINK,
             )));
         }
     };
+
+    // Before the link is spent, so one that reached somebody else still opens
+    // for the athlete it was sent to.
+    let account = admit_owner(resources, headers, asked_for(uri), &strings, user_id).await?;
 
     // SECURITY: Burn the jti on the first page load so the URL can't be replayed.
     // The sign-in calls carry the session token this load mints, never the
     // link-token, so a copy of the URL signs in to nothing (carnet#1874).
     if let Err(e) = resources.nonce_store.burn(&claims.jti).await {
         warn!(jti = %claims.jti, error = %e, "Hosted-login page: link already consumed");
-        let locale = claims_locale(resources, &claims, headers).await;
         return Err(Box::new(render_error_response(
             resources,
-            &locale,
+            strings.locale(),
             KEY_HOSTED_ERROR_LINK_ALREADY_OPENED,
         )));
     }
 
-    Ok((claims, session))
+    Ok((claims, session, account))
 }
 
 /// GET `/providers/signin?token=...` (and the earlier `/providers/sciotte/login`)
@@ -211,6 +228,7 @@ async fn validate_and_burn_link_token(
 pub(crate) async fn handle_sciotte_hosted_login_page(
     State(resources): State<AuthRoutesContext>,
     headers: HeaderMap,
+    uri: Uri,
     Query(query): Query<HostedLoginQuery>,
 ) -> Response {
     let Some(token) = query.token.as_ref().map(ExposeSecret::expose_secret) else {
@@ -221,10 +239,11 @@ pub(crate) async fn handle_sciotte_hosted_login_page(
         );
     };
 
-    let (claims, session) = match validate_and_burn_link_token(&resources, token, &headers).await {
-        Ok(validated) => validated,
-        Err(resp) => return *resp,
-    };
+    let (claims, session, account) =
+        match validate_and_burn_link_token(&resources, token, &headers, &uri).await {
+            Ok(validated) => validated,
+            Err(resp) => return *resp,
+        };
 
     // Target is clamped server-side at mint time; re-validate on render in case of tampering.
     let target = backend_resolver::reconnect_target(&claims.tgt).unwrap_or(DEFAULT_TARGET);
@@ -264,6 +283,7 @@ pub(crate) async fn handle_sciotte_hosted_login_page(
     Html(sciotte_hosted_templates::render_login_page(
         &strings,
         &sciotte_hosted_templates::LoginPage {
+            account: &account,
             link_token: &session,
             target,
             channel: &claims.channel,

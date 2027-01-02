@@ -1770,34 +1770,36 @@ async fn create_test_server_resources_over(
     // Use shared JWKS manager to eliminate expensive RSA key generation (250-350ms per test)
     let jwks_manager = get_shared_test_jwks();
 
-    Ok(Arc::new(
-        ServerContext::new(
-            database,
-            auth_manager,
-            admin_jwt_secret,
-            config,
-            cache,
-            ServerContextOptions {
-                rsa_key_size_bits: Some(2048),
-                jwks_manager: Some(jwks_manager),
-                llm_provider,
-                chat_provider,
-                extra_tools,
-                billing_provider,
-                turn_runner,
-                archive_imports,
-                live_records,
-                blobs,
-                lab_reader: None,
-                pdf_text_bin: None,
-                contremaitre,
-                #[cfg(feature = "client-messaging")]
-                channel_adapters: channel_adapters.unwrap_or_else(offline_adapters),
-            },
-        )
-        .await
-        .unwrap(),
-    ))
+    let mut resources = ServerContext::new(
+        database,
+        auth_manager,
+        admin_jwt_secret,
+        config,
+        cache,
+        ServerContextOptions {
+            rsa_key_size_bits: Some(2048),
+            jwks_manager: Some(jwks_manager),
+            llm_provider,
+            chat_provider,
+            extra_tools,
+            billing_provider,
+            turn_runner,
+            archive_imports,
+            live_records,
+            blobs,
+            lab_reader: None,
+            pdf_text_bin: None,
+            contremaitre,
+            #[cfg(feature = "client-messaging")]
+            channel_adapters: channel_adapters.unwrap_or_else(offline_adapters),
+        },
+    )
+    .await
+    .unwrap();
+    // An https issuer would have the sign-up check ask a public resolver
+    // about the address's domain.
+    resources.auth.mail_domains = None;
+    Ok(Arc::new(resources))
 }
 
 /// Complete test environment setup using `ServerContext` pattern

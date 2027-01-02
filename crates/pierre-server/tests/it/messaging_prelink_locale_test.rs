@@ -26,9 +26,10 @@ mod prelink_locale {
     use axum::Router;
     use dravr_tronc::dates::{Elapsed, Timestamp};
     use pierre_contremaitre::messaging_strings::{
-        DEFAULT_LOCALE, KEY_ACCOUNT_PENDING, KEY_LINK_CANCELLED, KEY_LINK_CONFIRM_PROMPT,
-        KEY_LINK_EMAIL_PROMPT, KEY_LINK_EMAIL_SEND_FAILED, KEY_LINK_INITIAL_PROMPT,
-        KEY_LINK_INVALID_EMAIL, KEY_LINK_LOGOUT_COMPLETE, KEY_LINK_SIGNUP_OFFER, KEY_LINK_SUCCESS,
+        DEFAULT_LOCALE, KEY_ACCOUNT_PENDING, KEY_ACCOUNT_SUSPENDED, KEY_LINK_CANCELLED,
+        KEY_LINK_CONFIRM_PROMPT, KEY_LINK_EMAIL_PROMPT, KEY_LINK_EMAIL_SEND_FAILED,
+        KEY_LINK_INITIAL_PROMPT, KEY_LINK_INVALID_EMAIL, KEY_LINK_LOGOUT_COMPLETE,
+        KEY_LINK_SIGNUP_OFFER, KEY_LINK_SUCCESS, KEY_LINK_SUCCESS_NEW_PASSWORD,
     };
     use pierre_core::models::messaging::{channel_label, ChannelType, MessageContent};
     use pierre_core::models::{TenantId, User, UserStatus};
@@ -41,6 +42,7 @@ mod prelink_locale {
     use pierre_mcp_server::services::messaging_ingress::create_link_and_prompt;
     use pierre_services::channel_adapters::ChannelAdapterFactory;
     use serde_json::json;
+    use sha2::{Digest, Sha256};
     use tokio::time::sleep;
     use uuid::Uuid;
 
@@ -205,6 +207,62 @@ mod prelink_locale {
                 .await
                 .unwrap();
             code
+        }
+
+        /// Park `sender` on the code step of an in-chat link to `email`, and
+        /// return the code mailed to it.
+        async fn code_sent_to(&self, sender: &str, email: &str) -> &'static str {
+            let code = "246810";
+            let state_id = Uuid::new_v4().to_string();
+            let expires_at = (Timestamp::now() + Elapsed::minutes(10)).to_rfc3339();
+            self.db()
+                .invalidate_otp_link_states(self.tenant_id, "whatsapp", sender)
+                .await
+                .unwrap();
+            self.db()
+                .create_link_state(&CreateLinkStateParams {
+                    id: &state_id,
+                    tenant_id: self.tenant_id,
+                    user_id: None,
+                    channel_type: "whatsapp",
+                    code: &Uuid::new_v4().simple().to_string(),
+                    method: "otp",
+                    channel_user_id: Some(sender),
+                    sender_name: None,
+                    expires_at: &expires_at,
+                })
+                .await
+                .unwrap();
+            self.db()
+                .set_otp_on_link_state(
+                    &state_id,
+                    email,
+                    &hex::encode(Sha256::digest(code.as_bytes())),
+                )
+                .await
+                .unwrap();
+            code
+        }
+
+        /// An account at `email` reading English, whose password was chosen
+        /// in another browser than any that proves the address.
+        async fn signed_up_elsewhere(&self, email: &str, status: UserStatus) -> Uuid {
+            let mut user = User::new(email.to_owned(), "chosen-at-sign-up".to_owned(), None);
+            user.user_status = status;
+            "en".clone_into(&mut user.locale);
+            self.resources
+                .common
+                .repos
+                .users
+                .create(&user)
+                .await
+                .unwrap();
+            self.resources
+                .account_service()
+                .bind_password_to_browser(user.id, "another-browser")
+                .await
+                .unwrap();
+            user.id
         }
 
         /// Set the language an account reads.
@@ -546,6 +604,97 @@ mod prelink_locale {
             linked,
             bot.says(KEY_ACCOUNT_PENDING, "es"),
             "bug: a pending account was told so outside its own language"
+        );
+    }
+
+    /// A code that proves the address of an account opened in another browser
+    /// ends its password, and the reply says so; one that ends nothing gets
+    /// the plain confirmation.
+    #[tokio::test]
+    async fn a_link_that_ends_the_password_says_so() {
+        let bot = bot().await;
+        let email = "ended-password@example.com";
+        bot.signed_up_elsewhere(email, UserStatus::Active).await;
+
+        let code = bot.code_sent_to(NEW_YORK, email).await;
+        assert_eq!(
+            bot.whatsapp(NEW_YORK, code, 1).await,
+            bot.says(KEY_LINK_SUCCESS_NEW_PASSWORD, "en"),
+            "bug: the sender was not told the sign-up password ended"
+        );
+
+        // The address is proven now: linking a second chat ends nothing.
+        let code = bot.code_sent_to(AMSTERDAM, email).await;
+        assert_eq!(
+            bot.whatsapp(AMSTERDAM, code, 2).await,
+            bot.says(KEY_LINK_SUCCESS, "en"),
+            "bug: a link that kept the password said it ended"
+        );
+    }
+
+    /// An account that waits or is suspended is told that, whatever the code
+    /// did to its password.
+    #[tokio::test]
+    async fn an_account_not_served_hears_its_status_when_the_password_ends() {
+        let bot = bot().await;
+        for (msg_id, sender, email, status, key) in [
+            (
+                1,
+                NEW_YORK,
+                "ended-pending@example.com",
+                UserStatus::Pending,
+                KEY_ACCOUNT_PENDING,
+            ),
+            (
+                2,
+                AMSTERDAM,
+                "ended-suspended@example.com",
+                UserStatus::Suspended,
+                KEY_ACCOUNT_SUSPENDED,
+            ),
+        ] {
+            let user_id = bot.signed_up_elsewhere(email, status).await;
+            let code = bot.code_sent_to(sender, email).await;
+
+            assert_eq!(
+                bot.whatsapp(sender, code, msg_id).await,
+                bot.says(key, "en"),
+                "bug: {email} was not told its status"
+            );
+            let account = bot.resources.common.repos.users.get_global(user_id).await;
+            assert_ne!(
+                account.unwrap().unwrap().password_hash,
+                "chosen-at-sign-up",
+                "{email}: the code ended the password all the same"
+            );
+        }
+    }
+
+    /// Someone who opened the account in the chat never chose a password, so
+    /// the link does not say that one ended.
+    #[tokio::test]
+    async fn an_account_made_in_the_chat_is_not_told_a_password_ended() {
+        let bot = bot().await;
+        let email = "chat-sign-up@example.com";
+        bot.whatsapp(NEW_YORK, "Hello", 1).await;
+        bot.whatsapp(NEW_YORK, email, 2).await;
+        bot.whatsapp(NEW_YORK, "yes", 3).await;
+        let users = &bot.resources.common.repos.users;
+        let account = users
+            .get_by_email(email)
+            .await
+            .unwrap()
+            .expect("yes created the account");
+        users
+            .update_status(account.id, UserStatus::Active, None)
+            .await
+            .unwrap();
+
+        let code = bot.code_sent_to(NEW_YORK, email).await;
+        assert_eq!(
+            bot.whatsapp(NEW_YORK, code, 4).await,
+            bot.says(KEY_LINK_SUCCESS, "en"),
+            "bug: someone who never chose a password was told it ended"
         );
     }
 

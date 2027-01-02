@@ -288,11 +288,13 @@ pub enum ActivityFile {
 /// What the ingest needs from the server it runs in.
 #[async_trait]
 pub trait GarminPushHost: Send + Sync {
-    /// Withdraw an owner whose Garmin registration Garmin says is gone.
+    /// Withdraw an owner whose Garmin registration Garmin said is gone, in
+    /// a push received at `received_at`. A connection made after it is
+    /// another registration and stays.
     ///
     /// # Errors
     /// Returns an error when the disconnect failed and should be retried.
-    async fn deregister(&self, owner: GarminOwner) -> AppResult<()>;
+    async fn deregister(&self, owner: GarminOwner, received_at: Timestamp) -> AppResult<()>;
 
     /// Fetch an activity file from its one-shot `callback_url`, with the
     /// owner's own Garmin token.

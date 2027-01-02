@@ -12,7 +12,8 @@
 //! never posted to a shared room. A messaging channel authenticates its sender
 //! by a verified channel link, so the typed email is the deliberate step a
 //! password is in the app — a password is never asked for in a chat
-//! transcript.
+//! transcript. Neither form runs for an outside client, such as an API key:
+//! the account is deleted from Dravr's own app or a linked chat.
 //!
 //! Deletion is [`user_removal::remove_user`], the path the app's
 //! `POST /api/user/account-deletion` and the admin console run, so the
@@ -38,6 +39,7 @@ use pierre_contremaitre::messaging_strings::{
 };
 use pierre_core::errors::AppError;
 use pierre_core::models::{normalize_email, UserReference, UserReferenceKind};
+use pierre_providers::ai_scope;
 use pierre_services::admin_ops::AccountCaller;
 use pierre_services::oauth_flow::OAuthService;
 use pierre_services::product_update_contacts::ProductUpdateContacts;
@@ -45,6 +47,7 @@ use pierre_services::user_removal::{self, ExternalIdentities, UserRemoval};
 use std::collections::BTreeSet;
 use tracing::{info, warn};
 
+use crate::dispatch::outside_command_refused;
 use crate::{CommandHandler, PlatformCommandContext};
 
 /// The catalogue key a blocker's line reads as.
@@ -102,6 +105,11 @@ impl CommandHandler for DeleteAccountHandler {
     }
 
     async fn execute(&self, ctx: &PlatformCommandContext) -> Result<CommandResponse, AppError> {
+        // The warning hands over the confirmation to type. An outside client
+        // is refused that step, so it is refused the warning too.
+        if ai_scope::served_outside(false) {
+            return Err(outside_command_refused());
+        }
         let repos = ctx.ctx.repos();
         let reg = ctx.ctx.messaging_strings_registry();
         let locale = ctx.locale.as_str();

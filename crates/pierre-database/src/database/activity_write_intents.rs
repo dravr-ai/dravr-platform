@@ -6,12 +6,14 @@
 
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::TenantId;
+use uuid::Uuid;
 
 use crate::database::Database;
 use crate::repositories::activity_write_intents::{
-    encode_id_list, impl_activity_write_intent_repository, write_intent_from_row,
+    claim_kinds, encode_id_list, impl_activity_write_intent_repository, write_intent_from_row,
     ActivityWriteIntent, ActivityWriteIntentRepository, CLEAR_WRITE_INTENT_SQL,
-    DUE_WRITE_INTENTS_SQL, POSTPONE_WRITE_INTENT_SQL, RECORD_WRITE_INTENT_SQL,
+    COUNT_WRITE_INTENTS_SQL, DUE_PROVIDER_CLAIMS_SQL, DUE_WRITE_INTENTS_SQL,
+    POSTPONE_WRITE_INTENT_SQL, RECORD_WRITE_INTENT_SQL,
 };
 
 impl_activity_write_intent_repository!(Database);

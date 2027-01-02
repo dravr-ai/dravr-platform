@@ -82,6 +82,10 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
     retry: 1,
   });
   const signupPaused = signupConfigQuery.data?.open === false;
+  // A signup code is admitted while only a ceiling is reached, so the form
+  // stays within reach of someone who holds one.
+  const codeStillAdmitted = signupPaused && signupConfigQuery.data?.open_with_code === true;
+  const formHidden = signupPaused && !(codeStillAdmitted && showSignupCode);
   const turnstileSiteKey = signupConfigQuery.data?.turnstile_site_key ?? null;
   const awaitingTurnstile = turnstileSiteKey !== null && turnstileToken === null;
   // The versions and links the legal box shows come from the server, and no
@@ -201,7 +205,7 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
               </p>
             </div>
 
-            {signupPaused ? (
+            {formHidden ? (
               <div className="space-y-5">
                 <div
                   role="status"
@@ -210,6 +214,18 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
                 >
                   {t('auth.signupPaused')}
                 </div>
+                {codeStillAdmitted && (
+                  <div className="text-center">
+                    <button
+                      type="button"
+                      onClick={() => setShowSignupCode(true)}
+                      className="text-sm text-primary hover:text-primary-fixed-dim font-medium transition-colors"
+                      data-testid="signup-code-reveal"
+                    >
+                      {t('auth.haveSignupCode')}
+                    </button>
+                  </div>
+                )}
                 <div className="text-center">
                   <button
                     type="button"
@@ -306,6 +322,7 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
                   spellCheck={false}
                   placeholder={t('auth.signupCodePlaceholder')}
                   helpText={t('auth.signupCodeHint')}
+                  required={signupPaused}
                   value={signupCode}
                   onChange={(e) => setSignupCode(e.target.value)}
                   variant="dark"
@@ -362,11 +379,16 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
               </Button>
 
               {/* A Google sign-in creates the account, so it is a way to sign up too. */}
-              {isFirebaseEnabled() && (
+              {isFirebaseEnabled() && !signupPaused && (
                 <GoogleSignInButton
                   dividerSurface="bg-surface-container-lowest"
                   onStart={() => setError('')}
-                  onError={setError}
+                  onError={(message) => {
+                    setError(message);
+                    // The attempt may have spent the single-use token.
+                    turnstileRef.current?.reset();
+                  }}
+                  {...(turnstileSiteKey ? { humanCheck: { token: turnstileToken } } : {})}
                 />
               )}
 

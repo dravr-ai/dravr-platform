@@ -39,6 +39,7 @@ use crate::activity_backfill::{
     settle_write_intents, ActivityBackfillJob, BACKFILL_JOB_LEASE, MAX_BACKFILL_ATTEMPTS,
 };
 use crate::runtime::{ToolRuntime, WalkTrigger};
+use crate::strava_claims::settle_strava_claims;
 
 /// How often the sweep looks for lapsed rows.
 pub const SWEEP_INTERVAL: Duration = Duration::from_mins(1);
@@ -56,15 +57,17 @@ const SWEEP_BATCH: i64 = 5;
 
 /// Claim the backfills whose lease lapsed and run them on this instance.
 ///
-/// Returns how many this pass started. Rows past the attempt cap whose
-/// lease has ended are reaped first — nothing will claim them again, and
-/// while they stand every new ask for their pair is refused as a duplicate.
-/// History walks a purge left owed a reopen are resolved next, so a walk
-/// reopened here is claimed in the same pass. The writes walk steps left
-/// unsettled, their check after the write unreadable, are settled first of
-/// all ([`settle_write_intents`]): a purge of their key since takes their
-/// page back. Last, the histories an older capture read are asked the walk
-/// they are owed ([`recapture::ask_recaptures`]), one a provider, twice a day.
+/// Returns how many this pass started. Rows past the attempt cap whose lease
+/// has ended are reaped first — nothing will claim them again, and while they
+/// stand every new ask for their pair is refused as a duplicate. History walks
+/// a purge left owed a reopen are resolved next, so a walk reopened here is
+/// claimed in the same pass. The writes walk steps left unsettled, their check
+/// after the write unreadable, are settled first of all
+/// ([`settle_write_intents`]): a purge of their key since takes their page
+/// back. What Strava's push events said is gone is then checked with Strava
+/// ([`settle_strava_claims`]). Last, the histories an older capture read are
+/// asked the walk they are owed ([`recapture::ask_recaptures`]), one a
+/// provider, twice a day.
 ///
 /// # Errors
 ///
@@ -74,6 +77,7 @@ pub async fn resume_backfill_jobs(resources: Arc<dyn ToolRuntime>) -> AppResult<
     let ledger = Arc::clone(&resources.repos().activity_backfill_jobs);
     let now_ms = Timestamp::now().epoch_millis();
     settle_write_intents(&resources, now_ms).await;
+    settle_strava_claims(&resources, now_ms).await;
     reap_exhausted_jobs(&resources, now_ms).await;
     resolve_purged_walks(&resources, now_ms).await;
 

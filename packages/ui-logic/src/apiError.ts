@@ -266,6 +266,17 @@ export function signInAnswerLost(err: unknown, stepInProgress: string): boolean 
  */
 export const INVALID_SIGNUP_CODE_REASON = 'invalid_signup_code';
 
+/**
+ * The `details.reason` of a sign-up refused for want of a passed bot check
+ * (`HUMAN_CHECK_REASON` in `pierre_routes_auth::signup_guards`).
+ */
+export const HUMAN_CHECK_REASON = 'human_check_required';
+
+/** Whether a refusal asks for the bot check the create-account form carries. */
+export function isHumanCheckRequired(err: unknown): boolean {
+  return refusalReason(err) === HUMAN_CHECK_REASON;
+}
+
 /** Whether a refusal says the signup code itself was not valid. */
 export function isInvalidSignupCode(err: unknown): boolean {
   return refusalReason(err) === INVALID_SIGNUP_CODE_REASON;

@@ -24,6 +24,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PIERRE_PORT="${E2E_PIERRE_PORT:-8095}"
 VITE_PORT="${E2E_VITE_PORT:-5185}"
 DOUBLE_PORT="${SCIOTTE_DOUBLE_PORT:-8097}"
+# connect-link-accounts.real.spec.ts starts its Intervals.icu stand-in here.
+INTERVALS_PORT="${INTERVALS_DOUBLE_PORT:-8099}"
 ADMIN_EMAIL="admin@example.com"
 ADMIN_PASSWORD="AdminPassword123"
 # A throwaway key for a throwaway database, as CI uses one.
@@ -100,6 +102,11 @@ echo "starting Pierre on $PIERRE_PORT, its session reader at the double on $DOUB
         STRAVA_REDIRECT_URI="http://localhost:$PIERRE_PORT/auth/strava/callback" \
         FRONTEND_URL="http://localhost:$VITE_PORT" \
         DRAVR_SCIOTTE_REMOTE_URL="http://127.0.0.1:$DOUBLE_PORT" \
+        INTERVALS_ICU_CLIENT_ID=test_client_id_local \
+        INTERVALS_ICU_CLIENT_SECRET=test_client_secret_local \
+        PIERRE_INTERVALS_ICU_TOKEN_URL="http://127.0.0.1:$INTERVALS_PORT/api/oauth/token" \
+        PIERRE_INTERVALS_ICU_API_BASE_URL="http://127.0.0.1:$INTERVALS_PORT" \
+        PIERRE_INTERVALS_ICU_REVOKE_URL="http://127.0.0.1:$INTERVALS_PORT/api/v1/disconnect-app" \
         PIERRE_HOME_ROUTE_ANSWER_SECS="$ROUTE_ANSWER_SECS" \
         PIERRE_LLM_DEFAULT_MODEL="$E2E_MODEL" \
         exec ./target/debug/pierre-mcp-server
@@ -119,6 +126,7 @@ cd "$ROOT/frontend"
 PIERRE_URL="http://127.0.0.1:$PIERRE_PORT" \
     FRONTEND_URL="http://localhost:$VITE_PORT" \
     SCIOTTE_DOUBLE_PORT="$DOUBLE_PORT" \
+    INTERVALS_DOUBLE_PORT="$INTERVALS_PORT" \
     E2E_REAL_DATABASE_PATH="$DATABASE_PATH" \
     PIERRE_HOME_ROUTE_ANSWER_SECS="$ROUTE_ANSWER_SECS" \
     ADMIN_EMAIL="$ADMIN_EMAIL" \

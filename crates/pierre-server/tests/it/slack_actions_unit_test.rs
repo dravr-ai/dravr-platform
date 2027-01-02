@@ -137,10 +137,11 @@ fn a_body_without_a_payload_field_is_refused() {
 /// from Slack; it says nothing about whether that Slack identity may act as a
 /// Pierre user.
 mod command_postback_authorization {
-    use crate::common::{
-        create_test_server_resources, create_test_server_resources_with_config, test_server_config,
-    };
+    use crate::common::{create_test_server_resources_with_config, test_server_config};
     use crate::helpers::axum_test::AxumTestRequest;
+    use crate::helpers::channel_bots::{
+        deployment_slack_bot, link_chat, shares_analytics, store_bot, workspace, Bot, BotScope,
+    };
     use crate::helpers::offline_channel::OfflineSendAdapters;
     use crate::legal_gate::owing_athlete;
     use axum::http::StatusCode;
@@ -222,13 +223,15 @@ mod command_postback_authorization {
     }
 
     /// Link a Slack identity to a Pierre user — the row the OTP / link-code
-    /// flow writes and the only proof the clicker owns the account.
+    /// flow writes and the only proof the clicker owns the account — through
+    /// the Slack bot of `tenant_id`, which a tap here is made on.
     async fn link_slack(
         db: &dyn MessagingRepository,
         tenant_id: TenantId,
         user_id: Uuid,
         slack_user_id: &str,
     ) {
+        configure_slack(db, tenant_id).await;
         let link_id = Uuid::new_v4().to_string();
         let user_id_str = user_id.to_string();
         db.create_channel_link(&CreateChannelLinkParams {
@@ -260,7 +263,7 @@ mod command_postback_authorization {
     /// flipped in the database), not just a returned `Ok`.
     #[tokio::test]
     async fn linked_active_user_postback_executes_the_command() {
-        let resources = create_test_server_resources().await.unwrap();
+        let resources = postback_server().await;
         let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
 
         let (user_id, tenant_id) =
@@ -283,6 +286,57 @@ mod command_postback_authorization {
         assert!(
             analytics_consent(&resources, user_id).await,
             "the command must actually have run for the linked Active user"
+        );
+    }
+
+    /// A tap acts as the account linked through the bot it was made on. A
+    /// link another workspace stored earlier for the same Slack id, naming
+    /// another account, is that workspace's own.
+    #[tokio::test]
+    async fn a_postback_runs_as_the_account_linked_through_the_tapped_bot() {
+        let resources = postback_server().await;
+        let other = workspace(&resources, "slack-other-workspace@example.com").await;
+        store_bot(
+            &resources,
+            other.tenant_id,
+            BotScope::Workspace,
+            Bot {
+                channel: "slack",
+                webhook_secret: Some("another-slack-app-secret"),
+                account_id: None,
+                token: Some("xoxb-another-app"),
+            },
+        )
+        .await;
+        link_chat(
+            &resources,
+            other.tenant_id,
+            "slack",
+            "U0TWOBOTS",
+            other.user_id,
+        )
+        .await;
+
+        let unlinked =
+            execute_postback_command(&resources, "U0TWOBOTS", CARD_CHANNEL, "/privacy on")
+                .await
+                .expect_err("a link through another bot names no one on this one");
+        assert_eq!(unlinked.code, ErrorCode::AuthInvalid);
+
+        let athlete = workspace(&resources, "slack-tapping-athlete@example.com").await;
+        let bot = deployment_slack_bot(&resources, SIGNING_SECRET).await;
+        link_chat(&resources, bot, "slack", "U0TWOBOTS", athlete.user_id).await;
+        execute_postback_command(&resources, "U0TWOBOTS", CARD_CHANNEL, "/privacy on")
+            .await
+            .expect("the athlete linked through the tapped bot is served");
+
+        assert!(
+            shares_analytics(&resources, athlete.user_id).await,
+            "bug: the tap did not run as the account linked through the tapped bot"
+        );
+        assert!(
+            !shares_analytics(&resources, other.user_id).await,
+            "bug: the tap ran as the account another workspace linked"
         );
     }
 
@@ -328,7 +382,7 @@ mod command_postback_authorization {
     /// drafted there and no other.
     #[tokio::test]
     async fn a_dm_cards_confirm_button_acts_in_the_dms_thread() {
-        let resources = create_test_server_resources().await.unwrap();
+        let resources = postback_server().await;
         let repos = &resources.common.repos;
         let db: &dyn MessagingRepository = &*repos.messaging;
         let (user_id, tenant_id) =
@@ -393,7 +447,7 @@ mod command_postback_authorization {
     /// button says what to type in the draft's own conversation.
     #[tokio::test]
     async fn a_channel_cards_confirm_button_acts_in_the_channels_thread() {
-        let resources = create_test_server_resources().await.unwrap();
+        let resources = postback_server().await;
         let repos = &resources.common.repos;
         let db: &dyn MessagingRepository = &*repos.messaging;
         let (user_id, tenant_id) =
@@ -456,7 +510,7 @@ mod command_postback_authorization {
     /// `enforce_user_status`; a Slack card button is not an exception.
     #[tokio::test]
     async fn pending_user_postback_is_refused() {
-        let resources = create_test_server_resources().await.unwrap();
+        let resources = postback_server().await;
         let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
 
         let (user_id, tenant_id) =
@@ -478,7 +532,7 @@ mod command_postback_authorization {
     /// but not its authority.
     #[tokio::test]
     async fn suspended_user_postback_is_refused() {
-        let resources = create_test_server_resources().await.unwrap();
+        let resources = postback_server().await;
         let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
 
         let (user_id, tenant_id) = create_user(
@@ -505,7 +559,7 @@ mod command_postback_authorization {
     /// Slack identity cannot be acted for, however plausible the email.
     #[tokio::test]
     async fn unlinked_slack_identity_postback_is_refused() {
-        let resources = create_test_server_resources().await.unwrap();
+        let resources = postback_server().await;
 
         let (user_id, _tenant_id) =
             create_user(&resources, "slack_unlinked@example.com", UserStatus::Active).await;
@@ -527,7 +581,7 @@ mod command_postback_authorization {
     /// accept page, a channel the line naming no link.
     #[tokio::test]
     async fn owing_account_postback_is_answered_with_the_terms() {
-        let resources = create_test_server_resources().await.unwrap();
+        let resources = postback_server().await;
         let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
         let athlete = owing_athlete(&resources, "slack-postback").await;
         link_slack(db, athlete.tenant_id, athlete.user.id, "U0OWING01").await;
@@ -667,7 +721,6 @@ mod command_postback_authorization {
         let resources = postback_server().await;
         let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
         let athlete = owing_athlete(&resources, "slack-postback-route").await;
-        configure_slack(db, athlete.tenant_id).await;
         link_slack(db, athlete.tenant_id, athlete.user.id, "U0CLICKER").await;
         let adapters = Arc::new(OfflineSendAdapters::default());
 

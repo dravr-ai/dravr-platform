@@ -694,8 +694,9 @@ impl DelegatedConnectionRoutes {
         body: Option<Json<ConfirmDelegatedConnectionRequest>>,
     ) -> Result<Response, AppError> {
         let auth = auth.into_inner();
-        // A confirm is the member's consent to their coach's reads.
-        auth.refuse_impersonation(
+        // A confirm is the member's consent to their coach's reads, which go on
+        // after the credential that gave it ends.
+        auth.require_own_session_for(
             MiddlewareCtx::repos(&*resources).admin_audit.as_ref(),
             "confirm a coach's link",
         )

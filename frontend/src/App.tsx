@@ -8,10 +8,6 @@ import { lazy, Suspense, useState, useEffect, useReducer } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import Login from './components/Login';
 import Register from './components/Register';
-import ForgotPassword from './components/ForgotPassword';
-import ResetPassword from './components/ResetPassword';
-import VerifyEmail from './components/VerifyEmail';
-import AcceptInvitation from './components/AcceptInvitation';
 import { ACCEPT_INVITATION_PATH, TAKEOVER_PATH, VERIFY_EMAIL_PATH, parseInvitationKind, parseLinkToken } from './utils/tokenLink';
 import { isRegisterLandingPath, parseSignupCode } from './utils/signupLink';
 import PendingApproval from './components/PendingApproval';
@@ -48,6 +44,12 @@ import './App.css';
 
 /** The login takeover page (ADR-034), split out of the entry bundle. */
 const SignInCheck = lazy(() => import('./components/SignInCheck'));
+// Only a mailed link opens these pages.
+const AcceptInvitation = lazy(() => import('./components/AcceptInvitation'));
+const VerifyEmail = lazy(() => import('./components/VerifyEmail'));
+// Opened from "Forgot password?" or the set-a-password link.
+const ForgotPassword = lazy(() => import('./components/ForgotPassword'));
+const ResetPassword = lazy(() => import('./components/ResetPassword'));
 // Only an admin ever meets the mode picker, so it stays out of the entry bundle.
 const ViewModePicker = lazy(() => import('./components/ViewModePicker'));
 // Only a load that opened on an invite link shows the invite card (carnet#1649).
@@ -62,6 +64,13 @@ const PlanStepUnavailable = lazy(() =>
 );
 const PaymentConfirming = lazy(() =>
   import('./components/billing/PaymentConfirming').then((m) => ({ default: m.PaymentConfirming })),
+);
+
+/** What a page opened by a press shows while its chunk loads. */
+const PAGE_LOADING = (
+  <div className="min-h-dvh flex items-center justify-center bg-surface" role="status" aria-live="polite">
+    <div aria-hidden="true" className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary" />
+  </div>
 );
 
 /**
@@ -123,12 +132,27 @@ function getSignupCodeParam(): string | null {
   return parseSignupCode(window.location.search, window.location.hash);
 }
 
+/**
+ * Whether the current URL is the set-a-password link: /forgot-password. A
+ * connect's sign-in page sends the athlete here when they have no password yet.
+ */
+function isForgotPasswordPath(): boolean {
+  return window.location.pathname === '/forgot-password';
+}
+
 type AuthView = 'login' | 'register' | 'forgot-password' | 'reset-password';
+
+/** The form the link that opened the app names. */
+function linkedAuthView(): AuthView {
+  if (isRegisterPath()) return 'register';
+  if (isForgotPasswordPath()) return 'forgot-password';
+  return 'login';
+}
 
 function AppContent() {
   const { t } = useTranslation();
   const { user, isAuthenticated, isLoading, viewMode, impersonation } = useAuth();
-  const [authView, setAuthView] = useState<AuthView>(() => (isRegisterPath() ? 'register' : 'login'));
+  const [authView, setAuthView] = useState<AuthView>(linkedAuthView);
   const [registrationMessage, setRegistrationMessage] = useState<string | null>(null);
   // Read once, before the effect below cleans the create-account link.
   const [signupCodeFromLink] = useState<string | null>(getSignupCodeParam);
@@ -233,12 +257,12 @@ function AppContent() {
     };
   }, [user?.id, user?.analytics_consent]);
 
-  // Clean the create-account link once the form is chosen, so a reload after
+  // Clean the link that named a form once the form is chosen, so a reload after
   // switching to sign-in does not reopen it and a signed-in user lands on '/'.
   // The signup code it may carry is already in state, and leaves the address
   // bar with the rest of the link.
   useEffect(() => {
-    if (isRegisterPath()) {
+    if (isRegisterPath() || isForgotPasswordPath()) {
       window.history.replaceState({}, document.title, '/');
     }
   }, []);
@@ -269,8 +293,8 @@ function AppContent() {
   }, []);
 
   // Login takeover (ADR-034). Rendered before every auth branch: the hosted
-  // sign-in pages and the iOS app's web view open it with no session, and
-  // its token is all the takeover socket asks for.
+  // sign-in pages and the iOS app's web view open it with no web session. The
+  // takeover socket checks whose browser it is, from the cookies it is sent.
   // Loaded on demand: only a takeover link opens it, so its viewer stays out
   // of every other page's first paint.
   if (takeoverToken !== undefined) {
@@ -286,18 +310,20 @@ function AppContent() {
   // client with no account yet, so nothing behind a sign-in can serve them.
   if (invitationToken !== undefined) {
     return (
-      <AcceptInvitation
-        token={invitationToken}
-        kind={invitationKind}
-        onSignIn={() => {
-          setInvitationToken(undefined);
-          setAuthView('login');
-        }}
-        onRegister={() => {
-          setInvitationToken(undefined);
-          setAuthView('register');
-        }}
-      />
+      <Suspense fallback={null}>
+        <AcceptInvitation
+          token={invitationToken}
+          kind={invitationKind}
+          onSignIn={() => {
+            setInvitationToken(undefined);
+            setAuthView('login');
+          }}
+          onRegister={() => {
+            setInvitationToken(undefined);
+            setAuthView('register');
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -307,13 +333,15 @@ function AppContent() {
   // login form would strand them on the step that was meant to unblock them.
   if (verifyEmailToken !== undefined) {
     return (
-      <VerifyEmail
-        token={verifyEmailToken}
-        onContinue={() => {
-          window.history.replaceState({}, document.title, '/');
-          setVerifyEmailToken(undefined);
-        }}
-      />
+      <Suspense fallback={null}>
+        <VerifyEmail
+          token={verifyEmailToken}
+          onContinue={() => {
+            window.history.replaceState({}, document.title, '/');
+            setVerifyEmailToken(undefined);
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -354,13 +382,7 @@ function AppContent() {
   // the page carry on as every other load does.
   if (inviteCardOpen && !cardUnservable && inviteCardCode !== null) {
     return (
-      <Suspense
-        fallback={
-          <div className="min-h-dvh flex items-center justify-center bg-surface" role="status" aria-live="polite">
-            <div aria-hidden="true" className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary" />
-          </div>
-        }
-      >
+      <Suspense fallback={PAGE_LOADING}>
         <InviteCard
           code={inviteCardCode}
           signedIn={isAuthenticated}
@@ -399,27 +421,31 @@ function AppContent() {
 
     if (authView === 'forgot-password') {
       return (
-        <ForgotPassword
-          onNavigateToLogin={() => setAuthView('login')}
-          onCodeSent={(email) => {
-            setResetEmail(email);
-            setAuthView('reset-password');
-          }}
-        />
+        <Suspense fallback={PAGE_LOADING}>
+          <ForgotPassword
+            onNavigateToLogin={() => setAuthView('login')}
+            onCodeSent={(email) => {
+              setResetEmail(email);
+              setAuthView('reset-password');
+            }}
+          />
+        </Suspense>
       );
     }
 
     if (authView === 'reset-password') {
       return (
-        <ResetPassword
-          email={resetEmail}
-          onNavigateToLogin={() => setAuthView('login')}
-          onResetSuccess={(message) => {
-            setRegistrationMessage(message);
-            setAuthView('login');
-          }}
-          onResendCode={() => setAuthView('forgot-password')}
-        />
+        <Suspense fallback={PAGE_LOADING}>
+          <ResetPassword
+            email={resetEmail}
+            onNavigateToLogin={() => setAuthView('login')}
+            onResetSuccess={(message) => {
+              setRegistrationMessage(message);
+              setAuthView('login');
+            }}
+            onResendCode={() => setAuthView('forgot-password')}
+          />
+        </Suspense>
       );
     }
 

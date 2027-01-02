@@ -8,21 +8,22 @@
 //!
 //! This module provides centralized admin authorization checking for route handlers.
 //! Instead of each handler performing inline `user.role.is_admin()` checks,
-//! handlers can use the `require_admin` helper function.
+//! handlers can use the `require_admin_session` helper function, or
+//! `require_admin` where no request credential is at hand.
 //!
 //! # Usage
 //!
 //! ```rust,no_run
 //! use pierre_auth::auth::AuthResult;
 //! use pierre_database::database::repositories::UserRepository;
-//! use pierre_middleware::admin_guard::require_admin;
+//! use pierre_middleware::admin_guard::require_admin_session;
 //! use std::sync::Arc;
 //!
 //! async fn admin_handler(
 //!     auth: AuthResult,
 //!     users: Arc<dyn UserRepository>,
 //! ) -> Result<String, pierre_core::errors::AppError> {
-//!     let admin_user = require_admin(auth.user_id, &users).await?;
+//!     let admin_user = require_admin_session(&auth, &users).await?;
 //!     Ok(format!("Welcome admin: {}", admin_user.email))
 //! }
 //! ```
@@ -33,18 +34,22 @@ use axum::extract::State;
 use axum::http::{HeaderMap, Request};
 use axum::middleware::Next;
 use axum::response::Response;
+use pierre_auth::auth::AuthResult;
 use pierre_core::admin::models::{AdminPermissions, ValidatedAdminToken};
 use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::models::User;
 use pierre_database::database::repositories::UserRepository;
 use pierre_runtime_context::MiddlewareCtx;
 use std::sync::Arc;
+use tracing::warn;
 use uuid::Uuid;
 
 /// Require admin privileges for a user
 ///
 /// Verifies that the authenticated user has the admin role.
 /// Returns the User record if authorized, or 403 Forbidden if not.
+/// It reads the role alone: a route of the admin console asks
+/// [`require_admin_session`], which also reads the credential.
 ///
 /// # Arguments
 ///
@@ -91,13 +96,56 @@ pub async fn require_admin(
     Ok(user)
 }
 
+/// Require an admin signed in to Dravr: the admin role ([`require_admin`]),
+/// then a credential the console is served to ([`refuse_outside_admin`]).
+///
+/// # Errors
+///
+/// Everything [`require_admin`] returns, and `PermissionDenied` for an
+/// admin's API key.
+pub async fn require_admin_session(
+    auth: &AuthResult,
+    users: &Arc<dyn UserRepository>,
+) -> Result<User, AppError> {
+    let user = require_admin(auth.user_id, users).await?;
+    refuse_outside_admin(auth)?;
+    Ok(user)
+}
+
+/// Refuse the admin console to an outside client acting for an admin, such as
+/// their API key.
+///
+/// The role is the signed-in admin's, not every credential's they hold.
+/// Programs use an admin token at `/admin/*`, which carries its own
+/// permissions, or the admin tools over `/mcp`.
+///
+/// A `403`: the credential is valid, and a `401` would sign its app out.
+///
+/// # Errors
+///
+/// `PermissionDenied` for an outside client's credential.
+pub fn refuse_outside_admin(auth: &AuthResult) -> Result<(), AppError> {
+    if !auth.acts_for_outside_client() {
+        return Ok(());
+    }
+    warn!(
+        user_id = %auth.user_id,
+        credential = auth.auth_method.display_name(),
+        "Refused the admin console to an outside client"
+    );
+    Err(AppError::new(
+        ErrorCode::PermissionDenied,
+        "The admin console is served to a signed-in admin session only",
+    ))
+}
+
 /// Axum middleware that gates web admin routes behind cookie/session auth.
 ///
 /// Used by the human-facing admin tabs mounted at `/api/admin/...` so the
 /// same routes that programmatic clients hit at `/admin/...` (with
 /// admin-token JWT) are reachable from a logged-in admin in the browser
 /// without a separate token. Returns 401 if no valid session is found,
-/// 403 if the user is not an admin.
+/// 403 if the user is not an admin or the credential is an admin's API key.
 ///
 /// # Errors
 ///
@@ -105,6 +153,7 @@ pub async fn require_admin(
 /// - The session token is missing, invalid, or expired
 /// - The looked-up user is not present
 /// - The user's role is not `admin`
+/// - The credential is an outside client's ([`refuse_outside_admin`])
 pub async fn cookie_admin_middleware<C: MiddlewareCtx>(
     State(resources): State<Arc<C>>,
     headers: HeaderMap,
@@ -112,7 +161,7 @@ pub async fn cookie_admin_middleware<C: MiddlewareCtx>(
     next: Next,
 ) -> Result<Response, AppError> {
     let auth = extract_auth_from_headers(&headers, &resources).await?;
-    let user = require_admin(auth.user_id, &resources.repos().users).await?;
+    let user = require_admin_session(&auth, &resources.repos().users).await?;
     // Synthesize a `ValidatedAdminToken` so handlers downstream that
     // expect `Extension<ValidatedAdminToken>` (set by the programmatic
     // `admin_auth_middleware`) work identically when the request comes

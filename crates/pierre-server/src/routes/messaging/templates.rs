@@ -1,4 +1,4 @@
-// ABOUTME: HTML template rendering for messaging channel link login, success, and error pages
+// ABOUTME: HTML template rendering for the messaging link's sign-in page, the page that opens the chat app after it, and the error page
 // ABOUTME: Uses compile-time embedded templates with HTML attribute escaping for XSS prevention
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -8,11 +8,13 @@ use axum::response::Html;
 
 use pierre_contremaitre::hosted_strings::{
     KEY_HOSTED_LEGAL_ACCEPT_LABEL, KEY_HOSTED_LEGAL_ACCEPT_PRIVACY, KEY_HOSTED_LEGAL_ACCEPT_TERMS,
+    KEY_HOSTED_LINK_CHAT_BODY, KEY_HOSTED_LINK_CHAT_OPEN, KEY_HOSTED_LINK_CHAT_SCAN,
+    KEY_HOSTED_LINK_CHAT_TITLE,
 };
 use pierre_contremaitre::messaging_strings::{format_template, MessagingStringsRegistry};
 use pierre_core::html::{escape_html_attribute, with_hosted_page_css};
 use pierre_core::models::messaging::channel_label;
-use pierre_core::models::{LegalRequirement, UserStatus};
+use pierre_core::models::LegalRequirement;
 
 /// The language the link page is written in.
 pub(super) const LINK_PAGE_LOCALE: &str = "en";
@@ -20,11 +22,8 @@ pub(super) const LINK_PAGE_LOCALE: &str = "en";
 /// Login page template embedded at compile-time
 const LINK_LOGIN_TEMPLATE: &str = include_str!("../../../templates/messaging_link_login.html");
 
-/// Confirmation page template embedded at compile-time
-const LINK_CONFIRM_TEMPLATE: &str = include_str!("../../../templates/messaging_link_confirm.html");
-
-/// Success page template embedded at compile-time
-const LINK_SUCCESS_TEMPLATE: &str = include_str!("../../../templates/messaging_link_success.html");
+/// Template of the page after the sign-in, embedded at compile-time
+const LINK_CHAT_TEMPLATE: &str = include_str!("../../../templates/messaging_link_chat.html");
 
 /// Error page template embedded at compile-time
 const LINK_ERROR_TEMPLATE: &str = include_str!("../../../templates/messaging_link_error.html");
@@ -92,56 +91,38 @@ pub(super) fn render_link_login_page(
     Html(html)
 }
 
-/// Render the page asking to link a chat account to the Dravr account that
-/// just signed in, before anything is linked (carnet#2197).
-///
-/// The chat account is named by its id on the channel as well as by the name
-/// it goes by there, which its holder chooses.
-pub(super) fn render_link_confirm_page(
+/// Render the page that sends an athlete who signed in as `email` on to their
+/// own `channel` app, through `link`, the link that starts the linking there
+/// (carnet#2197). `qr_svg` is that link for a phone's camera, on the channels
+/// that open a chat.
+pub(super) fn render_link_chat_page(
+    strings: &MessagingStringsRegistry,
     channel: &str,
-    sender_name: Option<&str>,
-    channel_user_id: &str,
     email: &str,
-    token: &str,
+    link: &str,
+    qr_svg: Option<&str>,
 ) -> Html<String> {
-    let chat_account = sender_name.map_or_else(
-        || channel_user_id.to_owned(),
-        |name| format!("{name} ({channel_user_id})"),
-    );
-    // The token goes in before the names, so a name that spells a placeholder
-    // is never expanded into it.
-    let html = with_hosted_page_css(LINK_CONFIRM_TEMPLATE)
-        .replace("{{TOKEN}}", &escape_html_attribute(token))
-        .replace(
-            "{{CHANNEL}}",
-            &escape_html_attribute(channel_label(channel)),
-        )
-        .replace("{{EMAIL}}", &escape_html_attribute(email))
-        .replace("{{CHAT_ACCOUNT}}", &escape_html_attribute(&chat_account));
-    Html(html)
-}
-
-/// Render the success page after a channel has been linked.
-///
-/// The link is made whatever the account's status, as the in-chat flow makes
-/// it; what the athlete can do next is not the same. An active account can
-/// talk to the agent now, a pending one waits for an administrator, and a
-/// suspended one is refused on every message until support restores it.
-pub(super) fn render_link_success_page(channel: &str, status: UserStatus) -> Html<String> {
-    let next_step = match status {
-        UserStatus::Active => {
-            "Go back to {{CHANNEL}} and send a message to get started."
-        }
-        UserStatus::Pending => {
-            "Your Dravr account is waiting for an administrator's approval. The agent answers on {{CHANNEL}} once it is approved."
-        }
-        UserStatus::Suspended => {
-            "Your Dravr account is suspended, so the agent does not answer on {{CHANNEL}}. Contact support to restore it."
-        }
+    let app = channel_label(channel);
+    let text = |key: &str, args: &[&str]| {
+        escape_html_attribute(&strings.render(key, LINK_PAGE_LOCALE, args))
     };
-    let html = with_hosted_page_css(LINK_SUCCESS_TEMPLATE)
-        .replace("{{NEXT_STEP}}", next_step)
-        .replace("{{CHANNEL}}", &escape_html_attribute(channel));
+    // The QR is this server's own markup, never the reader's.
+    let scan = qr_svg.map_or_else(String::new, |svg| {
+        format!(
+            r#"<p class="lead">{}</p><div>{svg}</div>"#,
+            text(KEY_HOSTED_LINK_CHAT_SCAN, &[app])
+        )
+    });
+    let html = with_hosted_page_css(LINK_CHAT_TEMPLATE)
+        .replace("{{LINK}}", &escape_html_attribute(link))
+        .replace("{{SCAN}}", &scan)
+        .replace("{{T_TITLE}}", &text(KEY_HOSTED_LINK_CHAT_TITLE, &[app]))
+        .replace("{{T_OPEN}}", &text(KEY_HOSTED_LINK_CHAT_OPEN, &[app]))
+        // Last: it holds what the reader typed.
+        .replace(
+            "{{T_BODY}}",
+            &text(KEY_HOSTED_LINK_CHAT_BODY, &[email, app]),
+        );
     Html(html)
 }
 

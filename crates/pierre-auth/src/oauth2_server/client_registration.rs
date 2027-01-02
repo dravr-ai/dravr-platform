@@ -8,6 +8,7 @@ use super::cimd::is_metadata_document_id;
 use super::models::{
     ClientRegistrationRequest, ClientRegistrationResponse, OAuth2Client, OAuth2Error,
 };
+use crate::client_address::metering_key;
 use crate::config::oauth::ClientRetentionConfig;
 use argon2::{
     password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
@@ -16,7 +17,9 @@ use argon2::{
 use base64::{engine::general_purpose, Engine as _};
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
-use pierre_core::models::OAuth2ClientSweep;
+use pierre_core::models::{
+    OAuth2ClientSweep, PendingClientLimits, PendingClientStore, RegistrationOrigin,
+};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::redaction::redact_url;
 use pierre_database::backends::OAuth2ServerRepository;
@@ -24,6 +27,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use secrecy::SecretString;
 use std::env;
 use std::fmt;
+use std::net::IpAddr;
 use std::sync::Arc;
 use tracing::{error, info, warn};
 use url::Url;
@@ -43,6 +47,23 @@ pub(super) const INACTIVITY_EXPIRY_DAYS: i64 = 90;
 /// The `token_endpoint_auth_method` a registration that names none gets
 /// (RFC 7591 §2).
 const DEFAULT_AUTH_METHOD: &str = "client_secret_basic";
+
+/// What a registration refused at the pending ceiling reads.
+const CEILING_REFUSAL: &str = "Too many registered clients are awaiting authorization; retry later";
+
+/// Seconds a registration refused at the ceiling is told to wait: pending ones
+/// become old enough to make room minute by minute.
+const CEILING_RETRY_AFTER_SECS: u32 = 60;
+
+/// What a registration past its address's daily allowance reads.
+const DAILY_LIMIT_REFUSAL: &str =
+    "Too many clients registered from this address today were never used; retry tomorrow";
+
+/// Seconds from `now` to the next UTC midnight, when a day's count ends.
+fn seconds_left_in_day(now: Timestamp) -> u32 {
+    const DAY: i64 = 24 * 60 * 60;
+    u32::try_from(DAY - now.epoch_seconds().rem_euclid(DAY)).unwrap_or(1)
+}
 
 /// Whether `client` is a public client: it holds no secret, authenticates with
 /// nothing, and is held to PKCE instead.
@@ -121,6 +142,8 @@ fn is_loopback_host(url: &Url) -> bool {
 /// OAuth 2.0 Client Registration Manager
 pub struct ClientRegistrationManager {
     oauth2: Arc<dyn OAuth2ServerRepository>,
+    /// The anonymous caller registrations are counted for
+    origin: Option<RegistrationOrigin>,
 }
 
 impl fmt::Debug for ClientRegistrationManager {
@@ -134,18 +157,35 @@ impl ClientRegistrationManager {
     /// Creates a new client registration manager
     #[must_use]
     pub fn new(oauth2: Arc<dyn OAuth2ServerRepository>) -> Self {
-        Self { oauth2 }
+        Self {
+            oauth2,
+            origin: None,
+        }
+    }
+
+    /// Count the registrations made here for the caller at `client`, who may
+    /// make `daily_limit` a UTC day that no user authorizes. IPv6 callers in
+    /// one /64 share a count.
+    #[must_use]
+    pub fn registering_from(mut self, client: IpAddr, daily_limit: u64) -> Self {
+        self.origin = Some(RegistrationOrigin {
+            address: metering_key(client),
+            daily_limit,
+        });
+        self
     }
 
     /// Register a new OAuth 2.0 client (RFC 7591)
     ///
     /// `max_pending_registrations` caps the registrations no user has
-    /// authorized yet; at the cap this one is refused with `too_many_requests`
-    /// (see [`OAuth2Error::http_status`]) and nothing is stored.
+    /// authorized yet; at the cap this one takes the place of an older one, and
+    /// is refused with `too_many_requests` (see [`OAuth2Error::http_status`])
+    /// when none is old enough, as it is past the daily allowance
+    /// [`Self::registering_from`] sets. Nothing is stored for a refusal.
     ///
     /// # Errors
-    /// Returns an error if client registration validation fails, the pending
-    /// ceiling is reached, or database storage fails
+    /// Returns an error if client registration validation fails, a limit is
+    /// reached, or database storage fails
     pub async fn register_client(
         &self,
         request: ClientRegistrationRequest,
@@ -242,24 +282,8 @@ impl ClientRegistrationManager {
             expires_at,
         };
 
-        // Store in database, unless the pending ceiling is already reached
-        let stored = self
-            .oauth2
-            .store_client_within_ceiling(&client, max_pending_registrations)
-            .await
-            .map_err(|e| {
-                error!(error = %e, client_id = %client_id, "Failed to store OAuth2 client registration in database");
-                OAuth2Error::server_error("Failed to store client registration")
-            })?;
-        if !stored {
-            warn!(
-                ceiling = max_pending_registrations,
-                "OAuth2 client registration refused: the pending-registration ceiling is reached"
-            );
-            return Err(OAuth2Error::too_many_requests(
-                "Too many registered clients are awaiting authorization; retry later",
-            ));
-        }
+        self.store_within_limits(&client, max_pending_registrations)
+            .await?;
 
         // Return registration response
         // Build default client_uri from actual server configuration (if initialized)
@@ -287,6 +311,53 @@ impl ClientRegistrationManager {
             // requests no scope gets the server's default, every delegable
             // scope; the athlete still consents to each grant it is issued.
             scope: Some(scope),
+        })
+    }
+
+    /// Store `client` within the pending ceiling and its caller's daily
+    /// allowance, or refuse it with the wait each asks for.
+    async fn store_within_limits(
+        &self,
+        client: &OAuth2Client,
+        ceiling: u64,
+    ) -> Result<(), OAuth2Error> {
+        let limits = PendingClientLimits {
+            ceiling,
+            origin: self.origin.clone(), // Safe: the limits own the address they count for
+        };
+        let outcome = self
+            .oauth2
+            .store_pending_client(client, &limits)
+            .await
+            .map_err(|e| {
+                error!(error = %e, client_id = %client.client_id, "Failed to store OAuth2 client registration in database");
+                OAuth2Error::server_error("Failed to store client registration")
+            })?;
+        let (description, retry_after) = match outcome {
+            PendingClientStore::Stored { evicted: 0 } => return Ok(()),
+            PendingClientStore::Stored { evicted } => {
+                warn!(
+                    evicted,
+                    ceiling,
+                    "OAuth2 client registration made room at the pending-registration ceiling"
+                );
+                return Ok(());
+            }
+            PendingClientStore::DailyLimitReached => {
+                warn!("OAuth2 client registration refused: its address made its day's unused registrations");
+                (DAILY_LIMIT_REFUSAL, seconds_left_in_day(Timestamp::now()))
+            }
+            PendingClientStore::CeilingReached => {
+                warn!(
+                    ceiling,
+                    "OAuth2 client registration refused: the pending-registration ceiling is reached"
+                );
+                (CEILING_REFUSAL, CEILING_RETRY_AFTER_SECS)
+            }
+        };
+        Err(OAuth2Error {
+            retry_after: Some(retry_after),
+            ..OAuth2Error::too_many_requests(description)
         })
     }
 

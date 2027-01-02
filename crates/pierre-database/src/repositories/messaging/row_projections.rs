@@ -23,6 +23,9 @@ macro_rules! row_projections {
             let is_active: bool = row
                 .try_get("is_active")
                 .map_err(|e| messaging_column_error("is_active", &e))?;
+            let platform_scope: bool = row
+                .try_get("platform_scope")
+                .map_err(|e| messaging_column_error("platform_scope", &e))?;
             let tenant_id = text_column(row, "tenant_id")?;
             let channel_type = text_column(row, "channel_type")?;
             let secret = |kind: StoredSecretKind| {
@@ -46,6 +49,7 @@ macro_rules! row_projections {
                 "tenant_id": tenant_id,
                 "channel_type": channel_type,
                 "is_active": is_active,
+                "platform_scope": platform_scope,
                 "created_at": stamp_column(row, "created_at")?,
                 "updated_at": stamp_column(row, "updated_at")?,
             }))

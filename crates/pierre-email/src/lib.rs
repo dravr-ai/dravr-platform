@@ -29,6 +29,8 @@ use tracing::{debug, info, warn};
 pub const SUBJECT_PASSWORD_RESET: &str = "Your password reset code";
 /// Subject line of the "registration received, pending approval" email.
 pub const SUBJECT_REGISTRATION_PENDING: &str = "Welcome to Dravr — account pending review";
+/// Subject line of the email to the owner of an address typed in the sign-up form again.
+pub const SUBJECT_ACCOUNT_EXISTS: &str = "You already have a Dravr account";
 /// Subject line of the account-approved email.
 pub const SUBJECT_REGISTRATION_APPROVED: &str = "Your Dravr account is approved";
 /// Subject line of the channel-linking verification code email.
@@ -201,6 +203,24 @@ impl ResendEmailService {
         let html = templates::registration_pending_html(display_name);
         self.send_email(to, SUBJECT_REGISTRATION_PENDING, &html)
             .await
+    }
+
+    /// Send a "you already have an account" email
+    ///
+    /// Delivered to the owner of an address the sign-up form was given while
+    /// an account already holds it, since the form itself does not say so.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if email delivery fails.
+    pub async fn send_account_exists(
+        &self,
+        to: &str,
+        display_name: Option<&str>,
+        sign_in_url: Option<&str>,
+    ) -> AppResult<()> {
+        let html = templates::account_exists_html(display_name, sign_in_url);
+        self.send_email(to, SUBJECT_ACCOUNT_EXISTS, &html).await
     }
 
     /// Send a "your account has been approved" email

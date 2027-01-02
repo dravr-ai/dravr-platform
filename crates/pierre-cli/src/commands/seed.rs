@@ -42,6 +42,7 @@ use pierre_services::live_activities::LiveActivityStore;
 use tracing::info;
 
 use crate::commands::key::keep_keyring_current;
+use crate::commands::seed_target::refuse_dev_accounts_off_local;
 use crate::helpers::jwks::initialize_jwks_manager;
 
 #[non_exhaustive]
@@ -53,7 +54,7 @@ pub(crate) enum SeedCommand {
     /// Load agent definitions from markdown files, sync them to the database, and delete catalogue agents whose file is gone
     Agents(AgentsArgs),
 
-    /// Populate database with realistic demo data for dashboard testing
+    /// Populate a local database with realistic demo data for dashboard testing
     DemoData(DemoDataArgs),
 
     /// Populate the `llm_usage` table with realistic call data for analytics dashboards
@@ -74,7 +75,7 @@ pub(crate) enum SeedCommand {
     /// Seed a coach's thread about one athlete whose plan card shows the coach's open draft, for the plan-thread flows
     CoachPlanThread(CoachPlanThreadArgs),
 
-    /// Seed a coach holding 45 athletes in three groups, every Coach Home attention reason and season state among them
+    /// Seed a coach holding 45 athletes in three groups, every Coach Home attention reason and season state among them (local database only)
     CoachHome(CoachHomeArgs),
 
     /// Seed the coach the connector-directory reviewers sign in with: one group, three members (password from `DIRECTORY_REVIEWER_PASSWORD`)
@@ -88,7 +89,12 @@ pub(crate) enum SeedCommand {
 /// lightweight `Database::init_for_seeding` connection (zero encryption key —
 /// those seeders only touch reference data), avoiding the full `KeyManager`
 /// bootstrap that user/token commands require.
+///
+/// A seeder whose accounts sign in with passwords of this public repository
+/// is refused before any database is opened, unless the database is a local
+/// one ([`refuse_dev_accounts_off_local`]).
 pub(crate) async fn dispatch(action: SeedCommand, database_url: &str) -> AppResult<()> {
+    refuse_dev_accounts_off_local(&action, database_url)?;
     match action {
         // synthetic-activities seeds an encrypted dev-fixture oauth_token, so it
         // needs the real DEK from KeyManager — the zero seeding key would write

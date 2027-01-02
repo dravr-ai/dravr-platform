@@ -169,6 +169,17 @@ pub fn auth_cookie_name_on(origin_secure: bool) -> String {
     host_cookie_name(AUTH_COOKIE, origin_secure || infer_secure_flag())
 }
 
+/// Base name of the cookie that recognizes the browser an account was
+/// registered in, before the host prefix.
+const REGISTERING_BROWSER_COOKIE: &str = "registering_browser";
+
+/// The name the register form's browser cookie is set and read under, by the
+/// rule [`auth_cookie_name`] follows: a sibling host cannot plant one.
+#[must_use]
+pub fn registering_browser_cookie_name() -> String {
+    host_cookie_name(REGISTERING_BROWSER_COOKIE, infer_secure_flag())
+}
+
 /// Set a secure authentication cookie
 ///
 /// # Arguments

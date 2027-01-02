@@ -347,9 +347,9 @@ async fn save_llm_credentials<C: MiddlewareCtx>(
     Json(request): Json<SaveLlmCredentialsRequest>,
 ) -> Result<Json<SaveCredentialsResponse>, AppError> {
     let auth = auth.into_inner();
-    // A stored key steers where the account's chats go after an admin's
-    // support session ends, for the user or the whole tenant (carnet#1634).
-    auth.refuse_impersonation(
+    // A stored key steers where the account's chats go after the credential
+    // that stored it ends, for the user or the whole tenant (carnet#1634).
+    auth.require_own_session_for(
         resources.repos().admin_audit.as_ref(),
         "store an LLM provider key",
     )

@@ -62,6 +62,8 @@ runs:
             - 'commands/**'                               # the command catalogue the server loads
             - 'docker/images/frontend/nginx.conf'         # security_headers_edge_test
             - 'docker/images/frontend/security-headers.conf'
+            - '.envrc.example'                            # published_passwords.rs, with the setup script
+            - 'bin/setup-db-with-seeds-and-oauth-and-start-servers.sh'
             - 'scripts/ci/**'                             # what these jobs run, and use_case_catalogue.rs
             # The jobs' own definitions:
             - '.github/workflows/ci-backend.yml'

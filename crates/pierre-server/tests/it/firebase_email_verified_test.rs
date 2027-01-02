@@ -31,18 +31,27 @@
 use crate::common;
 use crate::helpers;
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
+use axum::extract::connect_info::MockConnectInfo;
 use axum::http::StatusCode;
 use axum::Router;
-use common::{create_test_server_resources, create_test_user_with_plan};
+use common::{
+    create_test_server_resources, create_test_server_resources_with_config,
+    create_test_user_with_plan, test_server_config,
+};
 use dravr_tronc::iam::GoogleKeySet;
 use helpers::axum_test::AxumTestRequest;
 use helpers::google_token::{FirebaseTokenClaims, TestSigner};
+use helpers::sign_up::with_bot_check;
 use pierre_auth::firebase::FirebaseAuth;
+use pierre_auth::human_check::HumanCheckVerdict;
+use pierre_config::constants::oauth_rate_limiting::SIGN_UP_RPM;
 use pierre_config::environment::FirebaseConfig;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_auth::AuthRoutes;
+use pierre_services::signup_policy::{set_signup_policy, SignupPolicyUpdate, SIGNUP_PAUSED};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -66,7 +75,11 @@ struct World {
 
 impl World {
     async fn new() -> Self {
-        let res = create_test_server_resources().await.unwrap();
+        Self::over(create_test_server_resources().await.unwrap()).await
+    }
+
+    /// The sign-in route of `res`, with Firebase configured.
+    async fn over(res: Arc<ServerContext>) -> Self {
         let signer = TestSigner::generate();
         let jwks = signer.serve_jwks().await;
         let mut ctx = res.auth_routes_context();
@@ -81,15 +94,31 @@ impl World {
         )));
         Self {
             res,
-            router: AuthRoutes::routes(ctx),
+            // A peer address, so the sign-up window has something to count.
+            router: AuthRoutes::routes(ctx).layer(MockConnectInfo(SocketAddr::from((
+                [203, 0, 113, 7],
+                40_000,
+            )))),
             signer,
         }
     }
 
     /// Sign in through Firebase with `claims`: the status and the body.
     async fn attempt(&self, claims: &FirebaseTokenClaims) -> (StatusCode, Value) {
+        self.attempt_with(claims, None).await
+    }
+
+    /// [`Self::attempt`], carrying the sign-up form's bot-check token.
+    async fn attempt_with(
+        &self,
+        claims: &FirebaseTokenClaims,
+        turnstile_token: Option<&str>,
+    ) -> (StatusCode, Value) {
         let resp = AxumTestRequest::post("/api/auth/firebase")
-            .json(&json!({ "id_token": self.signer.mint(claims) }))
+            .json(&json!({
+                "id_token": self.signer.mint(claims),
+                "turnstile_token": turnstile_token,
+            }))
             .send(self.router.clone())
             .await;
         let status = resp.status_code();
@@ -319,4 +348,87 @@ async fn a_firebase_sign_in_trusts_its_email_only_when_the_token_proves_it() {
     a_verified_email_attaches_to_the_existing_account(&w).await;
     a_verified_email_in_another_casing_reaches_the_existing_account(&w).await;
     a_held_account_is_marked_only_by_its_own_verified_email(&w).await;
+}
+
+/// A Google sign-in that opens an account passes the bot check the register
+/// form passes; one that reaches an existing account never needs it, nor
+/// counts in the sign-up window.
+#[tokio::test]
+async fn only_a_sign_in_that_opens_an_account_passes_the_sign_up_guards() {
+    let w = World::over(with_bot_check(
+        &create_test_server_resources().await.unwrap(),
+        HumanCheckVerdict::Passed,
+    ))
+    .await;
+    let newcomer = google_sign_in("uid-new", "newcomer@firebase.test", Some(true));
+
+    let (status, body) = w.attempt(&newcomer).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "no token: {body}");
+    assert_eq!(w.holder_of("uid-new").await, None, "no account was opened");
+
+    let (status, body) = w.attempt_with(&newcomer, Some("vouched")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for n in 0..=SIGN_UP_RPM {
+        let (status, body) = w.attempt(&newcomer).await;
+        assert_eq!(status, StatusCode::OK, "sign-in {n}: {body}");
+    }
+}
+
+/// A closed switch is said before the bot check is asked for, and closes only
+/// the door that opens an account.
+#[tokio::test]
+async fn a_closed_switch_refuses_a_first_sign_in_and_no_later_one() {
+    let w = World::over(with_bot_check(
+        &create_test_server_resources().await.unwrap(),
+        HumanCheckVerdict::Passed,
+    ))
+    .await;
+    w.password_account("member@firebase.test").await;
+    set_signup_policy(
+        &w.res.agent.database,
+        SignupPolicyUpdate {
+            open: Some(false),
+            ..SignupPolicyUpdate::default()
+        },
+        true,
+    )
+    .await
+    .unwrap();
+
+    let (status, body) = w
+        .attempt(&google_sign_in(
+            "uid-late",
+            "late@firebase.test",
+            Some(true),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    assert!(body.to_string().contains(SIGNUP_PAUSED), "{body}");
+
+    let member = google_sign_in("uid-member", "member@firebase.test", Some(true));
+    assert_eq!(w.attempt(&member).await.0, StatusCode::OK, "a sign-in");
+}
+
+/// A domain on the allow-list admits the address a Google sign-in verified,
+/// and leaves one Google did not verify waiting.
+#[tokio::test]
+async fn an_allowed_domain_admits_only_a_verified_google_address() {
+    let mut config = test_server_config();
+    config.app_behavior.auto_approve_users = false;
+    config.app_behavior.auto_approve_domains = vec!["firebase.test".to_owned()];
+    let w = World::over(
+        create_test_server_resources_with_config(config)
+            .await
+            .unwrap(),
+    )
+    .await;
+
+    let verified = w
+        .sign_in(&google_sign_in("uid-in", "in@firebase.test", Some(true)))
+        .await;
+    assert_eq!(verified["user_status"], "active", "{verified}");
+    let unverified = w
+        .sign_in(&google_sign_in("uid-out", "out@firebase.test", Some(false)))
+        .await;
+    assert_eq!(unverified["user_status"], "pending", "{unverified}");
 }

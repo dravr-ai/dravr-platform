@@ -580,7 +580,13 @@ macro_rules! impl_a2a_repository {
                     })
             }
 
-            async fn create_push_config(&self, config: &A2APushNotificationConfig) -> AppResult<()> {
+            async fn create_push_config(
+                &self,
+                config: &A2APushNotificationConfig,
+            ) -> AppResult<bool> {
+                let failed = |e: sqlx::Error| {
+                    AppError::database(format!("Failed to create A2A push config: {e}"))
+                };
                 let seal = |kind: StoredSecretKind, value: Option<&str>| {
                     seal_push_secret(self, kind, &config.task_id, &config.config_id, value)
                 };
@@ -592,7 +598,13 @@ macro_rules! impl_a2a_repository {
                     StoredSecretKind::A2aPushAuthCredentials,
                     config.auth_credentials.as_deref(),
                 )?;
-                sqlx::query(UPSERT_PUSH_CONFIG_SQL)
+                let mut tx = self.pool().begin().await.map_err(failed)?;
+                sqlx::query(LOCK_TASK_SQL)
+                    .bind(&config.task_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                let written = sqlx::query(UPSERT_PUSH_CONFIG_SQL)
                     .bind(&config.config_id)
                     .bind(&config.task_id)
                     .bind(&config.url)
@@ -601,12 +613,13 @@ macro_rules! impl_a2a_repository {
                     .bind(auth_credentials)
                     .bind(config.created_at)
                     .bind(config.updated_at)
-                    .execute(self.pool())
+                    .bind(i64::from(MAX_PUSH_CONFIGS_PER_TASK))
+                    .execute(&mut *tx)
                     .await
-                    .map_err(|e| {
-                        AppError::database(format!("Failed to create A2A push config: {e}"))
-                    })?;
-                Ok(())
+                    .map_err(failed)?
+                    .rows_affected();
+                tx.commit().await.map_err(failed)?;
+                Ok(written > 0)
             }
 
             async fn get_push_config(
@@ -631,6 +644,7 @@ macro_rules! impl_a2a_repository {
             ) -> AppResult<Vec<A2APushNotificationConfig>> {
                 let rows = sqlx::query(LIST_PUSH_CONFIGS_SQL)
                     .bind(task_id)
+                    .bind(i64::from(MAX_PUSH_CONFIGS_PER_TASK))
                     .fetch_all(self.pool())
                     .await
                     .map_err(|e| {

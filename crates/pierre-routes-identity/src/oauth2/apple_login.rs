@@ -34,7 +34,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use axum::{
@@ -117,7 +117,8 @@ impl OAuth2Routes {
         };
         // Any request signs in the same way, a step-up's too: its approval
         // is confirmed with a passkey on the consent screen (carnet#1849).
-        let request = match Self::checked_sign_in_request(&context, params, &text).await {
+        let client = context.rate_limiter.client_address(addr.ip(), &headers);
+        let request = match Self::checked_sign_in_request(&context, client, params, &text).await {
             Ok(request) => request,
             Err(refusal) => return *refusal,
         };
@@ -174,8 +175,17 @@ impl OAuth2Routes {
         };
 
         // The transaction is spent from here on, whatever the outcome.
-        let mut response =
-            Self::finish_apple_sign_in(&context, apple, &form, &transaction, &text, &headers).await;
+        let client = context.rate_limiter.client_address(addr.ip(), &headers);
+        let mut response = Self::finish_apple_sign_in(
+            &context,
+            apple,
+            client,
+            &form,
+            &transaction,
+            &text,
+            &headers,
+        )
+        .await;
         append_cookie(&mut response, &APPLE_TRANSACTION.clear(&context));
         no_store(response)
     }
@@ -186,6 +196,7 @@ impl OAuth2Routes {
     async fn finish_apple_sign_in(
         context: &OAuth2Context,
         apple: &AppleSignIn,
+        client: IpAddr,
         form: &HashMap<String, String>,
         transaction: &SignInTransaction,
         text: &ConsentText<'_>,
@@ -210,6 +221,7 @@ impl OAuth2Routes {
 
         // The client may have been deleted while the athlete was at Apple.
         if let Err(rejection) = Self::authorization_server(context)
+            .for_client(Some(client))
             .check_authorize_request(request)
             .await
         {
@@ -244,7 +256,16 @@ impl OAuth2Routes {
             signup_source: SignupSource::Apple,
             locale: None,
         };
-        Self::complete_sign_in(context, Provider::Apple, request, federated, headers, text).await
+        Self::complete_sign_in(
+            context,
+            Provider::Apple,
+            client,
+            request,
+            federated,
+            headers,
+            text,
+        )
+        .await
     }
 
     /// Exchange the code over the back channel and verify the ID token it

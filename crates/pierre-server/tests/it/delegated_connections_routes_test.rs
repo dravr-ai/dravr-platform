@@ -40,6 +40,7 @@ use dravr_barrage::{LiveSource, Scope, SourceKey};
 use dravr_tronc::dates::Timestamp;
 use helpers::axum_test::AxumTestRequest;
 use pierre_auth::api_keys::{ApiKey, ApiKeyManager, ApiKeyTier};
+use pierre_auth::auth::OWN_SESSION_REQUIRED;
 use pierre_contremaitre::messaging_strings::{
     KEY_NOTIFICATION_DELEGATION_OFF_COACH_ROSTER_APP_ACCESS_BODY,
     KEY_NOTIFICATION_DELEGATION_OFF_ROSTER_APP_ACCESS_BODY,
@@ -1202,28 +1203,29 @@ async fn unoffered_grants_are_ignored_and_only_the_member_changes_them(w: &World
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
-/// A grant is refused over an API key before anything is written, at
-/// confirm and on the member's relationship; a revoke is not.
+/// Over an API key a confirm is refused before anything is written, whether
+/// or not it grants a consent with it, and so is a grant on the member's
+/// relationship; a revoke is not.
 async fn an_api_key_never_grants(w: &World) {
     let revoke = json!({ "calendar_write": false });
     let link = proposed_to_m2(w).await;
     let key = api_key(&w.res, w.m2.id).await;
-    let grant = json!({ "wellness_read": true });
-    assert_refused(
-        w.send(
-            AxumTestRequest::post(&format!("{}/{link}/confirm", w.links_path())),
-            &key,
-            Some(&grant),
-        )
-        .await,
-        StatusCode::FORBIDDEN,
-        "consent_grant_needs_app",
-    );
-    assert_eq!(
-        w.stored(&link).await.status,
-        DelegationStatus::Proposed,
-        "the refused grant confirmed nothing"
-    );
+    for confirm in [json!({}), json!({ "wellness_read": true })] {
+        assert_denied(
+            w.send(
+                AxumTestRequest::post(&format!("{}/{link}/confirm", w.links_path())),
+                &key,
+                Some(&confirm),
+            )
+            .await,
+            OWN_SESSION_REQUIRED,
+        );
+        assert_eq!(
+            w.stored(&link).await.status,
+            DelegationStatus::Proposed,
+            "bug: a refused confirm of {confirm} confirmed the link"
+        );
+    }
     let (status, body) = w
         .post(
             &format!("{}/{link}/confirm", w.links_path()),

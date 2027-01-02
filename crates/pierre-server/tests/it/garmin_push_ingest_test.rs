@@ -1594,6 +1594,75 @@ async fn a_deregistration_tells_a_grant_only_athlete_once_and_spares_a_session()
     );
 }
 
+/// A stored deregistration that only runs once the athlete has connected
+/// again is about the connection before: the new one stays with its data and
+/// they are told nothing. One received after they connected withdraws it.
+#[tokio::test]
+async fn a_deregistration_run_late_leaves_a_connection_made_since() {
+    let (resources, service) = context_with_notices(None).await;
+    let (user_id, tenant_id) = seed_athlete(&resources).await;
+    push(
+        &resources,
+        "activities",
+        json!([activity("960002", "Back again", recent_start(), 3_600)]),
+    )
+    .await;
+    let repos = &resources.common.repos;
+    let held = || async {
+        let token = repos
+            .oauth_tokens
+            .get_token(user_id, tenant_id, "garmin")
+            .await
+            .unwrap()
+            .is_some();
+        let connections = repos
+            .provider_connections
+            .get_for_user(user_id, Some(tenant_id))
+            .await
+            .unwrap()
+            .len();
+        let rows = cached_garmin(&resources, user_id, &tenant_id).await.len();
+        (token, connections, rows)
+    };
+    assert_eq!(
+        held().await,
+        (true, 1, 1),
+        "test setup: the athlete is connected and one activity landed"
+    );
+    let named = json!([{ "userId": GARMIN_USER }]);
+
+    let before_connecting = (Timestamp::now() - Elapsed::hours(1)).epoch_millis();
+    store_lapsed_push(
+        &resources,
+        "deregistrations",
+        named.clone(),
+        before_connecting,
+    )
+    .await;
+    assert_eq!(
+        process_garmin_inbox(&resources).await.unwrap(),
+        1,
+        "test setup: the stored deregistration runs"
+    );
+    assert_eq!(
+        held().await,
+        (true, 1, 1),
+        "bug: a deregistration from before the athlete connected again ended the new connection"
+    );
+    assert_eq!(
+        reconnect_notices(&service, user_id, tenant_id).await,
+        0,
+        "bug: an athlete who is still connected was told to sign in again"
+    );
+
+    push(&resources, "deregistrations", named).await;
+    assert_eq!(
+        held().await,
+        (false, 0, 0),
+        "bug: a deregistration of the connection held left it standing"
+    );
+}
+
 /// A deregistration counts one `provider.disconnected`, the chokepoint's,
 /// however often Garmin redelivers it (carnet#1838): the worker emits none of
 /// its own, and a redelivery finds nothing held, so it counts none. An athlete holding only the usr/pwd connection is not the

@@ -104,6 +104,7 @@
     "passwordRequired": "Enter your password.",
     "passwordIncorrect": "That password is incorrect.",
     "tooManyAttempts": "Too many password attempts. Wait a minute, then try again.",
+    "tooManyAttemptsToday": "Too many password attempts today. Try again later, or reset your password to sign in now.",
     "failed": "Your account could not be deleted. Try again in a moment.",
     "blocker": {
       "owns_coaching_group": "You own the group “{{detail}}”",
@@ -802,10 +803,7 @@
     "signInExtensionStepBody": "That didn't work. The Dravr extension signs you in on {{provider}}'s own page, in this browser, and hands the session to Dravr.",
     "installSigninExtensionFor": "Install the Dravr extension for {{browser}}",
     "signInOnComputerBody": "This browser can't run the Dravr extension. On a computer, open app.dravr.ai in Chrome, Edge or Firefox, sign in to {{provider}} there, and install the Dravr extension when Dravr offers it.",
-    "signInAppStepBody": "If the Dravr app is on this iPhone or iPad, it signs you in on {{provider}}'s own page and hands the session to Dravr.",
-    "openInDravrApp": "Open in the Dravr app",
-    "signinExtensionInstalled": "I've added it",
-    "signInProviderPageStepBody": "That didn't work. Sign in on {{provider}}'s own page instead, right here in the app."
+    "signinExtensionInstalled": "I've added it"
   },
   "auth": {
     "activatesOnConfirm": "Your account activates as soon as the address is confirmed",
@@ -857,6 +855,7 @@
     "confirmEmailButton": "Confirm my address",
     "confirmingEmail": "Confirming…",
     "emailConfirmedPendingBody": "Thanks — that's your part done. An administrator still needs to approve the account, and you'll get an email the moment they do.",
+    "emailConfirmedNewPasswordBody": "This address was confirmed in a different browser from the one that signed up, so the first password no longer works. Choose a new one to sign in.",
     "loginFailed": "Sign-in failed",
     "logoutSuccess": "You are signed out of Dravr.",
     "nameFieldLabel": "Name",
@@ -3036,7 +3035,7 @@
       "loginFailed": "Login failed",
       "signInRejected": "{0} didn't accept that sign-in. Check your details and try again.",
       "signInUnavailable": "We couldn't sign you in to {0} right now. This is usually temporary — please try again in a few minutes.",
-      "signInChallenged": "{0} asked for an extra security check our servers can't pass right now. To connect now, sign in from your own device with one of the other options. Otherwise, try again in a little while.",
+      "signInChallenged": "{0} asked for an extra security check our servers can't pass right now. To connect now, use another way to sign in if one is shown here. Otherwise, try again in a little while.",
       "signInPaused": "{0} sign-in is paused while we move to {0}'s official connection.",
       "signInExpired": "This sign-in is no longer active. Please start the sign-in again.",
       "signInNotRemembered": "This {0} sign-in would have stopped working within hours, so Dravr didn't keep it. Sign out of {0} in this browser, then sign in again with \"Remember Me\" ticked. If {0} asks for a security code, tick \"Remember this browser\" too.",
@@ -3044,8 +3043,6 @@
       "extensionStepBody": "That didn't work. The Dravr extension signs you in on {0}'s own page, in this browser, and hands the session to Dravr.",
       "rememberSignInHint": "On {0}'s page, tick \"Remember Me\". If {0} asks for a security code, tick \"Remember this browser\" too. Already signed in to {0} in this browser? Sign out of it first.",
       "computerStepBody": "This browser can't run the Dravr extension. On a computer, open app.dravr.ai in Chrome, Edge or Firefox, sign in to {0} there, and install the Dravr extension when Dravr offers it.",
-      "appStepBody": "If the Dravr app is on this iPhone or iPad, it signs you in on {0}'s own page and hands the session to Dravr.",
-      "openInApp": "Open in the Dravr app",
       "signInOnProviderPage": "Sign in on {0}'s page",
       "installExtensionFor": "Install the Dravr extension for {0}",
       "extensionInstalled": "I've added it",
@@ -3113,13 +3110,6 @@
       "generic": "Something went wrong connecting your account. Please request a fresh link from your chat.",
       "importTombstoned": "This account belonged to a Dravr account that was deleted. Start fresh with it from the Dravr app before connecting it here.",
       "legalRequired": "Before you continue, read Dravr's Terms and Privacy Policy and agree to them. Send Dravr a direct message and it will reply with the link."
-    },
-    "connectConfirm": {
-      "title": "Connect this {0} account?",
-      "body": "The {0} account you just signed in to will be connected to the Dravr account {1}, and whoever uses that Dravr account will see your {0} data. Continue only if that Dravr account is yours.",
-      "connect": "Yes, connect it",
-      "cancel": "Cancel",
-      "otherAccount": "This browser is signed in to Dravr as {0}, but the connection was started from another Dravr account, {1}. Nothing was connected. If both accounts are yours, sign out of Dravr in this browser, then reload this page."
     },
     "import": {
       "detailsInApp": "Open Dravr to see which activities were not imported, and why.",
@@ -3920,6 +3910,7 @@
       "signup_failed": "I couldn't create the account. Try again in a moment, or type \"cancel\" to stop.",
       "signup_offer": "No Dravr account for {0}. I can create one right now - reply \"yes\" to continue, or \"cancel\" to stop.",
       "success": "Your account has been linked successfully! You can now chat with Dravr through this channel.\n\nType \"logout\" anytime to disconnect.",
+      "success_new_password": "This channel is now linked to your account. Your address had not been confirmed yet, so the password chosen at sign-up no longer works: use \"Forgot password?\" on the sign-in page to set a new one.\n\nType \"logout\" anytime to disconnect.",
       "too_many_attempts": "Too many incorrect attempts. The linking session has been cancelled. Send a message to start again.",
       "verification_error": "Something went wrong verifying your account. Please try again."
     },

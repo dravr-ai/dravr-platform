@@ -16,7 +16,7 @@
 //! resolve it again. Minting a code spends it, so it yields one code.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use axum::{
     extract::{ConnectInfo, Form, State},
@@ -90,7 +90,8 @@ impl OAuth2Routes {
             return refused;
         }
         let basic = is_basic_authorization(authorization_header(&headers));
-        match Self::push_request(&context, &headers, &form).await {
+        let client = Some(context.rate_limiter.client_address(addr.ip(), &headers));
+        match Self::push_request(&context, client, &headers, &form).await {
             Ok(pushed) => {
                 let mut response = (StatusCode::CREATED, Json(pushed)).into_response();
                 response
@@ -105,6 +106,7 @@ impl OAuth2Routes {
     /// Authenticate the pushing client, check its request, and store it.
     async fn push_request(
         context: &OAuth2Context,
+        client: Option<IpAddr>,
         headers: &HeaderMap,
         form: &HashMap<String, String>,
     ) -> Result<PushedRequestResponse, OAuth2Error> {
@@ -129,6 +131,7 @@ impl OAuth2Routes {
         }
         let request = Self::parse_authorize_request(&params)?;
         Self::authorization_server(context)
+            .for_client(client)
             .check_authorize_request(&request)
             .await
             .map_err(AuthorizeRejection::into_error)?;

@@ -169,8 +169,11 @@ async fn test_register_success() {
     assert_eq!(response.status(), 201);
 
     let body: serde_json::Value = response.json();
-    assert!(body["user_id"].is_string());
-    assert!(body["message"].is_string());
+    assert!(
+        body.get("user_id").is_none(),
+        "an account that waits is not named: {body}"
+    );
+    assert!(body["message"].is_string(), "{body}");
 }
 
 #[tokio::test]
@@ -199,8 +202,8 @@ async fn test_public_register_creates_pending_user() {
 
     let body: serde_json::Value = response.json();
     assert!(
-        body["user_id"].is_string(),
-        "Response should contain user_id"
+        body.get("user_id").is_none(),
+        "an account that waits is not named: {body}"
     );
     let message = body["message"].as_str().unwrap_or("");
     assert!(
@@ -273,22 +276,33 @@ async fn test_register_duplicate_email() {
         "display_name": "Duplicate User"
     });
 
+    let accounts = setup.resources.common.repos.users.count().await.unwrap();
+
     // First registration should succeed
-    let _response1 = AxumTestRequest::post("/api/auth/register")
+    let first = AxumTestRequest::post("/api/auth/register")
         .header("Authorization", &format!("Bearer {}", admin_token))
         .json(&register_request)
         .send(routes.clone())
         .await;
 
-    // Second registration with same email should fail
-    let response2 = AxumTestRequest::post("/api/auth/register")
+    // A second one opens no account, and its answer does not say so
+    let second = AxumTestRequest::post("/api/auth/register")
         .header("Authorization", &format!("Bearer {}", admin_token))
         .json(&register_request)
         .send(routes)
         .await;
 
-    // First should succeed or have valid error, second should fail
-    assert_ne!(response2.status(), 201);
+    assert_eq!((first.status(), second.status()), (201, 201));
+    assert_eq!(
+        first.json::<serde_json::Value>(),
+        second.json::<serde_json::Value>(),
+        "one answer for a new address and a taken one"
+    );
+    assert_eq!(
+        setup.resources.common.repos.users.count().await.unwrap(),
+        accounts + 1,
+        "one account for both"
+    );
 }
 
 #[tokio::test]

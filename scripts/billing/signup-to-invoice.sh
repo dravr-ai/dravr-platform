@@ -259,15 +259,18 @@ fi
 PASSWORD="Run-$(openssl rand -hex 8)!Aa1"
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 
-# register EMAIL -> the new user's id
+# register EMAIL -> the new user's id, read from the database: an account that
+# waits is not named in the answer. The cookie it leaves is kept, since a
+# password is kept only when its address is confirmed from the same browser.
 register() {
   local email="$1" cfg answer
   cfg="$(curl -sf "$BASE/api/auth/signup-config")" || die "signup-config"
-  answer="$(curl -s -X POST "$BASE/api/auth/register" -H 'content-type: application/json' \
+  answer="$(curl -s -c "$WORK/browser-$email" -X POST "$BASE/api/auth/register" -H 'content-type: application/json' \
     -d "$(jq -n --arg e "$email" --arg p "$PASSWORD" \
       --arg t "$(jq -r .legal.terms_version <<<"$cfg")" --arg v "$(jq -r .legal.privacy_version <<<"$cfg")" \
       '{email:$e,password:$p,legal_acceptance:{terms_version:$t,privacy_version:$v,age_16_plus:true}}')")"
-  jq -er .user_id <<<"$answer" 2>/dev/null || die "register $email: $answer"
+  jq -e .user_status <<<"$answer" >/dev/null 2>&1 || die "register $email: $answer"
+  db "SELECT id FROM users WHERE email = '$email'" | grep . || die "register $email opened no account: $answer"
 }
 
 # sign_in EMAIL -> an access token, through the hosted login form with PKCE,
@@ -360,7 +363,7 @@ SERVICE="$(cli token generate --service signup-to-invoice --super-admin 2>&1 | g
 
 r="$(api "$ADMIN" PUT /api/admin/config '{"parameters":{"billing_launch.open":true},"reason":"signup-to-invoice run"}')"
 [[ "$(code "$r")" == 200 ]] || die "opening billing: $r"
-r="$(api "$SERVICE" PUT /admin/settings/signup '{"activate_on_verified_email":true}')"
+r="$(api "$SERVICE" PUT /admin/settings/signup '{"daily_limit":0,"hourly_limit":0}')"
 [[ "$(code "$r")" == 200 ]] || die "signup settings: $r"
 eq "$(curl -sf "$BASE/api/billing/plans" | jq -r .open)" true || die "billing reads closed"
 
@@ -613,6 +616,9 @@ if want_scenario 7; then
   SCENARIO=7
   say "7. choose Free, verify the email, the account activates"
   email="free-$RUN_ID@example.com"
+  # An allowed address activates once proven, with no admin approval.
+  r="$(api "$SERVICE" POST /admin/pre-approved-emails "$(jq -n --arg e "$email" '{email:$e}')")"
+  [[ "$(code "$r")" == 2* ]] || die "allowing $email: $r"
   user="$(register "$email")"
   token="$(sign_in "$email")"
   r="$(api "$token" PUT /api/billing/plan-step '{"choice":"starter"}')"
@@ -629,7 +635,7 @@ if want_scenario 7; then
     sleep 2
   done
   check "the verification email was sent" test -n "$link_token"
-  r="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/auth/verify-email" -H 'content-type: application/json' \
+  r="$(curl -s -b "$WORK/browser-$email" -o /dev/null -w '%{http_code}' -X POST "$BASE/api/auth/verify-email" -H 'content-type: application/json' \
     -d "$(jq -n --arg t "$(printf '%b' "${link_token//%/\\x}")" '{token:$t}')")"
   check "following the link verifies the address" bash -c "[[ $r == 2* ]]"
   sign_in "$email" >/dev/null

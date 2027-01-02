@@ -73,11 +73,9 @@ use uuid::Uuid;
 
 use pierre_core::errors::{AppError, AppResult};
 
-mod chat_link;
 mod connect_session;
 mod legal_accept;
 
-pub use chat_link::{mint_chat_link_confirm_token, verify_chat_link_confirm_token};
 pub use connect_session::{mint_connect_session_token, verify_connect_session_token};
 pub use legal_accept::{
     mint_legal_accept_link_token, verify_legal_accept_link_token, LEGAL_ACCEPT_PATH,
@@ -679,9 +677,10 @@ pub struct MintTakeoverTokenArgs<'a> {
 /// HTTP. It is narrower than every other link-token: its own audience and
 /// [`TAKEOVER_SCOPE`] reach only the takeover socket, it names one attempt of
 /// one athlete's sign-in, and it lives [`TAKEOVER_LINK_TOKEN_TTL_MINUTES`]. It
-/// is not nonce-burned: the flow it names is what makes it single-use. The
-/// first socket takes that flow, closing it ends the sign-in, and nothing
-/// answers for the flow after.
+/// is not enough to open the socket, which also asks that its holder be that
+/// athlete. It is not nonce-burned: the flow it names is what makes it
+/// single-use. The first socket takes that flow, closing it ends the sign-in,
+/// and nothing answers for the flow after.
 ///
 /// # Errors
 ///

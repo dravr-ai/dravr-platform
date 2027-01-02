@@ -13,8 +13,10 @@
 //! upgrade echoes. The token never rides in the URL, which every proxy and
 //! request log in front of the API records (carnet#1873). This relay:
 //!
-//! - verifies the token ([`verify_takeover_link_token`]), and binds the
-//!   caller to their own parked flow through the remembered flow
+//! - verifies the token ([`verify_takeover_link_token`]), and admits only the
+//!   athlete it names, from the cookies the socket is opened with
+//!   ([`require_athlete`]): the token alone opens nothing;
+//! - binds the caller to their own parked flow through the remembered flow
 //!   (`require_remote_flow`): the token never names a flow id, so a caller
 //!   can only ever reach the browser parked for them;
 //! - opens the service's takeover socket under its identity token, and
@@ -39,6 +41,7 @@ use std::time::{Duration, Instant};
 use axum::body::to_bytes;
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{State, WebSocketUpgrade};
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use dravr_sciotte::client::{ClientError, SciotteClient};
@@ -48,14 +51,16 @@ use futures::{SinkExt, StreamExt};
 use pierre_core::errors::AppError;
 use pierre_middleware::provider_link_token::{
     mint_takeover_link_token, verify_takeover_link_token, MintTakeoverTokenArgs, TakeoverLink,
-    TakeoverTokenClaims,
+    TakeoverTokenClaims, TAKEOVER_LINK_TOKEN_TTL_MINUTES,
 };
 use pierre_providers::sciotte_error::to_app_error;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::time::sleep;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
+use crate::owner_proof::{expiry, is_live, is_owners_browser, SealedCookie};
 use crate::sciotte::{
     forget_remote_flow, remember_remote_flow, remote_login_to_response, require_remote_flow,
     LoginStep,
@@ -91,6 +96,77 @@ const TAKEOVER_PROTOCOL: &str = "pierre-takeover";
 /// Prefix of the offered subprotocol that carries the takeover token the
 /// page read from its link's fragment.
 const TAKEOVER_TOKEN_PROTOCOL_PREFIX: &str = "pierre-takeover.";
+
+/// How long a [`Pass`] admits its holder: as long as the link it came with.
+const PASS_TTL_SECS: i64 = TAKEOVER_LINK_TOKEN_TTL_MINUTES * 60;
+
+/// The cookie a [`Pass`] is held as.
+const PASS_COOKIE: SealedCookie = SealedCookie::new("dravr_sign_in_check", "sciotte_takeover.pass");
+
+/// What the app that posted a sign-in opens its robot check with.
+///
+/// The app's web view holds no Dravr session, so the answer that hands the app
+/// the link hands it this cookie beside it, and the app puts it in that web
+/// view. It is read from the cookie alone, which no link can carry and no other
+/// site's page can set.
+#[derive(Serialize, Deserialize)]
+struct Pass {
+    /// The athlete signing in.
+    user_id: Uuid,
+    /// The attempt the robot check parked.
+    attempt_id: String,
+    /// Unix seconds after which it admits nobody.
+    expires_at: i64,
+}
+
+impl Pass {
+    /// The `Set-Cookie` value that holds the pass for `attempt_id` of
+    /// `user_id`'s sign-in.
+    fn cookie(
+        resources: &AuthRoutesContext,
+        user_id: Uuid,
+        attempt_id: &str,
+    ) -> Result<String, AppError> {
+        let pass = Self {
+            user_id,
+            attempt_id: attempt_id.to_owned(),
+            expires_at: expiry(PASS_TTL_SECS),
+        };
+        PASS_COOKIE.seal(resources, &pass, PASS_TTL_SECS)
+    }
+
+    /// Whether `headers` hold the pass for `caller`'s attempt. A sign-in a
+    /// hosted page started has none: that page's browser proves its account.
+    fn held(resources: &AuthRoutesContext, headers: &HeaderMap, caller: &Caller) -> bool {
+        caller.link.is_none()
+            && PASS_COOKIE
+                .open::<Self>(resources, headers)
+                .is_some_and(|pass| {
+                    pass.user_id == caller.user_id
+                        && pass.attempt_id == caller.attempt.attempt_id()
+                        && is_live(pass.expires_at)
+                })
+    }
+}
+
+/// Refuse a socket that is not the athlete's own: neither the app that posted
+/// the sign-in ([`Pass`]) nor a browser that is theirs
+/// ([`is_owners_browser`]).
+async fn require_athlete(
+    resources: &AuthRoutesContext,
+    headers: &HeaderMap,
+    caller: &Caller,
+) -> Result<(), AppError> {
+    if Pass::held(resources, headers, caller)
+        || is_owners_browser(resources, headers, caller.user_id).await?
+    {
+        return Ok(());
+    }
+    warn!(user_id = %caller.user_id, "Refused a sign-in check opened outside its athlete's browser or app");
+    Err(AppError::auth_invalid(
+        "This sign-in check opens only where its Dravr account is signed in",
+    ))
+}
 
 /// The takeover token the socket offered as a subprotocol.
 ///
@@ -144,18 +220,21 @@ impl Caller {
 ///
 /// # Errors
 ///
-/// `401` for a socket that offered no token, or one that is not a valid
-/// takeover token; `400` when the caller has no parked sign-in (it ended, or
-/// lapsed); `409` for an attempt already cancelled; the service's refusal
-/// when the flow it held is gone.
+/// `401` for a socket that offered no token, one that is not a valid takeover
+/// token, or one opened outside the athlete's own browser or app, which leaves
+/// the parked sign-in as it was; `400` when the caller has no parked sign-in
+/// (it ended, or lapsed); `409` for an attempt already cancelled; the
+/// service's refusal when the flow it held is gone.
 pub(crate) async fn handle_sciotte_takeover_ws(
     State(resources): State<AuthRoutesContext>,
+    headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, AppError> {
     let token = offered_token(&upgrade)?;
     let claims = verify_takeover_link_token(&token, &resources.admin_jwt_secret)?;
     let token_provider = claims.tgt.clone();
     let caller = Caller::of(claims)?;
+    require_athlete(&resources, &headers, &caller).await?;
     refuse_cancelled_attempt(&resources.cache, Some(&caller.attempt)).await?;
     let (flow_id, provider) =
         require_remote_flow(&resources.cache, caller.tenant_id, caller.user_id).await?;
@@ -202,7 +281,8 @@ pub(crate) async fn handle_sciotte_takeover_ws(
 /// Answer a login the provider's robot check parked for the athlete's
 /// takeover (ADR-034): remember the flow as every parked step does, and hand
 /// the client the takeover page's link, which carries a takeover token in its
-/// fragment. The flow id never reaches the client.
+/// fragment. The flow id never reaches the client. A sign-in posted outside a
+/// hosted page is also handed its [`Pass`].
 pub(crate) async fn takeover_required(
     resources: &AuthRoutesContext,
     user_id: Uuid,
@@ -243,12 +323,16 @@ pub(crate) async fn takeover_required(
         provider = %provider,
         "Session sign-in parked at a provider challenge; handing the athlete the takeover"
     );
-    Ok(Json(serde_json::json!({
+    let mut answer = serde_json::json!({
         "status": "takeover_required",
         "provider": provider,
         "takeover_url": takeover_page_url(resources, &token),
-    }))
-    .into_response())
+    });
+    if link_context.is_none() {
+        let pass = Pass::cookie(resources, user_id, attempt.attempt_id())?;
+        answer["takeover_cookie"] = Value::String(pass);
+    }
+    Ok(Json(answer).into_response())
 }
 
 /// The web app's page a takeover opens, carrying `token` in its fragment so

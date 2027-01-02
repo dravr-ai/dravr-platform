@@ -99,8 +99,8 @@ jobs:
             echo "Verify what is actually serving once it finishes:"
             echo ""
             echo '```'
-            echo "gcloud run services describe dravr-mcp-server-api \\"
-            echo "  --project=dravr-dev --region=northamerica-northeast1 \\"
+            echo "gcloud run services describe \$SERVICE \\"
+            echo "  --project=\$PROJECT --region=\$REGION \\"
             echo "  --format='value(status.latestReadyRevisionName)'"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

@@ -412,6 +412,11 @@ code {
   margin-bottom: 24px;
 }
 
+/* A second way on, under the button that is the first. */
+.btn-block + .lead {
+  margin-top: 24px;
+}
+
 .fineprint {
   margin-top: 16px;
   font-size: 12px;

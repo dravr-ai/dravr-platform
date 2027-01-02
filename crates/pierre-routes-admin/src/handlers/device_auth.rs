@@ -8,7 +8,8 @@
 //!
 //! Flow:
 //! 1. `POST /admin/device/authorization` (public) — the CLI gets a `device_code`
-//!    + short `user_code` and starts polling.
+//!    + short `user_code` and starts polling. Who started it is recorded for
+//!    the admin who decides.
 //! 2. An admin approves via `POST /admin/device/approve` (super-admin
 //!    token), naming the `user_code`. This route's authority is the token, so
 //!    approval reuses `admin_auth_middleware` rather than a cookie session;
@@ -16,16 +17,25 @@
 //! 3. `POST /admin/device/token` (public) — once approved, the CLI's next poll
 //!    mints a fresh super-admin token (the same [`create_token`] path
 //!    `pierre-cli token generate --super-admin` uses) and the row is deleted
-//!    (single-use). The unguessable `device_code` is the bearer secret.
+//!    (single-use). The unguessable `device_code` is the bearer secret, and
+//!    the token lasts [`DEVICE_CLI_TOKEN_DAYS`].
+//!
+//! The two public endpoints are metered per client address. A CLI polling at
+//! the interval it is given stays far inside the poll's allowance; one past it
+//! is told to slow down, as RFC 8628 §3.5 spells it.
 //!
 //! [`create_token`]: pierre_database::repositories::AdminRepository::create_token
 
 use std::fmt::Write as _;
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::{
     extract::State,
-    http::StatusCode,
+    http::{
+        header::{RETRY_AFTER, USER_AGENT},
+        HeaderMap, StatusCode,
+    },
     response::{IntoResponse, Response},
     Extension, Json,
 };
@@ -38,11 +48,13 @@ use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 use uuid::Uuid;
 
+use pierre_auth::oauth2_server::DeviceLoginEndpoint;
 use pierre_core::admin::models::{
-    CreateAdminTokenRequest, ValidatedAdminToken, DEVICE_CLI_SERVICE_PREFIX,
+    CreateAdminTokenRequest, ValidatedAdminToken, DEVICE_CLI_SERVICE_PREFIX, DEVICE_CLI_TOKEN_DAYS,
 };
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{DeviceAuthorization, User};
+use pierre_middleware::PeerAddress;
 
 use super::api_keys::json_response;
 use super::strava_pool::deny_if_not_super_admin;
@@ -81,6 +93,9 @@ struct DeviceTokenResponse {
     #[serde(serialize_with = "pierre_core::secret::serialize_exposed")]
     access_token: SecretString,
     token_type: String,
+    /// Seconds until the token expires (RFC 6749 §5.1)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_in: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     subject: Option<String>,
 }
@@ -146,16 +161,101 @@ fn device_error(status: StatusCode, error: &str, description: &str) -> Response 
         .into_response()
 }
 
+/// The address a request came from, as the sign-in limiter reads it.
+fn client_of(context: &AdminApiContext, peer: PeerAddress, headers: &HeaderMap) -> Option<IpAddr> {
+    peer.0
+        .map(|peer| context.sign_in_limiter.client_address(peer, headers))
+}
+
+/// The seconds `client` must wait before `endpoint` admits it again, or
+/// `None` when this request is admitted. A request whose connection names no
+/// peer has no window to count in.
+async fn device_login_wait(
+    context: &AdminApiContext,
+    endpoint: DeviceLoginEndpoint,
+    client: Option<IpAddr>,
+) -> AppResult<Option<u32>> {
+    let Some(client) = client else {
+        return Ok(None);
+    };
+    let status = context
+        .sign_in_limiter
+        .check_device_login(endpoint, client)
+        .await?;
+    Ok(status
+        .is_limited
+        .then(|| status.retry_after_seconds.unwrap_or(1)))
+}
+
+/// Longest program name kept from a user agent.
+const AGENT_NAME_MAX: usize = 32;
+
+/// The program and system a `User-Agent` names, e.g. `pierre-cli on macOS`:
+/// enough for an admin to recognise their own login, without the versions
+/// that would make it a fingerprint.
+///
+/// The header is whatever the caller wrote, so the name keeps only the
+/// characters of a product token, and the system is one of a fixed list.
+fn coarse_user_agent(header: &str) -> Option<String> {
+    let name: String = header
+        .split(['/', ' '])
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .take(AGENT_NAME_MAX)
+        .collect();
+    let lower = header.to_ascii_lowercase();
+    // Android names Linux and iOS names Mac OS X, so each comes first.
+    let system = [
+        ("android", "Android"),
+        ("iphone", "iOS"),
+        ("ipad", "iOS"),
+        ("windows", "Windows"),
+        ("mac", "macOS"),
+        ("darwin", "macOS"),
+        ("linux", "Linux"),
+    ]
+    .into_iter()
+    .find_map(|(mark, system)| lower.contains(mark).then_some(system));
+    match (name.is_empty(), system) {
+        (true, system) => system.map(str::to_owned),
+        (false, Some(system)) => Some(format!("{name} on {system}")),
+        (false, None) => Some(name),
+    }
+}
+
 /// `POST /admin/device/authorization` — begin a device login (public).
 ///
 /// Creates a pending authorization and returns the `device_code`, the short
-/// `user_code` an admin approves, and the polling `interval`.
+/// `user_code` an admin approves, and the polling `interval`. The client's
+/// address and a coarse reading of its user agent go with the login, for the
+/// admin who decides. Past the address's allowance the answer is 429 with
+/// `Retry-After`, and nothing is stored.
 ///
 /// # Errors
 /// Returns an error if the authorization cannot be persisted.
 pub async fn handle_device_authorization(
     State(context): State<Arc<AdminApiContext>>,
+    peer: PeerAddress,
+    headers: HeaderMap,
 ) -> AppResult<Response> {
+    let client = client_of(&context, peer, &headers);
+    if let Some(wait) =
+        device_login_wait(&context, DeviceLoginEndpoint::Authorization, client).await?
+    {
+        warn!(
+            retry_after = wait,
+            "Device login not started: too many from one address"
+        );
+        let refused = device_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_requests",
+            "Too many logins were started from this address; try again in a minute",
+        );
+        return Ok(([(RETRY_AFTER, wait.to_string())], refused).into_response());
+    }
+
     let device_code = generate_device_code();
     let user_code = generate_user_code();
     let now = Timestamp::now().epoch_seconds();
@@ -167,6 +267,11 @@ pub async fn handle_device_authorization(
         approved_by: None,
         created_at: now,
         expires_at: now + DEVICE_CODE_TTL_SECS,
+        client_address: client.map(|client| client.to_string()),
+        client_agent: headers
+            .get(USER_AGENT)
+            .and_then(|agent| agent.to_str().ok())
+            .and_then(coarse_user_agent),
     };
     context
         .repos
@@ -177,7 +282,7 @@ pub async fn handle_device_authorization(
     let verification_uri = format!("{}/admin/device", context.base_url.trim_end_matches('/'));
     let verification_uri_complete = format!("{verification_uri}?user_code={user_code}");
 
-    info!(user_code = %user_code, "Device authorization started");
+    info!("Device authorization started");
 
     Ok((
         StatusCode::OK,
@@ -197,15 +302,30 @@ pub async fn handle_device_authorization(
 ///
 /// Body: `{ grant_type, device_code }`. Returns `authorization_pending` until a
 /// super-admin approves, then a fresh super-admin token (single-use: the
-/// row is deleted so a duplicate poll can never mint twice).
+/// row is deleted so a duplicate poll can never mint twice). Past the
+/// address's allowance the answer is `slow_down`, and the code is not read.
 ///
 /// # Errors
 /// Returns an error only on a repository or token-minting failure; RFC 8628
 /// protocol conditions are returned as `400` bodies, not `Err`.
 pub async fn handle_device_token(
     State(context): State<Arc<AdminApiContext>>,
+    peer: PeerAddress,
+    headers: HeaderMap,
     Json(request): Json<Value>,
 ) -> AppResult<Response> {
+    let client = client_of(&context, peer, &headers);
+    if device_login_wait(&context, DeviceLoginEndpoint::TokenPoll, client)
+        .await?
+        .is_some()
+    {
+        return Ok(device_error(
+            StatusCode::BAD_REQUEST,
+            "slow_down",
+            "Polling too often; wait longer between polls",
+        ));
+    }
+
     let grant_type = request.get("grant_type").and_then(Value::as_str);
     if grant_type != Some(DEVICE_GRANT_TYPE) {
         return Ok(device_error(
@@ -302,13 +422,14 @@ async fn mint_approved_token(
     let admin = approved_by
         .as_deref()
         .and_then(|id| Uuid::parse_str(id).ok());
-    let request = admin.map_or_else(
+    let mut request = admin.map_or_else(
         || CreateAdminTokenRequest::super_admin(format!("{DEVICE_CLI_SERVICE_PREFIX}service")),
         |admin| {
             CreateAdminTokenRequest::super_admin(format!("{DEVICE_CLI_SERVICE_PREFIX}{admin}"))
                 .operated_by(admin)
         },
     );
+    request.expires_in_days = Some(DEVICE_CLI_TOKEN_DAYS);
     // The approver's address goes back to the CLI that asked ("approved by"),
     // never into a log. An approval outlives neither its admin's standing nor
     // the account: the token would act as someone who is no longer an admin.
@@ -357,10 +478,22 @@ async fn mint_approved_token(
         Json(DeviceTokenResponse {
             access_token: minted.jwt_token,
             token_type: "Bearer".to_owned(),
+            expires_in: minted
+                .expires_at
+                .map(|at| at.epoch_seconds() - Timestamp::now().epoch_seconds()),
             subject,
         }),
     )
         .into_response())
+}
+
+/// Log a refused approval. `abuse_signal` is what the alert policy counts;
+/// the line names no address, account or code.
+pub(super) fn log_refused_approval(reason: &'static str) {
+    warn!(
+        abuse_signal = "admin_device_refused",
+        reason, "Admin device approval refused"
+    );
 }
 
 /// `POST /admin/device/approve` — approve or deny a device login (super-admin).
@@ -383,6 +516,7 @@ pub async fn handle_device_approve(
     Json(request): Json<Value>,
 ) -> AppResult<Response> {
     if let Some(denied) = deny_if_not_super_admin(&admin_token) {
+        log_refused_approval("not a super-admin token");
         return Ok(denied);
     }
 
@@ -401,6 +535,7 @@ pub async fn handle_device_approve(
         .get_device_authorization_by_user_code(user_code)
         .await?
     else {
+        log_refused_approval("no such login");
         return Ok(admin_json(
             AdminResponse {
                 success: false,
@@ -414,6 +549,7 @@ pub async fn handle_device_approve(
     };
 
     if record.expires_at <= Timestamp::now().epoch_seconds() {
+        log_refused_approval("code expired");
         return Ok(admin_json(
             AdminResponse {
                 success: false,
@@ -425,6 +561,7 @@ pub async fn handle_device_approve(
         ));
     }
     if record.status != STATUS_PENDING {
+        log_refused_approval("already decided");
         return Ok(admin_json(
             AdminResponse {
                 success: false,
@@ -441,7 +578,7 @@ pub async fn handle_device_approve(
             .oauth2_server
             .deny_device_authorization(user_code)
             .await?;
-        info!(user_code = %user_code, token_id = %admin_token.token_id, "Device login denied");
+        info!(token_id = %admin_token.token_id, "Device login denied");
         return Ok(admin_json(
             AdminResponse {
                 success: true,
@@ -460,7 +597,7 @@ pub async fn handle_device_approve(
         .oauth2_server
         .approve_device_authorization(user_code, &approver)
         .await?;
-    info!(user_code = %user_code, token_id = %admin_token.token_id, "Device login approved");
+    info!(token_id = %admin_token.token_id, "Device login approved");
 
     Ok(admin_json(
         AdminResponse {
@@ -470,4 +607,42 @@ pub async fn handle_device_approve(
         },
         StatusCode::OK,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::coarse_user_agent;
+
+    /// The admin sees which program on which system asked, never a version,
+    /// and never a character the caller could mark a page up with.
+    #[test]
+    fn a_user_agent_is_read_as_a_program_and_a_system() {
+        for (header, read) in [
+            ("pierre-cli/0.3.0 (macos)", Some("pierre-cli on macOS")),
+            ("pierre-cli/0.3.0", Some("pierre-cli")),
+            (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+                Some("Mozilla on Linux"),
+            ),
+            (
+                "Mozilla/5.0 (Linux; Android 16) Mobile",
+                Some("Mozilla on Android"),
+            ),
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 20_0 like Mac OS X)",
+                Some("Mozilla on iOS"),
+            ),
+            ("<script>alert(1)</script>", Some("scriptalert1")),
+            ("", None),
+            ("()", None),
+        ] {
+            assert_eq!(coarse_user_agent(header).as_deref(), read, "{header:?}");
+        }
+        let long = "a".repeat(500);
+        assert_eq!(
+            coarse_user_agent(&long).map(|read| read.len()),
+            Some(32),
+            "the name is cut short"
+        );
+    }
 }

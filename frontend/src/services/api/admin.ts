@@ -71,17 +71,22 @@ export interface AutoApprovalSetting {
 }
 
 /// The sign-up guards an admin controls (carnet#1063). `open` is the kill
-/// switch; `daily_limit` caps accounts created per day (0 = no ceiling);
-/// `activate_on_verified_email` makes confirming the address activate the
-/// account. `counted`, `counted_since` and `turnstile_configured` are
-/// read-only: what the ceiling is measured against since when (the later of
-/// 24 h ago and the last reset, carnet#1131), and whether the server holds a
-/// Turnstile secret to check the bot-check token with.
+/// switch; `daily_limit` caps accounts created per day and `hourly_limit`
+/// those strangers open in an hour (0 = no ceiling); `activate_on_verified_email`
+/// makes confirming the address activate the account. The rest is read-only:
+/// what each ceiling is measured against (`counted` since `counted_since`, the
+/// later of 24 h ago and the last reset, carnet#1131; `counted_last_hour`),
+/// whether the server checks the bot-check token (`turnstile_configured`), and
+/// whether that activation is set but waits for the check
+/// (`activation_needs_human_check`).
 export interface SignupSetting {
   open: boolean;
   daily_limit: number;
+  hourly_limit: number;
   activate_on_verified_email: boolean;
+  activation_needs_human_check: boolean;
   counted: number;
+  counted_last_hour: number;
   /// RFC 3339 start of the window `counted` covers
   counted_since: string;
   turnstile_configured: boolean;
@@ -219,6 +224,7 @@ export const newUsersQueryKey = (days: number) => ['admin-new-users', days] as c
 export interface SignupSettingUpdate {
   open?: boolean;
   daily_limit?: number;
+  hourly_limit?: number;
   activate_on_verified_email?: boolean;
 }
 
@@ -806,7 +812,7 @@ export const adminApi = {
     return response.data.data;
   },
 
-  /** Restart the daily sign-up count from zero; the limit is unchanged (carnet#1131). */
+  /** Restart both sign-up counts from zero; the limits are unchanged (carnet#1131). */
   async resetSignupCount(): Promise<SignupSetting> {
     const response = await axios.post('/api/admin/settings/signup/reset');
     return response.data.data;

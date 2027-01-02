@@ -665,6 +665,40 @@ pub mod oauth_rate_limiting {
     /// egress addresses; a window keyed on `client_id` instead would let anyone
     /// exhaust a public client's window, since that identifier is public.
     pub const TOKEN_RPM: u32 = 600;
+    /// Pushed authorization request rate limit (requests per minute per address).
+    ///
+    /// A connector host pushes once per connection it starts, from a few
+    /// shared egress addresses, where it refreshes every connection it holds:
+    /// five new connections a second from one address is far above any host's
+    /// traffic, and each push stores a row.
+    pub const PAR_RPM: u32 = 300;
+    /// Client metadata documents one address may have fetched per window from
+    /// hosts that never served a valid one.
+    ///
+    /// A document already read costs nothing, so a person connecting an app
+    /// for the first time spends one; ten covers the retries of a whole
+    /// household or office trying new apps at once.
+    pub const STRANGER_DOCUMENT_FETCHES: u32 = 10;
+    /// Client metadata documents fetched per window from hosts that never
+    /// served a valid one, for every address together.
+    ///
+    /// A new app's host counts here once, then it is a known host: sixty hosts
+    /// a minute never seen before is far above real traffic, and it bounds the
+    /// requests this server sends to addresses a caller names.
+    pub const STRANGER_DOCUMENT_FETCHES_IN_ALL: u32 = 60;
+    /// Client metadata documents one address may have fetched per window from
+    /// hosts that served a valid one before.
+    ///
+    /// Connector hosts share addresses and name the same few documents, which
+    /// are cached, so this meters only documents new to this process.
+    pub const KNOWN_HOST_DOCUMENT_FETCHES: u32 = 60;
+    /// Client metadata documents fetched per window from any one host that
+    /// served a valid one before, for every address together.
+    ///
+    /// Five times one address's allowance, so no single address spends a
+    /// host's; finite, so a host's name cannot be used to send it, or wherever
+    /// it resolves, an unbounded stream of requests.
+    pub const DOCUMENT_FETCHES_PER_HOST: u32 = 300;
     /// Grants one athlete's tokens may redeem at the token endpoint per
     /// window, from any address and through any client.
     ///
@@ -722,7 +756,8 @@ pub mod oauth_rate_limiting {
 ///
 /// `POST /oauth2/register` is anonymous, so the rows it writes are bounded by
 /// these rather than by who calls it. A registration no user has authorized is
-/// "pending": at most [`MAX_PENDING_REGISTRATIONS`] exist at once, and each is
+/// "pending": one address makes at most [`MAX_UNUSED_PER_ADDRESS_PER_DAY`] of
+/// them a day, at most [`MAX_PENDING_REGISTRATIONS`] exist at once, and each is
 /// deleted [`ABANDONED_AFTER_SECS`] after it was made. An expired registration
 /// is deleted [`EXPIRED_GRACE_SECS`] after its `expires_at`.
 pub mod oauth2_client_retention {
@@ -732,22 +767,40 @@ pub mod oauth2_client_retention {
     /// keeps the row readable to an admin asking why a client stopped
     /// working, without holding it for another year.
     pub const EXPIRED_GRACE_SECS: u64 = 30 * 24 * 60 * 60;
-    /// Age at which a registration no user has authorized is deleted: 24 hours.
+    /// Age at which a registration no user has authorized is deleted: 6 hours.
     ///
     /// An MCP client registers and opens the consent screen in one motion, so a
-    /// registration still unauthorized a day later is one nobody finished.
-    pub const ABANDONED_AFTER_SECS: u64 = 24 * 60 * 60;
+    /// registration still unauthorized hours later is one nobody finished: six
+    /// cover a person who creates an account on the way, or comes back to the
+    /// open page the same evening. A client deleted sooner than its user
+    /// returns registers again.
+    pub const ABANDONED_AFTER_SECS: u64 = 6 * 60 * 60;
     /// How often the retention sweep runs: hourly.
     ///
-    /// Pending rows live a day, so an hourly pass holds each within an hour of
-    /// its deadline.
+    /// Pending rows live six hours, so an hourly pass holds each within an hour
+    /// of its deadline.
     pub const SWEEP_INTERVAL_SECS: u64 = 60 * 60;
+    /// Clients one address may register in a UTC day that no user authorizes: 500.
+    ///
+    /// A connector host that registers one client per connection does so for
+    /// all its users from a few shared addresses, so only the unfinished count:
+    /// a client's first authorization gives its place back. A host would need
+    /// 500 people in one day to start connecting and never finish. At five
+    /// percent of [`MAX_PENDING_REGISTRATIONS`], one address never holds a
+    /// share of the ceiling that others notice.
+    pub const MAX_UNUSED_PER_ADDRESS_PER_DAY: u64 = 500;
+    /// How old a pending registration must be to make room at the ceiling: 10
+    /// minutes.
+    ///
+    /// Longer than a sign-in and a consent take, so a flow under way keeps its
+    /// client however many registrations arrive behind it.
+    pub const EVICTABLE_AFTER_MINS: i64 = 10;
     /// Registrations no user has authorized that may exist at once: 10,000.
     ///
     /// At a few hundred bytes a row that bounds the anonymous part of the table
-    /// to a few megabytes. Holding it full takes about 7 registrations a minute
-    /// sustained (10,000 per day-long pending lifetime), within the 10 a minute
-    /// the register rate limit already grants a single address.
+    /// to a few megabytes. At the ceiling a new registration takes the place of
+    /// the oldest one of the address holding the most, so filling it costs the
+    /// addresses that fill it, not the next person to connect.
     pub const MAX_PENDING_REGISTRATIONS: u64 = 10_000;
 }
 

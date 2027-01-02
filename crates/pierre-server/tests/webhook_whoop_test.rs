@@ -59,6 +59,7 @@ use dravr_tronc::dates::Timestamp;
 use hmac::{Hmac, Mac};
 use http::HeaderMap;
 use pierre_config::environment::WebhookSecrets;
+use pierre_core::constant_time::UNSET_SECRET_PLACEHOLDER;
 use pierre_core::constants::oauth::providers::provider_terms_version;
 use pierre_core::models::{
     StoredHealthMetrics, StoredRecoveryMetrics, StoredSleepSession, TenantId, UserOAuthToken,
@@ -742,26 +743,31 @@ async fn bad_signature_syncs_nothing() {
     assert_eq!(sleep_rows(&resources, user_id, &tenant_id).await, 0);
 }
 
-/// A `WHOOP_WEBHOOK_SECRET` set to a blank is a missing secret: an event
-/// signed under that blank is refused with the route's missing-secret 503
-/// before the orchestrator runs, and nothing is synced. The provider keys its
-/// HMAC with whatever the variable holds, so without the route's refusal the
-/// forgery verifies. The same event signed under a real secret still syncs.
+/// A `WHOOP_WEBHOOK_SECRET` that is blank, or was never filled in, is a missing
+/// secret: an event signed under that value is refused with the route's
+/// missing-secret 503 before the orchestrator runs, and nothing is synced. The
+/// provider keys its HMAC with whatever the variable holds, so without the
+/// route's refusal the forgery verifies. The same event signed under a real
+/// secret still syncs.
 #[tokio::test]
 #[serial]
-async fn a_blank_secret_verifies_no_event() {
-    for blank in ["", " ", "\n", " \t\r\n"] {
-        let _secret = EnvGuard::set(&[("WHOOP_WEBHOOK_SECRET", blank.to_owned())]);
+async fn an_unfilled_secret_verifies_no_event() {
+    for unfilled in ["", " ", "\n", " \t\r\n", UNSET_SECRET_PLACEHOLDER] {
+        let _secret = EnvGuard::set(&[("WHOOP_WEBHOOK_SECRET", unfilled.to_owned())]);
         let (resources, mock) = context_with_mock_whoop().await;
-        let (user_id, tenant_id) =
-            seed_linked_user(&resources, "whoop-blank@example.com", Some(WHOOP_USER_ID)).await;
+        let (user_id, tenant_id) = seed_linked_user(
+            &resources,
+            "whoop-unfilled@example.com",
+            Some(WHOOP_USER_ID),
+        )
+        .await;
 
         let body = whoop_payload("sleep.updated", WHOOP_USER_ID, "sleep-uuid-1");
-        let forged = sign(blank, &body);
+        let forged = sign(unfilled, &body);
         assert_eq!(
             post_signed(&resources, body, Some(&forged)).await,
             StatusCode::SERVICE_UNAVAILABLE,
-            "a secret of {blank:?} is answered as a missing one"
+            "a secret of {unfilled:?} is answered as a missing one"
         );
         assert_eq!(resources.common.turns.len(), 0, "no sync turn was spawned");
         await_spawned_turns(&resources).await;

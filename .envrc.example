@@ -424,6 +424,7 @@ export OPENWEATHER_API_KEY="your-openweathermap-api-key"
 # OAuth Rate Limiting
 export OAUTH_AUTHORIZE_RATE_LIMIT_RPM="60"
 export OAUTH_TOKEN_RATE_LIMIT_RPM="600"
+export OAUTH_PAR_RATE_LIMIT_RPM="300"
 export OAUTH_REGISTER_RATE_LIMIT_RPM="10"
 export OAUTH2_RATE_LIMIT_WINDOW_SECS="60"
 # Public proxies whose X-Forwarded-For entries the OAuth limiter reads past to

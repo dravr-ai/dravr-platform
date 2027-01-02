@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use super::linking::can_complete_a_link;
 use crate::mcp::resources::ServerContext;
+use crate::services::channel_bot::{config_discord_key, discord_public_key};
 use pierre_auth::auth::AuthResult;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_middleware::extract_auth_from_headers;
@@ -267,6 +268,46 @@ pub(super) async fn get_channel_config(
     ))
 }
 
+/// Whether another workspace already holds the external identity `params`
+/// carries: its phone number, page, bot token or application id, or on
+/// Discord its public key.
+///
+/// The key verifies every interaction Discord posts for the application, so
+/// it belongs to one workspace exactly as a bot token does. It is sealed at
+/// rest and hex-encoded, so the stored keys are read and compared by their
+/// bytes. The other channels' `webhook_secret` is a secret only its owner
+/// knows, and answering that it is taken would confirm a guess: it is not
+/// compared.
+async fn identity_taken(
+    db: &dyn MessagingRepository,
+    channel_type: ChannelType,
+    params: &UpsertChannelConfigParams<'_>,
+) -> AppResult<bool> {
+    if db
+        .channel_identity_claimed_by_other_tenant(
+            params.tenant_id,
+            params.channel_type,
+            params.phone_number,
+            params.account_id,
+            params.bot_token,
+        )
+        .await?
+    {
+        return Ok(true);
+    }
+    if channel_type != ChannelType::Discord {
+        return Ok(false);
+    }
+    let Some(key) = params.webhook_secret.and_then(discord_public_key) else {
+        return Ok(false);
+    };
+    Ok(db
+        .list_competing_channel_configs(params.tenant_id, params.channel_type)
+        .await?
+        .iter()
+        .any(|config| config_discord_key(config) == Some(key)))
+}
+
 /// Create or update a channel configuration
 pub(super) async fn upsert_channel_config(
     State(resources): State<Arc<ServerContext>>,
@@ -275,9 +316,9 @@ pub(super) async fn upsert_channel_config(
     Json(body): Json<UpsertChannelConfigBody>,
 ) -> Result<impl IntoResponse, AppError> {
     let auth = extract_auth_from_headers(&headers, &resources).await?;
-    // The bot's credentials keep receiving the tenant's messages after an
-    // admin's support session ends (carnet#1634).
-    auth.refuse_impersonation(
+    // The bot's credentials keep receiving the tenant's messages after the
+    // credential that stored them ends (carnet#1634).
+    auth.require_own_session_for(
         resources.common.repos.admin_audit.as_ref(),
         "store a messaging bot's credentials",
     )
@@ -287,6 +328,11 @@ pub(super) async fn upsert_channel_config(
 
     let channel_type = ChannelType::from_str(&channel)
         .map_err(|_| AppError::invalid_input(format!("Unknown messaging channel: {channel}")))?;
+
+    // Stored and compared under the channel's own spelling: a path typed in
+    // another letter case names the same channel, and every reader looks the
+    // row up by this one.
+    let channel = channel_type.to_string();
 
     let id = Uuid::new_v4().to_string();
     let creds = &body.credentials;
@@ -299,7 +345,7 @@ pub(super) async fn upsert_channel_config(
     let phone_number = creds.get("phone_number").and_then(|v| v.as_str());
     let bot_token = creds.get("bot_token").and_then(|v| v.as_str());
 
-    // An empty or whitespace-only verify token is no token
+    // A blank verify token, or the infrastructure's placeholder, is no token
     // (`is_unset_secret`): stored, it would be the value Meta's subscription
     // handshake is checked against, and a request carrying the same blank would
     // present exactly that. Omit the field to configure no verify token.
@@ -319,6 +365,14 @@ pub(super) async fn upsert_channel_config(
         return Err(AppError::invalid_input(format!(
             "{channel} needs a verify_token: Meta's webhook subscription handshake is checked against it"
         )));
+    }
+
+    if channel_type == ChannelType::Discord
+        && webhook_secret.is_some_and(|key| discord_public_key(key).is_none())
+    {
+        return Err(AppError::invalid_input(
+            "webhook_secret must be the Discord application's public key: 32 bytes in hexadecimal",
+        ));
     }
 
     // `bot_username` is NOT persisted: `messaging_channel_configs` has no such
@@ -352,27 +406,17 @@ pub(super) async fn upsert_channel_config(
 
     let db: &dyn MessagingRepository = resources.common.repos.messaging.as_ref();
 
-    // Reject registering an external identity (phone number, page, or bot token)
-    // already held by another tenant. Two tenants sharing the same identity makes
-    // both configs verify the same inbound webhook signature, so tenant routing
-    // would become order-dependent. Only enabled configs participate in webhook
+    // Reject registering an external identity (phone number, page, bot token or
+    // Discord application) already held by another tenant. Two tenants sharing
+    // the same identity makes both configs verify the same inbound webhook
+    // signature. Only enabled configs participate in webhook
     // signature matching, so the guard is scoped to enabled requests.
-    if body.enabled
-        && db
-            .channel_identity_claimed_by_other_tenant(
-                tenant_id,
-                &channel,
-                phone_number,
-                account_id,
-                bot_token,
-            )
-            .await?
-    {
+    if body.enabled && identity_taken(db, channel_type, &params).await? {
         return Err(AppError::new(
             ErrorCode::ResourceAlreadyExists,
             format!(
                 "This {channel} identity is already configured under another workspace; \
-                 a phone number / page / bot token can belong to only one workspace"
+                 a phone number / page / bot token / application can belong to only one workspace"
             ),
         ));
     }
@@ -385,7 +429,7 @@ pub(super) async fn upsert_channel_config(
         || bot_token.is_some();
 
     let response = ChannelConfigResponse {
-        channel: channel_type.to_string(),
+        channel,
         enabled: body.enabled,
         has_credentials,
         webhook_url: body.webhook_url,
@@ -415,6 +459,7 @@ pub(super) async fn delete_channel_config(
         .map_err(|_| AppError::invalid_input(format!("Unknown messaging channel: {channel}")))?;
 
     let db: &dyn MessagingRepository = resources.common.repos.messaging.as_ref();
+    let channel = channel_type.to_string();
     let deleted = db.delete_channel_config(tenant_id, &channel).await?;
 
     let status = if deleted {
@@ -427,7 +472,7 @@ pub(super) async fn delete_channel_config(
         status,
         Json(json!({
             "tenant_id": tenant_id,
-            "channel": channel_type.to_string(),
+            "channel": channel,
             "action": if deleted { "deleted" } else { "not_found" }
         })),
     ))

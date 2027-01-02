@@ -89,6 +89,7 @@ use pierre_services::lab_document_model::LabReaderModel;
 use pierre_services::live_activities::LiveActivityStore;
 use pierre_services::originals_bundle::OriginalsBundleService;
 use pierre_services::provider_purge::ProviderPurgeService;
+use pierre_services::signup_domains::SignupDomains;
 
 use crate::mcp::tool_selection::start_tool_def_hash_task;
 #[cfg(feature = "slash-commands")]
@@ -668,6 +669,7 @@ impl ServerContext {
             dpop_proofs,
             human_check: TurnstileCheck::from_env()
                 .map(|check| -> Arc<dyn HumanCheck> { Arc::new(check) }),
+            mail_domains: SignupDomains::for_public_url(&common.config.oauth2_server.issuer_url),
             admin_jwt_secret: admin_jwt_secret.into(),
             passkeys,
             #[cfg(feature = "provider-sciotte")]

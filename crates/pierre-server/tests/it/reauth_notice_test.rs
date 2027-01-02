@@ -18,8 +18,11 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
+use axum::routing::post;
+use axum::{Json, Router};
 use dravr_tronc::dates::Timestamp;
-use pierre_config::environment::ServerConfig;
+use http::StatusCode;
+use pierre_config::environment::{ProviderEndpointOverride, ServerConfig};
 use pierre_contremaitre::messaging_strings::{
     KEY_PROVIDER_REAUTH_REQUIRED, KEY_PROVIDER_REAUTH_REQUIRED_NO_LINK,
 };
@@ -43,17 +46,20 @@ use pierre_tool_runtime::activity_backfill::backfill_session_expired;
 use pierre_tool_runtime::capture_sweep::{
     refresh_captures, RefreshOutcome, SweepBudget, SweepSelection,
 };
+use pierre_tool_runtime::protocol::auth::{AuthService, GrantStanding};
 use pierre_tool_runtime::protocol::reauth_notice::{
     flag_needs_reauth, notify_grant_withdrawn, notify_needs_reauth, ReauthNotice,
 };
 use pierre_tool_runtime::runtime::ToolRuntime;
-use serde_json::Value;
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+use tokio::spawn;
 use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::common::{
     create_test_server_resources, create_test_server_resources_with_config, create_test_user,
-    create_test_user_with_plan, test_server_config,
+    create_test_user_with_plan, set_provider_endpoints, set_server_app, test_server_config,
 };
 use crate::messaging_fixtures::{
     backdate_session, seed_channel_link, seed_conversation, seed_session, strings,
@@ -1285,6 +1291,81 @@ async fn a_withdrawn_garmin_grant_beside_a_serving_session_is_told_once_while_a_
         1,
         "bug: a redelivery sent a second chat message"
     );
+}
+
+/// A server whose Strava answers every token request with a refusal naming
+/// `resource`.
+async fn strava_refusing(resource: &'static str) -> ServerConfig {
+    let app = Router::new().route(
+        "/oauth/token",
+        post(move || async move {
+            let refusal = json!({
+                "message": "Bad Request",
+                "errors": [{ "resource": resource, "field": "token", "code": "invalid" }]
+            });
+            (StatusCode::BAD_REQUEST, Json(refusal))
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut config = test_server_config();
+    set_provider_endpoints(
+        &mut config,
+        "strava",
+        ProviderEndpointOverride {
+            token_url: Some(format!("http://{addr}/oauth/token")),
+            ..ProviderEndpointOverride::default()
+        },
+    );
+    set_server_app(&mut config, "strava", "test_client", "test_secret");
+    config
+}
+
+/// Asking whether a grant stands leaves a dead one's notice to the withdrawal
+/// that follows, so the athlete hears once, from the copy whose retry outlives
+/// the connection. A refused client is followed by no withdrawal: the
+/// connection it flags is told of at once, and not again when asked again.
+#[tokio::test]
+async fn asking_whether_a_grant_stands_tells_only_what_no_withdrawal_will() {
+    for (refused, dead) in [("RefreshToken", true), ("Application", false)] {
+        let f = fixture_on(strings(), Some(strava_refusing(refused).await)).await;
+        f.connect("strava").await;
+        f.hold_token("strava").await;
+        f.link_chat("telegram", "tg-athlete-standing").await;
+
+        for ask in 1..=2 {
+            let standing = AuthService::new(Arc::clone(&f.runtime))
+                .grant_standing(f.user_id, f.tenant, "strava")
+                .await;
+            assert_eq!(
+                matches!(standing, GrantStanding::Dead(_)),
+                dead,
+                "bug: a refused {refused} reads as {standing:?}"
+            );
+            assert_eq!(
+                f.status("strava").await,
+                ConnectionStatus::NeedsReauth,
+                "bug: a refused {refused} left the connection unflagged"
+            );
+            let told = usize::from(!dead);
+            assert_eq!(
+                (f.chat().len(), f.app_titles().await.len()),
+                (told, told),
+                "bug: ask {ask} over a refused {refused} told the athlete wrongly"
+            );
+        }
+
+        if dead {
+            let notice = notify_grant_withdrawn(&f.runtime, f.user_id, f.tenant, "strava").await;
+            assert!(notice.claimed, "bug: the withdrawal's notice was spent");
+            assert_eq!(
+                (f.chat().len(), f.app_titles().await.len()),
+                (1, 1),
+                "bug: the withdrawal did not tell the athlete exactly once"
+            );
+        }
+    }
 }
 
 /// With no seat free on Garmin's client, a withdrawn grant beside a serving

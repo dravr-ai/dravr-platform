@@ -253,13 +253,24 @@ pub mod email_verification {
 pub mod signup {
     /// Default ceiling on accounts self-serve sign-up admits in any 24 hours.
     ///
-    /// Well above today's rate, low enough that a scripted burst stops within
-    /// a day's free allowance of a hundred accounts.
-    pub const DEFAULT_DAILY_LIMIT: i64 = 100;
+    /// Above the rate real athletes arrive at, and a full day at the ceiling
+    /// stays small enough for an admin to read account by account.
+    pub const DEFAULT_DAILY_LIMIT: i64 = 25;
 
     /// A configured ceiling of zero sets no ceiling.
     pub const MIN_DAILY_LIMIT: i64 = 0;
 
     /// Ceiling for the configured ceiling, so a typo cannot retire the bound.
     pub const MAX_DAILY_LIMIT: i64 = 100_000;
+
+    /// Default ceiling on accounts self-serve sign-up admits in any hour, all
+    /// clients together. Accounts a signup code or an invitation opened are
+    /// not counted.
+    pub const DEFAULT_HOURLY_LIMIT: i64 = 5;
+
+    /// A configured hourly ceiling of zero sets no ceiling.
+    pub const MIN_HOURLY_LIMIT: i64 = 0;
+
+    /// Ceiling for the configured hourly ceiling, as [`MAX_DAILY_LIMIT`].
+    pub const MAX_HOURLY_LIMIT: i64 = 10_000;
 }

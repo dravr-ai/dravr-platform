@@ -38,12 +38,19 @@
 #     upstream address. The IPv6 failures above served no 5xx and were stored
 #     with no severity, so nothing alerted for a week; the WARNING line is the
 #     signal that was missing. A query string never reaches the log.
+#   - the edge defences: a scanner path is a 404 and
+#     no real path is; a listed client gets 403; a client over a limit gets 429
+#     with Retry-After. Who the client is comes from X-Forwarded-For, so each
+#     is also asked with a forged one: no client may pass for another, neither
+#     to escape its own limit nor to spend or block someone else's.
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NGINX_CONF="$REPO_ROOT/docker/images/frontend/nginx.conf"
 HEADERS_CONF="$REPO_ROOT/docker/images/frontend/security-headers.conf"
+BLOCKED_CONF="$REPO_ROOT/docker/images/frontend/blocked-clients.conf"
+LB_CONF="$REPO_ROOT/docker/images/frontend/load-balancer-addresses.conf"
 # Google's mirror of Docker Hub: Docker Hub and Amazon's public registry refuse
 # the runners' shared addresses at times.
 IMAGE="mirror.gcr.io/library/nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8"
@@ -104,6 +111,47 @@ SPA_PATHS=(
     "GET /index.html"
     "GET /auth/callback"                              # first-party sign-in return leg (carnet#787)
     "GET /auth/callback?code=c&state=s"
+    "GET /login"
+    "GET /signup?code=SIGNUPCODE12"
+    "GET /register?code=SIGNUPCODE12"
+    "GET /forgot-password"
+    "GET /groups/join/ABCD2345"
+    "GET /docs"                                       # not a route, and not a scanner path either
+    "GET /agents"
+    "GET /queue"                                      # only /q and /q/... are refused
+    "GET /vendors"
+)
+
+# Scanner paths MUST be nginx's own 404: neither the SPA shell with a 200 nor a
+# request that wakes the API.
+SCANNER_PATHS=(
+    "GET /.env"
+    "GET /%2eenv"
+    "GET /.git/config"
+    "GET /static/.git/HEAD"
+    "GET /.aws/credentials"
+    "GET /actuator"
+    "GET /actuator/env"
+    "GET /ACTUATOR/heapdump"
+    "GET /atmosphere"
+    "GET /atmosphere/admin/agents"
+    "POST /atmosphere.AgentService/Run"
+    "POST /grpc.health.v1.Health/Check"
+    "GET /q/health/ready"
+    "GET /v1/models"
+    "GET /v3/api-docs"
+    "GET /swagger-ui.html/x"
+    "GET /swagger-ui/index.html"
+    "GET /openapi.json"
+    "GET /asset-manifest.json"
+    "GET /sitemap.xml"
+    "GET /config.js"
+    "GET /index.js.map"
+    "GET /phpmyadmin/"
+    "GET /wp-login.php"
+    "GET /backup.sql"
+    "GET /computeMetadata/v1/project/project-id"
+    "GET /internal/admin/agents"
 )
 
 cleanup() {
@@ -131,7 +179,7 @@ echo 'export const ASSET_SERVED = 1;' > "$WORK/www/assets/present-Ab12Cd34.js"
 # takes a body of any size, so a body cap the check meets is the proxy's. The
 # body names the host the request was forwarded for and its Authorization, so
 # the discovery cache check can tell whose answer a cached response is.
-printf 'server {\n listen 80;\n client_max_body_size 0;\n location = %s { return 444; }\n location ~ ^/webhooks/garmin/[^/]+/upstream-fails$ { return 444; }\n location / { add_header Content-Type text/plain; return 200 "BACKEND-REACHED $request_method $uri host=$http_x_forwarded_host auth=$http_authorization\\n"; }\n}\n' \
+printf 'server {\n listen 80;\n client_max_body_size 0;\n location = %s { return 444; }\n location ~ ^/webhooks/garmin/[^/]+/upstream-fails$ { return 444; }\n location = /api/routing-check-backend-429 { add_header Retry-After 77 always; return 429 "BACKEND-429"; }\n location / { add_header Content-Type text/plain; return 200 "BACKEND-REACHED $request_method $uri host=$http_x_forwarded_host auth=$http_authorization\\n"; }\n}\n' \
     "$UPSTREAM_FAILS_PATH" > "$WORK/stub.conf"
 # A second address for the stub's name that drops every request, joined at the
 # end so nginx has a first address to abandon (the access-log retry check).
@@ -146,6 +194,8 @@ docker network create "$NET" >/dev/null 2>&1 || true
 docker run -d --name "$PROXY" --network "$NET" -p "$PORT:8080" \
     -v "$WORK/nginx.conf:/etc/nginx/nginx.conf:ro" \
     -v "$HEADERS_CONF:/etc/nginx/security-headers.conf:ro" \
+    -v "$BLOCKED_CONF:/etc/nginx/blocked-clients.conf:ro" \
+    -v "$LB_CONF:/etc/nginx/load-balancer-addresses.conf:ro" \
     -v "$WORK/www:/usr/share/nginx/html:ro" "$IMAGE" >/dev/null
 
 ready=0
@@ -206,8 +256,12 @@ check() {
             if [[ "$body" == BACKEND-REACHED* ]]; then
                 printf '  FAIL %-6s %-45s -> backend (expected SPA)\n' "$method" "$path"
                 failures=$((failures + 1))
-            else
+            elif [[ "$body" == *SPA-INDEX* ]]; then
                 printf '  ok   %-6s %-45s -> SPA\n' "$method" "$path"
+            else
+                # nginx's own answer, such as the 404 of a scanner rule.
+                printf '  FAIL %-6s %-45s -> nginx (expected SPA)\n' "$method" "$path"
+                failures=$((failures + 1))
             fi
             ;;
     esac
@@ -217,6 +271,188 @@ echo "-- must reach the backend --"
 for spec in "${BACKEND_PATHS[@]}"; do check "$spec" backend; done
 echo "-- must be served by the SPA --"
 for spec in "${SPA_PATHS[@]}"; do check "$spec" spa; done
+
+pass() { printf '  ok   %s\n' "$1"; }
+fail() {
+    printf '  FAIL %s\n' "$1"
+    failures=$((failures + 1))
+}
+expect_status() { # <label> <actual> <expected>
+    if [ "$2" = "$3" ]; then pass "$1 -> $3"; else fail "$1 -> $2 (expected $3)"; fi
+}
+
+echo "-- scanner paths are nginx's 404 --"
+for spec in "${SCANNER_PATHS[@]}"; do
+    status="$(curl -s -X "${spec%% *}" -o "$WORK/scanner.body" -w '%{http_code}' "http://localhost:$PORT${spec#* }" --max-time 10 || true)"
+    if grep -qE 'SPA-INDEX|BACKEND-REACHED' "$WORK/scanner.body"; then status="$status with a page"; fi
+    expect_status "$spec" "$status" 404
+done
+
+# What the scanner rules must never catch, read from the source and not from a
+# list someone keeps: each file the web app ships, and each path it names in a
+# *_PATH constant. The build's own files (sw.js, manifest.webmanifest) are named
+# here, since no build has run. An SPA route added later is covered by this.
+echo "-- the web app's own files and paths are not scanner paths --"
+public_files="$(cd "$REPO_ROOT/frontend/public" && find . -type f ! -name '.*' | sed 's|^\.||')"
+app_paths="$(grep -rhoE "_PATH = '/[^']*'" "$REPO_ROOT/frontend/src" "$REPO_ROOT/packages" \
+    --include='*.ts' --include='*.tsx' --exclude-dir=node_modules | sed "s/.*'\(.*\)'/\1/")"
+own_paths="$(printf '%s\n' "$public_files" "$app_paths" /sw.js /workbox-2fbc6a65.js /manifest.webmanifest /favicon.ico | sort -u)"
+own_caught=0
+while IFS= read -r path; do
+    status="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$PORT$path" --max-time 10 || true)"
+    [ "$status" = "200" ] || { fail "GET $path -> $status (expected 200)"; own_caught=1; }
+done <<<"$own_paths"
+# The success marker: a moved directory would leave nothing to ask for.
+if [ "$(grep -c . <<<"$public_files")" -lt 10 ] || [ "$(grep -c . <<<"$app_paths")" -lt 5 ]; then
+    fail "found too few public files or path constants; the check did not run"
+elif [ "$own_caught" -eq 0 ]; then
+    pass "all $(grep -c . <<<"$own_paths") are served"
+fi
+
+# A backend prefix the scanner map does not exempt would lose any route whose
+# path has a dot. /mcp/ has its own 404 above, /health is the edge's.
+echo "-- every proxied prefix is exempt from the scanner rules --"
+while IFS= read -r prefix; do
+    probe_body="$(curl -s "http://localhost:$PORT/$prefix/x/.probe.json" --max-time 10 | head -1 || true)"
+    if [[ "$probe_body" == BACKEND-REACHED* ]]; then pass "/$prefix/"; else fail "/$prefix/ is judged by \$scanner_path in nginx.conf"; fi
+done < <(awk '!/^#/ && /# proxied/ && $1 != "mcp" {print $1}' "$REPO_ROOT/scripts/ci/backend-route-prefixes.txt")
+
+# Who the client is. Through the load balancer X-Forwarded-For ends in
+# "client, load balancer"; straight to Cloud Run it ends in "client". Everything
+# to the left is what the client sent. Each check uses addresses of its own
+# (RFC 5737 and RFC 3849 documentation ranges), so no limit spent in one
+# reaches another.
+LB4="$(awk '$2 == "1;" && $1 !~ /:/ {print $1; exit}' "$LB_CONF")"
+LB6="$(awk '$2 == "1;" && $1 ~ /:/ {print $1; exit}' "$LB_CONF")"
+BLOCKED_CLIENTS="$(sed 's/#.*//' "$BLOCKED_CONF" | awk 'NF {print $1}')"
+as_client() { # <x-forwarded-for> <method> <path> [curl args...]
+    local xff="$1" method="$2" path="$3"
+    shift 3
+    curl -s -o /dev/null -w '%{http_code}' -X "$method" -H "X-Forwarded-For: $xff" "$@" \
+        "http://localhost:$PORT$path" --max-time 10 || true
+}
+spend() { # <x-forwarded-for> <method> <path> <count>: the statuses, each with its count
+    local _
+    for _ in $(seq 1 "$4"); do
+        as_client "$1" "$2" "$3"
+        echo
+    done | sort | uniq -c | awk '{printf "%s%sx%s", sep, $1, $2; sep=" "}'
+}
+
+echo "-- blocked clients --"
+if [ -z "$LB4" ] || [ -z "$LB6" ]; then
+    fail "no IPv4 or no IPv6 load balancer address in $LB_CONF"
+fi
+if [ -z "$BLOCKED_CLIENTS" ]; then
+    pass "the list is empty; nothing to ask"
+else
+    while IFS= read -r blocked; do
+        address="${blocked%%/*}"
+        expect_status "$blocked through the load balancer" "$(as_client "$address, $LB4" GET /)" 403
+        expect_status "$blocked straight to Cloud Run" "$(as_client "$address" GET /api/x)" 403
+    done <<<"$BLOCKED_CLIENTS"
+    blocked="$(head -1 <<<"$BLOCKED_CLIENTS")"
+    blocked="${blocked%%/*}"
+    expect_status "a blocked client over IPv6's load balancer address" "$(as_client "$blocked, $LB6" GET /)" 403
+    expect_status "a blocked client forging an address to its left" "$(as_client "192.0.2.1, $blocked, $LB4" GET /)" 403
+    expect_status "a blocked client forging a load balancer hop" "$(as_client "192.0.2.1, $LB4, $blocked, $LB4" GET /)" 403
+    expect_status "the same straight to Cloud Run" "$(as_client "192.0.2.1, $LB4, $blocked" GET /)" 403
+    expect_status "a blocked client sending a second header" \
+        "$(as_client "192.0.2.1" GET / -H "X-Forwarded-For: $blocked, $LB4")" 403
+    expect_status "a visitor naming a blocked address through the load balancer" "$(as_client "$blocked, 192.0.2.2, $LB4" GET /)" 200
+    expect_status "a visitor naming one, and the load balancer, straight to Cloud Run" "$(as_client "$blocked, $LB4, 192.0.2.2" GET /)" 200
+    expect_status "a blocked address in X-Real-IP" "$(as_client "192.0.2.2, $LB4" GET / -H "X-Real-IP: $blocked")" 200
+fi
+expect_status "an ordinary visitor" "$(as_client "192.0.2.3, $LB4" GET /)" 200
+expect_status "an unreadable X-Forwarded-For" "$(as_client "unknown, ," GET /)" 200
+
+burst() { # <x-forwarded-for> <path> <count>: how many were served, how many refused
+    curl -s -Z --parallel-max 50 -H "X-Forwarded-For: $1" -o /dev/null -w '%{http_code}\n' \
+        "http://localhost:$PORT$2?n=[1-$3]" --max-time 60 | sort | uniq -c | awk '{printf "%s%sx%s", sep, $1, $2; sep=" "}' || true
+}
+
+# nginx dates a client's first request from the machine's boot, for every limit
+# but the last one it applies. Until a machine has been up for as long as a limit
+# takes to earn one request back (30 s, the device login's), that client is
+# admitted one request fewer. A CI runner can be younger than that.
+uptime_s="$(docker exec "$PROXY" cut -d. -f1 /proc/uptime)"
+if [ "$uptime_s" -lt 31 ]; then sleep $((31 - uptime_s)); fi
+
+echo "-- request limits --"
+device_login="$(for _ in 1 2; do
+    for step in "POST authorization" "GET" "GET" "GET" "POST review" "POST approval/options" "POST approve-web"; do
+        page="${step#* }"
+        [ "$page" = "$step" ] && page=""
+        as_client "198.51.100.10, $LB4" "${step%% *}" "/admin/device${page:+/$page}"
+        echo
+    done
+done | sort | uniq -c | awk '{printf "%sx%s", $1, $2}')"
+expect_status "two device logins in a row, seven requests each" "$device_login" 14x200
+expect_status "and one request more" "$(as_client "198.51.100.10, $LB4" POST /admin/device/review)" 200
+expect_status "the next at once is refused" "$(as_client "198.51.100.10, $LB4" POST /admin/device/approve-web)" 429
+expect_status "with another forged address in front" "$(as_client "192.0.2.77, 198.51.100.10, $LB4" POST /admin/device/authorization)" 429
+expect_status "and straight to Cloud Run, the same client" "$(as_client "198.51.100.10" GET /admin/device)" 429
+expect_status "another client is not" "$(as_client "198.51.100.11, $LB4" POST /admin/device/approve-web)" 200
+expect_status "nor one it names as its own forged hop" "$(as_client "198.51.100.10, 198.51.100.12, $LB4" POST /admin/device/approve-web)" 200
+expect_status "the token poll has its own allowance" "$(spend "198.51.100.10, $LB4" POST /admin/device/token 11)" 11x200
+expect_status "the refused client still reads other pages" "$(as_client "198.51.100.10, $LB4" GET /api/x)" 200
+expect_status "any page under it is in the same limit" "$(as_client "198.51.100.10, $LB4" POST /admin/device/approval/options)" 429
+expect_status "a path in another spelling is the same path" "$(as_client "198.51.100.10, $LB4" POST /admin//device/%61pprove-web)" 429
+for path in /oauth2/register /api/auth/register /api/auth/firebase /api/auth/forgot-password; do
+    expect_status "$path takes 11 at once from one client" "$(spend "198.51.100.20, $LB4" POST "$path" 12)" "11x200 1x429"
+done
+expect_status "a connector host pushes for forty athletes at once" "$(spend "198.51.100.22, $LB4" POST /oauth2/par 40)" 40x200
+expect_status "a CORS preflight is not in the strict limits" "$(as_client "198.51.100.20, $LB4" OPTIONS /oauth2/register)" 200
+# In parallel: one request is earned back every 3 s, which 22 in a row can outlast.
+expect_status "/oauth2/authorize takes 21 at once from one client" "$(burst "198.51.100.21, $LB4" /oauth2/authorize 22)" "21x200 1x429"
+expect_status "the web app's sign-in page and token endpoint are not in it" \
+    "$(as_client "198.51.100.21, $LB4" POST /oauth2/login) $(as_client "198.51.100.21, $LB4" POST /oauth2/token)" "200 200"
+# One host holds a whole IPv6 /64.
+expect_status "an IPv6 client's first eleven" "$(spend "2001:db8:1:2::1, $LB6" POST /oauth2/register 11)" 11x200
+expect_status "another address of its /64 shares them" "$(as_client "2001:db8:1:2:aaaa::9, $LB6" POST /oauth2/register)" 429
+expect_status "and straight to Cloud Run too" "$(as_client "2001:db8:1:2:bbbb::9" POST /oauth2/register)" 429
+expect_status "the load balancer's IPv6 address sent by a client is not its own" \
+    "$(as_client "2001:db8:1:2::1, $LB6, 198.51.100.23" POST /oauth2/register)" 200
+expect_status "the next /64 does not" "$(as_client "2001:db8:1:3::1, $LB6" POST /oauth2/register)" 200
+expect_status "a compressed /64" "$(spend "2001:db8::1, $LB6" POST /oauth2/register 12)" "11x200 1x429"
+expect_status "the same /64 with its zeros written out" "$(as_client "2001:db8:0:0:1::, $LB6" POST /oauth2/register)" 429
+expect_status "a /64 whose fourth group is zero" "$(spend "2001:db8:5::1, $LB6" POST /oauth2/register 12)" "11x200 1x429"
+expect_status "the same /64 with that zero written out" "$(as_client "2001:db8:5:0:a:b:c:d, $LB6" POST /oauth2/register)" 429
+expect_status "a /64 with zeros in the middle" "$(spend "2001:0:0:5::7, $LB6" POST /oauth2/register 12)" "11x200 1x429"
+expect_status "the same /64 with those zeros compressed" "$(as_client "2001::5:7:7:7:7, $LB6" POST /oauth2/register)" 429
+expect_status "a wider neighbour of it" "$(as_client "2001:db9::1, $LB6" POST /oauth2/register)" 200
+
+# The refusal itself: Retry-After, a JSON body, the security headers.
+curl -s -X POST -D "$WORK/429.headers" -o "$WORK/429.body" -H "X-Forwarded-For: 198.51.100.10, $LB4" \
+    "http://localhost:$PORT/admin/device/approve-web?state=$QUERY_SECRET" --max-time 10 || true
+if grep -qi '^retry-after: 30' "$WORK/429.headers" && grep -qi '^content-type: application/json' "$WORK/429.headers" \
+    && grep -qi '^x-content-type-options: nosniff' "$WORK/429.headers" \
+    && grep -qi '^access-control-allow-origin: \*' "$WORK/429.headers" \
+    && grep -qi '^access-control-expose-headers: retry-after' "$WORK/429.headers" \
+    && [ "$(jq -r .error "$WORK/429.body" 2>/dev/null)" = "too_many_requests" ]; then
+    pass "the 429 carries Retry-After, a JSON error, the CORS and the security headers"
+else
+    fail "the 429 lacks Retry-After: 30, its JSON error, the CORS or the security headers"
+fi
+# pierre-cli keeps polling on `slow_down` and ends the login on any other code.
+burst "198.51.100.13, $LB4" /admin/device/token 30 >/dev/null
+poll_error="$(curl -s -X POST -H "X-Forwarded-For: 198.51.100.13, $LB4" "http://localhost:$PORT/admin/device/token" --max-time 10 | jq -r .error 2>/dev/null || true)"
+expect_status "a device poll over its limit is told to slow down" "$poll_error" slow_down
+backend_429="$(curl -s -D - -H "X-Forwarded-For: 198.51.100.30, $LB4" "http://localhost:$PORT/api/routing-check-backend-429" --max-time 10 | tr -d '\r' || true)"
+if grep -qi '^retry-after: 77' <<<"$backend_429" && grep -q 'BACKEND-429' <<<"$backend_429"; then
+    pass "the backend's own 429 passes through as it is"
+else
+    fail "the backend's own 429 was replaced by the edge's"
+fi
+
+# Page loads: 230 requests at once four times over is a household opening the
+# app together, and must all be served. A flood from one client is cut off, and
+# another client does not notice.
+expect_status "four page loads at once from one client" "$(burst "198.51.100.40, $LB4" /assets/present-Ab12Cd34.js 920)" 920x200
+flood="$(burst "198.51.100.41, $LB4" /assets/present-Ab12Cd34.js 4000)"
+if [[ "$flood" == *x429* && "$flood" == *x200* ]]; then pass "a flood of 4000 is cut off -> $flood"; else fail "a flood of 4000 -> $flood (expected some 429)"; fi
+expect_status "another client during it" "$(as_client "198.51.100.42, $LB4" GET /)" 200
+expect_status "a provider's 900 pushes at once" "$(burst "198.51.100.43, $LB4" /webhooks/garmin/t/activities 900)" 900x200
 
 # MCP requests with no credential: on mcp.dravr.ai/mcp nginx answers any
 # request without a `Bearer` or `DPoP` token with the backend's 401 and
@@ -499,6 +735,21 @@ elif grep -qF -- "$CLIENT_SUPPLIED_ADDRESS" <<<"$proxy_logs"; then
 else
     echo "  ok   upstream error logged without the client-supplied address"
     echo "       ${upstream_error:0:160}"
+fi
+
+# A refusal must not reach the error log: its line carries the raw request
+# (query included) and dravr-frontend-nginx-faults alerts on every [error].
+if grep -qE 'limiting requests|access forbidden' <<<"$proxy_logs"; then
+    fail "nginx's error log names refused requests (limit_req_log_level, or a deny)"
+elif grep -qE '"path":"/admin/device/approve-web","status":429' <<<"$proxy_logs"; then
+    pass "a refusal is in the access log only"
+else
+    fail "no 429 in the access log; the check did not run"
+fi
+if grep -qE '198\.51\.100\.|2001:db8:|192\.0\.2\.' <<<"$proxy_logs"; then
+    fail "a client address reached nginx's logs"
+else
+    pass "no client address is logged"
 fi
 
 # ---------------------------------------------------------------------------

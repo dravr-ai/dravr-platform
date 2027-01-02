@@ -158,6 +158,11 @@ export interface FirebaseLoginData {
    * does; the server uses it only when the sign-in is a sign-up.
    */
   attribution?: SignupAttribution;
+  /**
+   * The create-account form's Cloudflare Turnstile token. The server asks for
+   * it only when the sign-in opens an account and the check is configured.
+   */
+  turnstileToken?: string;
 }
 
 /**
@@ -260,6 +265,7 @@ export function createAuthApi(
       // Backend expects id_token (snake_case); the attribution fields sit beside it.
       const response = await axios.post<FirebaseLoginResponse>(ENDPOINTS.AUTH.FIREBASE, {
         id_token: data.idToken,
+        ...(data.turnstileToken ? { turnstile_token: data.turnstileToken } : {}),
         ...data.attribution,
       });
       const result = response.data;

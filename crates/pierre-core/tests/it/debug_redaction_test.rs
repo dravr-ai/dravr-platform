@@ -113,7 +113,7 @@ fn a_group_invite_never_prints_its_code() {
 }
 
 #[test]
-fn a_device_authorization_never_prints_its_user_code() {
+fn a_device_authorization_never_prints_its_user_code_or_address() {
     let device = DeviceAuthorization {
         device_code_hash: "hash-1".to_owned(),
         user_code: "sentinel-usercode-7f3a".to_owned(),
@@ -121,8 +121,10 @@ fn a_device_authorization_never_prints_its_user_code() {
         approved_by: None,
         created_at: 1,
         expires_at: 2,
+        client_address: Some("203.0.113.73".to_owned()),
+        client_agent: None,
     };
-    let printed = printed_without(&device, &["sentinel-usercode-7f3a"]);
+    let printed = printed_without(&device, &["sentinel-usercode-7f3a", "203.0.113.73"]);
     assert!(printed.contains("DeviceAuthorization"), "{printed}");
 }
 

@@ -271,6 +271,12 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v3
 
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+
       - name: Describe the service
         id: describe
         env:

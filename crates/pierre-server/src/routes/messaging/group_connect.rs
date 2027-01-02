@@ -15,8 +15,8 @@
 //! - `GET` — whether the group is connected to a chat, and whether the caller
 //!   may change that. Any member, and the group's coach, may read it.
 //! - `POST` `{ "channel": "telegram" }` — a connect code with the link and
-//!   the typed fallback. Owner or coach only; refused while the group already
-//!   has a chat (one chat app per group).
+//!   the typed fallback. Owner or coach only, on their own signed-in session;
+//!   refused while the group already has a chat (one chat app per group).
 //! - `DELETE` — disconnect. Owner or coach only. The chat is told, and stays
 //!   ungrouped: its next message creates no group.
 
@@ -190,8 +190,9 @@ pub(crate) async fn create_chat_connection(
     Json(body): Json<CreateChatConnectionBody>,
 ) -> Result<Response, AppError> {
     let auth = extract_auth_from_headers(&headers, &resources).await?;
-    // A connected chat keeps acting for the group after a support session ends.
-    auth.refuse_impersonation(
+    // A connected chat keeps acting for the group after the credential that
+    // started it ends.
+    auth.require_own_session_for(
         resources.common.repos.admin_audit.as_ref(),
         "connect a group to a chat",
     )

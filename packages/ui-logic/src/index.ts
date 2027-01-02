@@ -72,6 +72,8 @@ export {
   signInAnswerLost,
   INVALID_SIGNUP_CODE_REASON,
   isInvalidSignupCode,
+  HUMAN_CHECK_REASON,
+  isHumanCheckRequired,
   COACH_INVITE_NOT_FOR_ACCOUNT_REASON,
   isCoachInviteNotForAccount,
   accountStatusRefusal,

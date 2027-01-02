@@ -22,7 +22,9 @@ use serde::Serialize;
 use crate::api_keys::{ApiKey, ApiKeyTier};
 use crate::config::rate_limit::RateLimitConfig;
 use pierre_core::constants::oauth_rate_limiting::{
-    INVITE_PREVIEW_ATTEMPTS, KNOWN_DEVICE_FAILURES, SIGNUP_CODE_ATTEMPTS,
+    DOCUMENT_FETCHES_PER_HOST, INVITE_PREVIEW_ATTEMPTS, KNOWN_DEVICE_FAILURES,
+    KNOWN_HOST_DOCUMENT_FETCHES, SIGNUP_CODE_ATTEMPTS, STRANGER_DOCUMENT_FETCHES,
+    STRANGER_DOCUMENT_FETCHES_IN_ALL,
 };
 use pierre_core::errors::AppResult;
 use pierre_core::models::{A2AClient, JwtMonthlyUsage, JwtUsage, User, WindowUsage};
@@ -304,7 +306,7 @@ pub enum OAuth2Endpoint {
     /// `POST /oauth2/register`
     Register,
     /// `POST /oauth2/par`, RFC 9126 pushed authorization requests, metered per
-    /// client address in a window of its own at the token endpoint's rate
+    /// client address at a rate of its own
     Par,
     /// `POST /oauth2/introspect`, RFC 7662 token introspection, metered per
     /// client address in a window of its own at the token endpoint's rate
@@ -332,6 +334,16 @@ pub enum OAuth2Endpoint {
     /// A read of the public invite card (`GET /api/invites/<code>`), metered
     /// per client address (carnet#1649)
     InvitePreview,
+    /// A fetch of a client metadata document from a host that never served a
+    /// valid one, metered per client address
+    StrangerDocument,
+    /// The same fetch, metered for every address together
+    StrangerDocumentInAll,
+    /// A fetch of a client metadata document from a host that served a valid
+    /// one before, metered per client address
+    KnownHostDocument,
+    /// The same fetch, metered per document host
+    DocumentHost,
 }
 
 impl OAuth2Endpoint {
@@ -352,6 +364,10 @@ impl OAuth2Endpoint {
             Self::SignUp => "sign_up",
             Self::SignupCode => "signup_code",
             Self::InvitePreview => "invite_preview",
+            Self::StrangerDocument => "stranger_document",
+            Self::StrangerDocumentInAll => "stranger_document_in_all",
+            Self::KnownHostDocument => "known_host_document",
+            Self::DocumentHost => "document_host",
         }
     }
 }
@@ -363,6 +379,8 @@ pub struct OAuth2RateLimitConfig {
     pub authorize_rpm: u32,
     /// Requests per minute for token endpoint
     pub token_rpm: u32,
+    /// Requests per minute for the pushed authorization request endpoint
+    pub par_rpm: u32,
     /// Grants one user's tokens may redeem at the token endpoint per window
     pub token_user_rpm: u32,
     /// Requests per minute for registration endpoint
@@ -385,6 +403,7 @@ impl OAuth2RateLimitConfig {
         Self {
             authorize_rpm: oauth_rate_limiting::AUTHORIZE_RPM, // 1 per second
             token_rpm: oauth_rate_limiting::TOKEN_RPM,         // 10 per second
+            par_rpm: oauth_rate_limiting::PAR_RPM,             // 5 per second
             token_user_rpm: oauth_rate_limiting::TOKEN_USER_RPM,
             register_rpm: oauth_rate_limiting::REGISTER_RPM, // 1 per 6 seconds
             password_confirm_rpm: oauth_rate_limiting::PASSWORD_CONFIRM_RPM,
@@ -400,6 +419,7 @@ impl OAuth2RateLimitConfig {
         Self {
             authorize_rpm: config.oauth_authorize_rpm,
             token_rpm: config.oauth_token_rpm,
+            par_rpm: config.oauth_par_rpm,
             token_user_rpm: config.oauth_token_user_rpm,
             register_rpm: config.oauth_register_rpm,
             password_confirm_rpm: config.password_confirm_rpm,
@@ -414,9 +434,8 @@ impl OAuth2RateLimitConfig {
     pub const fn get_limit(&self, endpoint: OAuth2Endpoint) -> u32 {
         match endpoint {
             OAuth2Endpoint::Authorize => self.authorize_rpm,
-            OAuth2Endpoint::Token | OAuth2Endpoint::Par | OAuth2Endpoint::Introspect => {
-                self.token_rpm
-            }
+            OAuth2Endpoint::Token | OAuth2Endpoint::Introspect => self.token_rpm,
+            OAuth2Endpoint::Par => self.par_rpm,
             OAuth2Endpoint::TokenUser => self.token_user_rpm,
             OAuth2Endpoint::Register => self.register_rpm,
             OAuth2Endpoint::PasswordConfirm => self.password_confirm_rpm,
@@ -426,6 +445,10 @@ impl OAuth2RateLimitConfig {
             OAuth2Endpoint::SignUp => self.sign_up_rpm,
             OAuth2Endpoint::SignupCode => SIGNUP_CODE_ATTEMPTS,
             OAuth2Endpoint::InvitePreview => INVITE_PREVIEW_ATTEMPTS,
+            OAuth2Endpoint::StrangerDocument => STRANGER_DOCUMENT_FETCHES,
+            OAuth2Endpoint::StrangerDocumentInAll => STRANGER_DOCUMENT_FETCHES_IN_ALL,
+            OAuth2Endpoint::KnownHostDocument => KNOWN_HOST_DOCUMENT_FETCHES,
+            OAuth2Endpoint::DocumentHost => DOCUMENT_FETCHES_PER_HOST,
         }
     }
 }
@@ -507,6 +530,25 @@ mod tests {
             grant_window_start(now),
             now - Elapsed::hours(1),
             "bug: the grant's window is not the last hour"
+        );
+    }
+
+    #[test]
+    fn a_push_is_metered_at_its_own_rate() {
+        let limits = OAuth2RateLimitConfig::from_rate_limit_config(&RateLimitConfig {
+            oauth_token_rpm: 7,
+            oauth_par_rpm: 3,
+            ..RateLimitConfig::default()
+        });
+        assert_eq!(
+            limits.get_limit(OAuth2Endpoint::Par),
+            3,
+            "bug: the push endpoint does not read its own setting"
+        );
+        assert_eq!(
+            limits.get_limit(OAuth2Endpoint::Token),
+            7,
+            "bug: the push setting changed the token endpoint's rate"
         );
     }
 

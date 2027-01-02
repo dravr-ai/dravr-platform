@@ -27,7 +27,7 @@ use dravr_tronc::dates::{CivilDate, Timestamp};
 use pierre_core::errors::AppResult;
 use pierre_core::models::coverage::WindowTotals;
 use pierre_core::models::{Activity, TenantId};
-use pierre_providers::ai_scope;
+use pierre_providers::ai_scope::{self, ActivityRow};
 use pierre_services::training_history_read::user_timezone;
 use uuid::Uuid;
 
@@ -87,6 +87,12 @@ pub struct ServedCount {
 /// own read tallied the same items. A served row is stored when the read
 /// returned a row of its provider and id.
 ///
+/// Toward a consent grant's row budget the count spends the rows of the
+/// workouts it sums, which its totals disclose, and no other row it read: a
+/// row outside the window's instants or its filter reaches no one. A row the
+/// list served already is not spent again ([`ai_scope::note_activities`]),
+/// and a read that fails spends nothing.
+///
 /// A list with no `after` and no rows has no window: nothing is counted.
 ///
 /// # Errors
@@ -129,30 +135,36 @@ pub async fn count_served_list(
 
     let mut accumulator = Accumulator::new(&ActivityQuery::totals_only(), &zone);
     let mut held: HashSet<(String, String)> = HashSet::new();
+    let mut summed: Vec<ActivityRow> = Vec::new();
     let athlete = Athlete { user_id, tenant_id };
-    let (read, _withheld) = ai_scope::tallied(visit_stored_workouts(
-        runtime,
-        athlete,
-        window,
-        keys,
-        ReadGate::Model,
-        &mut |workouts| {
-            for workout in workouts {
-                held.extend(workout.rows().map(|row| {
-                    (
-                        row.activity.provider().to_owned(),
-                        row.activity.id().to_owned(),
-                    )
-                }));
-                let start = workout.session.start_date();
-                if (opens..=closes).contains(&start) && (list.keep)(&workout.session) {
-                    accumulator.add(workout);
+    // The read's own count is dropped: what the totals disclose is counted
+    // below. Boxed: the scopes would otherwise carry the whole read inline.
+    let ((read, _withheld), _) =
+        ai_scope::counting_rows(ai_scope::tallied(Box::pin(visit_stored_workouts(
+            runtime,
+            athlete,
+            window,
+            keys,
+            ReadGate::Model,
+            &mut |workouts| {
+                for workout in workouts {
+                    held.extend(workout.rows().map(|row| {
+                        (
+                            row.activity.provider().to_owned(),
+                            row.activity.id().to_owned(),
+                        )
+                    }));
+                    let start = workout.session.start_date();
+                    if (opens..=closes).contains(&start) && (list.keep)(&workout.session) {
+                        accumulator.add(workout);
+                        summed.extend(workout.rows().map(|row| ActivityRow::of(&row.activity)));
+                    }
                 }
-            }
-        },
-    ))
-    .await;
+            },
+        ))))
+        .await;
     read?;
+    ai_scope::note_activities(summed);
     let folded = accumulator.finish();
     let unstored = list
         .served

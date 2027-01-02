@@ -23,6 +23,7 @@ use crate::helpers::notify_capture::{capture_logs, named};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::helpers::starter_browser::owners_routes;
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::models::{ConnectionType, TenantId};
@@ -33,7 +34,7 @@ use pierre_middleware::provider_link_token::{
     mint_link_token, MintProviderLinkTokenArgs, HOSTED_SIGNIN_PATH,
 };
 use pierre_routes_auth::chat_return::ChatReturn;
-use pierre_routes_auth::{AuthRoutes, AuthRoutesContext};
+use pierre_routes_auth::AuthRoutesContext;
 use serde_json::{json, Value};
 use tokio::time;
 use uuid::Uuid;
@@ -113,7 +114,7 @@ async fn signature(
         "{HOSTED_SIGNIN_PATH}?token={}",
         urlencoding::encode(&link)
     ))
-    .send(AuthRoutes::routes(resources.auth_routes_context()))
+    .send(owners_routes(resources.auth_routes_context()))
     .await
     .text();
     let marker = "chatSig: \"";
@@ -132,7 +133,7 @@ async fn ask_connected(resources: &Arc<ServerContext>, bearer: &str) -> (u16, Va
     let resp = AxumTestRequest::post("/api/providers/signin/connected")
         .header("authorization", &format!("Bearer {bearer}"))
         .json(&json!({ "target": "strava" }))
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send(owners_routes(resources.auth_routes_context()))
         .await;
     let status = resp.status();
     let text = resp.text();
@@ -263,7 +264,7 @@ async fn the_success_page_opens_the_tenants_bot() {
         ..resources.auth_routes_context()
     };
     let page = |path: String| {
-        let routes = AuthRoutes::routes(context.clone());
+        let routes = owners_routes(context.clone());
         // The picker's sessionless return reads the browser's language, as
         // a phone's browser sends it, rather than a `locale` in its URL.
         async move {
@@ -354,7 +355,7 @@ async fn the_servers_resolver_opens_the_tenants_active_bot_only() {
             AxumTestRequest::get(&format!(
                 "/providers/signin/success?channel=messenger&target=strava&locale=en&tenant={tenant}&chat_sig={sig}"
             ))
-            .send(AuthRoutes::routes(resources.auth_routes_context()))
+            .send(owners_routes(resources.auth_routes_context()))
             .await
             .text()
         }
@@ -403,7 +404,7 @@ async fn a_refused_bot_lookup_is_not_asked_again() {
     // One router, as the server builds it once: the resolver it holds is
     // the one that remembers. The test context's adapters send the Bot API
     // lookup to a port that refuses it.
-    let routes = AuthRoutes::routes(resources.auth_routes_context());
+    let routes = owners_routes(resources.auth_routes_context());
     let url = format!(
         "/providers/signin/success?channel=telegram&target=strava&locale=en&tenant={tenant}&chat_sig={sig}"
     );

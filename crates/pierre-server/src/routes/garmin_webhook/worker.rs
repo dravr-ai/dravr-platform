@@ -69,10 +69,9 @@ use pierre_services::garmin_push::{
     SummaryType,
 };
 use pierre_services::live_activities::LandedSession;
-use pierre_services::oauth_flow::OAuthService;
+use pierre_services::oauth_flow::{OAuthService, WithdrawnGrant};
 use pierre_services::periodic::spawn_periodic;
-use pierre_services::provider_revocation::DisconnectReason;
-use pierre_services::user_removal::ProviderDisconnector;
+use pierre_tool_runtime::protocol::grant_withdrawal::GrantWithdrawal;
 use pierre_tool_runtime::protocol::reauth_notice::flag_needs_reauth;
 use pierre_tool_runtime::protocol::AuthService;
 use pierre_tool_runtime::runtime::{SessionLandedSink, ToolRuntime};
@@ -85,7 +84,6 @@ use crate::mcp::resources::ServerContext;
 use crate::routes::webhooks::{report_sync, stamp_last_sync};
 use crate::services::activity_upload::MAX_UPLOAD_BYTES;
 use crate::services::cloud_tasks::TaskCreated;
-use crate::services::grant_withdrawal::GrantWithdrawal;
 use crate::services::turn_runner::{sequenced_task_id, CloudTasksRunner};
 use dravr_tronc::dates::Elapsed;
 
@@ -711,14 +709,16 @@ impl ServerHost {
 
 #[async_trait]
 impl GarminPushHost for ServerHost {
-    async fn deregister(&self, owner: GarminOwner) -> AppResult<()> {
+    async fn deregister(&self, owner: GarminOwner, received_at: Timestamp) -> AppResult<()> {
         // Only the Garmin API connection is withdrawn: the athlete removed
         // Dravr's API access in Garmin Connect, which says nothing about the
         // usr/pwd connection the platform's pair-wide disconnect would end too.
         // The grant goes through the withdrawal chokepoint, as a Strava
         // deauthorization and a seat reclaim do (carnet#1494): its rows and
         // what it contributed are deleted, a session beside it keeps serving,
-        // and an athlete it served alone is told to sign in again.
+        // and an athlete it served alone is told to sign in again. A push
+        // runs again for hours when it fails, so it is held to the grant of
+        // when it was received: one the athlete made since stays.
         let runtime: Arc<dyn ToolRuntime> = Arc::<ServerContext>::clone(&self.resources);
         let withdrawal = GrantWithdrawal::new(
             OAuthService::new(
@@ -732,17 +732,17 @@ impl GarminPushHost for ServerHost {
         // grant, and nothing when a repeated deregistration found none, so
         // this path emits no event of its own (carnet#1838).
         withdrawal
-            .disconnect(
+            .withdraw(
                 owner.user_id,
                 GARMIN,
                 owner.tenant_id,
-                DisconnectReason::ProviderRevoked,
+                &WithdrawnGrant::HeldAt(received_at),
             )
             .await?;
         info!(
             user_id = %owner.user_id,
             tenant_id = %owner.tenant_id,
-            "Garmin deregistered the athlete; any Garmin API connection they held and its data are deleted"
+            "Garmin deregistered the athlete; any Garmin API connection held when it did, and its data, are deleted"
         );
         Ok(())
     }

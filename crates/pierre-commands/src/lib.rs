@@ -426,8 +426,11 @@ pub trait CommandHandler: Send + Sync {
     /// every REST route that makes the same grant gives (carnet#1634): the
     /// chat route asks [`dispatch::command_outliving_support_session`] before
     /// the turn starts, and [`dispatch::try_dispatch`] asks again on the words
-    /// a tapped suggestion stands for. A withdrawal is not a grant: it
-    /// narrows who reads the athlete, so it answers `false`.
+    /// a tapped suggestion stands for. An outside client, such as an API key,
+    /// is refused it at the same two places
+    /// ([`dispatch::outside_command_refused`]): the command runs in Dravr's
+    /// own app or a linked chat. A withdrawal is not a grant: it narrows who
+    /// reads the athlete, so it answers `false`.
     ///
     /// The handler answers, like [`Self::resumes_thread`], because it is the
     /// only thing that knows what it writes. The default is `false`.

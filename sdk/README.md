@@ -137,7 +137,7 @@ client runs, and they persist in shell history and in the MCP host's configurati
 | Variable | Effect |
 |----------|--------|
 | `PIERRE_JWT_TOKEN` | Authenticates with a pre-issued OAuth access token; selects JWT auth mode. A Dravr sign-in session (the web or mobile app's token) is refused by `/mcp` |
-| `PIERRE_API_KEY` | Authenticates with a Dravr API key (`POST /api/keys`); selects API key mode |
+| `PIERRE_API_KEY` | Authenticates with a Dravr API key, created while signed in to Dravr (`POST /api/keys`; a key cannot create another key); selects API key mode |
 | `PIERRE_OAUTH_CLIENT_SECRET` | Client secret for the `--oauth-client-id` given; selects OAuth auth mode |
 
 The first one set, in that order, decides the mode. With none of them set, the client registers

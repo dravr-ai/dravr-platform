@@ -466,6 +466,19 @@ impl A2AServer {
         }
 
         let tool = Self::extract_tool_intent(&message).map(|(tool, _)| tool);
+        // Before the task is opened, so a refused address leaves none behind.
+        let push_config = match Self::admit_inline_push_config(
+            configuration.push_notification_config,
+            request.id.as_ref(),
+        )
+        .await
+        {
+            Ok(push_config) => push_config,
+            Err(err) => {
+                Self::record_refused_send(resources, &principal, tool.as_deref()).await;
+                return *err;
+            }
+        };
         let mut prepared =
             match Self::prepare_send(resources, &principal, message, request.id.as_ref()).await {
                 Ok(prepared) => prepared,
@@ -476,11 +489,11 @@ impl A2AServer {
             };
         prepared.text_turn = text_turn;
 
-        if let Some(config_input) = configuration.push_notification_config {
+        if let Some(push_config) = push_config {
             if let Err(err) = Self::store_push_config(
                 resources,
                 &prepared.task_id,
-                config_input,
+                push_config,
                 request.id.as_ref(),
             )
             .await
@@ -1006,6 +1019,19 @@ impl A2AServer {
         Self::admit_tool_message(resources, &principal, &message, request.id.as_ref()).await?;
 
         let tool = Self::extract_tool_intent(&message).map(|(tool, _)| tool);
+        // Before the task is opened, so a refused address leaves none behind.
+        let push_config = match Self::admit_inline_push_config(
+            configuration.push_notification_config,
+            request.id.as_ref(),
+        )
+        .await
+        {
+            Ok(push_config) => push_config,
+            Err(err) => {
+                Self::record_refused_send(resources, &principal, tool.as_deref()).await;
+                return Err(err);
+            }
+        };
         let mut prepared =
             match Self::prepare_send(resources, &principal, message, request.id.as_ref()).await {
                 Ok(prepared) => prepared,
@@ -1016,11 +1042,11 @@ impl A2AServer {
             };
         prepared.text_turn = text_turn;
 
-        if let Some(config_input) = configuration.push_notification_config {
+        if let Some(push_config) = push_config {
             if let Err(err) = Self::store_push_config(
                 resources,
                 &prepared.task_id,
-                config_input,
+                push_config,
                 request.id.as_ref(),
             )
             .await

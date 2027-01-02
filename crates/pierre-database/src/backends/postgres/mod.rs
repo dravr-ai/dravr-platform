@@ -12,6 +12,8 @@
 pub mod a2a;
 /// The A2A reaper's bulk fail of tasks a dead instance left non-terminal
 pub mod a2a_task_reaper;
+/// The browser that chose an account's password, and its session cut-off (Postgres)
+pub mod account_access;
 /// Account deletion with its receipt (`Postgres`) backing `AccountDeletionRepository`.
 pub mod account_deletion;
 /// Whole-account reset (`Postgres`) backing `AccountResetRepository`.
@@ -197,6 +199,8 @@ pub mod routines;
 pub mod security;
 /// Seeder repository for seed-only database operations
 pub mod seeder;
+/// Accounts strangers' sign-up opened lately, for the hourly ceiling (Postgres)
+pub mod self_serve_signups;
 /// Landed workouts still to react to, recorded before the write returns (`PostgreSQL`)
 pub mod session_landing_jobs;
 /// First-party refresh tokens — the credential a device holds between JWTs (Postgres)

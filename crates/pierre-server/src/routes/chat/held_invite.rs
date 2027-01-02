@@ -113,15 +113,16 @@ pub(super) enum RefusalReason {
 /// before anything else: an account that holds none is answered without a
 /// tenant lookup, whose refusal would sign it out.
 ///
-/// A support session is refused before anything is read (carnet#1634):
-/// joining grants the group's coach sharing, and a coach invite attaches the
-/// coach who reads every member, so neither may outlive the admin's session.
+/// Only the account's own session joins; any other credential is refused
+/// before anything is read (carnet#1634): joining grants the group's coach
+/// sharing, and a coach invite attaches the coach who reads every member, so
+/// neither may outlive a support session or an API key.
 ///
 /// # Errors
 ///
-/// Authentication and tenant failures, a support session's `403`, and a
-/// repository or service failure before the join is decided, which keeps the
-/// hold for the next attempt.
+/// Authentication and tenant failures, the `403` of a support session or an
+/// API key, and a repository or service failure before the join is decided,
+/// which keeps the hold for the next attempt.
 pub(super) async fn join_held_invite(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
@@ -129,7 +130,7 @@ pub(super) async fn join_held_invite(
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
     let repos = &resources.common.repos;
-    auth.refuse_impersonation(repos.admin_audit.as_ref(), "join a held group invite")
+    auth.require_own_session_for(repos.admin_audit.as_ref(), "join a held group invite")
         .await?;
     let Some(hold) = repos.signup_codes.held_group_invite(auth.user_id).await? else {
         return Ok(answer(JoinHeldInviteResponse::None));

@@ -81,6 +81,8 @@ pub(super) async fn list_participants(
 
 /// Add a user to the conversation.
 ///
+/// Only the account's own signed-in session adds someone.
+///
 /// Cross-tenant is refused explicitly: a conversation lives in one tenant
 /// and every participant is a member of it, so a user with no `tenant_users`
 /// row there is answered with 403 rather than silently written as a
@@ -102,6 +104,9 @@ pub(super) async fn add_participant(
     .await?;
     let tenant_id = get_tenant_id(&auth, &resources).await?;
     let conversation = require_participant(&resources, &conversation_id, &auth, tenant_id).await?;
+    // After an API key ends too, on a thread the key opened: any other thread
+    // was refused it as unavailable over its transport just above.
+    auth.require_own_session()?;
     // The personal thread is the athlete and Dravr alone — the thread Home
     // opens and the coach posts into. Talking with someone else is a group
     // (carnet#840).

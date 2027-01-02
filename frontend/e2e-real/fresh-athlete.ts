@@ -32,6 +32,28 @@ export async function currentLegalAcceptance(ctx: APIRequestContext): Promise<Re
 }
 
 /**
+ * Lift the sign-up ceilings, which a suite that opens an account per spec
+ * would reach within the hour.
+ */
+export async function liftSignupCeilings(ctx: APIRequestContext, admin: string): Promise<void> {
+  const lifted = await ctx.put('/api/admin/settings/signup', {
+    headers: { Authorization: `Bearer ${admin}` },
+    data: { daily_limit: 0, hourly_limit: 0 },
+  });
+  expect(lifted.ok(), `signup settings failed: ${lifted.status()}`).toBeTruthy();
+}
+
+/** The id of the pending account at `email`: a registration that waits never names it. */
+export async function pendingAccountId(ctx: APIRequestContext, admin: string, email: string): Promise<string> {
+  const pending = await ctx.get('/api/admin/pending-users', { headers: { Authorization: `Bearer ${admin}` } });
+  expect(pending.ok(), `pending-users failed: ${pending.status()}`).toBeTruthy();
+  const { data } = (await pending.json()) as { data: { users: { id: string; email: string }[] } };
+  const account = data.users.find((user) => user.email === email.toLowerCase());
+  expect(account, `no pending account at ${email}`).toBeDefined();
+  return account!.id;
+}
+
+/**
  * Register an athlete named `displayName` with the analytics answer the sign-up
  * form always sends, approve them as the seeded admin, and return their id.
  * `legalAcceptance` is the ticked legal box; an account registered without one
@@ -44,6 +66,8 @@ export async function registerApprovedAthlete(
   displayName: string,
   legalAcceptance: Record<string, unknown> | undefined,
 ): Promise<string> {
+  const admin = await accessToken(ctx, ADMIN_EMAIL, ADMIN_PASSWORD);
+  await liftSignupCeilings(ctx, admin);
   // The sign-up form always sends its usage-analytics answer; an account
   // registered without one would stop on the onboarding question (carnet#1366).
   const registered = await ctx.post('/api/auth/register', {
@@ -56,16 +80,16 @@ export async function registerApprovedAthlete(
     },
   });
   expect(registered.status(), `register failed: ${registered.status()}`).toBe(201);
-  const { user_id: userId, user_status: status } = await registered.json();
+  const { user_id: activeId, user_status: status } = await registered.json();
+  const userId: string = status === 'pending' ? await pendingAccountId(ctx, admin, email) : activeId;
   if (status === 'pending') {
-    const admin = await accessToken(ctx, ADMIN_EMAIL, ADMIN_PASSWORD);
     const approved = await ctx.post(`/api/admin/approve-user/${userId}`, {
       headers: { Authorization: `Bearer ${admin}` },
       data: { reason: `e2e ${displayName}` },
     });
     expect(approved.ok(), `approve-user failed: ${approved.status()}`).toBeTruthy();
   }
-  return userId as string;
+  return userId;
 }
 
 /** Register a fresh athlete named `displayName`, approve them as the seeded admin, and return a bearer for them. */

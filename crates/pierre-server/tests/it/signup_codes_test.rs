@@ -41,6 +41,8 @@ use common::{
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
 use helpers::axum_test::AxumTestRequest;
 use helpers::notify_capture::{capture_logs_and_spans, capture_notify, named};
+use helpers::sign_up::with_bot_check;
+use pierre_auth::human_check::HumanCheckVerdict;
 use pierre_config::constants::oauth_rate_limiting::SIGNUP_CODE_ATTEMPTS;
 use pierre_core::admin::models::{AdminPermission, CreateAdminTokenRequest};
 use pierre_core::errors::ErrorCode;
@@ -92,6 +94,7 @@ async fn register(router: Router, email: &str, code: Option<&str>) -> (u16, Valu
         "email": email,
         "password": PASSWORD,
         "legal_acceptance": current_box(),
+        "turnstile_token": "vouched",
     });
     if let Some(code) = code {
         body["signup_code"] = json!(code);
@@ -177,7 +180,8 @@ async fn confirm_email(resources: &ServerContext, user_id: Uuid) -> UserStatus {
 }
 
 async fn set_policy(resources: &ServerContext, update: SignupPolicyUpdate) {
-    set_signup_policy(&resources.agent.database, update)
+    let human_check = resources.auth.human_check.is_some();
+    set_signup_policy(&resources.agent.database, update, human_check)
         .await
         .unwrap();
 }
@@ -662,7 +666,10 @@ async fn a_pending_admin_redeems_no_code_and_spends_no_use() {
 /// confirmation link.
 #[tokio::test]
 async fn proving_its_address_activates_a_sign_up_and_never_a_pending_admin() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = with_bot_check(
+        &create_test_server_resources().await.unwrap(),
+        HumanCheckVerdict::Passed,
+    );
     set_policy(
         &resources,
         SignupPolicyUpdate {
@@ -872,9 +879,9 @@ async fn a_coachs_code_approves_the_account_and_joins_the_coachs_group() {
     assert_eq!(coach_code.redeemed_by.len(), 1);
 }
 
-/// An address an admin already allowed registers active on its own; the
-/// coach's code it also carries must still join the coach's group, and count
-/// as used, rather than being refused as "already active" and dropped.
+/// An address an admin already allowed needs no code to get in once it is
+/// proven; the coach's code it also carries must still join the coach's group,
+/// and count as used.
 #[tokio::test]
 async fn a_coachs_code_still_joins_the_group_when_the_address_was_already_allowed() {
     let resources = create_test_server_resources().await.unwrap();
@@ -900,14 +907,15 @@ async fn a_coachs_code_still_joins_the_group_when_the_address_was_already_allowe
     let (status, body) = register(auth_routes(&resources), email, Some(&code)).await;
     assert_eq!(status, 201, "{body}");
     assert_eq!(
-        body["activation"], "active",
-        "the allow activates it: {body}"
+        body["activation"], "confirm_email",
+        "neither the allow nor the code proves the address: {body}"
     );
     let athlete = account(&resources, email).await;
+    assert_eq!(athlete.user_status, UserStatus::Pending, "not proven yet");
     assert_eq!(
-        athlete.user_status,
+        confirm_email(&resources, athlete.id).await,
         UserStatus::Active,
-        "the allowed address is active at once"
+        "the proven address is in"
     );
     assert!(
         resources
@@ -918,7 +926,7 @@ async fn a_coachs_code_still_joins_the_group_when_the_address_was_already_allowe
             .await
             .unwrap()
             .is_some(),
-        "the coach's code joins the coach's group even though the allow already activated the account"
+        "the coach's code joins the coach's group though the allow needed no code"
     );
     let listed = signup_codes::list(&resources.common.repos).await.unwrap();
     let coach_code = listed
@@ -1110,7 +1118,7 @@ async fn the_admin_routes_mint_once_list_by_hint_and_revoke() {
 #[tokio::test]
 async fn the_reset_restarts_the_daily_count_and_keeps_the_limit() {
     let resources = create_test_server_resources().await.unwrap();
-    let bearer = admin_bearer(&resources, vec![AdminPermission::ManageUsers]).await;
+    let bearer = platform_bearer(&resources).await;
     register(auth_routes(&resources), "before-reset@example.com", None).await;
     let existing = resources
         .common
@@ -1213,7 +1221,7 @@ async fn an_admin_revokes_a_coachs_code() {
 #[tokio::test]
 async fn a_reset_older_than_a_day_changes_nothing() {
     let resources = create_test_server_resources().await.unwrap();
-    let bearer = admin_bearer(&resources, vec![AdminPermission::ManageUsers]).await;
+    let bearer = platform_bearer(&resources).await;
     register(auth_routes(&resources), "inside-the-day@example.com", None).await;
     let day_count = resources
         .common
@@ -1333,12 +1341,9 @@ async fn a_code_at_a_deleted_accounts_address_waits_for_review_once_and_spends_n
     drop(guard);
 
     assert_eq!(status, 201, "{body}");
-    assert!(
-        body["message"]
-            .as_str()
-            .unwrap()
-            .contains("pending admin approval"),
-        "a code never vouches for a deleted account's address: {body}"
+    assert_eq!(
+        body["activation"], "confirm_email",
+        "the answer does not say the address had an account: {body}"
     );
     assert_eq!(
         named(&events, "user.pending_approval").len(),
@@ -1346,6 +1351,11 @@ async fn a_code_at_a_deleted_accounts_address_waits_for_review_once_and_spends_n
         "the account is announced for review once"
     );
     let newcomer = account(&resources, "held@example.com").await;
+    assert_eq!(
+        confirm_email(&resources, newcomer.id).await,
+        UserStatus::Pending,
+        "a code never vouches for a deleted account's address"
+    );
     assert!(repos
         .signup_codes
         .redemption_for(newcomer.id)

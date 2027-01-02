@@ -31,11 +31,13 @@ crates/pierre-auth/src/auth/method.rs:An API key cannot be exchanged for a sessi
 crates/pierre-auth/src/auth/method.rs:An MCP token cannot be exchanged for a session; sign in to obtain one
 crates/pierre-auth/src/auth/method.rs:An admin acting as this account cannot leave a credential, grant or consent behind; only the account's owner can do this
 crates/pierre-auth/src/auth/method.rs:An impersonation token cannot be exchanged for a session
+crates/pierre-auth/src/auth/method.rs:Only your own signed-in Dravr session can do this; an API key or a connected app's token cannot
 crates/pierre-auth/src/passkeys.rs:Every passkey on this account is on hold until at least {approves_after}
 crates/pierre-auth/src/passkeys.rs:No passkey is registered on this account
 crates/pierre-auth/src/passkeys.rs:This passkey can no longer confirm this
 crates/pierre-auth/src/passkeys.rs:This passkey confirmation was made for another action
 crates/pierre-auth/src/passkeys.rs:Your passkey did not confirm this
+crates/pierre-commands/src/dispatch.rs:Run this command in Dravr's own app or a linked chat, not over this interface.
 crates/pierre-core/src/admin/models.rs:Permission required: {permission}
 crates/pierre-core/src/admin/scope.rs:Only an admin can read across every tenant
 crates/pierre-core/src/admin/scope.rs:This setting applies to the whole platform; a token that does not reach every tenant cannot read or change it
@@ -53,6 +55,7 @@ crates/pierre-groups/src/creation_policy.rs:Group creation is not enabled for yo
 crates/pierre-groups/src/creation_policy.rs:Group creation requires admin privileges. Contact your tenant administrator.
 crates/pierre-groups/src/service.rs:Your plan does not include group coaching
 crates/pierre-middleware/src/admin_guard.rs:Admin privileges required
+crates/pierre-middleware/src/admin_guard.rs:The admin console is served to a signed-in admin session only
 crates/pierre-middleware/src/auth.rs:A personal MCP token is accepted only by the MCP endpoint
 crates/pierre-middleware/src/auth.rs:This access token was delegated to an application and is accepted only by the MCP and A2A endpoints
 crates/pierre-middleware/src/auth.rs:token_kind_unauthorized: an agent_write token is accepted only by the agent-write endpoint
@@ -79,7 +82,6 @@ crates/pierre-routes-agents/src/agents/user.rs:Only the agent's author can submi
 crates/pierre-routes-auth/src/account_deletion.rs:An account can only be deleted from a signed-in session
 crates/pierre-routes-auth/src/data_export.rs:Your personal data can only be reached from your own signed-in session
 crates/pierre-routes-auth/src/sciotte_caller.rs:This login link is for another provider; ask for a fresh link for this one
-crates/pierre-routes-auth/src/signup_guards.rs:We could not confirm you are not a bot. Complete the check again, then retry.
 crates/pierre-routes-auth/src/token_errors.rs:This account may not sign in to this app
 crates/pierre-routes-dashboard/src/lib.rs:Admin role required for usage analytics
 crates/pierre-routes-groups/src/delegated_connections.rs:Only a member decides what their coach may do
@@ -116,6 +118,7 @@ crates/pierre-server/src/routes/chat/own_plan_send.rs:Your calendar is written b
 crates/pierre-server/src/routes/chat/participants.rs:Cannot add a user who is not a member of this conversation's tenant
 crates/pierre-server/src/routes/chat/room_quote.rs:That message is not shared with you
 crates/pierre-server/src/routes/check_in_answers.rs:The athlete's check-in is answered only in Dravr, never by outside AI apps.
+crates/pierre-server/src/routes/coach_brief.rs:The morning brief is read and changed in Dravr's own app or channels, not over this interface.
 crates/pierre-server/src/routes/coach_brief.rs:The morning digest is read in Dravr's own app or channels, not over this interface.
 crates/pierre-server/src/routes/coach_brief.rs:You do not coach this athlete, or they do not share their training with you
 crates/pierre-server/src/routes/coach_roster.rs:Only a coach attached to a group can read a roster
@@ -128,12 +131,11 @@ crates/pierre-server/src/routes/imports.rs:The import link names an account outs
 crates/pierre-server/src/routes/imports.rs:This origin may not upload
 crates/pierre-server/src/routes/messaging/config.rs:Only tenant owners or administrators can manage messaging channel configuration
 crates/pierre-server/src/routes/messaging/group_connect.rs:Only the group's owner or coach can connect it to a chat
-crates/pierre-server/src/routes/messaging/linking/oauth_link.rs:This link was started from another Dravr account, or from a browser that is not signed in to it. Start the link again from the Dravr app you want to link.
 crates/pierre-server/src/routes/messaging/slack_actions/ops_card.rs:A tier is raised only by an active admin
 crates/pierre-server/src/routes/messaging/slack_actions/ops_card.rs:Coach access is decided only by an active admin
 crates/pierre-server/src/routes/onboarding.rs:The athlete's health screen is answered only in Dravr, never by outside AI apps.
 crates/pierre-server/src/routes/onboarding.rs:Whether a coach trains is set only in Dravr, never by outside AI apps.
-crates/pierre-server/src/routes/whats_new.rs:What's New reaches every tenant: a token scoped to one tenant cannot manage it
+crates/pierre-server/src/routes/user_routines.rs:Your routines are read and changed in Dravr's own app or channels, not over this interface.
 crates/pierre-server/src/services/archive_import/upload.rs:This origin may not upload
 crates/pierre-server/src/services/memory_facts.rs:The athlete's agent's memory is changed only in Dravr, never by outside AI apps.
 crates/pierre-server/src/services/memory_facts.rs:The athlete's agent's memory is never served to outside AI apps. The athlete still sees it in Dravr.
@@ -151,6 +153,7 @@ crates/pierre-services/src/coached_athlete.rs:{athlete} has stopped sharing thei
 crates/pierre-services/src/group_coach_claim.rs:Only the group's owner, with coach access, can become its coach
 crates/pierre-services/src/group_invite_hold.rs:This coach link is not for your account.
 crates/pierre-services/src/passkey_enrolment.rs:Removing an active passkey needs a confirmation with one of your passkeys
+crates/pierre-services/src/signup_guards.rs:We could not confirm you are not a bot. Complete the check again, then retry.
 crates/pierre-services/src/trains_setting.rs:Only a coach can say whether they also train
 crates/pierre-tool-runtime/src/context.rs:Admin privileges required for this operation
 crates/pierre-tool-runtime/src/context.rs:Tenant context required for this operation

@@ -309,7 +309,7 @@ impl ServerBackfillNotifier {
         }
     }
 
-    /// Resolve the originating channel for a Pierre conversation id, or `None`
+    /// Resolve the originating channel for `user_id`'s Pierre conversation, or `None`
     /// when the conversation has moved/gone (the staleness guard) or the row is
     /// missing channel routing.
     ///
@@ -318,13 +318,14 @@ impl ServerBackfillNotifier {
     /// the routing decision is unit-testable without a channel adapter.
     async fn resolve_route(
         &self,
+        user_id: Uuid,
         tenant_id: TenantId,
         pierre_conversation_id: &str,
     ) -> Option<ResolvedRoute> {
         let session = self
             .lookup_session(tenant_id, pierre_conversation_id)
             .await?;
-        let route = ResolvedRoute::of_session(&self.repos, &session, tenant_id).await?;
+        let route = ResolvedRoute::of_session(&self.repos, &session, tenant_id, user_id).await?;
         // Observability: the route resolved, so the notice is about to send.
         // A silent drop once left no trace when every DM push died; the
         // absence of this line is what makes a future drop diagnosable.
@@ -351,7 +352,7 @@ impl ServerBackfillNotifier {
         pierre_conversation_id: &str,
     ) -> Option<ResolvedRoute> {
         let route = self
-            .resolve_route(tenant_id, pierre_conversation_id)
+            .resolve_route(user_id, tenant_id, pierre_conversation_id)
             .await?;
         match athlete_last_wrote_in_app(
             &self.repos,

@@ -24,6 +24,7 @@ pub mod demo_data;
 pub mod directory_reviewer;
 pub mod llm_usage;
 pub mod mobility;
+pub mod published_passwords;
 pub mod synthetic_activities;
 pub mod trainingpeaks_delegation;
 pub mod verdict_conversation;

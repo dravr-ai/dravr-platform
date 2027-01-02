@@ -18,8 +18,8 @@ use crate::groups::GroupRoutes;
 ///
 /// Turning peer sharing on widens who reads every member, as each member's
 /// own peer consent does, so an admin's support session is refused it with
-/// the audited `403` every support-session grant gets; turning it off is
-/// served (carnet#1634).
+/// the audited `403` every support-session grant gets, and an API key is
+/// refused it too; turning it off is served (carnet#1634).
 ///
 /// An owner or admin may change every setting. The human coach attached to
 /// the group (`coaching_groups.coach_user_id`) is not a member of it, and may
@@ -42,7 +42,7 @@ pub(crate) async fn authorize_group_update<C: GroupsCtx + MiddlewareCtx>(
     request: &UpdateGroupRequest,
 ) -> Result<(), AppError> {
     if request.peer_data_sharing == Some(true) {
-        auth.refuse_impersonation(
+        auth.require_own_session_for(
             resources.repos().admin_audit.as_ref(),
             "turn on a group's peer sharing",
         )

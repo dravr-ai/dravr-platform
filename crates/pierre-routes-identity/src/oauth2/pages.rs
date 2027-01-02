@@ -35,6 +35,7 @@ use super::login_text::{LoginPageLabels, LoginText};
 use super::passkey_approval::PasskeyGate;
 use super::picker::GrantChoice;
 use super::OAuth2Routes;
+use crate::oauth2_rate_limited::with_wait;
 
 /// Parameters for generating OAuth login HTML
 #[derive(Clone, Copy)]
@@ -269,7 +270,8 @@ impl OAuth2Routes {
         include_str!("../../templates/oauth_login_error.html");
 
     /// Render HTML error page for OAuth errors shown in browser: 429 for
-    /// `too_many_requests`, 503 for `temporarily_unavailable`, else 400
+    /// `too_many_requests`, 503 for `temporarily_unavailable`, else 400, with
+    /// the error's wait as `Retry-After` when it names one
     pub(crate) fn render_oauth_error_response(
         error: &OAuth2Error,
         text: &ConsentText<'_>,
@@ -278,7 +280,10 @@ impl OAuth2Routes {
         // reading it (RFC 6749 §5.2), never a server's internal detail.
         let html = Self::error_page_html(&text.refusal(error), text);
 
-        (error.http_status(), Html(html)).into_response()
+        with_wait(
+            (error.http_status(), Html(html)).into_response(),
+            error.retry_after,
+        )
     }
 
     /// Render the consent screen for a not-yet-granted authorization request,

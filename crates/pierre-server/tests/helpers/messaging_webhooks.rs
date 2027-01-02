@@ -54,6 +54,9 @@ impl TestChannel {
     }
 }
 
+/// The Discord application the interactions built here are addressed to.
+pub(crate) const DISCORD_APPLICATION_ID: &str = "test-discord-app";
+
 /// Test secrets and Ed25519 keypair used to sign outbound test webhooks.
 ///
 /// Generate once per test process via [`ChannelSecrets::generate`] and share
@@ -215,7 +218,7 @@ pub(crate) fn discord_webhook(
     let body_value = json!({
         "type": 2,
         "id": format!("interaction_{msg_id}"),
-        "application_id": "test-discord-app",
+        "application_id": DISCORD_APPLICATION_ID,
         "channel_id": "channel-test",
         "member": {
             "user": { "id": sender_id, "username": "cmdtest" }
@@ -225,6 +228,16 @@ pub(crate) fn discord_webhook(
             "options": [{ "name": "text", "value": text, "type": 3 }]
         }
     });
+    signed_discord_webhook(body_value, secrets)
+}
+
+/// Sign `body_value` as Discord signs what it posts to the interactions
+/// endpoint, with Ed25519 over the timestamp and the body.
+#[must_use]
+pub(crate) fn signed_discord_webhook(
+    body_value: Value,
+    secrets: &ChannelSecrets,
+) -> WebhookRequest {
     let body_bytes = serde_json::to_vec(&body_value).expect("serialize discord body");
     let timestamp = Timestamp::now().epoch_seconds().to_string();
     let mut message = Vec::with_capacity(timestamp.len() + body_bytes.len());

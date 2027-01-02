@@ -20,17 +20,17 @@
 //!   takes itself out of the active status;
 //! - whether the caller may act on an admin account: **the rank rule**.
 //!
-//! The rank rule: suspending, approving, deleting, disconnecting or
-//! resetting an admin account takes from an admin, or hands whoever asks,
-//! every power. So it takes a platform caller: an admin's console session,
-//! a device login, a super-admin service token, or `pierre-cli` on the
-//! host. It is the caller the scope rule calls
+//! The rank rule: suspending, approving, deleting, disconnecting or resetting
+//! an admin account, or issuing or revoking its API key, takes from an admin,
+//! or hands whoever asks, every power. So it takes a platform caller: an
+//! admin's console session, a device login, a super-admin service token, or
+//! `pierre-cli` on the host. It is the caller the scope rule calls
 //! [`ScopeCaller::Platform`](pierre_core::admin::scope::ScopeCaller::Platform).
 //! A scoped service token, the Slack room and a sign-up rule are refused an
 //! admin account. An account's own holder acts on its own account only,
-//! whatever its role: deleting one's own account is every holder's right,
-//! an admin's included, and the last active admin is still refused by the
-//! deletion itself.
+//! whatever its role: deleting one's own account is every holder's right, an
+//! admin's included, and the last active admin is still refused by the deletion
+//! itself.
 //!
 //! The rule is applied in one place, [`AccountCaller::acting_on`], which
 //! hands back the account as an [`ActingOn`]. Every account write takes an

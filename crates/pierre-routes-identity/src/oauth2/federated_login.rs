@@ -26,6 +26,7 @@
 //! ([`Provider`]).
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 use axum::{
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -44,6 +45,7 @@ use pierre_database::backends::shared::keyring::SealDomain;
 use pierre_database::database::repositories::SecurityRepository;
 use pierre_middleware::redaction::mask_email;
 use pierre_services::auth::FederatedIdentity;
+use pierre_services::signup_guards::is_human_check_refused;
 use pierre_services::signup_policy::{self, SIGNUP_PAUSED};
 use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
@@ -272,6 +274,7 @@ impl OAuth2Routes {
     /// the athlete signs in anywhere. The refusal page otherwise.
     pub(super) async fn checked_sign_in_request(
         context: &OAuth2Context,
+        client: IpAddr,
         params: HashMap<String, String>,
         text: &ConsentText<'_>,
     ) -> Result<AuthorizeRequest, Box<Response>> {
@@ -287,6 +290,7 @@ impl OAuth2Routes {
             }
         };
         match Self::authorization_server(context)
+            .for_client(Some(client))
             .check_authorize_request(&request)
             .await
         {
@@ -416,9 +420,15 @@ impl OAuth2Routes {
     /// browser that names its languages starts it in the one that consent
     /// would be in. Dravr's own apps set theirs, and a request naming none
     /// says nothing about its reader.
+    ///
+    /// A sign-in from `client` that opens an account passes the sign-up
+    /// guards first, as the web app's does (carnet#2224). This page renders
+    /// no bot check, so where one is configured a newcomer goes to the web
+    /// app's create-account form, which does.
     pub(super) async fn complete_sign_in(
         context: &OAuth2Context,
         provider: Provider,
+        client: IpAddr,
         request: &AuthorizeRequest,
         identity: FederatedIdentity<'_>,
         headers: &HeaderMap,
@@ -432,6 +442,26 @@ impl OAuth2Routes {
             ..identity
         };
         let email = identity.email.clone();
+        if let Err(e) = context
+            .accounts
+            .admit_federated_sign_up(&identity, &context.rate_limiter, Some(client), None)
+            .await
+        {
+            if is_human_check_refused(&e) {
+                info!(
+                    provider = provider.name(),
+                    "Newcomer sent to the create-account form, which has the bot check"
+                );
+                let mut response = StatusCode::SEE_OTHER.into_response();
+                set_header(
+                    &mut response,
+                    header::LOCATION,
+                    &context.accounts.create_account_url(),
+                );
+                return response;
+            }
+            return Self::federated_refusal(provider, &e, text);
+        }
         let session = match context
             .accounts
             .login_with_federated_identity(identity)
@@ -463,36 +493,57 @@ impl OAuth2Routes {
     /// The page for a sign-in that failed: a server fault is logged at
     /// ERROR and shown as such; a first sign-in the admin's sign-up bounds
     /// refused (kill switch closed, 24-hour ceiling reached) is told sign-up
-    /// is paused, since nothing about the account is wrong; anything else is
+    /// is paused, since nothing about the account is wrong; one past its
+    /// address's sign-up window is told to wait; anything else is
     /// a refusal of this account, logged at WARN. No page carries the reason.
     pub(super) fn federated_refusal(
         provider: Provider,
         error: &AppError,
         text: &ConsentText<'_>,
     ) -> Response {
+        let shown = if signup_policy::is_signup_paused(error)
+            || error.code == ErrorCode::RateLimitExceeded
+        {
+            Self::sign_up_held(provider, error)
+        } else if error.is_server_fault() {
+            Self::sign_in_fault(provider, error)
+        } else {
+            warn!("{} sign-in refused: {error}", provider.name());
+            OAuth2Error::access_denied(provider.refused())
+        };
+        Self::render_oauth_error_response(&shown, text)
+    }
+
+    /// What a newcomer reads when no account opens now: sign-up is paused,
+    /// or their address opened too many and has a wait.
+    fn sign_up_held(provider: Provider, error: &AppError) -> OAuth2Error {
         let name = provider.name();
         if signup_policy::is_signup_paused(error) {
             warn!("{name} sign-up refused: the admin's sign-up bounds admit no new account");
-            return Self::render_oauth_error_response(
-                &OAuth2Error::too_many_requests(SIGNUP_PAUSED),
-                text,
-            );
+            return OAuth2Error::too_many_requests(SIGNUP_PAUSED);
         }
-        if error.is_server_fault() {
-            error!("{name} sign-in could not complete: {error}");
-            let shown = if error.code == ErrorCode::ExternalServiceError
-                || error.code == ErrorCode::ExternalServiceUnavailable
-            {
-                OAuth2Error::temporarily_unavailable(&format!(
-                    "{name} sign-in is unavailable right now"
-                ))
-            } else {
-                OAuth2Error::server_error(&format!("{name} sign-in could not be completed"))
-            };
-            return Self::render_oauth_error_response(&shown, text);
+        warn!("{name} sign-up refused: too many from one address");
+        let mut refusal = OAuth2Error::too_many_requests(&error.message);
+        refusal.retry_after = error
+            .retry_after_secs()
+            .and_then(|secs| u32::try_from(secs).ok());
+        refusal
+    }
+
+    /// What a person reads when a server fault stopped their sign-in.
+    fn sign_in_fault(provider: Provider, error: &AppError) -> OAuth2Error {
+        let name = provider.name();
+        error!("{name} sign-in could not complete: {error}");
+        if matches!(
+            error.code,
+            ErrorCode::ExternalServiceError | ErrorCode::ExternalServiceUnavailable
+        ) {
+            OAuth2Error::temporarily_unavailable(&format!(
+                "{name} sign-in is unavailable right now"
+            ))
+        } else {
+            OAuth2Error::server_error(&format!("{name} sign-in could not be completed"))
         }
-        warn!("{name} sign-in refused: {error}");
-        Self::render_oauth_error_response(&OAuth2Error::access_denied(provider.refused()), text)
     }
 }
 

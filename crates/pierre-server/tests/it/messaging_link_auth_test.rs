@@ -258,12 +258,14 @@ async fn test_link_auth_login_success() {
     let resources = common::create_test_server_resources().await.unwrap();
     let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
     let (_owner_id, tenant_id) = seed_tenant_with_owner(&resources).await;
+    link_page::messenger_bot(db, tenant_id).await;
+    link_page::word_the_page(&resources);
 
     let code = create_channel_initiated_link_state(
         db,
         tenant_id,
-        "whatsapp",
-        "wa-user-1",
+        "messenger",
+        "fb-user-1",
         Some("Bob"),
         false,
     )
@@ -274,7 +276,7 @@ async fn test_link_auth_login_success() {
         create_test_user_with_password(&resources, "bob@example.com", "SecurePass123!").await;
     add_user_to_tenant(&resources, user_id, tenant_id).await;
 
-    let app = MessagingRoutes::routes(resources);
+    let app = MessagingRoutes::routes(resources.clone());
     let form_data = [
         ("code", code.as_str()),
         ("email", "bob@example.com"),
@@ -282,14 +284,12 @@ async fn test_link_auth_login_success() {
         ("action", "login"),
     ];
 
-    let resp = link_page::sign_in_and_confirm(app, &form_data).await;
+    let body = link_page::sign_in(app, &form_data).await;
 
-    assert_eq!(resp.status(), 200);
-    let body = resp.text();
+    link_page::assert_starts_own_link(db, &body, tenant_id, "messenger", user_id).await;
     assert!(
-        body.contains("<h1>Account Linked!</h1>"),
-        "Should show success page, got: {}",
-        body.split("</head>").last().unwrap_or(&body)
+        body.contains("bob@example.com"),
+        "bug: the page does not name the account signed in to: {body}"
     );
 }
 
@@ -377,7 +377,10 @@ async fn test_link_auth_guesses_past_the_window_are_refused() {
         "the right password is refused past the window, got: {}",
         body.split("</head>").last().unwrap_or(&body)
     );
-    assert!(!body.contains("<h1>Account Linked!</h1>"));
+    assert!(
+        link_page::own_link_code(&body).is_none(),
+        "bug: a refused sign-in starts a link: {body}"
+    );
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -389,18 +392,19 @@ async fn test_link_auth_register_success() {
     let resources = common::create_test_server_resources().await.unwrap();
     let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
     let (_owner_id, tenant_id) = seed_tenant_with_owner(&resources).await;
+    link_page::messenger_bot(db, tenant_id).await;
 
     let code = create_channel_initiated_link_state(
         db,
         tenant_id,
-        "discord",
-        "discord-user-1",
+        "messenger",
+        "fb-new-1",
         Some("Charlie"),
         false,
     )
     .await;
 
-    let app = MessagingRoutes::routes(resources);
+    let app = MessagingRoutes::routes(resources.clone());
     let form_data = [
         ("code", code.as_str()),
         ("email", "charlie@example.com"),
@@ -412,15 +416,17 @@ async fn test_link_auth_register_success() {
         ("display_name", "Charlie"),
     ];
 
-    let resp = link_page::sign_in_and_confirm(app, &form_data).await;
+    let body = link_page::sign_in(app, &form_data).await;
 
-    assert_eq!(resp.status(), 200);
-    let body = resp.text();
-    assert!(
-        body.contains("<h1>Account Linked!</h1>"),
-        "Should show success page after registration, got: {}",
-        body.split("</head>").last().unwrap_or(&body)
-    );
+    let user = resources
+        .common
+        .repos
+        .users
+        .get_by_email("charlie@example.com")
+        .await
+        .unwrap()
+        .expect("the registration creates the account");
+    link_page::assert_starts_own_link(db, &body, tenant_id, "messenger", user.id).await;
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -473,12 +479,13 @@ async fn test_link_auth_double_submit() {
     let resources = common::create_test_server_resources().await.unwrap();
     let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
     let (_owner_id, tenant_id) = seed_tenant_with_owner(&resources).await;
+    link_page::messenger_bot(db, tenant_id).await;
 
     let code = create_channel_initiated_link_state(
         db,
         tenant_id,
-        "slack",
-        "slack-user-double",
+        "messenger",
+        "fb-user-double",
         None,
         false,
     )
@@ -498,14 +505,8 @@ async fn test_link_auth_double_submit() {
         ("action", "login"),
     ];
 
-    let resp = link_page::sign_in_and_confirm(app, &form_data).await;
-    assert_eq!(resp.status(), 200);
-    let body = resp.text();
-    assert!(
-        body.contains("<h1>Account Linked!</h1>"),
-        "First submit should succeed, got: {}",
-        body.split("</head>").last().unwrap_or(&body)
-    );
+    let body = link_page::sign_in(app, &form_data).await;
+    link_page::assert_starts_own_link(db, &body, tenant_id, "messenger", user_id).await;
 
     // Second submission with same code should fail gracefully
     let app2 = MessagingRoutes::routes(resources);
@@ -793,9 +794,10 @@ async fn test_link_auth_register_follows_the_signup_rules() {
     let resources = common::create_test_server_resources().await.unwrap();
     let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
     let (_owner_id, tenant_id) = seed_tenant_with_owner(&resources).await;
+    link_page::messenger_bot(db, tenant_id).await;
 
     let code =
-        create_channel_initiated_link_state(db, tenant_id, "telegram", "tg-signup", None, false)
+        create_channel_initiated_link_state(db, tenant_id, "messenger", "fb-signup", None, false)
             .await;
 
     let app = MessagingRoutes::routes(resources.clone());
@@ -809,9 +811,7 @@ async fn test_link_auth_register_follows_the_signup_rules() {
         ("privacy_version", PRIVACY_ACCEPTANCE_VERSION),
         ("display_name", "Signup"),
     ];
-    let resp = link_page::sign_in_and_confirm(app, &form_data).await;
-    assert_eq!(resp.status(), 200);
-    let body = resp.text();
+    let body = link_page::sign_in(app, &form_data).await;
 
     // The account came out of the one signup path: it has the personal tenant
     // every registration gets, and a status the approval rules decided.
@@ -840,28 +840,16 @@ async fn test_link_auth_register_follows_the_signup_rules() {
         "that tenant is the athlete's own, not the bot's"
     );
 
-    // The page tells the athlete what their status lets them do next.
-    assert!(body.contains("<h1>Account Linked!</h1>"), "got: {body}");
-    match user.user_status {
-        UserStatus::Pending => assert!(
-            body.contains("waiting for an administrator&#x27;s approval")
-                || body.contains("waiting for an administrator's approval"),
-            "a pending account is told it waits for approval, got: {body}"
-        ),
-        UserStatus::Active => assert!(
-            body.contains("send a message to get started"),
-            "an approved account is told to start chatting, got: {body}"
-        ),
-        UserStatus::Suspended => panic!("a fresh signup is never suspended"),
-    }
-
-    // And the channel is linked to that account under the bot's tenant.
-    let link = db
-        .get_channel_link(tenant_id, "telegram", "tg-signup")
-        .await
-        .unwrap()
-        .expect("the link is made");
-    assert_eq!(link["user_id"], user.id.to_string());
+    // The link started is that account's, and the chat the page came from is
+    // linked to nobody.
+    link_page::assert_starts_own_link(db, &body, tenant_id, "messenger", user.id).await;
+    assert!(
+        db.get_channel_link(tenant_id, "messenger", "fb-signup")
+            .await
+            .unwrap()
+            .is_none(),
+        "bug: signing up links the chat the page's link was sent to"
+    );
 
     // The page's ticked box is the account's acceptance (carnet#1081).
     assert_eq!(
@@ -1014,14 +1002,21 @@ async fn test_link_auth_register_refuses_a_weak_password() {
 }
 
 #[tokio::test]
-async fn test_link_auth_suspended_account_is_linked_and_told() {
+async fn test_link_auth_suspended_account_starts_its_own_link() {
     let resources = common::create_test_server_resources().await.unwrap();
     let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
     let (_owner_id, tenant_id) = seed_tenant_with_owner(&resources).await;
+    link_page::messenger_bot(db, tenant_id).await;
 
-    let code =
-        create_channel_initiated_link_state(db, tenant_id, "whatsapp", "wa-suspended", None, false)
-            .await;
+    let code = create_channel_initiated_link_state(
+        db,
+        tenant_id,
+        "messenger",
+        "fb-suspended",
+        None,
+        false,
+    )
+    .await;
 
     let password_hash = spawn_blocking(|| bcrypt::hash("SecurePass123!", 4).unwrap())
         .await
@@ -1043,23 +1038,9 @@ async fn test_link_auth_suspended_account_is_linked_and_told() {
         ("password", "SecurePass123!"),
         ("action", "login"),
     ];
-    let resp = link_page::sign_in_and_confirm(app, &form_data).await;
-    assert_eq!(resp.status(), 200);
-    let body = resp.text();
-    assert!(
-        body.contains("Your Dravr account is suspended"),
-        "a suspended account is told the agent will not answer, got: {body}"
-    );
-    assert!(
-        !body.contains("send a message to get started"),
-        "a suspended account is not told to start chatting, got: {body}"
-    );
-    let link = db
-        .get_channel_link(tenant_id, "whatsapp", "wa-suspended")
-        .await
-        .unwrap()
-        .expect("the link is made, as the in-chat flow makes it");
-    assert_eq!(link["user_id"], user_id.to_string());
+    let body = link_page::sign_in(app, &form_data).await;
+    // The chat tells it its status once linked, as it does from Settings.
+    link_page::assert_starts_own_link(db, &body, tenant_id, "messenger", user_id).await;
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -1083,7 +1064,7 @@ fn sign_in_form<'a>(code: &'a str, email: &'a str, ticked: bool) -> Vec<(&'a str
     form
 }
 
-/// An active account that owes the Terms links only once its sign-in ticks
+/// An active account that owes the Terms starts a link only once its sign-in ticks
 /// the box, which is recorded from the link page in messaging (carnet#1081):
 /// a link made without it would carry a chat whose every turn is refused.
 #[tokio::test]
@@ -1091,8 +1072,9 @@ async fn test_link_auth_sign_in_owing_the_terms_requires_the_box() {
     let resources = common::create_test_server_resources().await.unwrap();
     let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
     let (_owner_id, tenant_id) = seed_tenant_with_owner(&resources).await;
+    link_page::messenger_bot(db, tenant_id).await;
     let code =
-        create_channel_initiated_link_state(db, tenant_id, "telegram", "tg-owing", None, false)
+        create_channel_initiated_link_state(db, tenant_id, "messenger", "fb-owing", None, false)
             .await;
     let user_id =
         create_owing_user_with_password(&resources, "owing@example.com", "SecurePass123!").await;
@@ -1110,39 +1092,22 @@ async fn test_link_auth_sign_in_owing_the_terms_requires_the_box() {
         "bug: an owing sign-in is asked for the box, got: {body}"
     );
     assert!(
-        !body.contains("<h1>Account Linked!</h1>"),
-        "bug: an owing sign-in without the box was linked, got: {body}"
-    );
-    assert!(
-        db.get_channel_link(tenant_id, "telegram", "tg-owing")
-            .await
-            .unwrap()
-            .is_none(),
-        "bug: an owing sign-in without the box made a link"
+        link_page::own_link_code(&body).is_none(),
+        "bug: an owing sign-in without the box starts a link, got: {body}"
     );
     assert!(
         receipts(&resources, user_id).await.is_empty(),
         "bug: an unticked box recorded a receipt"
     );
 
-    // Ticked, on the same link: recorded from link_page in messaging, then linked.
-    let resp = link_page::sign_in_and_confirm(
+    // Ticked, on the same link: recorded from link_page in messaging, then a
+    // link is started.
+    let body = link_page::sign_in(
         MessagingRoutes::routes(resources.clone()),
         &sign_in_form(&code, "owing@example.com", true),
     )
     .await;
-    assert_eq!(resp.status(), 200);
-    let body = resp.text();
-    assert!(
-        body.contains("<h1>Account Linked!</h1>"),
-        "bug: an owing sign-in that ticks the box is linked, got: {body}"
-    );
-    let link = db
-        .get_channel_link(tenant_id, "telegram", "tg-owing")
-        .await
-        .unwrap()
-        .expect("bug: the ticked sign-in made the link");
-    assert_eq!(link["user_id"], user_id.to_string());
+    link_page::assert_starts_own_link(db, &body, tenant_id, "messenger", user_id).await;
     assert_eq!(
         receipts(&resources, user_id).await,
         vec![current_receipt(
@@ -1161,32 +1126,28 @@ async fn test_link_auth_sign_in_owing_nothing_needs_no_box() {
     let resources = common::create_test_server_resources().await.unwrap();
     let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
     let (_owner_id, tenant_id) = seed_tenant_with_owner(&resources).await;
+    link_page::messenger_bot(db, tenant_id).await;
     let user_id =
         create_test_user_with_password(&resources, "accepted@example.com", "SecurePass123!").await;
     add_user_to_tenant(&resources, user_id, tenant_id).await;
     let seeded = receipts(&resources, user_id).await;
 
-    for (channel_user_id, ticked) in [("tg-accepted-plain", false), ("tg-accepted-ticked", true)] {
+    for (channel_user_id, ticked) in [("fb-accepted-plain", false), ("fb-accepted-ticked", true)] {
         let code = create_channel_initiated_link_state(
             db,
             tenant_id,
-            "telegram",
+            "messenger",
             channel_user_id,
             None,
             false,
         )
         .await;
-        let resp = link_page::sign_in_and_confirm(
+        let body = link_page::sign_in(
             MessagingRoutes::routes(resources.clone()),
             &sign_in_form(&code, "accepted@example.com", ticked),
         )
         .await;
-        assert_eq!(resp.status(), 200);
-        let body = resp.text();
-        assert!(
-            body.contains("<h1>Account Linked!</h1>"),
-            "bug: an account owing nothing is linked (box ticked: {ticked}), got: {body}"
-        );
+        link_page::assert_starts_own_link(db, &body, tenant_id, "messenger", user_id).await;
     }
     assert_eq!(
         receipts(&resources, user_id).await,

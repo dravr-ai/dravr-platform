@@ -361,7 +361,8 @@ const NEVER_EXPIRES: u64 = 0;
 ///
 /// - the lifetime: a super-admin token's replacement never expires,
 ///   whatever `--expires-days` says, as `token generate --super-admin` mints
-///   one; any other token gets `--expires-days`, or
+///   one (a device login's is held to a device login's 30 days by
+///   `rotation_of`); any other token gets `--expires-days`, or
 ///   [`DEFAULT_ROTATION_DAYS`];
 /// - who rotates: no one. The host shell is no admin's session, so the
 ///   replacement of a device login acts as no admin.

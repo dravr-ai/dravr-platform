@@ -50,19 +50,23 @@ impl Refused {
 
     /// Whether this refusal of the only credential presented is the answer.
     ///
-    /// A spent budget, or an account refused for its state (pending,
-    /// suspended, owing the legal acceptance). Falling
+    /// A spent budget, an account refused for its state (pending,
+    /// suspended, owing the legal acceptance), or a server fault, which says
+    /// nothing about the credential. Falling
     /// through to a missing `Authorization` header would turn it into a 401,
     /// which signs the web app out of a session that is good.
     pub(super) fn answers_alone(&self) -> bool {
         match self {
             Self::OverBudget { .. } => true,
-            Self::Failed { error, .. } => matches!(
-                error.code,
-                ErrorCode::AccountPending
-                    | ErrorCode::AccountSuspended
-                    | ErrorCode::LegalAcceptanceRequired
-            ),
+            Self::Failed { error, .. } => {
+                error.is_server_fault()
+                    || matches!(
+                        error.code,
+                        ErrorCode::AccountPending
+                            | ErrorCode::AccountSuspended
+                            | ErrorCode::LegalAcceptanceRequired
+                    )
+            }
             Self::Dpop { .. } => false,
         }
     }

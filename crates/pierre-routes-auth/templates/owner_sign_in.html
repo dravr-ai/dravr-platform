@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<!-- ABOUTME: Hosted page asking a browser to sign in to the Dravr account a connect belongs to before it goes on -->
+<!-- ABOUTME: Styled by the shared Boreal sheet the renderer injects; every value is escaped before it lands here -->
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- Copyright (c) 2026 dravr.ai -->
+<html lang="{{LANG}}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <meta name="color-scheme" content="light dark">
+    <title>{{T_TITLE}} - Dravr</title>
+    <style>{{HOSTED_PAGE_CSS}}</style>
+</head>
+<body>
+    <main class="card card-center">
+        <div class="lockup" role="img" aria-label="Dravr"></div>
+        <h1>{{T_TITLE}}</h1>
+        <p class="lead">{{T_BODY}}</p>
+        <a class="btn btn-primary btn-block" href="{{SIGN_IN_URL}}">{{T_SIGN_IN}}</a>
+        {{CANCEL_FORM}}
+        <p class="fineprint">{{T_PASSWORD_HINT}} <a href="{{SET_PASSWORD_URL}}">{{T_SET_PASSWORD}}</a></p>
+    </main>
+</body>
+</html>

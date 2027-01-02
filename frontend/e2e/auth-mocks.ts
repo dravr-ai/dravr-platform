@@ -31,7 +31,7 @@ export async function mockSignupConfig(page: Page, { open = true }: { open?: boo
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ open, turnstile_site_key: null, legal: LEGAL_REQUIREMENT }),
+      body: JSON.stringify({ open, open_with_code: open, turnstile_site_key: null, legal: LEGAL_REQUIREMENT }),
     }),
   );
 }

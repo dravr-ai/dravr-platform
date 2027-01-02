@@ -41,6 +41,8 @@ on:
       - 'sdk/**'
       - 'commands/**'
       - 'frontend/public/**'                  # a2a_public_door_test reads the card's icon
+      - '.envrc.example'                      # published_passwords.rs reads both
+      - 'bin/setup-db-with-seeds-and-oauth-and-start-servers.sh'
       - '.github/actions/ci-backend-changes/**'
       - 'scripts/ci/**'
       # check-gh-cli.sh runs at every session start and is in the shellcheck job below.
@@ -70,6 +72,17 @@ on:
       # this file and deploy-satellite-cloud-run.yml (carnet#137).
       - '.github/workflows/publish-images.yml'
       - '.github/workflows/deploy-gcp.yml'
+      # mask-deployment-names.test.sh runs the action's script and checks every
+      # job that signs in as a deployer masks the deployment's names next.
+      - '.github/actions/mask-deployment-names/**'
+      - '.github/workflows/claude-health-probe.yml'
+      - '.github/workflows/copilot-health-probe.yml'
+      - '.github/workflows/injection-eval.yml'
+      - '.github/workflows/live-apis-cron.yml'
+      - '.github/workflows/live-incident-eval.yml'
+      - '.github/workflows/messaging-tool-usage-monitor.yml'
+      - '.github/workflows/post-deploy-verify.yml'
+      - '.github/workflows/publish-overpass-image.yml'
       # monitor-scheduled-lanes.test.sh runs the monitor's own python and script.
       - '.github/workflows/monitor-scheduled-lanes.yml'
       # standing-issue.test.sh checks every monitor that files a standing issue
@@ -112,6 +125,8 @@ on:
       - 'sdk/**'
       - 'commands/**'
       - 'frontend/public/**'                  # a2a_public_door_test reads the card's icon
+      - '.envrc.example'                      # published_passwords.rs reads both
+      - 'bin/setup-db-with-seeds-and-oauth-and-start-servers.sh'
       - '.github/actions/ci-backend-changes/**'
       - 'scripts/ci/**'
       # check-gh-cli.sh runs at every session start and is in the shellcheck job below.
@@ -138,6 +153,17 @@ on:
       # this file and deploy-satellite-cloud-run.yml (carnet#137).
       - '.github/workflows/publish-images.yml'
       - '.github/workflows/deploy-gcp.yml'
+      # mask-deployment-names.test.sh runs the action's script and checks every
+      # job that signs in as a deployer masks the deployment's names next.
+      - '.github/actions/mask-deployment-names/**'
+      - '.github/workflows/claude-health-probe.yml'
+      - '.github/workflows/copilot-health-probe.yml'
+      - '.github/workflows/injection-eval.yml'
+      - '.github/workflows/live-apis-cron.yml'
+      - '.github/workflows/live-incident-eval.yml'
+      - '.github/workflows/messaging-tool-usage-monitor.yml'
+      - '.github/workflows/post-deploy-verify.yml'
+      - '.github/workflows/publish-overpass-image.yml'
       # monitor-scheduled-lanes.test.sh runs the monitor's own python and script.
       - '.github/workflows/monitor-scheduled-lanes.yml'
       # standing-issue.test.sh checks every monitor that files a standing issue
@@ -542,6 +568,7 @@ jobs:
           ./scripts/ci/copilot-cli-protocol.test.sh
           ./scripts/ci/sciotte-local.test.sh
           ./scripts/ci/first-party-sign-in-smoke.test.sh
+          ./scripts/ci/mask-deployment-names.test.sh
           ./scripts/ci/mcp-sdk-smoke.test.sh
           ./scripts/ci/resolve-push-base.test.sh
           ./scripts/ci/server-build-key.test.sh

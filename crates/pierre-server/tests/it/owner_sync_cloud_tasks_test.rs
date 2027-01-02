@@ -175,7 +175,7 @@ async fn a_strava_write_queues_one_named_sync_per_event() {
     assert_eq!(answer["status"], "done", "bug: the delivery did not settle");
 }
 
-/// A deletion is erased before Strava is answered and queues nothing: only
+/// A deletion is recorded for the resume sweep and queues nothing: only
 /// an activity write has a fetch to run.
 #[tokio::test]
 async fn a_strava_delete_queues_no_sync() {

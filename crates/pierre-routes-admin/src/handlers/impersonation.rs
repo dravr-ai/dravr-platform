@@ -22,7 +22,7 @@ use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::models::User;
 use pierre_core::permissions::impersonation::{self, ImpersonationSession};
 use pierre_database::repositories::SessionCursor;
-use pierre_middleware::extract_auth_from_headers;
+use pierre_middleware::{extract_auth_from_headers, refuse_outside_admin};
 use pierre_runtime_context::MiddlewareCtx;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -140,7 +140,8 @@ impl ImpersonationRoutes {
             .with_state(resources)
     }
 
-    /// Authenticate user and require the admin role
+    /// Authenticate user and require an admin signed in to Dravr: a session
+    /// opened here is itself a credential
     async fn authenticate_admin<C: MiddlewareCtx>(
         headers: &HeaderMap,
         resources: &Arc<C>,
@@ -163,6 +164,7 @@ impl ImpersonationRoutes {
                 "Admin privileges required for impersonation",
             ));
         }
+        refuse_outside_admin(&auth)?;
 
         Ok((auth, user))
     }

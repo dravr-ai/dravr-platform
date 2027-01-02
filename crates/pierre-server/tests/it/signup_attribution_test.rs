@@ -29,6 +29,7 @@ use dravr_tronc::iam::GoogleKeySet;
 use helpers::axum_test::AxumTestRequest;
 use helpers::google_token::{FirebaseTokenClaims, TestSigner};
 use helpers::notify_capture::{capture_logs_and_spans, capture_notify, only};
+use helpers::sign_up::account_at;
 use pierre_auth::firebase::FirebaseAuth;
 use pierre_config::environment::FirebaseConfig;
 use pierre_core::models::{TenantId, User, UserStatus};
@@ -42,6 +43,10 @@ use uuid::Uuid;
 
 /// POST the public register route with `body` and return the new user's id.
 async fn register(resources: &ServerContext, body: Value) -> Uuid {
+    let email = body["email"]
+        .as_str()
+        .expect("the body names it")
+        .to_owned();
     let response = AxumTestRequest::post("/api/auth/register")
         .json(&body)
         .send(AuthRoutes::routes(resources.auth_routes_context()))
@@ -49,7 +54,7 @@ async fn register(resources: &ServerContext, body: Value) -> Uuid {
     let status = response.status();
     let body: Value = response.json();
     assert_eq!(status, 201, "registration must succeed: {body}");
-    Uuid::parse_str(body["user_id"].as_str().expect("user_id")).expect("user_id is a UUID")
+    account_at(resources, &email).await.id
 }
 
 /// The tenant the account owns: the personal one registration created.

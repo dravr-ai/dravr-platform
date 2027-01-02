@@ -14,7 +14,6 @@ import { ExtensionSignInError, signInWithExtension } from '../utils/signinExtens
 import { useSigninExtension } from '../hooks/useSigninExtension';
 import OAuthAppSetupModal from './OAuthAppSetupModal';
 import SigninExtensionStep from './SigninExtensionStep';
-import DravrAppSigninStep from './DravrAppSigninStep';
 import { useTranslation } from '@pierre/i18n';
 import { ProviderIcon } from './ProviderConnectionCards';
 import {
@@ -46,8 +45,6 @@ import {
   SCIOTTE_PHONE_PROMPT_OPTION,
   loginIdentifierField,
   providerGlyphInk,
-  dravrAppConnectLink,
-  dravrAppDevice,
   signInExtensionStep,
   signinExtensionBrowser,
 } from '@pierre/shared-constants';
@@ -101,8 +98,8 @@ interface SciotteLoginModalProps {
   historyMode?: boolean;
   /**
    * The card's OAuth, while a seat is free (`oauthFallbackTarget`): the step
-   * a failed sign-in offers after the sign-in extension's, ahead of the Dravr
-   * app's (carnet#1477, JF 2026-12-03, carnet#2192). Secondary beside the
+   * a failed sign-in offers after the sign-in extension's, ahead of the
+   * retry (carnet#1477, JF 2026-12-03, carnet#2192). Secondary beside the
    * extension's step, so no browser dead-ends; primary once the extension was
    * tried or cannot be. It receives the offered boxes ticked here, for the
    * authorization to carry.
@@ -213,9 +210,6 @@ export default function SciotteLoginModal({
   // refused for its missing remember-me cookie. A browser that cannot run it
   // is told how to use it on a computer instead (carnet#2192).
   const browser = useMemo(() => signinExtensionBrowser(navigator.userAgent), []);
-  // On an iPhone or iPad the Dravr app signs in on the provider's own page
-  // (carnet#2065): no extension runs there.
-  const appLink = useMemo(() => (dravrAppDevice(navigator.userAgent, navigator.maxTouchPoints) ? dravrAppConnectLink(target) : null), [target]);
   const [extensionTried, setExtensionTried] = useState(false);
   // The failure on screen already names the boxes to tick, so the extension
   // step does not repeat them.
@@ -1249,10 +1243,11 @@ export default function SciotteLoginModal({
                     extension's step, or, where this browser cannot run it,
                     how to use it on a computer (carnet#2192); then the card's
                     OAuth where it has one, which leads when no extension step
-                    does (carnet#1477); then the Dravr app on an iPhone or
-                    iPad, for the athlete who has it (carnet#2065); then the
-                    retry. Each starts from the athlete's click, so the tab it
-                    opens is never a popup the browser blocks. */}
+                    does (carnet#1477); then the retry. Each starts from the
+                    athlete's click, so the tab it opens is never a popup the
+                    browser blocks. Never a link into the Dravr app: a page
+                    cannot tell whether it is installed, and Safari answers
+                    `dravr://` without it with an error (carnet#2217). */}
                 <div className="flex flex-col items-center gap-2">
                   {browser === null && !extensionReady && (
                     <p className="text-sm text-on-surface/70 max-w-sm" data-testid="sciotte-computer-step">
@@ -1279,7 +1274,6 @@ export default function SciotteLoginModal({
                       {t('app.continueWithProvider', { provider: providerLabel })}
                     </Button>
                   )}
-                  {appLink && !extensionStep && <DravrAppSigninStep link={appLink} providerLabel={providerLabel} />}
                   <Button
                     variant="secondary"
                     onClick={() => {

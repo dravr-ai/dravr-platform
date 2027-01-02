@@ -21,6 +21,13 @@
 //! after, so a failure or a crash between them leaves a row that the sweep
 //! re-runs until both agree. Recording an id already held changes nothing,
 //! so a re-run never adds a second row and its attempts keep counting.
+//!
+//! A provider's claim that something of the athlete's is gone, sent on a
+//! channel that proves no sender, waits here too until the provider itself
+//! was asked. Its kind starts with [`CLAIM_KIND_PREFIX`], and it is listed
+//! apart ([`ActivityWriteIntentRepository::due_provider_claims`]): each one
+//! costs a request to the provider, so a pass takes few of them, few per
+//! athlete, and never in the place of a write or a deletion.
 
 use std::fmt::Display;
 
@@ -28,6 +35,15 @@ use async_trait::async_trait;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::TenantId;
 use uuid::Uuid;
+
+/// How the kind of a provider's claim still to be checked starts, which tells
+/// it from a walk step's write and from an owed deletion.
+pub const CLAIM_KIND_PREFIX: &str = "confirm_";
+
+/// The `LIKE` pattern of the claims' kinds.
+pub(crate) fn claim_kinds() -> String {
+    format!("{CLAIM_KIND_PREFIX}%")
+}
 
 /// One walk step's write, or one deletion of an activity, recorded before
 /// it landed.
@@ -77,13 +93,32 @@ pub trait ActivityWriteIntentRepository: Send + Sync {
     /// write. Returns whether a row was removed.
     async fn clear_write_intent(&self, tenant_id: TenantId, id: &str) -> AppResult<bool>;
 
-    /// The intents due at `now_ms`, earliest first, at most `limit`. Across
-    /// every tenant, for the resume sweep.
+    /// The writes and deletions due at `now_ms`, earliest first, at most
+    /// `limit`. Across every tenant, for the resume sweep.
     async fn due_write_intents(
         &self,
         now_ms: i64,
         limit: i64,
     ) -> AppResult<Vec<ActivityWriteIntent>>;
+
+    /// The provider claims due at `now_ms`, at most `per_athlete` of one kind
+    /// for one athlete and `limit` in all; every athlete's earliest comes
+    /// before any athlete's second. Across every tenant, for the resume
+    /// sweep.
+    async fn due_provider_claims(
+        &self,
+        now_ms: i64,
+        per_athlete: i64,
+        limit: i64,
+    ) -> AppResult<Vec<ActivityWriteIntent>>;
+
+    /// How many intents of `kind` the athlete has in the tenant, due or not.
+    async fn count_write_intents(
+        &self,
+        tenant_id: TenantId,
+        user_id: Uuid,
+        kind: &str,
+    ) -> AppResult<i64>;
 
     /// Count a failed attempt to settle the tenant's intent `id` and hold it
     /// until `due_at_ms`.
@@ -115,15 +150,42 @@ pub(crate) const CLEAR_WRITE_INTENT_SQL: &str =
 /// it claims every tenant's lapsed walks; each row carries its own tenant
 /// and user, and every write the sweep makes is scoped to them.
 ///
-/// The intents due at `$1`, earliest first, capped at `$2`.
+/// The intents due at `$1`, earliest first, capped at `$2`, but for the
+/// provider claims, whose kinds are like `$3`.
 pub(crate) const DUE_WRITE_INTENTS_SQL: &str = r"
             SELECT id, tenant_id, user_id, provider, kind, page_ids, added_ids, written_at_us,
                    purges_since_ms, attested_before, created_at_ms, due_at_ms, attempts
             FROM activity_write_intents
-            WHERE due_at_ms <= $1
+            WHERE due_at_ms <= $1 AND kind NOT LIKE $3
             ORDER BY due_at_ms
             LIMIT $2
             ";
+
+/// ISOLATION EXEMPTION: as [`DUE_WRITE_INTENTS_SQL`], for every tenant's
+/// provider claims.
+///
+/// The claims due at `$1`, whose kinds are like `$2`: at most `$3` of a kind
+/// per athlete, capped at `$4`, each athlete's earliest first.
+pub(crate) const DUE_PROVIDER_CLAIMS_SQL: &str = r"
+            SELECT id, tenant_id, user_id, provider, kind, page_ids, added_ids, written_at_us,
+                   purges_since_ms, attested_before, created_at_ms, due_at_ms, attempts
+            FROM (
+                SELECT id, tenant_id, user_id, provider, kind, page_ids, added_ids, written_at_us,
+                       purges_since_ms, attested_before, created_at_ms, due_at_ms, attempts,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY tenant_id, user_id, kind ORDER BY due_at_ms, id
+                       ) AS nth
+                FROM activity_write_intents
+                WHERE due_at_ms <= $1 AND kind LIKE $2
+            ) AS due
+            WHERE nth <= $3
+            ORDER BY nth, due_at_ms, id
+            LIMIT $4
+            ";
+
+/// How many intents of kind `$3` the user `$2` (as text) has in tenant `$1`.
+pub(crate) const COUNT_WRITE_INTENTS_SQL: &str = "SELECT COUNT(*) FROM activity_write_intents \
+     WHERE tenant_id = $1 AND user_id = $2 AND kind = $3";
 
 /// Count a failed attempt on the tenant `$3`'s intent `$1` and hold it
 /// until `$2`.
@@ -236,6 +298,7 @@ macro_rules! impl_activity_write_intent_repository {
                 sqlx::query(DUE_WRITE_INTENTS_SQL)
                     .bind(now_ms)
                     .bind(limit)
+                    .bind(claim_kinds())
                     .fetch_all(self.pool())
                     .await
                     .map_err(|e| {
@@ -244,6 +307,44 @@ macro_rules! impl_activity_write_intent_repository {
                     .iter()
                     .map(write_intent_from_row)
                     .collect()
+            }
+
+            async fn due_provider_claims(
+                &self,
+                now_ms: i64,
+                per_athlete: i64,
+                limit: i64,
+            ) -> AppResult<Vec<ActivityWriteIntent>> {
+                sqlx::query(DUE_PROVIDER_CLAIMS_SQL)
+                    .bind(now_ms)
+                    .bind(claim_kinds())
+                    .bind(per_athlete)
+                    .bind(limit)
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to list provider claims: {e}"))
+                    })?
+                    .iter()
+                    .map(write_intent_from_row)
+                    .collect()
+            }
+
+            async fn count_write_intents(
+                &self,
+                tenant_id: TenantId,
+                user_id: Uuid,
+                kind: &str,
+            ) -> AppResult<i64> {
+                sqlx::query_scalar(COUNT_WRITE_INTENTS_SQL)
+                    .bind(tenant_id)
+                    .bind(user_id.to_string())
+                    .bind(kind)
+                    .fetch_one(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to count activity write intents: {e}"))
+                    })
             }
 
             async fn postpone_write_intent(

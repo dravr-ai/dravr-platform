@@ -63,11 +63,17 @@ jobs:
       - name: Set up gcloud CLI
         uses: google-github-actions/setup-gcloud@v3
 
+      - name: Mask deployment names
+        uses: $/.github/actions/mask-deployment-names
+        with:
+          workload-identity-provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          region: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+
       - name: Fetch token from Secret Manager
         id: token
         run: |
           TOKEN=$(gcloud secrets versions access latest \
-            --secret=dravr-mcp-server-copilot-github-token \
+            --secret=${{ vars.GCP_DEV_SERVICE_NAME }}-copilot-github-token \
             --project="${GOOGLE_CLOUD_PROJECT:-$CLOUDSDK_CORE_PROJECT}")
           if [ -z "$TOKEN" ]; then
             echo "ERROR: Secret Manager returned an empty token" >&2
@@ -156,6 +162,7 @@ jobs:
         uses: actions/github-script@v9
         env:
           PROBE_REASON: ${{ steps.probe.outputs.reason }}
+          SERVICE_PREFIX: ${{ vars.GCP_DEV_SERVICE_NAME }}
           PROBE_KIND: ${{ steps.probe.outputs.kind }}
           PROBE_DETAIL: ${{ steps.probe.outputs.detail }}
         with:
@@ -176,7 +183,7 @@ jobs:
                   ``,
                   `The token is fine; the month's premium requests are running out. Rotating it changes nothing.`,
                   ``,
-                  `1. Find what is spending: the dev server's \`LLM call completed\` log lines by caller, any workflow that reads \`dravr-mcp-server-copilot-github-token\`, and any other client signed in with the same account — on 2026-09-21 one drained the whole month.`,
+                  `1. Find what is spending: the dev server's \`LLM call completed\` log lines by caller, any workflow that reads \`${process.env.SERVICE_PREFIX}-copilot-github-token\`, and any other client signed in with the same account — on 2026-09-21 one drained the whole month.`,
                   `2. Until the reset date above, the fallback chain carries the traffic — check that its next tier is healthy.`,
                 ]
               : [
@@ -188,12 +195,12 @@ jobs:
                   `2. Rotate into Secret Manager:`,
                   `   \`\`\`bash`,
                   `   printf '%s' "<new_token>" | gcloud secrets versions add \\`,
-                  `     dravr-mcp-server-copilot-github-token \\`,
+                  `     ${process.env.SERVICE_PREFIX}-copilot-github-token \\`,
                   `     --project=<dev-project> --data-file=-`,
                   `   \`\`\``,
                   `3. Force a new Cloud Run revision so the service picks up the secret:`,
                   `   \`\`\`bash`,
-                  `   gcloud run services update dravr-mcp-server-api \\`,
+                  `   gcloud run services update ${process.env.SERVICE_PREFIX}-api \\`,
                   `     --region=northamerica-northeast1 --project=<dev-project> \\`,
                   `     --update-labels=token-rotated=$(date +%s)`,
                   `   \`\`\``,
@@ -210,7 +217,7 @@ jobs:
               `- **Failed check**: \`${kind}\``,
               `- **Reason**: ${reason}`,
               `- **Account**: ${detail || 'not read — the token was refused'}`,
-              `- **Secret**: \`dravr-mcp-server-copilot-github-token\` (latest version)`,
+              `- **Secret**: \`${process.env.SERVICE_PREFIX}-copilot-github-token\` (latest version)`,
               ``,
               ...remedy,
               ``,

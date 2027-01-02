@@ -43,7 +43,7 @@ use crate::services::turn_runner::CloudTasksRunner;
 use pierre_auth::auth::{AuthMethod, AuthResult};
 use pierre_chat_pipeline::turn_stop::TurnStop;
 use pierre_chat_pipeline::{self as pipeline, ServedTurn};
-use pierre_commands::dispatch::command_outliving_support_session;
+use pierre_commands::dispatch::{command_outliving_support_session, outside_command_refused};
 use pierre_contremaitre::messaging_strings::KEY_TURN_QUEUED;
 use pierre_core::errors::AppError;
 use pierre_core::transport::{Transport, CLIENT_PLATFORM_HEADER};
@@ -51,7 +51,7 @@ use pierre_tool_runtime::context::SUPPORT_SESSION;
 
 use super::common::{
     conversation_not_found, get_tenant_id, refuse_foreign_thread, refuse_outside_owned_thread,
-    refuse_unshared_subject,
+    refuse_unshared_subject, served_outside,
 };
 use super::dto::SendMessageRequest;
 use super::recorded_turn::{
@@ -119,13 +119,18 @@ const fn channel_type_for(surface: pipeline::SurfaceId) -> &'static str {
 }
 
 /// Refuse a slash command whose effect outlives the session when an admin's
-/// support session types it (carnet#1634).
+/// support session types it (carnet#1634), or an outside client, such as an
+/// API key, sends it.
 ///
 /// `/group invite`, `/join <code>` and `/group consent … yes` make the same
 /// grants the invite and consent routes make, and those routes refuse an
 /// impersonation token; the chat must not be the way around them. Asked before
 /// anything is written, so a refused command leaves no transcript row either.
 /// Every other command, and every ordinary session, passes.
+///
+/// # Errors
+///
+/// `PermissionDenied`, audited for a support session.
 async fn refuse_outliving_command(
     resources: &ServerContext,
     auth: &AuthResult,
@@ -137,16 +142,18 @@ async fn refuse_outliving_command(
     ) else {
         return Ok(());
     };
-    match command_outliving_support_session(content, commands, handlers) {
-        Some(command) => {
-            auth.refuse_impersonation(
-                resources.common.repos.admin_audit.as_ref(),
-                &format!("run the {command} command"),
-            )
-            .await
-        }
-        None => Ok(()),
+    let Some(command) = command_outliving_support_session(content, commands, handlers) else {
+        return Ok(());
+    };
+    auth.refuse_impersonation(
+        resources.common.repos.admin_audit.as_ref(),
+        &format!("run the {command} command"),
+    )
+    .await?;
+    if served_outside(auth) {
+        return Err(outside_command_refused());
     }
+    Ok(())
 }
 
 /// Send a message and get a response with MCP tool execution.

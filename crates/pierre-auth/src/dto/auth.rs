@@ -126,6 +126,11 @@ pub struct FirebaseLoginRequest {
     /// Optional IANA timezone — see [`LoginRequest::timezone`].
     #[serde(default)]
     pub timezone: Option<String>,
+    /// The token the create-account form's Turnstile widget minted. Read only
+    /// when the sign-in opens an account and the bot check is configured; a
+    /// sign-in to an existing account never needs one.
+    #[serde(default)]
+    pub turnstile_token: Option<SecretString>,
     /// Campaign tags the sign-in arrived with, when it creates the account.
     #[serde(flatten)]
     pub attribution: SignupAttribution,
