@@ -760,6 +760,18 @@ pub struct ValidatedAdminToken {
 }
 
 impl ValidatedAdminToken {
+    /// Whether a device login minted this token.
+    ///
+    /// Read from the name the token service copies off the stored row. Only
+    /// the device grant writes one starting with
+    /// [`DEVICE_CLI_SERVICE_PREFIX`]: a creator is refused it
+    /// ([`CreateAdminTokenRequest::for_creator`]), and a rotation and an
+    /// account deletion both keep the prefix.
+    #[must_use]
+    pub fn is_device_login(&self) -> bool {
+        self.service_name.starts_with(DEVICE_CLI_SERVICE_PREFIX)
+    }
+
     /// Check if the token has the required permission.
     ///
     /// Super admin tokens bypass permission checks.

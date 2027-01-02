@@ -14,7 +14,9 @@
 //!    and approves with a passkey: that page is the authorization server's
 //!    (`pierre_routes_identity::oauth2::DeviceApprovalRoutes`). Break glass,
 //!    when no admin holds a usable passkey: `POST /admin/device/approve`, whose
-//!    authority is a super-admin token, read by `admin_auth_middleware`.
+//!    authority is a super-admin token, read by `admin_auth_middleware`. The
+//!    token a device login minted is not one of them: it approves no other
+//!    login.
 //! 3. `POST /admin/device/token` (public) — once approved, the CLI's next poll
 //!    mints a fresh super-admin token (the same [`create_token`] path
 //!    `pierre-cli token generate --super-admin` uses) and the row is deleted
@@ -500,12 +502,39 @@ fn log_refused_approval(reason: &'static str) {
     );
 }
 
+/// Refuse a caller that may not decide a login: one below super-admin, and,
+/// unless it is `denying`, one holding the token of a device login. One
+/// approved login must not open the next, so an approval takes a passkey or a
+/// super-admin token minted outside the device grant.
+fn refuse_caller(admin_token: &ValidatedAdminToken, denying: bool) -> Option<Response> {
+    if let Some(denied) = deny_if_not_super_admin(admin_token) {
+        log_refused_approval("not a super-admin token");
+        return Some(denied);
+    }
+    if denying || !admin_token.is_device_login() {
+        return None;
+    }
+    log_refused_approval("a device login's token");
+    Some(admin_json(
+        AdminResponse {
+            success: false,
+            message: "Permission denied: a device login cannot approve another one. Approve it \
+                      in the browser with a passkey, or with a super-admin token minted by \
+                      `pierre-cli token generate --super-admin` on the server's database"
+                .to_owned(),
+            data: None,
+        },
+        StatusCode::FORBIDDEN,
+    ))
+}
+
 /// `POST /admin/device/approve` — approve or deny a device login (super-admin).
 ///
 /// Body: `{ user_code, action? }` where `action` is `approve` (default) or
 /// `deny`. Gated on a super-admin token; the admin that token acts as
 /// is recorded, so the minted token acts as the same person. A service token
-/// names no one, and the token its approval mints has no admin.
+/// names no one, and the token its approval mints has no admin. The token of
+/// a device login may deny, and is refused an approval whatever the code is.
 ///
 /// An expired login answers 410 only until the next login starts: starting
 /// one deletes the expired rows, and the code then answers 404, as a code
@@ -519,19 +548,18 @@ pub async fn handle_device_approve(
     Extension(admin_token): Extension<ValidatedAdminToken>,
     Json(request): Json<Value>,
 ) -> AppResult<Response> {
-    if let Some(denied) = deny_if_not_super_admin(&admin_token) {
-        log_refused_approval("not a super-admin token");
-        return Ok(denied);
+    let denying = request
+        .get("action")
+        .and_then(Value::as_str)
+        .is_some_and(|action| action.eq_ignore_ascii_case("deny"));
+    if let Some(refused) = refuse_caller(&admin_token, denying) {
+        return Ok(refused);
     }
 
     let user_code = request
         .get("user_code")
         .and_then(Value::as_str)
         .ok_or_else(|| AppError::invalid_input("user_code is required"))?;
-    let action = request
-        .get("action")
-        .and_then(Value::as_str)
-        .unwrap_or("approve");
 
     let Some(record) = context
         .repos
@@ -576,7 +604,7 @@ pub async fn handle_device_approve(
         ));
     }
 
-    if action.eq_ignore_ascii_case("deny") {
+    if denying {
         context
             .repos
             .oauth2_server

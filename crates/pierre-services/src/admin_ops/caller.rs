@@ -43,7 +43,7 @@
 //! surface's read and the write is acted on by a caller the rule would
 //! refuse now.
 
-use pierre_core::admin::models::{ValidatedAdminToken, DEVICE_CLI_SERVICE_PREFIX};
+use pierre_core::admin::models::ValidatedAdminToken;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::User;
 use pierre_database::repositories::{AuditSource, DeletionActor};
@@ -67,7 +67,7 @@ const SIGN_UP_RULE_NAME: &str = "sign-up rule";
 pub fn token_audit_source(token: &ValidatedAdminToken) -> AuditSource {
     if token.token_id.starts_with("cookie:") {
         AuditSource::Console
-    } else if token.service_name.starts_with(DEVICE_CLI_SERVICE_PREFIX) {
+    } else if token.is_device_login() {
         AuditSource::Cli
     } else {
         AuditSource::Service
@@ -369,7 +369,7 @@ impl ActingOn<'_> {
 
 #[cfg(test)]
 mod tests {
-    use pierre_core::admin::models::AdminPermissions;
+    use pierre_core::admin::models::{AdminPermissions, DEVICE_CLI_SERVICE_PREFIX};
     use pierre_core::admin::scope::ScopeCaller;
     use pierre_core::permissions::UserRole;
 
