@@ -24,6 +24,7 @@ use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use crate::helpers::consent_form::hidden_field;
 use crate::helpers::device_approval::{app, approve, decide, device_proof, hosted_session, review};
 use crate::helpers::passkey::{enrol_passkey, enrol_passkey_held_until, passkeys_on};
+use crate::helpers::sign_up::{alter_store, HIDE_SESSION_CUTOFF};
 
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
@@ -269,6 +270,51 @@ async fn an_admin_approves_beside_another_accounts_web_session() {
     let approved = decide(&resources, &cookie, &page, "approve", Some(&proof)).await;
     assert_eq!(approved.status(), 200, "{}", approved.body_text());
     assert_eq!(status_of(&resources, &user_code).await, "approved");
+}
+
+/// A session ended since it was issued approves nothing, and one the server
+/// cannot check is its own fault: a 503 the alert on refusals does not count,
+/// never a request to sign in again.
+#[tokio::test]
+async fn an_ended_session_approves_nothing_and_an_unreadable_one_is_a_fault() {
+    let resources = server().await;
+    let admin = account(&resources, "admin@example.com", UserRole::Admin).await;
+    let mut passkey = enrol_passkey(&resources, &admin).await;
+    let (_, user_code) = start_login(&resources).await;
+    let cookie = hosted_session(&resources, &admin);
+    let page = review(&resources, (&cookie, &admin), &user_code)
+        .await
+        .text();
+    let proof = device_proof(&resources, (&cookie, &admin), &user_code, &mut passkey).await;
+
+    resources
+        .common
+        .repos
+        .account_access
+        .end_sessions_before(admin.id, i64::MAX)
+        .await
+        .unwrap();
+    let ended = decide(&resources, &cookie, &page, "approve", Some(&proof)).await;
+    assert_eq!(ended.status(), 401, "{}", ended.body_text());
+    assert_eq!(status_of(&resources, &user_code).await, "pending");
+
+    alter_store(&resources, HIDE_SESSION_CUTOFF).await;
+    common::init_test_logging();
+    let (events, guard) = log_capture::capture_events();
+    let opened = open_page(&resources, "/admin/device", Some(&cookie)).await;
+    let decided = decide(&resources, &cookie, &page, "approve", Some(&proof)).await;
+    drop(guard);
+    for answer in [&opened, &decided] {
+        assert_eq!(answer.status(), 503, "{}", answer.body_text());
+    }
+    assert!(
+        events
+            .events()
+            .iter()
+            .all(|event| event.field("abuse_signal").is_none()),
+        "a fault is no refusal"
+    );
+    assert_eq!(status_of(&resources, &user_code).await, "pending");
 }
 
 /// A proof is made for one login: it approves no other, and it is spent.

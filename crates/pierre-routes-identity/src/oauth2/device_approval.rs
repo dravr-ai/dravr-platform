@@ -305,10 +305,12 @@ fn device_binding(user_code: &str) -> String {
 
 /// The active admin whose session `headers` carry.
 async fn admin(context: &OAuth2Context, headers: &HeaderMap) -> Result<User, Refusal> {
-    let Some(user_id) = OAuth2Routes::extract_authenticated_user(headers, context)
+    // A session that could not be read is the server's fault, which that read
+    // logs: the admin is never told to sign in again for it.
+    let (session, _) = OAuth2Routes::extract_authenticated_user(headers, context)
         .await
-        .0
-    else {
+        .map_err(|_| Refusal::Unavailable)?;
+    let Some(user_id) = session else {
         return Err(Refusal::SignedOut);
     };
     // SECURITY: Global lookup — an admin is not a tenant member.
@@ -529,11 +531,11 @@ fn decision_form(
     };
     format!(
         "<div class=\"user-code\">{code}</div>\
-<p>Program: <strong>{agent}</strong></p>\
-<p>Address: <strong>{address}</strong></p>\
-<p>Started: <strong>{started}</strong></p>\
+<p>Program: <strong class=\"client\">{agent}</strong></p>\
+<p>Address: <strong class=\"client\">{address}</strong></p>\
+<p class=\"lead\">Started: <strong>{started}</strong></p>\
 <div class=\"callout\"><p class=\"callout-title\">Did you start this login?</p>\
-Approve only a login you started yourself. It acts as {email}, with every admin power, for {DEVICE_CLI_TOKEN_DAYS} days.</div>\
+Approve only a login you started yourself. It acts as <span class=\"client\">{email}</span>, with every admin power, for {DEVICE_CLI_TOKEN_DAYS} days.</div>\
 <form method=\"post\" action=\"{DECIDE_PATH}\">\
 <input type=\"hidden\" name=\"csrf_token\" value=\"{csrf}\">\
 <input type=\"hidden\" name=\"user_code\" value=\"{code}\">\
@@ -747,6 +749,12 @@ mod tests {
             assert!(ready.contains(shown), "the review shows {shown}: {ready}");
         }
         assert!(!ready.contains("<b>cli"), "the program is escaped: {ready}");
+        for wraps in ["198.51.100.4", "&lt;b&gt;cli", "admin@dravr.ai"] {
+            assert!(
+                ready.contains(&format!("class=\"client\">{wraps}")),
+                "a value of any length breaks inside a phone's width: {ready}"
+            );
+        }
         let missing = decision_form(
             &login(),
             &admin,

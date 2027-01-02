@@ -461,11 +461,13 @@ async fn start_device_login(resources: &Arc<ServerContext>) -> (String, String) 
 }
 
 /// Approve `user_code` on the approval page as the account `email`, signed
-/// in and confirming with a passkey past its hold; the page.
+/// in and confirming with a passkey past its hold; the page, once it answered
+/// `expected`: 200, or the status of its refusal.
 async fn approve_on_the_page(
     resources: &Arc<ServerContext>,
     email: &str,
     user_code: &str,
+    expected: u16,
 ) -> String {
     let approver = resources
         .common
@@ -475,9 +477,9 @@ async fn approve_on_the_page(
         .await
         .unwrap();
     let mut passkey = enrol_passkey(resources, &approver).await;
-    device_approval::approve(resources, &approver, user_code, &mut passkey)
-        .await
-        .text()
+    let response = device_approval::approve(resources, &approver, user_code, &mut passkey).await;
+    assert_eq!(response.status(), expected, "{}", response.body_text());
+    response.text()
 }
 
 /// What the CLI's poll for `device_code` answers: the status and the body.
@@ -493,7 +495,7 @@ async fn poll_device_token(resources: &Arc<ServerContext>, device_code: &str) ->
 /// admin token the CLI is handed.
 async fn device_login(resources: &Arc<ServerContext>, email: &str) -> String {
     let (device_code, user_code) = start_device_login(resources).await;
-    let page = approve_on_the_page(resources, email, &user_code).await;
+    let page = approve_on_the_page(resources, email, &user_code, 200).await;
     assert!(page.contains("Login approved"), "{email} approves: {page}");
     let (status, token) = poll_device_token(resources, &device_code).await;
     assert_eq!(status, 200, "the approved login mints its token: {token}");
@@ -688,7 +690,7 @@ async fn a_suspended_admin_loses_its_device_login_and_approves_no_new_one() {
     // The role is still `admin`, and the session and the passkey still verify.
     // None of them mints.
     let (device_code, user_code) = start_device_login(&resources).await;
-    let page = approve_on_the_page(&resources, &leaving.email, &user_code).await;
+    let page = approve_on_the_page(&resources, &leaving.email, &user_code, 403).await;
     assert!(
         page.contains("Only an active admin approves a CLI login"),
         "a suspended admin approves no device login: {page}"
@@ -697,7 +699,7 @@ async fn a_suspended_admin_loses_its_device_login_and_approves_no_new_one() {
     assert_eq!(status, 400, "{pending}");
     assert_eq!(pending["error"], "authorization_pending", "{pending}");
     // The control: the same request, approved by an admin in good standing.
-    let page = approve_on_the_page(&resources, &staying.email, &user_code).await;
+    let page = approve_on_the_page(&resources, &staying.email, &user_code, 200).await;
     assert!(page.contains("Login approved"), "{page}");
     let (status, minted) = poll_device_token(&resources, &device_code).await;
     assert_eq!(status, 200, "{minted}");
@@ -968,15 +970,15 @@ async fn an_admins_session_resets_a_users_password_and_another_admins() {
 /// the alert on refused approvals counts, as the API's is.
 #[tokio::test]
 async fn a_second_decision_on_the_page_is_refused_and_logged() {
-    let resources = create_test_server_resources().await.unwrap();
+    let resources = server().await;
     let (admin, _) = account(&resources, "approver@example.com", UserRole::Admin).await;
 
     let (_, user_code) = start_device_login(&resources).await;
-    let page = approve_on_the_page(&resources, &admin.email, &user_code).await;
+    let page = approve_on_the_page(&resources, &admin.email, &user_code, 200).await;
     assert!(page.contains("Login approved"), "{page}");
 
     let (log, guard) = log_capture::capture_events();
-    let page = approve_on_the_page(&resources, &admin.email, &user_code).await;
+    let page = approve_on_the_page(&resources, &admin.email, &user_code, 409).await;
     drop(guard);
     assert!(page.contains("already approved"), "{page}");
     let reasons: Vec<String> = log
@@ -997,7 +999,7 @@ async fn an_approval_mints_nothing_once_its_admin_is_demoted() {
     let (staying, staying_auth) = account(&resources, "staying@example.com", UserRole::Admin).await;
 
     let (device_code, user_code) = start_device_login(&resources).await;
-    let page = approve_on_the_page(&resources, &leaving.email, &user_code).await;
+    let page = approve_on_the_page(&resources, &leaving.email, &user_code, 200).await;
     assert!(page.contains("Login approved"), "{page}");
     let (status, body) = change_admin(&resources, &staying_auth, leaving.id, "demote").await;
     assert_eq!(status, 200, "{body}");
